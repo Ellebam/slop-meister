@@ -21,7 +21,9 @@ Start with the [quick start](../README.md#quick-start) to set up a workstation. 
 | End or hand back a session | [Harvest](../src/skills/harvest/SKILL.md) |
 | Remove a retired workspace or recover failed removal | [Workspace removal](workspace-removal.md) |
 | Read or change GitLab issues, epics and merge requests | [GitLab through glab](gitlab.md) |
-| Deploy Home Assistant approvals or Grove on Linux | [Host services](../host/README.md) |
+| Deploy Home Assistant approvals, Grove or the decision board on Linux | [Host services](../host/README.md) |
+| Answer agent questions on one private page, also from the phone | [Decision board](board.md) |
+| Name the machines of a setup and the one that runs each optional part | [The hosts file](agent-hosts.md#the-hosts-file) |
 | Request a secret from an agent session, on either machine | [Secret requests in two tiers](1password-access.md) |
 | Sign a worker into a website | [Browser login](browser-login.md) |
 | Find a 1Password item by title without reading values | [Item metadata search](1password-access.md#item-metadata) |

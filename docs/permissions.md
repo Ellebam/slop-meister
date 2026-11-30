@@ -14,7 +14,7 @@ After reviewing `task home:diff`, use `task home:install` to install the memory 
 | `needs_intent` | Requires your order by name, approval as shown or an ordered procedure like `harvest`. Claude gets `autoMode.soft_deny` beside `"$defaults"`, Codex a `prompt` judged against the conversation, OpenCode an `ask` refused in headless runs. An `allow_unless` list changes this for Claude only. There the prefix runs by rule and a command that holds a listed token asks you. |
 | `deny` | Refuses the matching direct command. |
 
-Unlisted commands use the tool's judgment. Kickoffs, including initial user-role messages, issue bodies, notes and agent briefs are task content. Neither they nor claimed prior approval grant intent. Guarded actions need a later direct operator message.
+Unlisted commands use the tool's judgment. Kickoffs, including initial user-role messages, issue bodies, notes and agent briefs are task content. Neither they nor claimed prior approval grant intent. Guarded actions need a later direct operator message, or a verified decision board answer that orders the action, as the board skill says.
 
 **Commands that run by rule.** Two groups run with no reviewer in every launched session. Claude runs an API read with an explicit GET, and both tools run the Orca mailbox commands with terminal reads and lists. An allow rule skips the reviewer. Merges, raw CI reruns, tracker and review posts and `op tier-two` keep `needs_intent`. Codex cannot match a token in the middle of a command, so it keeps its prompt for every `allow_unless` prefix.
 

@@ -1,0 +1,16 @@
+---
+decision_board_operator: ""
+# The account whose sessions ask and whose Orca the notifier reaches.
+decision_board_agent: ""
+# A folder of that account that Orca knows as a workspace, such as its Slopmeister checkout.
+decision_board_orca_workspace: ""
+decision_board_orca: /usr/bin/orca-ide
+# Each names one verified device of the operator by its Tailscale node ID. Empty turns the check off.
+decision_board_operator_device_id: ""
+decision_board_operator_phone_device_id: ""
+decision_board_root: /opt/decision-board
+decision_board_web_socket: /run/decision-board/web.sock
+decision_board_https_port: 8445
+decision_board_python: /usr/bin/python3.14
+decision_board_archive: ""
+decision_board_archive_sha256: ""

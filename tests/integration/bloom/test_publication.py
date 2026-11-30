@@ -158,7 +158,10 @@ def test_mac_uses_pinned_alias_and_sends_page_only_on_stdin(tmp_path, monkeypatc
     home = tmp_path / "home"
     ssh = home / ".ssh"
     ssh.mkdir(parents=True)
+    home.chmod(0o700)
+    ssh.chmod(0o700)
     (ssh / "slopmeister-remote.conf").write_text("Host example\n  HostName example\n")
+    (ssh / "slopmeister-remote.conf").chmod(0o600)
     monkeypatch.setattr(bloom.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(bloom.Path, "home", classmethod(lambda _: home))
     payload = b"<html>text with $(commands) and `backticks`</html>"

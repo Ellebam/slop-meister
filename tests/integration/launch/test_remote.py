@@ -47,7 +47,10 @@ def remote_world(tmp_path):
     executable(checkout / "bin/slopmeister", f"#!{sys.executable}\n" + LAUNCHER)
     config = tmp_path / "client/.ssh/slopmeister-remote.conf"
     config.parent.mkdir(parents=True)
+    for private in (config.parent.parent, config.parent):
+        private.chmod(0o700)
     config.write_text("Host remote-box\n")
+    config.chmod(0o600)
     binary = tmp_path / "bin"
     executable(binary / "ssh", f"#!{sys.executable}\n" + SSH)
     env = dict(

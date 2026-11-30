@@ -1,0 +1,175 @@
+---
+- name: Require a reviewed runtime snapshot, the operator login and a separate agent account
+  ansible.builtin.assert:
+    that:
+      - decision_board_archive | length > 0
+      - decision_board_archive_sha256 is match('^[a-f0-9]{64}$')
+      - decision_board_operator is match('^[^@ ]+@[^@ ]+$')
+      - decision_board_operator.split() == [decision_board_operator]
+      - decision_board_agent | length > 0
+      - decision_board_agent not in ['root', 'decision-board']
+      - decision_board_orca_workspace is match('^/')
+      - decision_board_https_port | string == decision_board_https_port | int | string
+      - decision_board_https_port | int in range(1, 65536)
+      - decision_board_web_socket | dirname == '/run/decision-board'
+      - decision_board_web_socket | basename not in ['', '.', '..', 'agent.sock']
+    fail_msg: >-
+      Supply the reviewed archive, decision_board_operator, decision_board_agent,
+      decision_board_orca_workspace, a decision_board_https_port from 1 to 65535
+      and a decision_board_web_socket file name directly in /run/decision-board other than agent.sock.
+
+- name: Verify the runtime archive before root extraction
+  ansible.builtin.stat:
+    path: "{{ decision_board_archive }}"
+    checksum_algorithm: sha256
+  register: decision_board_runtime_archive
+  delegate_to: localhost
+  become: false
+
+- name: Refuse changed runtime bytes
+  ansible.builtin.assert:
+    that:
+      - decision_board_runtime_archive.stat.isreg
+      - decision_board_runtime_archive.stat.checksum == decision_board_archive_sha256
+
+# A refused account, name or port leaves a working board as it was, so these checks run before anything changes.
+- name: Read the agent account that receives the notices
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ decision_board_agent }}"
+
+- name: Select the agent account's runtime directory
+  ansible.builtin.set_fact:
+    decision_board_agent_uid: "{{ ansible_facts.getent_passwd[decision_board_agent][1] }}"
+
+- name: Read the board account where an earlier deploy created it
+  ansible.builtin.getent:
+    database: passwd
+    key: decision-board
+    fail_key: false
+
+# A second name for root or for the board account passes the name check but holds the same rights.
+# The user task keeps an existing account's user ID, so a board account with root's would run as root.
+- name: Refuse an agent account with the rights of root or of the board
+  ansible.builtin.assert:
+    that:
+      - decision_board_agent_uid | int != 0
+      - ansible_facts.getent_passwd['decision-board'] is none
+        or ansible_facts.getent_passwd['decision-board'][1] != decision_board_agent_uid
+      - ansible_facts.getent_passwd['decision-board'] is none
+        or ansible_facts.getent_passwd['decision-board'][1] | int != 0
+    fail_msg: >-
+      The agent account must not share the user ID of root or of decision-board,
+      and decision-board must not have the user ID of root.
+
+- name: Read the local tailnet state without logging other devices
+  ansible.builtin.command: tailscale status --json
+  changed_when: false
+  no_log: true
+  register: decision_board_tailnet_status
+
+- name: Select this host's certificate name
+  ansible.builtin.set_fact:
+    decision_board_tailnet_name: >-
+      {{ (decision_board_tailnet_status.stdout | from_json).Self.DNSName | regex_replace('\.$', '') }}
+
+- name: Refuse a non-tailnet certificate origin
+  ansible.builtin.assert:
+    that: decision_board_tailnet_name is match('^[a-z0-9][a-z0-9.-]*[.]ts[.]net$')
+
+- name: Check the tailnet HTTPS routing
+  ansible.builtin.import_tasks: https.yml
+
+- name: Create the locked board group
+  ansible.builtin.group:
+    name: decision-board
+    system: true
+
+- name: Create the locked board identity that alone owns the stored answers
+  ansible.builtin.user:
+    name: decision-board
+    group: decision-board
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: Create root-owned runtime and settings directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ decision_board_root }}"
+    - "{{ decision_board_root }}/{{ decision_board_archive_sha256 }}"
+    - /etc/slopmeister
+
+- name: Install the reviewed runtime snapshot
+  ansible.builtin.unarchive:
+    src: "{{ decision_board_archive }}"
+    dest: "{{ decision_board_root }}/{{ decision_board_archive_sha256 }}"
+    owner: root
+    group: root
+    mode: "go-w"
+
+- name: Install the fixed service and agent entry
+  ansible.builtin.template:
+    src: decision-board.j2
+    dest: /usr/local/bin/decision-board
+    backup: true
+    owner: root
+    group: root
+    mode: "0755"
+
+# The origin is the only address the board accepts an answer from. A browser omits port 443 from it.
+- name: Install the protected board settings
+  ansible.builtin.copy:
+    dest: /etc/slopmeister/decision-board.json
+    content: >-
+      {{ {'store': '/var/lib/decision-board/board.sqlite',
+          'web_socket': decision_board_web_socket,
+          'agent_socket': '/run/decision-board/agent.sock',
+          'origin': 'https://' ~ decision_board_tailnet_name
+            ~ ('' if decision_board_https_port | int == 443 else ':' ~ decision_board_https_port),
+          'operator': decision_board_operator,
+          'operator_device_id': decision_board_operator_device_id,
+          'operator_phone_device_id': decision_board_operator_phone_device_id,
+          'web_user': 'root',
+          'agent_user': decision_board_agent,
+          'orca': decision_board_orca}
+         | to_nice_json }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the confined board service and its notifier
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    backup: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [decision-board.service, decision-board-notify.service]
+
+# Always a restart, so a retry after an interrupted deploy never leaves a running board on older settings.
+- name: Load and start the board, then its notifier
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    daemon_reload: true
+    enabled: true
+    state: restarted
+  loop: [decision-board.service, decision-board-notify.service]
+
+- name: Serve the board privately through the existing Tailscale daemon
+  ansible.builtin.command:
+    argv:
+      - tailscale
+      - serve
+      - --bg
+      - "--https={{ decision_board_https_port }}"
+      - "unix:{{ decision_board_web_socket }}"
+  changed_when: true
+  when: not decision_board_https_ready

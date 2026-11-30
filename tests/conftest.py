@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import runpy
 import shutil
 import tempfile
 
@@ -10,6 +11,13 @@ import pytest
 from slopmeister.removal import remove_tree
 
 LAYERS = ("unit", "integration", "native", "live")
+LIVE_BOARD_GUARD = Path(__file__).parent / "support/live_board"
+
+# Python children load sitecustomize from PYTHONPATH, so a fresh client interpreter refuses too.
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    filter(None, (str(LIVE_BOARD_GUARD), os.environ.get("PYTHONPATH")))
+)
+runpy.run_path(str(LIVE_BOARD_GUARD / "sitecustomize.py"))
 
 
 @pytest.fixture
@@ -63,6 +71,13 @@ def isolated_home(request, monkeypatch, tmp_path_factory):
 def no_orca(monkeypatch, tmp_path_factory):
     """Removal tells Orca, so a test that names no stand-in reaches no Orca at all."""
     monkeypatch.setenv("PLOT_SESSION_ORCA", str(tmp_path_factory.getbasetemp() / "no-orca"))
+
+
+@pytest.fixture(autouse=True)
+def no_live_board(monkeypatch, tmp_path_factory):
+    """A board host runs its tests too, so the client's fallback settings name no real board."""
+    absent = tmp_path_factory.getbasetemp() / "no-board.json"
+    monkeypatch.setattr("slopmeister.session.board.HOST_CONFIG", absent)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

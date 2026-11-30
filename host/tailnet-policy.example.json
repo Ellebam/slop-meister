@@ -7,23 +7,23 @@
     {
       "action": "accept",
       "src": ["operator@example.invalid", "tag:workstation"],
-      "dst": ["tag:agent-host:443,8443"]
+      "dst": ["tag:agent-host:443,8443,8445"]
     }
   ],
   "tests": [
     {
       "src": "operator@example.invalid",
-      "accept": ["tag:agent-host:443", "tag:agent-host:8443"],
+      "accept": ["tag:agent-host:443", "tag:agent-host:8443", "tag:agent-host:8445"],
       "deny": ["tag:agent-host:8123", "tag:agent-host:8769"]
     },
     {
       "src": "tag:workstation",
-      "accept": ["tag:agent-host:443", "tag:agent-host:8443"],
+      "accept": ["tag:agent-host:443", "tag:agent-host:8443", "tag:agent-host:8445"],
       "deny": ["tag:agent-host:8123", "tag:agent-host:8769"]
     },
     {
       "src": "other@example.invalid",
-      "deny": ["tag:agent-host:443", "tag:agent-host:8443", "tag:agent-host:8123", "tag:agent-host:8769"]
+      "deny": ["tag:agent-host:443", "tag:agent-host:8443", "tag:agent-host:8445", "tag:agent-host:8123", "tag:agent-host:8769"]
     }
   ]
 }

@@ -5,6 +5,9 @@ import configparser
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tarfile
 
 import jinja2
 import pytest
@@ -96,10 +99,39 @@ def test_tailnet_policy_admits_only_selected_sources_and_refuses_backends():
         {
             "action": "accept",
             "src": ["operator@example.invalid", "tag:workstation"],
-            "dst": ["tag:agent-host:443,8443"],
+            "dst": ["tag:agent-host:443,8443,8445"],
         }
     ]
     refused = next(case for case in policy["tests"] if case["src"] == "other@example.invalid")
-    assert set(refused["deny"]) == {f"tag:agent-host:{port}" for port in (443, 8443, 8123, 8769)}
+    assert set(refused["deny"]) == {
+        f"tag:agent-host:{port}" for port in (443, 8443, 8445, 8123, 8769)
+    }
     for case in policy["tests"]:
         assert {"tag:agent-host:8123", "tag:agent-host:8769"} <= set(case["deny"])
+
+
+@pytest.mark.parametrize(
+    "paths,module",
+    [
+        ("GROVE_ARCHIVE_PATHS", "bloom"),
+        ("BOARD_ARCHIVE_PATHS", "board"),
+        ("BOARD_ARCHIVE_PATHS", "board_service"),
+    ],
+)
+def test_each_runtime_archive_holds_every_module_its_entry_imports(tmp_path, paths, module):
+    """Bug: a module the archive left out broke the service on the host's own Python."""
+    names = yaml.safe_load((HOST.parent / "taskfiles/host.yml").read_text())["vars"][paths].split()
+    with tarfile.open(tmp_path / "runtime.tar", "w") as archive:
+        for name in names:
+            archive.add(HOST.parent / name, name)
+    with tarfile.open(tmp_path / "runtime.tar") as archive:
+        archive.extractall(tmp_path / "runtime", filter="data")
+    # No site packages, as the host's system Python runs the snapshot without the project's.
+    code = f"import sys; sys.path.insert(0, sys.argv[1]); import slopmeister.session.{module}"
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", code, str(tmp_path / "runtime")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

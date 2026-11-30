@@ -6,6 +6,7 @@ import shutil
 
 import pytest
 
+from slopmeister.session import board, hosts
 from slopmeister.slots import leftover
 from tests.support.standin import Command, run
 
@@ -41,6 +42,12 @@ DISPATCH_TASK = (
     "Issue body:\nMode: spine\n\nInvestigate why a command refuses to start. "
     "Reproduce and report the cause. Do not implement a fix."
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def no_board():
+    """Stop before a test makes its temporary folder, so the stop is the only output."""
+    environment()
 
 
 @pytest.fixture
@@ -131,6 +138,9 @@ def asks_the_fork(forks):
 
 
 def environment():
+    # The smoke keeps the real home, so a question its session asks must not reach a real board.
+    if hosts.host(Path.home(), board.PART) is not None:
+        pytest.exit(f"live smoke stopped: ~/{hosts.HOSTS} names a decision board machine", 1)
     drop = ("GIT_CONFIG", "CLAUDE_CONFIG_DIR", "ORCA_")
     # A nested client must not reuse its parent's active tool-call identity.
     return {

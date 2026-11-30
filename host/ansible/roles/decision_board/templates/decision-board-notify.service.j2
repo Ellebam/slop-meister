@@ -1,0 +1,22 @@
+[Unit]
+Description=Decision board notifier, Orca mail with the question number
+After=decision-board.service
+PartOf=decision-board.service
+
+[Service]
+Type=notify
+RuntimeDirectory=decision-board-notify
+RuntimeDirectoryMode=0700
+WorkingDirectory={{ decision_board_orca_workspace }}
+User={{ decision_board_agent }}
+ExecStart=/usr/local/bin/decision-board notify
+Environment=XDG_RUNTIME_DIR=/run/user/{{ decision_board_agent_uid }}
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=15
+KillMode=control-group
+NoNewPrivileges=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,39 @@
+---
+- name: Read the current private HTTPS routing
+  ansible.builtin.command: tailscale serve status --json
+  changed_when: false
+  register: decision_board_serve_status
+
+- name: Decode the existing routing without replacing another service
+  ansible.builtin.set_fact:
+    decision_board_serve: "{{ decision_board_serve_status.stdout | from_json }}"
+    decision_board_https_ready: false
+
+# A foreground `tailscale funnel` session keeps its own AllowFunnel under Foreground.
+- name: Refuse public Funnel or a conflicting listener
+  ansible.builtin.assert:
+    that:
+      - >-
+        ([decision_board_serve] + (decision_board_serve.get('Foreground', {}).values() | list))
+        | map(attribute='AllowFunnel', default={}) | map('dictsort') | sum(start=[]) | map('last')
+        | select('equalto', true) | list | length == 0
+      - "decision_board_serve.get('TCP', {}).get(decision_board_https_port | string, {}) in [{}, {'HTTPS': true}]"
+      - >-
+        decision_board_serve.get('Foreground', {}).values() | map(attribute='TCP', default={})
+        | map('list') | sum(start=[]) | select('equalto', decision_board_https_port | string) | list | length == 0
+
+- name: Refuse another handler on the board's port
+  ansible.builtin.assert:
+    that:
+      - "item.value.get('Handlers', {}) in [{}, {'/': {'Proxy': 'unix:' ~ decision_board_web_socket}}]"
+  loop: "{{ decision_board_serve.get('Web', {}) | dict2items }}"
+  when: item.key is search(':' ~ decision_board_https_port ~ '$')
+
+# A route kept under an earlier host name would not answer under the current certificate name.
+- name: Recognize the already-installed board route
+  ansible.builtin.set_fact:
+    decision_board_https_ready: true
+  loop: "{{ decision_board_serve.get('Web', {}) | dict2items }}"
+  when:
+    - item.key == decision_board_tailnet_name ~ ':' ~ decision_board_https_port
+    - "item.value.get('Handlers', {}).get('/', {}) == {'Proxy': 'unix:' ~ decision_board_web_socket}"

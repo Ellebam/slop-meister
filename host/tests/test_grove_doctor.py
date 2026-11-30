@@ -8,12 +8,15 @@ import tarfile
 import threading
 
 import pytest
+import yaml
 
-from host.tests.test_deploy import PAYLOADS, ROOT
+from host.tests.test_deploy import ROOT
 from host.tests.test_deploy import deployment as deployment
 from tests.support.repos import git
 
-MEMBERS = [name for name in PAYLOADS if name.startswith("slopmeister/")]
+MEMBERS = yaml.safe_load((ROOT / "taskfiles/host.yml").read_text())["vars"][
+    "GROVE_ARCHIVE_PATHS"
+].split()
 CADDY = "host/ansible/roles/grove/templates/Caddyfile.j2"
 pytestmark = pytest.mark.xdist_group("grove-doctor")
 
@@ -23,9 +26,9 @@ def executable(path, text):
     path.chmod(0o700)
 
 
-def snapshot(repo, revision, parent):
+def snapshot(repo, revision, parent, members=MEMBERS):
     archive = subprocess.run(
-        ["git", "-C", str(repo), "archive", "--format=tar", revision, *MEMBERS],
+        ["git", "-C", str(repo), "archive", "--format=tar", revision, *members],
         capture_output=True,
         check=True,
     ).stdout

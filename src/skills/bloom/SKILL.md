@@ -1,12 +1,12 @@
 ---
-description: "Bloom: explain the work with a self-contained HTML visualization when the operator asks, or make one decision page by standing request when three or more operator decisions are open at once, including across a manager's workers."
+description: "Bloom: explain the work with a self-contained HTML visualization when the operator asks, or make one decision page by standing request when three or more operator decisions are open at once, including across a manager's workers, and no decision board is set up."
 ---
 
 # Bloom
 
 Build a visual explanation that makes the work easier to understand than the chat did. The subject determines the form, geometry and amount of detail.
 
-Make a page only on the operator's request. Three or more open operator decisions at once count as the standing request for one decision page in every session, plot and tool. This includes a manager collecting decisions across workers. Count decisions that need the operator's answer, not workers, status items or invented choices. Put all open decisions on that one page without asking whether to make it. One or two stay in chat, with a recommendation and pros and cons per option. An explicit request for a page still applies at any count.
+Make a page only on the operator's request. Where the decision board is set up, operator questions go to the board through `board`, not to a Bloom page. Elsewhere, three or more open operator decisions at once count as the standing request for one decision page in every session, plot and tool. This includes a manager collecting decisions across workers. Count decisions that need the operator's answer, not workers, status items or invented choices. Put all open decisions on that one page without asking whether to make it. One or two stay in chat, with a recommendation and pros and cons per option. An explicit request for a page still applies at any count.
 
 Each Bloom follows the owning plot’s saved publication choice. Decision pages require permitted private Grove hosting and a verified HTTPS link. On failure, report one blocker and retain the decisions. Only other visuals may use a local fallback. Keep the HTML Git-ignored and untracked.
 
