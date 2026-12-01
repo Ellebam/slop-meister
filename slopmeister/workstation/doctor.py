@@ -9,6 +9,7 @@ import shutil
 import stat
 
 from slopmeister import paths
+from slopmeister.errors import SlopmeisterError
 from slopmeister.session.service_actions import runtime
 from slopmeister.workstation import host, manifest, memory, orca, state
 from slopmeister.workstation.host import INSTALL, Result
@@ -203,7 +204,20 @@ def _vault_local(vault: Path) -> list[Result]:
     return [Result("vault-local", "ok", "every note is on this disk", "none")]
 
 
+def _without_vault(home: Path, given: str | None, history: bool) -> bool:
+    """The vault is optional, only a vault the operator named or set up history for is checked."""
+    if given or history:
+        return False
+    try:
+        return paths.optional_vault(home) is None
+    except SlopmeisterError:
+        return False
+
+
 def _vault(home: Path, given: str | None, history: bool) -> list[Result]:
+    if _without_vault(home, given, history):
+        evidence = "no vault set up, sessions work from their repository"
+        return [Result("vault", "ok", evidence, "none")]
     vault = vault_path(given, home)
     problem = vault_problem(vault)
     fix = f"link it, ln -s <vault folder> ~/{paths.DEFAULT_VAULT}, or pass --vault <path>"

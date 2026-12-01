@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from slopmeister import paths
 from slopmeister.launch import model
 from slopmeister.launch.model import BROKER_MARK, NOTICE_VARIABLE, Delivery, Launch, Stop, shq
 from slopmeister.opencode import native
@@ -16,19 +17,32 @@ SESSION_POLL = 60
 
 def line(launch: Launch) -> str:
     """The provider key comes from the tab's login shell, never from this command file."""
+    selected = f" -m {shq(launch.model)}" if launch.model_set else ""
+    kickoff = shq(str(launch.kickoff_file))
+    return (
+        f"{_start(launch)} {shq(str(launch.wt))}{selected} --prompt "
+        f'"$(cat {kickoff})${{{NOTICE_VARIABLE}}}"'
+    )
+
+
+def resume(launch: Launch, session: str) -> str:
+    """The resuming shell may hold other settings, so resume carries the launch's own."""
+    vault = " ".join(shq(value) for value in paths.vault_env(launch.vault))
+    return f"{_start(launch, vault)} -s {shq(session)}"
+
+
+def _start(launch: Launch, vault: str = "") -> str:
     # The granted roots, the vault and for Slopmeister its checkout, reach OpenCode as the
     # only outside directories it may use without asking, as Claude and Codex receive them.
     granted = launch.grants[1::2]
     rules = {**native.permission(), "external_directory": {f"{g}/*": "allow" for g in granted}}
-    config = json.dumps({"permission": rules}, separators=(",", ":"))
-    selected = f" -m {shq(launch.model)}" if launch.model_set else ""
-    wt = shq(str(launch.wt))
-    kickoff = shq(str(launch.kickoff_file))
+    # The Claude fallback is off, so the global rules come from the copy home install writes.
+    rules_file = str(Path.home() / ".codex/AGENTS.md")
+    config = json.dumps({"permission": rules, "instructions": [rules_file]}, separators=(",", ":"))
+    env = f"{vault} " if vault else ""
     return (
-        f"cd {wt} && env OPENCODE_DISABLE_CLAUDE_CODE=1 {BROKER_MARK} "
-        f"OPENCODE_CONFIG_CONTENT={shq(config)} "
-        f"{shq(launch.opencode_bin)} {wt}{selected} --prompt "
-        f'"$(cat {kickoff})${{{NOTICE_VARIABLE}}}"'
+        f"cd {shq(str(launch.wt))} && env {env}OPENCODE_DISABLE_CLAUDE_CODE=1 {BROKER_MARK} "
+        f"OPENCODE_CONFIG_CONTENT={shq(config)} {shq(launch.opencode_bin)}"
     )
 
 

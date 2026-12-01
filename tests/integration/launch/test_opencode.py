@@ -83,6 +83,9 @@ def test_command_file_starts_opencode_with_owned_configuration(tmp_path):
     assert rules["gh pr view *"] == "allow"
     permission = json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["permission"]
     assert permission["external_directory"] == {f"{world.vault}/*": "allow"}
+    # Bug: OpenCode misses the global rules, so it never learns that the vault is optional.
+    instructions = json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["instructions"]
+    assert instructions == [str(Path(world.env["HOME"]) / ".codex/AGENTS.md")]
     assert "--auto" not in Path(command).read_text()
 
 

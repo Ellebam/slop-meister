@@ -14,7 +14,7 @@ import tomllib
 import pytest
 
 from slopmeister.errors import SlopmeisterError
-from slopmeister.launch import cli, command
+from slopmeister.launch import cli, command, workspace
 from slopmeister.launch.model import INBOX_NOTICE, Launch
 
 WT = "/r/.worktrees/example-client-wt1"
@@ -132,12 +132,48 @@ def test_command_file_execs_the_tool(tmp_path, monkeypatch, tool, redispatch):
     launch.run_file.write_text("run_old\n")
     command.write(launch)
     assert launch.run_file.exists() is redispatch
-    mailbox, export, tool_line = launch.command_file.read_text().splitlines()[1:]
+    mailbox, export, vault, tool_line = launch.command_file.read_text().splitlines()[1:]
     saved = f"'{WT}' '{tmp_path}/example-client-wt1.run'"
     assert mailbox.endswith(saved + (" 'adopt'" if redispatch else "") + ')"')
     assert export == f"export SLOPMEISTER_SESSION_WORKSPACE='{WT}'"
+    assert vault == "unset SLOPMEISTER_VAULT"
     assert tool_line == f"cd '{WT}' && exec tool --flag && more"
     assert launch.command_file.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_worker_receives_the_vault_this_launch_granted(tmp_path, monkeypatch, granted):
+    """Bug: the worker reads the vault from Orca's environment, a relative selection or a link
+    switched after the grant, so it searches a vault this launch did not grant."""
+    monkeypatch.setenv("PLOT_SESSION_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    launch = Launch("example-notes", "example-notes-one", "", tool="codex")
+    launch.wt = tmp_path / launch.name
+    launch.wt.mkdir()
+    selected = tmp_path / "selected"
+    selected.mkdir()
+    Path("link").symlink_to("selected")
+    if granted:
+        monkeypatch.setenv("SLOPMEISTER_VAULT", "link")
+    else:
+        monkeypatch.delenv("SLOPMEISTER_VAULT", raising=False)
+    workspace.grants(launch)
+    Path("link").unlink()
+    Path("link").symlink_to(launch.name)
+    launch.line = f"cd '{launch.wt}' && env"
+    command.write(launch)
+    terminal = tmp_path / "terminal-vault"
+    terminal.mkdir()
+    result = subprocess.run(
+        ["zsh", "-f", str(launch.command_file)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "SLOPMEISTER_VAULT": str(terminal)},
+    )
+    assert result.returncode == 0, result.stderr
+    found = [line for line in result.stdout.splitlines() if line.startswith("SLOPMEISTER_VAULT=")]
+    assert found == ([f"SLOPMEISTER_VAULT={selected.resolve()}"] if granted else [])
 
 
 CLAUDE_EFFORT = " '--effort' 'high'"

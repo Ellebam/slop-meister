@@ -91,3 +91,56 @@ def test_repository_plot_launches_as_directory(tmp_path, delivery):
         for _, name in AGREEMENTS:
             assert OUTSIDE in (session / name).read_text()
         assert _claude_granted(session, world, output)
+
+
+def _without_vault(world: Machine, **env: str) -> Machine:
+    kept = {key: value for key, value in world.env.items() if key != "SLOPMEISTER_VAULT"}
+    return Machine(world.root, {**kept, **env})
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_session_without_a_vault_starts_without_a_vault_grant(tmp_path, tool):
+    """Bug: a user who set up no vault cannot launch, or the session receives a missing grant."""
+    world = _without_vault(machine(tmp_path))
+    output = launch(world, "example-client", "example-client-nv", "--directory", "--tool", tool)
+    assert "no vault set up" in output.stdout
+    session = world.sessions / "example-client-nv"
+    access = json.loads((session / ".claude/access-settings.json").read_text())
+    expected = {*temporary_roots(world), str(session / ".slopmeister-tmp")}
+    assert codex_writable(session) == expected
+    assert set(access["permissions"].get("additionalDirectories", [])) == expected
+
+
+def _dangling_default(world: Machine) -> dict[str, str]:
+    link = world.root / "home/.slopmeister/vault"
+    link.parent.mkdir()
+    link.symlink_to(world.root / "gone")
+    return {}
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [lambda world: {"SLOPMEISTER_VAULT": str(world.root / "no-vault")}, _dangling_default],
+    ids=["variable", "dangling-link"],
+)
+def test_a_named_vault_that_is_missing_still_stops_the_launch(tmp_path, setup):
+    """Bug: a vault the operator named but lost is silently replaced by a session without one."""
+    world = _without_vault(machine(tmp_path))
+    world = _without_vault(world, **setup(world))
+    result = launch(world, "example-client", "example-client-nv", "--directory", ok=False)
+    assert "vault not found at" in result.stderr
+    assert not (world.sessions / "example-client-nv").exists()
+
+
+def test_a_default_vault_that_cannot_be_inspected_still_stops_the_launch(tmp_path):
+    """Bug: a vault behind a folder without search permission is taken for no vault at all."""
+    world = _without_vault(machine(tmp_path))
+    parent = world.root / "home/.slopmeister"
+    (parent / "vault").mkdir(parents=True)
+    parent.chmod(0o600)
+    try:
+        result = launch(world, "example-client", "example-client-nv", "--directory", ok=False)
+    finally:
+        parent.chmod(0o700)
+    assert "vault not found at" in result.stderr
+    assert not (world.sessions / "example-client-nv").exists()

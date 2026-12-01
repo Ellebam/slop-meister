@@ -353,3 +353,15 @@ def test_glab_is_logged_in_when_one_host_is_despite_the_unused_default_host(tmp_
     assert found.evidence == "glab auth status exited 1, one host is logged in"
     fake_binary(tmp_path, "gh", "echo 'Logged in to h as u'; exit 1")
     assert doctor.cli_login("gh").status == "problem"
+
+
+def test_no_vault_is_ok_until_one_is_named_or_given_history(tmp_path, monkeypatch):
+    """Bug: a machine without a vault reads broken, or a lost vault reads as no vault."""
+    monkeypatch.delenv("SLOPMEISTER_VAULT", raising=False)
+    [row] = doctor._vault(tmp_path, None, False)
+    assert (row.name, row.status) == ("vault", "ok")
+    assert doctor._vault(tmp_path, None, True)[0].status == "problem"
+    assert doctor._vault(tmp_path, str(tmp_path / "missing"), False)[0].status == "problem"
+    (tmp_path / ".slopmeister").mkdir()
+    (tmp_path / ".slopmeister/vault").symlink_to(tmp_path / "gone")
+    assert doctor._vault(tmp_path, None, False)[0].status == "problem"

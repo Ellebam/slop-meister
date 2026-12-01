@@ -1,6 +1,6 @@
 # Working in this vault session
 
-This session works on vault notes and documents. It may run in a repository worktree or a session directory. The vault is at `~/.slopmeister/vault`. Read the project context note below and follow its pointers before searching. The vault owns the project's knowledge and document conventions. Slopmeister's delivered instructions and skills govern this session.
+This session works on vault notes and documents. It may run in a repository worktree or a session directory. The vault is the folder the launch exports as `SLOPMEISTER_VAULT`, by default `~/.slopmeister/vault`. Read the project context note below and follow its pointers before searching. The vault owns the project's knowledge and document conventions. Slopmeister's delivered instructions and skills govern this session.
 
 {{FILL:target}}
 
