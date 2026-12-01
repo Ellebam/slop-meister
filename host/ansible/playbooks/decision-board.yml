@@ -1,0 +1,8 @@
+---
+- name: Install the confined decision board
+  # The deploy task names the machine its clients read, also where the file names a machine `board`.
+  hosts: "{{ decision_board_host | default('board') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - decision_board

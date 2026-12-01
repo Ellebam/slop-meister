@@ -5,10 +5,18 @@ vars:
     slopmeister/__init__.py slopmeister/session/__init__.py
     slopmeister/session/bloom.py slopmeister/session/bloom_storage.py
     slopmeister/session/git_environment.py slopmeister/session/remote_ssh.py
-    slopmeister/session/launch_identity.py
+    slopmeister/session/hosts.py slopmeister/session/launch_identity.py
+  BOARD_ARCHIVE_PATHS: >-
+    slopmeister/__init__.py slopmeister/session/__init__.py
+    slopmeister/session/board.py slopmeister/session/board_actions.py
+    slopmeister/session/board_service.py slopmeister/session/board_store.py
+    slopmeister/session/board_style.py slopmeister/session/board_web.py
+    slopmeister/session/hosts.py slopmeister/session/launch_identity.py
+    slopmeister/session/remote_ssh.py
 
 env:
   GROVE_ARCHIVE_PATHS: '{{.GROVE_ARCHIVE_PATHS}}'
+  BOARD_ARCHIVE_PATHS: '{{.BOARD_ARCHIVE_PATHS}}'
   ANSIBLE_CONFIG: '{{.ROOT_DIR}}/host/ansible/ansible.cfg'
   HOST_INVENTORY: '{{.HOST_INVENTORY | default ""}}'
   HOST_SETTINGS: '{{.HOST_SETTINGS | default ""}}'
@@ -97,7 +105,9 @@ tasks:
           git diff --cached --quiet --no-ext-diff "$revision" -- "$@" || {
             echo 'Host deployment inputs must match HOST_REVISION' >&2; exit 1;
           }
-        untracked=$(git ls-files --others --exclude-standard -- "$@")
+        # Ansible also loads variable files that Git ignores, beside the playbooks and in the roles.
+        untracked=$(git ls-files --others --exclude-standard -- "$@"
+          git ls-files --others -- host/ansible)
         test -z "$untracked" || {
           echo 'Host deployment inputs must match HOST_REVISION; untracked input found' >&2; exit 1;
         }
@@ -128,7 +138,9 @@ tasks:
           git diff --cached --quiet --no-ext-diff "$revision" -- "$@" || {
             echo 'Host deployment inputs must match HOST_REVISION' >&2; exit 1;
           }
-        untracked=$(git ls-files --others --exclude-standard -- "$@")
+        # Ansible also loads variable files that Git ignores, beside the playbooks and in the roles.
+        untracked=$(git ls-files --others --exclude-standard -- "$@"
+          git ls-files --others -- host/ansible)
         test -z "$untracked" || {
           echo 'Host deployment inputs must match HOST_REVISION; untracked input found' >&2; exit 1;
         }
@@ -223,4 +235,208 @@ tasks:
           done < "$scratch/headers"
         done
         printf 'grove:doctor: snapshot %s matches HOST_REVISION; units and loopback checks passed\n' "$checksum"
+        DOCTOR
+
+  board:deploy:
+    desc: Install a reviewed decision board runtime, its notifier and its private HTTPS route
+    cmds:
+      - |
+        bash -eu <<'DEPLOY'
+        : "${HOST_INVENTORY:?Set HOST_INVENTORY to your hosts file}"
+        : "${HOST_SETTINGS:?Set HOST_SETTINGS to your non-secret settings file}"
+        unset TAR_OPTIONS
+        revision=$(git rev-parse --verify --end-of-options "$HOST_REVISION^{commit}")
+        set -- host taskfiles Taskfile.yml pyproject.toml uv.lock uv.toml .python-version
+        git diff --quiet --no-ext-diff "$revision" -- "$@" &&
+          git diff --cached --quiet --no-ext-diff "$revision" -- "$@" || {
+            echo 'Host deployment inputs must match HOST_REVISION' >&2; exit 1;
+          }
+        # Ansible also loads variable files that Git ignores, beside the playbooks and in the roles.
+        untracked=$(git ls-files --others --exclude-standard -- "$@"
+          git ls-files --others -- host/ansible)
+        test -z "$untracked" || {
+          echo 'Host deployment inputs must match HOST_REVISION; untracked input found' >&2; exit 1;
+        }
+        mkdir -p host/.scratch
+        scratch=$(mktemp -d "$PWD/host/.scratch/board.XXXXXXXX")
+        trap 'rm -rf "$scratch"' EXIT
+        read -r -a archive_paths <<< "$BOARD_ARCHIVE_PATHS"
+        git archive --format=tar "$revision" -- "${archive_paths[@]}" > "$scratch/runtime.tar"
+        checksum=$(sha256sum "$scratch/runtime.tar" | cut -d ' ' -f 1)
+        # The play escalates as root, so the client's own reader picks its one machine and Ansible
+        # targets only that machine, from the bytes the reader checked.
+        tar -xf "$scratch/runtime.tar" -C "$scratch" slopmeister/session/hosts.py
+        # Ansible reads host_vars and group_vars beside its inventory, so the checked copy stays there.
+        # Another account that could change or replace the settings, the hosts file, those variables
+        # or a folder above them could choose the machine of the root play.
+        checked=$(python3 - "$HOST_INVENTORY" "$HOST_SETTINGS" "$scratch/settings.yml" \
+          "$scratch/slopmeister/session/hosts.py" <<'PYTHON'
+        import grp, os, pwd, runpy, stat, sys, tempfile
+        inventory, settings, copy, reader = sys.argv[1:5]
+        # Ansible looks beside the folder the kernel opens, so a link followed by .. is resolved first.
+        folder = os.path.realpath(os.path.dirname(os.path.join(os.getcwd(), inventory)))
+        me = pwd.getpwuid(os.getuid()).pw_name
+
+        def others(gid):
+            # Group write is safe in a user's private group, which holds no other account.
+            try:
+                members = set(grp.getgrgid(gid).gr_mem)
+            except KeyError:
+                return True
+            members |= {user.pw_name for user in pwd.getpwall() if user.pw_gid == gid}
+            return bool(members - {me})
+
+        def verify(path, last):
+            info = os.lstat(path)
+            shared = info.st_mode & 0o002 or info.st_mode & 0o020 and others(info.st_gid)
+            # Others cannot rename what they do not own in a sticky folder above an input.
+            if stat.S_ISLNK(info.st_mode) or not last and info.st_mode & stat.S_ISVTX:
+                shared = False
+            if info.st_uid not in (os.getuid(), 0) or shared:
+                sys.exit(f"board:deploy: FAIL another account can write {path}, see docs/agent-hosts.md")
+            return info
+
+        def check(item):
+            # Resolve the path as the kernel does, so each folder and link on the way is checked.
+            pending = os.path.join(os.getcwd(), item).split("/")
+            current, hops = "/", 0
+            verify(current, False)
+            while pending:
+                part = pending.pop(0)
+                if part in ("", "."):
+                    continue
+                if part == "..":
+                    current = os.path.dirname(current)
+                    continue
+                path = os.path.join(current, part)
+                if not stat.S_ISLNK(verify(path, not any(p not in ("", ".") for p in pending)).st_mode):
+                    current = path
+                    continue
+                hops += 1
+                if hops > 40:
+                    raise OSError(f"too many links in {item}")
+                target = os.readlink(path)
+                pending = target.split("/") + pending
+                if target.startswith("/"):
+                    current = "/"
+
+        try:
+            for item in (inventory, settings, folder):
+                check(item)
+            def fail(error):
+                raise error
+
+            for part in ("host_vars", "group_vars"):
+                variables = os.path.join(folder, part)
+                # A link without a target is checked too, since another account may create its target.
+                if not os.path.lexists(variables):
+                    continue
+                check(variables)
+                for top, _, files in os.walk(variables, onerror=fail, followlinks=True):
+                    for item in (top, *(os.path.join(top, name) for name in files)):
+                        check(item)
+            # Ansible folds .. before it follows a link, so it reads a private copy of the checked bytes.
+            # The reviewed reader opens only a regular file, since a named pipe would hold the deploy.
+            with runpy.run_path(reader)["regular"](settings) as source, open(copy, "xb") as target:
+                target.write(source.read())
+            handle, path = tempfile.mkstemp(".json", ".decision-board-hosts.", folder)
+        except (OSError, ValueError) as error:
+            sys.exit(f"board:deploy: FAIL {error}")
+        os.close(handle)
+        print(path)
+        PYTHON
+        )
+        trap 'rm -rf "$scratch" "$checked"' EXIT
+        alias=$(python3 - "$scratch/slopmeister/session/hosts.py" "$HOST_INVENTORY" "$checked" <<'PYTHON'
+        import runpy, sys
+        from pathlib import Path
+        try:
+            found = runpy.run_path(sys.argv[1])["named"](Path(sys.argv[2]), "board", Path(sys.argv[3]))
+        except (OSError, ValueError) as error:
+            sys.exit(f"board:deploy: FAIL {error}")
+        if found is None:
+            sys.exit("board:deploy: FAIL the hosts file names no machine for the board")
+        print(found)
+        PYTHON
+        )
+        # JSON keeps a checkout path with spaces in one value, where key=value would split it.
+        payload=$(python3 -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' \
+          decision_board_archive "$scratch/runtime.tar" decision_board_archive_sha256 "$checksum" \
+          decision_board_host "$alias")
+        # Where Ansible reads the file differently from the reader, it selects no machine and fails.
+        # A file it cannot parse would otherwise leave only its implicit localhost.
+        ANSIBLE_HOST_PATTERN_MISMATCH=error ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=true \
+          uv run --locked --group host ansible-playbook -i "$checked" \
+            -e "@$scratch/settings.yml" -e "$payload" host/ansible/playbooks/decision-board.yml
+        DEPLOY
+
+  board:doctor:
+    desc: Check reviewed decision board snapshot bytes, both units and the agent socket on its Linux host
+    env:
+      BOARD_ENTRY: '{{.BOARD_ENTRY | default "/usr/local/bin/decision-board"}}'
+      BOARD_PYTHON: '{{.BOARD_PYTHON | default "/usr/bin/python3.14"}}'
+    cmds:
+      - |
+        bash -eu <<'DOCTOR'
+        refuse() { printf 'board:doctor: FAIL %s\n' "$1" >&2; exit 1; }
+        [ "$(uname -s)" = Linux ] || refuse 'prerequisite: run on the decision board Linux host'
+        for unit in decision-board.service decision-board-notify.service; do
+          [ "$(systemctl show "$unit" -p LoadState --value)" = loaded ] ||
+            refuse "prerequisite: $unit is not installed"
+          # One call with both units succeeds when either is active.
+          systemctl is-active --quiet "$unit" || refuse "$unit is inactive"
+        done
+        entry=$BOARD_ENTRY
+        [ -f "$entry" ] && [ "$entry" = "$(realpath -- "$entry")" ] ||
+          refuse 'entry is missing, relative or linked'
+        revision=$(git rev-parse --verify --end-of-options "$HOST_REVISION^{commit}")
+        umask 077
+        mkdir -p host/.scratch
+        scratch=$(mktemp -d "$PWD/host/.scratch/board-doctor.XXXXXXXX")
+        trap 'rm -rf "$scratch"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        git show "$revision:host/ansible/roles/decision_board/templates/decision-board.j2" > "$scratch/entry"
+        # The installed entry may differ from the reviewed one only in BOARD_PYTHON and its snapshot.
+        snapshot=$(python3 - "$scratch/entry" "$entry" "$BOARD_PYTHON" <<'PYTHON'
+        import re, sys
+        from pathlib import Path
+        reviewed, installed = (Path(name).read_text().splitlines() for name in sys.argv[1:3])
+        marker = "{{ "{{" }} decision_board_root {{ "}}" }}/{{ "{{" }} decision_board_archive_sha256 {{ "}}" }}"
+        row = next(index for index, line in enumerate(reviewed) if marker in line)
+        before, after = reviewed[row].split(marker)
+        line = installed[row] if len(installed) == len(reviewed) else ""
+        path = line[len(before) : len(line) - len(after)]
+        same = installed[1:row] + installed[row + 1 :] == reviewed[1:row] + reviewed[row + 1 :]
+        if (
+            not same
+            or not line.startswith(before)
+            or not line.endswith(after)
+            or installed[0] != "#!" + sys.argv[3]
+            or not re.fullmatch(r"/[^\"\\\x00-\x1f]*/[a-f0-9]{64}", path)
+            or ".." in Path(path).parts
+        ):
+            sys.exit("board:doctor: FAIL entry differs from the reviewed entry")
+        print(path)
+        PYTHON
+        )
+        [ -d "$snapshot" ] && [ "$snapshot" = "$(realpath -- "$snapshot")" ] ||
+          refuse 'snapshot is missing or linked'
+        unset TAR_OPTIONS
+        read -r -a archive_paths <<< "$BOARD_ARCHIVE_PATHS"
+        git archive --format=tar "$revision" -- "${archive_paths[@]}" > "$scratch/runtime.tar"
+        checksum=$(sha256sum "$scratch/runtime.tar" | cut -d ' ' -f 1)
+        [ "${snapshot##*/}" = "$checksum" ] || refuse 'entry digest differs from HOST_REVISION'
+        mkdir "$scratch/expected"
+        tar -xf "$scratch/runtime.tar" -C "$scratch/expected"
+        for tree in "$snapshot" "$scratch/expected"; do
+          special=$(find "$tree" -mindepth 1 ! -type d ! -type f -print -quit) || refuse 'snapshot cannot be inspected'
+          [ -z "$special" ] || refuse 'snapshot contains a linked or nonregular member'
+        done
+        diff -qr --no-dereference -- "$scratch/expected" "$snapshot" >/dev/null ||
+          refuse 'snapshot members or bytes differ from the reviewed archive'
+        # The notifier's read-only call lists pending notices and never an answer.
+        reply=$(printf '{"op": "pending"}\n' | "$entry" request) || refuse 'the agent socket did not answer'
+        printf '%s\n' "$reply" | grep -Eq '^\{"pending": \[.*\]\}$' || refuse 'the agent socket did not answer'
+        printf 'board:doctor: snapshot %s matches HOST_REVISION; units and agent socket checks passed\n' "$checksum"
         DOCTOR

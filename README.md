@@ -85,11 +85,15 @@ Follow [project onboarding](docs/context-layer.md#onboard-a-project). The invent
 
 ## Approvals, pages and the phone
 
-Secrets use two tiers on macOS and Ubuntu. Tier one resolves through a local 1Password service account. Tier two needs your instruction for the command and Home Assistant approval. Both tokens stay on each workstation. This is a guardrail for cooperative agents, not isolation from an agent running as your user. Home Assistant and Grove need **Linux**; Grove's pinned binary currently targets x86-64. [Host setup](host/README.md) owns their deployment.
+Secrets use two tiers on macOS and Ubuntu. Tier one resolves through a local 1Password service account. Tier two needs your instruction for the command and Home Assistant approval. Both tokens stay on each workstation. This is a guardrail for cooperative agents, not isolation from an agent running as your user. Home Assistant, Grove and the decision board need **Linux**; Grove's pinned binary currently targets x86-64. [Host setup](host/README.md) owns their deployment.
 
 The 1Password desktop integration is the second route. You can order it for an exact command in any session, including when Home Assistant is unavailable. [Secret requests](docs/1password-access.md) explains setup, approvals and limits.
 
 Workers can [sign into websites in dedicated Chrome profiles](docs/browser-login.md) under the existing secret-tier rules. Each task opens its own tab in the selected profile. [Item metadata search](docs/1password-access.md#item-metadata) finds 1Password item titles without reading values. Metadata search always requires your explicit instruction and a Home Assistant approval.
+
+The optional [decision board](docs/board.md) is one private page where you answer agent questions once, also from the phone. Agents post each question there first and pick up your answer by its number. Without a board they ask as before. Onboarding asks whether you want it and on which machine it runs.
+
+[![The decision board lists two open agent questions and shows the newest with its recommendation and options.](assets/decision-board.png)](assets/decision-board.png)
 
 [Phone access](docs/phone-access.md) covers the Claude app and Orca Mobile. [Context Meter](https://github.com/Ellebam/orca-context-meter), our Orca plugin, shows how full every agent's context is. Install it with `orca plugin install Ellebam/orca-context-meter`. Tailscale provides private access to the optional Linux services. Pairing, certificates and real approvals need checks on your own devices.
 

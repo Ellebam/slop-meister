@@ -70,6 +70,18 @@ The desktop integration is the second route, including a workstation without the
 
 Grove is optional Linux hosting for Bloom pages. Follow `host/README.md` and the Grove section of `docs/agent-hosts.md`. Enable publication only for plots with the intended permission. Follow `docs/remote-dispatch.md` for the dedicated SSH route from a macOS client to the Linux services. Keep host aliases and access facts in private settings and the vault.
 
+## Decision board
+
+The decision board is optional. Ask whether the operator wants one page for agent questions, also on the phone, and which Linux machine runs it. Skip this section otherwise. Read `docs/board.md` for what the board does and what its machine needs.
+
+1. On every machine that runs sessions, write its alias on one line to `~/.config/slopmeister/host`. Copy `examples/hosts.json` to `~/.config/slopmeister/hosts.json`, replace the example names, put the board's machine in the group `board`, run `chmod 600` on both files, `chmod 700` on their folder and `chmod go-w ~/.config`. `docs/agent-hosts.md` owns both files.
+2. Follow the Decision board section of `host/README.md` for the settings, kept at mode 600 in a folder only you can write, the reviewed `task host:board:deploy` and the tailnet policy grant for port 8445. The deployment needs administrator rights on the board's machine and the operator's order.
+3. On the board's machine, run `task host:board:doctor HOST_REVISION=<reviewed-commit>` and explain each failure with its line.
+4. For each other machine, follow `docs/remote-dispatch.md` for its SSH route to the board's machine, and pair it in Orca on the board's machine under its alias.
+5. Finish with one test question from each machine. Write `{"title": "Board test from <alias>", "options": ["It works", "It does not work"]}` to a file in your scratch directory and post it with the `board` skill's `post` command and your own Orca Run. Give the operator the printed link and wait for the notice. `pickup` must then print the operator's answer. Where the settings name a device, post one more test question for each named device and answer it from that device, and `pickup` must show `answer.source` `"mac"` or `"phone"` for it. An answer without that field proves only the sign-in. A machine without a hosts file must instead print that no decision board is set up.
+
+Report the sign-in from the phone and the notice mail as checked only after this test question passed on that machine.
+
 ## Phone access and dispatch
 
 Choose either or both phone routes in `docs/phone-access.md`. The Claude app uses the named phone-service entry above, after interactive Remote Control consent. Orca Mobile uses the pairing steps in Orca setup, with Relay and the optional faster tailnet path. Verify the phone away from Wi-Fi and record what remains unproven. Desktop login is still needed for Orca on either system.

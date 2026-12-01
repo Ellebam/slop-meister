@@ -5,3 +5,6 @@ all:
       hosts:
         syntax_only:
           ansible_connection: local
+    board:
+      hosts:
+        syntax_only:

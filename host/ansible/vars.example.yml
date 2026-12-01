@@ -2,3 +2,7 @@
 # Non-secret settings only. Replace the identities before deployment.
 grove_publisher: operator
 home_assistant_time_zone: Etc/UTC
+# Decision board, only for `task host:board:deploy`. See docs/board.md.
+decision_board_operator: operator@example.invalid
+decision_board_agent: operator
+decision_board_orca_workspace: /home/operator/slop-meister

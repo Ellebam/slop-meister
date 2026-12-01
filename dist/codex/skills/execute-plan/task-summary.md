@@ -15,7 +15,7 @@ The operator is the first reader. They read on a phone, between many sessions, a
 
 Reviewer detail follows the summary under **Details**. The operator can stop reading before it.
 
-For one or two open operator decisions, keep each recommendation and the pros and cons per option in chat. Use short option lines under Details when needed. Cut background before decision content to meet the word limits. For three or more, follow [Bloom's decision-page form](../bloom/SKILL.md#decision-pages) by standing request. Your call directs the operator to the page link and one numbered line per decision under Details. Put the options and exact publication text on the page.
+Where the decision board is set up, post each open operator decision on the [board](../board/SKILL.md) first and name its number and the board link in Your call. The chat message keeps each recommendation and the pros and cons per option, with or without a board. Use short option lines under Details when needed. Cut background before decision content to meet the word limits. Where no board is set up, three or more open decisions follow [Bloom's decision-page form](../bloom/SKILL.md#decision-pages) by standing request. Your call then directs the operator to the page link and one numbered line per decision under Details. Put the options and exact publication text on the page.
 
 ## The opening message
 

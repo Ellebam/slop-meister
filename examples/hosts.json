@@ -1,0 +1,19 @@
+{
+  "all": {
+    "children": {
+      "agent_hosts": {
+        "hosts": {
+          "agent-host": {
+            "ansible_host": "agent-host.example.invalid",
+            "ansible_user": "operator"
+          }
+        }
+      },
+      "board": {
+        "hosts": {
+          "agent-host": {}
+        }
+      }
+    }
+  }
+}

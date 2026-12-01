@@ -19,6 +19,7 @@ SKILL_PROGRAMS = {
     "plot-session": ("context_redispatch", "slopmeister.session.context_redispatch"),
     "browser-login": ("browser", "slopmeister.session.browser_login"),
     "bloom": ("bloom", "slopmeister.session.bloom"),
+    "board": ("board", "slopmeister.session.board"),
     "ci-rerun": ("ci_rerun", "slopmeister.session.ci_rerun"),
     "ship": ("ship", "slopmeister.session.ship"),
     "vault-todos": ("vault_todos", "slopmeister.session.vault_todos"),

@@ -1,5 +1,19 @@
 # Releases
 
+## Upgrading to 0.8.0
+
+The [decision board](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/board.md) is a new optional part. It is one private page where you answer agent questions once, also from the phone. Where it is set up, sessions post each operator question there first and pick up the answer by its number. Without it, sessions ask as before.
+
+To set it up, tell an agent in the checkout to onboard the decision board, or follow the Decision board section of the [workstation skill](https://github.com/Ellebam/slop-meister/blob/v0.8.0/src/skills/workstation/SKILL.md#decision-board). The new [hosts file](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/agent-hosts.md#the-hosts-file) names the machine that runs it, and `task host:board:deploy` installs it there. The board is served on port 8445 of that machine's tailnet name through Tailscale Serve, as Grove uses 8443, and not as a Tailscale Service. Merge the port into your tailnet policy as the example shows.
+
+Remote dispatch, Bloom and the board now share one check of the [SSH route](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/remote-dispatch.md). It refuses the route when another account can write `~/.ssh/slopmeister-remote.conf` or a folder on the way to it, also through links. If a remote launch now stops with "unsafe SSH route", the message names the file or folder that another account can write. Check the owner of that path and remove the write permission of the group and others, for example with `chmod go-w <path>`. For the route itself that is `chmod 700 ~/.ssh` and `chmod 600 ~/.ssh/slopmeister-remote.conf`. The route file must now hold every setting itself. If the message says it must not include another file, copy the settings of the included file into it and remove the `Include` line.
+
+The Home Assistant, Grove and board deployments now refuse any untracked file under `host/ansible`, also one Git ignores, because Ansible would load it. Keep host settings in the file that `HOST_SETTINGS` names.
+
+Run `task home:install` for the changed global instructions and start fresh workers for the changed fixed instructions and the new `board` skill.
+
+The automated checks drive the board, its page in headless Chrome, the deployment role and its doctor with synthetic state. The sign-in through a real tailnet, the device check with real node IDs and the notice through a paired Orca environment were not checked on real accounts. Check them with the test question at the end of onboarding. `task test:live`, the smoke with two real sessions, was not run for this release.
+
 ## Upgrading to 0.7.0
 
 Follow one shop search task from setup to testing acceptance in the illustrated quick start and walkthrough.

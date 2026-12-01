@@ -47,7 +47,7 @@ Read the session's repository list through `repository status` in the invoking S
 
 Run `prune` on your draft plan. Follow [task summary](../execute-plan/task-summary.md), check the exact opening reply and send that checked text unchanged. In Details, give the first acceptance command, its expected result and the notes path.
 
-When three or more operator decisions are open, use one [Bloom decision page](../bloom/SKILL.md#decision-pages) by standing request. Link it in Details with one line per decision. This is still the one plan question, and source edits still wait for the answer. One or two decisions stay in chat with a recommendation and pros and cons per option.
+Where the decision board is set up, post each open operator decision on the [board](../board/SKILL.md) first and name each number and the board link in Details. Elsewhere, when three or more operator decisions are open, use one [Bloom decision page](../bloom/SKILL.md#decision-pages) by standing request. Link it in Details with one line per decision. This is still the one plan question, and source edits still wait for the answer. One or two decisions stay in chat with a recommendation and pros and cons per option.
 
 Under a valid grant of [Night mode](../plot-session/SKILL.md#night-mode), you or your own wave's manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue to plan review. Do not label it as the operator's answer. Otherwise stop until the operator answers. This is the spine's one plan question.
 

@@ -1,8 +1,22 @@
 """Deterministic coverage for the live sow smoke helpers."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from tests.live.test_sow_smoke import environment, opening_faults
+
+
+def test_smoke_stops_before_any_session_where_the_hosts_file_names_a_board():
+    """Bug: the smoke kept the real home, so its question reached the operator's board over SSH."""
+    assert environment()
+    file = Path.home() / ".config/slopmeister/hosts.json"
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    file.write_text(json.dumps({"all": {"children": {"board": {"hosts": {"proof-a": {}}}}}}))
+    file.chmod(0o600)
+    with pytest.raises(pytest.exit.Exception, match="names a decision board machine"):
+        environment()
 
 
 def test_this_computer_only_is_a_local_option():

@@ -1,6 +1,6 @@
 # Agent machines
 
-Slopmeister supports agent workstations on macOS and Ubuntu. One workstation is enough. The optional Home Assistant and Grove layer needs Linux, and its pinned Grove binary is x86-64. Each machine owns the sessions it runs. The installer and doctor implement the platform-specific parts of this contract.
+Slopmeister supports agent workstations on macOS and Ubuntu. One workstation is enough. The optional Home Assistant, Grove and decision board layer needs Linux, and its pinned Grove binary is x86-64. Each machine owns the sessions it runs. The installer and doctor implement the platform-specific parts of this contract.
 
 [Overview](../README.md) · [All documentation](README.md)
 
@@ -54,6 +54,14 @@ Each workstation holds the two tier tokens and the Home Assistant route in owner
 ## Browser prerequisites
 
 [Browser login](browser-login.md) requires running Chrome with the Playwright Extension, installed Node and the pinned page tool from `task browser:install`. The operator configures the extension token and its secret tier. Login commands open task tabs in the operator's Chrome. Onboarding never installs the extension or imports a certificate without an order.
+
+## The hosts file
+
+`~/.config/slopmeister/hosts.json` names the machines of a setup and the one machine that runs each optional part. It is an Ansible inventory in JSON, so the [deployment tasks](../host/README.md) and the session clients read the same file. Copy [the example](../examples/hosts.json) and replace its names. Each optional part has one group, declared under `all` or beside it but not in both places, and its one host is the machine that runs the part. The `all` group itself may be left out, as Ansible allows. The Home Assistant and Grove deployments use no group of their own and deploy to every machine in `agent_hosts`. The group `board` names the machine of the [decision board](board.md). A part with no group or no host is not set up. A machine without a hosts file has no part set up, whatever the modes of the folders above it. On a single machine, every group names that machine, and its entry carries `"ansible_connection": "local"` for a deployment to itself.
+
+`~/.config/slopmeister/host` holds this machine's own alias on one line. An alias has lowercase letters, digits and hyphens, at most 32 characters, and starts with a letter or a digit. A client compares it with the part's host. On that machine it uses the local service. On another it uses the alias as the `Host` name of the pinned SSH route in `~/.ssh/slopmeister-remote.conf`, which [remote dispatch](remote-dispatch.md) owns.
+
+Each machine keeps its own copy of both files. A client refuses a hosts file, or an alias file once the hosts file names a machine for the part, that another account can write or replace through a folder on its way from the home folder, also through links, a damaged file, a file that is not a regular file, a link without a target and a part group with more than one machine or a nested group. The board's deploy task applies the same reader before it runs. It also refuses when another account can write or replace the settings file, the `host_vars` and `group_vars` beside the hosts file, each link on the way to them or a folder above any of them, because Ansible reads a machine's address from them. Keep both files at mode 600 in a folder only you can write. It never reads those as "not set up". Keep real host names and logins in these private files and out of the checkout.
 
 ## Grove
 
