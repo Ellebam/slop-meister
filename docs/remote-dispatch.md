@@ -47,7 +47,7 @@ A successful connection exits zero. A LAN connection with this key is deliberate
 
 ## Dispatch from the Mac
 
-Complete [workstation setup](../src/skills/workstation/SKILL.md) on the target first. It needs its repositories, logins, vault, zsh and Slopmeister checkout at the neutral default `~/dev/slop-meister`. Configure the operator's Tailscale policy to admit this client to the intended SSH endpoint. The [host guide](../host/README.md#home-assistant-and-private-https) separately owns HA/Grove HTTPS and does not grant SSH access. No launch copies source code, credentials or session state between machines. The remote checkout supplies each worker's fixed configuration and keeps its delivery evidence and claim records.
+Complete [workstation setup](../src/skills/workstation/SKILL.md) on the target first. It needs its repositories, logins, the vault where one is used, zsh and Slopmeister checkout at the neutral default `~/dev/slop-meister`. Configure the operator's Tailscale policy to admit this client to the intended SSH endpoint. The [host guide](../host/README.md#home-assistant-and-private-https) separately owns HA/Grove HTTPS and does not grant SSH access. No launch copies source code, credentials or session state between machines. The remote checkout supplies each worker's fixed configuration and keeps its delivery evidence and claim records.
 
 In agent-host's Orca, enable external worktrees for each repository used by the launcher. For an existing repository, run `orca-ide repo set --repo path:<absolute-repository> --external-worktree-visibility show` on agent-host. Hidden external worktrees can leave a live worker absent from workspace status.
 

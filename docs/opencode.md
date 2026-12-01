@@ -10,7 +10,7 @@ Export each referenced variable in `~/.zshenv`, not only in `~/.zshrc`. Agents a
 
 ## What a session receives
 
-OpenCode reads the Codex delivery, `AGENTS.md` and `.agents/skills`. The launcher sets `OPENCODE_DISABLE_CLAUDE_CODE=1` and passes the rendered permission map through `OPENCODE_CONFIG_CONTENT`. The map comes from `src/permissions.toml`, `src/github-permissions.toml` and `src/native-permissions.toml`. The worker may use its granted directories without asking and keeps the operator's OpenCode plugins. It never uses `--auto`.
+OpenCode reads the Codex delivery, `AGENTS.md` and `.agents/skills`. The launcher sets `OPENCODE_DISABLE_CLAUDE_CODE=1` and passes the rendered permission map through `OPENCODE_CONFIG_CONTENT`, with the global rules that `task home:install` writes to `~/.codex/AGENTS.md` as its `instructions`. The map comes from `src/permissions.toml`, `src/github-permissions.toml` and `src/native-permissions.toml`. The worker may use its granted directories without asking and keeps the operator's OpenCode plugins. It never uses `--auto`.
 
 The shared spine requires an independent plan review and diff check. Those routes support Claude and Codex directions only. An OpenCode worker cannot complete that automatic spine path. The former separate OpenCode tester is removed.
 
@@ -25,7 +25,7 @@ The tab runs `opencode <workspace> --prompt "$(cat <kickoff file>)"`. Without `-
 
 A repository plot must declare both commit and shipping permission as `allow`. Otherwise the launcher refuses before preparation and names the denied permission. This also applies when that plot is launched with `--directory`. Use Claude or Codex for a denied plot. An admitted OpenCode worker still lacks native approval for direct `git push`, unlike Claude and Codex. Admission does not establish full Git permission parity.
 
-Delivery is proven from OpenCode's own store. The launcher finds the one session whose directory is exactly the workspace, created after the launch and whose first prompt is the kickoff with only the fixed inbox-failure notice permitted, through `opencode session list --format json` and `opencode export <id>`. It writes a reduced receipt, never the conversation, to `<state>/<name>.opencode.jsonl`, and the claim check reads that receipt. The report prints `resume: cd <workspace> && opencode -s <id>`.
+Delivery is proven from OpenCode's own store. The launcher finds the one session whose directory is exactly the workspace, created after the launch and whose first prompt is the kickoff with only the fixed inbox-failure notice permitted, through `opencode session list --format json` and `opencode export <id>`. It writes a reduced receipt, never the conversation, to `<state>/<name>.opencode.jsonl`, and the claim check reads that receipt. The report prints a `resume:` command. Run that printed command, because it restores the launch's permission map, global rules and vault.
 
 The occupant census counts an `opencode` process whose working directory is inside the workspace. `opencode serve`, `web` and `acp` servers and OpenCode sessions in other directories are not occupants.
 

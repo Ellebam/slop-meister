@@ -44,13 +44,17 @@ Native approval, saved permissions and operator-only actions stay in force. Sign
 
 ## The knowledge base
 
-The Markdown vault at `~/.slopmeister/vault` owns field environments, decisions and corrections. Obsidian is the preferred editor. Files and external Git history remain authoritative. Before answering about a field, infrastructure, an operator tool or a past decision, run:
+The Markdown vault at `~/.slopmeister/vault` owns field environments, decisions and corrections. Obsidian is the preferred editor. Files and external Git history remain authoritative. Before answering about a field, infrastructure, an operator tool or a past decision, search your plot's field and the shared areas:
 
 ```bash
-rg -il --glob '*.md' '<keyword one>|<keyword two>' "${SLOPMEISTER_VAULT:-$HOME/.slopmeister/vault}"
+rg -il --glob '*.md' --glob '!retros' --glob '!retro-log.md' --glob '!_archived' -e '<keyword one>|<keyword two>' "${SLOPMEISTER_VAULT:-$HOME/.slopmeister/vault}"/{fields/<field>,knowledge,_system}
 ```
 
-Open matching notes before answering. With no match, use your knowledge and say the vault had nothing. Never use private memory. The vault is the only memory. Put durable facts in the owning vault note. Verify field direction in its owning context and linked notes.
+Search retros or `_archived` only for a task about them. The dispatcher, the weekly measurement and slopmeister plot sessions may search the whole vault. A session in a client field searches, lists or reads another client's field only on the operator's order.
+
+Before opening a match, run `wc -c <note>`. Over 8 KB, run `rg -n '^#{2,6} ' <note>`, read to the first listed heading, then only the needed section, at most 8 KB per read. With no match, use your knowledge and say the searched vault areas had nothing. Never use private memory. The vault is the only memory. Put durable facts in the owning vault note. Verify field direction in its owning context and linked notes.
+
+The vault is optional. Where none is set up, the launch grants none. Work from the repository and its documents, skip every vault step in these rules, your plot and your skills, and say that no vault exists when an answer needed one.
 
 Slopmeister supplies instructions and skills. The vault supplies knowledge and conventions through `fields/<plot>/CONTEXT.md` and `_system/guidelines/README.md`. Read the relevant topic before a deliverable. Follow `_system/guidelines/retrieval.md` for retrieval traps. Never load vault-local agreements, skills or command stubs as configuration. The delivered skill list is authoritative.
 

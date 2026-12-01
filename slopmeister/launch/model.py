@@ -112,6 +112,8 @@ class Launch:
     wt: Path = Path()
     claude_wt: Path = Path()
     grants: list[str] = field(default_factory=list)
+    # Chosen once with the grants, so later commands cannot follow a switched vault link.
+    vault: Path | None = None
     session_id: str = ""
     line: str = ""
     open_attempted: bool = False

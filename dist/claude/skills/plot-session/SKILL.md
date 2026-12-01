@@ -29,7 +29,7 @@ For remote workers, add `--host <dedicated-ssh-alias>` before `--`, including on
 
 For fresh repository workers, follow [Choose the worker command](dispatcher.md#choose-the-worker-command) before launching. The plain launcher refuses an unslotted spine launch for a resource-declaring plot and prints the slot retry with the same name and options.
 
-Read the plot's vault context first, then pass a repository only when it or the brief names an owning source repository, otherwise the launcher uses the plot's declared default. A plot without a default keeps the two-positional directory form. A directory session lives in `~/.slopmeister/sessions/<name>` with an empty `<name>-NOTES.md`, and receives vault access through Claude's `permissions.additionalDirectories` or the `writable_roots` of the workspace `.codex/config.toml`.
+Read the plot's vault context first, then pass a repository only when it or the brief names an owning source repository, otherwise the launcher uses the plot's declared default. A plot without a default keeps the two-positional directory form. A directory session lives in `~/.slopmeister/sessions/<name>` with an empty `<name>-NOTES.md`, and, where a vault is set up, receives vault access through Claude's `permissions.additionalDirectories` or the `writable_roots` of the workspace `.codex/config.toml`.
 
 For several repositories in the same plot, repeat `--repository <main-checkout>` before the native `--` separator. The first repository remains the session root. Companions live under its ignored `.slopmeister-repos/`, on the same task branch name. Use the session's existing slot and approval rules. Each member retains its own saved permission, remote and Git identity. OpenCode does not support this option.
 

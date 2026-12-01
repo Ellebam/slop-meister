@@ -41,7 +41,7 @@ Root `*-NOTES.md` task notes are hidden from Git by an exclusion rule every new 
 
 ## File access and trust
 
-Every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and the dispatcher gets the invoking checkout. Claude receives the grants in the protected `.claude/access-settings.json` as `permissions.additionalDirectories`, Codex as `writable_roots` in the workspace `.codex/config.toml`. A grant is file access, never permission to load vault configuration as instructions.
+Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and the dispatcher gets the invoking checkout. Claude receives the grants in the protected `.claude/access-settings.json` as `permissions.additionalDirectories`, Codex as `writable_roots` in the workspace `.codex/config.toml`. A grant is file access, never permission to load vault configuration as instructions.
 
 See [session repositories](#repositories) for initial and later additions. Companions use the existing workspace access and plot rules.
 

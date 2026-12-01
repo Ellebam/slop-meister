@@ -1,5 +1,15 @@
 # Releases
 
+## Upgrading to 0.9.0
+
+The vault is now optional. Without `SLOPMEISTER_VAULT` and with nothing at `~/.slopmeister/vault`, a launch and the dispatcher start without a vault grant, and sessions work from their repository. The doctor reports `vault` as ok with no vault set up, unless vault history is set up or `--vault` names a folder. A `SLOPMEISTER_VAULT` that names a missing folder, or a link at the default place that points nowhere, still stops the launch with "vault not found".
+
+Worker sessions now search only their own field, `knowledge/` and `_system/`, without retros, and read a note over 8 KB by section. The dispatcher, the weekly measurement and Slopmeister plot sessions still search the whole vault. Create `knowledge/` in your own vault, as in the [example vault](https://github.com/Ellebam/slop-meister/blob/v0.9.0/examples/vault/knowledge/_INDEX.md), and move reference that serves several fields there. The search fails while that folder is missing.
+
+Run `task home:install -- .claude/CLAUDE.md .codex/AGENTS.md`, which writes the normal home locations. In a relocated `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, link the rules file to the installed copy. Start fresh workers.
+
+Tests cover launches with and without a vault. `task test:live`, the smoke with two real sessions, was not run.
+
 ## Upgrading to 0.8.0
 
 The [decision board](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/board.md) is a new optional part. It is one private page where you answer agent questions once, also from the phone. Where it is set up, sessions post each operator question there first and pick up the answer by its number. Without it, sessions ask as before.

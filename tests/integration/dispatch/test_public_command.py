@@ -176,3 +176,31 @@ def test_dispatch_line_carries_the_sleep_guard_of_its_system(tmp_path, platform,
         assert result.returncode == 0, result.stdout + result.stderr
         assert guard in result.stdout
         assert ("caffeinate" in result.stdout) == (platform == "darwin")
+
+
+def test_dispatcher_without_a_vault_grants_only_the_checkout(tmp_path):
+    """Bug: the dispatcher refuses a machine with no vault, or grants a path that does not exist."""
+    world = machine(tmp_path)
+    world.env.pop("SLOPMEISTER_VAULT")
+    result = _run(world, "claude", "no-vault", "--model", "fixture-model")
+    assert result.returncode == 0, result.stdout + result.stderr
+    workspace = _reported(result.stdout, "prepared directory")
+    grants = json.loads((workspace / ".claude/access-settings.json").read_text())
+    expected = {str(ROOT.resolve()), *temporary_roots(world), str(workspace / ".slopmeister-tmp")}
+    assert set(grants["permissions"]["additionalDirectories"]) == expected
+    assert codex_writable(workspace) == expected
+
+
+def test_dispatcher_stops_when_the_named_vault_is_missing(tmp_path):
+    """Bug: a vault the operator named but lost is silently replaced by no vault."""
+    world = machine(tmp_path)
+    result = _run(
+        world,
+        "claude",
+        "lost-vault",
+        "--model",
+        "fixture-model",
+        SLOPMEISTER_VAULT=str(tmp_path / "no-vault"),
+    )
+    assert result.returncode != 0
+    assert "vault not found at" in result.stdout + result.stderr

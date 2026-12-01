@@ -1,5 +1,6 @@
 """Dispatcher parsing preserves its optional name and model surface."""
 
+import shlex
 import subprocess
 
 import pytest
@@ -253,3 +254,78 @@ def test_dispatcher_keeps_the_operators_own_store(tmp_path, monkeypatch):
     assert store == (tmp_path / "own").resolve() / ".claude.json"
     assert env["CLAUDE_CONFIG_DIR"] == str((tmp_path / "own").resolve())
     assert "ORCA_CLAUDE_INJECTED_CONFIG_DIR" not in env
+
+
+def test_dispatcher_runs_with_the_absolute_vault_it_granted(tmp_path, monkeypatch):
+    """Bug: a relative or linked vault is granted, then lost when the dispatcher moves."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "selected").mkdir()
+    (tmp_path / "link").symlink_to("selected")
+    monkeypatch.setenv("SLOPMEISTER_VAULT", "link")
+    monkeypatch.setenv("DISPATCH_STATE_DIR", str(tmp_path / "state"))
+    installed = []
+    monkeypatch.setattr(cli, "_trust", lambda tool, workspace: (tmp_path / "store", {}))
+    monkeypatch.setattr(cli, "_install", lambda tool, trust, roots: installed.append(roots[1]))
+    monkeypatch.setattr(cli, "_kickoff", lambda *args: "text")
+    monkeypatch.setattr(cli.command, "prefix", lambda settings, workspace: ["tool"])
+    env = cli._prepare(command.Settings("claude", "vault", ""))[4]
+    assert installed == [(tmp_path / "selected").resolve()]
+    assert env["SLOPMEISTER_VAULT"] == str((tmp_path / "selected").resolve())
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_printed_dispatch_line_keeps_the_prepared_vault(tmp_path, monkeypatch, capsys, granted):
+    """Bug: the printed launch line, run in another terminal, takes that terminal's vault."""
+    workspace, kickoff = tmp_path / "workspace", tmp_path / "kickoff.md"
+    workspace.mkdir()
+    kickoff.write_text("text")
+    selected = tmp_path / "selected"
+    env = {"SLOPMEISTER_VAULT": str(selected)} if granted else {}
+    prepared = (workspace, kickoff, "text", ["printenv", "SLOPMEISTER_VAULT"], env)
+    monkeypatch.setattr(cli, "_prepare", lambda settings: prepared)
+    monkeypatch.setenv("DISPATCH_NO_LAUNCH", "1")
+    assert cli.main(["claude", ""]) == 0
+    printed = capsys.readouterr().out.splitlines()
+    line = next(row for row in printed if " && exec " in row)
+    shell = {"PATH": "/usr/bin:/bin", "SLOPMEISTER_VAULT": str(tmp_path / "other")}
+    result = subprocess.run(["sh", "-c", line], capture_output=True, text=True, env=shell)
+    assert result.stdout.splitlines()[:1] == ([str(selected)] if granted else [])
+
+
+@pytest.mark.parametrize("selection", ["selected", "none", "missing"])
+def test_open_carries_the_callers_vault_into_orca(tmp_path, monkeypatch, selection):
+    """Bug: the opened dispatcher takes its vault from Orca, not from the caller's choice."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "selected").mkdir()
+    if selection == "none":
+        monkeypatch.delenv("SLOPMEISTER_VAULT", raising=False)
+    else:
+        monkeypatch.setenv("SLOPMEISTER_VAULT", selection)
+    created = []
+    monkeypatch.setattr(
+        cli,
+        "terminal",
+        SimpleNamespace(
+            ready=lambda: True,
+            register=lambda repo: None,
+            create=lambda *args: created.append(args[-1]) or "term_vault",
+        ),
+    )
+    settings = command.Settings("codex", "phone-codex", "")
+    if selection == "missing":
+        with pytest.raises(SlopmeisterError, match="vault not found"):
+            cli._open(settings)
+        assert created == []
+        return
+    assert cli._open(settings) == 0
+    line = shlex.split(created[0])[2]
+    probe = line.replace("'task' 'dispatch' '--'", "'printenv' 'SLOPMEISTER_VAULT' #")
+    assert probe != line
+    terminal = {"PATH": "/usr/bin:/bin", "SLOPMEISTER_VAULT": str(tmp_path / "terminal")}
+    result = subprocess.run(["sh", "-c", probe], capture_output=True, text=True, env=terminal)
+    assert result.stdout.strip() == (
+        str((tmp_path / "selected").resolve()) if selection == "selected" else ""
+    )

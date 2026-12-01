@@ -16,8 +16,7 @@ from slopmeister.install.prepare import prepare
 from slopmeister.install.trust import TrustRequest, trust
 from slopmeister.launch.model import REPORT, Launch, Stop, die, plain
 from slopmeister.paths import claude_store as selected_store
-from slopmeister.paths import session_root
-from slopmeister.paths import vault as selected_vault
+from slopmeister.paths import optional_vault, session_root
 from slopmeister.removal import SCRATCH
 from slopmeister.session import repositories
 
@@ -28,10 +27,12 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 def grants(launch: Launch) -> None:
     """The installer writes grants into each tool's workspace settings, never the launch line."""
-    vault = str(selected_vault())
-    if not os.path.isdir(vault):
-        raise die(f"vault not found at {vault}, set SLOPMEISTER_VAULT")
-    granted = [vault]
+    try:
+        vault = optional_vault()
+    except SlopmeisterError as error:
+        raise die(str(error)) from error
+    launch.vault = vault
+    granted = [str(vault)] if vault else []
     if not launch.directory and launch.plot == "slopmeister":
         granted.append(str(launch.repo))
     launch.grants = [item for path in granted for item in ("--grant", path)]
@@ -178,7 +179,8 @@ def prepare_directory(launch: Launch) -> None:
     trust_write(launch)
     print(
         f"plot-session: session directory ready at {launch.wt} "
-        f"(plot {launch.plot}, notes {launch.name}-NOTES.md, vault granted)"
+        f"(plot {launch.plot}, notes {launch.name}-NOTES.md, "
+        f"{'vault granted' if launch.grants else 'no vault set up'})"
     )
 
 

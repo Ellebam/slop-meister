@@ -272,6 +272,9 @@ def write(launch: Launch) -> None:
         mailbox_line(launch.wt, launch.run_file, launch.redispatch),
         f"export SLOPMEISTER_SESSION_WORKSPACE={shq(str(launch.wt))}",
     ]
+    # The worker starts in Orca's environment, so it must search the vault this launch granted.
+    vault, name = launch.vault, paths.VAULT_VARIABLE
+    lines.append(f"export {name}={shq(str(vault))}" if vault else f"unset {name}")
     if launch.scratch is not None:
         lines.append(f"export TMPDIR={shq(str(launch.scratch))}")
     lines.append(f"{first} && exec {rest}")

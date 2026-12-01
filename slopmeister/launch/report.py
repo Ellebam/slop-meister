@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 
+from slopmeister import paths
 from slopmeister.launch import arguments, command, kickoff, model
 from slopmeister.launch.model import Delivery, Launch, Stop, shq
 from slopmeister.opencode import launch as opencode
@@ -35,7 +36,7 @@ def delivered(launch: Launch, delivery: Delivery) -> None:
         lines += [f"  session id: {delivery.session}", "  registered: yes (claude agents)"]
     elif launch.tool == "opencode":
         lines += [f"  session id: {delivery.session}"]
-        lines.append(f"  resume: cd {launch.wt} && opencode -s {delivery.session}")
+        lines.append(f"  resume: {opencode.resume(launch, delivery.session)}")
     else:
         thread = delivery.session
         lines += [f"  thread id: {thread}", f"  thread name: {_thread_name(launch, thread)}"]
@@ -56,8 +57,10 @@ def _codex_resume(launch: Launch, thread: str) -> str:
     settings = (
         command.CODEX_APPROVAL + command._native_approvals(launch) + overrides + command.CODEX_ROOTS
     )
+    # The resuming shell may name another vault than the one this launch granted.
+    vault = " ".join(shq(value) for value in paths.vault_env(launch.vault))
     resume = (
-        f"cd {wt} && env CODEX_HOME={shq(str(launch.codex_home))} "
+        f"cd {wt} && env {vault} CODEX_HOME={shq(str(launch.codex_home))} "
         f"{shq(str(launch.codex_bin))} resume {shq(thread)} --no-daemon"
         f"{settings} -C {wt}"
     )

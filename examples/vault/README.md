@@ -4,6 +4,7 @@ These are fictional starting points. Copy this folder to an absent location outs
 
 - [Writing guidelines](_system/guidelines/README.md)
 - [Field index](fields/_INDEX.md)
+- [Shared knowledge](knowledge/_INDEX.md)
 - [Task lists](To-Do/README.md)
 - [Session retros](_system/retros/README.md)
 - [Legacy retro log](_system/retro-log.md)

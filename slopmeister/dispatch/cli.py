@@ -58,7 +58,7 @@ def _process_exists(pattern: str) -> bool:
     return result.returncode == 0
 
 
-def _install(tool: str, store: Path, roots: tuple[Path, Path]) -> None:
+def _install(tool: str, store: Path, roots: tuple[Path, Path | None]) -> None:
     workspace, vault = roots
     try:
         trust(TrustRequest("check", store, str(workspace)), tool)
@@ -69,7 +69,7 @@ def _install(tool: str, store: Path, roots: tuple[Path, Path]) -> None:
                 "slopmeister",
                 str(workspace),
                 None,
-                [str(ROOT), str(vault)],
+                [str(ROOT), *([str(vault)] if vault else [])],
                 dispatcher_jira=True,
             )
         )
@@ -128,10 +128,10 @@ def _prepare(settings: command.Settings) -> tuple[Path, Path, str, list[str], di
     root = paths.session_root()
     workspace = root / f"dispatcher-{settings.name or 'unnamed'}-{settings.tool}-{uuid.uuid4()}"
     trust, env = _trust(settings.tool, workspace)
-    vault = paths.vault()
-    if not vault.is_dir():
-        raise SlopmeisterError(f"vault not found at {vault}, set SLOPMEISTER_VAULT")
+    vault = paths.optional_vault()
     _install(settings.tool, trust, (workspace, vault))
+    if vault:
+        env = {**env, paths.VAULT_VARIABLE: str(vault)}
     state = Path(os.environ.get("DISPATCH_STATE_DIR") or ROOT / "tmp/dispatch")
     kickoff_file = state / f"{settings.name or 'unnamed'}-{settings.tool}.md"
     kickoff = _kickoff(kickoff_file, settings.tool, settings.name)
@@ -141,11 +141,13 @@ def _prepare(settings: command.Settings) -> tuple[Path, Path, str, list[str], di
 def _open(settings: command.Settings) -> int:
     if not settings.name:
         raise UsageError("--open requires a dispatcher name")
-    args = ["task", "dispatch", "--", settings.tool, settings.name]
+    # The terminal starts in Orca's environment, so it must carry the vault this caller chose.
+    selection = paths.vault_env(paths.optional_vault())
+    args = ["env", *selection, "task", "dispatch", "--", settings.tool, settings.name]
     if settings.model:
         args.extend(("--model", settings.model))
     if settings.tool == "codex":
-        args = ["env", f"CODEX_HOME={Path.home() / '.codex'}", *args]
+        args.insert(len(selection) + 1, f"CODEX_HOME={Path.home() / '.codex'}")
     line = f"cd {shq(str(ROOT))} && " + " ".join(shq(arg) for arg in args)
     if not terminal.ready():
         raise SlopmeisterError(
@@ -180,7 +182,10 @@ def main(argv: Sequence[str]) -> int:
     if open_mode:
         return _open(settings)
     workspace, kickoff_file, kickoff, prefix, env = _prepare(settings)
-    line = command.line(workspace, prefix, kickoff_file)
+    # The printed line names the prepared vault, so a copy run in another terminal keeps it.
+    vault = env.get(paths.VAULT_VARIABLE)
+    selection = ["env", *paths.vault_env(Path(vault) if vault else None)]
+    line = command.line(workspace, [*selection, *prefix], kickoff_file)
     if no_launch:
         _report(line, (kickoff_file, workspace), skipped=True)
         return 0

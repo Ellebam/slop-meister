@@ -67,7 +67,7 @@ The [session walkthrough](docs/session-walkthrough.md) shows how the second tool
 
 ## Where project knowledge lives
 
-Start with [the example vault](examples/vault/), written entirely as neutral examples. Copy it to a new location outside this checkout, then follow onboarding to initialize its external history before agents edit notes.
+The vault is optional. Without one, sessions work from their repository and its documents, and a launch grants no vault. With one, every session reads and keeps project knowledge there. Start with [the example vault](examples/vault/), written entirely as neutral examples. Copy it to a new location outside this checkout, then follow onboarding to initialize its external history before agents edit notes.
 
 The default location is `~/.slopmeister/vault`. It may be a normal directory or a link to another local folder. A plain local vault works without cloud sync. **Google Drive is optional and encouraged** when you want notes and documents on several machines. [Drive access](docs/drive-access.md) covers setup and recovery.
 

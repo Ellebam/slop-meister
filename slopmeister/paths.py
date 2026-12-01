@@ -44,6 +44,32 @@ def vault(home: Path | None = None) -> Path:
     return Path(value).expanduser() if value else (home or Path.home()) / DEFAULT_VAULT
 
 
+def optional_vault(home: Path | None = None) -> Path | None:
+    """The selected vault folder, or None where no variable is set and nothing is at the default.
+
+    A set variable or a default entry that is no folder, such as a dangling link, names a vault
+    the operator meant to have, so it stays an error instead of a session without knowledge."""
+    path = vault(home)
+    if path.is_dir():
+        # Workers change directory and a link can be switched later, so pin the granted target.
+        return path.resolve()
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        if not os.environ.get(VAULT_VARIABLE):
+            return None
+    except OSError:
+        # An entry that cannot be inspected, such as one behind a folder without search
+        # permission, may be the operator's vault, so it must not read as no vault.
+        pass
+    raise SlopmeisterError(f"vault not found at {path}, set SLOPMEISTER_VAULT")
+
+
+def vault_env(vault: Path | None) -> list[str]:
+    """`env` arguments that give a later process this vault, or none."""
+    return [f"{VAULT_VARIABLE}={vault}"] if vault else ["-u", VAULT_VARIABLE]
+
+
 def platform() -> str:
     """This machine's system. A test names the other one, so both branches run in both gates."""
     name = os.environ.get(PLATFORM_VARIABLE) or sys.platform

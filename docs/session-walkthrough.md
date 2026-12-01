@@ -43,7 +43,7 @@ The task gets a branch, a worktree and a fixed copy of the plot instructions. Th
 | Procedures | Fixed `.claude/skills/` copies | Fixed `.agents/skills/` copies |
 | Task | The kickoff, as the opening message | The kickoff, as the opening message |
 
-The agreement sends the worker to `fields/slopmeister/CONTEXT.md` in the vault first, see [context and ownership](context-layer.md). The copies stay fixed for the whole session, even when Slopmeister changes meanwhile. [The launcher](launcher.md) explains what else a workspace gets and which Git actions need your approval.
+Where a vault is set up, the agreement sends the worker to `fields/slopmeister/CONTEXT.md` in the vault first, see [context and ownership](context-layer.md). The copies stay fixed for the whole session, even when Slopmeister changes meanwhile. [The launcher](launcher.md) explains what else a workspace gets and which Git actions need your approval.
 
 The worker keeps its decisions and evidence in an untracked `<TASK-ID>-NOTES.md` in its worktree.
 
