@@ -85,7 +85,7 @@ Follow [project onboarding](docs/context-layer.md#onboard-a-project). The invent
 
 ## Approvals, pages and the phone
 
-Secrets use two tiers on macOS and Ubuntu. Tier one resolves through a local 1Password service account. Tier two needs your instruction for the command and Home Assistant approval. Both tokens stay on each workstation. This is a guardrail for cooperative agents, not isolation from an agent running as your user. Home Assistant, Grove and the decision board need **Linux**; Grove's pinned binary currently targets x86-64. [Host setup](host/README.md) owns their deployment.
+Secrets use two tiers on macOS and Ubuntu. Tier one resolves through a local 1Password service account. Tier two needs a Home Assistant approval of the exact command. Both tokens stay on each workstation. This is a guardrail for cooperative agents, not isolation from an agent running as your user. Home Assistant, Grove and the decision board need **Linux**; Grove's pinned binary currently targets x86-64. [Host setup](host/README.md) owns their deployment.
 
 The 1Password desktop integration is the second route. You can order it for an exact command in any session, including when Home Assistant is unavailable. [Secret requests](docs/1password-access.md) explains setup, approvals and limits.
 

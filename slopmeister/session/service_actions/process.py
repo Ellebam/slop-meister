@@ -20,9 +20,10 @@ class Run:
     payload: bytes = b""
     timeout: float = 45
     failure: str = "ACTION_FAILED"
-    own_group: bool = True
     deadline: float | None = None
     cwd: Path | None = None
+    # A strict run fails on any error output too, for a command that warns and still exits 0.
+    strict: bool = False
 
 
 @dataclass
@@ -106,18 +107,19 @@ def invoke(run: Run) -> bytes:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        process_group=0 if run.own_group else None,
+        process_group=0,
     )
     capture = Capture(process, remaining=memoryview(run.payload))
     deadline = time.monotonic() + timeout
     try:
         _capture(capture, deadline)
-        if process.wait(timeout=max(0.01, deadline - time.monotonic())):
+        failed = process.wait(timeout=max(0.01, deadline - time.monotonic()))
+        if failed or (run.strict and capture.errors):
             raise _failure(capture.output, run.failure)
         return bytes(capture.output)
     finally:
         if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL) if run.own_group else process.kill()
+            os.killpg(process.pid, signal.SIGKILL)
             process.wait()
         for stream in (process.stdin, process.stdout, process.stderr):
             if not stream.closed:

@@ -3,6 +3,7 @@ base = "freeform"
 
 [target]
 tasks = "vault"
+cheap_tier = "on"
 
 [target.repository]
 commit = "deny"

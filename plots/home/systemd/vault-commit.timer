@@ -1,4 +1,4 @@
-# When vault-commit.service runs. See docs/vault-version-control.md, Scheduled history.
+# When vault-commit.service runs. See docs/vault-history-scheduled.md, Scheduled history.
 [Unit]
 Description=Slopmeister scheduled vault commit, schedule
 

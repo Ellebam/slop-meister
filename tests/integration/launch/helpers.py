@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "bin/slopmeister"
 KICKOFF = "test kickoff"
 CLAUDE_STUB = '#!/bin/sh\n[ "$1" = agents ] && echo "[]"\nexit 0\n'
+# An empty process table, so a live worker named like a fixture session never refuses a launch.
+PGREP_STUB = "#!/bin/sh\nexit 1\n"
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,7 @@ def machine(tmp_path: Path) -> Machine:
     home = tmp_path / "home"
     executable(home / ".local/bin/codex", "#!/bin/sh\nexit 0\n")
     executable(tmp_path / "bin/claude", CLAUDE_STUB)
+    executable(tmp_path / "bin/pgrep", PGREP_STUB)
     (tmp_path / "vault").mkdir()
     (tmp_path / "claude").mkdir()
     (tmp_path / "codex").mkdir()
@@ -81,6 +84,7 @@ def machine(tmp_path: Path) -> Machine:
         HOME=str(home),
         PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}",
         GIT_CONFIG_GLOBAL=str(tmp_path / "gitconfig"),
+        GIT_CEILING_DIRECTORIES=str(tmp_path.parent),
         CLAUDE_CONFIG_DIR=str(tmp_path / "claude"),
         CODEX_HOME=str(tmp_path / "codex"),
         XDG_STATE_HOME=str(tmp_path / "xdg"),
@@ -93,11 +97,8 @@ def machine(tmp_path: Path) -> Machine:
     return Machine(tmp_path, env)
 
 
-def temporary_roots(world: Machine) -> set[str]:
-    roots = {str(Path("/tmp").resolve())}
-    if raw := world.env.get("TMPDIR"):
-        roots.add(str(Path(raw).resolve()))
-    return roots
+def temporary_roots(workspace: Path) -> set[str]:
+    return {str(workspace / ".slopmeister-tmp")}
 
 
 def codex_writable(workspace: Path) -> set[str]:
@@ -119,6 +120,8 @@ def declare(root: Path, name: str, delivery: str, **values: str) -> Path:
     base = {"inject": "inject", "-": "freeform"}.get(delivery, "code")
     seed = "seed = true\n" if delivery == "seed" else ""
     text = f'[plot]\nbase = "{base}"\n{seed}\n[target]\ntasks = "{values.get("tasks", "manual")}"\n'
+    if values.get("unattended") == "true":
+        text += "unattended = true\n"
     if delivery != "-":
         permission = values.get("commit", "allow")
         text += f'\n[target.repository]\ncommit = "{permission}"\n\n[slots]\nnone = true\n'

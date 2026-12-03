@@ -1,6 +1,13 @@
 #!/bin/bash -p
 # Stable machine command for the reviewed vault runtime. It never imports a checkout.
 set -eu
+vault_entry="${BASH_SOURCE[0]}"
+case "$vault_entry" in
+    /*) ;;
+    *) echo "slopmeister-vault: use the installed absolute command path" >&2; exit 2 ;;
+esac
+# Both installed entry locations are three path components below their owning home.
+export HOME="${vault_entry%/*/*/*}"
 for python in /opt/homebrew/bin/python3.14 /usr/local/bin/python3.14 /usr/bin/python3.14; do
     [ -x "$python" ] || continue
     export SLOPMEISTER_VAULT_LAUNCHER="${SLOPMEISTER_VAULT_LAUNCHER:-$HOME/.vault-git/bin/slopmeister-vault}"

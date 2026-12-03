@@ -1,25 +1,13 @@
 """The push-only helper pushes a session's own HEAD to its recorded branch on any forge."""
 
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import subprocess
 
 import pytest
 
 from tests.integration.install.installer_helpers import environment, install, project, worktree
 from tests.support.repos import git
-
-
-@dataclass(frozen=True)
-class Pushed:
-    workspace: Path
-    origin: Path
-    env: dict[str, str]
-
-
-def remote_head(origin: Path, ref: str) -> str:
-    return git(origin, "for-each-ref", "--format=%(objectname)", ref).strip()
+from tests.support.ship_push import Pushed, pushed, remote_head
 
 
 @pytest.fixture
@@ -27,24 +15,8 @@ def session(tmp_path):
     return pushed(tmp_path)
 
 
-def pushed(tmp_path: Path) -> Pushed:
-    """A suffixed worktree shop-t-2 whose recorded push branch is shop-t, one commit ahead."""
-    env = environment(tmp_path)
-    origin = tmp_path / "origin.git"
-    origin.mkdir()
-    git(origin, "init", "-q", "--bare", "-b", "main")
-    repo = project(tmp_path / "project")
-    git(repo, "remote", "add", "origin", str(origin))
-    git(repo, "push", "-q", "origin", "main", "main:shop-t")
-    workspace = worktree(repo, "shop-t-2")
-    install(env, "--prepare", "example-app", str(workspace), "--push-branch", "shop-t")
-    (workspace / "app.txt").write_text("changed\n")
-    git(workspace, "commit", "-qam", "Change app")
-    return Pushed(workspace, origin, env)
-
-
 def ship(current: Pushed, *args: str) -> subprocess.CompletedProcess[str]:
-    entry = current.workspace / ".claude/skills/ship/scripts/ship.py"
+    entry = current.workspace / ".claude/skills/deliver/scripts/deliver.py"
     return subprocess.run(
         ["python3", str(entry), "--push-only", "--cwd", str(current.workspace), *args],
         cwd=current.workspace,
@@ -101,12 +73,23 @@ def test_refused_targets_push_nothing(session, tmp_path, change):
         git(tmp_path, "clone", "-q", "-b", "shop-t", str(session.origin), str(clone))
         current = Pushed(clone, session.origin, session.env)
         expected = "outside its session"
-    entry = session.workspace / ".claude/skills/ship/scripts/ship.py"
+    entry = session.workspace / ".claude/skills/deliver/scripts/deliver.py"
     result = subprocess.run(
         ["python3", str(entry), "--push-only", "--cwd", str(current.workspace)],
         env=session.env, capture_output=True, text=True, timeout=60,
     )  # fmt: skip
     assert result.returncode == 1 and expected in result.stderr, result.stderr
+    assert git(session.origin, "for-each-ref").strip() == before
+
+
+def test_main_is_refused_when_the_remote_defaults_to_another_branch(tmp_path):
+    """Bug: a session recorded to push to main fast-forwards it when the remote default differs."""
+    session = pushed(tmp_path, "main")
+    git(session.origin, "branch", "trunk", "main")
+    git(session.origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
+    before = git(session.origin, "for-each-ref").strip()
+    result = ship(session)
+    assert result.returncode == 1 and "push branch is main" in result.stderr, result.stderr
     assert git(session.origin, "for-each-ref").strip() == before
 
 
@@ -134,14 +117,18 @@ def test_origin_with_two_urls_at_launch_pushes_nothing(tmp_path):
     assert git(second, "for-each-ref").strip() == before
 
 
-def test_missing_remote_branch_is_never_created(session):
-    """Bug: a worker without a recorded merge request branch creates a stray branch without
-    approval."""
+def test_missing_recorded_branch_is_created_once_and_nothing_else(session):
+    """Bug: a first push of the recorded branch needs an operator prompt, or the helper creates
+    the local branch's name instead of the recorded one."""
     git(session.origin, "update-ref", "-d", "refs/heads/shop-t")
     before = git(session.origin, "for-each-ref").strip()
-    result = ship(session)
-    assert result.returncode == 1 and "origin has no branch shop-t" in result.stderr, result.stderr
-    assert git(session.origin, "for-each-ref").strip() == before
+    first, second = ship(session), ship(session)
+    assert first.returncode == 0 and second.returncode == 0, first.stderr + second.stderr
+    head = git(session.workspace, "rev-parse", "HEAD").strip()
+    assert json.loads(first.stdout)["pushed"] is True
+    assert json.loads(second.stdout)["pushed"] is False
+    after = git(session.origin, "for-each-ref").strip().splitlines()
+    assert sorted(after) == sorted([*before.splitlines(), f"{head} commit\trefs/heads/shop-t"])
 
 
 def test_dev_tag_at_head_is_pushed_once(session):

@@ -22,6 +22,8 @@ from tests.support.review_helpers import (
     canned_cli,
 )
 
+STRONG = '[codex]\nmodel = "m"\neffort = "high"\n[claude]\nmodel = "m"\neffort = "high"\n'
+
 
 def test_config_file_values_reach_reviewer_argv(tmp_path: Path):
     """Escaping bug: a model bump in the data file is silently ignored and the old model reviews."""
@@ -38,7 +40,7 @@ def test_config_file_values_reach_reviewer_argv(tmp_path: Path):
     Path(codex_argv[codex_argv.index("--output-schema") + 1]).unlink(missing_ok=True)
 
     assert codex_argv[codex_argv.index("--model") + 1] == "codex-bumped"
-    assert codex_argv[codex_argv.index("--config") + 1] == "model_reasoning_effort='xhigh'"
+    assert "model_reasoning_effort='xhigh'" in codex_argv
     assert claude_argv[claude_argv.index("--model") + 1] == "claude-bumped"
     assert claude_argv[claude_argv.index("--effort") + 1] == "medium"
 
@@ -51,7 +53,33 @@ def test_committed_config_carries_both_reviewers():
         codex_effort=DEFAULTS["codex"]["effort"],
         claude_model=DEFAULTS["claude"]["model"],
         claude_effort=DEFAULTS["claude"]["effort"],
+        cheap={tool: tuple(DEFAULTS["cheap"][tool].values()) for tool in ("codex", "claude")},
+        kinds=DEFAULTS["kinds"],
+        strong=frozenset(DEFAULTS["strong"]),
     )
+
+
+def test_committed_config_sorts_models_into_tiers():
+    """Bug: a cheap model counts as strong for a review, or the weekly count misfiles a model."""
+    config = load_config()
+    assert config.tier("claude", "cheap") == ("claude-sonnet-5-5", "high")
+    assert config.tier("codex", "strong") == (DEFAULTS["codex"]["model"], "high")
+    names = ("claude-sonnet-5-5", "gpt-6.1-terra", "claude-opus-5-5", "claude-fable-5-2", "x")
+    assert [config.tier_of(name) for name in names] == [
+        "cheap", "cheap", "strong", "strong", "other",
+    ]  # fmt: skip
+
+
+def test_cheapest_tier_reaches_both_tools():
+    """Bug: a bumped or swapped entry or a lost rule line leaves workers a wrong model name."""
+    cheapest = DEFAULTS["cheapest"]
+    assert set(cheapest) == {"claude", "codex"}
+    for tool in ("claude", "codex"):
+        rule = (REPO_DIR / "dist" / tool / "skills/plot-session/swarm-mode.md").read_text(
+            encoding="utf-8"
+        )
+        assert f"Haiku in Claude Code (`{cheapest['claude']}`" in rule
+        assert f"Luna in Codex (`{cheapest['codex']}`" in rule
 
 
 @pytest.mark.parametrize(
@@ -65,6 +93,18 @@ def test_committed_config_carries_both_reviewers():
         ('[codex]\nmodel = ""\neffort = "high"\n', r"lacks \[codex\]\.model"),
         ('[codex]\nmodel = 3\neffort = "high"\n', r"lacks \[codex\]\.model"),
         ("not toml [", "not valid TOML"),
+        (
+            STRONG + '[cheap.codex]\nmodel = "c"\neffort = "high"\n',
+            r"lacks \[cheap\.claude\]\.model",
+        ),
+        (
+            STRONG + '[kinds]\nroutine = "medium"\n',
+            "strong or cheap tier",
+        ),
+        (
+            'strong = "one"\n' + STRONG,
+            "strong list",
+        ),
     ],
 )
 def test_load_config_fails_closed_naming_the_missing_key(

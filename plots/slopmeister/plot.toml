@@ -3,7 +3,7 @@ base = "code"
 
 [target]
 tasks = "github"
-bloom = "tailnet"
+cheap_tier = "on"
 
 [target.repository]
 commit = "allow"

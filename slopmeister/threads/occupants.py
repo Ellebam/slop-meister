@@ -7,6 +7,8 @@ import re
 import subprocess
 import sys
 
+from slopmeister.errors import SlopmeisterError
+
 KINDS = ("claude", "codex", "opencode")
 # Freeze the first executable match so a worker's prompt cannot become a second command.
 DAEMON_ARGS = re.compile(
@@ -22,7 +24,7 @@ WIDE = "-ww"
 CENSUS_PASSES = 3
 
 
-class CensusError(Exception):
+class CensusError(SlopmeisterError):
     """The inventory cannot safely establish absence."""
 
 
@@ -50,8 +52,25 @@ class ProcessQuery:
 def run(args: list[str]) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(args, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        raise CensusError("inspection command timed out: " + args[0]) from error
+    except OSError as error:
         raise CensusError("inspection command unavailable: " + args[0]) from error
+
+
+def matching(pattern: str, *, exact: bool = False) -> list[int]:
+    result = run(["pgrep", "-x" if exact else "-f", pattern])
+    if result.returncode == 1:
+        return []
+    if result.returncode:
+        raise CensusError("cannot complete pgrep inspection")
+    try:
+        pids = [int(value) for value in result.stdout.split()]
+        if not pids or any(pid <= 0 for pid in pids):
+            raise ValueError
+    except ValueError as error:
+        raise CensusError("invalid pgrep process inventory") from error
+    return pids
 
 
 def _absent(pid: int) -> bool:

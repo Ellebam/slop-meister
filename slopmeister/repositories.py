@@ -8,7 +8,6 @@ import shlex
 import subprocess
 
 from slopmeister import removal
-from slopmeister.claims import evidence
 from slopmeister.errors import SlopmeisterError
 from slopmeister.install.check import CheckContext, check
 from slopmeister.install.models import InstallRequest
@@ -26,7 +25,6 @@ from slopmeister.install.snapshot import source_identity
 from slopmeister.install.workspace import record_push_branch
 from slopmeister.session import launch_identity
 from slopmeister.session import repositories as saved
-from slopmeister.slots import allocation, claimed, leftover
 from slopmeister.threads import occupants
 
 
@@ -116,14 +114,22 @@ def _request(workspace: Path, repo: Path, state: dict, push: str | None) -> Inst
     target = declared["target"]
     policy = target["repository"]
     shipping = "deny" if state.get("proof_owner") else policy.get("shipping", "deny")
+    # The companion gets the primary's role, so it may hold only the primary's launch authority.
+    unattended = target.get("unattended") is True and not state.get("dispatcher")
+    roleless = not (state.get("proof_owner") or state.get("weekly_housekeeping"))
+    standing = unattended and target.get("night_mode") != "off" and roleless
     reason = ""
-    if (policy["commit"], shipping, target.get("service_actions", [])) != (
+    if (policy["commit"], shipping, target.get("service_actions", []), unattended, standing) != (
         state["commit"],
         state["shipping"],
         state.get("service_actions", []),
+        state.get("unattended", False),
+        state.get("night_mode", False),
     ):
         reason = "plot permissions changed"
-    elif state.get("source_identity") != source_identity(root):
+    elif str(root) != state.get("source_root") and state.get("source_identity") != source_identity(
+        root
+    ):
         reason = "session delivery differs"
     if reason:
         _refuse_delivery(reason, workspace, repo, push)
@@ -135,6 +141,7 @@ def _request(workspace: Path, repo: Path, state: dict, push: str | None) -> Inst
         state["grants"],
         proof_owner=state.get("proof_owner"),
         session=str(workspace),
+        weekly_housekeeping=bool(state.get("weekly_housekeeping")),
         push_branch=push,
     )
 
@@ -228,6 +235,15 @@ def _start(repo: Path) -> str:
         raise ValueError(f"cannot select companion start in {repo}: {error}") from error
 
 
+PERMISSION_DEFAULTS = {
+    "commit": None,
+    "shipping": None,
+    "service_actions": [],
+    "unattended": False,
+    "night_mode": False,
+}
+
+
 def _create_member(repo, destination, request, state, path) -> dict:
     rows = state["repositories"][:-1]
     branch = rows[0]["branch"]
@@ -245,9 +261,10 @@ def _create_member(repo, destination, request, state, path) -> dict:
         prepare(request)
         member = saved.read(destination)
         # Preparation reads the plot again after a possibly slow origin fetch.
+        # A primary launched before the opt-in keys existed saved neither, which means ask first.
         if any(
-            member.get(key, []) != state.get(key, [])
-            for key in ("commit", "shipping", "service_actions")
+            member.get(key, default) != state.get(key, default)
+            for key, default in PERMISSION_DEFAULTS.items()
         ):
             _refuse_delivery(
                 "plot permissions changed", Path(state["worktree"]), repo, request.push_branch
@@ -283,42 +300,6 @@ def add(workspace: Path, repo: Path, push: str | None = None) -> dict:
     with (path.parent / "repositories.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return _attach(workspace, repo.expanduser().absolute(), saved.read(workspace), push)
-
-
-def _companions(path: Path) -> list[dict]:
-    state_path = saved.state_path(path)
-    if not state_path.is_file() or "repositories" not in evidence.read(state_path):
-        return []
-    return saved.members(path)[1:]
-
-
-def check_companions(path: Path, force: bool) -> list[dict]:
-    children = _companions(path)
-    for row in children:
-        child, repo = Path(row["worktree"]), Path(row["repository"])
-        if saved.read(child).get("allocation") or (child / allocation.ALLOCATION).exists():
-            raise SlopmeisterError("companion has a separate slot; preserve it for its owner")
-        claimed.refuse(child, row["plot"], repo)
-        removal.clean(child, repo, force)
-        if not force:
-            removal.ignored_work(child)
-        if any(process.inside for process in occupants.census(str(child))):
-            raise SlopmeisterError(f"a worker still occupies {child}, refusing")
-        removal.nested(child)
-    return children
-
-
-def remove_companions(path: Path) -> None:
-    children = _companions(path)
-    if not children:
-        return
-    state = saved.read(path)
-    for row in reversed(children):
-        child, repo = Path(row["worktree"]), Path(row["repository"])
-        leftover.remove(child, "retry removal of the primary workspace", repo)
-        state["repositories"].remove(row)
-        saved.save(saved.state_path(path), state)
-        print(f"companion removed: {child}; branch kept")
 
 
 def main(argv) -> int:

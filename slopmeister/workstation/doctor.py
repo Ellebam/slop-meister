@@ -10,8 +10,9 @@ import stat
 
 from slopmeister import paths
 from slopmeister.errors import SlopmeisterError
+from slopmeister.session import bloom, remote_ssh
 from slopmeister.session.service_actions import runtime
-from slopmeister.workstation import host, manifest, memory, orca, state
+from slopmeister.workstation import host, manifest, memory, orca, prerequisites, state
 from slopmeister.workstation.host import INSTALL, Result
 
 TOOLS = (
@@ -28,12 +29,19 @@ TOOLS = (
     "lsof",
     "shellcheck",
     "jq",
+    "node",
 )
 LOGIN_FIX = {
     "gh": "ask the operator to run gh auth login",
     "glab": "ask the operator to run task glab:login, see docs/gitlab.md",
 }
 GLAB_LOGGED_IN = "Logged in to "
+# Agent leftovers can fill a machine to a few gigabytes before anyone notices.
+DISK_FLOOR = 50 * 10**9
+DISK_FIX = (
+    "run bin/slopmeister workstation clean and show the operator its list, "
+    "--apply runs only on the operator's word"
+)
 ORCA_FIX = {
     "missing": "install Orca, then follow docs/orca.md",
     "not running": "ask the operator to open Orca",
@@ -51,28 +59,25 @@ HISTORY_FIX = (
 )
 ONLINE_ONLY_FIX = "set the sync client to mirror the vault, see docs/vault-version-control.md"
 # On Linux the operator installs a package that needs root, an agent never does.
-SYSTEM_TOOLS = ("git", "gh", "glab", "rg", "op", "zsh", "lsof", "rclone", "shellcheck", "jq")
-OPERATOR_INSTALLS = (
-    "a system package that needs root, ask the operator to install it, see README.md"
-)
+SYSTEM_TOOLS = (
+    "git", "gh", "glab", "rg", "op", "zsh", "lsof", "rclone", "shellcheck", "jq", "node"
+)  # fmt: skip
+SYSTEM_INSTALL = "a system package that needs root, ask the operator to install it, see README.md"
 
 
 def _tool(name: str) -> Result:
     if name == "codex":
-        fixed = Path.home() / ".local/bin/codex"
+        fixed = Path.home() / paths.CODEX_BINARY
         if fixed.is_file() and os.access(fixed, os.X_OK):
             return Result("tool:codex", "ok", str(fixed), "none")
-        return Result(
-            "tool:codex",
-            "problem",
-            "not executable: ~/.local/bin/codex",
-            "install codex at ~/.local/bin/codex, see README.md",
-        )
+        evidence = f"not executable: ~/{paths.CODEX_BINARY}"
+        fix = f"install codex at ~/{paths.CODEX_BINARY}, see README.md"
+        return Result("tool:codex", "problem", evidence, fix)
     path = shutil.which(name)
     if path:
         return Result(f"tool:{name}", "ok", path, "none")
     needs_root = paths.platform() == "linux" and name in SYSTEM_TOOLS
-    fix = OPERATOR_INSTALLS if needs_root else f"install {name}, see README.md"
+    fix = SYSTEM_INSTALL if needs_root else f"install {name}, see README.md"
     return Result(f"tool:{name}", "problem", "not on PATH", fix)
 
 
@@ -107,8 +112,8 @@ def claude_login() -> Result:
 
 def codex_login() -> Result:
     """The exit code only, the status output names the account."""
-    fix = "ask the operator to run ~/.local/bin/codex login"
-    code, output = host.run(str(Path.home() / ".local/bin/codex"), "login", "status")
+    fix = f"ask the operator to run ~/{paths.CODEX_BINARY} login"
+    code, output = host.run(str(Path.home() / paths.CODEX_BINARY), "login", "status")
     if code is None:
         return Result("login:codex", "unknown", output, fix)
     evidence = f"codex login status exited {code}"
@@ -130,7 +135,7 @@ def _orca() -> list[Result]:
     status = "ok" if runtime == "running" else "problem"
     fix = ORCA_FIX.get(runtime, "none")
     if runtime == "missing" and paths.platform() == "linux":
-        fix = OPERATOR_INSTALLS
+        fix = SYSTEM_INSTALL
     found = Result("orca:runtime", status, runtime, fix)
     if hooks not in ("on", "off"):
         return [found, Result("orca:hooks", "unknown", hooks, HOOKS_UNKNOWN)]
@@ -165,9 +170,16 @@ def vault_problem(vault: Path) -> str | None:
     return None
 
 
-def _vault_history(vault: Path) -> Result:
+def _vault_history(vault: Path, home: Path) -> Result:
     name = "vault-history"
     bundle = vault.resolve().parent / BUNDLE
+    if paths.platform() == "darwin":
+        try:
+            alias = paths.host_alias(home)
+        except SlopmeisterError as error:
+            fix = "set this Mac's local alias, see docs/agent-hosts.md#set-the-machine-alias"
+            return Result(name, "problem", str(error), fix)
+        bundle = bundle.with_name(f"{bundle.stem}-{alias}{bundle.suffix}")
     if not bundle.is_file():
         return Result(name, "problem", f"no bundle at {bundle}", HISTORY_FIX)
     written = datetime.fromtimestamp(bundle.stat().st_mtime)
@@ -230,8 +242,29 @@ def _vault(home: Path, given: str | None, history: bool) -> list[Result]:
     else:
         fix = f"ask the operator, then run task vault:init -- {vault}"
         found.append(Result("vault-repository", "problem", f"no repository at {repository}", fix))
-    found.append(_vault_history(vault))
+    found.append(_vault_history(vault, home))
     return found + _vault_local(vault)
+
+
+def _grove(home: Path) -> Result:
+    settings = home / ".config/slopmeister/grove.json"
+    if not os.path.lexists(settings):
+        return Result("grove", "ok", f"Mac Grove {prerequisites.NOT_SET_UP}", "none")
+    try:
+        config = bloom._config(settings)
+        remote_ssh.argv(home, config.get("host"), "")
+    except OSError, ValueError:
+        return Result("grove", "problem", "Mac Grove setup missing or invalid", bloom.MAC_SETUP)
+    return Result("grove", "ok", "Mac settings and SSH alias valid; network not checked", "none")
+
+
+def _disk(home: Path) -> Result:
+    try:
+        free = shutil.disk_usage(home).free
+    except OSError as error:
+        return Result("disk", "unknown", f"free space unreadable: {error.strerror}", DISK_FIX)
+    status = "problem" if free < DISK_FLOOR else "ok"
+    return Result("disk", status, f"{free / 10**9:.0f} GB free on the home volume", DISK_FIX)
 
 
 def doctor(home: Path, vault_arg: str | None = None) -> list[Result]:
@@ -245,9 +278,13 @@ def doctor(home: Path, vault_arg: str | None = None) -> list[Result]:
         codex_login(),
         *host.services(home, history, drive),
         host.sleep_guard(),
+        host.python(SYSTEM_INSTALL),
         _service_actions(),
+        *([_grove(home)] if paths.platform() == "darwin" else []),
         *_orca(),
         _home_install(home, optional),
+        _disk(home),
+        *prerequisites.rows(home),
         *(memory.check(home, tool) for tool in ("claude", "codex")),
         *_vault(home, vault_arg, history),
         *(host.vault_rows(history, drive) if paths.platform() == "linux" else []),

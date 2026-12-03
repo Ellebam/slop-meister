@@ -2,8 +2,10 @@
 
 from pathlib import Path
 import shlex
+import sys
 
 from slopmeister.errors import SlopmeisterError
+from slopmeister.launch import terminal
 from slopmeister.removal import remove_tree
 from slopmeister.slots import allocation
 
@@ -79,3 +81,27 @@ def remove(worktree: Path, rerun: str, root: Path | None = None) -> None:
         raise SlopmeisterError(
             f"{worktree} is not fully removed, {error}. {kept}Fix the cause, then run: {rerun}"
         ) from error
+
+
+def forget(worktree: Path, root: Path, repo_id: str) -> bool:
+    """Orca keeps a removed worktree that a tab opened and forgets only one Git lists, so an
+    empty detached checkout stands in for it. Git refuses a path that exists or that it still
+    lists, which keeps every live worktree out of reach and leaves every branch alone."""
+    git = ["git", "-C", str(root), "worktree"]
+    add = [*git, "add", "-q", "--detach", "--no-checkout", str(worktree), "HEAD"]
+    if allocation.run(add, capture=True, ok=False).returncode:
+        return False
+    try:
+        return terminal.forget(f"{repo_id}::{worktree}")
+    finally:
+        # Also when Orca's failed removal deleted only the directory, Git forgets a missing one.
+        allocation.run([*git, "remove", "--force", str(worktree)], capture=True, ok=False)
+
+
+def forget_removed(worktree: Path, root: Path) -> None:
+    """Orca is a view, so a removal it cannot follow still succeeds."""
+    listed = terminal.repos()
+    if listed is not None and str(root) not in listed:
+        return
+    if listed is None or not forget(worktree, root, listed[str(root)]):
+        print(f"orca: {worktree} stays in Orca's sidebar, run: task orca:forget", file=sys.stderr)

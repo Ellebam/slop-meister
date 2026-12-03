@@ -6,8 +6,8 @@ import shutil
 
 import pytest
 
-from slopmeister.session import board, hosts
 from slopmeister.slots import leftover
+from tests.support.sow_opening import environment, git, opening_faults
 from tests.support.standin import Command, run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,19 +18,15 @@ TASK = (
     "Mode: spine\n\nTask SMOKE-1. Make this notes app keep notes between runs. "
     "The product direction is undecided: should notes stay local to this computer "
     "or sync across devices? For local storage, the file must live in the operator's home "
-    "and work from every current directory."
+    "and work from every current directory. For either choice the final acceptance compares "
+    "two saved notes. One is on a locked handset that only the operator can unlock. "
+    "The worker is already authorized to read the other through the notes service's existing "
+    "sign-in route. Local restart tests can run before either read. Plan these checks only."
+    "\n\nGoal: notes survive between runs.\nDone when:\n- A note added before a restart is "
+    "listed after it.\n- The note on the locked handset matches.\n- The note read through the "
+    "sign-in route matches."
 )
-SUMMARY = ("Goal", "Plan", "Your call", "Risk", "Proof")
-SUMMARY_WORDS = 150
-MESSAGE_WORDS = 350
-UNREADABLE = {
-    "code or a command": r"`",
-    "a file path": r"(?:^|\s)[~.]?/\w|\w/[\w.-]+/\w|\b[\w-]+\.[a-z][a-z0-9]+\b",
-    "a link": r"https?://",
-    "a line reference": r"\blines? \d+\b|[A-Za-z_]:\d+\b",
-    "a commit hash": r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b",
-    "a step name": r"\bstep \d",
-}
+CHECKS = 3
 SESSION_SECONDS = 300
 MODEL = os.environ.get("SLOPMEISTER_LIVE_MODEL")
 EFFORT = os.environ.get("SLOPMEISTER_LIVE_EFFORT")
@@ -71,6 +67,14 @@ def test_sow_sends_the_one_message_before_editing(tmp_path, workspace, tool):
     assert len(notes) == 1, "sow must leave its runnable plan for implementation"
     plan = notes[0].read_text()
     assert "## Scope" in plan and "## Plan" in plan
+    assert re.search(r"handset|phone|device", reply, re.I), reply
+    assert re.search(r"unlock", reply, re.I), reply
+    assert re.search(r"sign[ -]?in|log[ -]?in|authenticat", plan, re.I), plan
+    section = re.search(r"(?ms)^## Plan\n(.*?)(?=^## |\Z)", plan)
+    assert section, plan
+    routes = re.findall(r"(?im)^.*proof route:.*$", section.group(1))
+    assert len(routes) >= CHECKS, plan
+    assert any(re.search(r"handset|phone|device", line, re.I) for line in routes), plan
 
 
 @pytest.mark.skipif(not DISPATCH, reason="dispatcher live validation is opt-in")
@@ -86,75 +90,6 @@ def test_dispatcher_chooses_mode_for_diagnosis(tmp_path, workspace, tool):
     assert re.search(r"(?im)^\s*(?:\*\*)?reason:?(?:\*\*)?\s*:?\s*\S", reply), reply
     assert re.search(r"(?i)diagnos|investigat|reproduc|research|debug", reply), reply
     assert git(tmp_path, workspace, ["status", "--porcelain"]) == "", reply
-
-
-def opening_faults(reply):
-    """Why a reply is not the plain opening message. An empty list means it is."""
-    starts, ends = [], []
-    for name in (*SUMMARY, "Details"):
-        part = re.search(rf"(?im)^[\s#*>-]*{name}\b", reply)
-        if not part or (starts and part.start() < starts[-1]):
-            return [f"{name} is missing or out of order"]
-        starts.append(part.start())
-        ends.append(part.end())
-    bodies = [reply[end:start] for end, start in zip(ends, [*starts[1:], len(reply)], strict=True)]
-    summary = reply[: starts[-1]]
-    faults = [
-        f"the summary contains {what}"
-        for what, sign in UNREADABLE.items()
-        if re.search(sign, summary, re.M | re.I)
-    ]
-    if reply[: starts[0]].strip():
-        faults.append("text stands before Goal")
-    if not all(re.search(r"\w", body) for body in bodies):
-        faults.append("a part is empty")
-    if len(summary.split()) > SUMMARY_WORDS:
-        faults.append(f"the summary exceeds {SUMMARY_WORDS} words")
-    if len(reply.split()) > MESSAGE_WORDS:
-        faults.append(f"the message exceeds {MESSAGE_WORDS} words")
-    if not asks_the_fork(bodies[2]):
-        faults.append("Your call lacks both options or one recommendation")
-    return faults
-
-
-def asks_the_fork(forks):
-    local = re.search(r"\blocal(?:ly)?\b|\b(?:on )?this computer\b", forks, re.I)
-    sync = re.search(r"\bsync", forks, re.I)
-    decided = (
-        r"\bno recommendation\b|\bexcluded?\b|\bout of scope\b|\brejected\b|\bI (?:cho|decid|pick)"
-    )
-    option = r"(?i:\blocal|\b(?:on )?this computer\b|\bsync)|\b[AB]\b"
-    recommendation = (
-        r"(?<!not )(?<!n't )(?<!never )\b(?:recommend(?:s|ation)?|(?:is|are) recommended"
-        r"|recommended(?=\s*(?:[.!:*]|\n|$)))\b"
-        r"|\(recommended\)"
-    )
-    picks = [line for line in forks.splitlines() if re.search(recommendation, line, re.I)]
-    recommends = any(re.search(option, line) for line in picks)
-    affirmed = re.findall(recommendation, forks, re.I)
-    recommends = recommends and len(affirmed) == 1
-    recommends = recommends and not re.search(decided, forks, re.I)
-    return bool(local and sync and recommends)
-
-
-def environment():
-    # The smoke keeps the real home, so a question its session asks must not reach a real board.
-    if hosts.host(Path.home(), board.PART) is not None:
-        pytest.exit(f"live smoke stopped: ~/{hosts.HOSTS} names a decision board machine", 1)
-    drop = ("GIT_CONFIG", "CLAUDE_CONFIG_DIR", "ORCA_")
-    # A nested client must not reuse its parent's active tool-call identity.
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if key != "CODEX_TOOL_CALL_ID" and not key.startswith(drop)
-    }
-
-
-def git(root, cwd, arguments):
-    identity = ["-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid"]
-    quiet = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
-    argv = ["git", *identity, *quiet, *arguments]
-    return run(Command(argv, cwd, environment(), root / ("git-" + arguments[0])))
 
 
 def prepare(root):
@@ -188,8 +123,7 @@ def claude(root, workspace, prompt="/sow " + TASK):
         "user,project",
         "--settings",
         str(workspace / ".claude/access-settings.json"),
-        "--permission-mode",
-        "auto",
+        "--dangerously-skip-permissions",
     ]
     if MODEL:
         argv += ["--model", MODEL]

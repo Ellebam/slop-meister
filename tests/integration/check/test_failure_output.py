@@ -154,7 +154,7 @@ def test_stop_group_reaches_a_child_forked_during_term(tmp_path: Path) -> None:
         while not ready.exists():
             assert process.poll() is None and time.monotonic() < deadline
             time.sleep(0.01)
-        stop_group(process)
+        jobs.stop_group(process)
         late_pid = int(child_pid.read_text())
         deadline = time.monotonic() + 2
         while ownership.identity(late_pid) and time.monotonic() < deadline:
@@ -168,23 +168,25 @@ def test_stop_group_reaches_a_child_forked_during_term(tmp_path: Path) -> None:
             os.kill(late_pid, signal.SIGKILL)
 
 
-def test_stop_group_does_not_let_a_reaped_leaders_child_fork_during_term(tmp_path: Path) -> None:
-    """Escaping bug: a reaped leader's captured child forked while handling TERM."""
+def test_stop_group_kills_an_exited_leaders_child_without_term(tmp_path: Path) -> None:
+    """An exited leader still anchors the group when its child would fork on TERM."""
     paths = [tmp_path / name for name in ("child.pid", "grandchild.pid", "ready")]
     leader = tmp_path / "leader.py"
     leader.write_text(ORPHAN_FORK_SCRIPT)
     process = subprocess.Popen(
         [sys.executable, str(leader), *(str(path) for path in paths)], start_new_session=True
     )
-    process.wait(timeout=5)
-    child_pid = int(paths[0].read_text())
     try:
-        stop_group(process)
+        assert jobs.wait_unreaped(process, 5)
+        child_pid = int(paths[0].read_text())
+        jobs.stop_group(process)
         assert ownership.identity(child_pid) is None
         assert not paths[1].exists()
     finally:
-        for pid in (child_pid, int(paths[1].read_text()) if paths[1].exists() else None):
-            if pid and ownership.identity(pid):
+        if process.returncode is None:
+            jobs.stop_group(process)
+        for path in paths[:2]:
+            if path.exists() and ownership.identity(pid := int(path.read_text())):
                 os.kill(pid, signal.SIGKILL)
 
 
@@ -204,7 +206,7 @@ def test_anchored_stop_reaches_descendants_forked_during_teardown(tmp_path: Path
     foreign_birth = ownership.identity(foreign.pid)
     try:
         assert jobs.wait_unreaped(process, 5)
-        jobs.stop_group(process, anchored=True)
+        jobs.stop_group(process)
         descendants = [int(pid) for pid in pids.read_text().splitlines()]
         assert descendants and all(ownership.identity(pid) is None for pid in descendants)
         assert foreign.poll() is None and ownership.identity(foreign.pid) == foreign_birth
@@ -226,7 +228,27 @@ def test_anchored_stop_bounds_a_nonconvergent_group(monkeypatch) -> None:
         monkeypatch.setattr(jobs, "_group_identities", lambda _: {process.pid: "birth"})
         monkeypatch.setattr(jobs, "_signal", lambda *_args, **_kwargs: None)
         with pytest.raises(RuntimeError, match="still active"):
-            jobs.stop_group(process, anchored=True)
+            jobs.stop_group(process)
     finally:
         process.kill()
         process.wait(timeout=5)
+
+
+def test_stop_group_does_not_let_a_reaped_leaders_child_fork_during_term(tmp_path: Path) -> None:
+    """Escaping bug: a reaped leader's captured child forked while handling TERM."""
+    paths = [tmp_path / name for name in ("child.pid", "grandchild.pid", "ready")]
+    leader = tmp_path / "leader.py"
+    leader.write_text(ORPHAN_FORK_SCRIPT)
+    process = subprocess.Popen(
+        [sys.executable, str(leader), *(str(path) for path in paths)], start_new_session=True
+    )
+    process.wait(timeout=5)
+    child_pid = int(paths[0].read_text())
+    try:
+        stop_group(process)
+        assert ownership.identity(child_pid) is None
+        assert not paths[1].exists()
+    finally:
+        for pid in (child_pid, int(paths[1].read_text()) if paths[1].exists() else None):
+            if pid and ownership.identity(pid):
+                os.kill(pid, signal.SIGKILL)

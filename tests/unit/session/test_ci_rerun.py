@@ -1,12 +1,13 @@
 """Saved destinations, complete provider history and incomplete-result recovery."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from slopmeister.session import ci_rerun
-from slopmeister.session.ci_rerun_common import Context, Run, pages, remote
+from slopmeister.session.ci_rerun_common import MAX_NAME, Context, Job, Run, pages, remote
 
 
 @pytest.mark.parametrize(
@@ -74,3 +75,26 @@ def test_incomplete_rerun_prints_read_only_followup_without_another_write(monkey
         ci_rerun.execute(ctx, 7)
     assert writes == [7]
     assert '"status_command": "gh run view 7"' in capsys.readouterr().out
+
+
+def flaky_lines(capsys, provider, jobs, monkeypatch=None, first=None):
+    ctx = Context(Path("."), "task", "a" * 40, provider, "ci.example.invalid", "e/p", 101)
+    if first is not None:
+        monkeypatch.setattr(ci_rerun.github, "failed_tests", lambda *args: (first, set()))
+    ci_rerun.flakes(ctx, 7, Run("https://ci.example.invalid/run/7", "failed", True, 2, jobs, {}))
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+def test_a_job_name_of_the_tested_branch_reaches_the_flaky_line_with_a_bounded_length(capsys):
+    lines = flaky_lines(capsys, "azure", (Job("1", "x" * 5000, "succeeded", 2, {}),))
+    assert [(len(line["flaky"]), len(line["job"])) for line in lines] == [(MAX_NAME, MAX_NAME)]
+
+
+def test_a_job_that_failed_again_is_not_flaky_because_another_job_has_its_name(monkeypatch, capsys):
+    jobs = (Job("1", "same", "failure", 2, {}), Job("2", "same", "success", 1, {}))
+    first = {"same": ["tests/t.py::test_failed_again"]}
+    assert flaky_lines(capsys, "github", jobs, monkeypatch, first) == []
+    jobs = (Job("1", "same", "success", 2, {}), Job("2", "same", "success", 1, {}))
+    assert [line["flaky"] for line in flaky_lines(capsys, "github", jobs, monkeypatch, first)] == [
+        "tests/t.py::test_failed_again"
+    ]

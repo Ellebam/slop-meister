@@ -81,16 +81,28 @@ def test_model_and_effort_override_only_the_reviewer(monkeypatch, tmp_path):
         return CLEAN
 
     monkeypatch.setattr(cli, "run_review", run)
-    assert cli.main(_args(workspace, "--model", "claude-big", "--effort", "xhigh")) == 0
+    assert cli.main(_args(workspace, "--model", "claude-fable-5-2", "--effort", "xhigh")) == 0
     assert isinstance(seen["config"], ReviewerConfig)
-    assert seen["config"].claude_model == "claude-big"
+    assert seen["config"].claude_model == "claude-fable-5-2"
     assert seen["config"].claude_effort == "xhigh"
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [["--model", "claude-sonnet-5-5"], ["--model", "claude-made-up"], ["--effort", "medium"]],
+)
+def test_review_refuses_a_reviewer_below_the_strong_tier(monkeypatch, tmp_path, capsys, tail):
+    """Bug: an independent review runs on the cheap model, an unlisted one or a low effort."""
+    workspace = _ready(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "run_review", lambda *args, **kwargs: pytest.fail("review started"))
+    assert cli.main(_args(workspace, *tail)) != 0
+    assert "a review runs on the strong tier" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
     "tail, expected",
     [
-        (["--model", "claude-big"], ("claude-big", DEFAULTS["claude"]["effort"])),
+        (["--model", "claude-fable-5-2"], ("claude-fable-5-2", DEFAULTS["claude"]["effort"])),
         (["--effort", "xhigh"], (DEFAULTS["claude"]["model"], "xhigh")),
     ],
 )

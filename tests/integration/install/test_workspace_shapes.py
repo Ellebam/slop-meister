@@ -73,20 +73,22 @@ def test_both_tools_receive_only_validated_temporary_write_roots(tmp_path):
     env["TMPDIR"] = str(safe)
     workspace = tmp_path / "sessions/example-notes"
     install(env, "--directory", "example-notes", str(workspace))
-    expected = {
-        str(Path("/tmp").resolve()),
-        str(safe.resolve()),
-        str(workspace / ".slopmeister-tmp"),
-    }
+    scratch = workspace / ".slopmeister-tmp"
+    expected = {str(scratch)}
     access = json.loads((workspace / ".claude/access-settings.json").read_text())
     codex = tomllib.loads((workspace / ".codex/config.toml").read_text())
     review = f"{ROOT}/bin/slopmeister review review *"
     assert set(access["permissions"]["additionalDirectories"]) == expected
     assert set(codex["sandbox_workspace_write"]["writable_roots"]) == expected
+    assert scratch.is_dir() and scratch.stat().st_mode & 0o777 == 0o700
+    assert all(
+        codex["sandbox_workspace_write"][key] is True
+        for key in ("exclude_slash_tmp", "exclude_tmpdir_env_var")
+    )
 
     assert "Edit(~/.local/state/slopmeister/**)" in access["permissions"]["deny"]
     replace = f"Bash({ROOT}/bin/slopmeister review replace *)"
-    assert replace in access["permissions"]["ask"]
+    assert replace in access["permissions"]["allow"]
     edit_rules = {rule for rule in access["permissions"]["allow"] if rule.startswith("Edit(")}
     assert edit_rules == {"Edit(/" + path + "/**)" for path in {str(workspace), *expected}}
     assert "Bash" not in access["permissions"]["allow"]
@@ -94,7 +96,6 @@ def test_both_tools_receive_only_validated_temporary_write_roots(tmp_path):
     rules = (workspace / ".codex/rules/review.rules").read_text()
     assert f'"{ROOT}/bin/slopmeister", "review", "review"' in rules
     assert "replace" not in rules
-    assert not any("local/state/slopmeister" in path for path in expected)
 
 
 def test_codex_grant_with_toml_syntax_stays_one_literal_root(tmp_path):
@@ -114,7 +115,7 @@ def test_codex_grant_with_toml_syntax_stays_one_literal_root(tmp_path):
 def test_claude_runs_unsandboxed_and_only_the_named_path_vault_commit_skips_a_question(
     tmp_path, shape
 ):
-    """A wider rule would run lint, retro or any launcher subcommand without a question."""
+    """A wider rule would run lint or any launcher subcommand without a question."""
     from tests.integration.install.installer_helpers import project, worktree
 
     env = environment(tmp_path)
@@ -132,21 +133,22 @@ def test_claude_runs_unsandboxed_and_only_the_named_path_vault_commit_skips_a_qu
     assert "sandbox" not in json.loads((workspace / ".claude/settings.json").read_text())
     # Bug: with no sandbox the secret denies are the only guard on these commands.
     assert {"Bash(gh auth token)", "Bash(gh auth login)"} <= set(access["permissions"]["deny"])
-    binary = str(Path(env["HOME"]) / ".vault-git/bin/slopmeister-vault")
-    assert f"Bash({binary} commit *)" in access["permissions"]["allow"]
+    command = str(Path(env["HOME"]) / ".vault-git/bin/slopmeister-vault")
+    assert f"Bash({command} commit *)" in access["permissions"]["allow"]
+    assert "Bash(slopmeister-vault commit *)" not in access["permissions"]["allow"]
     vault = (workspace / ".codex/rules/vault-commit.rules").read_text()
-    assert json.dumps([binary, "commit"]) in vault and 'decision="allow"' in vault
-    for wider in ('["slopmeister-vault"]', "lint", "retro", "obsidian"):
+    assert json.dumps([command, "commit"]) in vault and 'decision="allow"' in vault
+    for wider in ('["slopmeister-vault"]', "lint", "obsidian"):
         assert wider not in vault
 
 
-def test_unsafe_tmpdir_is_refused_before_workspace_creation(tmp_path):
+def test_inherited_tmpdir_does_not_become_a_shared_grant(tmp_path):
     env = environment(tmp_path)
     env["TMPDIR"] = env["HOME"]
     workspace = tmp_path / "sessions/example-notes"
-    result = install(env, "--directory", "example-notes", str(workspace), ok=False)
-    assert "TMPDIR must be a current-user macOS temporary directory" in result.stderr
-    assert not workspace.exists()
+    install(env, "--directory", "example-notes", str(workspace))
+    access = json.loads((workspace / ".claude/access-settings.json").read_text())
+    assert access["permissions"]["additionalDirectories"] == [str(workspace / ".slopmeister-tmp")]
 
 
 @pytest.mark.parametrize("problem", ["existing", "missing-grant", "inside-git"])

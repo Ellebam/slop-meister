@@ -24,13 +24,13 @@ def _worker(pid: int, inside: bool = True) -> occupants.Process:
 
 def _machine(monkeypatch, workers, parents) -> None:
     monkeypatch.setattr(occupants, "census", lambda worktree: workers)
-    monkeypatch.setattr(down, "_parents", lambda: parents)
+    monkeypatch.setattr(occupants, "parents", lambda: parents)
 
 
 def test_example_app_accepts_the_worker_that_runs_the_command(tmp_path, monkeypatch):
     """Bug: an authorized session could not release its own slot."""
     _machine(monkeypatch, [_worker(50)], {ME: 60, 60: 50, 50: 1})
-    assert down._calling_worker(tmp_path, "scratch-slot1") == _worker(50)
+    assert down.calling_worker(tmp_path, "scratch-slot1") == _worker(50)
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,7 @@ def test_example_app_refuses_any_caller_but_the_sole_occupant(monkeypatch, worke
     """Bug: a foreign session or a reviewer child stopped and deleted another session's slot."""
     _machine(monkeypatch, workers, parents)
     with pytest.raises(SlopmeisterError, match="--self requires") as refusal:
-        down._calling_worker(Path("/work/50"), "scratch-slot1")
+        down.calling_worker(Path("/work/50"), "scratch-slot1")
     assert named in str(refusal.value)
 
 
@@ -59,7 +59,7 @@ def test_example_app_refuses_when_the_census_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr(occupants, "census", broken)
     with pytest.raises(SlopmeisterError, match="cannot tell whether a worker occupies") as refusal:
-        down._calling_worker(tmp_path, "scratch-slot1")
+        down.calling_worker(tmp_path, "scratch-slot1")
     assert "cannot complete ps inspection, run this command outside" in str(refusal.value)
 
 
@@ -87,7 +87,7 @@ def test_invalid_report_cannot_reach_fork(tmp_path, monkeypatch, report_input, d
     monkeypatch.setattr(down.os, "fork", lambda: pytest.fail("forked without a valid report"))
     log = tmp_path / "result.log"
     with pytest.raises(SlopmeisterError, match=diagnostic):
-        down._detach(log)
+        down.detach(log)
     assert not log.exists()
 
 
@@ -104,7 +104,7 @@ def test_report_is_visible_and_private_before_fork(tmp_path, monkeypatch, report
         return 10
 
     monkeypatch.setattr(down.os, "fork", fork)
-    assert down._detach(log) is False
+    assert down.detach(log) is False
 
 
 @pytest.mark.parametrize("failure", ["log", "output"])
@@ -120,7 +120,7 @@ def test_failed_report_delivery_never_forks(tmp_path, monkeypatch, report_input,
 
         monkeypatch.setattr("builtins.print", broken_output)
     with pytest.raises(SlopmeisterError, match="report delivery failed, worker not stopped"):
-        down._detach(log)
+        down.detach(log)
     assert report_input.read_bytes().startswith(b"Task unfinished.")
 
 
@@ -133,6 +133,6 @@ def test_unclosed_report_input_refuses_before_fork(tmp_path, monkeypatch):
             monkeypatch.setattr(down.os, "fork", lambda: pytest.fail("forked with open input"))
             os.write(writer, b"a report without EOF")
             with pytest.raises(SlopmeisterError, match="input did not close"):
-                down._detach(tmp_path / "result.log")
+                down.detach(tmp_path / "result.log")
     finally:
         os.close(writer)

@@ -16,11 +16,13 @@ if sys.platform == "linux":
 LIMIT = 2 * 1024 * 1024
 RESPONSE_LIMIT = 1024 * 1024
 REQUEST_TIMEOUT = 25
+REQUEST_LIMIT = 100
 SUCCESS = {
     "jira-read": "JIRA_CONTEXT_PASS",
     "confluence-read": "CONFLUENCE_FETCH_PASS",
     "jira-write": "JIRA_WRITE_PASS",
     "confluence-write": "CONFLUENCE_WRITE_PASS",
+    "asc-read": "ASC_READ_PASS",
 }
 # A write that failed after an earlier write succeeded, reported with the writes made.
 INCOMPLETE = "WRITE_INCOMPLETE"

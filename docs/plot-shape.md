@@ -54,10 +54,13 @@ none = true
 | `tasks` | `github`, `vault` or `manual`, which kickoff fetcher the launcher allows. |
 | `repository` | Omit it, and `slots`, for a plot without a repository. |
 | `repository.commit` | Required. `allow` or `deny`, see [Git approval](launcher.md#git-in-a-prepared-worktree). |
-| `repository.shipping` | `allow` or `deny`, omitted means deny. With both `allow`, the fixed ship helper pushes the task branch and updates its PR without asking. |
+| `repository.shipping` | `allow` or `deny`, omitted means deny. With both `allow`, the fixed deliver helper pushes the task branch and updates its PR without asking, or on another forge only pushes the recorded remote branch through `--push-only`. |
 | `repository.default` | Optional absolute or `~/` checkout path, used when the launch names no repository. |
 | `service_actions` | Optional fixed read and write actions, see [service actions](service-actions.md). |
-| `bloom` | `local` or `tailnet`, omitted means local. Tailnet permits publication of this plot's work through [Grove](agent-hosts.md#grove). The launcher saves the choice in the owning worktree, independent of Git permissions. |
+| `mcp_servers` | Optional `[target.mcp_servers.<name>]` tables, each exactly `command` and `args`, which launched Claude sessions of this plot load beside strict MCP and Codex sessions read as optional servers from the delivered `.codex/config.toml`. Pin package versions. A plot with a write action cannot declare one. |
+| `unattended` | Optional. `true` starts the plot's sessions in bypass mode, except the standing dispatcher, see [ask-first and unattended plots](permissions.md). Omitted, they ask first. |
+| `night_mode` | Optional. In an unattended plot, when omitted, each session of the plot except the standing dispatcher, a proof session or a weekly housekeeping session has the operator's standing [Night mode](../src/skills/plot-session/night-mode.md) grant for its own task from launch, with the same limits and end. `off` means a grant comes only from the operator's message. |
+| `cheap_tier` | Optional. `on` allows the cheap model tier of [Swarm mode](../src/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the strong tier. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |
 | `[plot] seed` | `true` records that outside configuration was reviewed into Slopmeister. It changes nothing at runtime. |
 
@@ -85,7 +88,6 @@ Every procedure under [src/skills/](../src/skills/) reaches every session. A plo
 
 | Tool difference | Handling |
 |---|---|
-| A plot needs more Claude command permissions | Its `claude.frontmatter.yaml` supports only a non-empty `allowed-tools`, applied to the Claude render. |
 | A procedure has Claude-only frontmatter such as `effort` | Claude keeps it, Codex keeps only `name` and `description`. |
 | A plot's procedure shows Task or Docker format tokens | Exact dot-name tokens such as `{{.Names}}` stay literal. |
 

@@ -4,6 +4,8 @@ skill	board	shared
 skill	browser-login	shared
 skill	ci-rerun	shared
 skill	cross-tool-review	shared
+skill	deliver	shared
+skill	desktop	shared
 skill	dummy	shared
 skill	execute-plan	shared
 skill	glean	shared
@@ -16,7 +18,6 @@ skill	plot-session	shared
 skill	prune	shared
 skill	rinse	shared
 skill	ripe	shared
-skill	ship	shared
 skill	slot	shared
 skill	sow	shared
 skill	test-guide	shared

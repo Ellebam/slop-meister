@@ -1,12 +1,11 @@
 """Area plots use their declared repository when a brief names no source checkout."""
 
 from pathlib import Path
+import subprocess
 
 import pytest
 
-from tests.integration.install.installer_helpers import install
-from tests.integration.launch.helpers import launch, machine, target
-from tests.support.repos import git
+from tests.integration.launch.helpers import CLI, launch, machine, snapshot, target
 
 
 def area_plot(root: Path, name: str, base: str, tasks: str) -> str:
@@ -61,6 +60,24 @@ def test_area_default_refuses_an_unusable_clone_before_directory_preparation(
     )
     assert message in result.stderr
     assert not (world.sessions / "example-notes-missing").exists()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_nested_clone_refuses_without_changing_the_enclosing_repository(tmp_path, explicit):
+    """Bug: a plain folder inside a repository created a worktree in the enclosing checkout."""
+    world = machine(tmp_path)
+    enclosing = target(Path(world.env["HOME"]) / "projects")
+    clone = enclosing / "example-notes"
+    clone.mkdir()
+    plots = area_plot(tmp_path / "declared", "example-notes", "freeform", "vault")
+    before = snapshot(enclosing)
+    args = ("example-notes", "example-notes-nested")
+    if explicit:
+        args = (str(clone), *args)
+    result = launch(world, *args, PLOT_DECLARATIONS=plots, ok=False)
+    assert "not a non-bare git repository" in result.stderr
+    assert snapshot(enclosing) == before
+    assert not world.sessions.exists()
 
 
 def test_explicit_directory_and_source_repo_override_the_area_default(tmp_path):
@@ -135,8 +152,24 @@ def test_redispatch_refuses_a_preexisting_cross_shape_collision(tmp_path):
     launch(world, *args, "--directory", PLOT_DECLARATIONS=plots)
     worktree = repo / ".worktrees" / name
     worktree.parent.mkdir(exist_ok=True)
-    git(repo, "worktree", "add", "-q", "-b", name, str(worktree))
-    install(world.env, "--prepare", "example-notes", str(worktree), "--grant", str(world.vault))
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "-q", "-b", name, str(worktree)],
+        env=world.env,
+        check=True,
+    )
+    subprocess.run(
+        [
+            str(CLI),
+            "install",
+            "--prepare",
+            "example-notes",
+            str(worktree),
+            "--grant",
+            str(world.vault),
+        ],
+        env={**world.env, "PLOT_DECLARATIONS": plots},
+        check=True,
+    )
     rejected = launch(world, *args, "--redispatch", PLOT_DECLARATIONS=plots, ok=False)
     assert "pass --directory or the repository path with --redispatch" in rejected.stderr
     directory = launch(world, *args, "--directory", "--redispatch", PLOT_DECLARATIONS=plots).stdout

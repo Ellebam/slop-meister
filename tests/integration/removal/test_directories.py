@@ -1,11 +1,56 @@
 """Retired dispatcher trees use the same deletion without admitting arbitrary roots."""
 
+import json
 from pathlib import Path
 
 import pytest
 
-from slopmeister.install.fileops import lock_service_actions
+from slopmeister.install.workspace import lock_service_actions
+from tests.integration.install.installer_helpers import environment, install
+from tests.support.removal_orca import ORCA
 from tests.support.repos import git
+
+
+def test_directory_session_is_removed_with_its_notes(workspace, invoke, tmp_path):
+    """Bug: a retired directory session waits on a forced removal for its own notes."""
+    _, _, env = workspace
+    session = Path(env["PLOT_SESSION_ROOT"]) / "notes"
+    install(environment(tmp_path), "--directory", "example-notes", str(session))
+    (session / "worker-NOTES.md").write_text("retain this decision\n")
+    result = invoke(session)
+    assert result.returncode == 0 and not session.exists(), result.stderr
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_directory_session_leaves_orca_with_its_folder(workspace, invoke, tmp_path, closed):
+    """Bug: a removed directory session stayed in Orca's sidebar as its own folder workspace."""
+    _, _, env = workspace
+    session = Path(env["PLOT_SESSION_ROOT"]) / "folder"
+    install(environment(tmp_path), "--directory", "example-notes", str(session))
+    stub, calls = tmp_path / "bin/orca", tmp_path / "orca-calls"
+    stub.write_text(ORCA)
+    stub.chmod(0o755)
+    env.update(PLOT_SESSION_ORCA=str(stub), ORCA_CALLS=str(calls), ORCA_REPO=str(session.resolve()))
+    if closed:
+        env["ORCA_CLOSED"] = "1"
+    result = invoke(session)
+    assert result.returncode == 0 and not session.exists(), result.stderr
+    asked = [json.loads(line) for line in calls.read_text().splitlines()]
+    dropped = ["project", "setup-delete", "--setup", "repo-1", "--force"] in asked
+    assert dropped is not closed
+    assert ("stays in Orca's sidebar" in result.stderr) is closed
+
+
+def test_untouched_directory_and_disposable_caches_need_no_force(workspace, invoke, tmp_path):
+    _, _, env = workspace
+    session = Path(env["PLOT_SESSION_ROOT"]) / "empty"
+    install(environment(tmp_path), "--directory", "example-notes", str(session))
+    (session / "empty-NOTES.md").touch()
+    cache = session / ".venv/lib/cache"
+    cache.parent.mkdir(parents=True)
+    cache.write_text("rebuildable\n")
+    result = invoke(session)
+    assert result.returncode == 0 and not session.exists(), result.stderr
 
 
 def test_locked_dispatcher_tree_does_not_survive_removal(workspace, invoke):
@@ -16,8 +61,6 @@ def test_locked_dispatcher_tree_does_not_survive_removal(workspace, invoke):
         action.mkdir(parents=True)
         (action / "entry.py").touch()
     lock_service_actions(retired, True)
-    refused = invoke(retired)
-    assert refused.returncode != 0 and "ignored work" in refused.stderr
     result = invoke(retired, "--force")
     assert result.returncode == 0 and not retired.exists(), result.stderr
 

@@ -29,7 +29,7 @@ class ClaimWorld:
         for relative in paths:
             (self.root / relative).mkdir(parents=True, exist_ok=True)
         driver = SLOPMEISTER / "tests/support/claims_driver.py"
-        for name in ("gh", "ps", "pgrep", "lsof", "orca", "claude", "sleep"):
+        for name in ("gh", "ps", "pgrep", "lsof", "orca", "claude"):
             script = f'CLAIMS_FAKE_NAME="{name}" exec "{sys.executable}" "{driver}" "$@"'
             fakes.fake_binary(self.bin, name, script)
         fakes.fake_binary(self.root / "home/.local/bin", "codex", "exit 98")
@@ -95,7 +95,15 @@ class ClaimWorld:
         return process, Path(item["workspace"])
 
     def launch(self, name, tool, *args):
-        command = [str(SLOPMEISTER / "bin/slopmeister"), "plot-session", str(self.repo)]
+        command = [
+            sys.executable,
+            "-c",
+            f"import sys; sys.path.insert(0, {str(SLOPMEISTER)!r}); "
+            "from slopmeister.launch import model; from slopmeister.cli import main; "
+            "model.pause=lambda seconds: None; raise SystemExit(main(sys.argv[1:]))",
+            "plot-session",
+            str(self.repo),
+        ]
         command += ["slopmeister", name, "--tool", tool, *args]
         return subprocess.run(
             command,

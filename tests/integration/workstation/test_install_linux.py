@@ -3,8 +3,8 @@
 import pytest
 
 from slopmeister.workstation import manifest, orca
-from tests.integration.workstation.test_install import APPLET, ROOT, machine, workstation
 from tests.support.fakes import fake_binary
+from tests.support.workstation import APPLET, ROOT, machine, workstation
 
 UNIT = ".config/systemd/user/claude-remote-control.service"
 SOURCE = "plots/home/systemd/claude-remote-control.service"

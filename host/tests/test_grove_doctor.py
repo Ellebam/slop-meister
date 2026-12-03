@@ -152,7 +152,7 @@ def test_snapshot_damage_is_reported_without_printing_installed_contents(doctor,
     [
         ("DOCTOR_OS", "Darwin", "prerequisite: run on the Grove Linux host"),
         ("DOCTOR_LOAD", "not-found", "prerequisite: grove.service is not installed"),
-        ("DOCTOR_INACTIVE", "1", "service or timer is inactive"),
+        ("DOCTOR_INACTIVE", "1", "grove.service is inactive"),
         ("DOCTOR_TRANSPORT", "failed", "loopback transport failed"),
     ],
 )

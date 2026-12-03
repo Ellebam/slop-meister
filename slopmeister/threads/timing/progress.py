@@ -40,24 +40,35 @@ def timings(session: Session, now: float) -> dict:
     }
 
 
-def estimate(row: dict, history: list[Session], active: set[str]) -> None:
-    row["estimate_sessions"] = 0
-    stage = row["stage"]
-    if stage is None or RANK[stage] >= RANK["accept"]:
-        return
-    durations = []
+def _samples(row: dict, history: list[Session], active: set[str]) -> tuple[list, list]:
+    """Seconds from the stage to handoff, and seconds spent in the stage, per earlier session."""
+    stage, durations, lengths = row["stage"], [], []
     for session in history:
         if session.cwd in active or session.plot != row["plot"]:
             continue
-        entered = dict((name, when) for when, name in stage_changes(session))
+        changes = stage_changes(session)
+        entered = dict((name, when) for when, name in changes)
         finish, start = entered.get("accept"), entered.get(stage)
-        if (
-            finish is not None
-            and start is not None
-            and start <= finish
-            and finish >= row["observed_at"] - LOOKBACK_SECONDS
-        ):
+        if finish is None or start is None or finish < row["observed_at"] - LOOKBACK_SECONDS:
+            continue
+        after = [when for when, name in changes if RANK[name] > RANK[stage]]
+        if after:
+            lengths.append(after[0] - start)
+        if start <= finish and RANK[stage] < RANK["accept"]:
             durations.append(finish - start)
+    return durations, lengths
+
+
+def estimate(row: dict, history: list[Session], active: set[str]) -> None:
+    row["estimate_sessions"] = row["step_usual_sessions"] = 0
+    if row["stage"] is None:
+        return
+    durations, lengths = _samples(row, history, active)
+    row["step_usual_sessions"] = len(lengths)
+    if lengths:
+        row["step_usual_seconds"] = round(median(lengths))
+    if RANK[row["stage"]] >= RANK["accept"]:
+        return
     row["estimate_sessions"] = len(durations)
     if durations:
         row["expected_finish_at"] = round(row["step_started_at"] + median(durations))

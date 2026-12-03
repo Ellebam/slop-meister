@@ -1,12 +1,26 @@
 """Home installation refuses linked destinations without touching foreign files."""
 
+import re
+import shutil
+
 import pytest
 
 from slopmeister.errors import SlopmeisterError
+from slopmeister.paths import ROOT
 from slopmeister.workstation import doctor, drift, install, manifest, orca, state
-from tests.integration.workstation.test_install import machine, workstation
+from tests.support.workstation import machine
+from tests.support.workstation import workstation as run_workstation
 
 NAME = ".local/bin/op"
+
+
+def workstation(home, binaries, *args, **extra):
+    """Run the command with a canonical data directory, which the browser tool needs at import."""
+    return run_workstation(
+        home, binaries, *args, **{"XDG_DATA_HOME": str(home.parent / "xdg"), **extra}
+    )
+
+
 ENTRY = next(entry for entry in manifest.COMMON if entry.destination == NAME)
 
 
@@ -28,6 +42,8 @@ def linked_home(tmp_path, request):
         target.write_bytes(original)
         target.chmod(0o640)
     link = home / (NAME if part == "entry" else ".local")
+    if part == "parent":
+        shutil.rmtree(link)
     link.parent.mkdir(parents=True, exist_ok=True)
     link.symlink_to(target if part == "entry" else outside, target_is_directory=part == "parent")
     return home, binaries, link, target, original if kind != "dangling" else None
@@ -79,7 +95,7 @@ def test_alias_above_selected_home_remains_supported(tmp_path):
     home, binaries = machine(real)
     alias = tmp_path / "alias"
     alias.symlink_to(real, target_is_directory=True)
-    result = workstation(alias / "home", binaries, "install", NAME)
+    result = workstation(alias / "home", binaries, "install", NAME, XDG_DATA_HOME=str(real / "xdg"))
     assert result.returncode == 0, result.stderr
     assert (home / NAME).read_bytes() == ENTRY.expected(home)
 
@@ -111,7 +127,7 @@ def test_linked_backup_destination_refuses_before_either_file_changes(
 ):
     home, _ = machine(tmp_path)
     destination = home / NAME
-    destination.parent.mkdir(parents=True)
+    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(b"original installed bytes\n")
     backups = home / install.BACKUP_ROOT / "fixed"
     target = tmp_path / "outside" / ("saved" if linked == "entry" else "bin/op")
@@ -125,3 +141,13 @@ def test_linked_backup_destination_refuses_before_either_file_changes(
         install.install(home, {NAME})
     assert destination.read_bytes() == b"original installed bytes\n"
     assert target.read_bytes() == b"foreign backup bytes\n" and link.is_symlink()
+
+
+def test_the_documented_common_install_names_every_common_entry():
+    """Bug: the common command omitted prompt_signal.py, so every prompt hook failed to import."""
+    guide = (ROOT / "docs/home-install.md").read_text()
+    command = re.search(r"```bash\ntask home:install -- (.*?)```", guide, re.S)
+    later = re.search(r"\| History after initialization \|([^\n]*)", guide)
+    assert command and later
+    named = set(command[1].split()) | set(re.findall(r"`([^`]+)`", later[1]))
+    assert [entry.destination for entry in manifest.COMMON if entry.destination not in named] == []

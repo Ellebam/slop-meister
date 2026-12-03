@@ -12,6 +12,7 @@ import tempfile
 
 from slopmeister.claims import github
 from slopmeister.install.check import CheckContext, check
+from slopmeister.threads import occupants
 
 RECEIPT = "slopmeister-config/issue.json"
 
@@ -215,7 +216,12 @@ def delivery_evidence(saved: dict) -> None:
 
 
 def proof(tool: str, session: str, pid: int, transcript: Path) -> dict:
-    signature = github.command(["ps", "-p", str(pid), "-o", "lstart=,comm="])
+    try:
+        signature = occupants.signature(pid)
+    except occupants.CensusError as error:
+        raise ValueError(str(error)) from error
+    if signature is None:
+        raise ValueError("worker exited before identity inspection")
     return {
         "tool": tool,
         "session": session,

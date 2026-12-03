@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from slopmeister.threads.census import after_compaction
+from slopmeister.threads.census import after_compaction, vault
 from slopmeister.threads.census.records import (
     Compaction,
     Request,
@@ -18,6 +18,7 @@ from slopmeister.threads.census.records import (
     stamp,
     total,
 )
+from slopmeister.workstation.kickoff import has_goal
 
 CLAUDE_HINTS = (
     '"usage"',
@@ -33,12 +34,50 @@ CODEX_HINTS = (
     '"session_meta"',
     '"turn_context"',
     '"user"',
+    '"apply_patch"',
+    '"custom_tool_call',
+    '"function_call',
 )
+# The file-changing tools of each client, which tell an edit helper from a read-only sweep.
+CLAUDE_EDITS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
+CODEX_EDIT = "apply_patch"
 PASTED = re.compile(r"^\s*<pasted_content[^>]*>\s*")
 REVIEW_HISTORY = re.compile(r"^(The following is the Codex agent h|\[\d+\] (assistant|tool))")
 NOTICE = re.compile(r"^You have \d+ orchestration message")
 # Relay prefixes come from plot-session/manage.md and the managers' decision messages.
 RELAY = re.compile(r"^(\[relay|Manager decision|Dispatcher relay|Operator order, rel)")
+# Approval stops in a failed Claude tool result, by the client's own wording. Only a fixed
+# cause label leaves the reader. Classifier categories outside this list count as auto:other.
+CLASSIFIER_CATEGORIES = frozenset(
+    {
+        "Auto-Mode Bypass",
+        "Destructive or Unwanted Actions",
+        "External System Writes",
+        "Merge Without Review",
+        "Unauthorized Access",
+        "Undermining Oversight",
+        "Unsanctioned Communication",
+    }
+)
+STOP_CAUSES = (
+    (re.compile(r"auto mode classifier\. Reason: \[([^\]]{1,60})\]"), "auto:{}"),
+    (re.compile(r"auto mode classifier\. Reason: The server-side"), "auto:unexplained"),
+    (
+        re.compile(r"no verdict for \w+: auto mode reviewed this call without its leading cd"),
+        "auto:no-verdict-leading-cd",
+    ),
+    (re.compile(r"gave no verdict \(error\)"), "auto:no-verdict-error"),
+    (re.compile(r"built-in Claude Code safety check"), "builtin-safety"),
+    (
+        re.compile(r"^(Error: )?Permission to use \w+ (with command .*)?has been denied"),
+        "settings-deny",
+    ),
+    (re.compile(r"User rejected tool use|The user doesn.t want to proceed"), "user-rejected"),
+    (re.compile(r"Blocked: sleep"), "harness-sleep-block"),
+    (re.compile(r"CERTIFICATE_ACCESS_FAILED"), "route:service-cert"),
+)
+# The causes appear in the first lines of a result.
+STOP_PREFIX = 600
 CLAUDE_INJECTED = (
     "<bash-",
     "<local-command",
@@ -61,6 +100,7 @@ def _kind(session: Session, timestamp: datetime | None, text: str) -> str:
     else:
         started = any(seen != "autoreview" for _, seen in session.messages)
         kind = "operator" if started else "kickoff"
+        session.goal = session.goal or (kind == "kickoff" and has_goal(text))
     session.messages.append((timestamp, kind))
     return kind
 
@@ -87,6 +127,25 @@ def _claude_prompt(record: dict, session: Session) -> str | None:
     if content.startswith(CLAUDE_INJECTED):
         return None
     return _kind(session, stamp(record.get("timestamp")), content)
+
+
+def _claude_stops(record: dict, session: Session) -> None:
+    content = mapping(record.get("message")).get("content")
+    for part in map(mapping, content if isinstance(content, list) else []):
+        if part.get("type") != "tool_result" or part.get("is_error") is not True:
+            continue
+        value = part.get("content")
+        items = value if isinstance(value, list) else []
+        text = (
+            value
+            if isinstance(value, str)
+            else " ".join(str(mapping(item).get("text", "")) for item in items)
+        )
+        for pattern, cause in STOP_CAUSES:
+            if found := pattern.search(text[:STOP_PREFIX]):
+                known = [g if g in CLASSIFIER_CATEGORIES else "other" for g in found.groups()]
+                session.stops.append((stamp(record.get("timestamp")), cause.format(*known)))
+                break
 
 
 def _claude_queued(record: dict) -> dict | None:
@@ -143,8 +202,10 @@ def claude(path: Path) -> Session:
     requests: dict[str, Request] = {}
     pending, trigger = False, None
     seen_tools: set[tuple[str, str]] = set()
-    for record in records(path, session, CLAUDE_HINTS):
+    for record in vault.claude_records(path, session, records(path, session, CLAUDE_HINTS)):
         prompt = record if record.get("type") == "user" else _claude_queued(record)
+        if prompt is record and (session.role == "subagent" or not record.get("isSidechain")):
+            _claude_stops(record, session)
         if prompt is not None:
             trigger = _claude_prompt(prompt, session) or trigger
             continue
@@ -170,6 +231,7 @@ def claude(path: Path) -> Session:
             pending = _claude_message(record, session, requests, pending, trigger)
             session.tools.extend(after_compaction.extract(record, seen_tools))
     session.requests = list(requests.values())
+    session.edited = any(tool.name in CLAUDE_EDITS for tool in session.tools)
     return session
 
 
@@ -263,7 +325,8 @@ def _codex_request(
 
 
 def codex(path: Path) -> Session:
-    session, state = Session("codex"), CodexState()
+    session, state = Session("codex", key=path.stem), CodexState()
+    calls = vault.Calls(session)
     for record in records(path, session, CODEX_HINTS):
         payload = mapping(record.get("payload"))
         kind = record.get("type")
@@ -281,4 +344,6 @@ def codex(path: Path) -> Session:
             _codex_usage(record, session, state)
         if kind == "response_item":
             state.trigger = _codex_prompt(record, session) or state.trigger
+            session.edited = session.edited or payload.get("name") == CODEX_EDIT
+            vault.codex(record, calls)
     return session

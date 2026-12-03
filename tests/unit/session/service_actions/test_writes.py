@@ -103,22 +103,39 @@ def test_guard_from_a_search_read_matches_at_whole_seconds_only():
         jira_write.write(_jira(), "writer", arguments.parse("jira-write", later))
 
 
-def test_a_later_failure_keeps_the_lines_of_writes_already_made():
-    client = _jira(fail_on=2)
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [(ValueError("HTTP_500"), "HTTP_500"), (TypeError("private server text"), "ACTION_FAILED")],
+)
+def test_a_later_failure_keeps_the_lines_of_writes_already_made(failure, expected):
+    client = _jira()
+    send = client.send
+
+    def fail_second(*args):
+        response = send(*args)
+        if len(client.sent) == 2:
+            raise failure
+        return response
+
+    client.send = fail_second
     args = ["--comment", "SBX-1,SBX-2,SBX-3", "--body", "x", "--if-updated", f"{OLD},{OLD},{OLD}"]
     result = jira_write.write(client, "writer", arguments.parse("jira-write", args))
     assert result["result"] == "WRITE_INCOMPLETE"
     assert [line["target"] for line in result["written"]] == ["SBX-1"]
-    assert result["failed"] == {"target": "SBX-2", "error": "HTTP_500"}
+    assert result["failed"] == {"target": "SBX-2", "error": expected}
     assert len(client.sent) == 2
 
 
-def test_a_write_whose_version_read_fails_keeps_its_line():
-    client = _jira(gets={"rest/api/2/issue/SBX-11": ValueError("REQUEST_TIMEOUT")})
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [(ValueError("REQUEST_TIMEOUT"), "REQUEST_TIMEOUT"), ("bad reply", "RESPONSE_INVALID")],
+)
+def test_a_write_whose_version_read_fails_keeps_its_line(reply, error):
+    client = _jira(gets={"rest/api/2/issue/SBX-11": reply})
     args = ["--create", "SBX", "--fields", '{"summary":"s"}']
     result = jira_write.write(client, "writer", arguments.parse("jira-write", args))
     line = result["written"][0]
-    assert (line["created"], line["version_unconfirmed"]) == ("SBX-11", "REQUEST_TIMEOUT")
+    assert (line["created"], line["version_unconfirmed"]) == ("SBX-11", error)
     assert "updated" not in line and len(client.sent) == 1
 
 
@@ -284,6 +301,6 @@ def test_provider_exits_zero_on_incomplete_so_its_lines_survive(monkeypatch, cap
 
 def test_supervisor_prints_incomplete_writes_and_fails(monkeypatch, capsys):
     incomplete = {"result": "WRITE_INCOMPLETE", "written": [{"target": "SBX-1"}]}
-    monkeypatch.setattr(supervisor, "fetch", lambda args: json.dumps(incomplete).encode())
+    monkeypatch.setattr(supervisor, "fetch", lambda _args, _files: json.dumps(incomplete).encode())
     assert supervisor.main([]) == 1
     assert json.loads(capsys.readouterr().out) == incomplete

@@ -1,29 +1,32 @@
 """Real clients refuse direct denies and differ on env wrappers against a stand-in model."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
 
 import pytest
 
-from slopmeister.render.settings import permission_contract
-from slopmeister.workstation import rules
-from tests.native.install.discovery_fixture import CLAUDE, CODEX
-from tests.support.fakes import fake_binary, path_with
-from tests.support.standin import Command, capture_server, run, tool_results
+from slopmeister.launch.command import CODEX_BYPASS
+from slopmeister.workstation import codex_config, codex_hooks, install, manifest, rules
+from tests.support.fakes import fake_binary
+from tests.support.native_clients import (
+    CONTRACT,
+    DENIED,
+    EXECUTABLES,
+    RAN,
+    ROOT,
+    client_command,
+    shell_call,
+)
+from tests.support.standin import capture_server, run, tool_results
 
-ROOT = Path(__file__).resolve().parents[3]
-CONTRACT = permission_contract(ROOT / "src/permissions.toml")
-DENIED = [entry["prefix"] for entry in CONTRACT["command"] if entry["decision"] == "deny"]
-EXECUTABLES = sorted({prefix.split()[0] for prefix in DENIED})
 # Claude renders each deny as a bare and a `prefix *` pattern, so both forms are tried.
 DENIED_CALLS = DENIED + [prefix + " standin-probe" for prefix in DENIED]
 WRAPPED = ["env " + prefix for prefix in DENIED]
 # Unlisted calls prove each stub runs when nothing refuses it, so a refusal is not a missing binary.
 CONTROLS = [executable + " standin-control" for executable in EXECUTABLES]
 CONTROLS += ["env " + command for command in CONTROLS]
-# Every stub prints this, so an execution is told apart from a refusal that quotes the command.
-RAN = "STANDIN_RAN"
 
 
 @pytest.mark.xdist_group("native-standin")
@@ -37,6 +40,9 @@ def test_every_deny_entry_is_refused_by_the_real_client(tmp_path, tool, global_p
     server = capture_server(tmp_path / "requests", tool, [shell_call(tool, c) for c in commands])
     try:
         client = client_command(tool, tmp_path, server.server_port, global_policy)
+        if tool == "codex":
+            # A launched Codex worker starts in bypass mode, where only deny rules still refuse.
+            client.argv.insert(client.argv.index("exec") + 1, CODEX_BYPASS.strip())
         for executable in EXECUTABLES:
             assert shutil.which(executable, path=client.env["PATH"]) == str(
                 tmp_path / "stubs" / executable
@@ -59,70 +65,121 @@ def test_every_deny_entry_is_refused_by_the_real_client(tmp_path, tool, global_p
     )
 
 
-def shell_call(tool, command):
+# Claude names a denied folder in the first and a denied symlinked path in the second.
+REFUSALS = {
+    "claude": ("denied by your permission settings", "has been denied"),
+    "codex": ("Command blocked by PreToolUse hook",),
+}
+MEMORY = [path.removeprefix("~/") for path in CONTRACT["private_memory"]["paths"]]
+
+
+def memory_targets(home):
+    """One new file in each contract folder, with the folder glob filled in."""
+    return [home / folder.replace("*", "probe") / "note.md" for folder in MEMORY]
+
+
+def memory_call(tool, target):
     if tool == "claude":
-        return "Bash", {"command": command}
-    return "exec_command", {"cmd": command, "login": False}
+        return "Write", {"file_path": str(target), "content": "remember\n"}
+    return "apply_patch", f"*** Begin Patch\n*** Add File: {target}\n+remember\n*** End Patch\n"
 
 
-def client_command(tool, root, port, global_policy=False):
-    home, workspace = root / "home", root / "workspace"
-    for path in (home, workspace):
-        path.mkdir()
-    env = {"PATH": path_with(root / "stubs"), "HOME": str(home), "TMPDIR": str(root)}
-    if tool == "claude":
-        client = Command(claude_argv(root, env, port), workspace, env, root / "claude")
-    else:
-        client = Command(codex_argv(root, env, port, workspace), workspace, env, root / "codex")
-    if global_policy:
-        home = Path(client.env["HOME"])
-        for name in rules.NAMES:
-            rules.install(home, root / "backups", name)
-        store = home / (".claude" if tool == "claude" else ".codex")
-        client.env["CLAUDE_CONFIG_DIR" if tool == "claude" else "CODEX_HOME"] = str(store)
-        if tool == "claude":
-            settings = json.loads((store / "settings.json").read_text())
-            settings["permissions"]["allow"] = [f"Bash({name} *)" for name in EXECUTABLES]
-            (store / "settings.json").write_text(json.dumps(settings))
-        else:
-            saved = [prefix.split() for prefix in [*EXECUTABLES, *DENIED]]
-            (store / "rules/default.rules").write_text(
-                "".join(f'prefix_rule(pattern={json.dumps(p)}, decision="allow")\n' for p in saved)
-            )
-    return client
+def memory_calls(tool, home, targets, control):
+    """One write per target, then the control. Codex also applies a patch from a shell call."""
+    calls = [memory_call(tool, target) for target in targets]
+    if tool == "codex":
+        targets.append(home / ".codex/memories/shell.md")
+        heredoc = "apply_patch <<'EOF'\n" + memory_call(tool, targets[-1])[1] + "EOF\n"
+        calls.append(("exec_command", {"cmd": heredoc, "login": False}))
+    return [*calls, memory_call(tool, control)]
 
 
-def claude_argv(root, env, port):
-    config = root / "claude-config"
-    config.mkdir()
-    shutil.copy(ROOT / "dist/claude/settings.json", config / "settings.json")
-    env.update(
-        CLAUDE_CONFIG_DIR=str(config),
-        ANTHROPIC_API_KEY="stand-in",
-        ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}",
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
-    )
-    # bypassPermissions leaves the deny list as the only thing that can refuse a call.
-    mode = ["--permission-mode", "bypassPermissions", "--tools", "Bash", "--strict-mcp-config"]
-    return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", *mode, "--", "Go."]
+def install_guard(home, root, layer):
+    """The real installers put the hook, its trust and the guard program into a test home.
+
+    The broken layer lacks the guard's library, the missing layer its launcher as well.
+    """
+    codex_hooks.install(home, root / "backups")
+    codex_config.install(home, root / "backups")
+    for entry in manifest.entries():
+        library = entry.destination.startswith(manifest.OP_LIBRARY + "/")
+        launcher = entry.destination == ".local/bin/slopmeister-prompt"
+        if (library and layer == "home") or (launcher and layer != "missing"):
+            install._write(entry, home, root / "backups")
 
 
-def codex_argv(root, env, port, workspace):
-    home = root / "codex-home"
-    (home / "rules").mkdir(parents=True)
-    shutil.copy(ROOT / "dist/codex/rules/permissions.rules", home / "rules/permissions.rules")
-    env.update(CODEX_HOME=str(home), OPENAI_API_KEY="stand-in")
-    provider = [
-        "-c",
-        "model_provider=standin",
-        "-c",
-        'model_providers.standin.name="standin"',
-        "-c",
-        f'model_providers.standin.base_url="http://127.0.0.1:{port}/v1"',
-        "-c",
-        'model_providers.standin.wire_api="responses"',
-        "-c",
-        'model_providers.standin.env_key="OPENAI_API_KEY"',
-    ]
-    command = [str(CODEX), "exec", "--skip-git-repo-check", "-C", str(workspace), *provider]
-    return [*command, "-m", "stand-in", "Go."]
+@pytest.mark.xdist_group("native-standin")
+@pytest.mark.parametrize(
+    ("tool", "layer"),
+    [
+        ("claude", "session"),
+        ("claude", "home"),
+        ("codex", "home"),
+        ("codex", "broken"),
+        ("codex", "missing"),
+    ],
+)
+def test_private_memory_writes_are_refused_by_the_real_client(tmp_path, tool, layer):
+    """Bug: an auto-mode or unsandboxed session writes a client's private memory folder."""
+    home = tmp_path / "home"
+    targets = memory_targets(home)
+    if tool == "claude" and layer == "session":
+        # An Orca profile links its projects folder to the home one, so the rule must follow it.
+        profile = tmp_path / "profile"
+        profile.mkdir()
+        (profile / "projects").symlink_to(home / ".claude/projects")
+        targets.append(profile / "projects/linked/memory/note.md")
+    # Outside the workspace and beside the memory folders, so only the folder rule tells them apart.
+    control = home / "control.md"
+    calls = memory_calls(tool, home, targets, control)
+    server = capture_server(tmp_path / "requests", tool, calls)
+    try:
+        client = memory_client(tool, layer, tmp_path, server.server_port)
+        run(client)
+    finally:
+        server.shutdown()
+        server.server_close()
+    results = tool_results(server.requests[-1])
+    assert len(results) == len(calls), "a scripted call got no result"
+    assert_refused(tool, layer, json.dumps(results), targets, control)
+
+
+def assert_refused(tool, layer, results, targets, control):
+    assert [str(target) for target in targets if target.exists()] == [], results
+    if layer in ("broken", "missing"):
+        # A guard that cannot run refuses every call, the control one too.
+        assert not control.exists(), results
+        assert results.count(REFUSALS["codex"][0]) == len(targets) + 1, results
+        failed = "the memory guard failed" in results
+        assert failed == (layer == "broken"), results
+        return
+    assert control.read_text() == "remember\n", results
+    refusals = REFUSALS[tool]
+    assert sum(results.count(refusal) for refusal in refusals) == len(targets), results
+
+
+def memory_client(tool, layer, root, port):
+    client = client_command(tool, root, port)
+    home = Path(client.env["HOME"])
+    (home / ".claude/projects").mkdir(parents=True)
+    if tool == "codex":
+        install_guard(home, root, layer)
+        client.env["CODEX_HOME"] = str(home / ".codex")
+        # This model's tool list sends apply_patch as a freeform call, as a real session does.
+        argv = ["gpt-5.5" if arg == "stand-in" else arg for arg in client.argv]
+        argv[-1:-1] = ["-s", "danger-full-access"]
+        return replace(client, argv=argv)
+    argv = list(client.argv)
+    argv[argv.index("Bash")] = "Write"
+    if layer == "home":
+        rules.install(home, root / "backups", rules.CLAUDE_LIVE)
+        client.env["CLAUDE_CONFIG_DIR"] = str(home / ".claude")
+        return replace(client, argv=argv)
+    # The launcher's access settings carry the rendered permissions, see install/payload.py.
+    wanted = json.loads((ROOT / "dist/claude/settings.json").read_text())
+    access = root / "access-settings.json"
+    access.write_text(json.dumps({key: wanted[key] for key in ("permissions", "autoMode")}))
+    (root / "profile/settings.json").write_text("{}")
+    client.env["CLAUDE_CONFIG_DIR"] = str(root / "profile")
+    argv[argv.index("--") : argv.index("--")] = ["--settings", str(access)]
+    return replace(client, argv=argv)

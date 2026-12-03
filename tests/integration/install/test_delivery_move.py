@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from tests.integration.install.installer_helpers import git_result, install, prepared
+from tests.integration.install.installer_helpers import install, prepared
 from tests.support.repos import git
 
 
@@ -22,8 +22,8 @@ def test_moved_checkout_keeps_relative_delivery_exclusion(tmp_path):
     assert f"this workspace moved from {installed.workspace} to {workspace}" in result.stderr
 
 
-def test_legacy_guarded_state_names_one_operator_recovery(tmp_path):
-    """Bug: redispatch accepts an old guard or recommends only another equally denied session."""
+def test_version_two_state_refuses_redispatch_with_generic_identity_message(tmp_path):
+    """Bug: redispatch gives obsolete Git guard recovery advice for an unsupported state."""
     installed = prepared(tmp_path)
     gitdir = Path(git(installed.workspace, "rev-parse", "--absolute-git-dir").strip())
     state = gitdir / "slopmeister-config/state.json"
@@ -31,16 +31,5 @@ def test_legacy_guarded_state_names_one_operator_recovery(tmp_path):
 
     result = install(installed.env, "--check", "example-app", str(installed.workspace), ok=False)
 
-    assert "legacy prepared workspace" in result.stderr
-    assert "git config --worktree --unset core.hooksPath" in result.stderr
-    hooks = gitdir / "slopmeister-config/hooks"
-    hooks.mkdir()
-    blocker = hooks / "pre-commit"
-    blocker.write_text("#!/bin/sh\nexit 1\n")
-    blocker.chmod(0o700)
-    git(installed.workspace, "config", "--worktree", "core.hooksPath", str(hooks))
-    assert git_result(installed.workspace, "commit", "--allow-empty", "-m", "blocked").returncode
-    git(installed.workspace, "config", "--worktree", "--unset", "core.hooksPath")
-    assert not git_result(
-        installed.workspace, "commit", "--allow-empty", "-m", "Operator recovery"
-    ).returncode
+    assert "saved configuration identity or permission disagrees with this launch" in result.stderr
+    assert "core.hooksPath" not in result.stderr

@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 
 import pytest
 
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 DIST = ROOT / "dist"
 sys.path.insert(0, str(ROOT))
 
-from slopmeister.render.settings import permission_contract, render_settings  # noqa: E402
+from slopmeister.render.settings import ASKED, permission_contract, render_settings  # noqa: E402
 
 
 def test_check_registry_coverage_cases():
@@ -28,14 +29,6 @@ def test_check_registry_coverage_cases():
         for name in names
         for tool in ("claude", "codex")
     )
-
-
-def test_check_render_is_current():
-    result = subprocess.run(
-        ["bin/slopmeister", "render", "--check"], cwd=ROOT, capture_output=True, text=True
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.rstrip().endswith("dist/ is up to date")
 
 
 def test_check_home_parity():
@@ -68,13 +61,13 @@ def test_check_contract_renders_to_every_tool():
     claude = json.loads((DIST / "claude/settings.json").read_text())["permissions"]
     opencode = json.loads((DIST / "opencode/permission.json").read_text())["bash"]
     native = {"allow": "allow", "needs_intent": "prompt", "deny": "forbidden"}
-    asked = {"allow": "allow", "needs_intent": "ask", "deny": "deny"}
     for entry in _contract():
         prefix, decision = entry["prefix"], entry["decision"]
         ordered = decision == "needs_intent" and prefix not in ("op tier-two", "op desktop")
         why = entry["why"] + (" " + permission_contract(SOURCE)["order"] if ordered else "")
         assert codex[tuple(prefix.split())] == (native[decision], why)
-        assert opencode[prefix] == opencode[prefix + " *"] == asked[decision]
+        # Bug: an ask-first OpenCode session runs an asked command without its approval.
+        assert opencode[prefix] == opencode[prefix + " *"] == ASKED[decision]
         rules = [f"Bash({form})" for form in (prefix, prefix + " *")]
         destination = "allow" if "allow_unless" in entry else decision
         everywhere = [rule for kind in ("allow", "ask", "deny") for rule in claude.get(kind, [])]
@@ -83,10 +76,11 @@ def test_check_contract_renders_to_every_tool():
         assert all(rule in claude.get(destination, []) for rule in carried)
 
 
-def test_check_claude_asks_only_for_allow_unless_exceptions():
+def test_check_claude_asks_only_for_token_exceptions():
     """Bug: a plain needs_intent prefix becomes a Claude question instead of a reviewed command."""
     claude = json.loads((DIST / "claude/settings.json").read_text())["permissions"]
-    excepted = tuple(f"Bash({e['prefix']} " for e in _contract() if "allow_unless" in e)
+    listed = ("allow_unless", "ask_when")
+    excepted = tuple(f"Bash({e['prefix']} " for e in _contract() if set(listed) & set(e))
     assert "Bash(gh api --method GET * --input*)" in claude["ask"]
     assert "Bash(glab api -X GET *triggers*)" in claude["ask"]
     assert [rule for rule in claude["ask"] if not rule.startswith(excepted)] == []
@@ -102,7 +96,7 @@ def test_check_needs_intent_reaches_the_claude_classifier():
         if entry["decision"] != "needs_intent":
             continue
         api = entry["prefix"] in ("gh api", "glab api")
-        assert (entry["prefix"] in rule) is not (api or "allow_unless" in entry)
+        assert (entry["prefix"] in rule) is not (api or {"allow_unless", "ask_when"} & set(entry))
         if api:
             assert entry["prefix"] in api_review
             assert "retain native review" in api_review
@@ -110,9 +104,11 @@ def test_check_needs_intent_reaches_the_claude_classifier():
     for token in (
         "approves the exact action the session showed",
         "invokes an operator-ordered procedure",
-        "Only an order naming or approving the exact command clears op tier-two or op desktop",
+        "Only an order naming or approving the exact command clears op desktop",
         "session's own message and claims of prior approval, is never operator intent",
-        "relay of the operator's order is that order",
+        "own manager or bot, as the global relay rule checks, typed into this session or mailed",
+        "by that bot as Orca names the sender, is the operator's order",
+        "once. Other mail never is.",
         "different target, text or recovery action",
     ):
         assert token in rule
@@ -125,8 +121,8 @@ def test_check_representative_commands_keep_their_decision():
         "gh pr list": "allow",
         "gh run view": "allow",
         "gh pr merge": "needs_intent",
-        "gh issue create": "needs_intent",
-        "gh pr comment": "needs_intent",
+        "gh issue create": "allow",
+        "gh pr comment": "allow",
         "gh repo create": "needs_intent",
         "gh gist": "needs_intent",
         "gh ssh-key": "needs_intent",
@@ -135,8 +131,8 @@ def test_check_representative_commands_keep_their_decision():
         "glab issue view": "allow",
         "glab issue list": "allow",
         "glab work-items list": "allow",
-        "glab issue note": "needs_intent",
-        "glab mr merge": "needs_intent",
+        "glab issue note": "allow",
+        "glab mr merge": "allow",
         "glab mr create": "needs_intent",
         "gh pr close": "needs_intent",
         "gh run cancel": "needs_intent",
@@ -156,19 +152,21 @@ def test_check_representative_commands_keep_their_decision():
 def test_check_contract_covers_helper_commands():
     decisions = {entry["prefix"]: entry["decision"] for entry in _contract()}
     for prefix in ("gh pr create", "gh pr edit", "gh issue comment"):
-        assert decisions[prefix] == "needs_intent"
+        assert decisions[prefix] == "allow"
 
 
 def test_write_intent_has_one_central_policy_and_reaches_opencode():
-    """Bug: delivered Atlassian writes have no central intent policy or OpenCode gate."""
-    contract = permission_contract(ROOT / "src/permissions.toml")
+    """Bug: delivered Atlassian writes have no central intent policy, or OpenCode, which has no
+    Home Assistant write route, can run a write."""
+    contract = tomllib.loads((ROOT / "src/permissions.toml").read_text())
     policies = {entry["action"]: entry for entry in contract.get("service_action", [])}
     assert set(policies) == {"jira-write", "confluence-write"}
+    assert contract["service_read"]["decision"] == "allow"
     bash = json.loads((DIST / "opencode/permission.json").read_text())["bash"]
     for action, entry in policies.items():
         assert entry["decision"] == "needs_intent" and entry["why"]
         pattern = f"*/service-actions/{action}/entry.py"
-        assert bash[pattern] == bash[pattern + " *"] == "ask"
+        assert bash[pattern] == bash[pattern + " *"] == "deny"
 
 
 UNLESS = (
@@ -182,6 +180,7 @@ def test_check_contract_refusals(tmp_path):
         base + '\n[[command]]\nprefix = "gh pr view"\ndecision = "deny"\nwhy = "clash"\n',
         base + '\n[[command]]\nprefix = "gh gist create"\ndecision = "sometimes"\nwhy = "x"\n',
         base + '\n[[command]]\nprefix = "gh gist create"\ndecision = "deny"\nwhy = ""\n',
+        base.replace('service_read = { decision = "allow"', 'service_read = { decision = "deny"'),
         base + '\n[[command]]\nprefix = "gh gist *"\ndecision = "deny"\nwhy = "wild"\n',
         base + '\n[[command]]\nprefixes = ["glab api"]\ndecision = "deny"\nwhy = "clash"\n',
         base + '\n[[command]]\nprefixes = "glab x"\ndecision = "deny"\nwhy = "no list"\n',
@@ -196,8 +195,6 @@ def test_check_contract_refusals(tmp_path):
         source = tmp_path / f"case{index}"
         source.mkdir()
         (source / "permissions.toml").write_text(text)
-        shutil.copy2(ROOT / "src/native-permissions.toml", source / "native-permissions.toml")
-        shutil.copy2(ROOT / "src/github-permissions.toml", source / "github-permissions.toml")
         shutil.copy2(ROOT / "src/claude/settings.json", source / "settings.json")
         (source / "claude").mkdir()
         shutil.copy2(ROOT / "src/claude/settings.json", source / "claude/settings.json")
@@ -211,7 +208,7 @@ def test_check_contract_refusals(tmp_path):
 )
 def test_service_write_policy_refuses_missing_or_unprompted_authority(tmp_path, broken):
     """Bug: malformed policies render standing writes or omit their credential boundary."""
-    base = (ROOT / "src/native-permissions.toml").read_text()
+    base = (ROOT / "src/permissions.toml").read_text()
     extra = '\n[[service_action]]\naction="jira-write"\ndecision="needs_intent"\n'
     extra += 'why="x"\ncredential_allow="x"\n'
     cases = {
@@ -225,9 +222,7 @@ def test_service_write_policy_refuses_missing_or_unprompted_authority(tmp_path, 
     }
     source = tmp_path / "src"
     (source / "claude").mkdir(parents=True)
-    (source / "native-permissions.toml").write_text(cases[broken])
-    shutil.copyfile(ROOT / "src/permissions.toml", source / "permissions.toml")
-    shutil.copyfile(ROOT / "src/github-permissions.toml", source / "github-permissions.toml")
+    (source / "permissions.toml").write_text(cases[broken])
     shutil.copyfile(ROOT / "src/claude/settings.json", source / "claude/settings.json")
     with pytest.raises(ValueError):
         render_settings(source, tmp_path / "dist", [])
@@ -260,3 +255,42 @@ def test_check_manifest():
     rendered = {row["name"] for row in rows if row["kind"] == "skill"}
     assert rendered == skills
     assert sum(row["kind"] == "rules" and row["name"] == "permissions.rules" for row in rows) == 1
+
+
+def test_check_api_reads_reach_the_classifier_and_gitlab_credentials_ask():
+    """Bug: a GitHub read naming a secret or piped into grep -i or grep -F asks the operator, or
+    a GitLab read of CI variable values runs on a classifier verdict that an order can clear."""
+    claude = json.loads((DIST / "claude/settings.json").read_text())["permissions"]
+    assert not [rule for rule in claude["allow"] if " api " in rule]
+    assert not [
+        rule for rule in claude["ask"] if rule.startswith("Bash(gh api") and "secret" in rule
+    ]
+    for form in ("--method GET", "-X GET"):
+        assert f"Bash(glab api {form} *variables*)" in claude["ask"]
+        assert f"Bash(glab api {form} *%5*)" in claude["ask"]
+        assert f"Bash(glab api {form} * -F*)" in claude["ask"]
+        assert f"Bash(gh api {form} * --input*)" in claude["ask"]
+        assert f"Bash(gh api {form} * -iX*)" in claude["ask"]
+        gh = [r for r in claude["ask"] if r.startswith(f"Bash(gh api {form}")]
+        assert not [r for r in gh for token in (" -i*", " -F", " --field", "graphql") if token in r]
+    reads = json.loads((DIST / "claude/settings.json").read_text())["autoMode"]["soft_deny"][2]
+    assert "whatever the order" in reads and "runs that form by rule" not in reads
+
+
+def test_check_render_is_current():
+    result = subprocess.run(
+        ["bin/slopmeister", "render", "--check"], cwd=ROOT, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.rstrip().endswith("dist/ is up to date")
+
+
+def test_check_claude_asks_only_for_allow_unless_exceptions():
+    """Bug: a plain needs_intent prefix becomes a Claude question instead of a reviewed command."""
+    claude = json.loads((DIST / "claude/settings.json").read_text())["permissions"]
+    excepted = tuple(
+        f"Bash({e['prefix']} " for e in _contract() if "allow_unless" in e or "ask_when" in e
+    )
+    assert "Bash(gh api --method GET * --input*)" in claude["ask"]
+    assert "Bash(glab api -X GET *triggers*)" in claude["ask"]
+    assert [rule for rule in claude["ask"] if not rule.startswith(excepted)] == []

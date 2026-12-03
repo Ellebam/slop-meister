@@ -86,7 +86,7 @@ def test_invoking_checkout_owns_snapshot(tmp_path, plot, delivery, arrange):
     _assert_delivery(branch, worktree, (plot, source))
     assert codex_writable(worktree) == {
         str(world.vault.resolve()),
-        *temporary_roots(world),
+        *temporary_roots(worktree),
         str(worktree / ".slopmeister-tmp"),
     }
     assert "--add-dir" not in result.stdout

@@ -23,11 +23,12 @@ The product runs from the checkout through one entry script, `bin/slopmeister <c
 | `slopmeister/session/service_actions/` | Delivered native read and write actions | No direct command |
 | `slopmeister/slots/` | Target slot allocation, inspection and release | `slots` |
 | `slopmeister/spine/` | Frozen repository candidates, including the complete session set | `candidate` |
+| `slopmeister/companions.py` | Checks and removal of a workspace's companion repositories before its primary | `workspace-remove`, `slots down` |
 | `slopmeister/repositories.py` | Same-plot repository attachment, using saved membership from `session/repositories.py` | `repository` |
-| `slopmeister/threads/` | Worker occupancy and startup context | `occupants`, `startup-context` |
-| `slopmeister/threads/timing/` | Spine session timing | `spine-timing` |
+| `slopmeister/threads/` | Worker occupancy, startup context and context census | `occupants`, `startup-context`, `context-census` |
+| `slopmeister/threads/timing/` | Spine session timing, with tickets only for the GitHub owner that `SLOPMEISTER_GITHUB_OWNER` names | `spine-timing` |
 | `slopmeister/vault/` | Self-contained vault runtime boundary | No direct command |
-| `slopmeister/vault/runtime/` | Markdown access, initialization, history, lint and retro | `vault` |
+| `slopmeister/vault/runtime/` | Markdown access, initialization, history and lint | `vault` |
 | `slopmeister/workstation/` | Machine doctor, home install, drift and kickoff checks | `workstation`, `kickoff` |
 | `slopmeister/workspace_removal.py` | Guarded removal of one retired workspace | `workspace-remove` |
 
@@ -43,12 +44,12 @@ These are the native global inputs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` can rel
 | `~/.claude/settings.json` | Home install owns `autoMemoryEnabled = false` and missing central Bash denials and `autoMode.soft_deny` entries | Drift checks these values. Other settings, existing denials, allows and soft-deny entries stay intact |
 | `~/.codex/rules/permissions.rules` | Home install from the central contract, excluding allows | Drift compares the complete owned file |
 | `~/.codex/rules/default.rules`, other `rules/*.rules` | Codex saves approvals, or operator | Native client loads them. Slopmeister leaves private saved commands unread and unchanged |
-| `~/.codex/config.toml` | Home install owns the top-level keys and `[features] memories = false` of `plots/home/codex/config.toml.tmpl` | Drift checks those values. Other keys remain operator-owned |
-| `~/.codex/hooks.json` | Orca and the operator. The operator appends the notes-after-compaction group once, as described below | Codex runs only hooks trusted by hash. `/hooks` reviews them |
+| `~/.codex/config.toml` | Home install owns the values of `plots/home/codex/config.toml.tmpl` and its hooks' trust hashes | Drift checks them. Other keys remain operator-owned |
+| `~/.codex/hooks.json` | Orca, the home install and the operator. The home install merges the permission prompt and memory guard groups. The operator appends the notes-after-compaction group once, as described below | Drift checks both groups. Codex runs only hooks trusted by hash. `/hooks` reviews them |
 | `~/.codex/AGENTS.override.md`, `~/.claude/rules/**/*.md` | Operator | Native instruction discovery. No managed source to compare |
 | `~/.claude/{skills,commands,agents,plugins}/**`, `~/.agents/skills/**`, `~/.codex/{skills,plugins}/**` | Client, plugin installer or operator | Native discovery. User extensions have no Slopmeister baseline |
-| `~/.claude.json`, `~/.claude/.credentials.json`, `~/.codex/auth.json`, native credential stores | Client | Native login checks only. Credentials and account state are not configuration payloads to print or replace |
-| `~/.claude/projects/*/memory/`, `~/.codex/{memories,memories_v2}/`, `memories_1.sqlite` and its WAL/SHM files | Forbidden private memory | Doctor flags populated stores using metadata, including active relocated roots. Unreadable stores are unknown. General session databases remain untouched |
+| `~/.claude.json`, `~/.claude/.credentials.json`, `~/.codex/auth.json`, native credential stores | Client. Launches and the home install add folder trust entries, see [service actions](service-actions.md) | Native login checks only. Credentials and account state are not configuration payloads to print or replace |
+| `~/.claude/projects/*/memory/`, `~/.codex/{memories,memories_v2}/`, `memories_1.sqlite` and its WAL/SHM files | Forbidden private memory. Claude and Codex refuse file-tool writes, see [permissions](permissions.md) | Doctor flags populated stores using metadata, including active relocated roots. Unreadable stores are unknown. General session databases remain untouched |
 | `/etc/claude-code/*`, `/Library/Application Support/ClaudeCode/*`, `/etc/codex/*.toml`, managed device policy | Administrator or native management | Native precedence and diagnostics. Home install has no authority over system policy |
 
 After a compaction, both clients run a `SessionStart` hook with source `compact` and add its output to the model's context. The home install copies `plots/home/claude/notes-after-compaction.sh` to `~/.claude/`. It prints the start of the workspace's root `*-NOTES.md`, marked as the session's own possibly stale notes. Launched Claude sessions receive the registration from `src/claude/settings.json`. Codex runs only hooks the user trusted, so its registration lives in the user layer. Once per machine, append this group to the `hooks.SessionStart` list in `~/.codex/hooks.json`, after Orca's entry, then trust it with `/hooks` in Codex.
@@ -65,13 +66,13 @@ Existing denials and soft-deny strings are kept, including superseded central on
 
 ## Delivered code
 
-A launched session receives fixed copies of what it needs and never follows later source edits. The self-contained subpackage `slopmeister/session/` holds every program a session runs without the checkout: the protected launcher identity, in-session verification, ship helper, bounded CI rerun helper, selected service-action consumer and vault-todos. The installer copies that directory once per session into the session's private state directory and writes thin entries at the skill script paths. An entry resolves the snapshot relative to itself, never through the checkout, adds it to `sys.path` and calls one `main`. Tracebacks name real module files.
+A launched session receives fixed copies of what it needs and never follows later source edits, except an ordered [rule reload](launcher-recovery.md#reload-rules) of its agreements, skills and program snapshot. The self-contained subpackage `slopmeister/session/` holds every program a session runs without the checkout: the protected launcher identity, in-session verification, deliver helper, bounded CI rerun helper, selected service-action consumer and vault-todos. The installer copies that directory once per session into the session's private state directory and writes thin entries at the skill script paths. An entry resolves the snapshot relative to itself, never through the checkout, adds it to `sys.path` and calls one `main`. Tracebacks name real module files.
 
 The same boundary serves vault access from repository worktrees and temporary directory sessions. The installer copies `slopmeister/vault/runtime/` byte-for-byte to `~/.vault-git/lib/slopmeister_vault/` and installs one small launcher at `~/.vault-git/bin/slopmeister-vault`. Markdown bytes and external Git own correctness. Its optional `obsidian` pass-through allows only read-only index and UI operations and bounds their process group. The launcher selects an absolute Python 3.14 path, Homebrew's on the Mac and the system's on Linux, and never imports a checkout. The scheduled whole-vault sweep remains the separate Bash job used by its existing applet.
 
-Native startup preflight drives each client protocol with the delivered writer configuration before opening a worker. Existing deliveries retain their saved pin format and scratch ownership on redispatch. Slot setup and independent check allocations share the slot owner. Check leases and the public ignored-work guard prevent unsafe cleanup.
+Native startup preflight drives each client protocol with the delivered writer configuration before opening a worker. Existing deliveries retain their scratch ownership on redispatch. Slot setup and independent check allocations share the slot owner. Check leases and the [slot release](slot-release.md) checks prevent unsafe cleanup.
 
-The vault runtime separates path/environment selection, initialization, link resolution and retro routes so each module stays within budget. Legacy log callers remain explicit. Permission rendering reads general commands from `src/permissions.toml`, GitHub commands from `src/github-permissions.toml`, and workspace-bound/service policies from `src/native-permissions.toml`, each with one source.
+The vault runtime separates path and environment selection, initialization and link resolution so each module stays within budget.
 
 The quality checker enforces both snapshot boundaries: `slopmeister/session/` and `slopmeister/vault/runtime/` may import only the standard library and their own subtree. A delivered module that reaches into the rest of the package fails the gate.
 
@@ -79,44 +80,31 @@ The optional `host` dependency group holds Ansible and its validation tools. Hos
 
 ## Dependency rules
 
-The quality checker resolves absolute and relative imports and enforces these rules on every run.
+The quality checker resolves absolute and relative import statements and enforces these rules on every run.
 
 - `slopmeister` never imports `tests` or `scripts`.
 - `tests` may import `slopmeister` and `tests.support`.
 - `slopmeister/session/` imports only itself and the standard library.
 - `slopmeister/vault/runtime/` imports only itself and the standard library.
 - No import cycles.
-- No package module launches another repository script by path, loads a file with `runpy`, or patches `sys.path`. Reuse is an import. The one exemption is the check catalogue, whose job is launching checks.
+- No package module launches another repository script by path, loads code with `runpy`, or patches `sys.path`. Reuse is an import. The one exemption is the check catalogue, whose job is launching checks.
 
 ## Budgets
 
-`slopmeister quality` enforces these size limits.
-
-| What | Limit |
-|---|---|
-| Python, shell and other runtime sources, including instructions and configuration | 400 lines |
-| Global instruction source | 200 lines |
-| Function parameters | 5, enforced by Ruff |
-| Nesting depth | 3 |
-| Cyclomatic complexity | 10, enforced by Ruff |
-| `README.md`, `docs/*.md`, `src/skills/*/SKILL.md` and `plots/*/skills/*/SKILL.md` | 2,000 words |
-
-Words are whitespace-separated, including tables and code. Repository documents have no line cap. Shared and plot-owned skill entrypoints retain their runtime-source line cap. Ruff also enforces statement and branch limits, import order and formatting. Shellcheck uses the inventory's Bash classification, including extensionless plot launchers.
-
-`quality-allowlist.json` holds operator-approved exceptions with a path, metric, owner, rationale, exact ceiling and lower target. Targets are at most 400 lines or 2,000 words. Growth, missing paths and obsolete entries fail. The remaining service-actions reference has a word exception capped at its delivered size. `bin/slopmeister quality --inventory` shows the exceptions and runtime `oversized_400` count.
+[Size budgets](budgets.md) owns the limits `slopmeister quality` enforces and their exceptions.
 
 ## Tests
 
-Tests live under `tests/` by layer first, then subsystem. The directory is the layer, and `tests/conftest.py` stamps the marker from the path.
+Tests live under `tests/` by layer first, then subsystem. The directory is the layer, and `tests/conftest.py` stamps the marker from the path. The unit fixture refuses subprocess creation and direct fork, exec, spawn and shell calls. The unit layer also fails a test whose finished setup, call or teardown took over 3 seconds of wall time. The usual cause is test support that sits out a time limit, and a stalled runner can cause it too. Unit tests open SQLite without disk sync, because a slow runner disk took the board store tests past that limit. Tests may replace these boundaries with in-process fakes. Tests that run programs or inspect the checkout belong in integration.
 
 | Layer | Holds | Runs where |
 |---|---|---|
 | `tests/unit/` | No subprocess, no filesystem outside `tmp_path` | Every push, CI and workstation |
 | `tests/integration/` | Portable tests driving the product through subprocesses with fakes | Every push, CI and workstation |
-| `tests/native/` | The real machine, Orca, the real Codex binary, launchd or systemd, installed drift | Workstation only |
+| `tests/native/` | The real machine, Orca, the real Codex binary, launchd or systemd, installed drift | Workstation, and two named Linux tests in CI |
 | `tests/live/` | Real sessions with model inference, collected only when the command names `tests/live` | Only through `task test:live`, with the operator's consent |
 
-A new test goes into the lowest layer that can observe the bug. Shared builders live in `tests/support/`: scratch repositories, fake binaries on PATH, small source trees. Unit and integration tests run under xdist by default. A test that binds a socket or drives a process tree declares a named group so it never runs beside another test of that group, see [CONTRIBUTING.md](../CONTRIBUTING.md#writing-tests). Every test has a 60-second timeout unless it carries a marked reason. `tests/data/` holds inputs, never executable setup.
+A new test goes into the lowest layer that can observe the bug. Shared builders live in `tests/support/`: scratch repositories, fake binaries on PATH, small source trees. Unit and integration tests run under xdist by default. Socket and process-tree tests follow the grouping rule and isolated-claims exception in [CONTRIBUTING.md](../CONTRIBUTING.md#writing-tests). Every test has a 60-second timeout unless it carries a marked reason. `tests/data/` holds inputs, never executable setup.
 
 ## The gate
 

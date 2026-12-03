@@ -4,16 +4,16 @@ import argparse
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-import errno
 import os
 from pathlib import Path
-import stat
+import signal
 import subprocess
 import sys
 import tempfile
 
 from slopmeister.errors import SlopmeisterError
 from slopmeister.removal import remove_tree
+from slopmeister.review import runs
 from slopmeister.review.process import CommandResult
 from slopmeister.review.redact import redact, sanitize_text
 from slopmeister.review.run import owned_reviewer_runner
@@ -25,8 +25,18 @@ from slopmeister.spine import candidate as repository_candidate
 from slopmeister.vault import subject as directory_subject
 
 INPUT_LIMIT = 256_000
-# A finished run records its resolved workspace here, so workspace removal can delete it.
-FINISHED, PATH_LIMIT = "finished", 4096
+# A session or launcher that ends the check sends one of these, cleanup still has to run.
+SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
+class _Interrupted(BaseException):
+    def __init__(self, number: int) -> None:
+        super().__init__(number)
+        self.number = number
+
+
+def _interrupt(number: int, _frame) -> None:
+    raise _Interrupted(number)
 
 
 @dataclass
@@ -42,6 +52,7 @@ class Check:
     run: dict = field(default_factory=dict)
     stopped: bool = True
     cleanup_error: str = ""
+    owner: int | None = None
     members: list[tuple[Path, str, str]] = field(default_factory=list)
 
     def runner(self, argv: Sequence[str], **options) -> CommandResult:
@@ -52,6 +63,10 @@ class Check:
         except CrossToolReviewError as error:
             never_started = error.category == ReviewErrorCategory.START_PRECONDITION
             self.stopped = error.process_stopped or never_started
+            raise
+        except _Interrupted:
+            # The owned runner stops the reviewer group first, a failed stop raises the error above.
+            self.stopped = True
             raise
         self.stopped = True
         return result
@@ -94,15 +109,8 @@ def _git(cwd: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _state() -> Path:
-    state = Path(os.environ.get("XDG_STATE_HOME", ""))
-    if not state.is_absolute():
-        state = Path.home() / ".local/state"
-    return (state / "slopmeister/checks").resolve()
-
-
 def _home(workspace: Path) -> Path:
-    state = _state()
+    state = runs.state() / "checks"
     if state.is_relative_to(workspace.resolve()):
         raise _failure("diff check evidence must live outside the reviewed checkout")
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -153,7 +161,7 @@ def _new(args: argparse.Namespace, frozen) -> Check:
         commit = _snapshot(workspace)
         tested = f"commit {commit}"
     root = Path(tempfile.mkdtemp(prefix="run-", dir=_home(workspace)))
-    check = Check(root, workspace, scenarios, tested)
+    check = Check(root, workspace, scenarios, tested, owner=runs.claim(root, workspace))
     if not (args.subject_manifest or frozen):
         check.base = commit
     (root / "guide.md").write_text(text)
@@ -185,81 +193,86 @@ def _checkout(check: Check, frozen) -> None:
 
 @contextmanager
 def prepared(args: argparse.Namespace, frozen):
-    """Yield the prepared check. Its checkout and slot go when the reviewer is known stopped."""
+    """Yield the prepared check. Its checkout and slot go when the reviewer is known stopped,
+    also when SIGTERM or SIGHUP ends the check, which then exits with that signal's status."""
     if args.slot_target and args.subject_manifest:
         raise _failure("--slot-target needs a repository checkout")
+    previous = _handle(dict.fromkeys(SIGNALS, _interrupt))
     check = None
     try:
-        if frozen is None and not args.subject_manifest:
-            frozen = committed_group(Path(args.cwd).resolve())
-        check = _new(args, frozen)
-        if check.checkout is not None:
-            _checkout(check, frozen)
-        if args.slot_target:
-            slot_tester.prepare(check.root, check.run, args.slot_target)
-    except BaseException as error:
-        if check is not None:
-            _finish(check)
-        if isinstance(error, (OSError, ValueError, SlopmeisterError, subprocess.SubprocessError)):
+        try:
+            if frozen is None and not args.subject_manifest:
+                frozen = committed_group(Path(args.cwd).resolve())
+            check = _new(args, frozen)
+            _materialize(check, frozen, args.slot_target)
+        except (OSError, ValueError, SlopmeisterError, subprocess.SubprocessError) as error:
             detail = redact(str(error))
             raise _failure(f"the diff check could not be prepared: {detail}") from error
-        raise
-    try:
         yield check
+    except _Interrupted as stop:
+        raise SystemExit(128 + stop.number) from None
     finally:
-        _finish(check)
+        _end(check, previous)
+
+
+def _materialize(check: Check, frozen, slot_target: str | None) -> None:
+    if check.checkout is not None:
+        _checkout(check, frozen)
+    if slot_target:
+        slot_tester.prepare(check.root, check.run, slot_target)
+
+
+def _end(check: Check | None, previous: dict) -> None:
+    # A Python handler, not SIG_IGN, which the slot services cleanup starts would inherit.
+    _handle(dict.fromkeys(SIGNALS, lambda *_: None))
+    try:
+        if check is not None:
+            _finish(check)
+    finally:
+        _handle(previous)
+
+
+def _handle(handlers: dict) -> dict:
+    # A handler that C code installed reads as None, restore it as the default.
+    return {
+        number: signal.signal(number, handler or signal.SIG_DFL)
+        for number, handler in handlers.items()
+    }
 
 
 def _finish(check: Check) -> None:
-    """Clean up, then record the run as finished. A kept checkout or slot leaves no record."""
-    check.cleanup_error = _cleanup(check)
-    if check.cleanup_error:
-        return
-    record = check.root / f".{FINISHED}"
+    """Clean up, then release the owner lock, so a kept checkout has no live owner left."""
     try:
-        record.write_text(str(check.workspace))
-        record.replace(check.root / FINISHED)
-    except OSError:
-        pass  # Without its record the run only stays, the review result still counts.
+        check.cleanup_error = _cleanup(check)
+    finally:
+        if check.owner is not None:
+            os.close(check.owner)
 
 
 def remove_finished(workspace: Path) -> None:
-    """Delete the finished check runs of the removed resolved workspace. Other runs stay."""
+    """Delete the check runs of the removed resolved workspace that have no live owner left,
+    also one that kept its checkout. Other runs stay."""
+    owner = str(workspace).encode()
     try:
-        with os.scandir(_state()) as listing:
-            entries = list(listing)
-    except FileNotFoundError:
-        return
+        candidates = [run for run in runs.listing() if runs.workspace(run) == owner]
     except OSError as error:
         # The workspace is already gone, so an unreadable checks directory only keeps its runs.
-        print(f"check runs kept: {_state()}: {error}", file=sys.stderr)
+        print(f"check runs kept: {runs.state() / 'checks'}: {error}", file=sys.stderr)
         return
-    owner = str(workspace).encode()
-    for entry in entries:
-        run = Path(entry.path)
-        if not (entry.name.startswith("run-") and entry.is_dir(follow_symlinks=False)):
-            continue
-        try:
-            if _owner(run) == owner:
-                remove_tree(run)
-        except OSError as error:
-            print(f"check run kept: {run}: {error}", file=sys.stderr)
+    if not candidates:
+        return
+    with runs.held(candidates) as (kept, _census):
+        for run in candidates:
+            if problem := kept.get(run) or _removed(run):
+                print(f"check run kept: {run}: {problem}", file=sys.stderr)
 
 
-def _owner(run: Path) -> bytes:
+def _removed(run: Path) -> str:
     try:
-        descriptor = os.open(run / FINISHED, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError, NotADirectoryError:
-        return b""
+        remove_tree(run)
     except OSError as error:
-        # A linked record is refused by O_NOFOLLOW, never followed.
-        if error.errno == errno.ELOOP:
-            return b""
-        raise
-    with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            return b""
-        return stream.read(PATH_LIMIT + 1)
+        return str(error)
+    return ""
 
 
 def _cleanup(check: Check) -> str:

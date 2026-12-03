@@ -1,6 +1,5 @@
 """Real macOS curl proves service-action TLS and provider behavior."""
 
-import json
 import sys
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -8,16 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from slopmeister.session.service_actions import confluence, jira, provider, transport
-from tests.support.service_actions import https_server, identity
-
-
-def _reply(handler, value, status=200):
-    body = json.dumps(value).encode()
-    handler.send_response(status)
-    handler.send_header("Content-Type", "application/json")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+from tests.support.service_actions import _reply, https_server, identity
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Legacy OpenSSL provider is Linux-only")

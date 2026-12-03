@@ -3,6 +3,7 @@ base = "inject"
 
 [target]
 tasks = "manual"
+cheap_tier = "on"
 service_actions = ["jira-read", "confluence-read", "jira-write", "confluence-write"]
 
 [target.repository]

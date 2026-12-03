@@ -9,10 +9,9 @@ import sys
 
 import pytest
 
-from tests.integration.vault.test_lock import LOCK
-from tests.integration.vault.test_repository import repository as repository
-from tests.integration.vault.test_repository import run, vaultgit
-from tests.integration.vault.test_transaction_lifecycle import LOAD
+from tests.support.vault_lease import LOAD, LOCK
+from tests.support.vault_repository import repository as repository
+from tests.support.vault_repository import run, vaultgit
 
 CLEANUP = """from pathlib import Path
 finish = lease.finish

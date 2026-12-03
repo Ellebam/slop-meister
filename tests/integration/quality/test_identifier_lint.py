@@ -11,10 +11,13 @@ import pytest
 
 from slopmeister.errors import SlopmeisterError
 from slopmeister.quality import identifiers
+from slopmeister.render.settings import render_home
 from tests.support.repos import git, scratch_repo
 
 ROOT = Path(__file__).resolve().parents[3]
-PROBE = "synthetic-sensitive-value"
+PROBE = "sample-customer"
+RENDERS = ("dist/claude/CLAUDE.md", "dist/codex/AGENTS.md")
+SENTENCE = "Every rule pays for its own words."
 
 
 def _fixture(tmp_path: Path) -> Path:
@@ -212,6 +215,43 @@ def test_long_global_source_fails(tmp_path):
     root = _fixture(tmp_path)
     (root / "plots/home/global.md").write_text("line\n" * 201)
     assert "plots/home/global.md is 201 lines, keep it under 200" in _quality(root).stdout
+
+
+def _render_global(root: Path, text: str) -> None:
+    (root / "plots/home/global.md").write_text(text)
+    render_home(root / "plots", root / "dist", [])
+
+
+def test_global_rule_sentence_must_pay_for_its_words(tmp_path):
+    """Escaping bug, the global rules grow by half while their 200-line cap still passes."""
+    root = _fixture(tmp_path)
+    lines = ["word " * 30 + "\n"] * 70
+    _render_global(root, "".join(lines))
+    assert "dist/claude/CLAUDE.md:1: loaded_words __file__ 2100 > 2000" in _quality(root).stdout
+    entry = {"metric": "loaded_words", "symbol": "__file__", "ceiling": 2100, "target": 2000}
+    entry |= {"owner": "maintainer", "rationale": "measured size"}
+    exceptions = [{**entry, "path": path} for path in RENDERS]
+    (root / "quality-allowlist.json").write_text(json.dumps({"exceptions": exceptions}))
+    assert _quality(root).returncode == 0
+    _render_global(root, "".join(lines) + SENTENCE + "\n")
+    result = _quality(root)
+    assert result.returncode != 0
+    for path in RENDERS:
+        assert f"{path}:1: loaded_words __file__ 2107 > 2000" in result.stdout
+    removed = len(SENTENCE.split())
+    _render_global(root, "word " * (30 - removed) + "\n" + "".join(lines[1:]) + SENTENCE + "\n")
+    assert _quality(root).returncode == 0
+
+
+def test_budget_line_never_prints_a_path_the_identifier_check_redacts(tmp_path):
+    """Escaping bug, a word budget line names a plot render whose path holds a field fact."""
+    root = _fixture(tmp_path)
+    render = root / f"dist/codex/plots/{PROBE}.md"
+    render.parent.mkdir(parents=True, exist_ok=True)
+    render.write_text("word " * 2001)
+    result = _quality(root)
+    assert result.returncode != 0 and "field identifier" in result.stdout
+    assert PROBE not in result.stdout + result.stderr
 
 
 def test_identifier_in_a_path_is_found_without_naming_the_path(tmp_path):

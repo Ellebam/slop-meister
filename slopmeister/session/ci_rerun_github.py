@@ -1,8 +1,10 @@
 """GitHub's failed-job endpoint, pinned to the saved repository and task commit."""
 
 import json
+import re
 
 from slopmeister.session.ci_rerun_common import (
+    MAX_NAME,
     Context,
     Job,
     Run,
@@ -14,6 +16,11 @@ from slopmeister.session.ci_rerun_common import (
     task_run,
     text,
 )
+
+MAX_TESTS = 20
+# A log is text of the tested branch. Only names of this shape reach the output. A parameter
+# ID is free text, so one outside this set is cut and its cases share the test function's name.
+TEST = re.compile(r"FAILED ([A-Za-z0-9_./-]+(?:::[A-Za-z0-9_]+)+(?:\[[A-Za-z0-9_.-]+\])?)")
 
 
 def api(ctx: Context, endpoint: str, method: str = "GET"):
@@ -77,6 +84,39 @@ def read(ctx: Context, run_id: int) -> Run:
         jobs,
         run,
     )
+
+
+def failed_tests(ctx: Context, run_id: int) -> tuple[dict[str, list[str]], set[str]]:
+    """The tests each job name failed in the first attempt, and the names with an unread log."""
+    jobs = pages(
+        lambda path: api(ctx, path),
+        f"repos/{ctx.project}/actions/runs/{run_id}/attempts/1/jobs",
+        "jobs",
+    )
+    found: dict[str, set[str]] = {}
+    unread = set()
+    for job in jobs:
+        if job.get("conclusion") not in ("failure", "timed_out"):
+            continue
+        tests = found.setdefault(text(job["name"]), set())  # Two jobs can share a name.
+        endpoint = f"repos/{ctx.project}/actions/jobs/{number(job['id'])}/logs"
+        try:
+            # Without the flag `gh` refuses a log that holds color sequences.
+            log = ctx.command(
+                "gh",
+                "api",
+                "--hostname",
+                ctx.host,
+                "--allow-escape-sequences",
+                "--method",
+                "GET",
+                endpoint,
+            )
+        except ValueError:
+            unread.add(text(job["name"]))  # The job name still records the flake.
+            continue
+        tests.update(test for test in TEST.findall(log) if len(test) <= MAX_NAME)
+    return {name: sorted(tests)[:MAX_TESTS] for name, tests in found.items()}, unread
 
 
 def retry(ctx: Context, run_id: int, run: Run) -> None:

@@ -14,6 +14,10 @@ from slopmeister.errors import EXIT_USAGE, SlopmeisterError
 PYTHON_FLOOR = (3, 14)
 
 COMMANDS: dict[str, tuple[str, str]] = {
+    "account-resume": (
+        "slopmeister.launch.account_resume",
+        "launch configuration of resumed Claude sessions",
+    ),
     "candidate": ("slopmeister.spine.candidate_cli", "freeze or inspect repository state"),
     "check": ("slopmeister.check.cli", "the deterministic gate, every check once with its layer"),
     "claims": ("slopmeister.claims.cli", "manage GitHub issue ownership"),
@@ -25,6 +29,10 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "decide whether a kickoff adheres to its contract",
     ),
     "occupants": ("slopmeister.threads.occupants", "list the workers occupying a worktree"),
+    "opencode-start": (
+        "slopmeister.opencode.fetch",
+        "start OpenCode with the provider keys its shell lacks",
+    ),
     "plot-session": ("slopmeister.launch.cli", "launch or recover a worker session"),
     "plots": ("slopmeister.plots.query", "look up or declare a plot"),
     "quality": (
@@ -41,6 +49,10 @@ COMMANDS: dict[str, tuple[str, str]] = {
     ),
     "startup-context": ("slopmeister.threads.startup_context", "a transcript's startup context"),
     "vault": ("slopmeister.vault.runtime", "initialize, lint and write vault history"),
+    "vault-questions": (
+        "slopmeister.threads.census.questions",
+        "check the vault test set or run it in fresh sessions",
+    ),
     "workstation": ("slopmeister.workstation.cli", "diagnose, compare and install this machine"),
     "workspace-remove": ("slopmeister.workspace_removal", "remove one retired workspace safely"),
 }

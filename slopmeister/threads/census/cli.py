@@ -10,6 +10,10 @@ threshold installation on each host. Keep the same plot labels and notes roots.
 Compare input per main-session request and per session, along with requests,
 compactions, after-compaction reads and unknown-data coverage. Workload changes
 mean a reduction in raw weekly input alone does not establish a token saving.
+
+The stops field counts Claude approval stops per week, plot and cause from failed
+tool results. Codex logs record no approval stops, and manager relays and operator
+questions are outside it.
 """
 
 import argparse
@@ -21,7 +25,7 @@ from pathlib import Path
 import sys
 
 from slopmeister.paths import plot_declarations
-from slopmeister.threads.census import after_compaction, policy, readers, report
+from slopmeister.threads.census import after_compaction, policy, readers, report, vault
 from slopmeister.threads.census.records import Interval, Session, mapping, number, total
 
 
@@ -43,6 +47,12 @@ def _arguments(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--host", default="local", help="output label, never inferred hostname")
     parser.add_argument("--plots", help="comma-separated declared plots; default: checkout plots")
     parser.add_argument("--notes-root", action="append", type=Path, default=[])
+    parser.add_argument(
+        "--vault",
+        type=Path,
+        default=Path(os.environ.get("SLOPMEISTER_VAULT") or Path.home() / ".slopmeister/vault"),
+        help="vault whose fields/_INDEX.md names the client fields",
+    )
     parser.add_argument("--thresholds", help="historical rule thresholds, inline JSON or a file")
     args = parser.parse_args(argv)
     if args.since >= args.until:
@@ -155,6 +165,14 @@ def _result(sessions: list[Session], args: argparse.Namespace, thresholds: dict)
         "decisions": policy.decisions(mains, thresholds),
         "after_compaction": after_compaction.summarize(sessions, interval),
         "messages": report.messages(sessions, interval),
+        "stops": report.stops(sessions, interval, plots),
+        "tasks": report.tasks(sessions, interval, plots),
+        "vault": vault.summarize(
+            sessions,
+            interval,
+            lambda s: report.classification(s, plots)[0],
+            vault.client_fields(args.vault.expanduser()),
+        ),
     }
     result["multi_compaction_main"] = _multi(mains)
     return result

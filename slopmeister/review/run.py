@@ -107,7 +107,7 @@ def _stop_reviewer(process: subprocess.Popen) -> None:
 
 
 def stop_owned_group(process: subprocess.Popen) -> None:
-    jobs.stop_group(process, anchored=True)
+    jobs.stop_group(process)
 
 
 def _start_reviewer(argv: Sequence[str], options: dict, outputs: tuple) -> subprocess.Popen:

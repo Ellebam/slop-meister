@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from tests.integration.vault import subprocess_env
 from tests.support.fakes import fake_binary
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -13,8 +14,8 @@ COMMAND = [str(ROOT / "bin/slopmeister"), "vault", "obsidian", "--"]
 def run(tmp_path: Path, *args: str, timeout: str = "2") -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         [*COMMAND, *args],
-        env={
-            **os.environ,
+        env=subprocess_env()
+        | {
             "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
             "SLOPMEISTER_OBSIDIAN_TIMEOUT": timeout,
         },

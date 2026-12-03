@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from importlib.util import resolve_name
 from pathlib import Path
 import re
+import sys
 
 from slopmeister.errors import SlopmeisterError
 from slopmeister.quality.budgets import Violation
@@ -14,7 +15,9 @@ PACKAGE = "slopmeister"
 SESSION = "slopmeister.session"
 VAULT_RUNTIME = "slopmeister.vault.runtime"
 FORBIDDEN_TARGETS = {"tests", "scripts"}
-RUNTIME_EDGE = re.compile(r"scripts/[\w./-]+\.py|runpy\.run_path|sys\.path\.insert")
+RUNTIME_EDGE = re.compile(
+    r"scripts/[\w./-]+\.py|runpy\.run_(?:path|module)|sys\.path\.(?:insert|append)"
+)
 # The gate runner's catalogue launches every check as a command, that is its job, not reuse.
 EDGE_EXEMPT = ("slopmeister/check/catalogue.py",)
 
@@ -64,7 +67,7 @@ def _parsed(path: Path) -> ast.Module | None:
 
 
 def graph(sources: list[Source], root: Path) -> dict[str, list[str]]:
-    """Module to the repository modules it imports, resolved against the parsed set."""
+    """Imported modules, including dependencies outside the repository."""
     parsed = {
         module_name(str(s.path.relative_to(root))): (tree, s.path.name == "__init__.py")
         for s in sources
@@ -76,10 +79,13 @@ def graph(sources: list[Source], root: Path) -> dict[str, list[str]]:
         targets = set()
         for module_part, name in imported_names(tree, module, is_package):
             full = f"{module_part}.{name}" if name else module_part
+            internal = f"{SESSION}.{module_part.split('.')[0]}"
+            if (module == SESSION or module.startswith(SESSION + ".")) and parsed.get(
+                internal, (None, False)
+            )[1]:
+                full, module_part = f"{SESSION}.{full}", f"{SESSION}.{module_part}"
             targets.add(_resolve(full, known) or module_part)
-        edges[module] = sorted(
-            t for t in targets if t.split(".")[0] in (PACKAGE, "tests", "scripts")
-        )
+        edges[module] = sorted(targets)
     return edges
 
 
@@ -88,30 +94,28 @@ class Walk:
     edges: dict[str, list[str]]
     stack: list[str] = field(default_factory=list)
     seen: set[str] = field(default_factory=set)
+    cycles: list[list[str]] = field(default_factory=list)
 
 
-def _cycle_from(node: str, walk: Walk) -> list[str] | None:
+def _visit(node: str, walk: Walk) -> None:
     if node in walk.stack:
-        return walk.stack[walk.stack.index(node) :] + [node]
+        walk.cycles.append(walk.stack[walk.stack.index(node) :] + [node])
+        return
     if node in walk.seen:
-        return None
+        return
     walk.seen.add(node)
     walk.stack.append(node)
-    for target in walk.edges.get(node, ()):
-        if target in walk.edges and (found := _cycle_from(target, walk)):
-            return found
+    for target in walk.edges[node]:
+        if target in walk.edges:
+            _visit(target, walk)
     walk.stack.pop()
-    return None
 
 
 def cycles(edges: dict[str, list[str]]) -> list[list[str]]:
     walk = Walk(edges)
-    found = []
     for node in sorted(edges):
-        cycle = _cycle_from(node, walk)
-        if cycle:
-            found.append(cycle)
-    return found
+        _visit(node, walk)
+    return walk.cycles
 
 
 def _direction_violation(module: str, target: str) -> Violation | None:
@@ -120,14 +124,14 @@ def _direction_violation(module: str, target: str) -> Violation | None:
         return Violation(module, 0, "import_direction", target, 1, 0)
     if (
         (module == SESSION or module.startswith(SESSION + "."))
-        and top == PACKAGE
+        and top not in sys.stdlib_module_names
         and target != SESSION
         and not target.startswith(SESSION + ".")
     ):
         return Violation(module, 0, "session_self_contained", target, 1, 0)
     if (
         (module == VAULT_RUNTIME or module.startswith(VAULT_RUNTIME + "."))
-        and top == PACKAGE
+        and top not in sys.stdlib_module_names
         and target != VAULT_RUNTIME
         and not target.startswith(VAULT_RUNTIME + ".")
     ):

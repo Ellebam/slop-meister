@@ -1,4 +1,4 @@
-"""Origin and GitHub as the ship helper sees them, for tests/integration/session/test_ship.py."""
+"""Origin and GitHub as the deliver helper sees them, for the ship integration tests."""
 
 import json
 import sys
@@ -71,3 +71,16 @@ class Origin:
 
     def writes(self):
         return [call for call in self.calls if call[:3] in WRITES or call[:2] == ("git", "push")]
+
+
+def run(world, capsys):
+    config = world["repo"] / ".git/slopmeister-config"
+    config.mkdir(exist_ok=True)
+    (config / "state.json").write_text(json.dumps(world["state"]))
+    body = world["tmp"] / "body.md"
+    body.write_text(world["body"])
+    argv = ["--cwd", str(world["repo"]), "--title", "Task", "--body-file", str(body)]
+    argv += world.get("options", [])
+    code = ship.main(argv)
+    out, err = capsys.readouterr()
+    return code, json.loads(out) if code == 0 else out, err

@@ -1,6 +1,6 @@
 # Testing Slopmeister
 
-Select tests by [Test purpose](../src/skills/implement/SKILL.md#test-purpose). Use the smallest check that observes the behavior. Apply [behavior proof](../src/skills/local-qa/SKILL.md#3-the-break-it-pass) to distinct changes and boundaries. Absence claims need subject activity and a control when capture can hide execution. Run the complete local gate after exact restoration. Deterministic checks make no paid requests. Real sessions prove decisions those checks cannot establish. [Architecture](architecture.md) owns layers, [CONTRIBUTING.md](../CONTRIBUTING.md) owns placement.
+Select tests by [Test purpose](../src/skills/implement/SKILL.md#test-purpose). Use the smallest check that observes behavior. Apply [behavior proof](../src/skills/local-qa/SKILL.md#3-the-break-it-pass) to distinct changes and boundaries. Absence claims need subject activity and a control when capture can hide execution. Follow [Local gates here](../plots/slopmeister/local-qa-gates.md) for full-gate applicability. Deterministic checks make no paid requests. Real sessions prove decisions those checks cannot establish. [Architecture](architecture.md) owns layers, [CONTRIBUTING.md](../CONTRIBUTING.md) owns placement.
 
 Test paths name their layer and subsystem. Names describe stable behavior and the failure prevented. Follow [contributor setup](../CONTRIBUTING.md#set-up), including the Node or Orca runtime requirement for portable browser tests.
 
@@ -8,7 +8,7 @@ Test paths name their layer and subsystem. Names describe stable behavior and th
 
 | Need | Command | What runs |
 |---|---|---|
-| The developer tools | `task tools` | Exact `.venv` from committed `uv.lock`; undeclared packages are removed |
+| The developer tools | `task tools` | Exact `.venv` from committed `uv.lock`. Undeclared packages are removed |
 | One subsystem while editing | `.venv/bin/python -m pytest tests/unit/<subsystem> tests/integration/<subsystem> -q` | Those tests, in one process |
 | Lint | `task lint` | ruff, ruff format, shellcheck at warning severity |
 | Quality | `task quality` | [Size budgets](architecture.md#budgets), import rules and bounded exceptions, [private identifier patterns](context-layer.md#private-identifier-patterns) and plot style outside the allowlist, `render --check`, docs paths |
@@ -22,70 +22,56 @@ Test paths name their layer and subsystem. Names describe stable behavior and th
 
 uv owns Python dependencies. `task tools` runs `uv sync --locked`, which creates `.venv` but refuses stale project metadata instead of rewriting `uv.lock`. Developer dependencies live in `[dependency-groups].dev`. Change a pin there, refresh only that package with `uv lock --upgrade-package <name>`, review the lock diff, and run `uv lock --check`. Install or update uv through the [workstation procedure](../src/skills/workstation/SKILL.md).
 
-The development environment and product runtime are separate. Both require Python 3.14 or newer. Checks use `.venv/bin/python` and `.venv/bin/ruff` exclusively. `bin/slopmeister` runs the uninstalled checkout with system `python3`; uv does not package the runtime. The workstation installer copies the self-contained vault modules behind an absolute platform-specific Python 3.14 launcher.
+The development environment and product runtime are separate. Both require Python 3.14 or newer. Checks use `.venv/bin/python` and `.venv/bin/ruff` exclusively. `bin/slopmeister` runs the uninstalled checkout with system `python3`. Uv does not package the runtime. The workstation installer copies the self-contained vault modules behind an absolute platform-specific Python 3.14 launcher.
 
 The [catalogue](../slopmeister/check/catalogue.py) declares every core check once with a layer, `portable` or `native`, and a kind, `lint`, `quality` or `tests`. Lint and quality run first, the three pytest layers run concurrently where safe, and installed drift runs last. Ordinary workstation invocations wait on one blocking file lock. CI, listing and cleanup bypass it. A failed command, a missing check or an interruption fails the complete gate, and a later pass never hides an earlier failure. The gate judges each check by its exit status alone. A dead pytest worker fails its layer, at the latest at the check's time limit.
 
-`bin/slopmeister quality --inventory` reports runtime `oversized_400` and each exception's metric, ceiling, target and owner. Generated output, test data and binary fixtures are excluded. The [budgets](architecture.md#budgets) include word limits for repository docs and skills.
+`bin/slopmeister quality --inventory` reports runtime `oversized_400` and each exception's metric, ceiling, target and owner. That count excludes generated output, test data and binary fixtures. The [budgets](budgets.md) cap docs, skills and always-loaded renders.
 
-Each reviewer and interrupted or failed check retains its original leader as an unreaped ownership anchor until every non-zombie member of that process group is gone, then reaps the leader. Repeated bounded group signalling therefore reaches same-group descendants created during teardown without exposing a reused group ID. A child that calls `setsid()` or moves to another process group is outside this guarantee and is stopped through its run folder instead. Once the leader has already been reaped, cleanup never falls back to unchecked group signalling.
+Reviewers and interrupted or failed checks retain an unreaped leader until all non-zombie group members exit, then reap it. This anchors the group identity for repeated cleanup of descendants created during teardown. Children that call `setsid()` or otherwise leave the process group are stopped through their own run folder. Cleanup never signals an unchecked group after reaping its leader.
 
-Every process a job starts inherits `SLOPMEISTER_TEST_ROOT`, its run folder. Nested gates append their folder with `:`. At job end, the runner stops its process group, then this user's processes whose exact `SLOPMEISTER_TEST_ROOT` or `TMPDIR` names that folder. Codex children can retain only `TMPDIR`. The runner checks birth identity before SIGTERM and SIGKILL. It reads environments through `sysctl KERN_PROCARGS2` on macOS and `/proc/<pid>/environ` on Linux. It never reads mixed arguments and variables from `ps` text. If processes cannot stop or contents cannot be deleted, the folder and its `owner.json` stay. The log records `cleanup failed`. A passing job becomes failed. An already failed job keeps its exit code. Evidence stays in the log beside the report.
+Every process a job starts inherits `SLOPMEISTER_TEST_ROOT`, its run folder. Nested gates append their folder with `:`. At job end, the runner stops its process group, then this user's processes whose exact `SLOPMEISTER_TEST_ROOT` or `TMPDIR` names that folder. Codex children can retain only `TMPDIR`. The runner checks birth identity before SIGTERM and SIGKILL. It reads environments through `sysctl KERN_PROCARGS2` on macOS and `/proc/<pid>/environ` on Linux. It never reads mixed arguments and variables from `ps` text. A process that exits during inspection or stop is treated as gone. If processes cannot stop or contents cannot be deleted, the folder and its `owner.json` stay. The log records `cleanup failed`. A passing job becomes failed. An already failed job keeps its exit code. Evidence stays in the log beside the report.
 
-Every `task check` first clears leftovers of ended runs, and `bin/slopmeister check --clean` does only that and prints one count line. A run has ended when the gate recorded in its folder's `owner.json` has exited, judged by that process's birth identity. The cleanup stops this user's processes whose named run folders have all ended, then removes each `/tmp/htr.*` entry that is a real directory owned by this user, holds a regular `owner.json` owned by this user, has ended and is named by no remaining process. It never follows a link, never touches a folder without `owner.json`, a folder whose gate is alive or `/tmp/cfd.*`, and it is safe beside another worker's running gate, including one on older code, whose `owner.json` names its live gate. A hard-killed gate cannot finish its own cleanup, and the next gate start covers it. There is no background cleanup process.
+Every `task check` first clears leftovers of ended runs, and `bin/slopmeister check --clean` does only that for cleanup and debloat sessions and prints one count line. A run has ended when the gate recorded in its folder's `owner.json` has exited, judged by that process's birth identity. The cleanup stops this user's processes whose named run folders have all ended, then removes each `/tmp/htr.*` entry (`/private/tmp/htr.*` on macOS) that is a real directory owned by this user, holds a regular `owner.json` owned by this user, has ended and is named by no remaining process. A prefix, PID or age alone never authorizes deletion. It never follows a link, never touches a folder without `owner.json`, a folder whose gate is alive or `/tmp/cfd.*`, and it is safe beside another worker's running gate, including one on older code, whose `owner.json` names its live gate. A hard-killed gate cannot finish its own cleanup, and the next gate start covers it. There is no background cleanup process.
 
-Plot declaration and claim tests run in portable layers. Native dispatch needs the platform sleep guard and fixed Python, curl, OpenSSL and 1Password runtime. Native install needs installed clients or host services. Its shared model stand-in returns per-tool `safeguard_results` when Claude requests them, so the real client reaches its native permission rules. An unavailable safety service fails proof with the client's reason, while an explicit flagged verdict proves a classifier refusal. These synthetic verdicts do not prove live classifier decisions. Native slots need process and socket inspection. Native vault drive-sync needs real rclone. Launcher changes use `.venv/bin/python -m pytest -q tests/unit/launch tests/integration/launch`, and live delivery stays a real session test.
+Plot declaration and claim tests run in portable layers. Native dispatch needs the platform sleep guard and fixed Python, curl, OpenSSL and 1Password runtime. Native install needs installed clients or host services. Its shared model stand-in returns per-tool `safeguard_results` when Claude requests them, so the real client reaches its native permission rules. An unavailable safety service fails proof with the client's reason, while an explicit flagged verdict proves a classifier refusal. These synthetic verdicts do not prove live classifier decisions. Service context tests with fake credentials and transport run in portable integration. Real client, curl and certificate checks stay native. Native slots need process and socket inspection. Native vault drive-sync needs real rclone. The native board tests drive headless Chrome on a scratch store at 127.0.0.1 and skip without Chrome. A board page change needs a run with none skipped. Launcher changes use `.venv/bin/python -m pytest -q tests/unit/launch tests/integration/launch`, and live delivery stays a real session test. Launcher fixtures fake `pgrep` with an empty process table.
 
-Vault changes use `.venv/bin/python -m pytest -q tests/unit/vault tests/integration/vault`. Portable fixtures use disposable subject trees and external bare repositories; the optional Obsidian adapter has its own fake-command tests. The scheduled-script overrides select its vault, Git directory, log and notification suppression, and its bundle follows the vault. Production defaults remain the installed paths.
+Vault changes use `.venv/bin/python -m pytest -q tests/unit/vault tests/integration/vault`. Portable fixtures use disposable subject trees and external bare repositories. The optional Obsidian adapter has its own fake-command tests. The scheduled-script overrides select its vault, Git directory, log and notification suppression, and its bundle follows the vault. Production defaults remain the installed paths.
 
 Host checks stay outside the core catalogue and run in their own CI job. Install the optional `host` Python group and pinned browser dependencies through the [host guide](../host/README.md#check-without-deployment). Run executable fixtures inside an isolated container on a shared machine. The separate HA checker controls Docker without mounting its socket into that container. These checks apply no playbook and prove no live account or service.
 
 ## Workstation and CI boundaries
 
-The [environment guide](testing-environments.md) names CI, workstation and real-session prerequisites, installed drift behavior and temporary-fixture boundaries.
+The [environment guide](testing-environments.md) names CI, workstation and real-session prerequisites, installed drift behavior and temporary-fixture boundaries. It also says how a flaky test is recorded.
 
-## The independent check and readable handoff
+## The diff check and readable handoff
 
-For repository membership, run `.venv/bin/python -m pytest -q tests/integration/launch/test_repositories.py tests/native/install/test_repository_access.py tests/integration/spine/test_repository_set.py tests/integration/removal/test_repositories.py`. These exercise a combined consumer, late access in both installed clients, fetched-default starts, local-only starts, empty sources with and without origin, unborn freeze and review copies, rollback and preservation of new work or commits. For selected-member commit verification and named blocking members, run `.venv/bin/python -m pytest -q tests/integration/spine/test_repository_candidate.py tests/integration/spine/test_repository_set.py`. The add suite also checks quoted retry guidance when delivery differs. Native access uses a local stand-in model. Real-agent validation must also observe the general tracer's acceptance before later edits and the operator's repository-add answer in launched sessions. The single-repository sow smoke retains its actual plan for that inspection.
+[Repository checks](launcher-recovery.md#repository-checks) cover delivery, recovery and companion push branches.
 
-See [session testing](testing-sessions.md#the-independent-check-and-readable-handoff).
+See [the diff check and readable handoff](testing-sessions.md#the-diff-check-and-readable-handoff).
 
 ## Test files and cleanup
 
-See [session testing](testing-sessions.md#test-files-and-cleanup).
+Native Codex clients load the project configuration of an enclosing Git checkout by default, so the test fixture disables project root discovery to keep checkout settings out of test runs.
+
+Each deterministic test gets a fresh `HOME`, a private `.local/bin/slopmeister-vault` first on `PATH`, and no inherited vault, client or XDG overrides. Its own test fixtures can replace these defaults. Each integration test also gets refusing stand-ins for `gh`, `glab`, `claude` and `codex` first on `PATH`, and it fails when it reached one, so a test that needs such a tool prepends its own fake. The failure names the call and the test that started it, because a background process can call after its test ended. A test that builds its own `PATH` is outside this guard. Tests resolve installed binaries at import. Paid live modules declare `real_home` for existing logins. Test finalizers remove owned scratch with locked-tree deletion. Live smoke tests retain logs after removing worktrees. Timeouts bypass finalizers. The gate stops owned processes and removes their scratch. Killed direct runs can retain scratch. Installed drift runs outside pytest. Listener fixtures retain port-0 sockets.
+
+Where a vault is set up, native harvest proof runs create one run folder `slopmeister-<task>-<tool>/` per fresh session in the vault's `_system/test-fixtures/`, planted and driven from the task's test guide. The fresh session maintains the run folder before its handback, and harvest verifies it. Derive any index expectation from the actual file shape and permitted paths, never an assumed README table row. After acceptance and authorized cleanup, remove only exact recorded test files whose bytes match the expected final state, preserving unrelated or changed files. Use `slopmeister-vault commit` for the named vault paths. Whole-vault manifests taken before and after every turn show changes outside the scenario's paths. The [test-guide examples](../src/skills/test-guide/SKILL.md) cover scoped first-turn instructions, attributable operator answers and owned-file cleanup.
+
+No automated test writes into the real vault, vault tests run against disposable subject trees under their own temporary directory. A leftover note in the vault's `_system/test-fixtures/` is removed only by exact path with operator approval, and only while `vaultgit ls-files --error-unmatch -- <path>` succeeds and `vaultgit status --porcelain -- <path>` prints nothing, both checked immediately before the delete, so history can restore it. Commit the removals by name with `slopmeister-vault commit`. A prefix, marker or age alone never authorizes a removal.
 
 ## Run real session QA
 
-See [session testing](testing-sessions.md#run-real-session-qa).
+See [session testing and evidence](testing-sessions.md#run-real-session-qa).
 
 ## Evidence and diagnosis
 
-The console shows each job's result and duration, then the complete gate result. Interactive failures retain a private report and logs at the printed path. Non-terminal failures also print the last 100 lines of each failed check, capped at 32 KiB, with every displayed line neutralized against GitHub workflow-command parsing. The unchanged complete log remains authoritative.
-
-Successful default runs remove their temporary logs. Failed runs retain their report and logs. Each core CI check job selects an explicit report path and, only when that check step fails, uploads the report and complete logs as its own artifact for seven days. Setup failures do not attempt an evidence upload. Repository tests prove the declared workflow configuration, not GitHub's provider-side execution; a real failed run is required for that proof. For task evidence, select a unique report path in the Git-ignored scratch directory in the task worktree:
-
-```bash
-task check -- --jobs 8 --report tmp/task-check-01.json
-```
-
-The JSON report records run ownership, UTC execution intervals, requested concurrency, completion, return codes, job durations and log paths. Existing explicit report or log destinations are refused before jobs start. Measure the outer `task check` invocation as well when claiming an end-to-end speed improvement. Runner timing alone excludes work done before the runner starts.
-
-Keep evidence for the current task until acceptance, then preserve named proof through harvest and clean up only disposable evidence except unresolved recovery records and immutable producer reports. There is no automatic historical results ledger or retention service. Save compact findings and measured results in the task's completion report. Missing native usage data stays unknown, and wall-time/session limits are not a subscription token quota.
-
-See [the working agreement](../AGENTS.md) for proof and review gates, and [the session walkthrough](session-walkthrough.md) for the surrounding workflow.
+See [session testing and evidence](testing-sessions.md#evidence-and-diagnosis).
 
 ## Automatic post-plan workflow checks
 
-Run focused regressions for candidate freezing, the four commit/shipping permission combinations, native-prompted denied delivery, independent check scenarios, protected review replay and stateless reassessment before the complete gate:
-
-```bash
-.venv/bin/python -m pytest tests/unit/plots tests/unit/review tests/integration/review tests/integration/spine tests/integration/session -q
-.venv/bin/python -m pytest tests/integration/render -q
-task check -- --report tmp/task-check-01.json
-```
-
-Use a new report path for each gate attempt. Deterministic fixtures demonstrate failure and recovery logic, not native acceptance, which comes from real tasks running the path. See [the procedure](../src/skills/execute-plan/SKILL.md).
+See [session testing and evidence](testing-sessions.md#automatic-post-plan-workflow-checks).
 
 ## Issue claim fixtures
 
-Run `.venv/bin/python -m pytest tests/unit/claims tests/integration/claims -q -p no:cacheprovider` for classification, launcher, recovery, inventory and worktree receipts. These fixtures use disposable fake GitHub and native records, with no model inference or live tracker writes. CI prints PASS rows for the launcher, recovery, inventory and worktree suites from the saved pytest log. This proves control flow, not provider availability or an installed agent following instructions.
+See [session testing and evidence](testing-sessions.md#issue-claim-fixtures).

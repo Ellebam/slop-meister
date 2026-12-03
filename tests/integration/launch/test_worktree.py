@@ -6,43 +6,40 @@ import subprocess
 
 import pytest
 
-from slopmeister.install.prepare import EVERY_SESSION
+from slopmeister.install.roles import BYPASS, NIGHT_STANDING, TERMINAL_INPUT
 from tests.integration.launch.helpers import ROOT, executable, launch, machine, target
 from tests.support.repos import GIT_ENV, git
 
-DENY = (
-    b"Agent commit permission for this plot is deny: the agent has no standing authority to create "
-    b"commits or push, and only the operator can tell it to. When the operator explicitly asks for "
-    b"a commit or push in this conversation, run that command through the native tool action. The "
-    b"configured reviewer checks that the operator explicitly approved that exact command once; "
-    b"without that instruction leave the change uncommitted and report it. Approval does not "
-    b"change the saved permission.\nAgent shipping permission for this session "
-    b"is deny: there is no standing authority to push or create or update a PR. An explicit "
-    b"operator instruction may approve the fixed ship command once; approval changes no saved "
-    b"permission and grants no merge or stronger remote action.\n"
-)
-
 
 def test_prepared_worktree_is_clean_untracked_and_rooted(tmp_path):
-    """Bug: plot files or the worktree dirty the field checkout, a tracking branch pushes to the
-    field remote, or a subdirectory argument nests the worktree where the exclude misses it."""
+    """Bug: plot files or the worktree dirty the field checkout, or a tracking branch pushes
+    to the field remote."""
     world = machine(tmp_path)
+    declaration = world.root / "plots/example-app/plot.toml"
+    declaration.write_text(
+        declaration.read_text().replace("[target]\n", "[target]\nunattended = true\n")
+    )
     repo = target(tmp_path / "repo")
-    (repo / "sub").mkdir()
     git(repo, "config", "branch.autoSetupMerge", "always")
-    launch(world, str(repo), "example-client", "example-client-wt1")
-    worktree = repo / ".worktrees/example-client-wt1"
-    assert not (repo / "sub/.worktrees").exists()
+    launch(world, str(repo), "example-app", "example-app-wt1")
+    worktree = repo / ".worktrees/example-app-wt1"
     assert git(repo, "status", "--porcelain") == ""
     assert git(worktree, "status", "--porcelain", "--untracked-files=all") == ""
+    command = f"{world.env['HOME']}/.vault-git/bin/slopmeister-vault"
+    vault = f"Use {command} commit for named vault commits.\n".encode()
+    check = f"{world.env['HOME']}/.vault-git/bin/vaultgit status --porcelain"
+    check += " --untracked-files=all -- <path>."
+    vault += f"Check a vault note before you edit it with {check}\n".encode()
     for tool, agreement in (("claude", "CLAUDE.md"), ("codex", "AGENTS.md")):
-        render = (ROOT / f"dist/{tool}/plots/example-client.md").read_bytes()
-        assert (worktree / agreement).read_bytes() == (
-            render + b"\n" + DENY + EVERY_SESSION.encode() + b"\n"
-        )
-        assert b"Write an API read as gh api --method GET" in (worktree / agreement).read_bytes()
+        render = (ROOT / f"dist/{tool}/plots/example-app.md").read_bytes()
+        delivered = (worktree / agreement).read_bytes()
+        assert delivered.startswith(render + b"\n")
+        grants = delivered[len(render) :]
+        assert b"commit permission for this plot is allow" in grants
+        assert b"shipping permission for this session is allow" in grants
+        assert grants.endswith(vault + f"{TERMINAL_INPUT}\n{BYPASS}\n{NIGHT_STANDING}\n".encode())
     upstream = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "example-client-wt1@{upstream}"],
+        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "example-app-wt1@{upstream}"],
         capture_output=True,
         env={**os.environ, **GIT_ENV},
     )

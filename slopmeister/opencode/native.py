@@ -14,9 +14,18 @@ import subprocess
 import tempfile
 
 from slopmeister.launch.model import delivered
+from slopmeister.paths import DIST
+from slopmeister.session.secret_env import REFERENCE
 
-PERMISSION = Path(__file__).resolve().parents[2] / "dist/opencode/permission.json"
+PERMISSION = DIST / "opencode/permission.json"
 ENV_REFERENCE = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
+# A string, or a comment of the JSON with comments that OpenCode reads. An unclosed block comment
+# runs to the end of the file.
+COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
+# A provider key comes through op run from a reference in this file of NAME=op://... lines, so no
+# startup file and no agent shell holds it, see docs/opencode.md.
+KEYS = ".config/slopmeister/opencode.env"
+KEY_REFERENCE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(op://.*)$", re.MULTILINE)
 COMMAND_SECONDS = 60
 
 
@@ -55,29 +64,62 @@ def _config_files(env: Mapping[str, str]) -> list[Path]:
     return [base.expanduser() / "opencode" / name for name in ("opencode.json", "opencode.jsonc")]
 
 
+def active(text: str) -> str:
+    """The configuration without its comments, so a commented-out provider selects no key."""
+    return COMMENT.sub(lambda found: found[0] if found[0].startswith('"') else " ", text)
+
+
 def provider_names(env: Mapping[str, str]) -> list[str]:
     """Variable names only, the values stay in the environment and never pass through here."""
     names: set[str] = set()
     for path in _config_files(env):
         if path.is_file():
-            names.update(ENV_REFERENCE.findall(path.read_text(errors="replace")))
+            names.update(ENV_REFERENCE.findall(active(path.read_text(errors="replace"))))
     return sorted(names)
 
 
+def keys_file(env: Mapping[str, str]) -> Path:
+    return Path(env.get("HOME", "~")).expanduser() / KEYS
+
+
+def fetched(env: Mapping[str, str]) -> dict[str, str]:
+    """The key file's references for the provider variables the environment lacks, and no other
+    line of it, so the file can neither replace a set key nor a variable the launcher owns."""
+    path = keys_file(env)
+    text = path.read_text(errors="replace") if path.is_file() else ""
+    referenced = {name: value.strip() for name, value in KEY_REFERENCE.findall(text)}
+    return {
+        name: referenced[name]
+        for name in provider_names(env)
+        if not env.get(name) and REFERENCE.fullmatch(referenced.get(name, ""))
+    }
+
+
 def require_provider(env: Mapping[str, str]) -> list[str]:
-    names = provider_names(env)
+    names, found = provider_names(env), fetched(env)
     for name in names:
-        if not env.get(name):
+        if not env.get(name) and name not in found:
             raise Blocked(
                 f"provider variable {name} unset",
                 f"the OpenCode configuration references {{env:{name}}} and it is empty here",
-                f"export {name} in ~/.zshenv so non-interactive shells and agents see it",
+                f"add the line {name}=op://<vault>/<item>/<field> to ~/{KEYS}",
             )
     return names
 
 
-def permission() -> dict:
-    return json.loads(PERMISSION.read_text())
+def permission(unattended: bool) -> dict:
+    """The rendered map asks first. An ask shows a menu, so an opted-in session keeps none.
+
+    GitLab can return a secret value to a read, so its asked API calls are refused there, and
+    the agent judges every other asked command, as for Claude in bypass mode.
+    """
+    rules = json.loads(PERMISSION.read_text())
+    if unattended:
+        rules["bash"] = {
+            form: ("deny" if form.startswith("glab api") else "allow") if value == "ask" else value
+            for form, value in rules["bash"].items()
+        }
+    return rules
 
 
 def _json(store: Store, *args: str, empty: object = None) -> object:

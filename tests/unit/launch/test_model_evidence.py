@@ -77,3 +77,28 @@ def test_observed_model(tmp_path, monkeypatch, capsys, tool, case):
         f"  model comparison: {comparison}\n  model evidence: {evidence}:{line} ({kind})\n"
     )
     assert len(polls) == len(chunks) - 1
+
+
+def test_a_resumed_transcript_reports_only_the_model_after_the_restart_notice(
+    tmp_path, monkeypatch, capsys
+):
+    """Bug: a reopened conversation reports the model of a turn before this start."""
+    evidence = tmp_path / "transcript.jsonl"
+    notice = "Restart 0123abcd."
+    user = json.dumps({"type": "user", "message": {"content": notice}}) + "\n"
+    evidence.write_text(_record("claude", "earlier") + user)
+    polls = []
+
+    def sleep(seconds):
+        polls.append(seconds)
+        with evidence.open("a") as stream:
+            stream.write(_record("claude", "requested") if len(polls) == 1 else "")
+
+    monkeypatch.setattr(launch_model, "pause", sleep)
+    launch = Launch(
+        "example-client", "example-client-worker", "", model="requested", model_set=True
+    )
+    launch.resume, launch.kickoff = "0b9d7c1e-6a51-4f3c-9d55-2c1e6a3f8b10", notice
+    report.observe_model(launch, Delivery(1, str(evidence)))
+    assert 'model observed: "requested"' in capsys.readouterr().out
+    assert polls

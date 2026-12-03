@@ -8,10 +8,9 @@ import sys
 import pytest
 
 from slopmeister.session import launch_identity
-from tests.integration.install.installer_helpers import install, prepared, worktree
+from tests.integration.install.installer_helpers import prepared
 
 SESSION = "00000000-0000-4000-8000-000000000001"
-MANAGER = "00000000-0000-4000-8000-000000000002"
 TOOLS = [(".agents", "codex"), (".claude", "claude")]
 
 
@@ -41,30 +40,6 @@ def _compacted(home: Path, workspace: Path, tool: str, session: str) -> None:
         ]
     )
     log.write_text("".join(json.dumps(r) + "\n" for r in records))
-
-
-@pytest.mark.parametrize("native,tool", TOOLS)
-def test_only_a_delivered_manager_requests_with_open_questions(tmp_path, native, tool):
-    """Bug: a manager with an open operator question can never request recovery, or the
-    exception also reaches a worker or an open lab or deploy window."""
-    world = prepared(tmp_path)
-    world.env.pop("CODEX_THREAD_ID", None)
-    home = Path(world.env["HOME"])
-    manager = worktree(world.repo, "manager")
-    install(world.env, "--prepare", "--manager", "example-app", str(manager))
-    _compacted(home, world.workspace, tool, SESSION)
-    _compacted(home, manager, tool, MANAGER)
-
-    def read(workspace: Path, *flags: str) -> tuple[bool, str]:
-        entry = workspace / native / "skills/plot-session/scripts/context_redispatch.py"
-        arguments = [sys.executable, str(entry), "inspect", "--workspace", str(workspace), *flags]
-        result = subprocess.run(arguments, env=world.env, text=True, capture_output=True)
-        report = json.loads(result.stdout)
-        return report["manager"], report["action"]
-
-    assert read(manager, "--windows-clear") == (True, "request")
-    assert read(manager) == (True, "protected")
-    assert read(world.workspace, "--windows-clear") == (False, "protected")
 
 
 @pytest.mark.parametrize("native,tool", TOOLS)

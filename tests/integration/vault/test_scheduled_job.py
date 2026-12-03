@@ -10,6 +10,8 @@ import time
 
 import pytest
 
+from tests.integration.vault import subprocess_env
+from tests.support.fakes import fake_binary
 from tests.support.repos import GIT_ENV
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -27,14 +29,19 @@ class World:
         (self.vault / "_system").mkdir(parents=True)
         self.note = self.vault / "_system/start.md"
         self.note.write_text("# Start\n")
-        self.env = {
-            **os.environ,
+        lock = fake_binary(
+            root / "bin",
+            "vault-lock.py",
+            f'exec {shlex.quote(sys.executable)} {shlex.quote(str(LOCK))} "$@"',
+        )
+        self.env = subprocess_env() | {
             **GIT_ENV,
             "HOME": str(root / "home"),
+            "SLOPMEISTER_PLATFORM": "linux",
             "SLOPMEISTER_VAULT": str(self.vault),
             "VAULT_GIT_DIR": str(self.git_dir),
             "VAULT_LOG": str(self.log),
-            "VAULT_LOCK": str(LOCK),
+            "VAULT_LOCK": str(lock),
             "VAULT_NOTIFY": "0",
         }
         self.fresh_repository()
@@ -175,7 +182,7 @@ def test_rebuilt_repository_keeps_the_longer_bundle(world: World, platform: str)
     capture = _notifications(world, platform)
     log = world.run()
     assert world.bundle.read_bytes() == before
-    assert "bundle kept" in log and "docs/vault-version-control.md" in log
+    assert "bundle kept" in log and "docs/vault-history-scheduled.md" in log
     assert old_head in world.git("bundle", "list-heads", str(world.bundle))
     assert world.git("rev-list", "--count", "HEAD") == "1"
     _assert_notification(

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from tests.integration.workstation.test_install import machine, workstation
+from tests.support.workstation import machine, workstation
 
 
 def _seed(root: Path) -> dict[Path, bytes]:

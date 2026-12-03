@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from slopmeister.session import browser_state as state
+from tests.support.browser_input import FAST
 
 HELPER = Path(__file__).resolve().parents[3] / "src/skills/browser-login/scripts/input.cjs"
 
@@ -83,7 +84,11 @@ def node(*arguments):
         pytest.fail("Browser consumer tests need Node on PATH")
     env = state.environment(state.TEMP_ROOT)
     return subprocess.run(
-        [executable, *arguments], capture_output=True, text=True, timeout=10, env=env
+        [executable, "--require", str(FAST), *arguments],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=env,
     )
 
 

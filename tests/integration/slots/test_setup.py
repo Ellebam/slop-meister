@@ -1,4 +1,4 @@
-"""Repository setup runs before delivery and ignored output needs explicit removal."""
+"""Repository setup runs before delivery."""
 
 import json
 import os
@@ -10,10 +10,9 @@ import pytest
 from slopmeister.check import ownership
 from slopmeister.errors import SlopmeisterError
 from slopmeister.slots import allocation, setup
-from tests.integration.slots.test_public_commands import _compose_world, _task, _world
+from tests.integration.launch.helpers import executable
 from tests.support.repos import git
-
-pytestmark = pytest.mark.xdist_group("slot-setup")
+from tests.support.slot_commands import _compose_world, _task, _world
 
 
 def configured(tmp_path, *, compose=False, failure=False):
@@ -22,7 +21,7 @@ def configured(tmp_path, *, compose=False, failure=False):
     else:
         world, repository, env = _world(tmp_path)
     script = (
-        "import os\nfrom pathlib import Path\nprint('setup diagnostics')\n"
+        "import os\nfrom pathlib import Path\n"
         "lines = Path('.slot.env').read_text().splitlines()\n"
         "allocation = dict(line.split('=', 1) for line in lines)\n"
         "assert allocation['SLOT'] == os.environ['SLOT'] == '1'\n"
@@ -59,87 +58,10 @@ def launch(repository, env):
     )
 
 
-def release(repository, env, *flags):
-    return _task(env, "slot:down", "--", str(repository), "slopmeister", "slopmeister-one", *flags)
-
-
-def test_setup_output_requires_explicit_removal(tmp_path):
-    repository, env = configured(tmp_path, compose=True)
-    result = launch(repository, env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    worktree = repository / ".worktrees/slopmeister-one"
-    assert (worktree / ".env.local").read_text().startswith("BACKEND_PORT=")
-    cache = worktree / ".ruff_cache"
-    cache.mkdir()
-    (cache / ".gitignore").write_text("*\n")
-    (cache / "CACHEDIR.TAG").write_text("disposable cache metadata\n")
-    assert not (Path(env["SLOT_STATE_DIR"]) / "slopmeister-slot1/setup.json").exists()
-    result = release(repository, env)
-    assert result.returncode != 0 and "ignored work" in result.stderr
-    result = release(repository, env, "--force")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert not worktree.exists()
-    assert not (Path(env["SLOT_STATE_DIR"]) / "slopmeister-slot1").exists()
-
-
-def ignored_fixture(tmp_path, kind):
-    world, repository, env = _world(tmp_path)
-    (repository / ".gitignore").write_text("artifacts/\nartifacts-other/\n")
-    directory = "artifacts-other" if kind == "sibling" else "artifacts"
-    relative = f"{directory}/output"
-    if kind == "tracked":
-        original = repository / relative
-        original.parent.mkdir()
-        original.write_text("committed original\n")
-        git(repository, "add", "-f", relative)
-    git(repository, "add", ".gitignore")
-    git(repository, "commit", "-qm", "Declare fixture output")
-    return repository, env, relative
-
-
-@pytest.mark.parametrize("kind", ["regular", "sibling", "symlink", "tracked"])
-def test_ignored_output_keeps_the_release_boundary(tmp_path, kind):
-    repository, env, relative = ignored_fixture(tmp_path, kind)
-    result = launch(repository, env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    worktree = repository / ".worktrees/slopmeister-one"
-    output = worktree / relative
-    output.parent.mkdir(exist_ok=True)
-    outside = tmp_path / "keep"
-    outside.write_text("worker work\n")
-    if kind == "symlink":
-        output.symlink_to(outside)
-    else:
-        output.write_text("worker work\n")
-    if kind == "tracked":
-        git(worktree, "update-index", "--skip-worktree", relative)
-    result = release(repository, env)
-    assert result.returncode != 0 and "ignored work" in result.stderr, result.stderr
-    assert output.read_text() == "worker work\n"
-    assert (Path(env["SLOT_STATE_DIR"]) / "slopmeister-slot1/.slot.env").is_file()
-    assert outside.read_text() == "worker work\n"
-
-
-@pytest.mark.parametrize(
-    "name", [".env.local", ".hooks/generated/hook", ".hooks/generated/later", "private.txt"]
-)
-def test_teardown_preserves_worker_edits_and_unrelated_ignored_files(tmp_path, name):
-    repository, env = configured(tmp_path)
-    result = launch(repository, env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    worktree = repository / ".worktrees/slopmeister-one"
-    output = worktree / name
-    before = output.read_bytes() if output.exists() else None
-    output.write_text("worker work\n")
-    result = release(repository, env)
-    assert result.returncode != 0 and "ignored work" in result.stderr, result.stdout + result.stderr
-    assert output.read_text() == "worker work\n"
-    if before is None:
-        output.unlink()
-    else:
-        output.write_bytes(before)
-    result = release(repository, env, "--force")
-    assert result.returncode == 0, result.stdout + result.stderr
+def release(repository, env):
+    # This fixture launches no worker, so do not census unrelated host sessions.
+    executable(Path(env["HOME"]).parent / "bin/ps", "#!/bin/sh\nexit 0\n")
+    return _task(env, "slot:down", "--", str(repository), "slopmeister", "slopmeister-one")
 
 
 def test_failed_setup_rolls_back_generated_files_claim_and_stack(tmp_path):
@@ -152,50 +74,6 @@ def test_failed_setup_rolls_back_generated_files_claim_and_stack(tmp_path):
     assert not (Path(env["SLOT_STATE_DIR"]) / "slopmeister-slot1").exists()
     assert not (tmp_path / "container").exists()
     assert not (tmp_path / "network").exists()
-
-
-def test_failed_setup_keeps_private_diagnostics(tmp_path):
-    repository, env = configured(tmp_path, failure=True)
-    result = launch(repository, env)
-    assert result.returncode != 0 and "setup exited 17" in result.stderr
-    saved = list(Path(env["SLOT_STATE_DIR"]).glob("slopmeister-one.failed-*/setup.log"))
-    assert len(saved) == 1 and saved[0].stat().st_mode & 0o777 == 0o600
-    assert "setup diagnostics" in saved[0].read_text()
-
-
-@pytest.mark.parametrize("recorded", [False, True])
-@pytest.mark.parametrize(
-    "name", ["node_modules/patched/index.js", "backend/dist/main.js", "tmp/proof.txt"]
-)
-@pytest.mark.parametrize(
-    "flags",
-    [("--skip-worktree",), ("--assume-unchanged",), ("--assume-unchanged", "--skip-worktree")],
-)
-def test_teardown_preserves_tracked_edits_beneath_ignored_cache(tmp_path, recorded, flags, name):
-    repository, env = configured(tmp_path) if recorded else _world(tmp_path)[1:]
-    original = repository / name
-    original.parent.mkdir(parents=True)
-    original.write_text("committed original\n")
-    with (repository / ".gitignore").open("a") as stream:
-        stream.write("node_modules/\nbackend/dist/\ntmp/\n")
-    git(repository, "add", ".gitignore")
-    git(repository, "add", "-f", name)
-    git(repository, "commit", "-qm", "Track fixture cache file")
-    result = launch(repository, env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    worktree = repository / ".worktrees/slopmeister-one"
-    for flag in flags:
-        git(worktree, "update-index", flag, name)
-    (worktree / name).write_text("worker edits\n")
-    if name.startswith("tmp/"):
-        proof = Path(env["PLOT_SESSION_STATE_DIR"]) / "slopmeister-one-proof/proof.txt"
-        proof.parent.mkdir(parents=True)
-        proof.write_bytes((worktree / name).read_bytes())
-    assert git(worktree, "status", "--porcelain", "--untracked-files=all") == ""
-    result = release(repository, env)
-    assert result.returncode != 0 and "ignored work" in result.stderr, result.stdout + result.stderr
-    assert name in result.stderr and (worktree / name).read_text() == "worker edits\n"
-    assert (Path(env["SLOT_STATE_DIR"]) / "slopmeister-slot1/.slot.env").is_file()
 
 
 @pytest.mark.parametrize("timeout", [False, True])
@@ -252,7 +130,7 @@ def test_release_stops_registered_applications_before_removing_their_state(tmp_p
     repository, env, stopped = application_slot(tmp_path)
     result = launch(repository, env)
     assert result.returncode == 0, result.stdout + result.stderr
-    result = release(repository, env, "--force")
+    result = release(repository, env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert stopped.read_text() == "stopped"
     assert not (Path(env["SLOT_STATE_DIR"]) / "slopmeister-slot1").exists()
@@ -264,7 +142,7 @@ def test_failed_application_stop_keeps_worker_data_and_stack(tmp_path, compose):
     repository, env, stopped = application_slot(tmp_path, failure=True, compose=compose)
     result = launch(repository, env)
     assert result.returncode == 0, result.stdout + result.stderr
-    result = release(repository, env, "--force")
+    result = release(repository, env)
     assert result.returncode != 0 and "setup exited 17" in result.stderr
     assert not stopped.exists()
     data = Path(env["SLOT_STATE_DIR"]) / "slopmeister-slot1"
@@ -286,7 +164,7 @@ def test_release_preserves_a_symlinked_application_registry(tmp_path):
     outside.mkdir()
     (outside / "fixture.json").write_text("foreign process receipt")
     registry.symlink_to(outside, target_is_directory=True)
-    result = release(repository, env, "--force")
+    result = release(repository, env)
     assert result.returncode != 0 and "application registry is a symlink" in result.stderr
     assert (outside / "fixture.json").read_text() == "foreign process receipt"
     assert (data / ".slot.env").is_file() and not stopped.exists()

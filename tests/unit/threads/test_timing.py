@@ -2,8 +2,13 @@
 
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 
+import pytest
+
+from slopmeister import paths
+from slopmeister.quality import identifiers
 from slopmeister.threads.timing.cli import main, scan
 from slopmeister.threads.timing.events import command_kind
 from slopmeister.threads.timing.report import row, table
@@ -71,7 +76,7 @@ def claude_log(home: Path, name: str, records: list[dict]) -> None:
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
 
 
-def codex_log(home: Path, meta: dict, records: list[tuple[float, dict]]) -> None:
+def codex_log(home: Path, meta: dict, records: list[tuple[float, dict]]) -> Path:
     lines = [{"type": "session_meta", "payload": {"originator": "codex-tui", "cwd": CWD, **meta}}]
     lines += [
         {"timestamp": stamp(at), "type": "event_msg", "payload": body} for at, body in records
@@ -79,6 +84,7 @@ def codex_log(home: Path, meta: dict, records: list[tuple[float, dict]]) -> None
     path = home / ".codex/sessions/2026/10/06" / f"rollout-{meta['id']}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    return path
 
 
 def item(kind: str, **fields: object) -> dict:
@@ -160,6 +166,66 @@ def test_codex_approval_reviews_are_counted_from_the_guardian_thread(tmp_path):
     assert spent(measured[0], "approval") == 4
 
 
+def test_since_keeps_crossing_sessions_and_their_earlier_approvals(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    claude_log(tmp_path, "crossing", [said(0, KICKOFF), *ended(100, 100)])
+    claude_log(tmp_path, "boundary", [said(0, KICKOFF), *ended(60, 60)])
+    claude_log(tmp_path, "ended-before", [said(0, KICKOFF), *ended(59, 59)])
+    kickoff = item("UserMessage", content=[{"type": "text", "text": KICKOFF}])
+    worker = [(0, kickoff), (100, {"type": "task_complete", "duration_ms": 100_000})]
+    codex_log(tmp_path, {"id": "worker"}, worker)
+    guardian = {"id": "review", "parent_thread_id": "worker", "thread_source": "guardian_review"}
+    older = codex_log(tmp_path, guardian, [(44, {"type": "task_complete", "duration_ms": 4000})])
+    os.utime(older, (BASE + 44, BASE + 44))
+
+    assert main(["--since", stamp(60)]) == 0
+    rows_by_id = {
+        row["session"]: row for row in map(json.loads, capsys.readouterr().out.splitlines())
+    }
+    assert set(rows_by_id) == {"worker", "crossing", "boundary"}
+    assert all(row["start"] == BASE for row in rows_by_id.values())
+    assert rows_by_id["boundary"]["end"] == BASE + 60
+    assert rows_by_id["worker"]["counts"]["approvals"] == 1
+    assert spent(rows_by_id["worker"], "approval") == 4
+
+
+@pytest.mark.parametrize(
+    ("tool", "order"),
+    [
+        ("claude", "wrap it up"),
+        ("codex", "Please wrap it up, testing accepted."),
+        ("codex", "Wrap it up, please merge."),
+        ("claude", "We're done.\nTesting accepted."),
+    ],
+)
+def test_since_counts_direct_plain_harvest_orders(tmp_path, monkeypatch, capsys, tool, order):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    messages = [
+        (0, KICKOFF),
+        (10, 'They said "wrap it up".'),
+        (20, '"Wrap it up"'),
+        (30, "Wrap it up?"),
+        (40, "Wrap it up is what they said."),
+        (50, "Wrap it up, a phrase used in the review."),
+        (52, "Wrap it up, merge conflicts are still open in the branch."),
+        (54, "We're done. Testing accepted the old build but the new one fails."),
+        (60, order),
+    ]
+    if tool == "claude":
+        claude_log(tmp_path, "worker", [said(when, text) for when, text in messages])
+    else:
+        events = [
+            (when, item("UserMessage", content=[{"type": "text", "text": text}]))
+            for when, text in messages
+        ]
+        codex_log(tmp_path, {"id": "worker"}, events)
+
+    assert main(["--since", stamp(0)]) == 0
+    measured = json.loads(capsys.readouterr().out)
+    assert measured["entered"]["finalize"] == BASE + 60
+    assert measured["counts"]["operator_replies"] == 7
+
+
 def test_table_numbers_sessions_of_unnamed_repositories(tmp_path):
     """Escaping bug: a field session name was published in the issue's table."""
     other = "/work/acme/.worktrees/acme-77-secret"
@@ -169,6 +235,60 @@ def test_table_numbers_sessions_of_unnamed_repositories(tmp_path):
     assert "slopmeister-1-sample" in printed
     assert "acme" not in printed
     assert "other-1" in printed
+
+    masked = [
+        item | {"name": "private session", "repo": "private session"} for item in rows(tmp_path)
+    ]
+    assert [line.split("|")[1].strip() for line in table(masked, set()).splitlines()[2:]] == [
+        "other-1", "other-2",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("rules", ["mask-this", "[", None], ids=["valid", "invalid", "missing"])
+def test_since_masks_private_names_and_repositories(tmp_path, monkeypatch, capsys, rules):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(paths, "ROOT", tmp_path / "repository")
+    monkeypatch.delenv(identifiers.PATTERN_VARIABLE, raising=False)
+    if rules is not None:
+        patterns = tmp_path / "private-patterns"
+        patterns.write_text(f"{rules}\n")
+        patterns.chmod(0o600)
+        monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(patterns))
+    declarations = tmp_path / "plots"
+    monkeypatch.setenv("PLOT_DECLARATIONS", str(declarations))
+    for plot in ("sample", "mask-this"):
+        (declarations / plot).mkdir(parents=True)
+        (declarations / plot / "plot.toml").touch()
+    workspaces = {
+        "one": "/work/public-repo/.worktrees/sample-Mask-This-task",
+        "two": "/work/mask-this-repo/.worktrees/sample-task",
+        "three": "/work/public-directory",
+        "four": "/work/mask-this-task",
+    }
+    for name, cwd in workspaces.items():
+        claude_log(tmp_path, name, [said(0, KICKOFF, cwd)])
+
+    assert main(["--since", stamp(0)]) == 0
+    measured = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    labels = {item["session"]: (item["name"], item["repo"]) for item in measured}
+    masked = "private session"
+    plots = {item["session"]: item["plot"] for item in measured}
+    if rules == "mask-this":
+        assert plots == {"one": "sample", "two": "sample", "three": None, "four": None}
+        assert labels == {
+            "one": (masked, "public-repo"),
+            "two": ("sample-task", masked),
+            "three": ("public-directory", ""),
+            "four": (masked, ""),
+        }
+    else:
+        assert set(plots.values()) == {None}
+        assert labels == {
+            "one": (masked, masked),
+            "two": (masked, masked),
+            "three": (masked, ""),
+            "four": (masked, ""),
+        }
 
 
 def test_resumed_session_starts_in_resume_not_frame(tmp_path):

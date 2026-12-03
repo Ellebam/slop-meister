@@ -32,7 +32,7 @@ The operator-authorized [dedicated Mac-to-agent-host key](remote-dispatch.md#acc
 
 Each owning repository documents its Taskfile targets and access requirements for both tools. Separately declared Slopmeister actions use fixed templates and private profiles as described above. A placeholder scaffold is preparation, not proof that credentials work or that a deployment is ready.
 
-This integration does not change global permissions or promise fewer prompts. The [permission contract](../src/permissions.toml) owns the command rules. Operating-system consent, agent command approval and 1Password authorization are separate boundaries.
+Operating-system consent, agent command approval and 1Password authorization are separate boundaries. [Secret requests](1password-access.md) owns session authorization and command refusals.
 
 ## macOS app-data consent
 
@@ -46,6 +46,6 @@ Every `op` process checks the 1Password desktop app's settings at `~/Library/Gro
 
 Selected [service actions](service-actions.md) need no desktop integration, so on macOS their consumer runs `op` with `HOME=/var/empty`, the system's empty read-only folder, and keeps `op`'s own settings through `XDG_CONFIG_HOME`. `op` then finds no container to check and macOS never asks. No machine setup is needed. Linux uses the operator's home with desktop integration disabled and no desktop fallback.
 
-Repository `op run` targets use a service-account token in a launched session and the desktop integration in the operator's own terminal. Both still read the desktop app's data, so they remain subject to macOS privacy policy. A Taskfile allow rule does not replace it. Full Disk Access covers other protected data as well and is not an implicit setup step for another app. Do not edit the privacy database, re-sign binaries or disable system protections to suppress a prompt.
+Repository `op run` targets use a service-account token in a launched session and the desktop integration in the operator's own terminal. Both still read the desktop app's data, so they remain subject to macOS privacy policy. A Taskfile allow rule does not replace it. Full Disk Access can avoid the macOS dialog, but covers other protected data as well and is not an implicit setup step for another app. Do not edit the privacy database, re-sign binaries or disable system protections to suppress a prompt.
 
 The [official 1Password MCP server](https://www.1password.dev/environments/mcp-server) is another supported integration, focused on Environments and local `.env` mounts. It returns names rather than secret values. It is not a replacement command runner for the existing item-reference `op run` targets, and its documentation does not prove that those CLI targets avoid macOS prompts. The chosen two-tier route and its limits are documented in [secret requests](1password-access.md). The vendor MCP route does not replace it.

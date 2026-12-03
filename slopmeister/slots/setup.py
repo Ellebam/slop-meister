@@ -1,4 +1,4 @@
-"""Run slot setup and preserve the public ignored-work removal guard."""
+"""Run a repository's declared setup command for one slot."""
 
 import os
 from pathlib import Path
@@ -7,7 +7,6 @@ import tempfile
 
 from slopmeister.check import jobs
 from slopmeister.errors import SlopmeisterError
-from slopmeister.removal import IGNORED_ARGS, check_ignored
 from slopmeister.slots import allocation
 
 LOG = "setup.log"
@@ -44,7 +43,7 @@ def _execute(
         except subprocess.TimeoutExpired as error:
             raise SlopmeisterError(f"setup exceeded {TIMEOUT} seconds; see {output}") from error
         finally:
-            jobs.stop_group(process, anchored=True)
+            jobs.stop_group(process)
     if process.returncode:
         raise SlopmeisterError(f"setup exited {process.returncode}; see {output}")
     if phase and f"SLOPMEISTER_SLOT_PHASE_OK={phase}" not in output.read_text().splitlines():
@@ -67,21 +66,3 @@ def run(claim: allocation.Claim, slots: dict) -> None:
     if not (command := slots.get("setup")):
         return
     _execute(claim, command)
-
-
-def check_ignored_output(
-    worktree: Path, owned: allocation.Live, companions: frozenset[Path] = frozenset()
-) -> None:
-    command = ["git", "-C", str(worktree)]
-    entries = allocation.run([*command, *IGNORED_ARGS], capture=True).stdout.split("\0")
-    names = [entry for entry in entries if entry.startswith(("? ", "S ", "s ", "h "))]
-    gitdir = allocation.run([*command, "rev-parse", "--absolute-git-dir"], capture=True).stdout
-    record = allocation.state_path() / f"{owned.target}-slot{owned.slot}" / allocation.ALLOCATION
-    if (worktree / allocation.ALLOCATION).read_bytes() == record.read_bytes():
-        names = [name for name in names if name[2:] != allocation.ALLOCATION]
-    check_ignored(
-        worktree,
-        names,
-        Path(gitdir.strip()) / "slopmeister-config",
-        companions,
-    )

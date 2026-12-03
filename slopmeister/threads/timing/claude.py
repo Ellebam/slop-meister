@@ -108,6 +108,16 @@ class _Reader:
                 self.background[task] = opened
             elif opened:
                 self.session.add_command((opened[0], when), opened[1], bool(block.get("is_error")))
+                output = result.get("stdout") if isinstance(result, dict) else None
+                output = output if output is not None else block.get("content")
+                output = (
+                    _text(output)
+                    if isinstance(output, list) and self.session.notice_run
+                    else output
+                )
+                self.session.inbox_result(
+                    opened[0], opened[1], "" if block.get("is_error") else output
+                )
 
     def returned(self, when: float, text: str) -> None:
         """A background command ends when its task notification arrives."""
@@ -119,7 +129,13 @@ class _Reader:
 
 
 def _text(content: list) -> str:
-    return "".join(block.get("text") or "" for block in content if block.get("type") == "text")
+    return "".join(
+        block["text"]
+        for block in content
+        if isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+    )
 
 
 def read(

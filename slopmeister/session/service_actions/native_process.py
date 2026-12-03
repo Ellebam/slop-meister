@@ -24,6 +24,8 @@ DESCRIPTOR_SIZE = 8
 DESCRIPTOR_KIND_OFFSET = 4
 KERN_PROCARGS2 = (1, 49)
 NATIVE_ERROR = "NATIVE_APPROVAL_REQUIRED"
+IN_OPEN = 0x20
+WATCH_BUFFER = 4096
 PEER_CREDENTIALS = struct.Struct("3i")
 
 
@@ -104,6 +106,36 @@ def _linux_pipe(parent: int) -> bool:
         ) and flags & os.O_ACCMODE != os.O_RDONLY:
             return True
     return False
+
+
+def sealed_pipe() -> int | None:
+    """Refuse a reopen of the input pipe and return a watch that reports any later open.
+
+    Without the client's sandbox, a process of the same account can open the client's end of
+    this pipe through /proc and write requests the client never sent. Mode zero refuses that
+    open. The watch catches an open after someone restores the mode, and starts first because
+    mode zero also refuses the watch. Every new writer needs an open, so opens are enough.
+    """
+    if sys.platform != "linux":
+        return None
+    libc = ctypes.CDLL(None, use_errno=True)
+    watch = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if watch < 0 or libc.inotify_add_watch(watch, b"/proc/self/fd/0", IN_OPEN) < 0:
+        raise OSError(ctypes.get_errno(), "INPUT_WATCH_FAILED")
+    os.fchmod(0, 0)
+    return watch
+
+
+def require_sealed(watch: int | None) -> None:
+    """Refuse to go on once any process has opened the input pipe after the seal."""
+    if watch is None:
+        return
+    try:
+        opened = os.read(watch, WATCH_BUFFER)
+    except BlockingIOError:
+        return
+    if opened:
+        raise ValueError(NATIVE_ERROR)
 
 
 def owned_socket(parent: int) -> bool:

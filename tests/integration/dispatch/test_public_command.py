@@ -6,29 +6,12 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import uuid
 
 import pytest
 
 from slopmeister.dispatch import command
 from tests.integration.launch.helpers import ROOT, codex_writable, machine, temporary_roots
-
-
-def _run(world, *args, **extra):
-    state = str(world.root / "dispatch")
-    env = dict(world.env, DISPATCH_NO_LAUNCH="1", DISPATCH_STATE_DIR=state, **extra)
-    env.pop("SLOPMEISTER_SECRET_BROKER", None)
-    return subprocess.run(
-        ["task", "dispatch", "--", *args],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-
-
-def _reported(output, label):
-    return Path(next(line.split(": ", 1)[1] for line in output.splitlines() if label in line))
 
 
 def _assert_dispatch(world, tool, name, model):
@@ -47,7 +30,9 @@ def _assert_dispatch(world, tool, name, model):
         "checkout.\n"
     )
     assert text == prefix + source + suffix
-    _assert_grants(world, workspace)
+    grants = json.loads((workspace / ".claude/access-settings.json").read_text())
+    expected = {str(ROOT.resolve()), str(world.vault.resolve()), *temporary_roots(workspace)}
+    assert set(grants["permissions"]["additionalDirectories"]) == expected
     assert f"'--model' '{model}'" in result.stdout
     assert "model_context_window" not in result.stdout
     assert "\033]6;1;bg;" not in result.stdout
@@ -65,7 +50,7 @@ def _assert_grants(world, workspace):
     expected = {
         str(ROOT.resolve()),
         str(world.vault.resolve()),
-        *temporary_roots(world),
+        *temporary_roots(workspace),
         str(workspace / ".slopmeister-tmp"),
     }
     assert set(grants["permissions"]["additionalDirectories"]) == expected
@@ -136,6 +121,37 @@ def test_traversal_dispatcher_name_is_refused_before_any_state(tmp_path):
     assert not list(world.sessions.glob("dispatcher-*"))
 
 
+@pytest.mark.parametrize("alias", ["mac", "mac-two", "linux"])
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_managed_dispatch_uses_the_local_alias(tmp_path, alias, tool):
+    """A shared Quick Command must give each machine its own dispatcher name."""
+    world = machine(tmp_path)
+    host_file = Path(world.env["HOME"]) / ".config/slopmeister/host"
+    host_file.parent.mkdir(parents=True)
+    host_file.write_text(f"{alias}\n")
+    run = _run(world, tool, "--host-name")
+    assert run.returncode == 0, run.stdout + run.stderr
+    name = f"{alias}-{tool}"
+    if tool == "claude":
+        assert f"'--remote-control={name}'" in run.stdout
+    else:
+        kickoff = _reported(run.stdout, "kickoff file")
+        assert kickoff.read_text().startswith(f"slopmeister-dispatcher={name} role=standing\n")
+
+
+@pytest.mark.parametrize("label", [None, "../escape\n", "mac\nlinux\n"])
+def test_managed_dispatch_refuses_a_bad_alias_before_writing_state(tmp_path, label):
+    world = machine(tmp_path)
+    if label is not None:
+        host_file = Path(world.env["HOME"]) / ".config/slopmeister/host"
+        host_file.parent.mkdir(parents=True)
+        host_file.write_text(label)
+    run = _run(world, "claude", "--host-name")
+    assert run.returncode != 0 and "missing or invalid machine alias" in run.stderr
+    assert not (world.root / "dispatch").exists()
+    assert not list(world.sessions.glob("dispatcher-*"))
+
+
 def test_task_surface_keeps_dispatch_interactive():
     """Bug: routing dispatch through Python dropped Task's interactive terminal contract."""
     source = (ROOT / "taskfiles/session.yml").read_text()
@@ -147,13 +163,15 @@ def test_task_surface_keeps_dispatch_interactive():
 def test_exact_cross_tool_collision_refuses_but_neighbor_name_remains_free(tmp_path):
     """Bug: changing tools duplicated an exact phone name or blocked every neighboring name."""
     world = machine(tmp_path)
-    marker = "slopmeister-dispatcher=collision-name role=standing"
+    (tmp_path / "bin/pgrep").unlink()  # the real process table, under names no worker carries
+    name = f"collision-{uuid.uuid4().hex[:8]}"
+    marker = f"slopmeister-dispatcher={name} role=standing"
     sleeper = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(30)", marker], env=os.environ
     )
     try:
-        refused = _run(world, "claude", "collision-name")
-        allowed = _run(world, "claude", "collision-name-2")
+        refused = _run(world, "claude", name)
+        allowed = _run(world, "claude", f"{name}-2")
         assert refused.returncode != 0 and "already carries" in refused.stderr
         assert allowed.returncode == 0, allowed.stdout + allowed.stderr
     finally:
@@ -186,7 +204,11 @@ def test_dispatcher_without_a_vault_grants_only_the_checkout(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     workspace = _reported(result.stdout, "prepared directory")
     grants = json.loads((workspace / ".claude/access-settings.json").read_text())
-    expected = {str(ROOT.resolve()), *temporary_roots(world), str(workspace / ".slopmeister-tmp")}
+    expected = {
+        str(ROOT.resolve()),
+        *temporary_roots(workspace),
+        str(workspace / ".slopmeister-tmp"),
+    }
     assert set(grants["permissions"]["additionalDirectories"]) == expected
     assert codex_writable(workspace) == expected
 
@@ -204,3 +226,21 @@ def test_dispatcher_stops_when_the_named_vault_is_missing(tmp_path):
     )
     assert result.returncode != 0
     assert "vault not found at" in result.stdout + result.stderr
+
+
+def _run(world, *args, **extra):
+    state = str(world.root / "dispatch")
+    env = dict(world.env, DISPATCH_NO_LAUNCH="1", DISPATCH_STATE_DIR=state, **extra)
+    env.pop("SLOPMEISTER_SECRET_BROKER", None)
+    return subprocess.run(
+        ["task", "dispatch", "--", *args],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def _reported(output, label):
+    return Path(next(line.split(": ", 1)[1] for line in output.splitlines() if label in line))

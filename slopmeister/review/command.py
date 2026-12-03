@@ -91,8 +91,15 @@ def _codex_command(settings: tuple[str, str], prompt: str, target: ReviewTarget)
     return [
         "codex",
         "exec",
-        # The reviewer runs commands and the guide's tests; its prompt forbids changes.
-        "--dangerously-bypass-approvals-and-sandbox",
+        # The reviewer runs commands and the guide's tests, so its sandbox stays off, as in an
+        # ask-first session on Linux. Approvals keep Codex's automatic reviewer, because bypass
+        # mode needs a plot's opt-in. Its prompt forbids changes.
+        "--config",
+        'approval_policy="on-request"',
+        "--config",
+        'approvals_reviewer="auto_review"',
+        "--config",
+        'sandbox_mode="danger-full-access"',
         # A plugin marketplace refresh and the turn-end notify program both outlive the CLI
         # and trip the group check, and the reviewer needs neither.
         "--disable",
@@ -120,6 +127,7 @@ def _claude_command(settings: tuple[str, str], target: ReviewTarget) -> list[str
         model,
         "--effort",
         effort,
+        # Restricted mode refuses bypass, and the explicit mode overrides a bypass default.
         "--permission-mode",
         "auto",
         "--tools",
@@ -182,6 +190,31 @@ def _json_candidates(matches, decoder: json.JSONDecoder, group: int) -> str:
             category=ReviewErrorCategory.INVALID_REVIEWER_JSON,
         )
     return ""
+
+
+CLAUDE_USAGE = (
+    "input_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "output_tokens",
+)
+# Codex ends its stderr progress with this total of uncached input and output tokens.
+CODEX_TOKENS = re.compile(r"^tokens used\n([0-9][0-9,]*)$", re.M)
+
+
+def reviewer_usage(direction: ReviewDirection, stdout: str, stderr: str) -> dict[str, int] | None:
+    """The token counts the reviewer CLI reports, by its own names, or None when it reports none."""
+    if direction == ReviewDirection.CLAUDE_TO_CODEX:
+        totals = CODEX_TOKENS.findall(stderr)
+        return {"tokens_used": int(totals[-1].replace(",", ""))} if totals else None
+    try:
+        usage = json.loads(stdout).get("usage")
+    except json.JSONDecodeError, AttributeError:
+        return None
+    if not isinstance(usage, dict):
+        return None
+    counts = {key: usage[key] for key in CLAUDE_USAGE if type(usage.get(key)) is int}
+    return counts or None
 
 
 def normalize_review_stdout(direction: ReviewDirection, stdout: str) -> str:

@@ -4,17 +4,20 @@ import json
 from pathlib import Path
 import uuid
 
+import pytest
+
 from slopmeister.review import cli
 from slopmeister.review.schema import CrossToolReviewError, ReviewResult, SecurityLens
 from slopmeister.session import launch_identity
-from slopmeister.vault import subject
 from tests.support.repos import git, scratch_repo
+from tests.support.subjects import freeze
 
 CLEAN = ReviewResult((), SecurityLens(None, ("secrets",), "Nothing found."))
 
 
 def _identity(monkeypatch, workspace: Path, tool: str = "codex") -> Path:
     monkeypatch.chdir(workspace)
+    monkeypatch.setenv("SLOPMEISTER_SESSION_WORKSPACE", str(workspace))
     session = str(uuid.uuid4())
     monkeypatch.setenv("CODEX_THREAD_ID", session)
     path = launch_identity.path(workspace)
@@ -50,7 +53,7 @@ def _args(workspace: Path, *extra: str) -> list[str]:
     ]
 
 
-def test_changed_bytes_replay_one_final_result(monkeypatch, tmp_path):
+def test_changed_bytes_replay_one_final_result(monkeypatch, tmp_path, capsys):
     workspace = scratch_repo(tmp_path / "phase-one")
     _identity(monkeypatch, workspace)
     calls = []
@@ -59,6 +62,12 @@ def test_changed_bytes_replay_one_final_result(monkeypatch, tmp_path):
     (workspace / "README.md").write_text("changed\n")
     assert cli.main(_args(workspace)) == 0
     assert len(calls) == 1
+    # A result saved before results carried run time and token use still replays its verdict.
+    path = cli.result_path(cli.build_parser().parse_args(_args(workspace)), workspace.name)
+    path.write_text('{"gate": "legacy gate", "exit_code": 1}\n')
+    capsys.readouterr()
+    assert cli.main(_args(workspace)) == 1
+    assert capsys.readouterr().out == "legacy gate\n" and len(calls) == 1
 
 
 def test_distinct_launcher_tasks_on_one_ticket_get_distinct_results(monkeypatch, tmp_path):
@@ -110,6 +119,29 @@ def test_operator_replace_removes_only_exact_result(monkeypatch, tmp_path):
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("session", ("other", "alias", "unset"))
+def test_launched_replace_removes_only_its_own_workspace_result(
+    monkeypatch, tmp_path, capsys, session
+):
+    """Bug: replace runs by rule, and from another workspace it removed that task's result."""
+    workspace = scratch_repo(tmp_path / "replace-own")
+    _identity(monkeypatch, workspace)
+    monkeypatch.setattr(cli, "run_review", lambda *a, **k: CLEAN)
+    assert cli.main(_args(workspace)) == 0
+    path = cli.result_path(cli.build_parser().parse_args(_args(workspace)), workspace.name)
+    if session == "other":
+        monkeypatch.setenv("SLOPMEISTER_SESSION_WORKSPACE", str(tmp_path / "other-task"))
+    elif session == "alias":
+        (tmp_path / "alias").symlink_to(workspace)
+        monkeypatch.setenv("SLOPMEISTER_SESSION_WORKSPACE", str(tmp_path / "alias"))
+    else:
+        monkeypatch.delenv("SLOPMEISTER_SESSION_WORKSPACE")
+    code = cli.main(["replace", "--mode", "plan", "--cwd", str(workspace)])
+    assert (code, path.exists()) == ((1, True) if session == "other" else (0, False))
+    refusal = f"own workspace {tmp_path / 'other-task'}"
+    assert (refusal in capsys.readouterr().err) is (session == "other")
+
+
 def test_group_readable_result_is_not_replayed(monkeypatch, tmp_path):
     workspace = scratch_repo(tmp_path / "unsafe-result")
     _identity(monkeypatch, workspace)
@@ -146,7 +178,7 @@ def test_changed_directory_subject_replays_one_final_result(monkeypatch, tmp_pat
     candidate.mkdir()
     note = candidate / "note.md"
     note.write_text("first\n")
-    first = subject.freeze(candidate, [{"path": "note.md"}], tmp_path / "first/subject.json")
+    first = freeze(candidate, [{"path": "note.md"}], tmp_path / "first/subject.json")
     calls = []
     monkeypatch.setattr(cli, "run_review", lambda *a, **k: calls.append(a) or CLEAN)
     args = [
@@ -162,7 +194,7 @@ def test_changed_directory_subject_replays_one_final_result(monkeypatch, tmp_pat
     ]
     assert cli.main(args) == 0
     note.write_text("second\n")
-    second = subject.freeze(candidate, [{"path": "note.md"}], tmp_path / "second/subject.json")
+    second = freeze(candidate, [{"path": "note.md"}], tmp_path / "second/subject.json")
     args[args.index(str(first.manifest))] = str(second.manifest)
     assert cli.main(args) == 0
     assert len(calls) == 1
@@ -174,7 +206,7 @@ def test_repository_worker_cannot_switch_to_directory_subject(monkeypatch, tmp_p
     candidate = tmp_path / "candidate"
     candidate.mkdir()
     (candidate / "note.md").write_text("content\n")
-    frozen = subject.freeze(candidate, [{"path": "note.md"}], tmp_path / "subject.json")
+    frozen = freeze(candidate, [{"path": "note.md"}], tmp_path / "subject.json")
     calls = []
     monkeypatch.setattr(cli, "run_review", lambda *a, **k: calls.append(a) or CLEAN)
     result = cli.main(
@@ -204,3 +236,29 @@ def test_exemption_is_the_same_final_result(monkeypatch, tmp_path):
     assert cli.main(exempt) == 0
     assert cli.main(_args(workspace)) == 0
     assert not calls
+
+
+def test_conflicting_directory_inputs_cannot_replay_a_clean_result(monkeypatch, tmp_path, capsys):
+    saved = tmp_path / "results/clean.json"
+    cli.save_result(saved, "saved clean verdict", (0, None))
+    before = saved.read_bytes()
+    monkeypatch.setattr(cli.launch_identity, "read", lambda *_: {"task": "task"})
+    monkeypatch.setattr(cli, "result_path", lambda *_: saved)
+    argv = [
+        "review",
+        "--direction",
+        "codex-to-claude",
+        "--mode",
+        "plan",
+        "--subject-manifest",
+        "missing.json",
+        "--read-dir",
+        "missing-directory",
+        "--prompt",
+        "Review.",
+    ]
+    assert cli.main(argv) == 1
+    printed = capsys.readouterr()
+    assert "--subject-manifest cannot be combined with --read-dir" in printed.out
+    assert "saved clean verdict" not in printed.out
+    assert saved.read_bytes() == before

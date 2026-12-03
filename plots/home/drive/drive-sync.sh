@@ -56,4 +56,21 @@ esac
 
 # The listings name every private file, so the state folder is the owner's alone.
 mkdir -p "$STATE" && chmod 700 "$STATE" || exit 1
-exec rclone "${args[@]}"
+[ "$1" = documents ] && exec rclone "${args[@]}"
+
+# rclone logs skipped duplicates on stderr but can still return success.
+log=$(mktemp "$STATE/output.XXXXXX") || exit 1
+trap 'rm -f "$log"' EXIT
+# A service stop signals the whole group. Let rclone receive it once and keep its log open.
+# Ignoring signals also keeps Bash 3.2 traps from replacing PIPESTATUS after the pipeline.
+trap '' TERM INT HUP
+{
+  (trap - TERM INT HUP; exec rclone "${args[@]}") 2>&1 1>&3 | tee -i "$log" >&2
+  status=("${PIPESTATUS[@]}")
+} 3>&1
+[ "${status[0]}" -eq 0 ] || exit "${status[0]}"
+[ "${status[1]}" -eq 0 ] || exit "${status[1]}"
+if grep -Eq 'Duplicate (object|directory) found in (source|destination) - ignoring' "$log"; then
+  exit 1
+fi
+exit 0

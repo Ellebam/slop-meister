@@ -9,23 +9,11 @@ import stat
 import subprocess
 import sys
 
-from .environment import commit_environment, git_path, vault_path
+from .environment import commit_environment, vault_path
+from .environment import git_path as git_path
 from .initialization import init_cli as init_cli
 
 USAGE = 'usage: slopmeister-vault commit "one line message" -- <vault-relative path>...'
-
-
-def committed(path: str, expected: Sequence[bytes]) -> bool:
-    if path_problem(path):
-        return False
-    result = subprocess.run(
-        ["git", f"--git-dir={git_path()}", "show", f"HEAD:{path}"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=False,
-        env=commit_environment(),
-    )
-    return result.returncode == 0 and all(value in result.stdout for value in expected)
 
 
 def _dataless(path: Path) -> bool:
@@ -96,24 +84,22 @@ def _lock_command(command: Sequence[str], paths: Sequence[str]) -> tuple[list[st
     return [*command, "--", *reentry], env
 
 
-def locked(command: Sequence[str], paths: Sequence[str], *, input_text: str | None = None) -> int:
+def locked(command: Sequence[str], paths: Sequence[str]) -> int:
     try:
         argv, env = _lock_command(command, paths)
     except ValueError:
         return 1
-    return _wait_holder(argv, env, input_text)
+    return _wait_holder(argv, env)
 
 
-def _wait_holder(command: list[str], env: dict[str, str], text: str | None = None) -> int:
-    process = subprocess.Popen(
-        command, env=env, stdin=subprocess.PIPE if text is not None else None, text=text is not None
-    )
+def _wait_holder(command: list[str], env: dict[str, str]) -> int:
+    process = subprocess.Popen(command, env=env)
     previous = {
         sig: signal.signal(sig, lambda sig, _: process.send_signal(sig))
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     }
     try:
-        process.communicate(text)
+        process.wait()
         return process.returncode
     finally:
         for sig, handler in previous.items():
@@ -168,11 +154,5 @@ def commit_cli(argv: Sequence[str]) -> int:
         print(f"no vaultgit wrapper at {wrapper}, run task home:install", file=sys.stderr)
         return 1
     if os.environ.get("SLOPMEISTER_VAULT_LOCKED") != "1":
-        try:
-            command, env = _lock_command(["commit", *argv], paths)
-        except ValueError:
-            status = 1
-        else:
-            status = _wait_holder(command, env)
-        return status
+        return locked(["commit", *argv], paths)
     return _commit(wrapper, words, paths)

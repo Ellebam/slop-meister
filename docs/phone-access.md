@@ -1,6 +1,8 @@
 # Phone access on macOS and Ubuntu
 
-Both phone routes require the operator's signed-in apps and an available workstation. Complete [workstation setup](../src/skills/workstation/SKILL.md) first. Pair [Orca Mobile](orca.md#steps-the-settings-file-cannot-hold) only when selecting that route. On macOS a launchd agent keeps `claude remote-control` running in the checkout. Ubuntu uses the user service described below. The Claude app lists the workstation and opens a plain session on it. That session starts the dispatcher in Orca, and the dispatcher does the rest. This route needs no VPN, open port or screen sharing. Orca Mobile is a second route from anywhere after [Orca onboarding](orca.md), over the tailnet with Orca Relay as its fallback.
+Both phone routes require the operator's signed-in apps and an available workstation. Complete [workstation setup](../src/skills/workstation/SKILL.md) first. Pair [Orca Mobile](orca.md#steps-the-managed-settings-cannot-hold) only when selecting that route. On macOS a launchd agent keeps `claude remote-control` running in the checkout. Ubuntu uses the user service described below. The Claude app lists the workstation and opens a plain session on it. That session starts the dispatcher in Orca, and the dispatcher does the rest. This route needs no VPN, open port or screen sharing. Orca Mobile is a second route from anywhere after [Orca onboarding](orca.md), over the tailnet with Orca Relay as its fallback.
+
+The phone session can request tier-two secrets and item metadata directly. Its service supplies the `Phone session` label in Home Assistant. It does not need a task worker. Workers launched from it use their own saved task identity. See [secret approval](1password-access.md#tier-two) for the required order and approval.
 
 ## The pieces
 
@@ -22,7 +24,7 @@ The server connects outwards to the Anthropic API over TLS and accepts only the 
 
 The shipped phone-service templates use `~/.local/bin/claude` and the neutral checkout default `~/dev/slop-meister`. Keep that layout or update the owning template before installing it. If either moves, launchd keeps failing to spawn it every minute and says so only in `launchctl print`, because the output goes to `/dev/null`. Check that print first whenever the Mac stops appearing on the phone.
 
-After a Claude CLI update, a running launchd job may still use the previous binary even while `launchctl print` says `state = running`. If the phone app reports `failed to start session`, first check the job and the current Claude login. When no phone session is active, restart only this agent from the Mac with `launchctl kickstart -k gui/$(id -u)/local.claude-remote-control`, then verify it is running and retry. The restart disconnects sessions using that phone route, so coordinate it with their users.
+After a Claude CLI update, a running launchd job may still use the previous binary even while `launchctl print` says `state = running` and the doctor's launchd row says `ok`. Both check liveness, not the running binary's version. If the phone app reports `failed to start session`, first check the job and the current Claude login. When no phone session is active, restart only this agent from the Mac with `launchctl kickstart -k gui/$(id -u)/local.claude-remote-control`, then verify it is running and retry. The restart disconnects sessions using that phone route, so coordinate it with their users.
 
 Do not run `task home:install` from a phone session. Installing a changed agent reloads it, which ends the session you are typing in. The entry point itself returns within a minute.
 
@@ -45,17 +47,19 @@ For multiple workstations, follow [remote dispatch](remote-dispatch.md). It owns
 
 ## Start a dispatcher from the phone
 
-From Orca Mobile, open the Slopmeister workspace and run its **Claude dispatcher** or **Codex dispatcher** Quick Command. Each opens a new Orca terminal that runs `task dispatch` with a fixed name. The Codex dispatcher runs standalone, and Orca reports its agent status after the first turn.
+From Orca Mobile, open the Slopmeister workspace on the intended host and run **Claude dispatcher** or **Codex dispatcher**. The Quick Command uses the [local alias](agent-hosts.md#set-the-machine-alias) and the tool, for example `mac-claude`, `mac-two-claude` or `linux-claude`. Codex uses the same prefixes with `-codex`. The Codex dispatcher runs standalone, and Orca reports its agent status after the first turn.
+
+In Orca Mobile's **Workspace options**, turn on **Hide sleeping** and turn off **Except default branch**. The list then shows only workspaces with a live terminal, an unread dot or an active status, so the dispatcher stays and idle repository checkouts disappear. Orca syncs these filters across devices.
 
 From a Claude app session opened through `local.claude-remote-control`, ask it to run this command in the Slopmeister checkout. `--open` creates a separate Orca terminal, leaving the Claude app session available:
 
 ```bash
-task dispatch -- --open claude phone-claude
+task dispatch -- --open claude --host-name
 ```
 
-Use `codex phone-codex` in place of `claude phone-claude` to open a Codex dispatcher. If Orca is unreachable, `--open` stops without opening anything, and the `workstation` skill diagnoses Orca. If Orca does not confirm the created terminal's handle, inspect Orca before retrying because the command may already be running.
+Use `codex --host-name` to open a Codex dispatcher. A missing or invalid alias stops launch. If Orca is unreachable, `--open` stops and the `workstation` skill diagnoses Orca. If Orca does not confirm the created terminal's handle, inspect Orca before retrying because the command may already be running.
 
-The name refuses a second dispatcher: `task dispatch` checks for a live process carrying it and stops with `a live process already carries dispatcher name phone-claude`. The refusal proves a process carries the name, not that it is responsive. Inspect it in Orca and close a stale terminal before retrying. Wait for the first terminal to appear before asking again, since requests made within a few seconds can both pass the process check. The launcher starts a closed Orca with a minimal environment so the remote Claude session's variables do not reach every new Orca tab.
+`task dispatch` refuses a second dispatcher with the same name. Inspect that process in Orca before retrying. Wait for the first terminal to appear before asking again, since requests made within a few seconds can both pass the process check.
 
 ## Orca Mobile's two routes
 

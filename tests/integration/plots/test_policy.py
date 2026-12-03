@@ -5,7 +5,7 @@ import tomllib
 
 import pytest
 
-from tests.integration.plots.test_declare import run
+from tests.support.plot_declaration import run
 
 ROOT = Path(__file__).resolve().parents[3]
 DENY_PLOTS = ("example-client", "example-notes")

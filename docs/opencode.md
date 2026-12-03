@@ -6,14 +6,13 @@ OpenCode is an optional third tool. Claude Code and Codex remain the main tools.
 
 Slopmeister never installs OpenCode, never owns its configuration and never reads a provider key. The provider configuration in `~/.config/opencode/opencode.json` (or `$OPENCODE_CONFIG`) stays the operator's. Slopmeister reads only the variable names that configuration references as `{env:NAME}`.
 
-Export each referenced variable in `~/.zshenv`, not only in `~/.zshrc`. Agents and the launcher's tab run non-interactive or login shells that never read `~/.zshrc`. Keep `~/.zshenv` at mode 600 when it holds a key. A missing variable stops the launch before anything starts, with `provider variable <NAME> unset`.
+No startup file holds the key, because every Orca pane runs the startup files and passes their exports to every agent. Keep the key in 1Password and put its reference in `~/.config/slopmeister/opencode.env`, one `NAME=op://<vault>/<item>/<field>` line for each referenced variable. Use a tier-one vault, because the launch runs without the operator present. The keys are chosen each time the launch or resume command runs, from the configuration and the shell at that moment. When the variable is empty and the file names it, only that reference passes to OpenCode through `op run --`, so only OpenCode and the commands it runs receive the value, never another pane. Other `op://` references in that shell reach OpenCode unresolved, as they reach every other worker, and never appear in the command line of `op`. The launcher also clears the mark that `op run` leaves, so the worker can still ask for its own `op tier-two`. Every other line of the file is ignored, so it cannot replace a key that is already set or a variable the launcher sets. A variable set in that shell is used as it is. A `{env:NAME}` inside a comment of the OpenCode configuration names no key. A variable that is empty and not named in the file stops the launch or resume before OpenCode starts, with `provider variable <NAME> unset`.
 
 ## What a session receives
 
-OpenCode reads the Codex delivery, `AGENTS.md` and `.agents/skills`. The launcher sets `OPENCODE_DISABLE_CLAUDE_CODE=1` and passes the rendered permission map through `OPENCODE_CONFIG_CONTENT`, with the global rules that `task home:install` writes to `~/.codex/AGENTS.md` as its `instructions`. The map comes from `src/permissions.toml`, `src/github-permissions.toml` and `src/native-permissions.toml`. The worker may use its granted directories without asking and keeps the operator's OpenCode plugins. It never uses `--auto`.
+OpenCode reads the Codex delivery every launched workspace already has, `AGENTS.md` and `.agents/skills`. The worker command sets `OPENCODE_DISABLE_CLAUDE_CODE=1`, so the Claude copy and the operator's personal Claude skills stay out, and pass the Slopmeister permission rules through `OPENCODE_CONFIG_CONTENT`. It also passes the global rules that `task home:install` writes to `~/.codex/AGENTS.md` as the configuration's `instructions`. The rules are rendered from `src/permissions.toml` into `dist/opencode/permission.json`, where a `needs_intent` decision becomes `ask` and a delivered service write becomes `deny`. A plot that opts in with `target.unattended = true` shows no menu. Its launch turns each `ask` into `allow`, so the agent judges the command, and a GitLab API call, which can return a secret value, into `deny`. The permission map defaults to `"*": "allow"`. Explicit `deny` entries take precedence. The worker may use its granted directories, the vault and for Slopmeister its checkout, without asking. It never uses `--auto`. The worker keeps the operator's OpenCode plugins.
 
-The shared spine requires an independent plan review and diff check. Those routes support Claude and Codex directions only. An OpenCode worker cannot complete that automatic spine path. The former separate OpenCode tester is removed.
-
+The skills are the Codex rendering, so a procedure that names a tool speaks of Codex. The supported spine path for an OpenCode worker is sow, implement and local QA. Cross-tool review and the diff check still support only Claude and Codex worker directions, so the automatic path stops before the plan review boundary.
 
 ## Worker
 
@@ -25,17 +24,16 @@ The tab runs `opencode <workspace> --prompt "$(cat <kickoff file>)"`. Without `-
 
 A repository plot must declare both commit and shipping permission as `allow`. Otherwise the launcher refuses before preparation and names the denied permission. This also applies when that plot is launched with `--directory`. Use Claude or Codex for a denied plot. An admitted OpenCode worker still lacks native approval for direct `git push`, unlike Claude and Codex. Admission does not establish full Git permission parity.
 
-Delivery is proven from OpenCode's own store. The launcher finds the one session whose directory is exactly the workspace, created after the launch and whose first prompt is the kickoff with only the fixed inbox-failure notice permitted, through `opencode session list --format json` and `opencode export <id>`. It writes a reduced receipt, never the conversation, to `<state>/<name>.opencode.jsonl`, and the claim check reads that receipt. The report prints a `resume:` command. Run that printed command, because it restores the launch's permission map, global rules and vault.
+Delivery is proven from OpenCode's own store. The launcher finds the one session whose directory is exactly the workspace, created after the launch and whose first prompt is the kickoff with only the fixed inbox-failure notice permitted, through `opencode session list --format json` and `opencode export <id>`. It writes a reduced receipt, never the conversation, to `<state>/<name>.opencode.jsonl`, and the claim check reads that receipt. The report prints `resume: cd <workspace> && env <launch variables> opencode -s <id>`, with the launch's variables and key route, so a resumed worker keeps its provider key, permission rules, global rules and vault. Run that printed command.
 
 The occupant census counts an `opencode` process whose working directory is inside the workspace. `opencode serve`, `web` and `acp` servers and OpenCode sessions in other directories are not occupants.
 
 ## Not supported yet
 
-`--redispatch` and `--abandon` for OpenCode workers, and OpenCode as the cross-tool reviewer. The launcher and review command refuse these with a message naming this document.
+`--redispatch` and `--abandon` for OpenCode workers, and OpenCode as the cross-tool reviewer and diff checker. A later checker adds one checker command beside Claude's and Codex's in the review runner. The launcher and review command refuse these with a message naming this document.
 
 ## Recovery and rollback
 
 A launch that stops after the tab opened leaves the worker running. Inspect it with `cd <workspace> && opencode session list` and close the tab yourself. Never relaunch over it. Retained evidence from the retired tester stays where it was saved and is not automatically deleted.
-
 
 Rollback is removing `--tool opencode` from use, no Claude or Codex path depends on OpenCode. Worker sessions stay in OpenCode's store, delete one with `opencode session delete <id>`.

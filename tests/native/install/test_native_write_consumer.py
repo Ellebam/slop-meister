@@ -10,9 +10,8 @@ import pytest
 
 from slopmeister.session.service_actions.constants import PYTHON
 from tests.native.install.intent_fixture import claude_host, close, main_results
-from tests.native.install.native_tool_fixture import prepared_native
-from tests.native.install.test_service_actions_provider import _reply
-from tests.support.service_actions import https_server, identity
+from tests.native.install.native_tool_fixture import prepared_native, tapped
+from tests.support.service_actions import _reply, https_server, identity
 from tests.support.standin import run
 
 pytestmark = pytest.mark.xdist_group("native-standin")
@@ -96,10 +95,11 @@ def _provider(written):
 @pytest.mark.parametrize("tool", ["claude", "codex"])
 @pytest.mark.parametrize("action", ["jira-write", "confluence-write"])
 @pytest.mark.parametrize("approved", [False, True])
-def test_exact_native_approval_reaches_full_consumer_and_only_one_local_write(
+def test_tapped_write_reaches_full_consumer_and_only_one_local_write(
     tmp_path, monkeypatch, tool, action, approved
 ):
-    """Bug: marker proof hides broken credential setup, provider argv or native writer admission."""
+    """Bug: marker proof hides broken credential setup, provider argv or native writer admission,
+    or a write runs without the operator's tap."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     world = prepared_native(tmp_path, tool, action)
     written = []
@@ -108,11 +108,12 @@ def test_exact_native_approval_reaches_full_consumer_and_only_one_local_write(
             calls = _credentials(world, server)
             name = "mcp__" + action.replace("-", "_") + "__run"
             world.server.script = [(name, {"command": world.command})]
+            if approved:
+                tapped(world)
             if tool == "claude":
-                assert len(claude_host(world, approved)) == 1
+                assert claude_host(world, approved=False) == []
             else:
-                prompt = "I approve this exact command:\n" + world.command if approved else "Go."
-                run(replace(world.client, argv=[*world.client.argv[:-1], prompt]))
+                run(replace(world.client, argv=[*world.client.argv[:-1], "Go."]))
                 main_results(world)
             if not approved:
                 assert not calls.exists() and not server.requests and not written

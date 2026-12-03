@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 import shlex
 import socket
+import threading
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -37,6 +38,7 @@ NO_REASON = (
     'op tier-two --reason "<one line>" -- <command>.'
 )
 EXPIRED = "timed out"
+CANCELLED = "cancelled"
 
 
 class Unreachable(Exception):
@@ -202,8 +204,9 @@ def answer(settings: dict[str, str], identifier: str) -> str:
     return found if found in DECISIONS else ""
 
 
-def decision(settings: dict[str, str], identifier: str) -> str:
-    """Wait for this request's decision: approved, denied, or timed out after ten minutes."""
+def decision(settings: dict[str, str], identifier: str, stop: threading.Event | None = None) -> str:
+    """Wait for this request's decision: approved, denied, or timed out after ten minutes.
+    A set stop event ends the wait, so a cancelled call leaves no poller behind."""
     deadline = time.monotonic() + WAIT_SECONDS
     failures = 0
     while time.monotonic() < deadline:
@@ -219,5 +222,8 @@ def decision(settings: dict[str, str], identifier: str) -> str:
             failures = 0
             if found:
                 return found
-        time.sleep(POLL_SECONDS)
+        if stop is None:
+            time.sleep(POLL_SECONDS)
+        elif stop.wait(POLL_SECONDS):
+            return CANCELLED
     return EXPIRED

@@ -9,7 +9,7 @@ Measure the last complete week against the week before it, and recap what each p
 
 ## Rules
 
-- Read transcripts only through the census. Never open a transcript yourself. Put no message text, prompt or excerpt in the report.
+- Read transcripts only through the census and the spine timing command. Never open a transcript yourself. Put no message text, prompt or excerpt in the report.
 - Use each plot's existing routes. Its vault context note `fields/<plot>/CONTEXT.md` names the repositories, the forge, the ticket board and the read route. Keep their approvals. Do not request new access. A source you could not read is `not read`, never zero.
 - Compute both weeks fresh at every run. A later run sees more of the previous week's 72 hour windows and bug tickets.
 - Coverage values, real prices and results after merge stay out of scope. Name them under Not measured.
@@ -17,19 +17,7 @@ Measure the last complete week against the week before it, and recap what each p
 
 ## 1. Sessions
 
-Run the census once per host, from the Slopmeister checkout, with `--since` on the start of the week before and `--until` on the end of the measured week. The end is exclusive. W1 is the week before and W2 the measured week.
-
-```bash
-bin/slopmeister context-census --since <W1 start Sunday>T18:00:00Z --until <W2 end Sunday>T18:00:00Z --host <host label>
-```
-
-For each additional host the operator included, request the same aggregate through its approved read route. A missing reply is `not read`. A single host is sufficient.
-
-From each output take:
-
-- `messages`, the prompts per kind and the requests each kind triggered. The kinds are `operator` (the operator's own messages), `relay` (a manager or dispatcher relay), `notice` (an inbox notice), `kickoff` (the first prompt of a session) and `autoreview` (automatic approval reviewer prompts). `none` counts requests before any prompt. Only `operator` is operator load.
-- `cells`, the requests, input and output tokens per plot and role.
-- `coverage`. Name any unreadable files or roots.
+Follow [Session measurements](sessions.md) for both weeks on this host and on each paired host the operator included. A single host is sufficient. Use those figures for operator load, tokens per tier, acceptance wait and the vault counts in the report.
 
 ## 2. Deliveries
 
@@ -40,7 +28,7 @@ For each plot with work in either week, read the merged pull and merge requests 
 
 ### Follow-up fixes, the main figure
 
-A merged delivery counts as followed by a fix when a later merged delivery in the same repository changes one of its source files within 72 hours and that later title classifies as a fix or revert. A title classifies so when it starts with `fix`, `hotfix`, `bugfix` or `revert`, or contains one of the words fix, fixes, repair, restore, correct, prevent, stop, recover, regress, broken, fail, missing, wrong or revert, ignoring case. Source files exclude tests, documents, lockfiles and generated files. Only deliveries merged at least 72 hours before the run are eligible. Report the count, the eligible deliveries and the rate. Report any later change to the same files within 72 hours as a separate column.
+A merged delivery counts as followed by a fix when a later merged delivery in the same repository changes one of its source files within 72 hours and that later title classifies as a fix or revert. A title classifies so when it starts with `fix`, `hotfix`, `bugfix` or `revert`, or contains one of the words fix, fixes, repair, restore, correct, prevent, stop, recover, regress, broken, fail, missing, wrong or revert, ignoring case. Source files exclude tests, documents, lockfiles and generated files. Only deliveries merged at least 72 hours before the run are eligible. Report the count, the eligible deliveries and the rate. Report any later change to the same files within 72 hours as a separate column. Report the same count, eligible deliveries and rate per [tier](sessions.md#tiers).
 
 ### Tickets closed
 
@@ -102,6 +90,8 @@ Write the recap in this fixed form. Plots with work come in alphabetical order.
 
 The status is one of four. `delivered` means the week's main theme was merged, released or closed. `in progress` means our own next step continues it. `waiting` means its next step waits on someone else. `no delivery` means there was work but nothing was merged, released or closed. Give at most three Done lines and two Next lines, each one short sentence. Link a ticket or delivery instead of describing it. End a Next line with `waiting on <whom>` only when someone else must act first, and write `you` for the operator. The opening sentences name no waiting items, because the Next lines are their one source and the page lists them from there. A plot with no Done or no Next line gets one line that says `nothing`. A source you could not read stays on the Not read line, never as no work. `### No visible work` lists every other plot in alphabetical order, so an unread plot never looks idle.
 
+Then follow [Repeated problems](retros.md) for the retro lines of W2.
+
 ## 5. Fact review
 
 Before writing the note, follow [the fact review](fact-review.md). The other tool checks every claim of the recap against the saved sources, in a glean session of its own.
@@ -113,10 +103,12 @@ Before you edit, run `~/.vault-git/bin/vaultgit status --porcelain --untracked-f
 1. Recap, the plot sections from step 4 under the heading `## Recap`.
 2. Summary, three to five sentences on what changed and what did not.
 3. Operator load, one row per kind and week with prompts and triggered requests, per host and summed.
-4. Tokens, requests and tokens per plot and week.
-5. Deliveries, one row per plot and week with the figures from step 2.
-6. Attribution, the exposure and merge times from step 3.
-7. Not measured, the sources marked `not read` or `unknown`, and the out-of-scope figures.
+4. Tokens, requests and tokens per plot and week, and per tier and week.
+5. Deliveries, one row per plot and week with the figures from step 2 and acceptance wait per spine session from step 1, one row per tier and week with the follow-up fixes, and the [route](sessions.md#routes) list and rows next to the baseline week.
+6. Vault, one row per host, tool and week with the four counts of [Vault](sessions.md#vault).
+7. Repeated problems from step 4, only when the week has one.
+8. Attribution, the exposure and merge times from step 3.
+9. Not measured, the sources marked `not read` or `unknown`, the bot blocks that no issue records and the out-of-scope figures.
 
 Link the note from the Research section of `fields/<plot>/README.md` when it is the first weekly note. Commit the named paths with `slopmeister-vault commit "One line" -- <paths>` and confirm they show clean.
 
@@ -126,4 +118,4 @@ When the operator configured private publication for this report, publish the no
 python3 -c 'import json,sys; t,d,o=sys.argv[1:]; page=open(t).read(); data=json.dumps(json.load(open(d)),ensure_ascii=False).replace("<","\\u003c"); assert page.count("RECAP_DATA")==1; open(o,"w").write(page.replace("RECAP_DATA",data))' <this skill directory>/recap-page.html <data.json> <bloom page>
 ```
 
-The JSON holds `period`, the week's dates, and `glance`, the recap's opening sentences. `plots` lists each plot with work as `name`, `status`, `headline`, `done`, `next` and `not_read`. A Done or Next item is `text`, its `refs` as `label` and `url`, and for Next only `waiting_on`. `quiet` lists the plots under No visible work as `name` and `not_read`. `sections` carries the note's sections 2 to 7 in order as `heading`, `paragraphs` and an optional `table` with `columns` and `rows`. Put counts in table cells as JSON numbers, and `not read` or `unknown` as text, never zero. The page derives its status bar, the waiting list, the done and next marks and the bars in the tables from this data alone. A link renders only when its URL starts with `https://`. A failed publication keeps the vault note and names its one blocker. Give the operator the summary, the verified page link and the note's path.
+The JSON holds `period`, the week's dates, and `glance`, the recap's opening sentences. `plots` lists each plot with work as `name`, `status`, `headline`, `done`, `next` and `not_read`. A Done or Next item is `text`, its `refs` as `label` and `url`, and for Next only `waiting_on`. `quiet` lists the plots under No visible work as `name` and `not_read`. `sections` carries the note's sections 2 to 9 in order as `heading`, `paragraphs` and an optional `table` with `columns` and `rows`. Put counts in table cells as JSON numbers, and `not read` or `unknown` as text, never zero. The page derives its status bar, the waiting list, the done and next marks and the bars in the tables from this data alone. A link renders only when its URL starts with `https://`. A failed publication keeps the vault note and names its one blocker. Give the operator the summary, the verified page link and the note's path.

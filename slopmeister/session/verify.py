@@ -15,7 +15,7 @@ from slopmeister.session import git_environment
 
 
 def entry() -> Path:
-    """The delivered entry in the state directory, the path the ship helper invokes."""
+    """The delivered entry in the state directory, the path the deliver helper invokes."""
     return Path(sys.argv[0]).resolve()
 
 
@@ -75,11 +75,6 @@ def snapshot(repo: Path, roots: list[str]) -> dict:
 
 
 def _check_identity(state: dict, repo: Path) -> None:
-    if state.get("version") == 2:
-        refuse(
-            "legacy prepared workspace still uses the removed Git guard; the operator can restore "
-            "ordinary Git with `git config --worktree --unset core.hooksPath`"
-        )
     required = (
         state["version"] == VERSION
         and state["worktree"] == str(repo)

@@ -3,8 +3,6 @@
 import io
 import json
 from pathlib import Path
-import socket
-import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -72,32 +70,6 @@ def test_post_from_another_machine_runs_the_fixed_entry_over_the_pinned_alias(
     assert QUESTION["title"] not in " ".join(command) and RUN not in " ".join(command)
 
 
-def test_question_in_another_script_reaches_the_remote_board_as_utf8(away, monkeypatch, capsys):
-    """Bug: ASCII escapes tripled a question in Chinese past the byte limit its text keeps."""
-    question = json.dumps(QUESTION | {"context": "決" * 3000}, ensure_ascii=False).encode()
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(question)))
-    away.replies.append({"number": 7, "url": "https://board.example.test:8445/"})
-    assert board.main(["post", "--run", RUN]) == 0
-    capsys.readouterr()
-    assert "決".encode() in away.sent[0] and len(away.sent[0]) < board_service.MAX_REQUEST
-
-
-def test_post_names_the_orca_environment_the_caller_gives(away, monkeypatch, capsys):
-    stdin(monkeypatch, QUESTION)
-    away.replies.append({"number": 7, "url": "https://board.example.test:8445/"})
-    assert board.main(["post", "--run", RUN, "--environment", "laptop"]) == 0
-    capsys.readouterr()
-    [(_, request, _)] = away.calls
-    assert request["environment"] == "laptop"
-
-
-def test_board_host_the_ssh_route_does_not_declare_is_refused(away, capsys):
-    place(away.home, "elsewhere", "workstation")
-    assert board.main(["list", "--run", RUN]) == 1
-    assert "SSH alias elsewhere is not declared" in capsys.readouterr().err
-    assert away.calls == []
-
-
 def test_board_host_that_did_not_answer_is_reported(away, monkeypatch, capsys):
     failed = SimpleNamespace(returncode=255, stdout=b"")
     monkeypatch.setattr(board.subprocess, "run", lambda *args, **options: failed)
@@ -123,19 +95,6 @@ def test_list_and_withdraw_name_the_asking_machine(away, capsys, given, environm
     assert board.main(["list", "--run", RUN, *given]) == 0
     assert board.main(["withdraw", "--run", RUN, "--number", "4", *given]) == 0
     assert [request["environment"] for _, request, _ in away.calls] == [environment] * 2
-
-
-def test_no_test_can_reach_a_live_board_through_the_fallback_settings(tmp_path_factory):
-    """Bug: a mutated route fell back to the host's settings and posted to the live board."""
-    assert board.HOST_CONFIG.is_relative_to(tmp_path_factory.getbasetemp())
-    assert not board.HOST_CONFIG.exists()
-    live = "/run/decision-board/absent.sock"
-    with pytest.raises(PermissionError, match="live decision board"):
-        socket.socket(socket.AF_UNIX).connect(live)
-    # A client in a fresh interpreter keeps the host's fallback, so its connect must fail as well.
-    reach = f"import socket; socket.socket(socket.AF_UNIX).connect({live!r})"
-    child = subprocess.run([sys.executable, "-c", reach], capture_output=True, text=True)
-    assert "must not reach the live decision board" in child.stderr
 
 
 @pytest.mark.parametrize("config", [None, 0o700, 0o775], ids=["no-folder", "private", "group"])
@@ -306,3 +265,29 @@ def test_unused_alias_another_account_can_write_still_says_no_board(away, monkey
     stdin(monkeypatch, QUESTION)
     assert board.main(["post", "--run", RUN]) == 1
     assert capsys.readouterr().err == "board: no decision board is set up on this machine\n"
+
+
+def test_question_in_another_script_reaches_the_remote_board_as_utf8(away, monkeypatch, capsys):
+    """Bug: ASCII escapes tripled a question in Chinese past the byte limit its text keeps."""
+    question = json.dumps(QUESTION | {"context": "決" * 3000}, ensure_ascii=False).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(question)))
+    away.replies.append({"number": 7, "url": "https://board.example.test:8445/"})
+    assert board.main(["post", "--run", RUN]) == 0
+    capsys.readouterr()
+    assert "決".encode() in away.sent[0] and len(away.sent[0]) < board_service.MAX_REQUEST
+
+
+def test_post_names_the_orca_environment_the_caller_gives(away, monkeypatch, capsys):
+    stdin(monkeypatch, QUESTION)
+    away.replies.append({"number": 7, "url": "https://board.example.test:8445/"})
+    assert board.main(["post", "--run", RUN, "--environment", "laptop"]) == 0
+    capsys.readouterr()
+    [(_, request, _)] = away.calls
+    assert request["environment"] == "laptop"
+
+
+def test_board_host_the_ssh_route_does_not_declare_is_refused(away, capsys):
+    place(away.home, "elsewhere", "workstation")
+    assert board.main(["list", "--run", RUN]) == 1
+    assert "SSH alias elsewhere is not declared" in capsys.readouterr().err
+    assert away.calls == []

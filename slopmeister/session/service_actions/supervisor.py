@@ -1,6 +1,7 @@
 """Authorize one fixed provider read or write without exposing the service-account token.
 
-A write runs only from its delivered native entry, behind the native per-tool approval.
+A write runs only from its delivered native entry, behind the native per-tool approval and the
+operator's Home Assistant tap.
 """
 
 import base64
@@ -12,6 +13,8 @@ import signal
 import stat
 import sys
 import time
+
+from slopmeister.session import launch_identity
 
 from . import runtime
 from .arguments import operation
@@ -28,10 +31,10 @@ def service_token(value: str) -> str:
     if not path.is_absolute() or any(parent.is_symlink() for parent in (path, *path.parents)):
         raise ValueError("LOCAL_CREDENTIAL_FILE_UNSAFE")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = launch_identity.open_nofollow(path)
         with os.fdopen(fd) as stream:
             info = os.fstat(stream.fileno())
-            safe = stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+            safe = launch_identity.regular_file(info, owned=True)
             safe &= stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 16384
             if not safe:
                 raise ValueError("LOCAL_CREDENTIAL_FILE_UNSAFE")
@@ -120,7 +123,23 @@ def _certificate(data: dict, env: dict[str, str], deadline: float) -> str:
     return base64.b64encode(output).decode()
 
 
-def _provider_payload(data: dict, selected, execution: tuple[dict, float]) -> dict:
+def _asc_payload(data: dict, selected, execution: tuple[dict, float], files) -> dict:
+    env, deadline = execution
+    env.update(
+        ASC_KEY=data["key_ref"], ASC_KEY_ID=data["key_id_ref"], ASC_ISSUER=data["issuer_ref"]
+    )
+    return {
+        "action": data["action"],
+        "operation": selected,
+        "app_id": data["app_id"],
+        "files": files,
+        "remaining_ms": max(0, int((deadline - time.monotonic() - 1) * 1000)),
+    }
+
+
+def _provider_payload(data: dict, selected, execution: tuple[dict, float], files=None) -> dict:
+    if data["action"] == "asc-read":
+        return _asc_payload(data, selected, execution, files)
     env, deadline = execution
     payload = {
         "origin": data["origin"],
@@ -140,9 +159,9 @@ def _provider_payload(data: dict, selected, execution: tuple[dict, float]) -> di
     return payload
 
 
-def _provider(data: dict, selected, execution: tuple[dict, float]) -> bytes:
+def _provider(data: dict, selected, execution: tuple[dict, float], files=None) -> bytes:
     env, deadline = execution
-    payload = _provider_payload(data, selected, execution)
+    payload = _provider_payload(data, selected, execution, files)
     command = [
         str(OP),
         "run",
@@ -169,9 +188,10 @@ def _provider(data: dict, selected, execution: tuple[dict, float]) -> bytes:
     )
 
 
-def fetch(args: list[str]) -> bytes:
+def fetch(args: list[str], files: str | None = None) -> bytes:
     data = json.loads((ROOT / "config.json").read_bytes())
-    runtime.require(check_current=True, module_root=ROOT, cert="certificate_document" in data)
+    cert, signer = "certificate_document" in data, data.get("action") == "asc-read"
+    runtime.require(check_current=True, module_root=ROOT, cert=cert, signer=signer)
     deadline = time.monotonic() + 300
     native = data.pop("native", None)
     if data.get("action") not in SUCCESS:
@@ -190,7 +210,7 @@ def fetch(args: list[str]) -> bytes:
     env = _environment(data)
     _identity(data, env, deadline)
     _vault(data, env, deadline)
-    result = _provider(data, selected, (env, deadline))
+    result = _provider(data, selected, (env, deadline), files)
     if json.loads(result).get("result") not in (SUCCESS[data["action"]], INCOMPLETE):
         raise ValueError("ACTION_FAILED")
     return result
@@ -200,11 +220,11 @@ def _terminate(signum, _frame) -> None:
     raise SystemExit(128 + signum)
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], files: str | None = None) -> int:
     signal.signal(signal.SIGTERM, _terminate)
     signal.signal(signal.SIGHUP, _terminate)
     try:
-        result = json.loads(fetch(argv))
+        result = json.loads(fetch(argv, files))
         sys.stdout.buffer.write(encode(result))
         return 1 if result.get("result") == INCOMPLETE else 0
     except Exception as error:

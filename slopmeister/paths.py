@@ -3,6 +3,7 @@
 from functools import cache
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -11,9 +12,10 @@ from slopmeister.session import git_environment
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
-SRC = ROOT / "src"
 PLOTS = ROOT / "plots"
-SCRIPTS = ROOT / "scripts"
+CODEX_BINARY = ".local/bin/codex"
+ACCESS_PROFILES = ".config/slopmeister/access"
+HOST_ALIAS = ".config/slopmeister/host"
 VAULT_VARIABLE = "SLOPMEISTER_VAULT"
 # One path on every machine, so no tracked file names where a machine's sync client puts the
 # vault. On the Mac it is a link into the synced folder, whose path carries the account.
@@ -78,6 +80,21 @@ def platform() -> str:
     return name
 
 
+def host_alias(home: Path) -> str:
+    """Read the local alias used by dispatchers and by plots/vault/bin/vault-commit.sh."""
+    path = home / HOST_ALIAS
+    label = b""
+    try:
+        if path.is_file():
+            with path.open("rb") as stream:
+                label = stream.read(34)
+    except OSError:
+        pass
+    if not re.fullmatch(rb"[a-z0-9][a-z0-9-]{0,31}\n?", label):
+        raise SlopmeisterError(f"missing or invalid machine alias in ~/{HOST_ALIAS}")
+    return label.removesuffix(b"\n").decode("ascii")
+
+
 def plot_declarations(default: Path = PLOTS) -> Path:
     return Path(os.environ.get("PLOT_DECLARATIONS") or default)
 
@@ -116,11 +133,22 @@ def _orca_selection(pointer: str) -> str:
     return selected
 
 
-def claude_store(base: Path, *, switcher: bool = True) -> tuple[Path | None, bool]:
+def orca_selection(home: Path) -> Path:
+    """Where Orca names the account it starts its sessions with, also outside an Orca terminal."""
+    name = "orca/claude-profiles/selected-host"
+    if sys.platform == "darwin":
+        return home / "Library/Application Support" / name
+    return Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / name
+
+
+def claude_store(
+    base: Path, *, switcher: bool = True, pointer: str | None = None
+) -> tuple[Path | None, bool]:
     """The Claude store for a start in `base` now, and whether Orca's account switcher chose it.
 
     This is the rule of the `claude` function Orca defines in its terminals, which a launch line
     bypasses. A relative CLAUDE_CONFIG_DIR is relative to the directory the session runs in.
+    `pointer` names Orca's selection file for a caller outside an Orca terminal.
     """
     value = os.environ.get("CLAUDE_CONFIG_DIR")
     if value == "":
@@ -128,7 +156,7 @@ def claude_store(base: Path, *, switcher: bool = True) -> tuple[Path | None, boo
             "CLAUDE_CONFIG_DIR is empty, refusing to choose a Claude store; "
             "unset it or name a store"
         )
-    pointer = os.environ.get("ORCA_CLAUDE_PROFILE_POINTER")
+    pointer = os.environ.get("ORCA_CLAUDE_PROFILE_POINTER") or pointer
     user = os.environ.get("ORCA_CLAUDE_USER_CONFIG_DIR", "")
     operator_set = (
         value is not None

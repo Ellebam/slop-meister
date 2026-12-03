@@ -40,7 +40,7 @@ def test_the_order_comes_only_from_the_operator_and_no_shape_is_refused():
 def test_a_finished_task_merges_here_only_through_merge_and_closes_after_the_proof():
     branch = _section("## 3. The branch")
     action = _row(branch, "Commits or uncommitted task changes, both allows, finished")[0]
-    assert "`ship`" in action and "merge procedure" in action and "integration proof" in action
+    assert "`deliver`" in action and "merge procedure" in action and "integration proof" in action
     assert "stops here" in action
     ticket = _section("## 4. The ticket")
     assert "closes only after" in ticket
@@ -119,20 +119,41 @@ def test_merge_and_close_bind_to_both_allows_and_every_real_action_keeps_its_gua
         if "merge procedure" in state and state.startswith("| Commits"):
             assert "both allows" in state
     ticket = _section("## 4. The ticket")
-    assert "needs both allows" in ticket
+    assert "ticket-updates.md#the-closing-comment" in ticket
+    closing = (ROOT / "src/skills/harvest/ticket-updates.md").read_text()
+    assert "needs both allows" in closing.split("## The closing comment", 1)[1]
     remove = _section("## 6. Remove yourself")
-    assert "unknown ignored work" in remove
-    assert "uncommitted" in remove
+    assert "uncommitted tracked change" in remove
     assert "`--force` only when" in remove
     assert "A directory session runs the same two commands" in remove
 
 
-def test_the_report_and_recovery_records_precede_cleanup():
+def test_harvest_states_the_one_end_of_work_cleanup_once():
+    """Bug: a finished agent leaves temp files, containers and servers, and its bot never hears."""
+    remove = _section("## 6. Remove yourself")
+    steps = [
+        "1. Remove the temporary files this session made",
+        "2. Shut down the containers, simulators, servers",
+        "3. Mail your bot",
+        "4. Have your workspace and session removed",
+    ]
+    assert [remove.index(step) for step in steps] == sorted(remove.index(step) for step in steps)
+    assert all(remove.count(step) == 1 for step in steps)
+    assert "and only those" in remove and "ready to be cleaned up" in remove
+    assert remove.index("reading it back") < remove.index(steps[2])
+    skills = ROOT / "src/skills"
+    for path in skills.rglob("*.md"):
+        text = path.read_text()
+        assert "ready to be cleaned up" not in text or path == skills / "harvest/SKILL.md"
+        assert "mac-load" not in text, path
+
+
+def test_the_report_precedes_cleanup_and_live_check_runs_stay():
     assert SOURCE.index("## 5. The report") < SOURCE.index("## 6. Remove yourself")
     report = _section("## 5. The report")
     assert "private result log is delivery" in report
-    assert "evidence" in report and "checkout" in report
-    assert "next step and unanswered questions" in report
+    assert "deletes this workspace's check runs that have no live owner left" in report
+    assert "A run that a live process or a slot check lease still holds stays" in report
 
 
 def test_ticket_updates_go_out_only_as_approved_and_never_stop_harvest():
@@ -146,8 +167,17 @@ def test_ticket_updates_go_out_only_as_approved_and_never_stop_harvest():
     assert "exactly as approved" in rule and "read it fresh" in rule
     assert "or its items record none, send nothing to that ticket" in rule
     assert "never asks a ticket question" in rule and "never pauses harvest or fails a step" in rule
-    assert "Night mode grant approves no ticket update" in rule
+    assert "closing comment and done status of the session's own merged task" in rule
+    assert "It approves no other ticket update." in rule
     assert "goes into the report as a draft" in rule
     for tool in ("claude", "codex"):
         rendered = ROOT / "dist" / tool / "skills/harvest/ticket-updates.md"
         assert rendered.read_text() == rule, tool
+
+
+def test_the_report_and_recovery_records_precede_cleanup():
+    assert SOURCE.index("## 5. The report") < SOURCE.index("## 6. Remove yourself")
+    report = _section("## 5. The report")
+    assert "private result log is delivery" in report
+    assert "evidence" in report and "checkout" in report
+    assert "next step and unanswered questions" in report

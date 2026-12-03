@@ -134,9 +134,3 @@ def trees_differ(first: Path, second: Path) -> bool:
 
 def yaml_quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def toml_string(value: str) -> str:
-    if "\n" in value:
-        return f'"""\n{value.replace("\\", "\\\\").replace(chr(34) * 3, '\\"""')}\n"""'
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'

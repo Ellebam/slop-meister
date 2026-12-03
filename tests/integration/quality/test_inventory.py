@@ -28,7 +28,7 @@ def allow_401_line_skill(root: Path) -> None:
         "symbol": "__file__",
         "ceiling": 401,
         "target": 400,
-        "owner": "issue-999",
+        "owner": "example-owner",
         "rationale": "operator-approved high-water mark",
     }
     (root / "quality-allowlist.json").write_text(

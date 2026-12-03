@@ -196,18 +196,25 @@ def _tls_server(root: Path, fixture):
     context.load_cert_chain(cert, key)
     context.load_verify_locations(ca)
     context.verify_mode = ssl.CERT_REQUIRED if require_client else ssl.CERT_NONE
+    if sys.platform == "darwin" and require_client:
+        # Keep mutual TLS compatible with macOS system curl against OpenSSL 4.
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
     server.socket = context.wrap_socket(server.socket, server_side=True)
     return server, ca
 
 
 @contextmanager
 def https_server(credentials: Identity, callback, require_client: bool = True):
+    from tests.support.standin import HTTP_POLL_SECONDS
+
     requests = []
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         handler = _handler(callback, requests)
         server, ca = _tls_server(root, (credentials, handler, require_client))
-        thread = threading.Thread(target=server.serve_forever)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": HTTP_POLL_SECONDS}
+        )
         thread.start()
         try:
             yield Server(f"https://localhost:{server.server_port}", ca, requests)
@@ -219,3 +226,12 @@ def https_server(credentials: Identity, callback, require_client: bool = True):
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--identity"]:
     print(_wire(_generated_identity(sys.argv[2], legacy=sys.argv[3:4] == ["1"])))
+
+
+def _reply(handler, value, status=200):
+    body = json.dumps(value).encode()
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)

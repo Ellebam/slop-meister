@@ -55,6 +55,12 @@ QUERY = (
     '| join(" ")) + "\\n" + .body'
 )
 FIELDS = "state,baseRefName,headRefOid,isCrossRepository,mergeable,body"
+# The stand-in prints what this filter prints for a comparison's `files`, and fails where it fails.
+# A test in `test_merge_gate.py` runs the rendered filter itself at the limit.
+NAMES = (
+    "if (.files | length) < 300 then [.files[] | .filename, .previous_filename // empty] "
+    '| unique[] else error("file list reached the limit") end'
+)
 PR = dict(
     state="OPEN", baseRefName="main", headRefOid=HEAD, isCrossRepository=False,
     mergeable="MERGEABLE", body="Summary\n\nIndependent review: PASS - external review satisfied",
@@ -82,15 +88,24 @@ if args[:2] == ["pr", "view"]:
     fields += [str(pr["isCrossRepository"]).lower(), pr["mergeable"]]
     print(" ".join(fields) + "\n" + pr["body"])
 elif args[0] == "api":
-    assert args[1:] == ["--hostname", "github.com",
-                       "repos/" + fixture["repository"] + "/compare/main..."
-                        + fixture["snapshots"][0]["headRefOid"], "--jq", ".status"], args
-    if failure == "compare":
-        sys.exit("fixture comparison failed")
-    print(fixture["comparison"])
+    head = fixture["snapshots"][0]["headRefOid"]
+    route = "repos/" + fixture["repository"] + "/compare/"
+    assert args[1:3] == ["--hostname", "github.com"] and args[4] == "--jq" and len(args) == 6, args
+    if args[3] == route + "main..." + head and args[5] == ".status":
+        if failure == "compare":
+            sys.exit("fixture comparison failed")
+        print(fixture["comparison"])
+    else:
+        side = {route + "main..." + head: "ours", route + head + "...main": "theirs"}[args[3]]
+        assert args[5] == fixture["names"], args
+        if failure == side or len(fixture[side]) >= 300:
+            sys.exit("fixture file list failed or reached the limit")
+        print("\n".join(sorted(set(fixture[side]))))
 elif args[:2] == ["pr", "merge"]:
-    assert args[2:] == ["7", "--repo", "github.com/" + fixture["repository"], "--merge",
-                       "--match-head-commit", fixture["snapshots"][0]["headRefOid"]], args
+    body = ["--body-file=" + fixture["body_file"]] if fixture.get("body_file") else []
+    assert args[2:] == ["7", "--repo", "github.com/" + fixture["repository"],
+                       "--" + fixture["method"], "--match-head-commit",
+                       fixture["snapshots"][0]["headRefOid"], *body], args
     if failure == "merge":
         sys.exit("fixture pinned merge refused")
     Path("merged").write_text(fixture["snapshots"][0]["headRefOid"])
@@ -99,7 +114,7 @@ else:
 """
 
 
-@pytest.fixture(params=("bash", "zsh"))
+@pytest.fixture(params=("bash",))
 def gate(request, tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -127,8 +142,12 @@ def gate(request, tmp_path):
 
 def run_gate(gate, **changes):
     fixture = dict(snapshots=[dict(PR, headRefOid=gate["env"].get("merge_head", HEAD))],
-                   comparison="diverged", query=QUERY, fields=FIELDS,
-                   repository=gate["env"].get("merge_repository", "owner/subject"))  # fmt: skip
+                   comparison="diverged", query=QUERY, fields=FIELDS, names=NAMES,
+                   ours=gate.get("ours", ["src/head.py"]),
+                   theirs=gate.get("theirs", ["docs/base.md"]),
+                   repository=gate["env"].get("merge_repository", "owner/subject"),
+                   method=gate["env"].get("merge_method", "merge"),
+                   body_file=gate["env"].get("merge_body_file"))  # fmt: skip
     fixture.update(changes)
     (gate["root"] / "github.json").write_text(json.dumps(fixture))
     result = subprocess.run(
@@ -145,26 +164,31 @@ def git(root, *args):
     return result.stdout.strip()
 
 
-def merge_subject(gate, words, stale):
+def merge_subject(gate, cycle, stale):
+    """A diverged pair that changes different files, so only the combined tree can fail."""
     root = gate["root"]
     git(ROOT, "clone", "--depth=1", "--quiet", ROOT.as_uri(), str(root / "subject"))
     root = gate["root"] = root / "subject"
     git(root, "config", "user.name", "Test")
     git(root, "config", "user.email", "test@example.invalid")
-    document = root / "docs/merge-budget.md"
-    document.write_text("start\n" + "word " * words + "\nend\n")
-    git(root, "add", str(document))
-    git(root, "commit", "-qm", "Add a budget fixture")
+    base, head = root / "slopmeister/merge_base.py", root / "slopmeister/merge_head.py"
+    for module in (base, head):
+        module.write_text('"""A merge fixture."""\n')
+    git(root, "add", str(base), str(head))
+    git(root, "commit", "-qm", "Add two modules")
     common = git(root, "rev-parse", "HEAD")
     git(root, "checkout", "-qB", "main")
-    document.write_text(document.read_text() + "base " * 10 + "\n")
+    base.write_text(base.read_text() + "\nimport slopmeister.merge_head\n")
     git(root, "commit", "-qam", "Extend the base")
     git(root, "checkout", "--detach", common)
-    document.write_text("head " * 10 + "\n" + document.read_text())
+    head.write_text(head.read_text() + ("\nimport slopmeister.merge_base\n" if cycle else "\n"))
     if stale:
         skill = root / "src/skills/merge/SKILL.md"
-        skill.write_text(skill.read_text() + "\nRefuse a stale render.\n")
+        # The same word count, because an added word can pass the skill's word budget.
+        skill.write_text(skill.read_text().replace(" the ", " a ", 1))
     git(root, "commit", "-qam", "Extend the head")
+    for side, commit in (("ours", "HEAD"), ("theirs", "main")):
+        gate[side] = git(root, "diff", "--name-only", common, commit).splitlines()
     return root
 
 

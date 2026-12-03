@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from slopmeister.session import browser_display as display
+from slopmeister.session import browser_lock as lock
 from slopmeister.session import browser_state as state
 from slopmeister.session.browser_state import (
     PREFIX,
@@ -16,22 +17,22 @@ from slopmeister.session.browser_state import (
     environment,
     hide,
     https_url,
-    locked,
     metadata,
     node,
     private_directory,
     save,
     workspace,
 )
-from slopmeister.session.browser_state import (
-    configuration as _configuration,
-)
+from slopmeister.session.browser_state import configuration as _configuration
 from slopmeister.session.browser_state import owned as owned
 from slopmeister.session.browser_state import request as protocol_request
+from slopmeister.session.playwright import focus
 
 PAGE_TOOL = data_home() / "playwright"
 PAGE_ENTRY = PAGE_TOOL / "node_modules/@playwright/cli/playwright-cli.js"
 LIBRARY = PAGE_TOOL / "node_modules/playwright-core"
+# The page tool's daemon script, which runs the keeper and starts its Chrome.
+DAEMON = LIBRARY / "lib/entry/cliDaemon.js"
 SESSION = "job"
 # The page tool session that holds the profile's Chrome while any state uses it.
 KEEPER = "keep"
@@ -84,7 +85,7 @@ def start(url: str, profile: str, private_display: bool = False) -> dict:
         raise ValueError("BROWSER_PREREQUISITE: run task browser:install")
     node()
     runtime = state.runtime(profile)
-    with locked(runtime):
+    with lock.locked(runtime):
         # Two first starts of one profile would otherwise seed it at the same time.
         folder = state.profile(profile)
         root = Path(tempfile.mkdtemp(prefix=PREFIX, dir=TEMP_ROOT)).resolve()
@@ -111,14 +112,21 @@ def start(url: str, profile: str, private_display: bool = False) -> dict:
 
 
 def open_keeper(runtime: Path, folder: Path, private_display: bool) -> None:
-    if keeper_open(runtime):
+    opened = keeper_open(runtime)
+    if opened:
         return
+    if opened is False:
+        lock.stop_stale(folder, DAEMON)
     # A display an interrupted session left behind has no Chrome any more.
     display.stop(runtime)
     display.check(private_display)
     env = display.start(runtime) if private_display else {}
     arguments = ["open", "--persistent", f"--profile={folder}", "--browser=chrome", "--headed"]
-    done = keeper(runtime, [*arguments, "about:blank"], env)
+    before = focus.front()
+    try:
+        done = keeper(runtime, [*arguments, "about:blank"], env)
+    finally:
+        focus.restore(before, folder)
     if done.returncode:
         raise ValueError(f"BROWSER_START_FAILED: Chrome did not open the profile: {failure(done)}")
 
@@ -218,8 +226,11 @@ def keeper(
     return tool(runtime / "keeper", runtime, ["-s=" + KEEPER, *arguments], extra)
 
 
-def keeper_open(runtime: Path) -> bool:
+def keeper_open(runtime: Path) -> bool | None:
+    """Whether the profile's keeper answers, or None when the page tool could not list it."""
     listed = tool(runtime / "keeper", runtime, ["list"])
+    if listed.returncode:
+        return None
     return f"- {KEEPER}:\n  - status: open" in listed.stdout
 
 
@@ -303,11 +314,8 @@ def guard(root: Path, data: dict, foreign: bool = False) -> dict:
     current = current_tab(tabs)
     if current is None and not foreign:
         raise ValueError(UNANSWERED)
-    selectors = [
-        "input[type=password]",
-        'input[autocomplete="one-time-code"]',
-        *data.get("credential_fields", []),
-    ]
+    fields = ['input[autocomplete="one-time-code"]', *data.get("credential_fields", [])]
+    selectors = ["input[type=password]", *fields]
     payload = {"action": "filled", "selectors": selectors}
     try:
         reply = request(root, {**payload, "current": None if foreign else current})
@@ -380,7 +388,7 @@ def remove(root: Path) -> None:
 def close(root: Path) -> dict:
     data = metadata(root)
     runtime = runtime_of(root)
-    with locked(runtime):
+    with lock.locked(runtime):
         left = teardown(root, data, runtime)
     if not left:
         return {"result": "BROWSER_CLOSED"}

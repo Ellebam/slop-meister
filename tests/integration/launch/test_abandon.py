@@ -148,3 +148,18 @@ def test_invalid_handoff_keeps_claim_free_worker_alive(worker, invalid, diagnost
     assert result.returncode != 0 and diagnostic in result.stderr, result.stdout + result.stderr
     assert process.poll() is None and snapshot(workspace) == before
     assert not (world.root / "github.log").exists()
+
+
+@pytest.mark.parametrize("worker", [("claude", "manual")], indirect=True)
+def test_abandon_retires_a_worker_whose_plot_changed_its_mode(worker):
+    """Bug: abandonment applies the redispatch permission check, so after the plot changes its
+    unattended opt-in the old worker can no longer be retired."""
+    world, process, workspace, launch = worker
+    declaration = world.root / "plots/slopmeister/plot.toml"
+    opted = declaration.read_text().replace("[target]\n", "[target]\nunattended = true\n")
+    declaration.write_text(opted)
+    handoff = workspace / "SLOPMEISTER-NOTES.md"
+    handoff.write_text("Saved work and recovery commands.\n")
+    result = launch("--abandon", "--handoff", str(handoff))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert process.wait(timeout=5) != 0

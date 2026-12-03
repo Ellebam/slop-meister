@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from slopmeister.launch.model import INBOX_NOTICE
 from slopmeister.opencode import native
 from tests.support import opencode_fake
 
@@ -85,6 +86,19 @@ def test_provider_names_come_from_the_config_and_never_values(tmp_path):
     assert native.require_provider({**env, "FAKE_KEY": "value"}) == ["FAKE_KEY"]
 
 
+def test_a_commented_out_provider_selects_no_key(tmp_path):
+    """Bug: a provider commented out of opencode.jsonc still had its key fetched."""
+    config = tmp_path / "opencode.jsonc"
+    config.write_text(
+        '{"provider": {"p": {"options": {"apiKey": "{env:LIVE_KEY}", "url": "http://x//y"}},\n'
+        '  // "q": {"options": {"apiKey": "{env:LINE_KEY}"}},\n'
+        '  /* "r": {"options": {"apiKey": "{env:BLOCK_KEY}"}}, */\n'
+        '  "s": {"options": {"apiKey": "{env:AFTER_KEY}"}}}}\n'
+        "/* unclosed {env:TAIL_KEY}"
+    )
+    assert native.provider_names({"OPENCODE_CONFIG": str(config)}) == ["AFTER_KEY", "LIVE_KEY"]
+
+
 def test_empty_session_list_means_no_sessions(tmp_path):
     """Bug: OpenCode prints nothing for a project without sessions and the launcher crashes."""
     workspace = tmp_path / "wt"
@@ -108,3 +122,21 @@ def test_incomplete_export_is_named_not_a_decode_crash(tmp_path):
     store = native.Store(str(fake / "opencode"), workspace, dict(os.environ))
     with pytest.raises(native.Blocked, match="opencode export ses_a returned incomplete JSON"):
         native.export(store, "ses_a")
+
+
+@pytest.mark.parametrize(
+    ("suffix", "found"), [(INBOX_NOTICE, True), (INBOX_NOTICE + " ", False), ("\n\nx", False)]
+)
+def test_only_the_launcher_inbox_notice_extends_the_kickoff(tmp_path, suffix, found):
+    """Bug: a failed inbox setup leaves a live worker unconfirmed, or any suffix passes."""
+    workspace = tmp_path / "wt"
+    workspace.mkdir()
+    real = os.path.realpath(workspace)
+    exports = {"ses_a": opencode_fake.exported("ses_a", real, PROMPT + suffix)}
+    binary, env = _world(tmp_path, [_session(workspace, "ses_a", 2000)], exports)
+    store = native.Store(binary, workspace, env)
+    if found:
+        assert native.find(store, PROMPT, 1000)[1]["session"] == "ses_a"
+    else:
+        with pytest.raises(native.Blocked, match="0 sessions"):
+            native.find(store, PROMPT, 1000)

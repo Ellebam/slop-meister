@@ -14,9 +14,9 @@ from slopmeister.session.service_actions.constants import PYTHON, PYTHON_FLAGS
 from tests.integration.install.helpers import ROOT, profile, selected_context, unlock_deliveries
 from tests.native.install.discovery_fixture import CODEX
 from tests.native.install.intent_fixture import claude_host
-from tests.native.install.test_permission_intent import _cleanup_world
-from tests.native.install.test_permissions import client_command
 from tests.support import standin
+from tests.support.native_cleanup import _cleanup_world
+from tests.support.native_clients import client_command
 from tests.support.standin import capture_server, require_claude_safety, run
 
 
@@ -123,7 +123,7 @@ def test_real_codex_keeps_a_chained_read_inside_the_sandbox(tmp_path):
     assert not proof.exists()
 
 
-def _claude_read(tmp_path, namespaced, shape):
+def _claude_read(tmp_path, namespaced, shape, mode="bypassPermissions"):
     server = capture_server(tmp_path / "requests", "claude", [])
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -138,7 +138,7 @@ def _claude_read(tmp_path, namespaced, shape):
         entry = _deliver_entry(client, context, ".claude")
         command = shlex.join([str(entry), "--issue", "TEST-7"])
         server.script = [("Bash", {"command": shape(command)})]
-        argv = ["auto" if arg == "bypassPermissions" else arg for arg in client.argv]
+        argv = [mode if arg == "bypassPermissions" else arg for arg in client.argv]
         argv[argv.index("--") : argv.index("--")] = ["--settings", str(access)]
         output = run(
             replace(client, argv=argv, env={**client.env, "SLOPMEISTER_PROOF": str(proof)})
@@ -186,23 +186,9 @@ def test_real_claude_runs_a_read_from_a_workspace_with_a_space(tmp_path, flagged
 
 
 @pytest.mark.xdist_group("native-standin")
-def test_real_claude_keeps_a_piped_read_out_of_the_allow_rule(tmp_path, flagged_classifier):
-    """Bug: the allow rule carries an added command past the auto mode classifier."""
-    proof, frames = _claude_read(
-        tmp_path, False, lambda command: f"{command} | /usr/bin/tee {tmp_path}/piped"
-    )
-    assert any(
-        item.get("non_execution_kind") == "automode-blocked"
-        for frame in frames
-        for item in frame.get("tool_result_meta", [])
-    ), json.dumps(frames)
-    assert not proof.exists()
-    assert not (tmp_path / "piped").exists()
-
-
-@pytest.mark.xdist_group("native-standin")
 @pytest.mark.parametrize("fault", ["missing", "unavailable"])
-@pytest.mark.parametrize("channel", ["stdout", "host"])
+# Bypass mode runs a piped read with no classifier call, so only the host channel reaches one.
+@pytest.mark.parametrize("channel", ["host"])
 def test_claude_safety_service_failure_cannot_prove_a_permission_refusal(
     tmp_path, monkeypatch, fault, channel
 ):
@@ -241,24 +227,25 @@ def test_claude_safety_service_failure_cannot_prove_a_permission_refusal(
     assert not (tmp_path / "outside/ran").exists() and not (tmp_path / "piped").exists()
 
 
-def _declaration(tmp_path, enabled):
+def _declaration(tmp_path, enabled, unattended=False):
     declarations = tmp_path / "plots/example-app"
     declarations.mkdir(parents=True)
     action = 'service_actions=["jira-read"]\n' if enabled else ""
     text = (
         '[plot]\nbase="code"\n[target]\ntasks="manual"\n'
-        f'{action}[target.repository]\ncommit="deny"\n[slots]\nnone=true\n'
+        + ("unattended=true\n" if unattended else "")
+        + f'{action}[target.repository]\ncommit="deny"\n[slots]\nnone=true\n'
     )
     (declarations / "plot.toml").write_text(text)
     return declarations.parent
 
 
-def _launcher_fixture(tmp_path, enabled):
+def _launcher_fixture(tmp_path, enabled, unattended=False):
     home = tmp_path / "home"
     (home / ".local/bin").mkdir(parents=True)
     (home / ".codex").mkdir()
     (home / ".local/bin/codex").symlink_to(CODEX)
-    declarations = _declaration(tmp_path, enabled)
+    declarations = _declaration(tmp_path, enabled, unattended)
     config = home / ".config/slopmeister/access/example-app/jira-read.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps(profile("example-app")))
@@ -276,6 +263,52 @@ def _launcher_fixture(tmp_path, enabled):
         "SLOPMEISTER_VAULT": str(vault),
         "XDG_STATE_HOME": str(tmp_path / "followup"),
     }
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_unattended_launcher_keeps_bypass_with_or_without_read_actions(tmp_path, enabled):
+    """Bug: selecting a fixed read action restores native approval, so the session asks."""
+    env = _launcher_fixture(tmp_path, enabled, unattended=True)
+    args = [
+        str(ROOT / "bin/slopmeister"),
+        "plot-session",
+        "example-app",
+        "example-app-actions-test",
+        "--tool",
+        "codex",
+    ]
+    try:
+        result = subprocess.run(
+            args,
+            env=env,
+            input="Synthetic launch fixture",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "--dangerously-bypass-approvals-and-sandbox" in result.stdout
+        assert "approvals_reviewer" not in result.stdout
+        assert (
+            tmp_path / "sessions/example-app-actions-test/.codex/service-actions"
+        ).exists() == enabled
+    finally:
+        unlock_deliveries(tmp_path)
+
+
+@pytest.mark.xdist_group("native-standin")
+def test_real_claude_keeps_a_piped_read_out_of_the_allow_rule(tmp_path, flagged_classifier):
+    """Bug: the allow rule carries an added command past the auto mode classifier."""
+    proof, frames = _claude_read(
+        tmp_path, False, lambda command: f"{command} | /usr/bin/tee {tmp_path}/piped", "auto"
+    )
+    assert any(
+        item.get("non_execution_kind") == "automode-blocked"
+        for frame in frames
+        for item in frame.get("tool_result_meta", [])
+    ), json.dumps(frames)
+    assert not proof.exists()
+    assert not (tmp_path / "piped").exists()
 
 
 @pytest.mark.parametrize("enabled", [False, True])

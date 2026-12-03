@@ -7,6 +7,7 @@ from slopmeister.threads.timing.events import TEST_KINDS, Session
 from slopmeister.threads.timing.stages import CATEGORIES, STAGES, account
 
 WORKING = ("model", "tool", "gate", "wait_process", "approval")
+PRIVATE_SESSION = "private session"
 HEAD = (
     "Session", "Host", "Tool, model", "Lines", "Files", "Start UTC",
     *(stage[:6] for stage in STAGES), "Op wait", "Tok out k / in M",
@@ -61,6 +62,8 @@ def row(session: Session, host: str) -> dict:
         "entered": {stage: round(when) for when, stage in reversed(result["changes"])},
         "tester_runs": session.tester_runs,
         "counts": _counts(session, result["changes"]),
+        "idle_waits": {name: {"count": wait["count"], "seconds": round(wait["seconds"], 3)}
+                       for name, wait in result["waits"].items()},
         "cost_usd": round(session.cost_usd, 2),
     }  # fmt: skip
 
@@ -90,12 +93,14 @@ def _cells(item: dict, name: str) -> list[str]:
 
 def table(rows: list[dict], show: set[str]) -> str:
     """The session table. A session of a repository outside `show` gets a number for a name."""
-    numbered: dict[tuple[str, str], str] = {}
+    numbered: dict[tuple[str, str, str], str] = {}
     lines = ["| " + " | ".join(HEAD) + " |", "|" + "---|" * len(HEAD)]
     for item in sorted(rows, key=lambda item: item["start"]):
         name = item["name"]
         if item["repo"] not in show:
-            name = numbered.setdefault((item["host"], name), f"other-{len(numbered) + 1}")
+            session_id = item["session"] if name == PRIVATE_SESSION else ""
+            key = (item["host"], name, session_id)
+            name = numbered.setdefault(key, f"other-{len(numbered) + 1}")
         lines.append("| " + " | ".join(_cells(item, name)) + " |")
     return "\n".join(lines) + "\n"
 
@@ -118,4 +123,17 @@ def summary(rows: list[dict]) -> str:
         )
     cells = [f"{sum(spent[category] for spent in hours.values()):.1f}" for category in CATEGORIES]
     lines.append("| all | " + " | ".join(cells) + f" | {total:.1f} | 100.0% |")
+    classified = [item["idle_waits"] for item in rows if "idle_waits" in item]
+    if classified:
+        lines += [
+            "",
+            f"Idle gaps by next event ({len(classified)} of {len(rows)} sessions)",
+            "",
+            "| Source | Gaps | Seconds |",
+            "|---|---:|---:|",
+        ]
+        for source in ("direct", "relayed", "event", "unknown"):
+            count = sum(w[source]["count"] for w in classified)
+            seconds = sum(w[source]["seconds"] for w in classified)
+            lines.append(f"| {source} | {count} | {seconds:.3f} |")
     return f"{len(rows)} sessions\n\n" + "\n".join(lines) + "\n"

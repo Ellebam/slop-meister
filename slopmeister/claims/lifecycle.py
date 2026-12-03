@@ -131,21 +131,35 @@ def _add_claim(ctx: github.Repository, receipt: tuple[Path, dict], item: dict) -
 
 def close_issue(ctx: github.Repository, operation: Closure) -> None:
     path, saved = operation.path, operation.saved
-    invalid = saved["phase"] not in ("claimed", "closing", "closed")
-    if invalid or other_owners(ctx, saved["issue"], saved["workspace"]):
+    bound = "delivery" in saved
+    phases = {"claimed", "closing", "closed"} if bound else github.ACTIVE | {"closed"}
+    if saved["phase"] not in phases or other_owners(ctx, saved["issue"], saved["workspace"]):
         raise ValueError("harvest requires this verified owning worker")
-    evidence.delivery_evidence(saved)
-    item = github.remote_issue(ctx, saved["issue"])
-    if item["state"] != "closed":
-        saved.update(phase="closing")
-        evidence.save(path, saved)
-        payload = {"state": "closed", "state_reason": operation.reason.replace("-", "_")}
-        github.request(ctx, github.Request(f"issues/{saved['issue']}", "PATCH", payload))
-    if github.remote_issue(ctx, saved["issue"])["state"] != "closed":
-        raise ValueError("issue close unconfirmed")
-    remove_label(ctx, saved["issue"])
+    if bound:
+        _close_delivered(ctx, operation)
+    elif inventory.census(saved["workspace"]):
+        raise ValueError("worker still occupies workspace; claim preserved")
+    closed = github.remote_issue(ctx, saved["issue"])
+    if closed["state"] != "closed":
+        raise ValueError(
+            "issue close unconfirmed" if bound else "unbound claim requires an already closed issue"
+        )
+    if bound or saved["phase"] == "claimed" or saved.get("claim_attempted"):
+        remove_label(ctx, saved["issue"])
+    elif github.CLAIM in github.labels(closed):
+        raise ValueError("claim appeared without this worker recording a claim attempt")
     saved.update(phase="closed")
     evidence.save(path, saved)
+
+
+def _close_delivered(ctx: github.Repository, operation: Closure) -> None:
+    saved = operation.saved
+    evidence.delivery_evidence(saved)
+    if github.remote_issue(ctx, saved["issue"])["state"] != "closed":
+        saved.update(phase="closing")
+        evidence.save(operation.path, saved)
+        payload = {"state": "closed", "state_reason": operation.reason.replace("-", "_")}
+        github.request(ctx, github.Request(f"issues/{saved['issue']}", "PATCH", payload))
 
 
 def remove_label(ctx: github.Repository, number: int) -> None:

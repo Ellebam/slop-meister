@@ -13,12 +13,16 @@ from slopmeister.install.models import InstallContext, InstallRequest
 from slopmeister.install.payload import PayloadContext, add_native_payload, declaration, payload
 from slopmeister.install.preflight import ROOTS, refuse, safe_path
 from slopmeister.install.roles import (
-    EVERY_SESSION,
-    MANAGER,
-    MANAGER_EXCEPTION,
+    BYPASS,
+    HOUSEKEEPING,
+    HOUSEKEEPING_EXCEPTION,
+    NIGHT_STANDING,
+    NIGHT_STANDING_EXCEPTION,
     PROOF,
     PROOF_OWNER_EXCEPTION,
     PROOF_SOFT_DENY,
+    SINGLE_COMMANDS,
+    TERMINAL_INPUT,
     WEEKLY,
 )
 from slopmeister.install.service_actions import ActionContext, action_payload, admit
@@ -26,24 +30,17 @@ from slopmeister.install.workspace import (
     prepare_directory,
     prepare_repository,
     record_push_branch,
+    refresh_service_actions,
     write_workspace,
 )
 from slopmeister.paths import plot_declarations
 from slopmeister.plots import load_all
-from slopmeister.render.settings import codex_rules, exception_forms, permission_contract
+from slopmeister.render.settings import codex_rules, helper_rules, permission_contract
 
-# Launcher and removal helpers of the invoking checkout. Each checks claims, occupancy and
-# uncommitted work itself. The literal -- ends Task's own options, so another Taskfile or a
-# second task name matches no rule.
-HELPERS = (
-    "task --dir {root} plot-session --",
-    "task --dir {root} slot:up --",
-    "task --dir {root} slot:down --",
-    "task --dir {root} workspace:remove --",
-    "{root}/bin/slopmeister workspace-remove",
+GITLAB_API_DENIED = (
+    "GitLab can return CI variable, trigger and token values to an API read, which only the op "
+    "route may release, so an unattended plot refuses every GitLab API call"
 )
-# The removal parser accepts every abbreviation of --force, so the rule asks from --f on.
-HELPER_ASKS = ["--f", "--abandon"]
 
 
 def _context(req: InstallRequest) -> InstallContext:
@@ -52,19 +49,17 @@ def _context(req: InstallRequest) -> InstallContext:
     root, data = declaration(req.target)
     repo = Path(os.path.abspath(req.workspace))
     safe_path(repo)
-    checking = req.action == "--check"
+    checking = req.action in ("--check", "--reload")
     directory = req.action == "--directory" or checking and not (repo / ".git").exists()
     target = data["target"]
     permission = "-" if directory else target.get("repository", {}).get("commit", "-")
-    shipping = "deny" if directory else target.get("repository", {}).get("shipping", "deny")
-    if req.proof_owner:
-        shipping = "deny"
+    shipping = target.get("repository", {}).get("shipping", "deny")
+    shipping = "deny" if directory or req.proof_owner else shipping
     grants = sorted(set(str(Path(path).resolve()) for path in req.grants))
     if any(not Path(path).is_dir() for path in grants):
         refuse("additional directory is missing")
     state = dict(
         version=check.VERSION,
-        native_server_pins=True,
         worktree=str(repo),
         plot=req.target,
         commit=permission,
@@ -73,7 +68,6 @@ def _context(req: InstallRequest) -> InstallContext:
         allocation=req.allocation,
         shipping=shipping,
         service_actions=target.get("service_actions", []),
-        bloom=target.get("bloom", "local"),
         proof_owner=req.proof_owner,
         repository_add=not directory,
         source_identity=session_snapshot.source_identity(root),
@@ -83,9 +77,14 @@ def _context(req: InstallRequest) -> InstallContext:
         state["session"] = req.session
     if req.manager_run:
         state["manager_run"] = req.manager_run
-    return InstallContext(
+    if req.dispatcher_jira:
+        state["dispatcher"] = True
+    context = InstallContext(
         req, root, data, repo, directory, permission, shipping, grants, state=state
     )
+    night = _unattended(context) and data["target"].get("night_mode") != "off"
+    state.update(unattended=_unattended(context), night_mode=night)
+    return context
 
 
 def _existing(context: InstallContext) -> bool:
@@ -95,7 +94,21 @@ def _existing(context: InstallContext) -> bool:
         context.repo, context.request.target, context.permission, context.grants
     )
     state = check.check(request)
-    if state.get("service_actions", []) != context.data["target"].get("service_actions", []):
+    # Only a continuing worker needs its launch authority, so --abandon can still retire it.
+    # The saved grant is the one the launch role received. A session prepared before this
+    # release asked first and had no standing grant.
+    authority = (state.get("unattended", False), state.get("night_mode", False))
+    roleless = not (state.get("proof_owner") or state.get("weekly_housekeeping"))
+    expected = (context.state["unattended"], context.state["night_mode"] and roleless)
+    refresh = context.request.refresh
+    if refresh and authority != ((False, False) if state.get("dispatcher") else expected):
+        refuse(
+            "the plot's unattended opt-in or Night mode changed; preserve this workspace and "
+            "start a fresh session"
+        )
+    if refresh and state.get("service_actions", []) != context.data["target"].get(
+        "service_actions", []
+    ):
         refuse(
             "selected service actions changed; preserve this workspace and start a fresh session"
         )
@@ -104,6 +117,9 @@ def _existing(context: InstallContext) -> bool:
         if context.directory:
             refuse("a directory session has no branch to push")
         record_push_branch(context.repo, check.state_directory(context.repo)[0], state, push)
+    if context.request.refresh and context.state["service_actions"]:
+        files = _action_payload(context)[0]
+        refresh_service_actions(context.repo, check.state_directory(context.repo)[0], files)
     return True
 
 
@@ -175,7 +191,7 @@ def _service_actions(context: InstallContext) -> None:
 def _role_rules(context: InstallContext) -> None:
     """Apply the contract entries whose decision depends on this session's role."""
     request = context.request
-    sender = request.manager or request.dispatcher_jira
+    sender = request.dispatcher_jira
     contract = permission_contract(context.root / "src/permissions.toml")
     changed = {}
     for entry in contract["command"]:
@@ -197,34 +213,70 @@ def _role_rules(context: InstallContext) -> None:
 
 
 def _helper_rules(context: InstallContext) -> None:
-    """A dispatcher or manager runs its checkout's session helpers by rule, in Claude only."""
+    """A dispatcher runs its checkout's session helpers by rule, in Claude only."""
     permissions = context.settings.setdefault("permissions", {})
-    for helper in HELPERS:
-        entry = {"prefix": helper.format(root=shlex.quote(str(context.root)))}
-        permissions.setdefault("allow", []).append(f"Bash({entry['prefix']} *)")
-        asked = exception_forms({**entry, "allow_unless": HELPER_ASKS})
-        permissions.setdefault("ask", []).extend(f"Bash({form})" for form in asked)
+    allow, ask = helper_rules(shlex.quote(str(context.root)))
+    permissions.setdefault("allow", []).extend(allow)
+    permissions.setdefault("ask", []).extend(ask)
+
+
+def _unattended(context: InstallContext) -> bool:
+    """A plot opts in to bypass mode and the standing grant, every other session asks first.
+    The standing dispatcher always asks first, whatever its plot opts in to for workers."""
+    return not context.request.dispatcher_jira and context.data["target"].get("unattended") is True
+
+
+def _codex_bypass(context: InstallContext) -> None:
+    """Codex refuses a prompt rule in bypass mode, so an unattended session keeps only its allow
+    and deny rules and the agent judges the rest. A GitLab API read can return secret values, so
+    its prompts become denials, as in Claude and OpenCode."""
+    if not _unattended(context):
+        return
+    for name, (content, mode) in context.files.items():
+        if name.startswith(".codex/rules/"):
+            lines = content.decode().splitlines(keepends=True)
+            kept = "".join(_bypass_rule(line) for line in lines)
+            context.files[name] = (kept.encode(), mode)
+
+
+def _bypass_rule(line: str) -> str:
+    if 'decision="prompt"' not in line:
+        return line
+    if not line.startswith('prefix_rule(pattern=["glab", "api"'):
+        return ""
+    head = line[: line.index(', decision="prompt"')]
+    return f'{head}, decision="forbidden", justification="{GITLAB_API_DENIED}")\n'
+
+
+def _weekly_role(request: InstallRequest) -> tuple[str, ...]:
+    """The text and exception of the one weekly role, the launcher refuses both together."""
+    if request.weekly_update:
+        return (WEEKLY,)
+    if request.weekly_housekeeping:
+        return HOUSEKEEPING, HOUSEKEEPING_EXCEPTION
+    return ()
 
 
 def _terminal_role(context: InstallContext) -> None:
-    manager, owner = context.request.manager, context.request.proof_owner
-    text = EVERY_SESSION + (
-        "\n" + MANAGER.format(root=shlex.quote(str(context.root))) if manager else ""
-    )
+    owner = context.request.proof_owner
+    text = TERMINAL_INPUT + "\n" + (BYPASS if _unattended(context) else SINGLE_COMMANDS)
     text += "\n" + PROOF.format(name=owner["name"]) if owner else ""
-    text += "\n" + WEEKLY if context.request.weekly_update else ""
-    for agreement, native in (("AGENTS.md", ".agents"), ("CLAUDE.md", ".claude")):
+    weekly = _weekly_role(context.request)
+    text += "\n" + weekly[0] if weekly else ""
+    # Housekeeping keeps its pull request merge with the operator, so it gets no standing grant.
+    standing = context.state["night_mode"] and not owner and not context.request.weekly_housekeeping
+    context.state["night_mode"] = standing
+    if context.request.weekly_housekeeping:
+        context.state["weekly_housekeeping"] = True
+    text += "\n" + NIGHT_STANDING if standing else ""
+    for agreement in ("AGENTS.md", "CLAUDE.md"):
         content, mode = context.files[agreement]
-        instructions = text.encode() + b"\n"
-        if manager:
-            skill = context.files[f"{native}/skills/plot-session/SKILL.md"][0]
-            practices = skill.split(b"\n### Working practices\n", 1)[1].split(b"\n## ", 1)[0]
-            instructions += b"\n### Working practices\n" + practices
-        context.files[agreement] = (content + instructions, mode)
+        context.files[agreement] = (content + text.encode() + b"\n", mode)
     mode = context.settings.setdefault("autoMode", {})
     allow = mode.setdefault("allow", ["$defaults"])
-    if manager:
-        allow.append(MANAGER_EXCEPTION)
+    allow.extend(weekly[1:])
+    if standing:
+        allow.append(NIGHT_STANDING_EXCEPTION)
     if owner:
         mode.setdefault("soft_deny", ["$defaults"]).append(PROOF_SOFT_DENY)
     else:
@@ -248,6 +300,7 @@ def prepare(request: InstallRequest) -> None:
     elif not prepare_repository(context):
         return
     add_native_payload(context)
+    _codex_bypass(context)
     write_workspace(context)
     check.check(
         check.CheckContext(context.repo, request.target, context.permission, context.grants)

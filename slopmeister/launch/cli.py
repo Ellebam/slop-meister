@@ -16,6 +16,7 @@ import uuid
 from slopmeister import repositories
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import (
+    account_resume,
     arguments,
     closure,
     command,
@@ -27,9 +28,12 @@ from slopmeister.launch import (
     report,
     target,
     terminal,
+    tier,
     workspace,
 )
-from slopmeister.launch.model import REPORT, Delivery, Launch, Stop, die, plain, shq
+from slopmeister.launch.model import Delivery, Launch, Stop, die, plain, shq
+from slopmeister.session import launch_identity
+from slopmeister.threads import occupants
 
 Prepared = Callable[[Launch], None]
 DISCOVERY_WAIT = 60
@@ -40,12 +44,16 @@ def _validate(argv: Sequence[str], worktree_file: str = "") -> Launch:
     """Everything is validated before the target is touched."""
     launch = arguments.parse(list(argv))
     arguments.check_basics(launch)
-    if launch.model_set:
-        arguments.check_model(launch)
+    return _reload_target(launch) if launch.reload else _launch_target(launch, argv, worktree_file)
+
+
+def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> Launch:
+    arguments.check_model(launch)
     target.policy(launch)
     arguments.check_tool_arguments(launch)
     arguments.check_sources(launch)
     arguments.check_proof(launch)
+    tier.apply(launch)
     target.owners(launch)
     target.declaration(launch)
     target.repository(launch)
@@ -55,9 +63,9 @@ def _validate(argv: Sequence[str], worktree_file: str = "") -> Launch:
     issue.claim(launch)
     issue.require_managed_abandon(launch)
     target.rendered(launch)
-    if not (launch.redispatch or launch.abandon) and target.name_lookup(launch) == 0:
+    if not (launch.redispatch or launch.abandon) and target.name_lookup(launch):
         raise die(
-            f"a live process already carries remote-control={launch.name}, "
+            f"a live session already carries the name {launch.name}, "
             "delivery polling would confirm the wrong session; pick a new session name, or pass "
             "--redispatch to replace that session"
         )
@@ -69,23 +77,63 @@ def _validate(argv: Sequence[str], worktree_file: str = "") -> Launch:
     return launch
 
 
+def _reload_target(launch: Launch) -> Launch:
+    """A reload claims, reads and launches nothing, so it skips the launch checks for those."""
+    arguments.check_reload(launch)
+    target.policy(launch)
+    target.declaration(launch)
+    target.repository(launch)
+    target.rendered(launch)
+    return launch
+
+
+def _stopped(launch: Launch) -> None:
+    """Only the launcher's own conversation, and only while it runs without its configuration
+    or stays stopped, so a mail can never replace a configured worker."""
+    try:
+        identity = launch_identity.read(launch.wt, "claude")
+        saved = identity["session_id"]
+        state = account_resume.state(launch.wt)
+    except (OSError, ValueError, KeyError, occupants.CensusError) as error:
+        raise die(f"--resume cannot read the stopped session: {error}") from error
+    if saved != launch.resume or state != account_resume.NEEDS:
+        raise die(
+            f"--resume refused: the workspace's session is {saved} and its launch configuration "
+            f"is {state}, it must be {launch.resume} and {account_resume.NEEDS}"
+        )
+    # Written every time, so a worker prepared before the hook, or a stop left from an earlier
+    # session, still keeps a failed start reported for the same retry.
+    try:
+        account_resume.write_stop(launch.wt, identity)
+    except OSError as error:
+        raise die(f"--resume cannot record the stop: {error}") from error
+
+
+def _spared(launch: Launch) -> None:
+    if not account_resume.spared(closure.census(closure.Closure(launch)), launch.resume or ""):
+        raise die("--resume refused: another agent runs in the workspace, inspect it")
+
+
 def _redispatch(launch: Launch) -> None:
-    workspace.adopt(launch)
+    workspace.adopt(launch, private_scratch=True)
     target.saved_roles(launch)
-    workspace.capabilities(launch)
+    if launch.resume:
+        _stopped(launch)
     if os.environ.get("PLOT_SESSION_NO_LAUNCH") != "1":
+        # Every preflight runs before closure, so a failed one leaves the predecessor running.
         native_check.check(launch)
+        if launch.resume:
+            # Last before closure, so an agent started during the preflight is seen too.
+            _spared(launch)
         closure.close(launch)
-        status = target.name_lookup(launch)
-        if status == 0:
+        if target.name_lookup(launch):
             raise die(
                 "the session name remains occupied after closure; "
                 "retry the same name with --redispatch"
             )
-        if status != 1:
-            raise die("cannot inspect the session name after closure" + REPORT)
         if launch.tool == "codex":
             launch.codex_baseline = target.codex_clients()
+    target.save_route(launch)
     launch.state_dir.mkdir(parents=True, exist_ok=True)
     workspace.trust_write(launch)
     print(f"plot-session: existing workspace adopted at {launch.wt} (plot {launch.plot})")
@@ -101,8 +149,6 @@ def _prepare(launch: Launch) -> None:
         for repo in launch.repositories:
             push = launch.push_branches.get(str(Path(repo).expanduser().resolve()))
             repositories.add(launch.wt, Path(repo), push)
-    if not launch.redispatch:
-        workspace.capabilities(launch)
     if launch.wt_file:
         shutil.copyfile(launch.wt_file, launch.wt / launch.wt_file_name)
     kickoff.prune(launch)
@@ -160,12 +206,16 @@ def _open(launch: Launch) -> None:
 def _finish_delivery(launch: Launch, delivery: Delivery) -> None:
     report.confirm_identity(launch, delivery)
     report.delivered(launch, delivery)
+    tier.save(launch)
     issue.bind(launch, delivery)
     report.observe_model(launch, delivery)
     issue.confirm(launch)
 
 
 def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
+    if launch.reload:
+        workspace.reload(launch)
+        return
     if not launch.redispatch:
         launch.state_dir.mkdir(parents=True, exist_ok=True)
     if launch.abandon:
@@ -178,8 +228,10 @@ def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
     _prepare(launch)
     if prepared:
         prepared(launch)
-    launch.session_id = str(uuid.uuid4())
-    report.prepare_identity(launch)
+    # A resume keeps the confirmed identity, so a failed start leaves the stop visible.
+    launch.session_id = launch.resume or str(uuid.uuid4())
+    if not launch.resume:
+        report.prepare_identity(launch)
     launch.line = command.line(launch)
     command.write(launch)
     if os.environ.get("PLOT_SESSION_NO_LAUNCH") == "1":
@@ -205,7 +257,7 @@ def run(
         if stop.text:
             with contextlib.suppress(OSError):
                 print(stop.text, file=sys.stderr)
-        return stop.code, bool(launch and (launch.open_attempted or launch.native_pending))
+        return stop.code, bool(launch and launch.open_attempted)
     except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         with contextlib.suppress(OSError):
             if launch and launch.open_attempted:
@@ -214,14 +266,16 @@ def run(
                 print(f"plot-session: {error}", file=sys.stderr)
         return 1, bool(launch and launch.open_attempted)
     except Exception as error:
-        if not launch or not (launch.open_attempted or launch.native_pending):
+        if not launch or not launch.open_attempted:
             raise
         with contextlib.suppress(OSError):
             traceback.print_exception(error)
-        return 1, bool(launch and (launch.open_attempted or launch.native_pending))
-    return 0, bool(launch and (launch.open_attempted or launch.native_pending))
+        return 1, bool(launch and launch.open_attempted)
+    return 0, bool(launch and launch.open_attempted)
 
 
 def main(argv: Sequence[str]) -> int:
-    code = remote.launch(argv, ["plot-session"])
+    # A reload runs on the session's own host, so its parser refuses --host before any SSH.
+    reload = "--reload" in argv[: argv.index("--")] if "--" in argv else "--reload" in argv
+    code = None if reload else remote.launch(argv, ["plot-session"])
     return run(argv)[0] if code is None else code

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 
+from .asc import signature
 from .constants import (
     CURL,
     KNOWN_FAILURES,
@@ -126,8 +127,24 @@ def _openssl_capabilities() -> bool:
     return result.returncode == 0 and set(active) == {"default", "legacy"}
 
 
+def _signer() -> bool:
+    """The App Store Connect token needs OpenSSL to sign from a descriptor, proven on a new key."""
+    try:
+        key = _probe([OPENSSL, "ecparam", "-name", "prime256v1", "-genkey", "-noout"], check=True)
+        return len(signature(key.stdout, b"probe")) == 64
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+    ):
+        return False
+
+
 def missing(
-    check_current: bool = False, module_root: Path | None = None, cert: bool = False
+    check_current: bool = False,
+    module_root: Path | None = None,
+    cert: bool = False,
+    signer: bool = False,
 ) -> list[str]:
     found = []
     if not _executable(PYTHON) or not _python_capabilities():
@@ -142,15 +159,20 @@ def missing(
     if cert and sys.platform == "linux":
         if not _executable(OPENSSL) or not _openssl_capabilities():
             found.append(str(OPENSSL) + " with default and legacy providers")
+    if signer and (not _executable(OPENSSL) or not _signer()):
+        found.append(str(OPENSSL) + " signing ES256 from a descriptor")
     if check_current and _foreign_interpreter():
         found.append(str(PYTHON) + " selected by the fixed consumer")
     return found
 
 
 def require(
-    check_current: bool = False, module_root: Path | None = None, cert: bool = False
+    check_current: bool = False,
+    module_root: Path | None = None,
+    cert: bool = False,
+    signer: bool = False,
 ) -> None:
-    if absent := missing(check_current, module_root, cert):
+    if absent := missing(check_current, module_root, cert, signer):
         raise ValueError("LOCAL_PREREQUISITE_MISSING:" + ",".join(absent))
 
 

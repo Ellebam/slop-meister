@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.integration.slots.test_public_commands import _task, _world
+from tests.support.slot_commands import _task, _world
 
 
 @pytest.mark.parametrize("kind", ["native-identity", "nested-root"])

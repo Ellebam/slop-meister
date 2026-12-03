@@ -6,8 +6,6 @@ import pytest
 
 from tests.integration.claims.helpers import receipt, writes
 
-pytestmark = pytest.mark.xdist_group("claims")
-
 
 def test_repeat_abandon_never_stops_replacement_worker(world):
     root, repo, env, worker, launch, cli = world

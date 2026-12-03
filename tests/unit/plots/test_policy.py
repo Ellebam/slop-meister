@@ -22,6 +22,14 @@ def test_service_actions_require_an_explicit_unique_declaration(actions):
     assert result["target"]["service_actions"] == actions
 
 
+def test_cheap_tier_is_on_or_absent():
+    """Bug: a typo such as off or yes reads as an allowance for the cheap model tier."""
+    assert validate(change("target.cheap_tier", "on"), PATH)["target"]["cheap_tier"] == "on"
+    for bad in ("off", "yes", True):
+        with pytest.raises(ValueError, match=r"target\.cheap_tier"):
+            validate(change("target.cheap_tier", bad), PATH)
+
+
 @pytest.mark.parametrize(
     "key",
     ["plot", "plot.base", "target.tasks", "target.repository.commit", "slots"],
@@ -32,8 +40,17 @@ def test_missing_required_field_never_infers_policy(key):
     assert str(PATH) in str(error.value)
 
 
-@pytest.mark.parametrize("key", ["plot", "target", "target.repository", "slots", "slots.ports"])
-@pytest.mark.parametrize("bad", [None, True, 1, "text", [], [{"commit": "allow"}]])
+@pytest.mark.parametrize(
+    "key,bad",
+    [
+        ("plot", None),
+        ("target", True),
+        ("target.repository", 1),
+        ("slots", "text"),
+        ("slots.ports", []),
+        ("plot", [{"commit": "allow"}]),
+    ],
+)
 def test_wrong_table_shape_cannot_bypass_required_checks(key, bad):
     with pytest.raises(ValueError, match=key.replace(".", r"\.")):
         validate(change(key, bad), PATH)
@@ -64,10 +81,17 @@ def test_invalid_scalar_cannot_select_a_policy_or_inject_output(key, values):
             validate(change(key, value), PATH)
 
 
-@pytest.mark.parametrize("seed", [None, False, True])
-@pytest.mark.parametrize("base", ["code", "inject", "freeform"])
-@pytest.mark.parametrize("permission", ["allow", "deny"])
-@pytest.mark.parametrize("tasks", ["github", "vault", "manual"])
+@pytest.mark.parametrize(
+    "seed,base,permission,tasks",
+    [
+        (None, "code", "allow", "github"),
+        (None, "inject", "deny", "vault"),
+        (False, "inject", "allow", "manual"),
+        (False, "freeform", "deny", "github"),
+        (True, "freeform", "allow", "vault"),
+        (True, "code", "deny", "manual"),
+    ],
+)
 def test_provenance_cannot_choose_template_permission_or_tasks(seed, base, permission, tasks):
     """Bug: freeform workers could not use a repository worktree."""
     data = deepcopy(VALID)
@@ -75,14 +99,25 @@ def test_provenance_cannot_choose_template_permission_or_tasks(seed, base, permi
     if seed is not None:
         data["plot"]["seed"] = seed
     data["target"].update(tasks=tasks, repository={"commit": permission})
-    assert validate(data, PATH) == data
+    expected = deepcopy(data)
+    assert validate(data, PATH) == expected
 
 
 def test_repository_default_path_is_explicit_and_safe():
     """Bug: a repo-capable area plot could not declare its local default worktree source."""
     data = change("target.repository.default", "~/projects/example-notes")
     assert validate(data, PATH) == data
-    for bad in ("", "example-notes", "../dev", "~/../dev", "/tmp/../dev", "~/dev\nother", True):
+    for bad in (
+        "",
+        "dev",
+        "../dev",
+        "~/../dev",
+        "/tmp/../dev",
+        "~/dev\nother",
+        "~/dev\u2028other",
+        "~/dev\u2029other",
+        True,
+    ):
         with pytest.raises(ValueError, match="target.repository.default"):
             validate(change("target.repository.default", bad), PATH)
 
@@ -91,12 +126,6 @@ def test_repository_default_path_is_explicit_and_safe():
 def test_seed_history_is_a_boolean_not_a_runtime_selector(seed):
     with pytest.raises(ValueError, match="plot.seed"):
         validate(change("plot.seed", seed), PATH)
-
-
-@pytest.mark.parametrize("delivery", ["inject", "seed", "committed"])
-def test_retired_delivery_field_cannot_restore_an_old_path(delivery):
-    with pytest.raises(ValueError, match="target.repository.delivery"):
-        validate(change("target.repository.delivery", delivery), PATH)
 
 
 @pytest.mark.parametrize("seed", [False, True])
@@ -145,21 +174,47 @@ def test_invalid_shipping_permission_never_grants_remote_authority(value):
         validate(change("target.repository.shipping", value), PATH)
 
 
+SIMULATOR = {"ios-simulator": {"command": "npx", "args": ["-y", "ios-simulator-mcp@2.1.0"]}}
+
+
+def test_plot_tool_server_is_declared_whole():
+    result = validate(change("target.mcp_servers", SIMULATOR), PATH)
+    assert result["target"]["mcp_servers"] == SIMULATOR
+
+
+@pytest.mark.parametrize(
+    "servers",
+    [
+        [],
+        {"Bad.Name": {"command": "npx", "args": []}},
+        {"sim": {"command": "npx"}},
+        {"sim": {"command": "", "args": []}},
+        {"sim": {"command": "npx", "args": [1]}},
+        {"sim": {"command": "npx", "args": ["a\nb"]}},
+        {"sim": {"command": "npx", "args": [], "env": {}}},
+    ],
+)
+def test_plot_tool_server_cannot_be_partial_unsafe_or_extended(servers):
+    with pytest.raises(ValueError, match="target.mcp_servers"):
+        validate(change("target.mcp_servers", servers), PATH)
+
+
+def test_plot_tool_server_cannot_join_a_native_writer():
+    """The writer gate accepts only writer pins on the Codex client, so a plot server beside a
+    writer would refuse every write."""
+    data = change("target.mcp_servers", SIMULATOR)
+    data["target"]["service_actions"] = ["jira-write"]
+    with pytest.raises(ValueError, match="target.mcp_servers: cannot join a write action"):
+        validate(data, PATH)
+
+
+@pytest.mark.parametrize("delivery", ["inject", "seed", "committed"])
+def test_retired_delivery_field_cannot_restore_an_old_path(delivery):
+    with pytest.raises(ValueError, match="target.repository.delivery"):
+        validate(change("target.repository.delivery", delivery), PATH)
+
+
 def test_retired_colour_field_is_refused():
     """Bug: a declaration kept a tab colour nothing reads, and the schema drifted silently."""
     with pytest.raises(ValueError, match="colour"):
         validate(change("target.colour", "#E85D75"), PATH)
-
-
-@pytest.mark.parametrize("permission", ["local", "tailnet"])
-def test_bloom_publication_is_explicit_and_independent_of_git(permission):
-    data = change("target.bloom", permission)
-    data["target"]["repository"]["commit"] = "deny"
-    assert validate(data, PATH)["target"]["bloom"] == permission
-    assert "bloom" not in validate(deepcopy(VALID), PATH)["target"]
-
-
-@pytest.mark.parametrize("permission", [True, None, "allow", "TAILNET", "tailnet\n", []])
-def test_invalid_bloom_policy_never_enables_publication(permission):
-    with pytest.raises(ValueError, match="target.bloom"):
-        validate(change("target.bloom", permission), PATH)

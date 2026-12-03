@@ -11,45 +11,31 @@ import sys
 import time
 from typing import Any
 
-from slopmeister.session import launch_identity
+from slopmeister.session import launch_identity, process_tree
 
 COMPACTIONS = 3
 MAX_LINE_BYTES = 64 * 1024 * 1024
-MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 TIMEOUT = 30
+# A worker mails its request from inside its turn, so the owner waits for that turn to end.
+TURN_WAIT = 300
+TURN_POLL = 5
 ROUTE = re.compile(r"run:run_[a-zA-Z0-9_-]+")
+BOT = re.compile(r"bot:[A-Za-z][A-Za-z0-9_-]{0,63}")
 MARKER = "Context redispatch request: "
-MANAGER_MARK = "This session is a manager."
 
 
 class ObservationError(ValueError):
     """A static diagnostic safe to report without external exception data."""
 
 
-def worker_action(
-    count: int | None, sent: bool, questions: bool, windows: bool, *, manager: bool = False
-) -> str:
+def worker_action(count: int | None, sent: bool, questions: bool, windows: bool) -> str:
     if count is None:
         return "unknown"
     if count < COMPACTIONS:
         return "continue"
     if sent:
         return "already-requested"
-    # A manager nearly always holds an operator question, and its saved handoff carries it.
-    return "request" if windows and (questions or manager) else "protected"
-
-
-def manager(workspace: Path) -> bool:
-    """The launcher delivers the manager mark in the session's own instruction copy."""
-    for name in ("CLAUDE.md", "AGENTS.md"):
-        try:
-            descriptor = launch_identity.open_nofollow(workspace / name)
-        except OSError:
-            continue
-        with os.fdopen(descriptor, "rb") as stream:
-            if MANAGER_MARK.encode() in stream.read(MAX_OUTPUT_BYTES):
-                return True
-    return False
+    return "request" if windows and questions else "protected"
 
 
 def _native_record(record: dict, identity: dict) -> tuple[bool, bool]:
@@ -131,14 +117,12 @@ def inspect(workspace: Path, *, questions_clear: bool, windows_clear: bool) -> d
     identity = launch_identity.read(workspace)
     count = compactions(_log(identity), identity)
     sent = _sent(workspace, identity["session_id"])
-    managing = manager(workspace)
     return {
         "task": identity["task"],
         "tool": identity["tool"],
         "session_id": identity["session_id"],
         "compactions": count,
-        "manager": managing,
-        "action": worker_action(count, sent, questions_clear, windows_clear, manager=managing),
+        "action": worker_action(count, sent, questions_clear, windows_clear),
     }
 
 
@@ -147,13 +131,12 @@ class Request:
     workspace: str
     tool: str
     session_id: str
-    dispatcher: str
     owner: str
     receiver: str
     handoff: bool
     questions_clear: bool
     windows_clear: bool
-    manager: bool = False
+    orca_session: str = ""
 
 
 def _integer(value: Any) -> bool:
@@ -226,30 +209,83 @@ def _wait(status: dict, request: Request) -> str | None:
     return "wait-not-clear" if "agentWait" not in agent or agent["agentWait"] is not None else None
 
 
-def verify(meter: dict, status: dict, request: Request) -> str:
-    if not all(ROUTE.fullmatch(r) for r in (request.dispatcher, request.owner, request.receiver)):
+def _authority(request: Request) -> str | None:
+    # A bot has no Run, so its bot address is its route as recovery owner.
+    if not (ROUTE.fullmatch(request.owner) or BOT.fullmatch(request.owner)):
         return "unknown-route"
-    if request.receiver not in (request.owner, request.dispatcher):
+    # Only the recovery owner acts, so a request that reached anyone else is never passed on.
+    if request.receiver != request.owner:
         return "wrong-recovery-owner"
     checks = (
         (request.handoff, "handoff-not-verified"),
-        (request.questions_clear or request.manager, "question-not-clear"),
+        (request.questions_clear, "question-not-clear"),
         (request.windows_clear, "window-not-clear"),
     )
-    failure = next((reason for passed, reason in checks if not passed), None)
-    if failure or (failure := _meter(meter, request)) or (failure := _wait(status, request)):
-        return failure
-    return "redispatch" if request.receiver == request.owner else "forward"
+    return next((reason for passed, reason in checks if not passed), None)
+
+
+def verify(meter: dict, status: dict, request: Request) -> str:
+    failure = _authority(request) or _meter(meter, request) or _wait(status, request)
+    return failure or "redispatch"
+
+
+def settle(meter: dict, status: dict, read_status, request: Request) -> str:
+    """Verify, rereading Orca while only the sender's turn is still running, within a bound."""
+    deadline = time.monotonic() + TURN_WAIT
+    while (action := verify(meter, status, request)) == "turn-not-ended":
+        if time.monotonic() + TURN_POLL > deadline:
+            break
+        time.sleep(TURN_POLL)
+        status = read_status()
+    return action
+
+
+def _identity(status: dict, request: Request) -> str | None:
+    """The ended turn must belong to the worker the roster names, in a live terminal here."""
+    rows = [
+        w
+        for w in status["result"]["worktrees"]
+        if isinstance(w, dict) and w.get("path") == request.workspace
+    ]
+    agent = next(a for w in rows for a in w["agents"])
+    named = (
+        all(w.get("hostId") == "local" for w in rows)
+        and agent.get("hasLivePty") is True
+        and bool(request.orca_session)
+        and agent.get("orcaSessionId") == request.orca_session
+    )
+    return None if named else "unknown-agent"
+
+
+def stall(status: dict, request: Request) -> str:
+    failure = (
+        _authority(request)
+        or _wait(status, request)
+        or _identity(status, request)
+        or process_tree.commands(request.tool, request.workspace)
+    )
+    return failure or "restart"
 
 
 def _json_command(argv: list[str]) -> dict:
-    result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
-    if result.returncode or len(result.stdout) > MAX_OUTPUT_BYTES:
-        raise ObservationError("observation unavailable")
-    data = json.loads(result.stdout)
+    data = json.loads(process_tree.capture(argv))
     if not isinstance(data, dict):
         raise ObservationError("unknown observation")
     return data
+
+
+def _status(host: str | None) -> dict:
+    orca = "/Applications/Orca.app/Contents/Resources/bin/orca"
+    return _json_command(
+        [
+            orca,
+            "worktree",
+            "ps",
+            "--json",
+            "--agent-wait",
+            *(["--environment", host] if host else []),
+        ]
+    )
 
 
 def observe(host: str | None) -> tuple[dict, dict]:
@@ -265,56 +301,53 @@ def observe(host: str | None) -> tuple[dict, dict]:
     meter = _json_command(
         ["node", str(reader), "--json", "--live", *(["--host", host] if host else [])]
     )
-    orca = "/Applications/Orca.app/Contents/Resources/bin/orca"
-    status = _json_command(
-        [
-            orca,
-            "worktree",
-            "ps",
-            "--json",
-            "--agent-wait",
-            *(["--environment", host] if host else []),
-        ]
-    )
-    return meter, status
+    return meter, _status(host)
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("inspect", "verify"))
+    parser.add_argument("mode", choices=("inspect", "verify", "stall"))
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     parser.add_argument("--questions-clear", action="store_true")
     parser.add_argument("--windows-clear", action="store_true")
     parser.add_argument("--handoff-checked", action="store_true")
-    parser.add_argument("--manager", action="store_true", help="verify only: sender is a manager")
-    for name in ("tool", "session-id", "dispatcher-run", "owner-run", "self-run", "host"):
+    for name in ("tool", "session-id", "orca-session", "owner-run", "self-run", "host"):
         parser.add_argument("--" + name)
     return parser
+
+
+def _decide(args: argparse.Namespace) -> dict:
+    if args.mode == "inspect":
+        return inspect(
+            args.workspace.resolve(),
+            questions_clear=args.questions_clear,
+            windows_clear=args.windows_clear,
+        )
+    request = Request(
+        str(args.workspace if args.host else args.workspace.resolve()),
+        args.tool,
+        args.session_id,
+        args.owner_run or "",
+        args.self_run or "",
+        args.handoff_checked,
+        args.questions_clear,
+        args.windows_clear,
+        args.orca_session or "",
+    )
+    if args.mode == "verify":
+        meter, status = observe(args.host)
+        return {"action": settle(meter, status, lambda: _status(args.host), request)}
+    if args.host:
+        # The process tree is read on this host, so a paired-host worker is unknown here.
+        raise ObservationError("stall check runs on the worker's host")
+    # Without a selector Orca also lists SSH targets, which can share a workspace path.
+    return {"action": stall(_status("local"), request)}
 
 
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     try:
-        if args.mode == "inspect":
-            output = inspect(
-                args.workspace.resolve(),
-                questions_clear=args.questions_clear,
-                windows_clear=args.windows_clear,
-            )
-        else:
-            request = Request(
-                str(args.workspace if args.host else args.workspace.resolve()),
-                args.tool,
-                args.session_id,
-                args.dispatcher_run or "",
-                args.owner_run or "",
-                args.self_run or "",
-                args.handoff_checked,
-                args.questions_clear,
-                args.windows_clear,
-                args.manager,
-            )
-            output = {"action": verify(*observe(args.host), request)}
+        output = _decide(args)
     except ObservationError as error:
         output = {"action": "unknown", "reason": str(error)}
     except OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired:
@@ -322,7 +355,7 @@ def main(argv: list[str]) -> int:
     print(json.dumps(output))
     return (
         0
-        if output["action"] in ("continue", "request", "already-requested", "redispatch", "forward")
+        if output["action"] in ("continue", "request", "already-requested", "redispatch", "restart")
         else 1
     )
 

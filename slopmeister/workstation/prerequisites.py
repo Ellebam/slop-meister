@@ -1,0 +1,179 @@
+"""Per-machine prerequisites a fresh Mac misses, read from metadata, never a configured value."""
+
+import os
+from pathlib import Path
+import stat
+
+from slopmeister import paths
+from slopmeister.session import browser_runtime, launch_identity, secret_approval, secret_tier
+from slopmeister.workstation import host
+from slopmeister.workstation.host import Result
+
+GIT_FIX = (
+    "set user.name, user.email, user.signingkey and commit.gpgsign = true "
+    "in the global Git configuration"
+)
+OP_FIX = (
+    "ask the operator to run task op:setup and task op:approval, "
+    "see docs/1password-setup.md#set-up-a-machine"
+)
+# An optional part nobody set up is no fault, as the doctor's vault row says.
+NOT_SET_UP = "not set up, optional"
+OP_FILES = (*(f"{tier}.token" for tier in secret_tier.TIERS), secret_tier.LISTS)
+# The same folder context_redispatch.observe reads the Context Meter from.
+METER = "Library/Application Support/orca/plugins/ellebam.context-meter"
+POWER_FIX = "ask the operator to run sudo pmset -c sleep 0, see docs/phone-access.md"
+
+
+def _git(key: str) -> tuple[int | None, str]:
+    return host.run("git", "config", "--global", "--get", key)
+
+
+def git_identity() -> Result:
+    found = {key: _git(key) for key in ("user.name", "user.email")}
+    if any(code is None for code, _ in found.values()):
+        return Result("git:identity", "unknown", "git config could not run", GIT_FIX)
+    # Git refuses to commit with an empty name or address, so an empty value counts as unset.
+    missing = [key for key, (code, value) in found.items() if code != 0 or not value]
+    if missing:
+        return Result("git:identity", "problem", "unset: " + ", ".join(missing), GIT_FIX)
+    return Result("git:identity", "ok", "user.name and user.email are set", "none")
+
+
+def _fingerprint(path: Path) -> str | None:
+    """ssh-keygen reads the key, so this process opens no key file and keeps no key text."""
+    code, output = host.run("ssh-keygen", "-l", "-f", str(path))
+    fields = output.split()
+    return fields[1] if code == 0 and len(fields) > 1 else None
+
+
+def _ssh_signer(key: str, home: Path) -> tuple[str, str]:
+    """The vault note keeps each private key beside its .pub, an agent-held key also signs."""
+    if key.startswith("key::"):
+        code, listed = host.run("ssh-add", "-L")
+        held = {tuple(line.split()[:2]) for line in listed.splitlines()} if code == 0 else set()
+        wanted = tuple(key[5:].split()[:2]) in held
+        evidence = f"{'an' if wanted else 'no'} SSH agent key signs for user.signingkey"
+        return ("ok" if wanted else "problem"), evidence
+    public = Path(key).expanduser()
+    private = public.with_suffix("") if public.suffix == ".pub" else public
+    tokens = (home / secret_tier.DIRECTORY).resolve()
+    if any(
+        tokens == real or tokens in real.parents for real in (public.resolve(), private.resolve())
+    ):
+        return "problem", f"user.signingkey points into ~/{secret_tier.DIRECTORY}"
+    wanted = _fingerprint(public)
+    if wanted is None:
+        return "problem", "user.signingkey names no readable SSH key"
+    code, listed = host.run("ssh-add", "-l")
+    agent = code == 0 and wanted in {line.split()[1] for line in listed.splitlines() if " " in line}
+    # ssh-keygen ignores a private key that others can read, and Git then cannot sign.
+    closed = private.is_file() and not stat.S_IMODE(private.stat().st_mode) & 0o077
+    held = agent or (closed and (private == public or _fingerprint(private) == wanted))
+    evidence = f"{'a' if held else 'no'} private SSH key signs for user.signingkey"
+    return ("ok" if held else "problem"), evidence
+
+
+def _signer(form: str, key: str, home: Path) -> tuple[str, str]:
+    if form == "ssh":
+        return _ssh_signer(key, home)
+    if form != "openpgp":
+        return "unknown", "gpg.format is neither openpgp nor ssh"
+    code, _ = host.run("gpg", "--list-secret-keys", key)
+    if code is None:
+        return "unknown", "gpg could not run"
+    held = code == 0
+    evidence = f"gpg holds {'the' if held else 'no'} secret key for user.signingkey"
+    return ("ok" if held else "problem"), evidence
+
+
+def _signing(home: Path) -> tuple[str, str]:
+    sign, key, form = (_git(key) for key in ("commit.gpgsign", "user.signingkey", "gpg.format"))
+    if None in (sign[0], key[0], form[0]):
+        return "unknown", "git config could not run"
+    if sign != (0, "true"):
+        return "problem", "commit.gpgsign is not true"
+    if key[0] != 0 or not key[1]:
+        return "problem", "user.signingkey is unset"
+    return _signer(form[1] if form[0] == 0 else "openpgp", key[1], home)
+
+
+def git_signing(home: Path) -> Result:
+    """Unsigned commits fail on the repositories that require signing, so a key must sign."""
+    # Git exits 1 for an unset key, so neither setting means nobody chose signing.
+    if _git("commit.gpgsign") != (0, "true") and _git("user.signingkey")[0] == 1:
+        return Result("git:signing", "ok", f"commit signing {NOT_SET_UP}", "none")
+    status, evidence = _signing(home)
+    return Result("git:signing", status, evidence, "none" if status == "ok" else GIT_FIX)
+
+
+def _private(path: Path) -> bool:
+    """The broker's own checks that metadata can answer, the file itself is never opened."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return (
+        launch_identity.regular_file(info, owned=True)
+        and info.st_nlink == 1
+        and stat.S_IMODE(info.st_mode) == 0o600
+        and 0 < info.st_size <= secret_tier.FILE_LIMIT
+    )
+
+
+def op_tokens(home: Path) -> Result:
+    folder = home / secret_tier.DIRECTORY
+    try:
+        info = folder.lstat()
+    except FileNotFoundError:
+        evidence = f"no folder ~/{secret_tier.DIRECTORY}, {NOT_SET_UP}"
+        return Result("op:tokens", "ok", evidence, "none")
+    if not (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.getuid()
+        and stat.S_IMODE(info.st_mode) == 0o700
+    ):
+        evidence = f"~/{secret_tier.DIRECTORY} is not a private folder with mode 700"
+        return Result("op:tokens", "problem", evidence, OP_FIX)
+    bad = [name for name in (*OP_FILES, secret_approval.SETTINGS) if not _private(folder / name)]
+    if bad:
+        evidence = "missing, empty or not private: " + ", ".join(bad)
+        return Result("op:tokens", "problem", evidence, OP_FIX)
+    return Result("op:tokens", "ok", "every token and setting file is private", "none")
+
+
+def page_tool() -> Result:
+    if browser_runtime.PAGE_ENTRY.is_file():
+        return Result("page-tool", "ok", str(browser_runtime.PAGE_ENTRY), "none")
+    evidence = f"not found at {browser_runtime.PAGE_ENTRY}, {NOT_SET_UP}"
+    return Result("page-tool", "ok", evidence, "none")
+
+
+def context_meter(home: Path) -> Result:
+    if next((home / METER).glob("*/src/reader.mjs"), None):
+        return Result("context-meter", "ok", f"reader under ~/{METER}", "none")
+    return Result("context-meter", "ok", f"no reader under ~/{METER}, {NOT_SET_UP}", "none")
+
+
+def power_sleep() -> Result:
+    """A sleeping Mac drops the phone route and every running worker."""
+    code, output = host.run("pmset", "-g", "custom")
+    if code != 0:
+        return Result("power:sleep", "unknown", output or f"pmset exited {code}", POWER_FIX)
+    section, value = "", None
+    for line in output.splitlines():
+        if not line.startswith(" "):
+            section = line.strip()
+        elif section == "AC Power:" and line.split()[:1] == ["sleep"]:
+            value = line.split()[1]
+    if value is None:
+        return Result("power:sleep", "unknown", "no sleep value for AC Power", POWER_FIX)
+    status = "ok" if value == "0" else "problem"
+    return Result("power:sleep", status, f"sleep {value} on AC Power", POWER_FIX)
+
+
+def rows(home: Path) -> list[Result]:
+    found = [git_identity(), git_signing(home), op_tokens(home), page_tool()]
+    if paths.platform() == "darwin":
+        found += [context_meter(home), power_sleep()]
+    return found

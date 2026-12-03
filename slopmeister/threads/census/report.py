@@ -1,17 +1,23 @@
-"""Aggregate normalized events without exposing workspace identities."""
+"""Aggregate normalized events without exposing workspace identities. Task rows name only
+workspaces of our own plots, which hold no field fact."""
 
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from slopmeister.session.context_redispatch import MANAGER_MARK
+from slopmeister.review.config import load_config
 from slopmeister.threads.census.records import Interval, Request, Session, total
 
-DELIVERED_MARK = (
-    "Only the standing dispatcher, a session dispatched as a manager and a proof owner send"
+# The second mark is the one copies delivered before the session manager was retired carry.
+DELIVERED_MARKS = (
+    "Only the standing dispatcher, the Orca bot that launched or manages a session and a proof",
+    "Only the standing dispatcher, a session dispatched as a manager and a proof owner send",
 )
-MAIN_ROLES = {"dispatcher", "direct", "worker", "manager", "launched"}
+MAIN_ROLES = {"dispatcher", "direct", "worker", "launched"}
+# Only these plots' workspace names leave the census, because another plot's name can be a
+# field fact.
+OWN_PLOTS = ("slopmeister",)
 
 
 def _delivered_role(cwd: str | None) -> str | None:
@@ -25,8 +31,8 @@ def _delivered_role(cwd: str | None) -> str | None:
             text = path.read_text(errors="replace")
         except OSError, ValueError:
             continue
-        if DELIVERED_MARK in text:
-            return "manager" if MANAGER_MARK in text else "worker"
+        if any(mark in text for mark in DELIVERED_MARKS):
+            return "worker"
     return None
 
 
@@ -84,7 +90,11 @@ def cells(sessions: list[Session], interval: Interval, host: str, plots: set[str
             destination.requests.extend(value.requests)
             destination.compactions += value.compactions
             destination.limit_hits += value.limit_hits
-    return [_cell(key, cell) for key, cell in sorted(grouped.items())]
+    config = load_config()
+    return [
+        {**_cell(key, cell), "tier": config.tier_of(key[2])}
+        for key, cell in sorted(grouped.items())
+    ]
 
 
 def _cell(key: tuple, cell: Cell) -> dict:
@@ -177,6 +187,20 @@ def _peaks(sessions: list[Session], client: str) -> dict | None:
     return quantiles([max(contexts) for contexts in values])
 
 
+def stops(sessions: list[Session], interval: Interval, plots: set[str]) -> dict:
+    """Count Claude approval stops per week, plot and cause."""
+    weeks: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    for session in sessions:
+        plot = classification(session, plots)[0]
+        for timestamp, cause in session.stops:
+            if interval.contains(timestamp):
+                weeks[interval.week(timestamp)][plot][cause] += 1
+    return {
+        week: {plot: dict(sorted(causes.items())) for plot, causes in sorted(value.items())}
+        for week, value in sorted(weeks.items())
+    }
+
+
 def messages(sessions: list[Session], interval: Interval) -> dict:
     """Count prompts per kind and the requests each kind triggered, per week."""
     weeks: dict = defaultdict(lambda: {"messages": defaultdict(int), "requests": defaultdict(int)})
@@ -191,3 +215,44 @@ def messages(sessions: list[Session], interval: Interval) -> dict:
         week: {name: dict(sorted(counts.items())) for name, counts in value.items()}
         for week, value in sorted(weeks.items())
     }
+
+
+def _route(sessions: list[Session], tier_of) -> str:
+    goal = any(s.goal for s in sessions if s.role in MAIN_ROLES)
+    helpers = any(
+        s.edited
+        and s.role == "subagent"
+        and any(tier_of(q.model or "") == "cheap" for q in s.requests)
+        for s in sessions
+    )
+    used = [name for name, on in (("goal", goal), ("helpers", helpers)) if on]
+    return "+".join(used) or "plain"
+
+
+def tasks(sessions: list[Session], interval: Interval, plots: set[str]) -> list[dict]:
+    """One row per task workspace of a declared own plot with a request in the interval. Start
+    and tokens cover every request read, also those before the interval."""
+    groups: dict[str, list[Session]] = defaultdict(list)
+    for session in sessions:
+        name = Path(session.cwd).name if session.cwd else ""
+        plot = classification(session, plots)[0]
+        if plot in OWN_PLOTS and name.startswith(plot + "-"):
+            groups[name].append(session)
+    tier_of = load_config().tier_of
+    rows = []
+    for name, group in sorted(groups.items()):
+        requests = [q for s in group for q in s.requests]
+        if not any(interval.contains(q.timestamp) for q in requests):
+            continue
+        known = all(q.identity_known for q in requests)
+        stamps = [q.timestamp for q in requests if q.timestamp]
+        rows.append(
+            {
+                "name": name,
+                "start": min(stamps).isoformat(),
+                "route": _route(group, tier_of),
+                "input": total([q.context for q in requests]) if known else None,
+                "output": total([q.output for q in requests]) if known else None,
+            }
+        )
+    return rows

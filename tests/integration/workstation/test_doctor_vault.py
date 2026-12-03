@@ -6,8 +6,8 @@ import shlex
 import pytest
 
 from slopmeister.workstation import manifest
-from tests.integration.workstation.test_install import machine, workstation
 from tests.support.fakes import fake_binary
+from tests.support.workstation import machine, workstation
 
 
 @pytest.fixture

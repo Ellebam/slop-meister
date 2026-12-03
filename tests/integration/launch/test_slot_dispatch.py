@@ -33,7 +33,7 @@ def _world(tmp_path, source="stdin", tool="claude"):
     )
     if tool == "opencode":
         text = text.replace('commit = "deny"', 'commit = "allow"\nshipping = "allow"')
-    plot.write_text(text.replace("none = true", "max = 6\n\n[slots.ports]\nKEK_PORT = 18780"))
+    plot.write_text(text.replace("none = true", "max = 6\n\n[slots.ports]\nAPP_PORT = 18780"))
     world.env["SLOT_STATE_DIR"] = str(tmp_path / "slots")
     executable(tmp_path / "bin/opencode", "#!/bin/sh\nexit 0\n")
     flags = ["--issue-id", "7"] if source == "issue-id" else []
@@ -76,11 +76,11 @@ def test_printed_slot_retry_keeps_name_default_repository_and_native_tail(tmp_pa
     """Bug: correcting the launcher requires cleanup or loses a quoted native argument."""
     world, repo, _ = _world(tmp_path)
     flags = ["--tool", "codex", "--model", "fixture-model"]
-    flags += ["--", "-c", 'model_reasoning_effort="high"']
+    flags += ["--", "-c", 'model_reasoning_effort="low"']
     result = launch(world, "example-app", "example-app-retry", *flags, kickoff=SPINE, ok=False)
     retry = result.stderr.split("Retry: ", 1)[1].splitlines()[0]
     assert "Append the original native tool arguments after --" in result.stderr
-    assert 'model_reasoning_effort="high"' not in retry
+    assert "model_reasoning_effort" not in retry
     executable(tmp_path / "bin/lsof", "#!/bin/sh\nexit 0\n")
     executable(tmp_path / "bin/docker", "#!/bin/sh\nexit 1\n")
     corrected = subprocess.run(
@@ -94,9 +94,10 @@ def test_printed_slot_retry_keeps_name_default_repository_and_native_tail(tmp_pa
     )
     assert corrected.returncode == 0, corrected.stdout + corrected.stderr
     worktree = repo / ".worktrees/example-app-retry"
-    assert "KEK_PORT=18781\n" in (worktree / ".slot.env").read_text()
+    assert "APP_PORT=18781\n" in (worktree / ".slot.env").read_text()
     assert (worktree / "AGENTS.md").is_file()
-    assert 'model_reasoning_effort="high"' in corrected.stdout
+    assert corrected.stdout.count("model_reasoning_effort") == 1
+    assert 'model_reasoning_effort="low"' in corrected.stdout
     assert "fixture-model" in corrected.stdout
     assert (
         Path(reported(corrected.stdout, "kickoff file")).read_text()
@@ -108,7 +109,7 @@ def test_saved_slot_redispatch_keeps_its_allocation(tmp_path):
     """Bug: the new slot guard prevents replacing a worker in its already slotted workspace."""
     world, repo, _ = _world(tmp_path)
     allocation = tmp_path / ".slot.env"
-    allocation.write_text("SLOT=1\nKEK_PORT=18781\n")
+    allocation.write_text("SLOT=1\nAPP_PORT=18781\n")
     args = str(repo), "example-app", "example-app-saved"
     launch(world, *args, PLOT_SESSION_WORKTREE_FILE=str(allocation))
     worktree = repo / ".worktrees/example-app-saved"
@@ -168,6 +169,32 @@ def test_slot_retry_omits_native_argument_values(tmp_path):
     assert shlex.split(retry)[:2] == ["task", "slot:up"]
     assert "model_providers" not in retry
     assert not (repo / ".worktrees").exists()
+
+
+def test_slot_retry_keeps_the_tier_options(tmp_path):
+    """Bug: the tier's own effort counts as a native argument, so the retry line loses the
+    task kind and the override, and the retried worker starts on the wrong tier."""
+    world, repo, _ = _world(tmp_path)
+    tail = ["--kind", "routine", "--tier", "strong", "needs design judgment"]
+    result = launch(
+        world, str(repo), "example-app", "example-app-9-x", *tail, kickoff=SPINE, ok=False
+    )
+    retry = result.stderr.split("Retry: ", 1)[1].splitlines()[0]
+    assert shlex.split(retry)[-len(tail) :] == tail
+    assert "native tool arguments" not in result.stderr
+
+
+def test_slot_retry_redacts_the_tier_reason(tmp_path):
+    """Bug: the retry line repeats a credential typed into the override reason."""
+    world, repo, _ = _world(tmp_path)
+    secret = "ghp_" + "a1B2" * 9
+    tail = ["--tier", "strong", f"token {secret} failed"]
+    result = launch(
+        world, str(repo), "example-app", "example-app-9-x", *tail, kickoff=SPINE, ok=False
+    )
+    retry = result.stderr.split("Retry: ", 1)[1].splitlines()[0]
+    assert secret not in result.stderr
+    assert shlex.split(retry)[-3:-1] == tail[:2]
 
 
 @pytest.mark.parametrize("metadata", ["name", "repository", "note"])

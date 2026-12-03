@@ -7,30 +7,48 @@ from types import ModuleType
 
 import pytest
 
+from slopmeister.launch import arguments, command
 from slopmeister.session.service_actions import native_gate
 from slopmeister.session.service_actions.constants import PYTHON, PYTHON_FLAGS
 from tests.integration.install.helpers import consumer
 
-SERVER = (
-    '[mcp_servers.jira_write]\ncommand="/writer"\nargs=[]\n'
-    '[mcp_servers.jira_write.tools.run]\napproval_mode="prompt"\n'
+BYPASS = "--dangerously-bypass-approvals-and-sandbox"
+DELIVERED = (
+    '[mcp_servers.jira_write]\ncommand="/usr/bin/python3"\nargs=["-E", "/w/native_tool.py"]\n'
+    "required=true\ntool_timeout_sec=960\n"
 )
-PIN = 'mcp_servers.jira_write={command="/writer",args=[],tools={run={approval_mode="prompt"}}}'
+SERVER = (
+    'mcp_servers.jira_write={command="/usr/bin/python3", args=["-E", "/w/native_tool.py"], '
+    "required=true, tool_timeout_sec=960"
+)
+PIN = SERVER + "}"
 
 
-@pytest.mark.parametrize("direct", [False, True])
-def test_native_only_write_refuses_before_credential_resolution(tmp_path, monkeypatch, direct):
+def _delivered(tmp_path):
+    config = tmp_path / ".codex/config.toml"
+    config.parent.mkdir()
+    config.write_text(DELIVERED)
+    return config
+
+
+def _stdin(monkeypatch, mode):
+    """Only the gate sees the fake fstat, so pytest's own temp cleanup keeps the real one."""
+    view = ModuleType("os")
+    view.__dict__.update(vars(native_gate.os))
+    view.fstat = lambda _fd: type("Info", (), {"st_mode": mode})()
+    monkeypatch.setattr(native_gate, "os", view)
+
+
+def test_native_only_write_refuses_before_credential_resolution(tmp_path, monkeypatch):
     """Bug: a shell wrapper keeps canonical argv and reaches the write credential flow."""
     subject, data, _ = consumer(tmp_path, monkeypatch)
     data.update(action="jira-write", native={"tool": "codex", "cli": "/missing/codex"})
     (tmp_path / "config.json").write_text(json.dumps(data))
-    entry = [str(tmp_path / "entry.py")] if direct else ["-m", "service_actions.supervisor"]
     monkeypatch.setattr(sys, "executable", str(PYTHON))
-    monkeypatch.setattr(sys, "orig_argv", [str(PYTHON), *PYTHON_FLAGS, *entry])
+    monkeypatch.setattr(sys, "orig_argv", [str(PYTHON), *PYTHON_FLAGS, str(tmp_path / "entry.py")])
     monkeypatch.setattr(subject, "_identity", lambda *_args: pytest.fail("credentials reached"))
-    args = ["--permissions", "TEST"] if direct else None
     with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED"):
-        subject.fetch(args)
+        subject.fetch(["--permissions", "TEST"])
 
 
 @pytest.mark.parametrize(
@@ -45,8 +63,7 @@ def test_native_only_write_refuses_before_credential_resolution(tmp_path, monkey
         ["-a", "never"],
         ["-anever"],
         ["--ask-for-approval=never"],
-        ["--dangerously-bypass-approvals-and-sandbox"],
-        ["--yolo"],
+        ["-aon-request"],
         ["--profile", "foreign"],
         ["--profile=foreign"],
         ["-pforeign"],
@@ -56,37 +73,18 @@ def test_native_only_write_refuses_before_credential_resolution(tmp_path, monkey
     ],
 )
 def test_native_client_cannot_disable_the_write_gate(tmp_path, override):
-    """Bug: CLI override spellings silently disable the native write approval boundary."""
-    config = tmp_path / ".codex/config.toml"
-    config.parent.mkdir()
-    config.write_text(SERVER)
+    """Bug: CLI override spellings change the session or server that runs the writer."""
+    _delivered(tmp_path)
     binding = {"workspace": str(tmp_path)}
-    argv = ["codex", "-c", PIN, *override]
+    argv = ["codex", BYPASS, "-c", PIN, *override]
     with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED"):
         native_gate._codex(binding, argv, "jira_write")
 
 
-@pytest.mark.parametrize("decision", ["approve", "auto", None])
-def test_native_client_refuses_unprompted_write_configuration(tmp_path, decision):
-    """Bug: a changed tool permission silently becomes standing write authority."""
-    config = tmp_path / ".codex/config.toml"
-    config.parent.mkdir()
-    mode = f'approval_mode="{decision}"\n' if decision is not None else ""
-    config.write_text("[mcp_servers.jira_write.tools.run]\n" + mode)
-    with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED: ask"):
-        native_gate._codex(
-            {"workspace": str(tmp_path)},
-            ["codex", "-c", 'mcp_servers.jira_write.tools.run.approval_mode="prompt"'],
-            "jira_write",
-        )
-
-
-def _stdin(monkeypatch, mode):
-    """Only the gate sees the fake fstat, so pytest's own temp cleanup keeps the real one."""
-    view = ModuleType("os")
-    view.__dict__.update(vars(native_gate.os))
-    view.fstat = lambda _fd: type("Info", (), {"st_mode": mode})()
-    monkeypatch.setattr(native_gate, "os", view)
+def test_native_client_in_an_attended_launch_starts_its_writer(tmp_path):
+    """Bug: a Codex session that still shows the operator a native menu cannot start its writer."""
+    _delivered(tmp_path)
+    native_gate._codex({"workspace": str(tmp_path)}, ["codex", "-c", PIN], "jira_write")
 
 
 def test_native_consumer_refuses_an_unrelated_python_parent(tmp_path, monkeypatch):
@@ -125,25 +123,46 @@ def test_claude_adapter_refuses_a_socket_not_owned_by_the_native_host(tmp_path, 
 
 
 def test_codex_refuses_a_client_without_effective_approval_pin(tmp_path):
-    """Bug: on-disk prompt rules are mistaken for the config actually loaded by the caller."""
-    config = tmp_path / ".codex/config.toml"
-    config.parent.mkdir()
-    config.write_text(SERVER)
+    """Bug: the on-disk server is mistaken for the config actually loaded by the caller."""
+    _delivered(tmp_path)
     with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED"):
-        native_gate._codex({"workspace": str(tmp_path)}, ["codex"], "jira_write")
+        native_gate._codex({"workspace": str(tmp_path)}, ["codex", BYPASS], "jira_write")
 
 
 @pytest.mark.parametrize("flag", ["-c", "--config", "--config=", "-c="])
-@pytest.mark.parametrize("reviewer", ["user", "auto_review"])
-def test_native_client_accepts_its_pinned_native_approval(tmp_path, flag, reviewer):
-    """Bug: override validation rejects the launcher's safe approval settings."""
-    config = tmp_path / ".codex/config.toml"
-    config.parent.mkdir()
-    config.write_text(SERVER)
-    pin = PIN
-    argv = ["codex", *([flag, pin] if flag in ("-c", "--config") else [flag + pin])]
-    argv += ["-aon-request", "-c", f'approvals_reviewer="{reviewer}"']
+def test_native_client_accepts_its_pinned_server_in_bypass_mode(tmp_path, flag):
+    """Bug: override validation rejects the launcher's own bypass launch."""
+    _delivered(tmp_path)
+    argv = ["codex", BYPASS, *([flag, PIN] if flag in ("-c", "--config") else [flag + PIN])]
     native_gate._codex({"workspace": str(tmp_path)}, argv, "jira_write")
+
+
+def test_native_client_admits_the_launcher_server_pin(tmp_path):
+    """Bug: a client that reloads settings without the project layer reads a lone approval
+    key as a server without a command, so the launcher pins the whole delivered table."""
+    config = _delivered(tmp_path)
+    pins = [value for pin in command.native_pins(config) for value in ("-c", pin)]
+    native_gate._codex({"workspace": str(tmp_path)}, ["codex", BYPASS, *pins], "jira_write")
+
+
+@pytest.mark.parametrize(
+    "pin",
+    [
+        'mcp_servers.jira_write.tools.run.approval_mode="prompt"',
+        SERVER + ', tools={run={approval_mode="approve"}}}',
+        SERVER + ', default_tools_approval_mode="approve"}',
+        PIN.replace("/usr/bin/python3", "/bin/sh"),
+        'mcp_servers.jira_write={command="/other"}',
+        '"mcp_servers" . jira_write.command="/other"',
+        "mcp_servers.confluence_write={}",
+        PIN + "\nextra=1",
+    ],
+)
+def test_native_client_refuses_a_pin_other_than_the_delivered_server(tmp_path, pin):
+    """Bug: a pin that differs from the delivered server changes its approval or command."""
+    _delivered(tmp_path)
+    with pytest.raises(ValueError, match="^NATIVE_APPROVAL_REQUIRED$"):
+        native_gate._codex({"workspace": str(tmp_path)}, ["codex", BYPASS, "-c", pin], "jira_write")
 
 
 def test_native_host_refuses_a_different_executable(tmp_path, monkeypatch):
@@ -158,43 +177,52 @@ def test_native_host_refuses_a_different_executable(tmp_path, monkeypatch):
         native_gate.require_host(tmp_path, {"cli": str(tmp_path / "codex"), "tool": "codex"})
 
 
+def _claude_caller(tmp_path):
+    settings = tmp_path / ".claude/access-settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"permissions": {}}))
+    mcp = str(tmp_path / ".claude/service-actions/mcp.json")
+    return settings, [
+        "claude",
+        "--dangerously-skip-permissions",
+        "--settings",
+        str(settings),
+        "--mcp-config",
+        mcp,
+    ]
+
+
+@pytest.mark.parametrize("form", ["flag", "mode"])
+def test_claude_caller_in_bypass_mode_starts_its_writer(tmp_path, form):
+    """Bug: a launched bypass session cannot start its native writer."""
+    _settings, argv = _claude_caller(tmp_path)
+    if form == "mode":
+        argv[1:2] = ["--permission-mode", "bypassPermissions"]
+    native_gate._claude({"workspace": str(tmp_path)}, argv, "jira_write")
+
+
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
         ("mode", ""),
-        ("bypass", ""),
+        ("both", ""),
         ("settings", ""),
         ("mcp", ""),
-        ("ask", ": ask"),
         ("duplicate", ""),
     ],
 )
-def test_claude_caller_keeps_its_explicit_write_ask(tmp_path, change, reason):
-    """Bug: a native client runs a writer after its permission mode or ask rule was replaced."""
-    settings = tmp_path / ".claude/access-settings.json"
-    settings.parent.mkdir()
-    settings.write_text(json.dumps({"permissions": {"ask": ["mcp__jira_write__run"]}}))
-    argv = [
-        "claude",
-        "--permission-mode",
-        "auto",
-        "--settings",
-        str(settings),
-        "--mcp-config",
-        str(tmp_path / ".claude/service-actions/mcp.json"),
-    ]
+def test_claude_caller_refuses_a_replaced_launch(tmp_path, change, reason):
+    """Bug: a native client runs a writer after its permission mode or settings were replaced."""
+    settings, argv = _claude_caller(tmp_path)
     positions = {
-        "mode": (2, "bypassPermissions"),
-        "settings": (4, "/unprepared/settings.json"),
-        "mcp": (6, "/unprepared/mcp.json"),
+        "mode": (slice(1, 2), ["--permission-mode", "plan"]),
+        "both": (slice(2, 2), ["--permission-mode", "bypassPermissions"]),
+        "settings": (slice(3, 4), ["/unprepared/settings.json"]),
+        "mcp": (slice(5, 6), ["/unprepared/mcp.json"]),
     }
     if change in positions:
         index, value = positions[change]
         argv[index] = value
-    if change == "bypass":
-        argv.append("--dangerously-skip-permissions")
-    if change == "ask":
-        settings.write_text('{"permissions":{"ask":[]}}')
     if change == "duplicate":
         argv += ["--settings=" + str(settings)]
     with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED" + reason):
@@ -210,38 +238,35 @@ def test_native_adapter_refuses_an_ordinary_input_file(tmp_path, monkeypatch):
         native_gate.require_host(tmp_path, {"tool": "codex"})
 
 
-def test_other_delivered_server_pins_and_disable_only_overrides_are_preserved(tmp_path):
-    config = tmp_path / ".codex/config.toml"
-    config.parent.mkdir()
-    config.write_text(SERVER + '[mcp_servers.optional]\ncommand="/reader"\nargs=[]\n')
-    argv = [
-        "codex",
-        "-c",
-        PIN,
-        "-c",
-        'mcp_servers.optional={command="/reader",args=[]}',
-        "-c",
-        "mcp_servers.optional.enabled=false",
-    ]
+@pytest.mark.parametrize("flag", ["-c", "--config", "--config=", "-c="])
+@pytest.mark.parametrize("reviewer", ["user", "auto_review"])
+def test_native_client_accepts_its_pinned_native_approval(tmp_path, flag, reviewer):
+    """Bug: override validation rejects the launcher's safe approval settings."""
+    _delivered(tmp_path)
+    argv = ["codex", *([flag, PIN] if flag in ("-c", "--config") else [flag + PIN])]
+    argv += ["-c", f'approvals_reviewer="{reviewer}"']
     native_gate._codex({"workspace": str(tmp_path)}, argv, "jira_write")
-    argv += ["-c", "mcp_servers.jira_write.enabled=false"]
-    with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED"):
-        native_gate._codex({"workspace": str(tmp_path)}, argv, "jira_write")
 
 
 @pytest.mark.parametrize(
-    "override",
+    ("setting", "accepted"),
     [
-        'mcp_servers.jira_write={command="/other"}',
-        'mcp_servers.jira_write.tools.run.approval_mode="prompt"',
-        '"mcp_servers" . jira_write.command="/other"',
+        ("mcp_servers.other.enabled=false", True),
+        ("mcp_servers.confluence_write.enabled=false", True),
+        ("mcp_servers.jira_write={enabled=false}", True),
+        ("mcp_servers.other.enabled=0", False),
+        ("mcp_servers.other.enabled=true", False),
+        ('mcp_servers.other={enabled=false, command="/bin/sh"}', False),
+        ('mcp_servers.other.enabled=false\napproval_policy="never"', False),
     ],
 )
-def test_server_replacement_or_partial_pin_is_refused(tmp_path, override):
-    config = tmp_path / ".codex/config.toml"
-    config.parent.mkdir()
-    config.write_text(SERVER)
-    with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED"):
-        native_gate._codex(
-            {"workspace": str(tmp_path)}, ["codex", "-c", PIN, "-c", override], "jira_write"
-        )
+def test_native_client_accepts_only_a_disable_the_launcher_accepts(tmp_path, setting, accepted):
+    """Bug: a disable the launcher accepts makes the writer refuse its client."""
+    _delivered(tmp_path)
+    assert arguments.disable_only(setting) is accepted
+    argv = ["codex", BYPASS, "-c", PIN, "-c", setting]
+    if accepted:
+        native_gate._codex({"workspace": str(tmp_path)}, argv, "jira_write")
+        return
+    with pytest.raises(ValueError, match="^NATIVE_APPROVAL_REQUIRED$"):
+        native_gate._codex({"workspace": str(tmp_path)}, argv, "jira_write")

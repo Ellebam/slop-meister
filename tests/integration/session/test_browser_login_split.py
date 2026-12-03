@@ -9,6 +9,7 @@ import pytest
 
 from slopmeister.session import browser_login as browser
 from slopmeister.session import browser_state as state
+from tests.support.browser_input import FAST
 
 HELPER = Path(__file__).resolve().parents[3] / "src/skills/browser-login/scripts/input.cjs"
 CODE = "001234"
@@ -83,7 +84,7 @@ def steps(monkeypatch, selectors, code=CODE):
 def run(monkeypatch, sizes, selectors, fault="none"):
     payload = {"action": "fill", "steps": steps(monkeypatch, selectors), "code": CODE}
     done = subprocess.run(
-        [node(), "-e", PAGE, str(HELPER), fault, json.dumps(sizes)],
+        [node(), "--require", str(FAST), "-e", PAGE, str(HELPER), fault, json.dumps(sizes)],
         input=json.dumps(payload),
         capture_output=True,
         text=True,

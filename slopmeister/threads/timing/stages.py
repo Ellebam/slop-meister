@@ -9,7 +9,24 @@ STAGES = (
     "tester", "ship", "diff-review", "fix-pass", "accept", "finalize",
 )  # fmt: skip
 RANK = {name: index for index, name in enumerate(STAGES)}
-CATEGORIES = ("model", "tool", "gate", "wait_process", "approval", "wait_operator")
+CATEGORIES = (
+    "model",
+    "tool",
+    "gate",
+    "wait_process",
+    "approval",
+    "wait_operator",
+    "wait_event",
+    "wait_unknown",
+)
+IDLE_CATEGORIES = {
+    "operator": "wait_operator",
+    "finalize": "wait_operator",
+    "relayed": "wait_operator",
+    "notify": "wait_process",
+    "event": "wait_event",
+    "unknown": "wait_unknown",
+}
 COMMAND_STAGE = {
     "review-plan": "plan-review",
     "tester-launch": "tester",
@@ -38,14 +55,18 @@ class _Machine:
     def on_turn(self, when: float, report: bool) -> str | None:
         if self.stage == "frame":
             return "answer"
-        tested = RANK[self.stage] >= RANK["tester"] and when >= self.reviewed
-        return "accept" if report and tested else None
+        return "accept" if report and self.tested(when) else None
+
+    def tested(self, when: float) -> bool:
+        return RANK[self.stage] >= RANK["tester"] and when >= self.reviewed
 
     def on_user(self, when: float, kind: str) -> str | None:
         self.answered = self.answered or kind == "operator"
         return "finalize" if kind == "finalize" else None
 
     def on_command(self, when: float, kind: str) -> str | None:
+        if kind == "handoff":
+            return "accept" if self.tested(when) else None
         if kind == "gate-full" and self.stage == "implement":
             return "proof"
         if kind in TEST_KINDS and self.stage == "plan-review" and self.plan_done:
@@ -104,13 +125,17 @@ def stage_changes(session: Session) -> list[tuple[float, str]]:
 
 def turns(session: Session) -> list[tuple[float, float, str]]:
     """Worker turns as start, end and the kind of message that started each."""
-    events = [(user.when, 0, user.kind, 0.0) for user in session.users if user.kind != "interrupt"]
+    events = [
+        (user.when, 0, user.source or user.kind, 0.0)
+        for user in session.users
+        if user.kind != "interrupt"
+    ]
     events += [(turn.end, 1, "end", turn.seconds) for turn in session.turns]
     found: list[tuple[float, float, str]] = []
     opened: tuple[float, str] | None = None
     for when, _, kind, seconds in sorted(events):
         if kind == "end":
-            start, starter = opened or (when - seconds, "operator")
+            start, starter = opened or (when - seconds, "unknown")
             found.append((min(start, when), when, starter))
             opened = None
             continue
@@ -139,8 +164,12 @@ def spans(session: Session) -> list[tuple[float, float, str]]:
     for begin, end, starter in sorted(turns(session)):
         begin = max(begin, previous)
         if begin > previous:
-            waited = "wait_process" if starter == "notify" else "wait_operator"
-            found.append((previous, begin, waited))
+            if starter in ("notice", "unknown") and any(
+                c.kind in ("review-plan", "review-diff") and c.start <= previous and c.end == begin
+                for c in session.commands
+            ):
+                starter = "notify"
+            found.append((previous, begin, starter if starter in IDLE_CATEGORIES else "unknown"))
         if end > begin:
             found.append((begin, end, "turn"))
         previous = max(previous, end)
@@ -149,7 +178,7 @@ def spans(session: Session) -> list[tuple[float, float, str]]:
 
 def _category(session: Session, base: str, middle: float) -> str:
     if base != "turn":
-        return base
+        return IDLE_CATEGORIES[base]
     if any(begin <= middle < end for begin, end in session.approvals):
         return "approval"
     kinds = {c.kind for c in session.commands if c.start <= middle < c.end}
@@ -182,4 +211,12 @@ def account(session: Session) -> dict:
         stage = ([name for at, name in changes if at <= when] or [changes[0][1]])[-1]
         tokens[stage][0] += taken
         tokens[stage][1] += written
-    return {"seconds": seconds, "tokens": tokens, "changes": changes}
+    waits = {
+        name: {"count": 0, "seconds": 0.0} for name in ("direct", "relayed", "event", "unknown")
+    }
+    for begin, end, kind in parts:
+        if kind != "turn":
+            source = {"operator": "direct", "finalize": "direct", "notify": "event"}.get(kind, kind)
+            waits[source]["count"] += 1
+            waits[source]["seconds"] += end - begin
+    return {"seconds": seconds, "tokens": tokens, "changes": changes, "waits": waits}

@@ -40,7 +40,7 @@ VAULT_SYNC, DOCUMENTS_SYNC, VAULT_SWEEP = "drive-sync-vault", "drive-sync-docume
 TIMERS = (VAULT_SYNC, DOCUMENTS_SYNC, VAULT_SWEEP)
 SYNC_COMMAND = ".local/bin/slopmeister-drive-sync"
 # Built once and never rebuilt, a rebuild is a new binary and macOS revokes its file-access
-# consent, see docs/vault-version-control.md.
+# consent, see docs/vault-history-macos.md.
 APPLET = ".vault-git/VaultCommit.app"
 APPLET_SCRIPT = (
     'do shell script "/bin/bash " & quoted form of (POSIX path of (path to home folder)) '
@@ -97,7 +97,7 @@ COMMON = (
     # Slopmeister's op, first on PATH because the dotfiles put ~/.local/bin first in every shell.
     # It picks the tier of a marked session's op run, see docs/1password-access.md.
     Entry("plots/home/bin/op", ".local/bin/op", EXEC),
-    # The permission prompt record of both tools, outside either tool's folder. It uses the op
+    # The permission prompt notice of both tools, outside either tool's folder. It uses the op
     # library, see slopmeister/session/prompt_record.py.
     Entry("plots/home/bin/slopmeister-prompt", ".local/bin/slopmeister-prompt", EXEC),
     Entry("slopmeister/__init__.py", f"{OP_LIBRARY}/slopmeister/__init__.py"),
@@ -110,6 +110,10 @@ COMMON = (
     Entry(
         "slopmeister/session/prompt_record.py",
         f"{OP_LIBRARY}/slopmeister/session/prompt_record.py",
+    ),
+    Entry(
+        "slopmeister/session/prompt_signal.py",
+        f"{OP_LIBRARY}/slopmeister/session/prompt_signal.py",
     ),
     Entry(
         "slopmeister/session/memory_guard.py",
@@ -146,10 +150,6 @@ COMMON = (
         ".vault-git/lib/slopmeister_vault/conflicts.py",
     ),
     Entry("slopmeister/vault/runtime/obsidian.py", ".vault-git/lib/slopmeister_vault/obsidian.py"),
-    Entry(
-        "slopmeister/vault/runtime/retro_legacy.py",
-        ".vault-git/lib/slopmeister_vault/retro_legacy.py",
-    ),
     Entry("slopmeister/vault/runtime/exclude", ".vault-git/lib/slopmeister_vault/exclude"),
     Entry("slopmeister/vault/runtime/exclude", f"{VAULT_REPOSITORY}/info/exclude"),
 )

@@ -1,29 +1,11 @@
 """Portable vault lint contracts over disposable notes."""
 
-import os
 from pathlib import Path
-import subprocess
 
 import pytest
 
 from slopmeister.vault.runtime import lint
-
-ROOT = Path(__file__).resolve().parents[3]
-COMMAND = [str(ROOT / "bin/slopmeister"), "vault", "lint"]
-
-
-def run(vault: Path, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        COMMAND + list(args),
-        env={
-            **os.environ,
-            "HOME": str(vault.parent / "home"),
-            "SLOPMEISTER_VAULT": str(vault),
-        },
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
+from tests.support.vault_lint import run
 
 
 def test_area_resolves_supported_links_and_reports_only_broken_routes(tmp_path: Path) -> None:

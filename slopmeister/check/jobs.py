@@ -56,37 +56,11 @@ def wait_unreaped(
         time.sleep(POLL_INTERVAL)
 
 
-def stop_group(process: subprocess.Popen, *, anchored: bool = False) -> None:
-    if anchored:
-        _stop_anchored_group(process)
-        return
-    owned = _group_identities(process.pid)
-    if not owned:
-        return
-    if process.poll() is None:
-        _signal(process.pid, signal.SIGTERM, group=True)
-        deadline = time.monotonic() + GROUP_STOP_TIMEOUT / 2
-        while ownership.identity(process.pid) and time.monotonic() < deadline:
-            time.sleep(POLL_INTERVAL)
-        if any(_group_identities(process.pid).values()):
-            _signal(process.pid, signal.SIGKILL, group=True)
-        process.wait(timeout=GROUP_STOP_TIMEOUT / 2)
-        return
-    for pid, start in owned.items():
-        if start and ownership.identity(pid) == start:
-            _signal(pid, signal.SIGKILL)
-    deadline = time.monotonic() + GROUP_STOP_TIMEOUT / 2
-    while (
-        any(start and ownership.identity(pid) == start for pid, start in owned.items())
-        and time.monotonic() < deadline
-    ):
-        time.sleep(POLL_INTERVAL)
-
-
-def _stop_anchored_group(process: subprocess.Popen) -> None:
+def stop_group(process: subprocess.Popen) -> None:
+    """Stop the owned group while its unreaped leader still reserves the group ID."""
     deadline = time.monotonic() + GROUP_STOP_TIMEOUT
     if ownership.identity(process.pid):
-        _signal(process.pid, signal.SIGTERM, group=True)
+        _signal(process.pid, signal.SIGTERM)
         graceful = min(deadline, time.monotonic() + GROUP_STOP_TIMEOUT / 2)
         while _group_identities(process.pid) and time.monotonic() < graceful:
             time.sleep(POLL_INTERVAL)
@@ -95,7 +69,7 @@ def _stop_anchored_group(process: subprocess.Popen) -> None:
             raise RuntimeError(
                 f"owned process group {process.pid} still active: {sorted(remaining)}"
             )
-        _signal(process.pid, signal.SIGKILL, group=True)
+        _signal(process.pid, signal.SIGKILL)
         time.sleep(POLL_INTERVAL)
     getattr(process, "reap", process.wait)(timeout=max(POLL_INTERVAL, deadline - time.monotonic()))
 
@@ -117,9 +91,9 @@ def _group_identities(group_id: int) -> dict[int, str | None]:
     return owned
 
 
-def _signal(pid: int, signum: signal.Signals, *, group: bool = False) -> None:
+def _signal(pid: int, signum: signal.Signals) -> None:
     try:
-        (os.killpg if group else os.kill)(pid, signum)
+        os.killpg(pid, signum)
     except ProcessLookupError:
         pass
     except PermissionError as error:
@@ -136,9 +110,9 @@ def _cleanup(root: Path, stream) -> bool:
     return True
 
 
-def _stop_child(process: subprocess.Popen, stream, *, anchored: bool = False) -> None:
+def _stop_child(process: subprocess.Popen, stream) -> None:
     try:
-        stop_group(process, anchored=anchored)
+        stop_group(process)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         stream.write(f"cleanup failed: {error}\n")
 
@@ -185,15 +159,15 @@ def _run_child(launch: Launch, context: Context) -> int:
         context.active[check.id] = process
     try:
         if not wait_unreaped(process, limit, context.cancelled):
-            _stop_child(process, launch.stream, anchored=True)
+            _stop_child(process, launch.stream)
             return EXIT_UNSTARTED
         return process.wait()
     except subprocess.TimeoutExpired:
         print(f"Check exceeded its {limit}-second execution limit.", file=launch.stream, flush=True)
-        _stop_child(process, launch.stream, anchored=True)
+        _stop_child(process, launch.stream)
         return EXIT_TIMEOUT
     except BaseException:
-        _stop_child(process, launch.stream, anchored=True)
+        _stop_child(process, launch.stream)
         raise
     finally:
         with context.lock:

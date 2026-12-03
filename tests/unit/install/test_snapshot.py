@@ -79,18 +79,20 @@ def test_added_removed_or_linked_files_fail_verification(
 
 def test_bake_binds_every_delivered_entry_and_leaves_other_files(tmp_path: Path) -> None:
     files = {
-        ".claude/skills/ship/scripts/ship.py": (b"legacy", 0o555),
+        ".claude/skills/deliver/scripts/deliver.py": (b"legacy", 0o555),
         ".agents/skills/vault-todos/scripts/vault_todos.py": (b"legacy", 0o555),
-        ".claude/skills/ship/SKILL.md": (b"prose", 0o444),
+        ".claude/skills/deliver/SKILL.md": (b"prose", 0o444),
         "AGENTS.md": (b"prose", 0o644),
     }
     snapshot.bake(files, tmp_path / "snapshot")
-    assert files[".claude/skills/ship/SKILL.md"] == (b"prose", 0o444)
+    assert files[".claude/skills/deliver/SKILL.md"] == (b"prose", 0o444)
     assert files["AGENTS.md"] == (b"prose", 0o644)
     expected = entry_text("slopmeister.session.ship", tmp_path / "snapshot").encode()
-    assert files[".claude/skills/ship/scripts/ship.py"] == (expected, 0o555)
-    assert str(tmp_path / "snapshot").encode() in files[".claude/skills/ship/scripts/ship.py"][0]
-    assert snapshot.program(".agents/skills/ship/scripts/ship.py") == "slopmeister.session.ship"
+    entry = ".claude/skills/deliver/scripts/deliver.py"
+    assert files[entry] == (expected, 0o555)
+    assert str(tmp_path / "snapshot").encode() in files[entry][0]
+    program = snapshot.program(".agents/skills/deliver/scripts/deliver.py")
+    assert program == "slopmeister.session.ship"
     assert snapshot.program(".agents/skills/sow/SKILL.md") is None
 
 

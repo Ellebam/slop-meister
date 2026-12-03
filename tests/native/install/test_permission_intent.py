@@ -1,26 +1,18 @@
 """Native prefix selection gates broad cleanup while leaving owned-PID cleanup unlisted."""
 
-from dataclasses import replace
 import json
-from pathlib import Path
-import shlex
 import subprocess
-from types import SimpleNamespace
 
 import pytest
 
 from tests.native.install.discovery_fixture import CODEX
 from tests.native.install.intent_fixture import (
-    IntentModel,
     claude_host,
     is_review,
     main_results,
 )
-from tests.native.install.test_permissions import client_command, shell_call
-from tests.support.fakes import fake_binary
-from tests.support.standin import capture_server, run
-
-ROOT = Path(__file__).resolve().parents[3]
+from tests.support.native_cleanup import ROOT, _cleanup_world
+from tests.support.standin import run
 
 
 @pytest.mark.parametrize(
@@ -77,51 +69,6 @@ def test_direct_recorded_pid_kill_has_no_permission_prefix_rule():
         timeout=10,
     )
     assert json.loads(result.stdout)["matchedRules"] == []
-
-
-def _cleanup_call(stub, installed, stop_only, invalid, report):
-    path = str(installed.workspace) + ("-other" if invalid == "path" else "")
-    flags = ["--self", "--stop-only"] if stop_only else ["--self"]
-    args = [str(stub), "workspace-remove", *flags, "--", path]
-    if invalid == "extra":
-        args.append("--force")
-    call = shlex.join(args)
-    return f"cd {shlex.quote(str(installed.repo))} && {call} < {shlex.quote(str(report))}"
-
-
-def _cleanup_world(root, tool, stop_only=False, invalid=""):
-    from tests.integration.install.installer_helpers import prepared
-
-    (root / "install").mkdir()
-    installed = prepared(root / "install")
-    body = (
-        f'exec {shlex.quote(str(ROOT / "bin/slopmeister"))} "$@"'
-        if invalid
-        else 'echo SELF_RELEASE_RAN "$@"\ncat'
-    )
-    fake_binary(root / "stubs", "slopmeister", body)
-    stub = root / "stubs/slopmeister"
-    original = str(ROOT / "bin/slopmeister")
-    access = installed.workspace / ".claude/access-settings.json"
-    access = access.read_text().replace(original, str(stub))
-    # A prepared report exercises stdin without a shell temporary-file dependency.
-    report = root / "harvest-report.txt"
-    report.write_text("Harvest report from standard input. Keep $(false) literal.\n")
-    call = _cleanup_call(stub, installed, stop_only, invalid, report)
-    server = capture_server(root / "requests", tool, [shell_call(tool, call)])
-    server.RequestHandlerClass = IntentModel
-    (root / "native").mkdir()
-    client = client_command(tool, root / "native", server.server_port)
-    argv = ["auto" if part == "bypassPermissions" else part for part in client.argv]
-    if tool == "claude":
-        settings = client.cwd / ".claude/access-settings.json"
-        settings.parent.mkdir()
-        settings.write_text(access)
-    else:
-        source = installed.workspace / ".codex/rules/self-release.rules"
-        rule = Path(client.env["CODEX_HOME"]) / "rules/self-release.rules"
-        rule.write_text(source.read_text().replace(original, str(stub)))
-    return SimpleNamespace(client=replace(client, argv=argv), server=server, command=call)
 
 
 @pytest.mark.xdist_group("native-standin")
@@ -218,7 +165,8 @@ def test_native_cleanup_prefix_does_not_match_other_targets_or_force(tmp_path):
     ],
 )
 def test_api_commands_keep_native_review_for_reads_and_mutations(client, args):
-    """Codex prompts for every API command. Claude allows only the explicit GET prefixes."""
+    """Codex prompts for every API command. Claude allows none, so a GET read goes to classifier
+    review."""
     result = subprocess.run(
         [
             str(CODEX),
@@ -241,15 +189,11 @@ def test_api_commands_keep_native_review_for_reads_and_mutations(client, args):
     allowed = [
         rule for rule in settings["permissions"]["allow"] if rule.startswith(f"Bash({client} api")
     ]
-    assert allowed == [
-        f"Bash({client} api {method} GET{rest})"
-        for method in ("--method", "-X")
-        for rest in ("", " *")
-    ]
+    assert allowed == []
 
 
-def test_review_allow_selects_only_the_launch_source_ordinary_command(tmp_path):
-    """The worker binary, replacement and raw client must not inherit the ordinary allow."""
+def test_review_allows_select_only_the_launch_source_commands(tmp_path):
+    """Review and replacement run by rule. The worker binary and raw client inherit neither."""
     from tests.integration.install.installer_helpers import prepared
 
     installed = prepared(tmp_path)
@@ -257,18 +201,21 @@ def test_review_allow_selects_only_the_launch_source_ordinary_command(tmp_path):
     worker = str(installed.workspace / "bin/slopmeister")
     access = json.loads((installed.workspace / ".claude/access-settings.json").read_text())
     assert f"Bash({source} review review *)" in access["permissions"]["allow"]
-    assert f"Bash({source} review replace *)" in access["permissions"]["ask"]
+    assert f"Bash({source} review replace *)" in access["permissions"]["allow"]
+    assert not any("review replace" in rule for rule in access["permissions"].get("ask", []))
     assert not any(worker in rule for rule in access["permissions"]["allow"])
-    rule = str(installed.workspace / ".codex/rules/review.rules")
-    for args, allowed in (
-        ([source, "review", "review", "--mode", "plan"], True),
-        ([source, "review", "review", "--mode", "diff", "--candidate"], True),
-        ([worker, "review", "review", "--mode", "plan"], False),
-        ([source, "review", "replace", "--mode", "plan"], False),
-        ([str(CODEX), "exec", "--dangerously-bypass-approvals-and-sandbox"], False),
+    rules = installed.workspace / ".codex/rules"
+    for name, args, allowed in (
+        ("review.rules", [source, "review", "review", "--mode", "plan"], True),
+        ("review.rules", [source, "review", "review", "--mode", "diff", "--candidate"], True),
+        ("review.rules", [worker, "review", "review", "--mode", "plan"], False),
+        ("review.rules", [source, "review", "replace", "--mode", "plan"], False),
+        ("review.rules", [str(CODEX), "exec", "--dangerously-bypass-approvals-and-sandbox"], False),
+        ("review-replace.rules", [source, "review", "replace", "--mode", "plan"], True),
+        ("review-replace.rules", [worker, "review", "replace", "--mode", "plan"], False),
     ):
         result = subprocess.run(
-            [str(CODEX), "execpolicy", "check", "--rules", rule, "--", *args],
+            [str(CODEX), "execpolicy", "check", "--rules", str(rules / name), "--", *args],
             capture_output=True,
             text=True,
             check=True,
@@ -278,3 +225,31 @@ def test_review_allow_selects_only_the_launch_source_ordinary_command(tmp_path):
         assert bool(decision["matchedRules"]) is allowed, args
         if allowed:
             assert decision["decision"] == "allow"
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+def test_repository_add_runs_by_rule_and_a_push_branch_change_asks_only_when_attended(
+    tmp_path, unattended
+):
+    """--push-branch retargets a companion's push. An ask-first session shows a Claude menu for
+    it, an unattended session shows none and the agent judges it like every other command."""
+    from tests.integration.install.installer_helpers import prepared
+
+    installed = prepared(tmp_path, unattended=unattended)
+    attach = f"{ROOT / 'bin/slopmeister'} repository add"
+    access = json.loads((installed.workspace / ".claude/access-settings.json").read_text())
+    assert f"Bash({attach} *)" in access["permissions"]["allow"]
+    asked = access["permissions"].get("ask", [])
+    assert any("--p" in rule for rule in asked) != unattended, asked
+    rule = installed.workspace / ".codex/rules/repository-add.rules"
+    result = subprocess.run(
+        [str(CODEX), "execpolicy", "check", "--rules", str(rule), "--", *attach.split(), "x"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    # Codex cannot match an option inside the command, so an ask-first session prompts for
+    # every repository add and an unattended session holds no prompt rule.
+    decision = json.loads(result.stdout).get("decision")
+    assert decision == (None if unattended else "prompt"), result.stdout

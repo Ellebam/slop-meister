@@ -2,8 +2,8 @@
 
 import pytest
 
-from tests.integration.workstation.test_doctor import healthy, results
 from tests.support.fakes import fake_binary
+from tests.support.workstation import healthy, results
 
 
 @pytest.mark.parametrize("path_client", [True, False])

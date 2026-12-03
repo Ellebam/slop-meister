@@ -3,23 +3,31 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import fcntl
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
-import subprocess
+import sys
 
-from slopmeister.errors import SlopmeisterError
 from slopmeister.install.check import state_directory
-from slopmeister.launch import arguments, terminal
-from slopmeister.launch.command import saved_run
-from slopmeister.launch.model import REPORT, ROOT, Launch, die, plain
-from slopmeister.launch.workspace import session_root
+from slopmeister.launch import manager_route, terminal
+from slopmeister.launch.model import (
+    CLAUDE_PROCESS,
+    CODEX_PROCESS,
+    REPORT,
+    ROOT,
+    Launch,
+    die,
+    plain,
+)
+from slopmeister.launch.workspace import git, session_root
 from slopmeister.opencode import native
 from slopmeister.paths import plot_declarations
 from slopmeister.plots import load_all, query
-from slopmeister.session import prompt_record
+from slopmeister.session import prompt_record, repositories
+from slopmeister.threads import occupants
 from slopmeister.workstation.kickoff import MODE_LINES, MODES
 
 DIST = ROOT / "dist"
@@ -56,7 +64,8 @@ def policy(launch: Launch) -> None:
     except (ValueError, OSError) as error:
         raise plain(str(error)) from error
     target = declared.get("target", {})
-    launch.service_actions = bool(target.get("service_actions"))
+    launch.cheap_allowed = target.get("cheap_tier") == "on"
+    launch.unattended = target.get("unattended") is True
     repository = target.get("repository", {})
     if launch.tool == "opencode" and repository:
         for permission in ("commit", "shipping"):
@@ -66,30 +75,46 @@ def policy(launch: Launch) -> None:
                     "is deny; use Claude or Codex, see docs/opencode.md"
                 )
     _shape(launch, repository.get("default", ""))
-    launch.git_prompts = not launch.directory and (
-        repository.get("commit") == "deny" or repository.get("shipping", "deny") != "allow"
-    )
-    launch.approval_required = (
-        launch.service_actions or launch.git_prompts or bool(launch.proof_for)
-    )
 
 
 def saved_roles(launch: Launch) -> None:
-    """Redispatch keeps a proof session's native approval, so its arguments are checked again,
-    and a managed worker's manager inbox, so its prompts still reach the manager."""
+    """Redispatch keeps a managed worker's live manager route, which a new --managed-by sets or
+    replaces."""
     state, _ = state_directory(launch.wt)
     record = state / "state.json"
     saved = json.loads(record.read_text()) if record.is_file() and not record.is_symlink() else {}
-    if saved.get("proof_owner"):
-        launch.approval_required = True
-        arguments.check_tool_arguments(launch)
     run = saved.get("manager_run")
-    if isinstance(run, str) and prompt_record.ROUTE.fullmatch(run):
-        launch.manager_run = run
+    if launch.managed_by:
+        # Only a plain worker has a route, so a proof session never gains one.
+        if saved.get("proof_owner"):
+            raise die("--managed-by on a redispatch binds a plain worker; this is a proof session")
+    elif isinstance(run, str) and prompt_record.ROUTE.fullmatch(run):
+        if manager_route.live(run):
+            launch.manager_run = run
+        else:
+            print(
+                f"plot-session: saved manager route {run} is not live; prompts wait in the "
+                "terminal until a redispatch passes --managed-by",
+                file=sys.stderr,
+            )
+
+
+def save_route(launch: Launch) -> None:
+    """After closure, a new --managed-by replaces only the saved route, under the lock a
+    repository add holds, so a companion it registers meanwhile stays recorded."""
+    if not launch.managed_by:
+        return
+    state, _ = state_directory(launch.wt)
+    with (state / "repositories.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved = json.loads((state / "state.json").read_text())
+        saved["manager_run"] = launch.manager_run
+        repositories.save(state / "state.json", saved)
 
 
 def owners(launch: Launch) -> None:
-    """A proof owner's terminal and a manager's inbox come only from their own launch records.
+    """A proof owner's terminal comes only from its own launch record, and a manager bot only
+    from its host's Orca bot list.
 
     That binds a proof session to its owner's instance, and a prompt notice never takes an
     address from kickoff or issue text.
@@ -103,16 +128,7 @@ def owners(launch: Launch) -> None:
             )
         launch.proof_handle = handle
     if launch.managed_by:
-        try:
-            run = saved_run(launch.state_dir / f"{launch.managed_by}.run")
-        except SlopmeisterError, OSError:
-            run = None
-        if run is None:
-            raise die(
-                f"--managed-by {launch.managed_by} needs that session's inbox record; "
-                "launch the manager first"
-            )
-        launch.manager_run = run
+        launch.manager_run = manager_route.resolve(launch.managed_by)
 
 
 def declaration(launch: Launch) -> None:
@@ -126,16 +142,14 @@ def declaration(launch: Launch) -> None:
 
 
 def repository(launch: Launch) -> None:
-    """Require the supplied repository root before fetching an issue or preparing a worktree."""
+    """Require the supplied clone root before fetching an issue or preparing a worktree."""
     if launch.directory:
         return
     home = os.environ.get("HOME", "")
     spelled = home + launch.repo_arg[1:] if launch.repo_arg.startswith("~") else launch.repo_arg
     if not os.path.isdir(spelled):
         raise die(f"target repository not found: {launch.repo_arg}")
-    top = subprocess.run(
-        ["git", "-C", spelled, "rev-parse", "--show-toplevel"], capture_output=True, text=True
-    )
+    top = git(Path(spelled), "rev-parse", "--show-toplevel")
     if (
         top.returncode
         or not top.stdout.strip()
@@ -175,12 +189,19 @@ def rendered(launch: Launch) -> None:
             )
 
 
-def name_lookup(launch: Launch) -> int:
-    """pgrep's status for the session name, boundary-anchored so wt1 never matches inside wt10."""
-    if _recorded_handle(launch.orca_file) is not None:
-        return 0
-    pattern = f"remote-control={launch.name}($| )"
-    return subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode
+def name_lookup(launch: Launch) -> bool:
+    """Whether a live process or the launcher's own live terminal record carries this name."""
+    if occupants.matching(CLAUDE_PROCESS.format(name=launch.name)):
+        return True
+    # A Codex process carries no name, so its launch record is what a duplicate would replace.
+    return _recorded_handle(launch.orca_file) is not None
+
+
+def _recorded_handle(record: Path) -> str | None:
+    """The live Orca terminal a launch record names, or None."""
+    handle = "" if record.is_symlink() or not record.is_file() else record.read_text().strip()
+    live = terminal.terminals() if handle else None
+    return handle if live is not None and handle in live else None
 
 
 def staged_file(launch: Launch, supplied: str = "") -> None:
@@ -215,9 +236,12 @@ def require_slot(launch: Launch, argv: Sequence[str]) -> None:
     if query.query(plot_declarations(), launch.plot, "slots") == "none\t-\t-":
         return
     options = next((number for number, arg in enumerate(argv) if arg.startswith("--")), len(argv))
-    tail = argv[options:]
+    tail = list(argv[options:])
     if launch.extra:
         tail = tail[: -(len(launch.extra) + 1)]
+    if "--tier" in tail:
+        # The retry repeats the redacted reason, never a credential typed into it.
+        tail[tail.index("--tier") + 2] = launch.tier_reason
     retry = shlex.join(["task", "slot:up", "--", str(launch.repo), launch.plot, launch.name, *tail])
     instruction = (
         "\nPipe the same kickoff on stdin again." if not (launch.issue or launch.note) else ""
@@ -232,8 +256,7 @@ def require_slot(launch: Launch, argv: Sequence[str]) -> None:
 
 
 def codex_clients() -> set[int]:
-    found = subprocess.run(["pgrep", "-f", "codex --no-daemon"], capture_output=True, text=True)
-    return {int(pid) for pid in found.stdout.split()}
+    return set(occupants.matching(CODEX_PROCESS))
 
 
 def binaries(launch: Launch) -> None:
@@ -253,10 +276,3 @@ def binaries(launch: Launch) -> None:
     if not os.access(launch.codex_bin, os.X_OK):
         raise die(f"codex not found at {launch.codex_bin}" + REPORT)
     launch.codex_baseline = codex_clients()
-
-
-def _recorded_handle(record: Path) -> str | None:
-    """The live Orca terminal a launch record names, or None."""
-    handle = "" if record.is_symlink() or not record.is_file() else record.read_text().strip()
-    live = terminal.terminals() if handle else None
-    return handle if live is not None and handle in live else None

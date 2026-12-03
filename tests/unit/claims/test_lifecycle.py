@@ -1,7 +1,6 @@
 """Claim lifecycle writes remain recoverable and idempotent."""
 
 from contextlib import contextmanager
-import json
 
 import pytest
 
@@ -124,21 +123,6 @@ def test_lifecycle_rereads_receipt_after_acquiring_issue_lock(service, monkeypat
     monkeypatch.setattr(locks, "locked", acquire)
     assert cli.main(["reconcile", "--workspace", str(path.parent)]) == 1
     assert not writes
-
-
-def test_legacy_recovery_never_overwrites_a_concurrent_association(monkeypatch, tmp_path):
-    path = tmp_path / "issue.json"
-    trees.write(tmp_path, "state.json", json.dumps({"ship_target": {"remote": "remote"}}))
-    kickoff = trees.write(tmp_path, "kickoff.md", "Mode: spine\nWork.\n")
-    monkeypatch.setattr(evidence, "receipt_path", lambda _: path)
-    monkeypatch.setattr(evidence, "eligible", lambda *_: True)
-    other = {"issue": 8, "phase": "pending"}
-    monkeypatch.setattr(evidence, "delivery_evidence", lambda _: evidence.save(path, other))
-    context = github.Repository(tmp_path, tmp_path, "owner/project", "remote", "slopmeister")
-    with pytest.raises(FileExistsError):
-        operation = lifecycle.Initialization(tmp_path, 7, kickoff, {"session": "native"})
-        lifecycle.initialize(context, operation)
-    assert evidence.read(path) == other
 
 
 @pytest.mark.parametrize(

@@ -14,32 +14,36 @@ from tests.support.repos import git
         (["--model", "-bad"], "--model requires a nonempty value"),
         (["--tool", "codex", "--", "-cproject_root_markers=[]"], "override Slopmeister-owned"),
         (["--tool", "bogus"], "--tool must be claude, codex or opencode"),
-        (["--tool", "claude", "--", "--session-id=other"], "override Slopmeister-owned"),
-        (["--tool", "claude", "--", "--tools=Read"], "override Slopmeister-owned"),
-        (["--tool", "claude", "--", "--cloud"], "override Slopmeister-owned"),
-        (["--tool", "codex", "--", "resume"], "override Slopmeister-owned"),
+        (
+            ["--", "--allowedTools", "Bash"],
+            "override Slopmeister-owned configuration: --allowedTools",
+        ),
+        (
+            ["--", "--session-id", "11111111-1111-4111-8111-111111111111"],
+            "override Slopmeister-owned configuration: --session-id",
+        ),
+        (
+            ["--tool", "codex", "--", "resume", "--last"],
+            "override Slopmeister-owned configuration: resume",
+        ),
+        (
+            ["--tool", "codex", "--", "--search", "fork", "--last"],
+            "override Slopmeister-owned configuration: fork",
+        ),
     ],
 )
-def test_argument_refusal_precedes_fetch_and_preparation(tmp_path, tail, message):
+@pytest.mark.parametrize("plot", ["example-client", "slopmeister"])
+def test_argument_refusal_precedes_fetch_and_preparation(tmp_path, tail, message, plot):
     """Bug: a bad argument fetches a private issue or leaves a half-prepared worktree."""
     world = machine(tmp_path)
     repo = target(tmp_path / "repo")
-    plot = world.root / "plots/example-client/plot.toml"
-    plot.write_text(plot.read_text().replace('tasks = "manual"', 'tasks = "github"'))
+    declaration = world.root / "plots/example-client/plot.toml"
+    declaration.write_text(declaration.read_text().replace('tasks = "manual"', 'tasks = "github"'))
     gh = tmp_path / "bin/gh"
     gh.write_text(f"#!/bin/sh\ntouch {tmp_path / 'fetched'}\n")
     gh.chmod(0o755)
     before = snapshot(repo), snapshot(world.claude)
-    result = launch(
-        world,
-        str(repo),
-        "example-client",
-        "example-client-refused",
-        "--issue",
-        "7",
-        *tail,
-        ok=False,
-    )
+    result = launch(world, str(repo), plot, f"{plot}-refused", "--issue", "7", *tail, ok=False)
     assert message in result.stderr
     assert not (tmp_path / "fetched").exists()
     assert (snapshot(repo), snapshot(world.claude)) == before

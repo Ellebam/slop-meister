@@ -1,7 +1,8 @@
 """Where spine worker sessions on this machine spent their time, by stage and by who waited."""
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import closing
 import glob
 import json
 import os
@@ -9,18 +10,31 @@ from pathlib import Path
 import socket
 import sys
 
-from slopmeister.threads.timing import claude, codex, live
+from slopmeister import paths
+from slopmeister.threads.timing import claude, codex, history, live
 from slopmeister.threads.timing.events import Command, Session, epoch
-from slopmeister.threads.timing.report import row, summary, table
+from slopmeister.threads.timing.records import ReadLimit, records
+from slopmeister.threads.timing.report import PRIVATE_SESSION, row, summary, table
 
 LIMITS = """\
 Each line carries timings, counts and the session name, never text from a log.
 For several machines, run --since on each and pipe all lines into one --table.
+Names matching the private rules appear as "private session" in --since output.
+If the rules are unavailable, every nonempty session and repository name is masked.
+A session record over the native read limit is left out, and stderr says how many.
+The declared plot is a separate label. An unmatched or unsafe plot is null.
+
+Idle gaps are grouped by the event that resumed the worker: direct input, a marked
+operator relay, a recorded process or resource event, or unknown. A notice alone
+leaves the source unknown. This describes the observed end of the gap. The record
+cannot establish who was responsible for its whole duration. idle_waits gives gap
+counts and seconds. These seconds are already in the stage totals. wait_operator
+includes direct and relayed input. Earlier rows lack the source breakdown.
 
 Stages follow actions: the first turn end, the plan review command, the first source
-edit, the first full gate, the test guide file, a saved tester run, the ship command,
-the diff review command, the closing report and the operator's harvest or finalize.
-The historical finalize event name is retained.
+edit, the first full gate, the test guide file, a saved tester run, the deliver command,
+the diff review command, the closing report or a mailed handoff whose subject says
+ready, handoff or done, and the operator's harvest order.
 
 Limits. The line between implement and proof is approximate. A review launched from a
 script is not seen. A full gate is recognized as `task check` or `slopmeister check`
@@ -35,13 +49,17 @@ go that ask for an explanation, H halts.
 LIVE_LIMITS = """\
 Live JSON contract (--live).
 One line per connected local Claude Code or Codex session, including idle sessions
-waiting for an answer. Closed and orphaned terminals are excluded. Inventory failure
+waiting for an answer. A terminal that names no agent stays in when its workspace has a
+launcher identity, with that identity's tool, or tool null and state unknown when the
+identity cannot be confirmed. Closed and orphaned terminals are excluded. Inventory failure
 exits nonzero with a generic diagnostic, never a successful empty reading.
 
 session is an opaque identifier for one local terminal and workspace/tool task.
 name, host, plot and tool identify the session. --host keeps its existing label
-meaning. manager_host and manager group workers by an explicit manager host/Run in
-their initial kickoff. Unsupported or conflicting routes stay null. Rows sort by
+meaning. manager_host and manager group workers by the Run or bot address in the first
+sentence of a "- Manager" line of their kickoff, with the host it names or null. A
+redispatch, also to the other tool, keeps an earlier kickoff's manager of the same
+workspace. Missing or conflicting routes stay null. Rows sort by
 manager then session. No relationship is inferred from similar session names.
 
 state is known or unknown. stage is one of resume, frame, answer, plan-review,
@@ -52,7 +70,7 @@ in the 30-day history window. step_started_at and step_seconds cover the current
 stage. observed_at is this reading's time. last_activity_at is the native record's
 last timestamp. Times are UTC epoch seconds. Durations are seconds.
 
-extra_rounds counts repeated observed review/ship rounds, retries after failed
+extra_rounds counts repeated observed review and delivery rounds, retries after failed
 checks, and resumptions after reported halts. Ordinary tool calls are not rounds.
 It is null when records are unknown. Historical stage detection remains approximate.
 
@@ -60,17 +78,55 @@ expected_finish_at = step_started_at + median historical seconds from the same
 plot/stage to the acceptance-ready delivery handoff. An overdue estimate is not
 clamped. It is null with no samples or at/after handoff. estimate_sessions counts
 distinct earlier workspace/tool tasks, excluding every live task. Redispatch
-fragments count once. Only handoffs from the last 30 days contribute. History is
-preselected by declared plot, worker metadata and spine kickoff, then bounded to
-10 seconds and 10,000 eligible worker records. Unavailable history gives null
-estimate_sessions and unknown state before handoff. Sessions at/after handoff
+fragments count once. Only handoffs from the last 30 days contribute.
+
+step_usual_seconds is the median seconds the same plot's earlier sessions spent in
+the current stage, from entering it to entering a later stage, over those with a
+handoff in the last 30 days. step_usual_sessions counts them. With no samples the
+seconds are null and the count is 0. finalize has no later stage, so it has none.
+
+History is preselected by declared plot, worker metadata and spine kickoff, read
+newest first, then bounded to 10 seconds and 10,000 eligible worker records. A bound
+that stops the read leaves the estimates on the records read so far. When it stops
+before any sample, estimate_sessions, step_usual_sessions and the seconds are null
+and state is unknown before handoff. Sessions at/after handoff
 remain known. No usable completed samples gives zero. Native reads have a
 10-second deadline and 8 MiB line limit. Finished records do not parse live call
 starts or decode unused duplicate tool payloads. Their timestamps are retained.
 
+ticket is the session's issue from its launcher receipt as owner/repository#number,
+lowercase. It is null without a readable receipt, and then only the bot's rewrite of
+lanes.json at launch keeps that ticket out of the queued rows.
+
+Queued rows (--live --queued) follow the session rows. Each has kind "queued", which
+session rows do not have, and host, manager, lane, position, ticket, plot, state,
+expected_seconds, estimate_sessions and observed_at. They describe tickets that a bot
+on this host plans and no live session here runs, one row per ticket in lane order.
+manager is the bot address bot:<name> from Orca's local bot list. position counts from
+1 in its lane. expected_seconds is the median seconds from start to the
+acceptance-ready handoff of earlier same-plot sessions with a handoff in the last 30
+days, excluding live tasks, and estimate_sessions counts them. With no samples the
+seconds are null and the count is 0. A history bound that stops before any sample
+makes both null and state unknown. A ticket that a live session's ticket names is not
+listed. A bot on another host is not read, and a reader that joins hosts drops a queued
+ticket that a live row of any host names. Queued rows sort by manager.
+
+Lane form. A bot keeps lanes.json in its folder ~/.orca/bots/<folder>/, the folder whose
+bot.json id is the bot's id. It lists the tickets not yet launched, in order, and the bot
+rewrites it when it launches a ticket or changes its plan:
+{"version": 1, "lanes": [{"lane": "<name>", "tickets":
+  [{"ticket": "<owner>/<repository>#<number>", "plot": "<declared plot>"}]}]}
+A missing, linked, unreadable, over 64 KiB or invalid file, an undeclared plot, a
+repeated ticket, or no single folder for the bot gives one row for that bot with state
+unknown, and lane, position, ticket, plot and both estimate fields null. Other bots and
+the session rows are unaffected. A bot list that cannot be read prints a note on
+stderr and gives no queued rows.
+
 Names matching the local private identifier patterns are null. Missing or invalid
-patterns withhold all free labels. Opaque session identifiers still distinguish
-lines. No paths, note text, commands, customer names or terminal content are emitted.
+patterns withhold all free labels. A ticket is shown only for repositories of the
+GitHub owner that SLOPMEISTER_GITHUB_OWNER names, otherwise it is null. Opaque session
+identifiers still distinguish lines. No paths, note text, commands, customer names or
+terminal content are emitted.
 The command reads existing state only. It creates no cache and contacts no agent.
 """
 
@@ -109,32 +165,91 @@ def _attach(sessions: list[Session], runs: list[dict]) -> None:
             owner.tester_runs.append(run["status"])
 
 
-def _codex_workers(root: Path, since: float) -> list[Session]:
-    """Interactive Codex sessions, each with the approval reviews of its guardian thread."""
-    workers, reviews = [], {}
-    for path in glob.glob(str(root / "**" / "*.jsonl"), recursive=True):
-        if os.path.getmtime(path) < since:
+def _earlier_guardians(
+    paths_with_mtime: list[tuple[str, float]], crossing: dict[str, float], left_out: list[str]
+) -> Iterator[tuple[str, Session]]:
+    if not crossing:
+        return
+    earliest = min(crossing.values())
+    for path, modified in paths_with_mtime:
+        if modified < earliest:
             continue
-        session, meta = codex.read(path)
+        # Only older guardian logs for selected workers need a full read.
+        try:
+            with closing(records(path)) as entries:
+                first = next(entries, {})
+        except OSError, ValueError:
+            continue
+        meta = first.get("payload") if first.get("type") == "session_meta" else None
+        if isinstance(meta, dict) and meta.get("thread_source") == "guardian_review":
+            parent = meta.get("parent_thread_id")
+            fresh = isinstance(parent, str) and parent in crossing and modified >= crossing[parent]
+            if fresh and (read := _readable(codex.read, path, left_out)):
+                yield parent, read[0]
+
+
+def _readable(read: Callable, path: str, left_out: list[str]):
+    """One record over the native read limit is left out and counted, never fatal."""
+    try:
+        return read(path)
+    except ReadLimit:
+        left_out.append(path)
+        return None
+
+
+def _codex_workers(root: Path, since: float, left_out: list[str]) -> list[Session]:
+    """Interactive Codex sessions, each with the approval reviews of its guardian thread."""
+    workers, guardians, older = [], [], []
+    for path in glob.glob(str(root / "**" / "*.jsonl"), recursive=True):
+        modified = os.path.getmtime(path)
+        if modified < since:
+            older.append((path, modified))
+            continue
+        if not (read := _readable(codex.read, path, left_out)):
+            continue
+        session, meta = read
         if meta.get("thread_source") == "guardian_review":
-            spans = [(turn.end - turn.seconds, turn.end) for turn in session.turns]
-            reviews.setdefault(meta.get("parent_thread_id"), []).extend(spans)
+            guardians.append((meta.get("parent_thread_id"), session))
         elif meta.get("originator") != "codex_exec":
             workers.append(session)
+
+    crossing = {
+        session.session_id: min(session.activity)
+        for session in workers
+        if session.mode == "spine"
+        and session.activity
+        and min(session.activity) < since
+        and max(session.activity) >= since
+    }
+    guardians.extend(_earlier_guardians(older, crossing, left_out))
+
+    reviews = {}
+    for parent, review in guardians:
+        spans = [(turn.end - turn.seconds, turn.end) for turn in review.turns]
+        reviews.setdefault(parent, []).extend(spans)
     for session in workers:
         session.approvals = reviews.get(session.session_id, [])
     return workers
 
 
 def scan(home: Path, since: float, runs: Path) -> list[Session]:
-    """Spine worker sessions of both tools that started at or after `since`."""
+    """Spine worker sessions of both tools with activity at or after `since`."""
     logs = glob.glob(str(home / ".claude/projects/*/*.jsonl"))
-    sessions = [claude.read(path) for path in logs if os.path.getmtime(path) >= since]
-    sessions += _codex_workers(home / ".codex/sessions", since)
+    left_out: list[str] = []
+    sessions = [
+        session
+        for path in logs
+        if os.path.getmtime(path) >= since and (session := _readable(claude.read, path, left_out))
+    ]
+    sessions += _codex_workers(home / ".codex/sessions", since, left_out)
+    if left_out:
+        print(
+            f"left out {len(left_out)} session records over the native read limit", file=sys.stderr
+        )
     kept = [
         session
         for session in sessions
-        if session.mode == "spine" and session.activity and min(session.activity) >= since
+        if session.mode == "spine" and session.activity and max(session.activity) >= since
     ]
     _attach(kept, _tester_runs(runs))
     return kept
@@ -149,7 +264,7 @@ def _arguments(argv: Sequence[str]) -> argparse.Namespace:
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(
-        "--since", help="print one JSON line per session started at this ISO time or later"
+        "--since", help="print one JSON line per session active at this ISO time or later"
     )
     mode.add_argument(
         "--table", action="store_true", help="read such lines on stdin, print table and summary"
@@ -157,6 +272,8 @@ def _arguments(argv: Sequence[str]) -> argparse.Namespace:
     mode.add_argument(
         "--live", action="store_true", help="print local running session progress as JSON lines"
     )
+    queue = "with --live, also print the queued tickets of this host's bot managers"
+    parser.add_argument("--queued", action="store_true", help=queue)
     show = "with --table, a repository whose session names are printed, repeatable"
     parser.add_argument("--show", action="append", default=[], metavar="REPOSITORY", help=show)
     host = socket.gethostname().split(".")[0]
@@ -175,7 +292,7 @@ def _tester_runs_home() -> Path:
 def main(argv: Sequence[str]) -> int:
     arguments = _arguments(argv)
     if arguments.live:
-        for measured in live.rows(arguments.host):
+        for measured in live.rows(arguments.host, arguments.queued):
             print(json.dumps(measured, sort_keys=True))
         return 0
     if arguments.table:
@@ -183,6 +300,14 @@ def main(argv: Sequence[str]) -> int:
         sys.stdout.write(table(rows, set(arguments.show)) + "\n" + summary(rows))
         return 0
     runs = _tester_runs_home()
+    pattern = live.label_pattern()
+    plots = {p.parent.name for p in paths.plot_declarations().glob("*/plot.toml")}
     for session in scan(Path.home(), epoch(arguments.since), runs):
-        print(json.dumps(row(session, arguments.host), sort_keys=True))
+        measured = row(session, arguments.host)
+        measured["plot"] = live._label(history.plot_for(session.cwd, plots), pattern)
+        for key in ("name", "repo"):
+            name = measured[key]
+            if name and (pattern is None or pattern.search(name)):
+                measured[key] = PRIVATE_SESSION
+        print(json.dumps(measured, sort_keys=True))
     return 0

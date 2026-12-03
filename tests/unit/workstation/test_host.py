@@ -6,69 +6,9 @@ from slopmeister import paths
 from slopmeister.dispatch import command
 from slopmeister.session.service_actions import runtime
 from slopmeister.workstation import doctor, host, orca
-from tests.support.fakes import fake_binary, path_with
+from tests.support.fakes import fake_binary
 
-SYSTEMCTL = 'case "$2" in is-active) echo {active};; is-enabled) echo {enabled};; esac'
 REPAIR = "systemctl --user enable --now claude-remote-control.service"
-
-
-@pytest.mark.parametrize(
-    ("active", "enabled", "expected"),
-    [
-        ("active", "enabled", "ok"),
-        ("inactive", "enabled", "problem"),
-        ("active", "disabled", "problem"),
-        ("inactive", "not-found", "problem"),
-    ],
-)
-def test_the_unit_must_run_now_and_start_at_boot(tmp_path, monkeypatch, active, enabled, expected):
-    """Bug: a running but disabled unit reads ok, and the phone loses the machine at a reboot."""
-    fake_binary(tmp_path, "systemctl", SYSTEMCTL.format(active=active, enabled=enabled))
-    monkeypatch.setenv("PATH", path_with(tmp_path))
-    found = host._unit()
-    assert (found.name, found.status) == ("systemd:claude-remote-control", expected)
-    assert found.evidence == f"{active}, {enabled}"
-    # The installer skips an unchanged unit, so the result itself must say how to repair it.
-    assert REPAIR in found.fix
-
-
-def test_a_missing_systemctl_is_unknown(tmp_path, monkeypatch):
-    """Bug: a doctor that cannot ask systemd reports the phone route as ok."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert host._unit().status == "unknown"
-    assert host._linger().status == "unknown"
-
-
-@pytest.mark.parametrize(
-    ("script", "expected"),
-    [("echo yes", "ok"), ("echo no", "problem"), ("echo 'no such user' >&2; exit 1", "unknown")],
-)
-def test_lingering_is_read_from_loginctl(tmp_path, monkeypatch, script, expected):
-    """Bug: a unit that runs now and stops at logout reads ok."""
-    fake_binary(tmp_path, "loginctl", script)
-    monkeypatch.setenv("PATH", path_with(tmp_path))
-    found = host._linger()
-    assert found.status == expected and "loginctl enable-linger" in found.fix
-
-
-def test_services_follow_the_system(tmp_path, monkeypatch):
-    """Bug: the doctor asks launchctl on Linux, or systemd on the Mac, and blames a missing tool."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setenv(paths.PLATFORM_VARIABLE, "linux")
-    for entry in host.PHONE_ENTRIES.values():
-        path = tmp_path / entry
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("configured\n")
-    assert [found.name for found in host.services(tmp_path, True, False)] == [
-        "systemd:claude-remote-control",
-        "linger",
-    ]
-    monkeypatch.setenv(paths.PLATFORM_VARIABLE, "darwin")
-    names = [found.name for found in host.services(tmp_path, True, False)]
-    assert names == ["launchd:local.vault-commit", "launchd:local.claude-remote-control"]
-    assert [found.name for found in host.services(tmp_path, False, False)] == [
-        "launchd:local.claude-remote-control"
-    ]
 
 
 def test_sleep_guard_is_a_problem_when_its_program_is_gone(tmp_path, monkeypatch):
@@ -118,6 +58,64 @@ def test_vault_rows_have_a_result_on_both_systems(tmp_path, monkeypatch):
     assert found.evidence == "1 online-only note(s), first b.md"
 
 
+@pytest.mark.parametrize(
+    ("active", "enabled", "expected"),
+    [
+        ("active", "enabled", "ok"),
+        ("inactive", "enabled", "problem"),
+        ("active", "disabled", "problem"),
+        ("inactive", "not-found", "problem"),
+    ],
+)
+def test_the_unit_must_run_now_and_start_at_boot(monkeypatch, active, enabled, expected):
+    """Bug: a running but disabled unit reads ok, and the phone loses the machine at a reboot."""
+    answers = {"is-active": active, "is-enabled": enabled}
+    monkeypatch.setattr(host, "run", lambda *argv: (0, answers[argv[2]]))
+    found = host._unit()
+    assert (found.name, found.status) == ("systemd:claude-remote-control", expected)
+    assert found.evidence == f"{active}, {enabled}"
+    # The installer skips an unchanged unit, so the result itself must say how to repair it.
+    assert REPAIR in found.fix
+
+
+def test_a_missing_systemctl_is_unknown(monkeypatch):
+    """Bug: a doctor that cannot ask systemd reports the phone route as ok."""
+    monkeypatch.setattr(host, "run", lambda *argv: (None, "not found"))
+    assert host._unit().status == "unknown"
+    assert host._linger().status == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [((0, "yes"), "ok"), ((0, "no"), "problem"), ((1, "no such user"), "unknown")],
+)
+def test_lingering_is_read_from_loginctl(monkeypatch, answer, expected):
+    """Bug: a unit that runs now and stops at logout reads ok."""
+    monkeypatch.setattr(host, "run", lambda *argv: answer)
+    found = host._linger()
+    assert found.status == expected and "loginctl enable-linger" in found.fix
+
+
+def test_services_follow_the_system(tmp_path, monkeypatch):
+    """Bug: the doctor asks launchctl on Linux, or systemd on the Mac, and blames a missing tool."""
+    monkeypatch.setattr(host, "run", lambda *argv: (None, "not found"))
+    monkeypatch.setenv(paths.PLATFORM_VARIABLE, "linux")
+    for entry in host.PHONE_ENTRIES.values():
+        path = tmp_path / entry
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("configured\n")
+    assert [found.name for found in host.services(tmp_path, True, False)] == [
+        "systemd:claude-remote-control",
+        "linger",
+    ]
+    monkeypatch.setenv(paths.PLATFORM_VARIABLE, "darwin")
+    names = [found.name for found in host.services(tmp_path, True, False)]
+    assert names == ["launchd:local.vault-commit", "launchd:local.claude-remote-control"]
+    assert [found.name for found in host.services(tmp_path, False, False)] == [
+        "launchd:local.claude-remote-control"
+    ]
+
+
 def test_a_missing_system_package_on_linux_points_at_provisioning(tmp_path, monkeypatch):
     """Bug: an agent on Linux reads "install gh" and reaches for sudo, which no agent runs there."""
     monkeypatch.setenv("PATH", str(tmp_path))
@@ -132,9 +130,9 @@ def test_a_missing_system_package_on_linux_points_at_provisioning(tmp_path, monk
     assert doctor._orca()[0].fix == "install Orca, then follow docs/orca.md"
 
 
-def test_healthy_words_from_a_failed_systemctl_are_not_ok(tmp_path, monkeypatch):
+def test_healthy_words_from_a_failed_systemctl_are_not_ok(monkeypatch):
     """Bug: systemctl prints active and enabled but exits with an error, and the unit reads ok."""
-    fake_binary(tmp_path, "systemctl", SYSTEMCTL.format(active="active", enabled="enabled; exit 1"))
-    monkeypatch.setenv("PATH", path_with(tmp_path))
+    answers = {"is-active": (0, "active"), "is-enabled": (1, "enabled")}
+    monkeypatch.setattr(host, "run", lambda *argv: answers[argv[2]])
     found = host._unit()
     assert found.status == "problem" and found.evidence == "active, enabled (exit 1)"

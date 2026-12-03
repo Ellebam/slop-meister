@@ -103,3 +103,16 @@ def test_a_symlinked_evidence_directory_verifies_nothing(review, tmp_path):
     assert result.withheld == (
         f"a.py:1 ({tmp_path / 'secret.txt'} is not a file in the reviewed directories)",
     )
+
+
+def test_a_relative_evidence_citation_names_the_check_runs_saved_output(review):
+    """Escaping bug: the diff check withheld valid findings citing evidence/<file>, because the
+    path resolved against the reviewed checkout. A path leaving evidence/ still proves nothing."""
+    root, _, run = review
+    findings = (_finding("a.py", "evidence/test.out"), _finding("a.py", "evidence/../../repo/a.py"))
+    target = ReviewTarget("Review.", str(root), check_root=str(run))
+    result = withhold_unverified(ReviewResult(findings, SecurityLens(None, ("x",), "e")), target)
+    assert result.findings == findings[:1]
+    assert result.withheld == (
+        "a.py:1 (evidence/../../repo/a.py is not a file in the reviewed directories)",
+    )

@@ -18,6 +18,7 @@ def all_violations(root: Path) -> list[Violation]:
     for source in sources:
         found.extend(budgets.measure(source, root))
     found.extend(imports.import_violations(sources, root))
+    found.extend(budgets.loaded_violations(root))
     return sorted(found, key=lambda v: (v.path, v.line, v.metric))
 
 

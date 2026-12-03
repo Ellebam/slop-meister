@@ -182,8 +182,10 @@ async function operate(pages, request) {
     const {origin, pathname} = new URL(live[0].url());
     return {result: seen.includes('FILLED') ? 'FILLED' : 'EMPTY', pages: live.length, address: (origin + pathname).slice(0, ADDRESS_LIMIT)};
   }
-  const page = pages.find(candidate => onDestination(candidate, request.steps[0]));
-  if (!page) return refused(0, 'WRONG_DESTINATION');
+  // Two tabs at one address leave it open which one the caller inspected, so neither is filled.
+  const found = pages.filter(candidate => onDestination(candidate, request.steps[0]));
+  if (found.length !== 1) return refused(0, 'WRONG_DESTINATION');
+  const [page] = found;
   if (request.action === 'check') {
     const {outcome} = await ready(page, request.steps[0], 0);
     return outcome === 'READY' ? {result: 'BROWSER_FILL_READY'} : refused(0, outcome);

@@ -133,14 +133,15 @@ def test_build_command_uses_allowlisted_argv_and_tester_capabilities():
     claude_argv = build_review_command(ReviewDirection.CODEX_TO_CLAUDE, target, config=CONFIG)
     Path(codex_argv[codex_argv.index("--output-schema") + 1]).unlink(missing_ok=True)
 
-    assert codex_argv[:3] == ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox"]
+    assert codex_argv[:2] == ["codex", "exec"]
+    settings = [codex_argv[i + 1] for i, part in enumerate(codex_argv) if part == "--config"]
     assert "--sandbox" not in codex_argv
     assert "-a" not in codex_argv
     assert "-m" not in codex_argv
     assert "-c" not in codex_argv
     assert "--ephemeral" in codex_argv
     assert codex_argv[codex_argv.index("--model") + 1] == "codex-model-x"
-    assert codex_argv[codex_argv.index("--config") + 1] == "model_reasoning_effort='medium'"
+    assert "model_reasoning_effort='medium'" in settings
     assert claude_argv[:2] == ["claude", "-p"]
     assert claude_argv[claude_argv.index("--permission-mode") + 1] == "auto"
     assert claude_argv[claude_argv.index("--model") + 1] == "claude-model-x"
@@ -156,6 +157,16 @@ def test_build_command_uses_allowlisted_argv_and_tester_capabilities():
     )
     assert all(isinstance(part, str) for part in codex_argv + claude_argv)
     assert "shell" not in codex_argv + claude_argv
+
+
+def test_the_codex_reviewer_keeps_approvals_without_bypass_mode():
+    """Bug: an ask-first worker's review started Codex in bypass mode without the plot's opt-in."""
+    argv = build_review_command(ReviewDirection.CLAUDE_TO_CODEX, ReviewTarget("x"), config=CONFIG)
+    cleanup_schema_file(argv)
+    settings = [argv[i + 1] for i, part in enumerate(argv) if part == "--config"]
+    assert "--dangerously-bypass-approvals-and-sandbox" not in argv
+    assert {'approval_policy="on-request"', 'approvals_reviewer="auto_review"'} <= set(settings)
+    assert 'sandbox_mode="danger-full-access"' in settings
 
 
 @pytest.mark.parametrize("direction", list(ReviewDirection))
@@ -181,6 +192,29 @@ def test_read_dirs_reach_only_claude_as_literal_arguments(tmp_path, direction):
             )
         else:
             assert "--add-dir" not in argv
-            assert "--dangerously-bypass-approvals-and-sandbox" in argv
+            assert 'approval_policy="on-request"' in argv
+    finally:
+        cleanup_schema_file(argv)
+
+
+@pytest.mark.parametrize("direction", list(ReviewDirection))
+def test_check_target_reaches_its_guide_and_asks_for_scenarios(tmp_path, direction):
+    """Claude's restricted file tools reach only granted roots, the check root holds the guide."""
+    root = tmp_path / "run-one"
+    (root / "checkout").mkdir(parents=True)
+    target = ReviewTarget(
+        "Review.", str(root / "checkout"), check_root=str(root), scenarios=("basic",)
+    )
+    argv = build_review_command(direction, target, config=CONFIG)
+    try:
+        if direction == ReviewDirection.CODEX_TO_CLAUDE:
+            assert argv[argv.index("--add-dir") + 1 :] == [str(root)]
+            schema = json.loads(argv[argv.index("--json-schema") + 1])
+        else:
+            assert "--add-dir" not in argv
+            schema = json.loads(Path(argv[argv.index("--output-schema") + 1]).read_text())
+            assert "Scenario IDs: basic." in argv[-1]
+        assert schema == json.loads(review_json_schema(check=True))
+        assert {"scenarios", "guide_findings"} <= set(schema["required"])
     finally:
         cleanup_schema_file(argv)

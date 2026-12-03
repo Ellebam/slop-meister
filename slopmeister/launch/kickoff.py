@@ -5,14 +5,22 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import secrets
 import shlex
 import subprocess
 import sys
 
+from slopmeister.launch import account_resume
 from slopmeister.launch.model import Launch, die
 from slopmeister.session import launch_identity
 from slopmeister.vault.runtime import repository
 
+COMMAND_TIMEOUT = 30
+# The nonce makes this start's record unique in a transcript that already holds earlier turns.
+RESUME_NOTICE = (
+    "The launcher reopened this conversation with its full launch configuration after a plain "
+    "resume stopped it. Continue the task from your notes. Restart {nonce}."
+)
 ENCODING = ("utf-8", "surrogateescape")
 
 
@@ -22,7 +30,12 @@ def _text(data: bytes) -> str:
 
 
 def _fetched(argv: list[str], cwd: Path | None, failure: str) -> str:
-    result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    try:
+        result = subprocess.run(
+            argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=COMMAND_TIMEOUT
+        )
+    except subprocess.TimeoutExpired as error:
+        raise die(f"{Path(argv[0]).name} kickoff fetch timed out") from error
     if result.returncode:
         raise die(failure)
     return _text(result.stdout)
@@ -50,6 +63,9 @@ def _source(launch: Launch) -> str:
 
 
 def resolve(launch: Launch) -> None:
+    if launch.resume:
+        launch.kickoff = RESUME_NOTICE.format(nonce=secrets.token_hex(8))
+        return
     text = _source(launch)
     if not text:
         raise die("the kickoff is empty, a session with no brief sits idle")
@@ -62,6 +78,9 @@ def encoded(launch: Launch) -> bytes:
 
 
 def write(launch: Launch) -> None:
+    """A resume keeps the kickoff its conversation started with."""
+    if launch.resume:
+        return
     descriptor = os.open(launch.kickoff_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "wb") as stream:
         stream.write(encoded(launch) + b"\n")
@@ -88,6 +107,7 @@ def prune(launch: Launch) -> None:
             if command.stem == launch.name or workspace is None or os.path.exists(workspace):
                 continue
             launch_identity.path(Path(workspace)).unlink(missing_ok=True)
+            account_resume.clear(Path(workspace))
             command.with_suffix(".md").unlink(missing_ok=True)
             command.with_suffix(".orca").unlink(missing_ok=True)
             command.unlink()

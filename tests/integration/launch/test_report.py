@@ -135,6 +135,56 @@ def test_report_states_evidence_or_unconfirmed(tmp_path, monkeypatch, capfd, too
     _assert_identity(world, wt, tool)
 
 
+TIERS = {
+    "default": ("claude", ("--kind", "routine"), "claude-sonnet-5-5", ""),
+    "override": (
+        "codex",
+        ("--kind", "routine", "--tier", "strong", "needs design judgment"),
+        "gpt-6.2-sol",
+        "needs design judgment",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", TIERS.values(), ids=TIERS.keys())
+def test_kind_launch_reports_and_keeps_its_tier(tmp_path, monkeypatch, capfd, case):
+    """Bug: a bot's task kind never reaches the started worker, or the weekly reader finds no
+    record of the tier and the override reason."""
+    tool, options, model, reason = case
+    tier = "strong" if reason else "cheap"
+    lines = [f"  tier: {tier} (kind routine)"] + ([f'  tier reason: "{reason}"'] if reason else [])
+    world, _, _ = _world(tmp_path, monkeypatch, tool, model)
+    declaration = tmp_path / "declared/example-client/plot.toml"
+    declaration.write_text(declaration.read_text() + 'cheap_tier = "on"\n')
+    try:
+        assert (
+            launch_here(
+                monkeypatch,
+                world,
+                "example-client",
+                "example-client-report",
+                "--tool",
+                tool,
+                *options,
+            )
+            == 0
+        )
+    finally:
+        _release_reply_endpoint(world)
+    out = capfd.readouterr().out
+    assert [line for line in out.splitlines() if line.startswith("  tier")] == lines
+    assert f"  model requested: {json.dumps(model)}" in out and "  model comparison: same" in out
+    assert f"--model '{model}'" in (world.state / "example-client-report.command").read_text()
+    record = json.loads((world.state / "example-client-report.tier").read_text())
+    assert record == {
+        "tier": tier,
+        "kind": "routine",
+        "reason": reason,
+        "model": model,
+        "branches": ["example-client-report"],
+    }
+
+
 class BrokenOutput(io.StringIO):
     def write(self, text):
         raise BrokenPipeError("closed launch output")

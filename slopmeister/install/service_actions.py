@@ -12,20 +12,31 @@ import shlex
 import stat
 from urllib.parse import urlsplit
 
+from slopmeister.paths import ACCESS_PROFILES
 from slopmeister.render.settings import service_binding, service_registration, service_rules
+from slopmeister.session.remote_ssh import ALIAS
 from slopmeister.session.service_actions import runtime
 from slopmeister.session.service_actions.constants import ORIGIN, PYTHON, PYTHON_FLAGS, SUCCESS
 from slopmeister.session.service_actions.jira_find import backlog_query
 
-ARGUMENTS = {"confluence-read": " --page <PAGE_ID_OR_URL>", "jira-read": " --issue <KEY>"}
+ARGUMENTS = {
+    "confluence-read": " --page <PAGE_ID_OR_URL>",
+    "jira-read": " --issue <KEY>",
+    "asc-read": " --builds",
+}
 _MODULES = (
-    "__init__ arguments confluence confluence_children confluence_common confluence_page "
+    "__init__ arguments asc confluence confluence_children confluence_common confluence_page "
     "confluence_write constants jira jira_find jira_issue jira_related jira_write operations "
     "native_gate native_process process provider runtime supervisor transport wire writes"
 )
 CONSUMER_FILES = (
     "entry.py",
     "native_tool.py",
+    "slopmeister/__init__.py",
+    "slopmeister/session/__init__.py",
+    "slopmeister/session/launch_identity.py",
+    "slopmeister/session/secret_tier.py",
+    "slopmeister/session/secret_approval.py",
     "service_actions/openssl.cnf",
     *(f"service_actions/{name}.py" for name in _MODULES.split()),
 )
@@ -37,7 +48,12 @@ PROFILE_KEYS = set(
     + ["pat_ref", "password_ref", "certificate_document", "token_file"]
 )
 CERTIFICATE_KEYS = {"password_ref", "certificate_document"}
-PROFILE_ROOT = ".config/slopmeister/access"
+# App Store Connect has one fixed origin in code, and the app ID is its identity check.
+ASC_KEYS = set(
+    ["action", "plot", "account_id", "vault_id", "vault_name", "token_file"]
+    + ["key_ref", "key_id_ref", "issuer_ref", "app_id"]
+)
+REFERENCES = ("pat_ref", "password_ref", "key_ref", "key_id_ref", "issuer_ref")
 
 
 @dataclass(frozen=True)
@@ -51,13 +67,19 @@ class ActionContext:
     namespaced: bool = False
 
 
-def _valid_profile_shape(data: object) -> bool:
-    if not isinstance(data, dict) or set(data) - {"server_ca", "backlog_jql"} not in (
+def _known_keys(data: dict) -> bool:
+    if data.get("action") == "asc-read":
+        return set(data) == ASC_KEYS
+    if "backlog_jql" in data and data.get("action") != "jira-read":
+        return False
+    return set(data) - {"server_ca", "backlog_jql"} in (
         PROFILE_KEYS,
         PROFILE_KEYS - CERTIFICATE_KEYS,
-    ):
-        return False
-    if "backlog_jql" in data and data["action"] != "jira-read":
+    )
+
+
+def _valid_profile_shape(data: object) -> bool:
+    if not isinstance(data, dict) or not _known_keys(data):
         return False
     return all(
         isinstance(value, str)
@@ -69,6 +91,10 @@ def _valid_profile_shape(data: object) -> bool:
 
 
 def _validate_origin(data: dict) -> None:
+    if data["action"] == "asc-read":
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", data["app_id"]):
+            raise ValueError("action profile requires a numeric app ID")
+        return
     if not re.fullmatch(ORIGIN, data["origin"]):
         raise ValueError(
             "action profile requires one HTTPS base URL with an optional application path"
@@ -82,7 +108,7 @@ def _validate_origin(data: dict) -> None:
 
 
 def _validate_references(data: dict) -> None:
-    for key in ("pat_ref", "password_ref"):
+    for key in REFERENCES:
         if key not in data:
             continue
         parts = data[key].removeprefix("op://").split("/")
@@ -146,7 +172,7 @@ def _consumer(context: ActionContext, action: str) -> tuple[dict[str, bytes], st
         raise ValueError("declared service action has no checked-in fixed consumer")
     content = {}
     for name in CONSUMER_FILES:
-        path = source / name.removeprefix("service_actions/")
+        path = context.root / name if name.startswith("slopmeister/") else source / Path(name).name
         if any(parent.is_symlink() for parent in (path, *path.parents)) or not path.is_file():
             raise ValueError("unsafe fixed consumer source")
         content[name] = path.read_bytes()
@@ -178,7 +204,7 @@ def _add_action(
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     content, revision = _consumer(context, action)
     source_action = action.replace("-write", "-read")
-    root = Path.home() / PROFILE_ROOT if context.profile_root is None else context.profile_root
+    root = Path.home() / ACCESS_PROFILES if context.profile_root is None else context.profile_root
     path = root / context.plot / (source_action + ".json")
     data = read_profile(path, context.plot, source_action)
     rules, allows, asks, commands = [], [], [], []
@@ -209,9 +235,7 @@ def _collect(contexts: list[ActionContext], entries: dict) -> tuple[list, list, 
         (item, action) for item in contexts for action in item.target.get("service_actions", [])
     ]
     for context, action in pairs:
-        if context.namespaced and (
-            action != "jira-read" or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", context.plot)
-        ):
+        if context.namespaced and (action != "jira-read" or not ALIAS.fullmatch(context.plot)):
             raise ValueError("dispatcher requires declared Jira readers")
         try:
             more_rules, more_allows, more_asks, more_commands = _add_action(

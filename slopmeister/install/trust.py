@@ -1,4 +1,4 @@
-"""Trust one launch root without removing unrelated native project settings."""
+"""Trust one launch root in the native Claude or Codex store and prune entries for gone folders."""
 
 from __future__ import annotations
 
@@ -21,6 +21,12 @@ class TrustRequest:
     mode: str
     path: Path
     workspace: str
+
+
+@dataclass(frozen=True)
+class Edit:
+    encoded: bytes
+    pruned: int
 
 
 class Changed(Exception):
@@ -62,18 +68,21 @@ def _claude_data(path: Path, raw: bytes) -> dict:
     return data
 
 
-def _claude_edit(path: Path, raw: bytes, key: str) -> bytes | None:
+def _claude_edit(path: Path, raw: bytes, key: str) -> Edit | None:
     data = _claude_data(path, raw)
     projects = dict(data.get("projects", {}))
+    stale = [name for name in projects if not os.path.exists(name)]
     entry = projects.get(key) if isinstance(projects.get(key), dict) else {}
-    if entry.get("hasTrustDialogAccepted") is True:
+    if not stale and entry.get("hasTrustDialogAccepted") is True:
         return None
+    for name in stale:
+        del projects[name]
     projects[key] = {**entry, "hasTrustDialogAccepted": True}
     updated = {**data, "projects": projects}
     encoded = json.dumps(updated, indent=2, ensure_ascii=False).encode()
     if json.loads(encoded) != updated:
         reject(f"the Claude trust update would change other state, {path} untouched")
-    return encoded
+    return Edit(encoded, len(stale))
 
 
 def _codex_data(path: Path, raw: bytes) -> dict:
@@ -96,22 +105,8 @@ def _codex_blocks(text: str) -> list[tuple[str | None, str]]:
     return blocks
 
 
-def _codex_text(raw: bytes, key: str) -> bytes:
-    blocks = _codex_blocks(raw.decode())
-    for index, (name, text) in enumerate(blocks):
-        if name != key:
-            continue
-        header, _, body = text.partition("\n")
-        if tomllib.loads(header) != {"projects": {key: {}}}:
-            continue
-        updated, count = re.subn(
-            r"(?m)^[ \t]*trust_level[ \t]*=.*$", 'trust_level = "trusted"', body, count=1
-        )
-        if not count:
-            updated = 'trust_level = "trusted"\n' + body
-        blocks[index] = (name, header + "\n" + updated)
-        return "".join(text for _, text in blocks).encode()
-    kept = raw.decode()
+def _codex_text(raw: bytes, drop: set[str], key: str) -> bytes:
+    kept = "".join(text for name, text in _codex_blocks(raw.decode()) if name not in drop)
     separator = "" if not kept or kept.endswith("\n") else "\n"
     return f'{kept}{separator}[projects."{key}"]\ntrust_level = "trusted"\n'.encode()
 
@@ -131,20 +126,22 @@ def _codex_key(key: str) -> None:
         )
 
 
-def _codex_edit(path: Path, raw: bytes, key: str) -> bytes | None:
+def _codex_edit(path: Path, raw: bytes, key: str) -> Edit | None:
     _codex_key(key)
     data = _codex_data(path, raw)
     projects = data.get("projects", {})
-    entry = projects.get(key, {})
-    if entry.get("trust_level") == "trusted":
+    stale = {name for name in projects if not os.path.exists(name)} - {key}
+    if not stale and projects.get(key, {}).get("trust_level") == "trusted":
         return None
-    try:
-        encoded = _codex_text(raw, key)
-    except tomllib.TOMLDecodeError, KeyError, StopIteration:
-        encoded = b""
-    updated = {**projects, key: {**entry, "trust_level": "trusted"}}
-    if _codex_matches(encoded, data, updated):
-        return encoded
+    # Pruning is best effort, a block the splitter cannot isolate keeps every stale entry.
+    for drop in (stale | {key}, {key}):
+        try:
+            encoded = _codex_text(raw, drop, key)
+        except tomllib.TOMLDecodeError, KeyError, StopIteration:
+            continue
+        kept = {name: value for name, value in projects.items() if name not in drop}
+        if _codex_matches(encoded, data, {**kept, key: {"trust_level": "trusted"}}):
+            return Edit(encoded, len(drop - {key}))
     reject(
         f"{path} lays out its projects in a way the launcher cannot rewrite safely to trust "
         f"{key}; stop and report this to the operator"
@@ -156,7 +153,7 @@ class Replacement:
     path: Path
     data: bytes
     mode: int
-    expected: bytes
+    expected: bytes | None = None
 
 
 def _atomic(replacement: Replacement) -> None:
@@ -170,7 +167,8 @@ def _atomic(replacement: Replacement) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, replacement.mode)
-        if _read_bytes(path) != replacement.expected:
+        expected = replacement.expected
+        if expected is not None and _read_bytes(path) != expected:
             raise Changed
         if path.is_symlink():
             reject(f"{path} is a symlink, refusing to write native trust state through it")
@@ -179,21 +177,29 @@ def _atomic(replacement: Replacement) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
-def _apply(request: TrustRequest, edit_for: Callable[[Path, bytes, str], bytes | None]) -> bool:
+def _apply(request: TrustRequest, edit_for: Callable[[Path, bytes, str], Edit | None]) -> bool:
     raw = _read_bytes(request.path)
     edit = edit_for(request.path, raw, request.workspace)
     if edit is None:
         return True
     request.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode = stat.S_IMODE(request.path.stat().st_mode) if raw else 0o600
+    backup = Path(str(request.path) + ".plot-session.bak")
+    if edit.pruned:
+        _atomic(Replacement(backup, raw, mode))
     try:
-        _atomic(Replacement(request.path, edit, mode, raw))
+        _atomic(Replacement(request.path, edit.encoded, mode, raw))
     except Changed:
         return False
+    if edit.pruned:
+        print(
+            f"plot-session: pruned {edit.pruned} stale trust entries from {request.path}, "
+            f"restore the previous copy with: cp {backup} {request.path}"
+        )
     return True
 
 
-def _trusted(tool: str, path: Path, key: str) -> bool:
+def trusted(tool: str, path: Path, key: str) -> bool:
     if tool == "claude":
         entry = _claude_data(path, _read_bytes(path)).get("projects", {}).get(key)
         return isinstance(entry, dict) and entry.get("hasTrustDialogAccepted") is True
@@ -211,9 +217,10 @@ def trust(request: TrustRequest, tool: str) -> None:
         return
     edit_for = _claude_edit if tool == "claude" else _codex_edit
     for _ in range(ATTEMPTS):
-        if _apply(request, edit_for) and _trusted(tool, request.path, request.workspace):
+        if _apply(request, edit_for) and trusted(tool, request.path, request.workspace):
             return
-    if _trusted(tool, request.path, request.workspace):
+    if trusted(tool, request.path, request.workspace):
+        print(f"plot-session: {request.path} changed during cleanup, stale entries kept")
         return
     reject(
         f"{request.path} kept changing while trust for {request.workspace} was written; "

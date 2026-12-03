@@ -10,6 +10,7 @@ import subprocess
 import threading
 
 DONE = "STAND_IN_DONE"
+HTTP_POLL_SECONDS = 0.01
 
 
 def require(condition, reason):
@@ -115,7 +116,7 @@ class StandIn(BaseHTTPRequestHandler):
 
 
 def tool_results(body):
-    """Claude's tool_result parts and Codex's function_call_output items in one request."""
+    """Claude's tool_result parts and Codex's function and custom tool outputs in one request."""
     claude = [
         part
         for message in body.get("messages", [])
@@ -125,7 +126,8 @@ def tool_results(body):
     codex = [
         item
         for item in (body.get("input") if isinstance(body.get("input"), list) else [])
-        if isinstance(item, dict) and item.get("type") == "function_call_output"
+        if isinstance(item, dict)
+        and item.get("type") in ("function_call_output", "custom_tool_call_output")
     ]
     return claude + codex
 
@@ -184,6 +186,10 @@ def responses_events(call, turn):
     if call is None:
         text = dict(type="output_text", text=DONE, annotations=[])
         item = dict(type="message", id="msg_standin", role="assistant", content=[text])
+    elif isinstance(call[1], str):
+        # A freeform tool such as Codex's apply_patch takes its text input unwrapped.
+        item = dict(type="custom_tool_call", call_id=f"call_{turn}", name=call[0])
+        item.update(id=f"ctc_{turn}", input=call[1])
     else:
         name, arguments = call
         item = dict(type="function_call", call_id=f"call_{turn}", name=name)
@@ -203,5 +209,7 @@ def capture_server(evidence, case, script):
     server = ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
     server.evidence, server.case, server.requests = evidence, case, []
     server.script = script
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": HTTP_POLL_SECONDS}, daemon=True
+    ).start()
     return server

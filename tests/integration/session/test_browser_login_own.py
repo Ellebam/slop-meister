@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.integration.session.test_browser_login import HELPER, node
+from tests.support.browser_input import HELPER, node
 
 # Five pages of one profile: a peer's tab, the own tab T1, its popup, the popup's popup, and a
 # popup of the peer. A page whose target does not answer belongs to nobody.

@@ -196,33 +196,16 @@ def test_empty_add_can_freeze_before_first_product_commit(tmp_path, prepared_pri
     assert git(member, "rev-list", "--count", "HEAD").strip() == "1"
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["source-path", "legacy-state"])
-def test_changed_delivery_prints_quoted_retry_without_creating_member(
-    tmp_path, prepared_primary, legacy
-):
+def test_unrecorded_source_location_still_requires_matching_delivery(tmp_path, prepared_primary):
     _, primary = prepared_primary
-    repo = target(tmp_path / "service with spaces;$(false)")
+    repo = target(tmp_path / "service")
     state = saved.read(primary)
     state["source_identity"] = "older source"
-    if legacy:
-        state.pop("source_root", None)
+    state.pop("source_root")
     saved.save(saved.state_path(primary), state)
-    with pytest.raises(ValueError, match="session delivery differs") as refused:
+    with pytest.raises(ValueError, match="session delivery differs"):
         repositories.add(primary, repo)
-    lines = str(refused.value).splitlines()
-    command = shlex.split(
-        next(
-            line.removeprefix("Retry from a matching checkout: ")
-            for line in lines
-            if line.startswith("Retry from a matching checkout: ")
-        )
-    )
-    assert command[1:] == ["repository", "add", "--workspace", str(primary), "--repo", str(repo)]
-    assert command[0].endswith("bin/slopmeister")
-    assert "matching the launch source and permissions" in str(refused.value)
-    assert not (primary / ".slopmeister-repos" / repo.name).exists()
-    assert len(saved.members(primary)) == 1
-    assert not git(repo, "for-each-ref", f"refs/heads/{primary.name}").strip()
+    assert not (primary / saved.DIRECTORY / repo.name).exists()
 
 
 @pytest.mark.parametrize("problem", ["missing-default", "unreachable"])
@@ -260,3 +243,95 @@ def test_failed_remote_add_removes_its_unchanged_branch_ahead_of_local_head(
     assert not (primary / ".slopmeister-repos/service").exists()
     assert not git(repo, "for-each-ref", f"refs/heads/{primary.name}").strip()
     assert git(repo, "rev-parse", "HEAD").strip() == local
+
+
+def test_permission_change_during_add_leaves_no_registered_member(
+    tmp_path, prepared_primary, monkeypatch
+):
+    _, primary = prepared_primary
+    repo = target(tmp_path / "service")
+    prepare = repositories.prepare
+
+    def changed(request):
+        if request.action == "--prepare":
+            declare(tmp_path / "plots", "example-app", "committed", commit="deny")
+        return prepare(request)
+
+    monkeypatch.setattr(repositories, "prepare", changed)
+    with pytest.raises(ValueError, match="plot permissions changed"):
+        repositories.add(primary, repo)
+    assert len(saved.members(primary)) == 1
+    assert not (primary / saved.DIRECTORY / repo.name).exists()
+
+
+def test_changed_delivery_prints_quoted_retry_without_creating_member(tmp_path, prepared_primary):
+    _, primary = prepared_primary
+    repo = target(tmp_path / "service with spaces;$(false)")
+    state = saved.read(primary)
+    state["source_identity"] = "older source"
+    state.pop("source_root", None)
+    saved.save(saved.state_path(primary), state)
+    with pytest.raises(ValueError, match="session delivery differs") as refused:
+        repositories.add(primary, repo)
+    lines = str(refused.value).splitlines()
+    command = shlex.split(
+        next(
+            line.removeprefix("Retry from a matching checkout: ")
+            for line in lines
+            if line.startswith("Retry from a matching checkout: ")
+        )
+    )
+    assert command[1:] == ["repository", "add", "--workspace", str(primary), "--repo", str(repo)]
+    assert command[0].endswith("bin/slopmeister")
+    assert "matching the launch source and permissions" in str(refused.value)
+    assert not (primary / ".slopmeister-repos" / repo.name).exists()
+    assert len(saved.members(primary)) == 1
+    assert not git(repo, "for-each-ref", f"refs/heads/{primary.name}").strip()
+
+
+def test_a_companion_of_a_housekeeping_session_gets_no_standing_grant(tmp_path, monkeypatch):
+    """Bug: a companion added to a weekly housekeeping session received the standing Night mode
+    grant its primary lacks."""
+    world = machine(tmp_path)
+    declare(tmp_path / "plots", "example-app", "committed", unattended="true")
+    app = target(tmp_path / "app")
+    launch(world, str(app), "example-app", "example-app-attach", "--weekly-housekeeping")
+    for key, value in world.env.items():
+        monkeypatch.setenv(key, value)
+    primary = app / ".worktrees/example-app-attach"
+    assert saved.read(primary)["night_mode"] is False
+    repo = target(tmp_path / "service")
+    repositories.add(primary, repo)
+    companion = primary / saved.DIRECTORY / repo.name
+    member = saved.read(companion)
+    assert member["weekly_housekeeping"] is True and member["night_mode"] is False
+    for agreement in ("AGENTS.md", "CLAUDE.md"):
+        assert "standing Night mode grant" not in (companion / agreement).read_text()
+
+
+def test_an_ask_first_session_refuses_a_companion_after_the_plot_opts_in(
+    tmp_path, prepared_primary
+):
+    """Bug: a plot that opted in after launch gave an ask-first worker a bypass companion."""
+    _, primary = prepared_primary
+    declare(tmp_path / "plots", "example-app", "committed", unattended="true")
+    repo = target(tmp_path / "service")
+    with pytest.raises(ValueError, match="plot permissions changed"):
+        repositories.add(primary, repo)
+    assert len(saved.members(primary)) == 1
+    assert not (primary / saved.DIRECTORY / repo.name).exists()
+
+
+def test_an_ask_first_primary_saved_before_the_opt_in_keys_still_adds_a_companion(
+    tmp_path, prepared_primary
+):
+    """Bug: a primary launched before the opt-in keys existed saved neither key, and adding an
+    ask-first companion after the upgrade failed as changed plot permissions."""
+    _, primary = prepared_primary
+    state = saved.read(primary)
+    del state["unattended"], state["night_mode"]
+    saved.save(saved.state_path(primary), state)
+    repo = target(tmp_path / "service")
+    repositories.add(primary, repo)
+    member = saved.read(primary / saved.DIRECTORY / repo.name)
+    assert member["unattended"] is False and member["night_mode"] is False

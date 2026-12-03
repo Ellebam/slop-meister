@@ -9,7 +9,7 @@ import subprocess
 import pytest
 
 from tests.integration.launch.helpers import CLI, declare, launch, machine, target
-from tests.native.install.test_permissions import client_command, shell_call
+from tests.support.native_clients import client_command, shell_call
 from tests.support.repos import git
 from tests.support.standin import StandIn, capture_server, run, tool_results
 
@@ -39,7 +39,7 @@ def prepared_client(tool, native, server, primary, companion):
     client = client_command(tool, native, server.server_port)
     argv = [str(primary) if arg == str(client.cwd) else arg for arg in client.argv]
     if tool == "claude":
-        argv = ["auto" if arg == "bypassPermissions" else arg for arg in argv]
+        argv = list(argv)
         argv[argv.index("--tools") + 1] = "Read,Edit"
         argv[-2:-2] = ["--settings", str(primary / ".claude/access-settings.json")]
         server.script = [

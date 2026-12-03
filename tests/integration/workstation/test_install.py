@@ -3,56 +3,16 @@
 import os
 from pathlib import Path
 import plistlib
-import subprocess
-import sys
 import tomllib
 
 import pytest
 
-from slopmeister.workstation import codex_hooks, manifest, orca
+from slopmeister.workstation import codex_hooks, manifest
 from tests.support.fakes import fake_binary
-from tests.support.orca_runtime import profile
+from tests.support.workstation import APPLET, ORCA_STORE, ROOT, machine, workstation
 
-ROOT = Path(__file__).resolve().parents[3]
 CLAUDE_AGENT = "Library/LaunchAgents/local.claude-remote-control.plist"
 VAULT_AGENT = "Library/LaunchAgents/local.vault-commit.plist"
-APPLET = ".vault-git/VaultCommit.app"
-ORCA_STORE = orca.NAME
-BUILD = 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { mkdir -p "$2"; exit 0; }; shift; done; exit 1'
-
-
-def machine(tmp_path: Path) -> tuple[Path, Path]:
-    home, bin_dir = tmp_path / "home", tmp_path / "bin"
-    home.mkdir()
-    fake_binary(bin_dir, "launchctl", f'echo "$*" >> {tmp_path}/launchctl.log')
-    fake_binary(bin_dir, "osacompile", BUILD)
-    for name in ("systemctl", "loginctl"):
-        fake_binary(bin_dir, name, f'echo "{name} $*" >> {tmp_path}/service.log')
-    fake_binary(
-        bin_dir,
-        "orca",
-        "printf '%s\\n' "
-        '\'{"ok":true,"result":{"app":{"running":false},"runtime":{"reachable":false}}}\'',
-    )
-    # Orca already holds the managed settings, so an install sends nothing to its runtime.
-    profile(home, orca._wanted())
-    (bin_dir / "python3").symlink_to(sys.executable)
-    return home, bin_dir
-
-
-def workstation(
-    home: Path, bin_dir: Path, *args: str, **extra_env: str
-) -> subprocess.CompletedProcess[str]:
-    env = {
-        **os.environ,
-        "HOME": str(home),
-        "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "PLOT_SESSION_ORCA": str(bin_dir / "orca"),
-        "SLOPMEISTER_PLATFORM": "darwin",
-        **extra_env,
-    }
-    command = [str(ROOT / "bin/slopmeister"), "workstation", *args]
-    return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
 
 
 def trusted(home):
@@ -67,8 +27,8 @@ def test_install_loads_the_vault_agent_and_sets_the_codex_window(tmp_path):
     calls = (tmp_path / "launchctl.log").read_text()
     assert f"bootstrap gui/{os.getuid()} {home / VAULT_AGENT}" in calls
     assert tomllib.loads((home / ".codex/config.toml").read_text()) == {
-        "model_auto_compact_token_limit": 300000,
-        "model_post_turn_compact_threshold_percent": 30,
+        "model_auto_compact_token_limit": 200000,
+        "model_post_turn_compact_threshold_percent": 20,
         "model_context_window": 872000,
         "features": {"memories": False},
         "hooks": {"state": trusted(home)},
@@ -154,8 +114,8 @@ def test_install_backs_up_a_replaced_file(tmp_path):
     assert result.returncode == 0 and [b.read_text() for b in backups] == [original]
     assert all((backup.stat().st_mode & 0o777) == 0o600 for backup in backups)
     assert tomllib.loads(live.read_text()) == {
-        "model_auto_compact_token_limit": 300000,
-        "model_post_turn_compact_threshold_percent": 30,
+        "model_auto_compact_token_limit": 200000,
+        "model_post_turn_compact_threshold_percent": 20,
         "model_context_window": 872000,
         "foreign": "keep-this-secret",
         "features": {"memories": False},
@@ -166,8 +126,8 @@ def test_install_backs_up_a_replaced_file(tmp_path):
         for key, digest in codex_hooks.trust(home)
     )
     assert live.read_text() == (
-        "model_post_turn_compact_threshold_percent = 30\n"
-        "model_auto_compact_token_limit = 300000\n"
+        "model_post_turn_compact_threshold_percent = 20\n"
+        "model_auto_compact_token_limit = 200000\n"
         'model_context_window = 872000\nforeign = "keep-this-secret"\n\n'
         "[features]\nmemories = false\n" + tables
     )
@@ -201,8 +161,8 @@ def test_codex_install_disables_memory_and_preserves_other_toml(tmp_path, text):
     path.write_text(text)
     expected = tomllib.loads(text)
     expected["model_context_window"] = 872000
-    expected["model_auto_compact_token_limit"] = 300000
-    expected["model_post_turn_compact_threshold_percent"] = 30
+    expected["model_auto_compact_token_limit"] = 200000
+    expected["model_post_turn_compact_threshold_percent"] = 20
     expected.setdefault("features", {})["memories"] = False
     expected["hooks"] = {"state": trusted(home)}
     installed = workstation(home, bin_dir, "install", ".codex/config.toml")
@@ -267,7 +227,9 @@ def test_diff_shows_a_changed_file_as_a_unified_diff(tmp_path, monkeypatch):
     assert "--- ~/.codex/AGENTS.md" in output
     # The scratch Orca profile already holds the managed settings.
     assert "unchanged: " + ORCA_STORE in output
-    assert f"{len(manifest.names()) - 2} file(s) differ. Nothing written." in output
+    # Every bot folder still waits for its Claude trust, also with no access profile.
+    pending = len(manifest.names()) - 2
+    assert f"{pending} file(s) differ. Nothing written." in output
 
 
 def test_malformed_configuration_is_reported_without_live_content(tmp_path):

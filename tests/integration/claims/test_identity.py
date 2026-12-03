@@ -7,8 +7,6 @@ import pytest
 
 from tests.integration.claims.helpers import receipt, writes
 
-pytestmark = pytest.mark.xdist_group("claims")
-
 
 @pytest.mark.parametrize("fault", ["issue", "tasks", "origin", "handoff", "pid", "thread"])
 def test_recovery_refuses_identity_drift_without_closing_worker(world, fault):

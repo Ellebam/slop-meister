@@ -8,11 +8,6 @@ import pytest
 
 from tests.integration.launch.helpers import CLI, ROOT, launch, machine, target
 
-DIRECTORY = (
-    b"This session runs outside any repository. There is nothing to commit.\nAgent shipping "
-    b"permission for this session is deny. No push or PR write, including during finalize.\n"
-)
-
 
 def _rows() -> list[list[str]]:
     env = {key: value for key, value in os.environ.items() if key != "PLOT_DECLARATIONS"}
@@ -47,7 +42,11 @@ def test_every_registry_row_prepares(tmp_path, row):
     directory = world.sessions / name
     for tool, agreement in (("claude", "CLAUDE.md"), ("codex", "AGENTS.md")):
         render = (ROOT / f"dist/{tool}/plots/{plot}.md").read_bytes()
-        assert (directory / agreement).read_bytes() == render + b"\n" + DIRECTORY
+        delivered = (directory / agreement).read_bytes()
+        assert delivered.startswith(render + b"\n")
+        policy = delivered[len(render) :]
+        assert b"nothing to commit" in policy
+        assert b"No push or PR write" in policy
     assert (directory / f"{name}-NOTES.md").read_bytes() == b""
     inside = subprocess.run(
         ["git", "-C", str(directory), "rev-parse", "--git-dir"], capture_output=True
@@ -57,3 +56,45 @@ def test_every_registry_row_prepares(tmp_path, row):
         for native in (".claude", ".agents"):
             path = directory / native / "skills" / skill
             assert not path.is_symlink() and os.access(path / "SKILL.md", os.R_OK), path
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_unset_and_empty_environment_paths_use_normal_launch_defaults(tmp_path, value):
+    """An empty path must not select the current directory or a different native store."""
+    from pathlib import Path
+
+    world = machine(tmp_path)
+    for name in ("PLOT_DECLARATIONS", "PLOT_SESSION_ROOT", "CODEX_HOME"):
+        if value is None:
+            world.env.pop(name, None)
+        else:
+            world.env[name] = value
+    name = "slopmeister-default-paths"
+    result = launch(world, "slopmeister", name, "--directory", "--tool", "codex")
+    home = Path(world.env["HOME"])
+    workspace = home / ".slopmeister/sessions" / name
+    assert f"session directory ready at {workspace}" in result.stdout
+    assert (
+        (workspace / "AGENTS.md")
+        .read_bytes()
+        .startswith((ROOT / "dist/codex/plots/slopmeister.md").read_bytes())
+    )
+    import tomllib
+
+    trusted = tomllib.loads((home / ".codex/config.toml").read_text())["projects"]
+    assert trusted[str(workspace)]["trust_level"] == "trusted"
+
+
+def test_directory_staged_file_is_copied_without_becoming_a_slot_allocation(tmp_path):
+    """Directory preparation must not record a staged attachment as a repository slot."""
+    import json
+
+    world = machine(tmp_path)
+    staged = tmp_path / "attachment.env"
+    staged.write_text("SYNTHETIC=1\n")
+    name = "example-client-directory-attachment"
+    launch(world, "example-client", name, "--directory", PLOT_SESSION_WORKTREE_FILE=str(staged))
+    workspace = world.sessions / name
+    assert (workspace / staged.name).read_bytes() == staged.read_bytes()
+    state = json.loads((workspace / ".slopmeister-config/state.json").read_text())
+    assert state["allocation"] is None

@@ -1,6 +1,6 @@
-"""Delete a directory tree that holds read-only entries."""
+"""Delete one workspace tree, leaving what another worktree still owns."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -14,135 +14,18 @@ from slopmeister.errors import SlopmeisterError
 from slopmeister.session import git_environment
 
 SCRATCH = ".slopmeister-tmp"
-CACHES = {
-    "__pycache__",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".mypy_cache",
-    ".venv",
-    "node_modules",
-}
 SHOWN_PATHS = 8
-IGNORED_ARGS = (
-    "ls-files",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--directory",
-    "--cached",
-    "-v",
-    "-z",
-)
-
-
-def _digest(path: Path) -> str:
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    with os.fdopen(descriptor, "rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def read_inventory(state_dir: Path) -> dict | None:
-    path = state_dir / "state.json"
-    if state_dir.is_symlink() or path.is_symlink():
-        raise SlopmeisterError("symlinked delivery inventory, refusing removal")
-    if not path.exists():
-        return None
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(descriptor) as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise SlopmeisterError("delivery inventory is not a regular file")
-        state = json.load(stream)
-    if not isinstance(state, dict) or not isinstance(state.get("files", {}), dict):
-        raise SlopmeisterError("unreadable delivery inventory, refusing removal")
-    return state
-
-
-def _recorded(root: Path, state_dir: Path) -> tuple[dict[str, str], bool]:
-    state = read_inventory(state_dir)
-    if state is None:
-        return {}, False
-    state_path = state_dir / "state.json"
-    known = {
-        path: value[0]
-        for path, value in state.get("files", {}).items()
-        if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str)
-    }
-    scratch = state.get("scratch") == SCRATCH and state.get("worktree") == str(root)
-    if not state_dir.is_relative_to(root):
-        return known, scratch
-    prefix = state_dir.relative_to(root).as_posix()
-    known[prefix + "/state.json"] = _digest(state_path)
-    known[prefix + "/config-install.py"] = state.get("helper_sha256", "")
-    manifest = state_dir / "snapshot/manifest.json"
-    if (
-        not manifest.parent.is_symlink()
-        and manifest.is_file()
-        and not manifest.is_symlink()
-        and (digest := _digest(manifest)) == state.get("snapshot_sha256")
-    ):
-        known[prefix + "/snapshot/manifest.json"] = digest
-        entries = json.loads(manifest.read_text())
-        if not isinstance(entries, dict):
-            raise SlopmeisterError("unreadable snapshot inventory, refusing removal")
-        for path, value in entries.items():
-            known[prefix + "/snapshot/" + path] = value
-    return known, scratch
-
-
-def _files(
-    root: Path, paths: list[str], scratch: bool, owned: frozenset[Path]
-) -> Iterator[tuple[Path, os.stat_result, str]]:
-    """Retain Git's marker so tracked files do not inherit the cache exemption."""
-    pending = []
-    for entry in paths:
-        relative = Path(entry[2:].rstrip("/"))
-        if relative.is_absolute() or ".." in relative.parts:
-            raise SlopmeisterError("unsafe ignored path, refusing removal")
-        pending.append((root / relative, entry[:2]))
-    allowed = CACHES | ({SCRATCH} if scratch else set())
-    while pending:
-        path, marker = pending.pop()
-        caches = set() if path.is_relative_to(root / "tmp") else allowed
-        try:
-            info = path.lstat()
-            if marker == "? " and any(
-                parent.name in caches and stat.S_ISDIR(parent.lstat().st_mode)
-                for parent in path.parents
-                if parent != root and parent.is_relative_to(root)
-            ):
-                continue
-        except FileNotFoundError:
-            continue
-        if stat.S_ISDIR(info.st_mode):
-            if path.name not in caches:
-                pending.extend((child, marker) for child in path.iterdir() if child not in owned)
-        else:
-            yield path, info, marker
-
-
-def check_ignored(
-    root: Path, paths: list[str], state_dir: Path, owned: frozenset[Path] = frozenset()
-) -> None:
-    """Only unchanged delivery and disposable caches may disappear without confirmation.
-
-    Each owned companion worktree is skipped here because its own check covers it."""
-    known, scratch = _recorded(root, state_dir)
-    blocked = []
-    for path, info, _marker in _files(root, paths, scratch, owned):
-        relative = path.relative_to(root).as_posix()
-        if stat.S_ISREG(info.st_mode):
-            empty_note = (
-                path.parent == root and path.name.endswith("-NOTES.md") and not info.st_size
-            )
-            saved = known.get(relative)
-            if not empty_note and (saved is None or saved != _digest(path)):
-                blocked.append(relative)
-        else:
-            blocked.append(relative)
-    if blocked:
-        shown = ", ".join(json.dumps(path) for path in sorted(blocked)[:SHOWN_PATHS])
-        tail = f" and {len(blocked) - SHOWN_PATHS} more" if len(blocked) > SHOWN_PATHS else ""
-        raise SlopmeisterError(f"ignored work: {shown}{tail}; pass --force to confirm deletion")
+GITLINK = "160000"
+# A commit that no remote-tracking ref reaches, from every local ref including the stash and
+# from the reflogs, which still recover a commit that `git submodule update` left behind.
+# A nested repository's monitor setting names a command, which inspection must never run.
+GIT = ("git", "-c", "core.fsmonitor=false")
+LOCAL_ONLY = ("rev-list", "--max-count=1", "--all", "--reflog", "--not", "--remotes", "--")
+STAGED = ("diff", "--cached", "--name-only", "-z", "--no-ext-diff")
+# Git runs a filter's clean command to compare a file, and a repository's own configuration may
+# name any command. The operator's global and system filters stay trusted.
+OWN_SCOPES = ("local", "worktree")
+FILTER_COMMANDS = (".clean", ".process")
 
 
 def listed(paths: list[str]) -> str:
@@ -151,46 +34,14 @@ def listed(paths: list[str]) -> str:
     return shown + (f" and {len(paths) - SHOWN_PATHS} more" if len(paths) > SHOWN_PATHS else "")
 
 
-def nested(path: Path, owned: frozenset[Path] = frozenset()) -> None:
-    """A child linked worktree owns a separate record that recursive deletion would strand."""
-    for directory, names, files in os.walk(path):
-        common = Path(directory) / ".git"
-        if ".git" in names and common.parent != path and (outside := _outside(common, path)):
-            raise SlopmeisterError(f"nested linked worktree {outside}, remove it separately")
-        names[:] = [name for name in names if name != ".git"]
-        link = Path(directory) / ".git"
-        if link.parent == path or link.parent in owned or ".git" not in files:
-            continue
-        # A pipe would block the read, and a link can hide what it points at.
-        if not stat.S_ISREG(link.lstat().st_mode):
-            raise SlopmeisterError(f"nested Git link {link} is not a file, remove it separately")
-        value = link.read_text().strip()
-        if not value.startswith("gitdir: "):
-            continue
-        metadata = (link.parent / value.removeprefix("gitdir: ")).resolve()
-        pointer = metadata / "gitdir"
-        linked = pointer.is_file() and (metadata / pointer.read_text().strip()).resolve() == link
-        outside = None if linked else _outside(metadata, path)
-        if linked or outside:
-            raise SlopmeisterError(
-                f"nested linked worktree {outside or link.parent}, remove it separately"
-            )
-
-
-def _outside(common: Path, path: Path) -> Path | None:
-    """The first worktree a nested repository registers outside the removed workspace."""
-    registrations = common / "worktrees"
-    # Reads raise on an unreadable registration, so an unseen outside worktree refuses removal.
-    for entry in registrations.iterdir() if registrations.exists() else ():
-        registration = entry / "gitdir"
-        if not stat.S_ISREG(registration.lstat().st_mode):
-            raise SlopmeisterError(
-                f"nested Git registration {registration} is not a file, remove it separately"
-            )
-        pointer = (entry / registration.read_text().strip()).resolve()
-        if not pointer.is_relative_to(path):
-            return pointer.parent
-    return None
+def own_filter(root: Path, *where: str) -> str:
+    """The first clean or process filter that the repository's own configuration names."""
+    items = git(root, *where, "config", "--list", "--show-scope", "-z").split("\0")
+    for scope, entry in zip(items[::2], items[1::2], strict=False):
+        key = entry.split("\n", 1)[0]
+        if scope in OWN_SCOPES and key.startswith("filter.") and key.endswith(FILTER_COMMANDS):
+            return key
+    return ""
 
 
 def remove_tree(root: Path) -> None:
@@ -214,15 +65,16 @@ def remove_tree(root: Path) -> None:
 
 def git(root: Path, *args: str) -> str:
     result = subprocess.run(
-        ["git", "-C", str(root), *args],
+        [*GIT, "-C", str(root), *args],
         env=git_environment.child(),
-        text=True,
         capture_output=True,
         timeout=30,
     )
     if result.returncode:
-        raise SlopmeisterError(result.stderr.strip() or "Git inspection failed")
-    return result.stdout
+        raise SlopmeisterError(os.fsdecode(result.stderr).strip() or "Git inspection failed")
+    # Text mode would turn a carriage return in a tracked name into a newline. A name need
+    # not be UTF-8 either, and fsdecode's escape maps it back to its file.
+    return os.fsdecode(result.stdout)
 
 
 def clean(path: Path, repo: Path, force: bool) -> None:
@@ -239,14 +91,240 @@ def clean(path: Path, repo: Path, force: bool) -> None:
         raise SlopmeisterError("locked worktree, unlock it before workspace removal")
     if not git(path, "branch", "--show-current").strip() and not force:
         raise SlopmeisterError("detached HEAD may lose commits, pass --force to confirm deletion")
-    changed = git(path, "status", "--porcelain", "--untracked-files=all").splitlines()
-    if changed and not force:
-        names = listed([line[3:] for line in changed])
+    if not force and (changed := tracked_changes(path)):
+        names = listed(changed)
         raise SlopmeisterError(f"uncommitted work: {names}; pass --force to confirm deletion")
 
 
-def ignored_work(path: Path, owned: frozenset[Path] = frozenset()) -> None:
+def tracked_changes(path: Path) -> list[str]:
+    """Uncommitted tracked work, also where an index flag or a submodule's ignore setting hides
+    it from Git status."""
     metadata = Path(git(path, "rev-parse", "--absolute-git-dir").strip())
-    entries = git(path, *IGNORED_ARGS).split("\0")
-    ignored = [entry for entry in entries if entry.startswith(("? ", "S ", "s ", "h "))]
-    check_ignored(path, ignored, metadata / "slopmeister-config", owned)
+    saved = delivery(metadata / "slopmeister-config/state.json")
+    return _changes(path, *saved, path) + local_only(metadata, whole=True)
+
+
+def _changes(path: Path, roots: list[str], files: dict, top: Path) -> list[str]:
+    """A parent's status sees neither an index flag inside a submodule nor an edit that a
+    submodule's own ignore setting hides in its child, so each initialized level checks itself.
+    Removal of workspace top deletes each submodule database inside it, and tracked_changes
+    checks each one in the workspace's Git metadata."""
+    if filtered := own_filter(path):
+        raise SlopmeisterError(
+            f"{path} names Git filter {filtered}, which removal never runs; "
+            "pass --force to confirm deletion"
+        )
+    changed = unlinked_submodules(path)
+    for entry in filter(None, git(path, "ls-files", "-s", "-z").split("\0")):
+        mode, name = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
+        inner = path / name
+        if mode != GITLINK or inner.is_symlink() or not (inner / ".git").exists():
+            continue
+        changed += [f"{name}/{item}" for item in _changes(inner, [], {}, top)]
+        if (database := submodule_database(inner)) and database.is_relative_to(top):
+            changed += local_only(database, name)
+    # Status enters each initialized submodule, so it runs only after each level checked its
+    # own filters above.
+    status = git(
+        path, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked"
+    ).splitlines()
+    return [line[3:] for line in status] + hidden_changes(path, roots, files) + changed
+
+
+def unlinked_submodules(checkout: Path, *where: str) -> list[str]:
+    """Git skips a submodule folder that lost its Git link, so its files go unchecked. An empty,
+    uninitialized folder holds nothing."""
+    listing = git(checkout, *where, "ls-files", "--stage", "-z")
+    entries = (entry.split("\t", 1) for entry in listing.split("\0") if "\t" in entry)
+    return [name for mode, name in entries if mode.startswith(GITLINK) and _held(checkout / name)]
+
+
+def _held(inner: Path) -> bool:
+    folder = inner.is_dir() and not inner.is_symlink()
+    return folder and not (inner / ".git").exists() and any(inner.iterdir())
+
+
+def local_only(
+    root: Path, label: str = "", submodules: bool = False, *, whole: bool = False
+) -> list[str]:
+    """Removal deletes every submodule Git database under root, also one whose submodule was
+    deinitialized, so staged work or a commit that only a local branch, tag or stash there holds
+    needs --force. With submodules, the database at root itself is not checked, and whole is as
+    for databases."""
+    found = []
+    for here in databases(root, whole=whole):
+        if submodules and here == root:
+            continue
+        # A deinitialized submodule's folder is gone, so its configured worktree is not entered.
+        where = (here, "--git-dir=.", "--work-tree=.")
+        try:
+            held = git(*where, *LOCAL_ONLY) or git(*where, *STAGED)
+        except SlopmeisterError as error:
+            raise SlopmeisterError(
+                f"submodule Git database {here} is unreadable: {error}"
+            ) from None
+        if held:
+            parts = [part for part in here.relative_to(root).parts if part != "modules"]
+            found.append("/".join([label, *parts] if label else parts))
+    return found
+
+
+def databases(root: Path, *, whole: bool = False) -> list[Path]:
+    """The Git database at root, if root is one, and each submodule database under it. With
+    whole, root is Git metadata that removal deletes, and every database in it counts, also one
+    a deinitialized submodule left outside the modules folder."""
+    found = []
+    for directory, names, files in os.walk(root):
+        here = Path(directory)
+        # Without a readable HEAD, a Git index or a ref, such as a stash, can still hold the only
+        # copy of work, and a worktree registration can name a checkout outside.
+        found_here = "HEAD" in files or "worktrees" in names or git_index(here / "index")
+        database = "objects" in names and (found_here or named_refs(here))
+        if database:
+            found.append(here)
+        # The whole metadata counts, also a database nested inside another one or in an ordinary
+        # folder named objects, so only a found database's object store is skipped.
+        if whole:
+            names[:] = [name for name in names if not (database and name == "objects")]
+        elif database or here == root:
+            names[:] = ["modules"] if "modules" in names else []
+    return found
+
+
+def named_refs(database: Path) -> bool:
+    """Whether a database that Git cannot read still names a ref, loose or packed."""
+    packed = database / "packed-refs"
+    readable = packed.is_file() and not packed.is_symlink()
+    lines = packed.read_text(errors="replace").splitlines() if readable else []
+    loose = any(ref.is_file() for ref in (database / "refs").rglob("*"))
+    return loose or any(line and line[0] not in "#^" for line in lines)
+
+
+def git_index(path: Path) -> bool:
+    """Whether path is a regular file that starts with the Git index signature."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    with path.open("rb") as handle:
+        return handle.read(4) == b"DIRC"
+
+
+def delivery(state: Path) -> tuple[list[str], dict]:
+    """The launcher's delivered roots and the files it recorded there.
+
+    A missing or unreadable record exempts nothing, so removal asks for --force instead."""
+    try:
+        descriptor = os.open(state, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(descriptor) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return [], {}
+            saved = json.load(stream)
+            roots, files = saved.get("roots", []), saved.get("files", {})
+    except OSError, ValueError, AttributeError:
+        return [], {}
+    if not isinstance(roots, list) or not isinstance(files, dict):
+        return [], {}
+    return [root for root in roots if isinstance(root, str) and root], files
+
+
+def submodule_database(folder: Path) -> Path | None:
+    """The database of a submodule folder, its .git folder or where its .git link points."""
+    link = folder / ".git"
+    if folder.is_symlink():
+        return None
+    if link.is_dir():
+        return link.resolve()
+    value = link.read_text(errors="replace").strip() if link.is_file() else ""
+    target = value.removeprefix("gitdir: ")
+    return (folder / target).resolve() if target != value else None
+
+
+def hidden_changes(path: Path, roots: list[str], files: dict) -> list[str]:
+    """Git status skips tracked files flagged assume-unchanged or skip-worktree, so compare
+    each such file with its index entry. Under a delivered root, the launcher's skip-worktree
+    file may instead match what it recorded, or be absent where it recorded nothing."""
+    modes = git(path, "config", "--type=bool", "--default=true", "core.fileMode").strip() == "true"
+    sparse = git(path, "config", "--type=bool", "--default=false", "core.sparseCheckout")
+    index = git(path, "ls-files", "-v", "-s", "-z")
+    entries = [
+        entry.replace("\t", " ", 1).split(" ", 4) for entry in filter(None, index.split("\0"))
+    ]
+    absent = {name for *_, name in entries if not _present(path / name)}
+    excluded = _outside_cone(path, absent) if sparse.strip() == "true" else set()
+    changed = []
+    for flags, mode, blob, _, name in entries:
+        skip, target = flags == "S", path / name
+        if not (skip or flags.islower()):
+            continue
+        # Sparse checkout leaves every path outside its patterns absent and flagged skip-worktree,
+        # which Git shows lowercase when the file is also flagged assume-unchanged.
+        if flags in ("S", "s") and name in excluded:
+            continue
+        delivered = skip and any(name == root or name.startswith(root + "/") for root in roots)
+        if delivered and (
+            (name in absent and name not in files) or _recorded(target, files.get(name))
+        ):
+            continue
+        if _differs(path, name, mode, blob, modes):
+            changed.append(name)
+    return sorted(changed)
+
+
+def _present(target: Path) -> bool:
+    return target.is_symlink() or target.exists()
+
+
+def _outside_cone(path: Path, absent: set[str]) -> set[str]:
+    """An absent path inside the sparse patterns, such as the source of a rename, is still a
+    change. Only a path the patterns leave out is absent by design."""
+    if not absent:
+        return set()
+    names = b"".join(os.fsencode(name) + b"\0" for name in sorted(absent))
+    inside = git_input(path, names, "sparse-checkout", "check-rules", "-z").split(b"\0")
+    return absent - {os.fsdecode(name) for name in inside}
+
+
+def _submodule_moved(target: Path, commit: str) -> bool:
+    """A flagged submodule entry is a commit, and _changes checks the files inside it. A deleted
+    folder, or a file or link in its place, is a change that Git status does not show."""
+    if target.is_symlink() or not target.is_dir():
+        return True
+    return (target / ".git").exists() and git(target, "rev-parse", "HEAD").strip() != commit
+
+
+def _recorded(target: Path, saved: object) -> bool:
+    """The file still holds the digest and mode the launcher recorded at delivery."""
+    if target.is_symlink() or not target.is_file() or not isinstance(saved, list):
+        return False
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    return saved == [digest, stat.S_IMODE(target.stat().st_mode)]
+
+
+def _differs(root: Path, name: str, mode: str, blob: str, modes: bool) -> bool:
+    """Git tracks the executable bit where core.fileMode is on, so that change counts too."""
+    target, link = root / name, mode == "120000"
+    if mode == GITLINK:
+        return _submodule_moved(target, blob)
+    if link != target.is_symlink() or not (link or target.is_file()):
+        return True
+    if modes and not link and (mode == "100755") != bool(target.stat().st_mode & stat.S_IXUSR):
+        return True
+    if link:
+        data, args = os.fsencode(os.readlink(target)), ("--no-filters",)
+    else:
+        data, args = target.read_bytes(), (f"--path={name}",)
+    return git_input(root, data, "hash-object", "--stdin", *args).decode().strip() != blob
+
+
+def git_input(root: Path, data: bytes, *args: str) -> bytes:
+    result = subprocess.run(
+        [*GIT, "-C", str(root), *args],
+        env=git_environment.child(),
+        input=data,
+        capture_output=True,
+        timeout=30,
+    )
+    if result.returncode:
+        raise SlopmeisterError(
+            result.stderr.decode(errors="replace").strip() or "Git inspection failed"
+        )
+    return result.stdout

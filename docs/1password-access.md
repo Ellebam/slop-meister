@@ -1,8 +1,12 @@
 # Secret requests in two tiers
 
-Use `op run` for secret requests. The home installer puts Slopmeister's `op` first on `PATH` at `~/.local/bin/op`. The launcher marks sessions with `SLOPMEISTER_SECRET_BROKER=1`. In marked sessions, the wrapper selects a local service-account token from the referenced vault's tier. The real CLI resolves and masks values. Unmarked operator terminals retain ordinary CLI behavior. No broker service runs. [Workstation setup](../src/skills/workstation/SKILL.md) owns installation.
+Home installation puts `~/.local/bin/op` first on `PATH`. Marked sessions (`SLOPMEISTER_SECRET_BROKER=1`) select a tier token for real `op run`. Unmarked terminals pass commands through. No broker runs.
 
-Selected [service actions](service-actions.md) keep their existing in-app native approval and service-account access. They acquire no Home Assistant decision and no desktop 1Password prompt.
+Marked-session `op` uses the macOS user temporary folder or Linux `XDG_RUNTIME_DIR`. Unset or empty roots refuse execution. Roots must be absolute directories outside the workspace, user-owned, mode 700 and not symlinks. Inherited and tiered env-file `TMPDIR` and `XDG_RUNTIME_DIR` literals are preserved. Desktop env-file overrides and runtime `op://` values are not. Existing daemons need operator cleanup.
+
+Selected [service actions](service-actions.md) use service-account access, without desktop prompts. Reads run without approval, and each write waits for the operator's Home Assistant tap.
+
+For HTTPS logins, [browser-login](browser-login.md) keeps credentials out of child environments and model output. The tier rules apply.
 
 For HTTPS logins, use the [browser-login procedure](browser-login.md). New credential requests keep the existing tier and approval rules. The Chrome extension route can reuse an existing signed-in service. The operator configures its connection token and tier. Login authority does not authorize service changes.
 
@@ -10,12 +14,12 @@ For HTTPS logins, use the [browser-login procedure](browser-login.md). New crede
 
 | | Tier one | Tier two |
 |---|---|---|
-| Holds | Routine credentials with limited impact | Production, customer and business credentials |
+| Holds | Low-impact credentials | Production, customer and business credentials |
 | Vaults | The vaults the tier-one account lists | The vaults the tier-two account lists beyond tier one |
-| Needs | The operator's task | The operator's word for the command, then their approval in Home Assistant |
+| Needs | The operator's task | The operator's approval in Home Assistant |
 | Account rights | Read | Read and write |
 
-Vault names live with the accounts, not in this repository. `~/.config/slopmeister/op/tiers.json` on each machine holds the names each token listed at setup. The tier-two account also reads the tier-one vaults, so a request that names both tiers is one tier-two request. A vault in neither list is refused with its name, and only the desktop route reaches it. That includes the built-in Personal vault, which no service account can read.
+`~/.config/slopmeister/op/tiers.json` holds setup's vault names per token outside this repository. Tier two also reads tier one, so mixed requests need one tier-two approval. Vaults in neither list are refused by name and need the desktop route. This includes Personal, which service accounts cannot read.
 
 ## Request
 
@@ -23,19 +27,25 @@ Vault names live with the accounts, not in this repository. `~/.config/slopmeist
 op run --env-file=secrets/example.env -- <the command>
 ```
 
-`op run` reads its `--env-file` files like the real command and every variable in the environment whose value is an `op://` reference. It keeps literal variables literal. A reference is `op://vault/item/field`, with an optional section and query such as `?ssh-format=openssh`. The files are read once. The real `op` receives the literals and references through the environment and no file, so it resolves exactly what was read. A value that the real `op` would trim into a reference is refused. The command never sees the token. The exit code is the command's. A line without references runs the command directly.
+`op run` captures env files once, including inherited `op://` references, for real `op` to resolve and mask. References use `op://vault/item/field`, with optional sections or queries such as `?ssh-format=openssh`. Padded references and non-printable paths are refused. Approval needs a printable working directory. Commands receive no token and retain their exit code. Without references, commands run directly.
 
-Every flag other than `--env-file` is refused, `--no-masking` included. An inherited `OP_RUN_NO_MASKING` or 1Password Connect setting is dropped before the real `op` starts. An env file that sets one of them, `OP_SERVICE_ACCOUNT_TOKEN` or this program's own route variables is refused.
+Only `--env-file` flags are accepted. Masking and Connect overrides are dropped. Env files cannot set `OP_SERVICE_ACCOUNT_TOKEN`, those overrides, route controls or session identity markers.
+
+Env-file literals and secret-reference names cannot set execution controls. These are `PATH`, `LD_*`, `DYLD_*`, `PYTHON*`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `IFS`, `CDPATH`, `GLOBIGNORE`, `ZDOTDIR`, `FPATH`, `NODE_OPTIONS`, `NODE_PATH`, `PERL5OPT`, `PERL5LIB`, `PERLLIB`, `NODE_EXTRA_CA_CERTS`, `NODE_TLS_REJECT_UNAUTHORIZED`, `GIT_SSL_NO_VERIFY`, `GIT_SSL_CAINFO`, `GIT_SSH_COMMAND`, `GIT_EXEC_PATH`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GCONV_PATH`, `LUA_INIT`, `RUBYOPT`, `RUBYLIB`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `CLASSPATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `OPENSSL_CONF`, `OPENSSL_MODULES` and the case-insensitive proxy names `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `FTP_PROXY`. Refusal happens before approval or execution, including tier-one and literal-only runs. Inherited literal settings remain an accepted limit.
 
 `op read`, `op item get`, `op item share`, `op document get` and `op inject` are refused by this `op` whatever flags surround them, also in the plural spellings `items` and `documents`, and denied by the permission rules. Item sharing is refused because its link exposes a copy of the secret. Apart from the metadata route below, other subcommands such as `op --version` or `op whoami` pass to the real `op` next on `PATH`. `op run` behind a global flag is refused too, so put nothing before `run`.
 
-## Multi-factor authentication
+## One-time codes
 
-An authorized sign-in can use an existing item’s generated one-time code through `op run` and the [browser consumer](../src/skills/browser-login/SKILL.md). Reference the inspected OTP field with `?attribute=otp` to request a code, never a seed. Keep codes and seeds out of chat, commands, logs, screenshots and Git. Tier and native approval rules still apply. A matching push or number request needs the authorized account’s access context. Login authority does not permit another account or account-security changes.
+An authorized sign-in can use the existing item's generated one-time code through the same session `op run` route. In an owner-only reference file outside Git, use:
 
-A factor created for a seeded test account on this task’s own loopback-only server is fixture data. Mint and enter it in one local process without printing the code or seed. Keep enrollment within that task and account.
+```dotenv
+BROWSER_LOGIN_OTP="op://Example/Login/one-time password?attribute=otp"
+```
 
-Environment files cannot set execution controls such as PATH, startup scripts, runtime injection options, proxies or trust roots. They also cannot replace launcher identity or secret-routing variables. The real CLI uses an owned private temporary directory outside the workspace. The consumer regains its original temporary-directory variables, with the service-account token removed.
+The [1Password CLI reference syntax](https://www.1password.dev/cli/secret-reference-syntax#attribute-parameter) defines `attribute=otp` as a generated code. Use the item's actual field reference, never its seed. The [browser-login skill](../src/skills/browser-login/SKILL.md#log-in) sends that variable directly to the inspected code field as a separate credential step. Codes and seeds must never reach chat, logs, evidence or Git. All tier-two, native approval and desktop-route limits still apply. Login authority grants no account-security change.
+
+A factor created for a seeded test account on this task's own loopback-only server is fixture data. Mint and enter it in one local process without printing the code or seed. Keep enrollment within that task and account.
 
 ## Tier two
 
@@ -43,13 +53,19 @@ Environment files cannot set execution controls such as PATH, startup scripts, r
 op tier-two --reason "<what the command does and why>" -- op run --env-file=secrets/ssh.env -- <the command>
 ```
 
-Tier two has two layers, and both are required.
+Tier two requires Home Assistant approval, which is its only check. Plain `op run` releases nothing. A session runs `op tier-two --reason "<one line>" -- <command>` by [rule](permissions.md) when its task needs it, including a [`browser-login`](browser-login.md) fill. Its process tree keeps that route, including nested Task targets.
 
-The first layer is the operator's word. A plain `op run` on a tier-two reference releases nothing and names the form `op tier-two --reason "<one line>" -- <command>`. That form is a `needs_intent` [rule](permissions.md) in both tools, so it runs only when the operator's own message orders that command. An explicit order to log into a named service also orders that login's inspected browser fill. It sets the route for its process tree, so an `op run` inside a Task target needs no change. For a project target that already wraps `op run`, use `op tier-two --reason "<one line>" -- task <target>`.
+The question shows the reason, session, host, exact command, references, env-file paths, literal names and directory. Literal values stay hidden. Empty input sections are omitted. Arguments with control characters use a lossless JSON list with visible escapes. The reason explains the command and purpose in at most 160 characters after whitespace normalization. Missing or longer reasons and oversized notifications are refused, never shortened. A typed command that sets `SECRET_ASK_REASON` instead reaches the reviewer.
 
-The second layer is the approval. Each tier-two `op run` sends one question to Home Assistant. Its text starts with the reason, the session and the host, then the exact command, the references and the directory. The session comes from confirmed launcher identity, independently of the command's current directory. A phone service uses its fixed phone-session marker. The question also names input files and literal variable names, with values hidden. The reason is required, limited to 160 characters and shown as one line. Without it the request is refused and nothing is sent. The command prints `op: request <id> waits for Home Assistant approval` on stderr and waits up to ten minutes, so give the tool call a ten-minute timeout. Only Approve for this request's own ID starts the real `op run`. Deny prints `denied`, ten minutes of silence print `timed out`, and both exit 1. A wait that was killed asks again on the next run. A press for a request nobody waits for releases nothing.
+Task sessions use the saved launcher identity through `SLOPMEISTER_SESSION_WORKSPACE`, independent of the command directory. Missing or invalid identity refuses the request. Wait for launcher confirmation or relaunch after installation. The phone service sets `SLOPMEISTER_PHONE_SESSION=1` and shows `Phone session` without requiring a task worker. A supplied worker identity takes precedence and cannot fall back to that label.
+
+The command prints `op: request <id> waits for Home Assistant approval` and waits up to ten minutes. Give the tool call that timeout. Only approval of this ID starts it. Denial and expiry exit 1 with `denied` or `timed out`. An interrupted wait asks again. A press without a waiting request releases nothing.
 
 `op tier-two` and `op desktop` must be the outermost command. Below an `op run` or another route word they are refused, so the allowed `op run` prefix cannot carry them past the rule.
+
+## Remote commands
+
+For remote consumers, [send resolved values through SSH standard input](1password-remote.md). The same tier rules apply.
 
 ## Item metadata
 
@@ -60,11 +76,13 @@ op tier-two --reason "Find the existing service item by metadata only" -- \
   op metadata --vault ExampleVault --search service
 ```
 
-The wrapper selects the named vault's existing tier account and calls only `op item list` with desktop integration disabled. It prints item ID, title, category and vault ID/name. Search is a case-insensitive title substring. It never prints fields, notes, URLs or upstream diagnostics. The approval shows the exact command and `VAULT_METADATA=op://<vault>`. This names the vault scope.
+`op metadata --vault NAME [--search TEXT]` requires one vault name or ID and uses its tier's account. Every search runs under `op tier-two` and needs one Home Assistant approval before CLI execution, including tier-one vaults. Approval shows the exact command and `VAULT_METADATA=op://<vault>`, a vault scope, not an item reference. Denial or expiry starts nothing. Untiered vaults are refused, with no desktop fallback.
 
-Denial, expiry or an unknown vault starts no listing. There is no desktop fallback. The listing has a 60-second timeout and an 8 MiB response limit. Invalid JSON, a non-list response or a mismatched vault fails without printing items. Rows with missing required metadata are skipped with a count and field names only. A skip warning means the result can be incomplete. An empty result proves no matching title only.
+Only `op item list` runs. Output is JSON with matching items' ID, title, category and vault ID/name. Search matches case-insensitive title substrings. Omit it to list all metadata. An empty list without a skip warning means no matching title, not no password elsewhere. Item fields, notes, URLs and upstream diagnostics stay hidden. No `item get` or value read runs. Timeouts, failed requests, invalid JSON, non-list responses or responses above 8 MiB fail without raw output. The CLI timeout is 60 seconds after approval.
 
-Use this command for agent metadata searches. Plain `op item list` retains its ordinary CLI behavior and does not request Home Assistant approval. Secret-value requests still use `op run`.
+Missing, empty or non-string required fields skip an item. One stderr warning names the skipped count and missing fields, never values. It covers the whole listing, including search misses, and means results may be incomplete. Every present non-empty vault ID/name is checked before skipping. No match to the requested vault fails the command without items. No usable vault identity skips the row.
+
+Agent searches use this metadata command with service-account access and desktop integration disabled. Plain `op item list` uses the ordinary CLI route without Home Assistant approval.
 
 ## Desktop route
 
@@ -72,11 +90,11 @@ Use this command for agent metadata searches. Plain `op item list` retains its o
 op desktop -- <the command>
 ```
 
-The operator can order this in any running session, for either tier and for a vault in no tier. Every `op run` below it goes unread to the real `op` with the 1Password desktop app and the operator's biometrics. It uses no token and no Home Assistant, so it works when Home Assistant is down and on a machine without token files. It is a `needs_intent` rule like tier two. Agents never choose it. When `op run` reports that Home Assistant did not take the question, or that a vault is in no tier, stop and tell the operator.
+Only the operator orders this `needs_intent` route, in any session, for any vault or tier. Each nested `op run` uses the desktop app and operator biometrics. It needs neither tokens nor Home Assistant. Agents never choose it. When `op run` reports an untiered vault or that Home Assistant did not take the question, stop and tell the operator.
 
 ## Home Assistant route
 
-`~/.config/slopmeister/op/home-assistant.json` holds `ask_url`, `answer_url` and `token`. The [host guide](../host/README.md#home-assistant-approval-route) owns the Linux Home Assistant deployment, the route and its credential. Secret resolution runs locally on either supported workstation. No Linux broker is required.
+`~/.config/slopmeister/op/home-assistant.json` holds `ask_url`, `answer_url` and `token`. The [host guide](../host/README.md#home-assistant-approval-route) owns the Linux Home Assistant deployment, the route and its credential. Secret resolution runs locally on either supported workstation. No Linux broker is required. The answer route refuses HTTP 404 immediately and reports a server error after three consecutive failed polls.
 
 - The question is one `POST` to `ask_url` with the JSON fields `id`, `title` and `message`. The `id` is 32 random hex characters. A redirect is refused. Success requires a JSON object with `accepted` set to the boolean `true`, not merely HTTP 200. The host bounds streamed questions before notification.
 - The answer is one `GET` to `answer_url` with the token as bearer credential. It returns JSON with a map `decisions` from request ID to `approved` or `denied`, at the top level or under `attributes` as a Home Assistant state carries it.
@@ -94,8 +112,8 @@ Follow [machine setup and rotation](1password-setup.md). The operator supplies t
 This is a guardrail for cooperative agents, not a security boundary.
 
 - An agent runs as the operator's user. An agent that goes after a token file can read it, and then needs neither the operator's word nor an approval. The Home Assistant approval is a second factor only for a request that passes through this `op`.
-- The rules of both tools match command text. A route word inside `sh -c`, a script or a Task target is invisible to them, and the route itself is an environment variable an agent could set by hand. Then only the Home Assistant approval remains for tier two, and the desktop prompt for the desktop route.
+- Tool rules match command text, so route words inside scripts, `sh -c` or Task targets are invisible. Agents can also set the route environment variable. Then only Home Assistant approval or the desktop prompt remains.
 - The tier-two account can write to its vaults. Nothing here offers item writes, and the rules keep `op item create`, `edit` and `delete` behind the operator's word.
-- Masking is the real `op`'s and textual. A value a command transforms, encodes or splits is not recognised. Masking hides values from the tool output. It does not stop the command from writing or sending them, so the operator judges the command before approving.
-- The standing dispatcher carries no secret mark. It has no saved launcher identity for the approval question, and it reads mail and screens from every session while it holds terminal-input authority. Its `op` is the real one and asks the 1Password app on that machine. An ordered tier-two run goes to the launched session that owns the work. Otherwise the dispatcher gives the operator one ready line for `!`, `cd <absolute-directory> && op run --env-file=<absolute-env-file> -- <command>`.
+- Real `op` masks textual output, except transformed, encoded or split values. Commands can still write or send values, so the operator judges the command before approving.
+- The standing dispatcher carries no secret mark. It has no saved launcher identity for the approval question, and it reads mail and screens from every session while it holds terminal-input authority. Its `op` is the real one and asks the 1Password app on that machine. A tier-two run goes to the launched session that owns the work. Otherwise the dispatcher gives the operator one ready line for `!`, `cd <absolute-directory> && op run --env-file=<absolute-env-file> -- <command>`.
 - The question in Home Assistant shows what this program read. Root, Docker administration and a compromised Home Assistant administrator can forge an approval, which is the hosts' existing accepted risk.

@@ -8,8 +8,8 @@ import tempfile
 import time
 
 from tests.integration.launch.helpers import CLI, ROOT, executable
-from tests.integration.slots.test_public_commands import _task, _world
 from tests.support.repos import git
+from tests.support.slot_commands import _task, _world
 
 NAME = "slopmeister-one"
 REPORT = (

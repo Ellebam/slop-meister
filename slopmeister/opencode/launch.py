@@ -5,58 +5,61 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import subprocess
 
 from slopmeister import paths
 from slopmeister.launch import model
 from slopmeister.launch.model import BROKER_MARK, NOTICE_VARIABLE, Delivery, Launch, Stop, shq
 from slopmeister.opencode import native
+from slopmeister.opencode.fetch import command as fetch_command
+from slopmeister.removal import SCRATCH
+from slopmeister.threads import occupants
 
 SESSION_POLL = 60
 
 
-def line(launch: Launch) -> str:
-    """The provider key comes from the tab's login shell, never from this command file."""
-    selected = f" -m {shq(launch.model)}" if launch.model_set else ""
-    kickoff = shq(str(launch.kickoff_file))
-    return (
-        f"{_start(launch)} {shq(str(launch.wt))}{selected} --prompt "
-        f'"$(cat {kickoff})${{{NOTICE_VARIABLE}}}"'
-    )
-
-
-def resume(launch: Launch, session: str) -> str:
-    """The resuming shell may hold other settings, so resume carries the launch's own."""
-    vault = " ".join(shq(value) for value in paths.vault_env(launch.vault))
-    return f"{_start(launch, vault)} -s {shq(session)}"
-
-
-def _start(launch: Launch, vault: str = "") -> str:
+def environment(launch: Launch) -> str:
+    """The provider key comes from the environment or through op run, never from this file."""
     # The granted roots, the vault and for Slopmeister its checkout, reach OpenCode as the
     # only outside directories it may use without asking, as Claude and Codex receive them.
     granted = launch.grants[1::2]
-    rules = {**native.permission(), "external_directory": {f"{g}/*": "allow" for g in granted}}
+    rules = {
+        **native.permission(launch.unattended),
+        "external_directory": {f"{g}/*": "allow" for g in granted},
+    }
     # The Claude fallback is off, so the global rules come from the copy home install writes.
     rules_file = str(Path.home() / ".codex/AGENTS.md")
     config = json.dumps({"permission": rules, "instructions": [rules_file]}, separators=(",", ":"))
-    env = f"{vault} " if vault else ""
+    wt = shq(str(launch.wt))
+    # The shell may name another vault than the one this launch granted.
+    vault = "".join(shq(value) + " " for value in paths.vault_env(launch.vault))
+    # The fetch script resolves the configured keys the running shell lacks, so the command
+    # carries no reference and keeps the launcher's own variables.
+    fetch = " ".join(shq(part) for part in fetch_command()) + " "
     return (
-        f"cd {shq(str(launch.wt))} && env {env}OPENCODE_DISABLE_CLAUDE_CODE=1 {BROKER_MARK} "
-        f"OPENCODE_CONFIG_CONTENT={shq(config)} {shq(launch.opencode_bin)}"
+        f"env {vault}OPENCODE_DISABLE_CLAUDE_CODE=1 {BROKER_MARK} "
+        f"SLOPMEISTER_SESSION_WORKSPACE={wt} TMPDIR={shq(str(launch.wt / SCRATCH))} "
+        f"OPENCODE_CONFIG_CONTENT={shq(config)} {fetch}{shq(launch.opencode_bin)}"
     )
 
 
+def line(launch: Launch) -> str:
+    selected = f" -m {shq(launch.model)}" if launch.model_set else ""
+    wt = shq(str(launch.wt))
+    prompt = f'"$(cat {shq(str(launch.kickoff_file))})${{{NOTICE_VARIABLE}}}"'
+    return f"cd {wt} && {environment(launch)} {wt}{selected} --prompt {prompt}"
+
+
+def resume(launch: Launch, session: str) -> str:
+    """A resumed worker keeps the launch's key route and permission rules."""
+    return f"cd {shq(str(launch.wt))} && {environment(launch)} -s {shq(session)}"
+
+
 def pids(launch: Launch) -> list[int]:
-    found = subprocess.run(["pgrep", "-x", "opencode"], capture_output=True, text=True)
-    inside = []
-    for pid in (int(value) for value in found.stdout.split()):
-        listed = subprocess.run(
-            ["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True
-        )
-        paths = [row[1:] for row in listed.stdout.splitlines() if row.startswith("n")]
-        if paths == [os.path.realpath(launch.wt)]:
-            inside.append(pid)
-    return inside
+    return [
+        pid
+        for pid in occupants.matching("opencode", exact=True)
+        if occupants.cwd(pid) == os.path.realpath(launch.wt)
+    ]
 
 
 def _store(launch: Launch) -> native.Store:

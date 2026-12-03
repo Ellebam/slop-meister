@@ -5,8 +5,8 @@ import re
 import shlex
 import stat
 
-from tests.integration.slots.test_public_commands import _task, _world
 from tests.support.repos import git
+from tests.support.slot_commands import _task, _world
 
 NAME = "slopmeister-one"
 IDENTITY = f"SLOT=1\nSLOT_TARGET=slopmeister\nSLOT_NAME={NAME}\n"
@@ -51,9 +51,6 @@ def test_public_down_removes_a_worktree_that_holds_a_readonly_tree(tmp_path):
     with (repository / ".git/info/exclude").open("a") as exclude:
         exclude.write("tmp/\n")
     _readonly_tree(worktree, outside)
-    refused = _down(env, repository)
-    assert refused.returncode != 0 and "ignored work" in refused.stderr
-    assert (worktree / "tmp/go-mod/pkg/module.go").read_text() == "package pkg\n"
     down = _down(env, repository, "--force")
     assert down.returncode == 0, down.stdout + down.stderr
     assert "slopmeister-slot1 released, data worktree" in down.stdout
@@ -107,3 +104,19 @@ def test_public_down_never_follows_a_link_at_the_worktree_path(tmp_path):
         assert state.is_dir()
     finally:
         target.chmod(0o700)
+
+
+def test_forced_leftover_release_keeps_an_outside_worktree(tmp_path):
+    """Bug: forced release of a leftover deleted a repository in it, with the staged content of
+    its linked worktree outside."""
+    _, repository, env = _world(tmp_path)
+    leftover, state = repository / ".worktrees" / NAME, _state(env)
+    inner, outside = leftover / "inner", tmp_path / "outside"
+    git(tmp_path, "clone", "-q", str(repository), str(inner))
+    git(inner, "worktree", "add", "-q", "-b", "outside", str(outside))
+    (outside / "staged.txt").write_text("keep me\n")
+    git(outside, "add", "staged.txt")
+    result = _down(env, repository, "--slot", "1", "--force")
+    assert result.returncode != 0 and "nested linked worktree" in result.stderr, result.stderr
+    assert git(outside, "diff", "--cached", "--name-only").strip() == "staged.txt"
+    assert state.is_dir()

@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
-from tests.integration.dispatch.test_public_command import _reported, _run
 from tests.integration.install.helpers import profile, unlock_deliveries
 from tests.integration.launch.helpers import machine
+from tests.support.dispatch import _reported, _run
 
 
 def test_dispatcher_task_carries_declared_jira_profile_into_both_tool_trees(tmp_path):

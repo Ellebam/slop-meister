@@ -16,10 +16,19 @@ from slopmeister.session import (
 )
 from slopmeister.session import browser_state as state
 from tests.support.browser import Chrome
+from tests.support.fakes import fake_binary
 from tests.support.op_session import LISTS, ONE, TWO, private
 
 # The entry kinds a delivered rules file holds, a tool name, both command forms and a path.
 DENY = ["AskUserQuestion", "Bash(git commit -a)", "Bash(git commit -a *)", "Edit(~/state/**)"]
+
+
+@pytest.fixture(autouse=True)
+def private_runtime(monkeypatch, tmp_path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setattr(os, "confstr", lambda name: str(runtime))
 
 
 def deliver_rules(workspace: Path) -> None:
@@ -33,29 +42,21 @@ def session(monkeypatch, tmp_path):
     """A marked session on a machine with both tokens, every exec recorded and none run."""
     home = tmp_path / "home"
     files = home / secret_tier.DIRECTORY
-    files.mkdir(parents=True)
+    files.mkdir(parents=True, mode=0o700)
     private(files / "tier-one.token", ONE + "\n")
     private(files / "tier-two.token", TWO + "\n")
     private(files / secret_tier.LISTS, json.dumps(LISTS))
-    real = tmp_path / "real"
-    real.mkdir()
-    (real / "op").write_text("#!/bin/sh\n")
-    (real / "op").chmod(0o755)
+    real = fake_binary(tmp_path / "real", "op", "").parent
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    workspace = tmp_path / "example-task"
+    workspace = tmp_path / "task-123"
     deliver_rules(workspace)
-    launch_identity.write(
-        workspace, (workspace.name, "claude", "00000000-0000-0000-0000-000000000001")
-    )
-    runtime = tmp_path / "runtime"
-    runtime.mkdir(mode=0o700)
-    for name, value in {
-        "XDG_RUNTIME_DIR": str(runtime),
-        secret_approval.WORKSPACE: str(workspace),
-        secret_run.MARK: "1",
-        "PATH": str(real),
-    }.items():
-        monkeypatch.setenv(name, value)
+    thread = "11111111-1111-4111-8111-111111111111"
+    monkeypatch.setenv("CODEX_THREAD_ID", thread)
+    monkeypatch.setenv("SLOPMEISTER_SESSION_WORKSPACE", str(workspace))
+    monkeypatch.delenv("SLOPMEISTER_PHONE_SESSION", raising=False)
+    launch_identity.write(workspace, (workspace.name, "codex", thread))
+    monkeypatch.setenv(secret_run.MARK, "1")
+    monkeypatch.setenv("PATH", str(real))
     for name in (secret_run.ROUTE, secret_run.INSIDE, secret_run.TOKEN):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("sys.argv", ["/elsewhere/op"])

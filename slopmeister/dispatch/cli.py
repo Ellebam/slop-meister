@@ -6,7 +6,6 @@ from collections.abc import Sequence
 import os
 from pathlib import Path
 import re
-import subprocess
 import uuid
 
 from slopmeister import paths
@@ -17,11 +16,14 @@ from slopmeister.install.preflight import reject_git_context
 from slopmeister.install.prepare import prepare
 from slopmeister.install.trust import TrustRequest, trust
 from slopmeister.launch import terminal
-from slopmeister.launch.model import shq
+from slopmeister.launch.model import CLAUDE_PROCESS, shq
 from slopmeister.paths import ROOT
+from slopmeister.session.remote_ssh import ALIAS as NAME
+from slopmeister.threads import occupants
 
-USAGE = "usage: task dispatch -- [--open] [claude|codex] [remote-name] [--model <model>]"
-NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+USAGE = (
+    "usage: task dispatch -- [--open] [claude|codex] [remote-name|--host-name] [--model <model>]"
+)
 
 
 def parse(argv: Sequence[str]) -> command.Settings:
@@ -32,8 +34,10 @@ def parse(argv: Sequence[str]) -> command.Settings:
     if tool not in ("claude", "codex"):
         raise UsageError(USAGE)
     name = args.pop(0) if args and args[0] != "--model" else ""
+    if name == "--host-name":
+        name = f"{paths.host_alias(Path.home())}-{tool}"
     if name.startswith("--") or name and not NAME.fullmatch(name):
-        reason = f"remote name '{name}' must match [a-z0-9][a-z0-9-]*" if name else USAGE
+        reason = f"remote name '{name}' must match {NAME.pattern}" if name else USAGE
         raise UsageError(reason)
     model = ""
     if args:
@@ -49,13 +53,11 @@ def parse(argv: Sequence[str]) -> command.Settings:
 
 def _process_exists(pattern: str) -> bool:
     try:
-        result = subprocess.run(["pgrep", "-f", pattern], capture_output=True, timeout=15)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        message = "could not inspect live processes for dispatcher collisions"
-        raise SlopmeisterError(message) from error
-    if result.returncode not in (0, 1):
-        raise SlopmeisterError("could not inspect live processes for dispatcher collisions")
-    return result.returncode == 0
+        return bool(occupants.matching(pattern))
+    except occupants.CensusError as error:
+        raise SlopmeisterError(
+            f"could not inspect live processes for dispatcher collisions: {error}"
+        ) from error
 
 
 def _install(tool: str, store: Path, roots: tuple[Path, Path | None]) -> None:
@@ -175,7 +177,7 @@ def main(argv: Sequence[str]) -> int:
     if not no_launch and (not guard.is_file() or not os.access(guard, os.X_OK)):
         raise SlopmeisterError(f"sleep guard not found at {guard}")
     if settings.name and (
-        _process_exists(rf"remote-control={re.escape(settings.name)}($| )")
+        _process_exists(CLAUDE_PROCESS.format(name=re.escape(settings.name)))
         or _process_exists(rf"slopmeister-dispatcher={re.escape(settings.name)} role=standing")
     ):
         raise SlopmeisterError(f"a live process already carries dispatcher name {settings.name}")

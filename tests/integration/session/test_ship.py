@@ -1,54 +1,11 @@
 """Shipping pushes one task branch and opens or updates its one PR, and nothing else."""
 
-import json
-import os
 import sys
-from types import SimpleNamespace
 
 import pytest
 
 from slopmeister.session import ship
-from tests.support import repos
-from tests.support.ship_origin import BODY, OTHER, PR, REAL_COMMAND, REMOTE, URL, Origin
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    for key in [key for key in os.environ if key.startswith("GIT_")]:
-        monkeypatch.delenv(key)
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    repos.git(repo, "init", "-qb", "task")
-
-    def git(*args):
-        return repos.git(repo, *args).strip()
-
-    git("commit", "-q", "--allow-empty", "-m", "Create app")
-    git("remote", "add", "origin", REMOTE)
-    state = dict(
-        worktree=str(repo), directory=False, commit="allow", shipping="allow",
-        baseline=git("rev-parse", "HEAD"), roots=[".claude", ".agents", "CLAUDE.md"],
-        ship_target=dict(remote=REMOTE, branch="task"),
-    )  # fmt: skip
-    origin = Origin()
-    monkeypatch.setattr(ship, "command", origin.command)
-    monkeypatch.setattr(ship, "entry_workspace", lambda: repo)
-    sleep = SimpleNamespace(sleep=lambda seconds: origin.calls.append(("sleep", seconds)))
-    monkeypatch.setattr(ship, "time", sleep)
-    return dict(repo=repo, git=git, state=state, origin=origin, body=BODY, tmp=tmp_path)
-
-
-def run(world, capsys):
-    config = world["repo"] / ".git/slopmeister-config"
-    config.mkdir(exist_ok=True)
-    (config / "state.json").write_text(json.dumps(world["state"]))
-    body = world["tmp"] / "body.md"
-    body.write_text(world["body"])
-    argv = ["--cwd", str(world["repo"]), "--title", "Task", "--body-file", str(body)]
-    argv += world.get("options", [])
-    code = ship.main(argv)
-    out, err = capsys.readouterr()
-    return code, json.loads(out) if code == 0 else out, err
+from tests.support.ship_origin import BODY, PR, REAL_COMMAND, URL, run
 
 
 @pytest.mark.parametrize("review_in_notes", [False, True])
@@ -70,6 +27,12 @@ def test_first_run_pushes_creates_and_reports(world, capsys, monkeypatch, review
     assert world["origin"].prs[0]["body"] == world["body"]
 
 
+def test_a_leftover_untracked_file_does_not_stop_shipping(world, capsys):
+    """Bug: a file the status walk left out blocks the push of a finished task."""
+    (world["repo"] / "leftover.txt").write_text("anything")
+    assert run(world, capsys)[0] == 0
+
+
 def test_foreign_target_cannot_borrow_an_allowed_shipping_helper(world, capsys, monkeypatch):
     from tests.integration.install.installer_helpers import prepared
 
@@ -79,6 +42,14 @@ def test_foreign_target_cannot_borrow_an_allowed_shipping_helper(world, capsys, 
     monkeypatch.setattr(ship, "entry_workspace", lambda: installed.workspace)
     code, _, error = run(world, capsys)
     assert code == 1 and "outside its session" in error
+    assert world["origin"].writes() == []
+
+
+def test_pr_mode_refuses_a_recorded_push_branch_that_differs(world, capsys):
+    """Bug: a PR opens for the suffixed local branch instead of the existing merge request."""
+    world["state"]["ship_target"]["push"] = "other"
+    code, _, error = run(world, capsys)
+    assert code == 1 and "use --push-only" in error
     assert world["origin"].writes() == []
 
 
@@ -143,7 +114,7 @@ def test_unconfirmed_pr_write_fails(world, capsys, monkeypatch):
     ],
 )
 def test_mergeability_is_reported_never_enforced(world, capsys, states, reported, reads):
-    """Bug #178: a mergeability answer or a failed status read blocks a completed shipment."""
+    """Bug: a mergeability answer or a failed status read blocks a completed shipment."""
     world["origin"].mergeable = states or ["MERGEABLE"]
     world["origin"].fail = None if states else ("gh", "pr", "view")
     code, result, _ = run(world, capsys)
@@ -166,87 +137,6 @@ def test_command_error_names_the_command_and_its_stderr(tmp_path):
     script = "import sys; sys.stderr.write('remote rejected'); sys.exit(3)"
     with pytest.raises(ValueError, match=r"-c import sys.* failed \(3\): remote rejected"):
         REAL_COMMAND(tmp_path, sys.executable, "-c", script)
-
-
-def leak_delivered(world):
-    (world["repo"] / ".claude").mkdir()
-    (world["repo"] / ".claude/session.md").write_text("delivered\n")
-    world["git"]("add", "-f", ".claude/session.md")
-    world["git"]("commit", "-qm", "Leak delivered configuration")
-
-
-def refuse(world, monkeypatch, case):
-    state, git, origin, other = world["state"], world["git"], world["origin"], world["tmp"] / "o"
-    changes = {
-        "commit-missing": (lambda: state.pop("commit"), "missing or invalid"),
-        "shipping-missing": (lambda: state.pop("shipping"), "missing or invalid"),
-        "directory": (lambda: state.update(directory=True), "missing or invalid"),
-        "worktree": (lambda: state.update(worktree=str(other)), "repository identity differs"),
-        "branch": (lambda: git("switch", "-qc", "other"), "current task branch changed"),
-        "remote": (lambda: git("remote", "set-url", "origin", OTHER), "not the saved single"),
-        "fetch-url": (  # push still reaches the saved remote, fetch and ls-remote read another
-            lambda: (
-                git("remote", "set-url", "origin", OTHER)
-                or git("config", "remote.origin.pushurl", REMOTE)
-            ),
-            "not the saved single",
-        ),
-        "default": (lambda: setattr(origin, "default", "task"), "is the default branch"),
-        "dirty": (lambda: (world["repo"] / "x.py").write_text("x\n"), "commit the explicit"),
-        "no-review-line": (lambda: world.update(body="Task\n"), "exactly one independent"),
-        "two-review-lines": (lambda: world.update(body=BODY * 2), "exactly one independent"),
-        "external-review": (
-            lambda: world.update(options=["--review-in-notes"]),
-            "keep independent review",
-        ),
-        "external-markdown": (
-            lambda: world.update(
-                body="**Independent review:** invalid\n", options=["--review-in-notes"]
-            ),
-            "keep independent review",
-        ),
-        "external-indented": (
-            lambda: world.update(
-                body="  independent REVIEW: invalid\n", options=["--review-in-notes"]
-            ),
-            "keep independent review",
-        ),
-        "external-numbered": (
-            lambda: world.update(
-                body="1. Independent review: PASS - hidden\n", options=["--review-in-notes"]
-            ),
-            "keep independent review",
-        ),
-        "external-comment": (
-            lambda: world.update(
-                body="<!-- Independent review: PASS - hidden -->\n", options=["--review-in-notes"]
-            ),
-            "keep independent review",
-        ),
-        "git-dir": (lambda: monkeypatch.setenv("GIT_DIR", str(other)), "overrides: GIT_DIR"),
-        "git-ssh": (lambda: monkeypatch.setenv("GIT_SSH_COMMAND", "ssh"), "GIT_SSH_COMMAND"),
-        "detached": (lambda: git("switch", "-q", "--detach"), "HEAD is detached"),
-        "verification": (lambda: setattr(origin, "fail", (sys.executable,)), "failed (1): boom"),
-        "delivered": (lambda: leak_delivered(world), "delivered session configuration"),
-    }
-    changes[case][0]()  # apply the case, then return the reason it must be refused with
-    return changes[case][1]
-
-
-CASES = """commit-missing shipping-missing directory worktree branch
-remote fetch-url default dirty no-review-line two-review-lines external-review external-markdown
-external-indented external-numbered external-comment git-dir git-ssh detached
-verification delivered"""
-
-
-@pytest.mark.parametrize("case", CASES.split())
-def test_refusals_stop_before_any_remote_write(world, capsys, monkeypatch, case):
-    """Bug: shipping reaches the wrong destination or ships without declared authority."""
-    reason = refuse(world, monkeypatch, case)
-    code, out, err = run(world, capsys)
-    assert code == 1 and out == "" and err.startswith("SPINE BLOCKED: shipping:")
-    assert reason in err
-    assert world["origin"].writes() == []
 
 
 @pytest.mark.parametrize(("commit", "shipping"), [("deny", "deny"), ("allow", "deny")])
@@ -284,8 +174,8 @@ def test_follow_up_after_merge_creates_updates_and_retries(world, capsys):
     origin.prs.append(dict(PR, state="MERGED", headRefOid=git("rev-parse", "HEAD")))
     git("commit", "-q", "--allow-empty", "-m", "Follow up")
     world["body"] += "\nFollows #1\n"
-    code, result, err = run(world, capsys)
-    assert code == 0 and result["pr_action"] == "created", err
+    code, result, _ = run(world, capsys)
+    assert code == 0 and result["pr_action"] == "created"
     assert len(origin.prs) == 2 and origin.prs[1]["body"] == world["body"]
     origin.calls.clear()
     code, result, _ = run(world, capsys)

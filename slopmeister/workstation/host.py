@@ -9,6 +9,11 @@ from slopmeister import paths
 from slopmeister.dispatch import command
 from slopmeister.workstation import manifest
 
+# The installed helpers start this exact minor version by path, see plots/home/bin/op.
+VERSION = "3.14"
+PYTHONS = tuple(
+    f"{root}/python{VERSION}" for root in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
+)
 TIMEOUT = 20
 INSTALL = "ask the operator, then run task home:install"
 UNIT = f"{manifest.CLAUDE_UNIT}.service"
@@ -47,6 +52,18 @@ def run(*argv: str) -> tuple[int | None, str]:
     except OSError as error:
         return None, f"{argv[0]} could not run: {error}"
     return done.returncode, (done.stdout + done.stderr).strip()
+
+
+def python(system_install: str) -> Result:
+    path = next((path for path in PYTHONS if os.access(path, os.X_OK)), None)
+    name = f"tool:python{VERSION}"
+    brew = f"brew install python@{VERSION}, see README.md"
+    fix = system_install if paths.platform() == "linux" else brew
+    if not path:
+        return Result(name, "problem", "not executable: " + ", ".join(PYTHONS), fix)
+    code, version = run(path, "--version")
+    status = "ok" if code == 0 and version.startswith(f"Python {VERSION}.") else "problem"
+    return Result(name, status, f"{path}: {version}", "none" if status == "ok" else fix)
 
 
 def _agent(label: str, must_run: bool) -> Result:

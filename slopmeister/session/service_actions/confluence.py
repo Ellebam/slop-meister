@@ -2,7 +2,7 @@
 
 from urllib.parse import quote
 
-from .confluence_common import SPACE, window
+from .confluence_common import SPACE, consistent, window
 from .confluence_page import read_page
 from .constants import SUCCESS
 from .operations import ID
@@ -59,12 +59,7 @@ def discover(client, expected: str, operation: dict) -> dict:
     path, query = _query(operation)
     response = client.get(path, query)
     pagination, seen, results = window(response, operation["start"], operation["limit"]), set(), []
-    total = pagination["total"]
-    end = operation["start"] + pagination["returned"]
-    if total is not None and (
-        not pagination["has_more"] and end != total or pagination["has_more"] and end >= total
-    ):
-        raise ValueError("RESPONSE_INVALID")
+    consistent(pagination, operation["start"])
     for value in response["results"]:
         candidate = _candidate(value, operation, client)
         identity = candidate.get("key", candidate.get("id"))

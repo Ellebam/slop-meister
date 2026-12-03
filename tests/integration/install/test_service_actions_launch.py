@@ -57,7 +57,7 @@ def test_provider_that_cannot_start_names_the_provider_module(tmp_path, monkeypa
     monkeypatch.setattr(module.runtime, "require", require)
     monkeypatch.setattr(module, "service_token", lambda *_args: pytest.fail("token was read"))
     assert module.main([]) == 1
-    assert seen == [dict(check_current=True, module_root=tmp_path, cert=True)]
+    assert seen == [dict(check_current=True, module_root=tmp_path, cert=True, signer=False)]
     assert json.loads(capsys.readouterr().out) == dict(
         result="LOCAL_PREREQUISITE_MISSING", component="provider module", provider_contacted=False
     )

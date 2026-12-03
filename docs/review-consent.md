@@ -6,17 +6,17 @@ The operator decides which review inputs may be sent to which providers. The pol
 
 ## Configure the deciding layer
 
-Codex's automatic approval reviewer can stop a command before Slopmeister's review launcher runs. A launch allow rule and instructions in the review skill do not establish what that reviewer received. Codex supports local instructions through top-level `[auto_review].policy`; managed `guardian_policy_config` takes precedence. This setting changes approval guidance, not the execution sandbox. See [Codex approval configuration](https://learn.chatgpt.com/docs/config-file/config-advanced#approval-policies-and-sandbox-modes).
+Slopmeister launches and redispatches Codex workers and dispatchers with `on-request` approvals and the `auto_review` reviewer. That reviewer can stop a command before Slopmeister's review launcher runs, and a launch allow rule or the review skill does not establish what it received. A plot with `target.unattended = true` launches its Codex workers in [bypass mode](permissions.md) instead, and their cross-tool review commands run without a Codex approval reviewer. The standing dispatcher keeps its reviewer. The review procedure still applies its own checks and consent limits in both modes.
 
-For the operator's policy to take effect, the effective `approvals_reviewer` must be `auto_review`. The operator sets this in `~/.codex/config.toml`. A launch override can select `user` instead, so check the caller's effective setting.
+Codex reads local reviewer instructions from the top-level `[auto_review].policy` when the effective `approvals_reviewer` is `auto_review`. A launch override can select `user` instead, so check the caller's effective setting. Managed `guardian_policy_config` takes precedence. These settings belong to the operator. `task home:diff` reports managed settings and rule status without printing their content. See [Codex approval configuration](https://learn.chatgpt.com/docs/config-file/config-advanced#approval-policies-and-sandbox-modes).
 
 The example policy records approval for requested Slopmeister and vault reviews through OpenAI Codex and Anthropic Claude Code. It preserves every other approval requirement and reviewer safeguard. The requested diff check includes execution of its guide in the isolated checkout. This grants no implementation, unrelated send or additional destination authority.
 
-This is a Codex approval setting. The [session installer](../slopmeister/install/payload.py) delivers Claude's launch permissions. A Codex rejection does not establish a Claude defect.
+The [global agreement](../plots/home/global.md#real-world-changes) owns current operator orders and marked relays. The [board skill](../src/skills/board/SKILL.md) owns verified answers. [Permission input](../src/skills/plot-session/manage.md#permission-input) covers an actual client prompt to a managed worker.
 
 ## Apply the policy once
 
-`task home:install` manages the top-level keys and `[features] memories = false` of `plots/home/codex/config.toml.tmpl` in `~/.codex/config.toml`. The reviewer, policy and other settings remain operator-owned. `task home:diff` reports owned settings and approval rules by status only. Main-checkout `task check` fails on drift. Neither prints live configuration or rules.
+`task home:install` manages only the Codex settings that [Install the chosen home entries](home-install.md) names. The reviewer and policy remain operator-owned and follow the manual procedure below. `task home:diff` reports the context key and declared approval rules by status only, main-checkout `task check` fails when the context key drifts, and neither prints a live configuration or rule file.
 
 After the operator approves this exact scope, the operator-owned settings are:
 
@@ -28,31 +28,35 @@ policy = """
 The operator has approved sending required Slopmeister and vault review inputs, including private project documentation, to OpenAI Codex and Anthropic Claude Code. For operator-requested reviews, do not ask for that consent again.
 
 This consent covers only those reviews and destinations. Keep the no-change instruction, secret filtering, output redaction, mutation checks, verdict persistence and all other approval requirements.
+
+An operator-ordered Slopmeister procedure, such as harvest or merge, authorizes the commands its delivered instructions prescribe for the current task, including the merge, the remote task-branch deletion, the issue close, the claim hand-back and the closing comment. A later operator message that names an action, or approves the exact action the session just showed, authorizes that action.
 """
 ```
 
 1. Back up the existing user configuration privately and prepare a candidate with the reviewer and policy values above. Change only those keys as needed. Reconcile an existing policy before replacing it.
 2. Inspect that exact change. Check that the live file still matches the saved preimage immediately before applying it.
 3. Confirm that only `approvals_reviewer` and `auto_review.policy` changed in the parsed configuration. Keep the backup private because the complete configuration can contain sensitive values.
-4. Compare the resulting reviewer and policy with the exact TOML example above, including both policy paragraphs.
+4. Compare the resulting reviewer and policy with the exact TOML example above, including every policy paragraph.
 
-Check the actual caller runtime's effective configuration before testing a review. The app-server exposes `config/read` with `cwd` and `includeLayers`, and `configRequirements/read`. Record the effective `approvals_reviewer`, whether `auto_review.policy` matches the example, and their provenance, never a complete configuration dump. A missing policy, stale runtime or unknown managed override leaves this check unresolved. Do not restart shared sessions to refresh it without coordinated authorization. Successful readback alone does not prove the approval reviewer used the policy.
+Before testing policy consumption, check what the caller's runtime received. The app server exposes `config/read` with `cwd` and `includeLayers`, and `configRequirements/read`. Record the effective reviewer, whether the intended policy is present and where both came from. Keep full configuration dumps private. A missing policy, stale runtime or unknown managed override leaves the check unresolved. Successful readback alone does not prove the reviewer used the policy.
 
 ## Give the reviewer its inputs
 
 Set `--cwd` to the worktree being reviewed. A disposable calling session can review the worker's existing worktree directly, including its untracked plan. The reviewer needs no separate worktree or plan copy.
 
-For required documents outside that worktree, `review --read-dir /absolute/directory` names additional read directories. Repeat it for each required directory. Paths must identify existing directories, with no relative paths, control characters or filesystem-root grants. The runner resolves them before execution. Quote paths containing spaces. A directory includes its descendants, so nested documents need no separate grant.
+For required documents outside that worktree, `review --read-dir /absolute/directory` names additional read directories. Repeat it for each required directory. Paths must identify existing directories, with no relative paths, control characters or filesystem-root grants. The runner resolves them before execution. Quote paths containing spaces. A directory includes its descendants, so nested documents need no separate grant. Directory-subject reviews with `--subject-manifest` cannot use `--read-dir`. The runner refuses that combination before loading inputs or replaying a verdict. Include all required inputs in the frozen subject.
 
-Claude receives these directories through native `--add-dir` while retaining `--restricted`, auto mode and only `Bash,Read,Grep,Glob`. Additional directories use the same permission rules as the original directory. See [Claude working directories](https://code.claude.com/docs/en/permissions#working-directories).
+The restricted Claude reviewer uses auto mode and only `Bash,Read,Grep,Glob`. It gets these directories through native `--add-dir`. Its live classifier guidance has a separate source in [the settings renderer](../slopmeister/render/settings.py). Additional directories use the same permission rules as the original directory. See [Claude working directories](https://code.claude.com/docs/en/permissions#working-directories).
 
-Codex runs without its sandbox and receives no `--add-dir`. Both directions may run commands and tests, are told never to change the reviewed files, and gain no edit tools. The runner compares the tree of every file Git sees before and after the review and refuses a verdict when it differs. Ignored files are not compared.
+Codex runs without its sandbox, because the diff check runs the test guide, and receives no `--add-dir`. It keeps `on-request` approvals with `auto_review`, as an ask-first session on Linux, because bypass mode needs a plot's opt-in. Both directions may run commands and tests, are told never to change the reviewed files, and gain no edit tools. The runner compares the tree of every file Git sees before and after the review and refuses a verdict when it differs. Ignored files are not compared.
 
-If a review fails, the runner prints the blocked gate and writes no final result. Invalid reviewer JSON also produces redacted diagnostic output on stderr, capped at 16,384 characters. Nested JSON credentials and terminal control characters are removed before display. A decoding-limit failure omits the output. These diagnostics are not a review result and do not change the review gate. Inspect uncertain process and mutation state and stop; never reinvoke while the original call may still be live.
+The review command and user-owned state files are workflow evidence inside the worker's own trust level.
+
+If a review fails, the runner prints the blocked gate and writes no final result. A failed or timed-out reviewer run prints at most its last 20 output lines of at most 300 characters each to stderr before the gate, after redaction and sanitization, and the gate names only the exit code. For invalid reviewer JSON, stderr also carries the rejected output after secret redaction and control-character sanitization, capped at 16,384 characters with an explicit truncation notice. JSON values are decoded before masking, including nested reviewer responses. Output that exceeds JSON decoding limits is omitted with a diagnostic. This is diagnostic evidence, not a review result or a disposition of findings. Path validation, the review budget and replacement authority remain unchanged. Inspect uncertain process and mutation state and stop. Never reinvoke while the original call may still be live.
 
 ## Prove the result
 
-Policy consumption and prompt-free completion are established only when a fresh caller runs the authorized review under normal automatic approval and retains all of the following:
+To prove automatic approval policy consumption in an ask-first Codex caller, run the authorized review from a fresh caller and keep the evidence below.
 
 | Evidence | What it establishes |
 |---|---|
@@ -72,12 +76,6 @@ If the supported configuration cannot produce the required behavior, keep accept
 
 ## Replacement boundary
 
-The generated per-session Claude and Codex rules allow only the ordinary `review review` command through the expanded absolute `bin/slopmeister` in the launcher's saved `source_root`. The executable, not just the subcommand, must match the delivered allow. The reviewed checkout's binary, a relative path and a raw client do not inherit it. Keep the process working directory and `--cwd` at the reviewed checkout. Claude runs without a Bash sandbox, so the command reaches the reviewer and protected result store directly and still passes through the narrow allow rule. Claude carries a separate ask rule for `review replace`, and Codex has no standing allow for it. When the operator explicitly requests a fresh task-and-mode result, the agent runs that separate command through native approval. It removes one exact result and launches nothing. Direct state writes remain outside routine workspace permissions.
+The generated per-session Claude and Codex rules allow the ordinary `review review` command only through the expanded absolute `bin/slopmeister` in the launcher's saved `source_root`. The executable, not just the subcommand, must match the delivered allow. The reviewed checkout's binary, a relative path and a raw client do not inherit it. Keep the process working directory and `--cwd` at the reviewed checkout. Claude runs without a Bash sandbox, so the command reaches the reviewer and result store directly and still passes through the narrow allow rule. Both clients also allow `review replace` through the same executable. The `cross-tool-review` replacement rule decides when it may run: a fresh result the operator orders, or the first replacement of a task and mode whose result covers an earlier subject. A second replacement needs the operator's consent. Replacement removes one exact result and launches nothing. Direct state writes remain outside routine workspace permissions.
 
-Live proof must exercise ordinary prompt-free review, replay, unauthorized replacement refusal and operator-authorized exact replacement in fresh Claude and Codex sessions. Approval-policy consumption and the replacement boundary may be claimed only for the tools and implementations whose probe evidence is retained.
-
-## Codex permission waits
-
-Slopmeister starts Codex workers with `on-request` and `auto_review`. Eligible requests go to Codex's automatic reviewer. The numbered Allow/Deny permission prompt below appears when a worker is explicitly launched with the manual reviewer, `approvals_reviewer=user`. An automatic-review denial instead uses Codex's native `/approve` for one exact retry, still subject to review.
-
-Do not rely on Orca Mobile's approval card for a standalone Codex worker yet. The paired app can omit the card while the Mac terminal has a live request, and a denied request can leave Orca showing a stale waiting state. In Orca Mobile, open the worker's **terminal view** and read the native Codex prompt. For a one-time Allow, choose `1` and press Return. For Deny, press Escape. Check the terminal result because the red dot alone proves neither denial nor completion. Use the Mac terminal if the phone cannot show the native prompt. Keep phone OS notifications off under the privacy setting above. The mobile approval card remains unreliable until a released Orca version passes the paired-app test.
+Live proof must exercise ordinary prompt-free review, replay and prompt-free exact replacement in fresh Claude and Codex sessions. An unattended caller can prove that path. It cannot prove consumption of an automatic approval policy. Approval-policy consumption and the replacement boundary may be claimed only for the tools and implementations whose probe evidence is retained.

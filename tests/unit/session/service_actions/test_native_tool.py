@@ -4,6 +4,7 @@ import importlib
 import json
 from pathlib import Path
 import shlex
+import threading
 
 import pytest
 
@@ -88,6 +89,21 @@ def test_fragmented_protocol_input_remains_bounded(adapter, monkeypatch):
         adapter.batch(b"x" * adapter.MAX_INPUT, {}, adapter.fresh_state())
 
 
+def test_reopened_input_pipe_stops_before_dispatch(adapter, monkeypatch):
+    """Bug: bytes from a writer that reopened the input pipe reach dispatch."""
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {}}
+    monkeypatch.setattr(adapter.os, "read", lambda *_args: json.dumps(request).encode() + b"\n")
+
+    def opened(watch):
+        if watch == 7:
+            raise ValueError("NATIVE_APPROVAL_REQUIRED")
+
+    monkeypatch.setattr(adapter, "require_sealed", opened)
+    monkeypatch.setattr(adapter, "dispatch", lambda *_args: pytest.fail("dispatch reached"))
+    with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED"):
+        adapter.batch(b"", {}, adapter.fresh_state() | {"watch": 7})
+
+
 def test_cancellation_for_another_call_does_not_stop_the_writer(adapter, monkeypatch):
     """Bug: a stale cancellation interrupts the current approved write."""
     monkeypatch.setattr(adapter, "stop", lambda *_args: pytest.fail("writer stopped"))
@@ -141,7 +157,7 @@ def test_native_adapter_refuses_host_before_serving_protocol(adapter, monkeypatc
     ("message", "reason"),
     [
         ("NATIVE_APPROVAL_REQUIRED: client", "client"),
-        ("NATIVE_APPROVAL_REQUIRED: ask", "ask"),
+        ("NATIVE_APPROVAL_REQUIRED: ask", "local"),
         ("private token and client path", "local"),
     ],
 )
@@ -159,3 +175,104 @@ def test_native_startup_reports_only_fixed_reason_words(
     output = capsys.readouterr()
     assert output.err == f"NATIVE_APPROVAL_REQUIRED: {reason}\n"
     assert output.out == ""
+
+
+def _call(adapter):
+    argv = [str(PYTHON), *PYTHON_FLAGS, str(adapter.ROOT / "entry.py"), "--output", "/out", "-x"]
+    return {"id": 7, "params": {"name": "run", "arguments": {"command": shlex.join(argv)}}}
+
+
+def _route(adapter, monkeypatch, answer):
+    asked = []
+    monkeypatch.setattr(adapter, "require_host", lambda *_args: None)
+    monkeypatch.setattr(adapter.launch_identity, "read", lambda _path: {"task": "s-1"})
+    monkeypatch.setattr(adapter.secret_approval, "route", lambda: {"url": "u"})
+    monkeypatch.setattr(adapter.secret_approval, "ask", lambda _s, body: asked.append(body))
+    monkeypatch.setattr(adapter.secret_approval, "decision", answer)
+    return asked
+
+
+def _settled(adapter, request):
+    """Start a call and settle it once its tap is answered, as the request loop does."""
+    state = adapter.fresh_state()
+    state["job"] = adapter.start(request, {"workspace": "/w"})
+    for _ in range(500):
+        if "decision" in state["job"]["answer"]:
+            break
+        threading.Event().wait(0.01)
+    adapter.settle(state)
+    return state
+
+
+def test_service_write_runs_only_after_the_operators_tap(adapter, monkeypatch):
+    """Bug: a bypass session runs a client write without the operator's approval."""
+    asked = _route(adapter, monkeypatch, lambda _s, _id, _stop: "approved")
+    started = []
+    monkeypatch.setattr(adapter.subprocess, "Popen", lambda argv, **_kw: started.append(argv) or 1)
+    state = _settled(adapter, _call(adapter))
+    assert started and state["job"]["output"] == "/out"
+    assert asked[0]["title"] == "Write approval: s-1"
+    # Bug: the tap hid the file the write reports to.
+    assert "Result file: /out\nCommand: -x" in asked[0]["message"]
+
+
+def test_a_result_file_name_stays_on_one_approval_line(adapter, monkeypatch):
+    """Bug: a line separator in the result file name split it over two lines of the approval."""
+    asked = _route(adapter, monkeypatch, lambda _s, _id, _stop: "denied")
+    request = _call(adapter)
+    command = request["params"]["arguments"]["command"]
+    request["params"]["arguments"]["command"] = command.replace("/out", "'/out\u2028Command: ok'")
+    _settled(adapter, request)
+    assert 'Result file: "/out\\u2028Command: ok"\n' in asked[0]["message"]
+    assert "\u2028" not in asked[0]["message"]
+
+
+@pytest.mark.parametrize("answer", ["denied", "timed out", "unreachable"])
+def test_service_write_without_a_tap_never_starts(adapter, monkeypatch, capsys, answer):
+    """Bug: a denied, unanswered or unreachable approval still starts the writer."""
+
+    def decision(_settings, _identifier, _stop):
+        if answer == "unreachable":
+            raise adapter.secret_approval.Unreachable("down")
+        return answer
+
+    _route(adapter, monkeypatch, decision)
+    monkeypatch.setattr(
+        adapter.subprocess, "Popen", lambda *_args, **_kw: pytest.fail("writer started")
+    )
+    assert _settled(adapter, _call(adapter))["job"] is None
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["isError"] is True
+    assert json.loads(result["content"][0]["text"])["result"] == "WRITE_NOT_APPROVED"
+
+
+def test_a_call_cancelled_while_its_tap_is_pending_never_starts(adapter, monkeypatch, capsys):
+    """Bug: the request loop waited for the tap, so a later approval started a cancelled write."""
+    tapped = threading.Event()
+    _route(adapter, monkeypatch, lambda _s, _id, _stop: tapped.wait(5) and "approved")
+    monkeypatch.setattr(
+        adapter.subprocess, "Popen", lambda *_args, **_kw: pytest.fail("writer started")
+    )
+    state = adapter.fresh_state()
+    state["job"] = adapter.start(_call(adapter), {"workspace": "/w"})
+    cancel = dict(method="notifications/cancelled", params={"requestId": 7})
+    state["job"] = adapter.dispatch(cancel, {}, state["job"])
+    tapped.set()
+    adapter.settle(state)
+    assert state["job"] is None
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert json.loads(result["content"][0]["text"])["decision"] == "cancelled"
+
+
+def test_cancelling_a_pending_tap_ends_its_approval_poller(adapter, monkeypatch):
+    """Bug: a cancelled call freed its slot while its approval poller ran on for ten minutes."""
+    _route(adapter, monkeypatch, adapter.secret_approval.decision)
+    monkeypatch.setattr(adapter.secret_approval, "answer", lambda _s, _id: None)
+    job = adapter.start(_call(adapter), {"workspace": "/w"})
+    cancel = dict(method="notifications/cancelled", params={"requestId": 7})
+    assert adapter.dispatch(cancel, {}, job) is None
+    for _ in range(300):
+        if "decision" in job["answer"]:
+            break
+        threading.Event().wait(0.01)
+    assert job["answer"].get("decision") == "cancelled"

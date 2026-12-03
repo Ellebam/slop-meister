@@ -9,14 +9,15 @@ from tests.integration.spine import adapters
 
 ROOT = Path(__file__).resolve().parents[3]
 SUMMARY = ROOT / "src/skills/execute-plan/task-summary.md"
-SUMMARY_CALLERS = ("ship", "test-guide", "execute-plan", "harvest")
+SUMMARY_CALLERS = ("deliver", "test-guide", "execute-plan", "harvest")
 STAGES = [
     "1. Run `implement`",
     "2. Run `local-qa`",
     '3. With `commit = "deny"`',
     "4. Promote",
-    "5. Push nothing before the step 6 verdict",
+    "5. Push nothing before",
     "6. Run",
+    "Then run `deliver`",
 ]
 
 
@@ -25,17 +26,15 @@ def _frontmatter(path: Path) -> str:
 
 
 def _assert_operator_gates(skills: Path, tool: str) -> None:
-    """Merge keeps its invocation gate. Harvest has none, the operator's order in any words
-    starts it, so the gate would only refuse the order it exists to carry out."""
-    gate = skills / "merge" / ("SKILL.md" if tool == "claude" else "agents/openai.yaml")
-    expected = (
-        "disable-model-invocation: true" if tool == "claude" else "allow_implicit_invocation: false"
-    )
-    assert expected in gate.read_text()
-    if tool == "claude":
-        assert "disable-model-invocation" not in _frontmatter(skills / "harvest/SKILL.md")
-    else:
-        assert not (skills / "harvest/agents/openai.yaml").exists()
+    """Merge and harvest have no invocation gate. A marked relay or a verified board order starts
+    them, and a gate would only refuse the order it exists to carry out. Merge's own body keeps
+    the order check, so a kickoff or note claim still merges nothing."""
+    for name in ("merge", "harvest"):
+        if tool == "claude":
+            assert "disable-model-invocation" not in _frontmatter(skills / name / "SKILL.md")
+        else:
+            assert not (skills / name / "agents/openai.yaml").exists()
+    assert "are never operator intent to merge" in (skills / "merge/SKILL.md").read_text()
 
 
 def _rendered_chain(tool: str) -> None:
@@ -98,18 +97,13 @@ def test_summary_reaches_every_handoff_without_tool_drift():
                 assert "execute-plan/task-summary.md" in text, str(plot)
 
 
-def test_harvest_requires_clean_named_vault_results():
-    text = (ROOT / "src/skills/harvest/SKILL.md").read_text()
-    assert "each note this session edited shows clean" in text
-    assert "another session's change stays as it is" in text
-
-
-def test_review_replays_final_result_and_has_explicit_operator_replacement():
-    """Bug: a changed prompt silently buys another completed review."""
+def test_review_replays_final_result_and_bounds_replacement():
+    """Bug: a changed prompt silently buys another completed review, or replacement loops review."""
     review = (ROOT / "src/skills/cross-tool-review/SKILL.md").read_text()
     assert "launcher-confirmed task identity" in review
     assert "review replace --mode <plan|diff>" in review
-    assert "standing review allow" in review
+    assert "Never replace a result from review findings alone" in review
+    assert "A second one needs the operator's consent" in review
 
 
 def _summary_links(caller: Path) -> list[str]:
@@ -147,6 +141,25 @@ def test_commit_and_shipping_permissions_select_continuations_without_blocking_r
     assert "one consent block for the step's foreseeable exact actions" in execute
     assert "working agreement's consent rule" in execute
     assert "that separate action changes no saved permission" in execute
+    assert execute.index("candidate verify-commit") < execute.index("then push only that verified")
+
+
+def test_every_executed_delivery_waits_for_its_verdict_before_a_push():
+    """Bug: a freeform or harvest push delivers executed changes with no verdict or exception."""
+    ship = (ROOT / "src/skills/deliver/SKILL.md").read_text()
+    assert (
+        "Push nothing for a delivery that changes something a program or a session executes" in ship
+    )
+    assert '--exempt-reason "operator exception: <order>"' in ship
+    assert "A security must-fix finding cannot be accepted" in ship
+    assert "a replayed result of an earlier delivery covers nothing" in ship
+    assert (
+        "only when HEAD is its gate's `Tested:` commit or adds only the recorded scoped fix" in ship
+    )
+    assert "When this task has no saved diff result yet, pass it" in ship
+    for plot in ("code", "freeform"):
+        text = (ROOT / "plots" / plot / "plot.md").read_text()
+        assert "follows `execute-plan` steps 2 to 6 and its findings paragraph" in text, plot
 
 
 def test_guide_cleanup_preserves_changed_files_for_any_subject():
@@ -169,12 +182,24 @@ def test_native_review_route_keeps_the_subject_at_the_reviewed_checkout():
 def test_promotion_prunes_candidates_before_adding_tests():
     """Bug: a speculative tester candidate becomes a permanent regression test."""
     source = (ROOT / "src/skills/execute-plan/SKILL.md").read_text()
-    step = source[
-        source.index("4. Promote") : source.index("5. Push nothing before the step 6 verdict")
-    ]
+    step = source[source.index("4. Promote") : source.index("5. Push nothing before")]
     assert "Invoke `prune`" in step
 
 
 def test_harvest_does_not_finish_with_a_failed_vault_commit():
     source = (ROOT / "src/skills/harvest/SKILL.md").read_text()
     assert "commit that stays refused means not finished" in source
+
+
+def test_harvest_requires_clean_named_vault_results():
+    text = (ROOT / "src/skills/harvest/SKILL.md").read_text()
+    assert "each note this session edited shows clean" in text
+    assert "another session's change stays as it is" in text
+
+
+def test_review_replays_final_result_and_has_explicit_operator_replacement():
+    """Bug: a changed prompt silently buys another completed review."""
+    review = (ROOT / "src/skills/cross-tool-review/SKILL.md").read_text()
+    assert "launcher-confirmed task identity" in review
+    assert "review replace --mode <plan|diff>" in review
+    assert "delivered ordinary-review allow" in review

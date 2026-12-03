@@ -77,22 +77,20 @@ def test_parse_review_json_rejects_malformed_or_missing_required_fields(payload:
         parse_review_json(payload)
 
 
-@pytest.mark.parametrize("bad_file", ["/tmp/x", "../secret", "a\nb", "a|b", ""])
-def test_parse_review_json_rejects_untrusted_file_display_values(bad_file: str):
-    payload = {
-        "findings": [
-            {
-                "severity": "MUST-FIX",
-                "file": bad_file,
-                "line": 1,
-                "title": "Path spoof",
-                "rationale": "Bad display path",
-                "suggested_action": "Reject it",
-                "confidence": "high",
-            }
-        ]
-    }
-    with pytest.raises(CrossToolReviewError):
+@pytest.mark.parametrize(
+    ("bad_file", "reason"),
+    [
+        ("/tmp/x", "must be repo-relative"),
+        ("../secret", "must not contain dot segments"),
+        ("a\nb", "contains control characters"),
+        ("a|b", "contains gate-breaking characters"),
+        ("", "must not be empty"),
+    ],
+)
+def test_parse_review_json_rejects_untrusted_file_display_values(bad_file: str, reason: str):
+    payload = json.loads(VALID_REVIEW_JSON)
+    payload["findings"][0]["file"] = bad_file
+    with pytest.raises(CrossToolReviewError, match=rf"finding\.file {reason}"):
         parse_review_json(json.dumps(payload))
 
 
@@ -111,7 +109,7 @@ def test_parser_rejects_extra_root_and_finding_keys():
 
 
 def test_verdict_without_security_lens_is_invalid_reviewer_json():
-    """Escaping bug: the issue 89 shape, findings only, persists as CLEAN_ADVISORY exit 0."""
+    """Escaping bug: a result with findings only persists as CLEAN_ADVISORY exit 0."""
     with pytest.raises(CrossToolReviewError, match="security_lens") as error:
         parse_review_json('{"findings": []}')
     assert error.value.category == ReviewErrorCategory.INVALID_REVIEWER_JSON

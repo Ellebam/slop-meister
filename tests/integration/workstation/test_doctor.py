@@ -4,6 +4,7 @@ from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import time
 
@@ -11,56 +12,21 @@ import pytest
 
 from slopmeister import paths
 from slopmeister.workstation import doctor, manifest, rules
-from tests.integration.workstation.test_install import machine, workstation
 from tests.support.fakes import fake_binary, memory_database
-
-TOOLS = (
-    *("task", "uv", "gh", "glab", "claude", "codex"),
-    *("rg", "op", "zsh", "lsof", "shellcheck", "jq"),
+from tests.support.workstation import (
+    AGENT_TOOLS,
+    HOST_BOUND,
+    MAC_BUNDLE,
+    RUNNING,
+    TOOLS,
+    healthy,
+    machine,
+    results,
+    workstation,
 )
-# These read fixed system paths no scratch home can stand in for, the unit tests own them.
-HOST_BOUND = {"sleep-guard", "service-actions"}
-RUNNING = "printf 'state = running\\n'"
-ORCA_UP = (
-    "case \"$1\" in status) printf '%s\\n' "
-    '\'{"ok":true,"result":{"app":{"running":true},"runtime":{"reachable":true}}}\';; '
-    'agent) printf \'%s\\n\' \'{"ok":true,"result":{"enabled":true,"statuses":['
-    '{"agent":"claude","state":"installed","managedHooksPresent":true},'
-    '{"agent":"codex","state":"installed","managedHooksPresent":true}]}}\';; esac'
-)
-
 
 DENY = "Bash(gh auth token *)"
 PRIVATE = "Bash(private-live-approval *)"
-
-
-def healthy(tmp_path: Path, platform: str = "darwin") -> tuple[Path, Path]:
-    home, bin_dir = machine(tmp_path)
-    (home / manifest.VAULT_REPOSITORY).mkdir(parents=True)
-    (home / manifest.VAULT_REPOSITORY / "HEAD").write_text("ref: refs/heads/main\n")
-    install = workstation(home, bin_dir, "install", "--all", SLOPMEISTER_PLATFORM=platform)
-    assert install.returncode == 0
-    vault = home / paths.DEFAULT_VAULT
-    (vault / "_system").mkdir(parents=True)
-    (vault / "note.md").write_text("# note\n")
-    (vault.parent / doctor.BUNDLE).parent.mkdir()
-    (vault.parent / doctor.BUNDLE).write_bytes(b"bundle")
-    for tool in TOOLS:
-        fake_binary(bin_dir, tool, "exit 0")
-    fake_binary(home / ".local/bin", "codex", "exit 0")
-    fake_binary(bin_dir, "claude", "printf '{\"loggedIn\": true}\\n'")
-    fake_binary(bin_dir, "launchctl", RUNNING)
-    fake_binary(bin_dir, "orca", ORCA_UP)
-    return home, bin_dir
-
-
-def results(home: Path, bin_dir: Path, platform: str = "darwin") -> dict[str, dict]:
-    run = workstation(home, bin_dir, "doctor", SLOPMEISTER_PLATFORM=platform)
-    assert run.returncode == 0, run.stderr
-    found = json.loads(run.stdout)
-    assert all(set(item) == {"name", "status", "evidence", "fix"} for item in found)
-    assert all(item["evidence"] and item["fix"] for item in found)
-    return {item["name"]: item for item in found}
 
 
 def tree(root: Path) -> dict[str, bytes | None]:
@@ -70,11 +36,13 @@ def tree(root: Path) -> dict[str, bytes | None]:
     }
 
 
-def test_healthy_machine_reports_every_requirement_ok(tmp_path):
+def test_machine_reports_every_requirement_and_missing_grove_setup(tmp_path):
     """Bug: a requirement silently drops out of the report or reads ok with no evidence."""
     found = results(*healthy(tmp_path))
-    assert {name for name, item in found.items() if item["status"] != "ok"} <= HOST_BOUND
-    expected = {f"tool:{tool}" for tool in ("git", *TOOLS)} | {
+    problems = {name for name, item in found.items() if item["status"] != "ok"}
+    assert problems <= HOST_BOUND
+    assert "not set up" in found["grove"]["evidence"]
+    expected = {f"tool:{tool}" for tool in ("git", "jq", *TOOLS)} | {
         "login:gh",
         "login:glab",
         "login:claude",
@@ -90,6 +58,13 @@ def test_healthy_machine_reports_every_requirement_ok(tmp_path):
         "vault-repository",
         "vault-history",
         "vault-local",
+        "grove",
+        "git:identity",
+        "git:signing",
+        "op:tokens",
+        "page-tool",
+        "context-meter",
+        "power:sleep",
     }
     assert set(found) == expected | HOST_BOUND
 
@@ -213,12 +188,12 @@ def _vault_repository_missing(home, bin_dir):
 
 
 def _bundle_missing(home, bin_dir):
-    ((home / paths.DEFAULT_VAULT).parent / doctor.BUNDLE).unlink()
+    ((home / paths.DEFAULT_VAULT).parent / MAC_BUNDLE).unlink()
 
 
 def _bundle_stale(home, bin_dir):
     old = time.time() - 3 * 24 * 60 * 60
-    os.utime((home / paths.DEFAULT_VAULT).parent / doctor.BUNDLE, (old, old))
+    os.utime((home / paths.DEFAULT_VAULT).parent / MAC_BUNDLE, (old, old))
 
 
 def _deny_rule_absent(home, bin_dir):
@@ -262,7 +237,7 @@ def test_each_breakage_is_a_problem_with_evidence(tmp_path, breakage, name):
     assert found[name]["status"] == "problem"
     blamed = {key for key, item in found.items() if item["status"] == "problem"}
     # A closed Orca cannot answer the hooks question, which is unknown, not a problem.
-    assert blamed - HOST_BOUND == {name}
+    assert blamed - HOST_BOUND - {"grove"} == {name}
 
 
 def test_a_glab_login_report_never_carries_the_command_output(tmp_path):
@@ -320,3 +295,27 @@ def test_vault_walk_skips_a_vanished_note_only(tmp_path, monkeypatch):
         else:
             with pytest.raises(PermissionError):
                 doctor._vault_local(tmp_path)
+
+
+def test_helpers_doctor_and_checks_name_one_python_version():
+    """Escaping bug: the checks test one Python while the installed helpers start another."""
+    version = doctor.host.VERSION
+    for helper in ("home/bin/op", "home/bin/slopmeister-prompt", "vault/bin/slopmeister-vault"):
+        source = (paths.ROOT / "plots" / helper).read_text()
+        line = next(line for line in source.splitlines() if line.startswith("for python in "))
+        selected = line.removeprefix("for python in ").removesuffix("; do").split()
+        assert tuple(selected) == doctor.host.PYTHONS, helper
+        assert set(re.findall(r"[Pp]ython ?(3\.\d+)", source)) == {version}, helper
+    lock = (paths.ROOT / "plots/vault/bin/vault-lock.py").read_text().splitlines()[0]
+    assert lock == f"#!/usr/bin/env python{version}"
+
+
+def test_doctor_login_probes_run_only_the_stubs_of_a_bare_machine(tmp_path):
+    """Escaping bug: a test that skips healthy() lets the doctor run the host's own glab or gh."""
+    home, bin_dir = machine(tmp_path)
+    # Only bin_dir is on PATH, so a probe that is not a stub there cannot run at all.
+    run = workstation(home, bin_dir, "doctor", PATH=str(bin_dir))
+    assert run.returncode == 0, run.stderr
+    found = {item["name"]: item for item in json.loads(run.stdout)}
+    for name in AGENT_TOOLS:
+        assert found[f"login:{name}"]["status"] != "unknown", found[f"login:{name}"]

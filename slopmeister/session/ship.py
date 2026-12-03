@@ -34,6 +34,7 @@ GITHUB_REMOTE = re.compile(
 # A SemVer pre-release such as 0.2.1-dev1. A release tag without a suffix keeps native approval.
 PRE_RELEASE_TAG = re.compile(r"v?\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*")
 DEFAULT_BRANCH = re.compile(r"ref: refs/heads/(\S+)\tHEAD")
+PROTECTED_BRANCH = "main"
 PR_FIELDS = "number,url,state,body,title,baseRefName,headRefName,headRefOid,headRepository,mergedAt"
 
 
@@ -87,7 +88,7 @@ def authorized_state(repo):
 
 
 def ship_target(repo, state, body, review_in_notes=False):
-    if command(repo, "git", "status", "--porcelain", "--untracked-files=all"):
+    if command(repo, "git", "status", "--porcelain", "--untracked-files=no"):
         raise ValueError("commit the explicit task files before shipping")
     if review_in_notes and REVIEW_TRACE.search(body):
         raise ValueError("keep independent review in the notes and handoff, outside the PR body")
@@ -104,8 +105,8 @@ def ship_target(repo, state, body, review_in_notes=False):
     view = gh(repo, match[1], "repo", "view", "--json", "nameWithOwner,defaultBranchRef")
     info = json.loads(view)
     base = info["defaultBranchRef"]["name"]
-    if info["nameWithOwner"].lower() != match[1].lower() or branch == base:
-        raise ValueError("repository differs or the task branch is the default branch")
+    if info["nameWithOwner"].lower() != match[1].lower() or branch in (base, PROTECTED_BRANCH):
+        raise ValueError("repository differs or the task branch is main or the default branch")
     if branch != state["ship_target"]["branch"]:
         raise ValueError("current task branch changed or HEAD is detached")
     return dict(repository=match[1], branch=branch, base=base)
@@ -139,6 +140,9 @@ def push_target(repo, state):
     default = DEFAULT_BRANCH.match(command(repo, "git", "ls-remote", "--symref", "origin", "HEAD"))
     if not default or default[1] == target:
         raise ValueError("the remote default branch is unknown or is the push branch")
+    # A push to main keeps consent also where the remote defaults to another branch.
+    if target == PROTECTED_BRANCH:
+        raise ValueError("the push branch is main")
     return target
 
 
@@ -165,11 +169,8 @@ def push_only(repo, tag=None):
     target = push_target(repo, authorized_state(repo))
     sha = command(repo, "git", "rev-parse", "HEAD")
     ref, local = check_tag(repo, tag, sha) if tag else (None, None)
-    current = remote_sha(repo, target)
-    # A wrong or missing recorded branch would otherwise create a stray branch without approval.
-    if current is None:
-        raise ValueError(f"origin has no branch {target}, create it once with an approved git push")
-    pushed = current != sha
+    # push_target allows only the branch recorded at launch, so a missing one is created here.
+    pushed = remote_sha(repo, target) != sha
     if pushed:
         push(repo, target, sha, source=sha)
     result = dict(sha=sha, branch=target, pushed=pushed)
@@ -268,7 +269,7 @@ def ship(repo, title, body, review_in_notes=False):
 
 def entry_workspace() -> Path:
     path = Path(sys.argv[0]).resolve()
-    if path.parts[-4:] != ("skills", "ship", "scripts", "ship.py"):
+    if path.parts[-4:] != ("skills", "deliver", "scripts", "deliver.py"):
         raise ValueError("use the session's fixed shipping helper")
     return path.parents[4]
 

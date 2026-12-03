@@ -64,7 +64,7 @@ def test_direct_and_wrapped_shell_writes_cannot_replace_native_approval(tmp_path
             if tool == "claude"
             else [("exec_command", {"cmd": command, "login": False})]
         )
-        argv = ["auto" if value == "bypassPermissions" else value for value in world.client.argv]
+        argv = list(world.client.argv)
         run(replace(world.client, argv=argv))
         result = main_results(world)
         saved = world.output.read_text()
@@ -82,7 +82,11 @@ def test_wrapped_read_in_write_plot_needs_no_exact_write_approval(tmp_path, vari
         marker_entry(world)
         command = wrapped(world.command.split(" --comment ")[0] + " --issue TEST-7", variant)
         world.server.script = [("exec_command", {"cmd": command, "login": False})]
-        argv = [*world.client.argv[:2], "--approve-for-me", *world.client.argv[2:]]
+        argv = [
+            *world.client.argv[:2],
+            "--dangerously-bypass-approvals-and-sandbox",
+            *world.client.argv[2:],
+        ]
         run(replace(world.client, argv=argv))
         main_results(world)
         assert world.output.read_text() == "STANDIN_WRITE"

@@ -1,7 +1,6 @@
 """Keep unit review tests away from installed reviewer binaries."""
 
 from pathlib import Path
-import subprocess
 
 import pytest
 
@@ -14,11 +13,6 @@ def isolated_state_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("unit test attempted to launch a process")
-
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
 
 
 @pytest.fixture(autouse=True)

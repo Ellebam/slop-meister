@@ -23,7 +23,7 @@ Where the decision board is set up, post each open operator decision on the [boa
 **Goal** <what the task achieves for its user, in your own words>
 **Plan** <smallest option first, list the cut items by name and why, then what you will do>
 **New** <every new rule, process, command, credential, schema, setup step, document, test, file kind or recurring record. For each, name what it replaces or deletes, or say "nothing can go because <reason>". Name the existing tool tried and why it fails. Cut unanswered items. Otherwise "Nothing new.">
-**Your call** <real forks only, each with its options and one recommendation, or "There is no open choice. Reply go to approve the plan.">
+**Your call** <real forks only, each with its options and one recommendation, or "There is no open choice. Answer the board question or reply go to approve the plan.">
 **Risk** <the main thing that could go wrong>
 **Proof:** <proof depth based on what the change touches>
 
@@ -33,6 +33,8 @@ Where the decision board is set up, post each open operator decision on the [boa
 
 ## The closing message
 
+At testing handoff, lead Result with any failed or blocked check and its effect. Give its exact status and any later fix evidence under Details. Ask for acceptance only when the required proof permits it. When ready, start Result with what the operator needs to try, for example “On your phone, sign in and check that your orders appear.” Open Details with any link, command or steps needed to do this. Keep each action with its expected result. Leave passed scenarios in the evidence. Ask once in Your move. Say in Weak whether the change is easy or hard to undo and what it can break, so the operator knows how closely to check it. If there are no operator-only checks, ask only to accept the evidence. Keep any separate consent on its existing route.
+
 ```markdown
 **Result** <the outcome in one sentence>
 **Proven** <open with "In the real system" or "Local only", then say by what, with the exact review verdicts and scenario statuses>
@@ -40,10 +42,10 @@ Where the decision board is set up, post each open operator decision on the [boa
 **Your move** <the one thing the operator does next, in plain words>
 
 **Details**
+- <At testing handoff, put the remaining operator-only checks here when steps are needed.>
 - This work follows <issue link>. <Explain each operator decision that departs from the issue.>
 - I <applied or dropped> <review finding or scenario that did not pass> because <reason>. <Use one bullet per finding, or write "There were no findings.">
-- Independent review: <value and detail of each delivery's line, one bullet per delivery, verbatim as `ship` step 2 records it>
-- Run <operator-check command from the test guide>. Expect <result>.
+- Independent review: <value and detail of each delivery's line, one bullet per delivery, verbatim as `deliver` step 2 records it>
 - The pull request is <link>. Its merge state is <state>.
 - The changed files are listed in <location, normally the pull request>.
 ```
@@ -54,7 +56,7 @@ When the session worked a ticket and the vault has `fields/<plot>/tickets.md` fo
 
 A halt or a blocked exit uses the closing shape. **Result** states the blocker and its diagnosis, and **Your move** opens with the recommendation.
 
-The tracker closing comment has a different reader and survives cleanup. It opens with the same summary, keeps the full detail below it and has no limit on the whole. Where the plot does not fully own the project, it leaves out the `Independent review:` line, as `ship` step 2 does for request bodies. List each changed file with its role in one line, state what a local file would tell the reader instead of pointing at a local path, and add the three retro lines last: went well, went wrong including every operator intervention and any step that changed no decision, worth changing. No taxonomy, score or counter.
+The tracker closing comment has a different reader and survives cleanup. It opens with the same summary, keeps the full detail below it and has no limit on the whole. Where the plot does not fully own the project, it leaves out the `Independent review:` line, as `deliver` step 2 does for request bodies. List each changed file with its role in one line, state what a local file would tell the reader instead of pointing at a local path, and add the three retro lines last: went well, went wrong including every operator intervention and any step that changed no decision, worth changing. No taxonomy, score or counter.
 
 ## Evidence
 

@@ -4,6 +4,14 @@ Slopmeister supports agent workstations on macOS and Ubuntu. One workstation is 
 
 [Overview](../README.md) · [All documentation](README.md)
 
+## Roles
+
+A setup has one workstation or several. Each machine runs its own Orca, workers, inboxes and vault history, and it can run its own dispatcher. A dispatcher on one machine can launch and inspect workers on another through [remote dispatch](remote-dispatch.md). [The hosts file](#the-hosts-file) names the machine that runs each optional part.
+
+## Set the machine alias
+
+Before installing the managed Orca and vault entries, set this machine's alias in `~/.config/slopmeister/host` on one line. An alias has lowercase letters, digits and hyphens, at most 32 characters, and starts with a letter or a digit. Keep the file local and choose each alias once. The alias names that machine's dispatcher sessions and, on a Mac, its vault history bundle. A client compares it with the host of each part in [the hosts file](#the-hosts-file). On that machine it uses the local service. On another it uses the alias as the `Host` name of the pinned SSH route in `~/.ssh/slopmeister-remote.conf`, which [remote dispatch](remote-dispatch.md) owns.
+
 ## The contract
 
 `bin/slopmeister workstation doctor` checks local prerequisites without changing them. Logins, phone pairing and real approval delivery need separate operator checks.
@@ -16,14 +24,14 @@ Slopmeister supports agent workstations on macOS and Ubuntu. One workstation is 
 | The launcher opens workers and the dispatcher in the local Orca runtime | One path delivers fixed configuration, kickoff evidence and issue claims. |
 | Active agents are protected from idle sleep | Sleep interrupts running workers. |
 | Configured phone routes recover after their process exits | Remote access should not depend on one live terminal. |
-| Secret requests use local service-account tokens selected by vault tier | Tier one runs at once. Tier two needs the operator's word and Home Assistant approval of the exact references and command. |
+| Secret requests use local service-account tokens selected by vault tier | Tier one runs at once. Tier two needs a Home Assistant approval of the exact references and command. |
 | The vault is available as local files | Reading a cloud placeholder does not prove that a note is empty. |
 | Vault history is initialized before agents edit notes | A local edit remains recoverable. Read-only onboarding can use a plain vault. |
 | Configured Linux Drive sync refuses excessive deletions | A mistaken deletion must not spread unchecked. Sync is optional. |
 
 Google Drive for desktop has no deletion limit. The Linux sync guard cannot prevent a deletion already accepted by another client. Phone pairing appears only on the phone, and checking the 1Password unlock state can raise the prompt being tested.
 
-## Ownership
+## Who provides what
 
 The operator owns the operating system, hardening, desktop login, tailnet enrollment and packages that need root. The [workstation skill](../src/skills/workstation/SKILL.md) owns supported user-level tooling and diagnosis. `task home:install` installs Slopmeister's user configuration. With no entry names it installs all entries, including optional jobs. The workstation procedure selects the entries for the requested setup. A second provisioning system must not duplicate that installer or its drift checks.
 
@@ -33,7 +41,7 @@ The operator performs all account logins and installs credentials. The two local
 
 ## Vault storage and history
 
-The vault is optional. A machine with no selected vault and no vault history passes the doctor's `vault` check as not set up. A plain local vault passes the vault checks without Git history, rclone or Drive. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before an agent changes notes. Drive sync is optional and encouraged for a copy on another machine. The supported sync setup uses Google Drive for desktop on macOS and `rclone bisync` on Linux. Both expose the vault at `~/.slopmeister/vault`. The Mac mirrors My Drive because shared drives remain streamed. Linux keeps rclone's login in its own protected file so scheduled sync does not depend on an unlocked password-manager app. [Document access](drive-access.md#sync-on-linux) owns the setup.
+The vault is optional. A machine with no selected vault and no vault history passes the doctor's `vault` check as not set up. Commit signing, the `op` tokens, the browser page tool and, on a Mac, Grove and the Context Meter are optional too, and the doctor reports each one ok as not set up until it is configured. A plain local vault passes the vault checks without Git history, rclone or Drive. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before an agent changes notes. Drive sync is optional and encouraged for a copy on another machine. The supported sync setup uses Google Drive for desktop on macOS and `rclone bisync` on Linux. Both expose the vault at `~/.slopmeister/vault`. The Mac mirrors My Drive because shared drives remain streamed. Linux keeps rclone's login in its own protected file so scheduled sync does not depend on an unlocked password-manager app. [Document access](drive-access.md#sync-on-linux) owns the setup.
 
 Each machine keeps independent Git history outside the synced vault. Histories never merge. Syncing a bare repository would permit concurrent metadata writes, while merging a shared history could alter notes during file synchronization. The Mac's history bundle can travel with Drive without putting Git metadata in the vault. [Vault version control](vault-version-control.md) owns commits, bundles, conflict recovery and lint.
 
@@ -49,17 +57,15 @@ The Claude phone route is optional. Its installed launchd or systemd entry enabl
 
 Each workstation holds the two tier tokens and the Home Assistant route in owner-only files. The operator installs them through the desktop app. No secret service runs on either workstation. The [host guide](../host/README.md) owns the Linux Home Assistant route, HTTPS and companion registration.
 
-[Secret requests](1password-access.md) owns `op run`, tier setup, trust limits and the desktop route, which the operator can order in any session. Selected service actions retain their separate native approval and credential route.
+[Secret requests](1password-access.md) owns `op run`, tier setup, trust limits and the desktop route, which the operator can order in any session. Selected service actions retain their separate native approval and credential route, and each service write also waits for the operator's Home Assistant tap.
 
 ## Browser prerequisites
 
-[Browser login](browser-login.md) requires running Chrome with the Playwright Extension, installed Node and the pinned page tool from `task browser:install`. The operator configures the extension token and its secret tier. Login commands open task tabs in the operator's Chrome. Onboarding never installs the extension or imports a certificate without an order.
+[Browser login](browser-login.md#route-and-setup) needs Google Chrome, Node and the pinned page tool from `task browser:install`. A Linux desktop with no monitor also needs `systemd-run` and `xvfb-run` for the private display. Workers drive their own persistent Chrome profiles and never touch the operator's Chrome. Onboarding never imports a client certificate without an order.
 
 ## The hosts file
 
-`~/.config/slopmeister/hosts.json` names the machines of a setup and the one machine that runs each optional part. It is an Ansible inventory in JSON, so the [deployment tasks](../host/README.md) and the session clients read the same file. Copy [the example](../examples/hosts.json) and replace its names. Each optional part has one group, declared under `all` or beside it but not in both places, and its one host is the machine that runs the part. The `all` group itself may be left out, as Ansible allows. The Home Assistant and Grove deployments use no group of their own and deploy to every machine in `agent_hosts`. The group `board` names the machine of the [decision board](board.md). A part with no group or no host is not set up. A machine without a hosts file has no part set up, whatever the modes of the folders above it. On a single machine, every group names that machine, and its entry carries `"ansible_connection": "local"` for a deployment to itself.
-
-`~/.config/slopmeister/host` holds this machine's own alias on one line. An alias has lowercase letters, digits and hyphens, at most 32 characters, and starts with a letter or a digit. A client compares it with the part's host. On that machine it uses the local service. On another it uses the alias as the `Host` name of the pinned SSH route in `~/.ssh/slopmeister-remote.conf`, which [remote dispatch](remote-dispatch.md) owns.
+`~/.config/slopmeister/hosts.json` names the machines of a setup and the one machine that runs each optional part. It is an Ansible inventory in JSON, so the [deployment tasks](../host/README.md) and the session clients read the same file. Copy [the example](../examples/hosts.json) and replace its names. Each optional part has one group, declared under `all` or beside it but not in both places, and its one host is the machine that runs the part. The `all` group itself may be left out, as Ansible allows. The Home Assistant and Grove deployments use no group of their own and deploy to every machine in `agent_hosts`. The group `board` names the machine of the [decision board](board.md). The group `bots` names the machine where the [Orca bots](orca.md#bots) run, so peer mail to a bot knows its host. A part with no group or no host is not set up. A machine without a hosts file has no part set up, whatever the modes of the folders above it. On a single machine, every group names that machine, and its entry carries `"ansible_connection": "local"` for a deployment to itself.
 
 Each machine keeps its own copy of both files. A client refuses a hosts file, or an alias file once the hosts file names a machine for the part, that another account can write or replace through a folder on its way from the home folder, also through links, a damaged file, a file that is not a regular file, a link without a target and a part group with more than one machine or a nested group. The board's deploy task applies the same reader before it runs. It also refuses when another account can write or replace the settings file, the `host_vars` and `group_vars` beside the hosts file, each link on the way to them or a folder above any of them, because Ansible reads a machine's address from them. Keep both files at mode 600 in a folder only you can write. It never reads those as "not set up". Keep real host names and logins in these private files and out of the checkout.
 
@@ -67,7 +73,7 @@ Each machine keeps its own copy of both files. A client refuses a hosts file, or
 
 Grove serves Bloom pages from a Linux agent host through private tailnet HTTPS on port 8443. Slopmeister owns the visual skill, worktree publication choice, client and shared receive/cleanup code. The host runs the confined Caddy reader, protected runtime and cleanup timer.
 
-A plot declares `[target] bloom = "tailnet"` to permit publication. The default is `local`. The publisher reads the page's owning worktree state, even when another session invokes it. Prepared worktrees keep their saved choice until a fresh preparation.
+There is no per-plot switch. A machine with Grove settings publishes the pages of every plot, from `/etc/slopmeister/grove.json` on Linux and `~/.config/slopmeister/grove.json` on a Mac. A machine without them keeps each page local.
 
 The installed `/usr/local/bin/grove receive` accepts bounded UTF-8 HTML on stdin and prints one HTTPS URL with a random 128-bit filename. Both platform clients use this intake, so naming and retention have one owner. Linux calls it locally. Mac calls it through the pinned SSH route in `~/.ssh/slopmeister-remote.conf`. Mac settings at `~/.config/slopmeister/grove.json` name the explicit SSH alias as `host` and the expected HTTPS origin as `base_url`. The host's root-owned `/etc/slopmeister/grove.json` names `directory` and `base_url`.
 

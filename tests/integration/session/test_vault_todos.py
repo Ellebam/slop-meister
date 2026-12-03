@@ -245,3 +245,15 @@ def test_partial_vault_root_refuses_without_writing(tmp_path, missing):
     )
     assert result.returncode != 0 and "Could not find vault root" in result.stderr
     assert sentinel.read_text() == "Keep me\n"
+
+
+def test_roll_preserves_mixed_line_endings_and_replaces_note(tmp_path):
+    original = "Header\rinside\u2028one\r\n## Active\r\n- [ ] Late 📅 2026-09-01\r\n## Done\nfooter"
+    vault = _vault(tmp_path, {"x.md": original})
+    path = vault / "To-Do/x.md"
+    inode = path.stat().st_ino
+    path.chmod(0o640)
+    result = _run(vault, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert path.read_bytes() == original.replace("09-01", "09-11").encode()
+    assert path.stat().st_ino != inode and path.stat().st_mode & 0o777 == 0o640

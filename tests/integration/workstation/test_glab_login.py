@@ -7,8 +7,8 @@ import subprocess
 import pytest
 
 from slopmeister.workstation import glab_login
-from tests.integration.workstation.test_install import machine, workstation
 from tests.support.fakes import fake_binary
+from tests.support.workstation import machine, workstation
 
 TOKEN = "glpat-" + "synthetic-not-a-secret"
 HOST = "gitlab.invalid"

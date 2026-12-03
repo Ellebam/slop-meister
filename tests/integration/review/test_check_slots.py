@@ -17,66 +17,7 @@ from slopmeister.review.schema import CrossToolReviewError
 from slopmeister.session import launch_identity
 from slopmeister.slots import allocation, down, status, tester
 from slopmeister.spine import candidate
-from tests.support.repos import git, scratch_repo
-
-PLOT = '[plot]\nbase="code"\n[target]\ntasks="github"\n[target.repository]\ncommit="allow"\n'
-
-
-@pytest.fixture
-def borrowed(tmp_path, monkeypatch):
-    """A check must reset and return the allocated worker slot, without a second claim."""
-    repo = scratch_repo(tmp_path / "subject")
-    program = """import os, sys
-from pathlib import Path
-phase = os.environ.get('SLOPMEISTER_SLOT_PHASE', '')
-data = Path(os.environ['SLOT_DATA'])
-assert Path('.slot.env').is_file(), 'missing allocation'
-if (data / ('fail-' + phase)).exists():
-    raise SystemExit(17)
-if (data / 'ignore-phase').exists():
-    sys.exit(0)
-if phase == 'reset':
-    (data / 'sentinel').write_text('clean')
-if phase == 'ready':
-    (data / 'ready').touch()
-print('SLOPMEISTER_SLOT_PHASE_OK=' + phase)
-"""
-    (repo / "prepare.py").write_text(program)
-    git(repo, "add", "prepare.py")
-    git(repo, "commit", "-qm", "Add reset fixture")
-    plots = tmp_path / "plots/scratch"
-    plots.mkdir(parents=True)
-    (plots / "plot.toml").write_text(
-        PLOT
-        + '[slots]\nmax=1\nsetup=["'
-        + sys.executable
-        + '","prepare.py"]\n[slots.ports]\nWEB=42000\n'
-    )
-    worker = repo / ".worktrees/scratch-one"
-    git(repo, "worktree", "add", "-q", "-b", worker.name, str(worker))
-    data = tmp_path / "slots/scratch-slot1"
-    data.mkdir(parents=True)
-    item = allocation.Claim(
-        allocation.Live("scratch", 1, worker.name, worker), data, None, {"WEB": 42001}
-    )
-    allocation.write(data / ".slot.env", item)
-    allocation.write(worker / ".slot.env", item)
-    exclude = Path(git(worker, "rev-parse", "--git-path", "info/exclude").strip())
-    exclude.write_text(exclude.read_text() + "\n.slot.env\n")
-    (data / "sentinel").write_text("worker leftovers")
-    guide = tmp_path / "guide.md"
-    guide.write_text("### Scenario basic: Read subject\nRead README.md.\n")
-    monkeypatch.setenv("PLOT_DECLARATIONS", str(plots.parent))
-    monkeypatch.setenv("SLOT_STATE_DIR", str(data.parent))
-    monkeypatch.setattr(allocation, "bound_ports", lambda: [])
-    monkeypatch.setattr(tester.occupants, "census", lambda checkout: [])
-    return (
-        worker,
-        data,
-        argparse.Namespace(
-            cwd=str(worker), guide=str(guide), subject_manifest=None, slot_target="scratch"
-        ),
-    )
+from tests.support.repos import git
 
 
 def test_check_borrows_worker_slot_and_returns_it_ready(borrowed):
@@ -161,8 +102,8 @@ def test_same_worker_cannot_start_a_second_check(borrowed, monkeypatch):
             pytest.fail("the second check must not run")
         with pytest.raises(SlopmeisterError, match="still holds"):
             down.main([args.cwd, "scratch", "scratch-one", "--slot", "1"])
-        monkeypatch.setattr(down, "_calling_worker", lambda *args: None)
-        monkeypatch.setattr(down, "_detach", lambda *args: pytest.fail("leased worker stopped"))
+        monkeypatch.setattr(down, "calling_worker", lambda *args: None)
+        monkeypatch.setattr(down, "detach", lambda *args: pytest.fail("leased worker stopped"))
         with pytest.raises(SlopmeisterError, match="check lease"):
             workspace_removal.main(["--self", "--", args.cwd])
         assert (data / tester.RECORD).exists()

@@ -97,6 +97,43 @@ def test_backup_keeps_what_the_runtime_serves(home, runtime, tmp_path):
     assert saved["telemetry"] == PRIOR["telemetry"]
 
 
+def test_install_passes_when_orca_changes_its_agent_list(home, runtime, tmp_path, monkeypatch):
+    """Bug: the install failed when Orca dropped an agent with empty managed arguments."""
+    wanted = {**TEMPLATE, "agentDefaultArgs": {"claude": "", "dropped": ""}}
+    monkeypatch.setattr(orca, "_wanted", lambda *args: wanted)
+    runtime.settings["agentDefaultArgs"] = {"claude": "--old", "added": ""}
+
+    def known_agents_only(request):
+        # Orca keeps arguments only for agents it offers.
+        request["params"]["agentDefaultArgs"].pop("dropped")
+        return runtime._frames(request)
+
+    runtime.replies["settings.update"] = known_agents_only
+    orca.install(home, tmp_path / "backups")
+    assert runtime.settings["agentDefaultArgs"] == {"claude": "", "added": ""}
+
+
+def test_missing_agent_entry_is_sent_before_any_drop(home, runtime, tmp_path):
+    """Bug: Orca launches an agent without a stored entry with its permission-bypass defaults."""
+    runtime.settings.update({**TEMPLATE, "agentDefaultArgs": {}})
+    profile(home, runtime.settings)
+    assert orca.status(home) == "differs"
+    orca.install(home, tmp_path / "backups")
+    assert runtime.requests[2]["params"] == {"agentDefaultArgs": {"claude": ""}}
+
+
+def test_template_manages_only_agents_orca_saves():
+    """Bug: home:diff differed after every install for agents Orca never saves.
+
+    Orca saves launch arguments only for agents with a permission-bypass default, and it
+    launches the others with empty arguments.
+    """
+    managed = orca._wanted()["agentDefaultArgs"]
+    unsaved = {"goose", "kilo", "mimo-code", "omp", "opencode", "opencode2"}
+    assert not unsaved & managed.keys()
+    assert set(managed.values()) == {""}
+
+
 def test_failed_backup_sends_no_mutation(home, runtime, tmp_path):
     """Bug: a write reached Orca although the prior settings were not saved."""
     backups = tmp_path / "backups"
@@ -115,7 +152,8 @@ def open_folder(runtime):
 
 
 def linked_file(runtime):
-    target = runtime.root / "elsewhere.json"
+    # A sibling of the metadata keeps the rename on one filesystem.
+    target = runtime.metadata.with_name("elsewhere.json")
     runtime.metadata.rename(target)
     runtime.metadata.symlink_to(target)
 
@@ -324,7 +362,7 @@ def test_doctor_reports_orca_runtime_and_hook_health(
         calls.append(args)
         return status_reply if args == ("status",) else hooks_reply
 
-    monkeypatch.setattr(orca.terminal, "_orca", answer)
+    monkeypatch.setattr(orca.terminal, "orca", answer)
     assert tuple(orca.health().values()) == expected
     assert calls == [("status",)] + (
         [("agent", "hooks", "status")] if expected[0] == "running" else []
@@ -333,7 +371,7 @@ def test_doctor_reports_orca_runtime_and_hook_health(
 
 def test_doctor_reports_missing_cli_without_starting_orca(tmp_path, monkeypatch):
     monkeypatch.setenv("PLOT_SESSION_ORCA", str(tmp_path / "missing"))
-    monkeypatch.setattr(orca.terminal, "_orca", lambda *args: pytest.fail("Orca CLI called"))
+    monkeypatch.setattr(orca.terminal, "orca", lambda *args: pytest.fail("Orca CLI called"))
     assert orca.health() == {"runtime": "missing", "hooks": "not checked"}
 
 

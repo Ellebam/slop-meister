@@ -3,24 +3,10 @@ import subprocess
 
 import pytest
 
-from slopmeister import repositories
 from slopmeister.errors import SlopmeisterError
 from slopmeister.slots import allocation, down, status, up
 from slopmeister.threads import occupants
-
-
-def slot_identity(tmp_path, monkeypatch, worktree_slot=1):
-    monkeypatch.setattr(repositories, "check_companions", lambda *_: [])
-    monkeypatch.setattr(repositories, "remove_companions", lambda *_: None)
-    text = f"SLOT={worktree_slot}\nSLOT_TARGET=scratch\nSLOT_NAME=scratch-one\n"
-    worktree = tmp_path / "repo/.worktrees/scratch-one"
-    state = tmp_path / "slots/scratch-slot1"
-    worktree.mkdir(parents=True)
-    state.mkdir(parents=True)
-    (worktree / allocation.ALLOCATION).write_text(text)
-    (state / allocation.ALLOCATION).write_text(text.replace(f"SLOT={worktree_slot}", "SLOT=1"))
-    monkeypatch.setenv("SLOT_STATE_DIR", str(tmp_path / "slots"))
-    return worktree
+from tests.support.slot_claims import slot_identity
 
 
 def test_port_expansion_is_sorted_and_stable():
@@ -110,7 +96,7 @@ def test_remove_project_deletes_only_inventoried_ids(monkeypatch):
     )
     assert allocation.remove_project("scratch-slot2") == ["containers", "volumes", "networks"]
     assert calls == [
-        ["docker", "rm", "-f", "c-owned"],
+        ["docker", "rm", "-f", "-v", "c-owned"],
         ["docker", "volume", "rm", "v-owned"],
         ["docker", "network", "rm", "n-owned"],
     ]
@@ -150,13 +136,13 @@ def test_down_refuses_a_worktree_slot_that_disagrees_with_owned_state(tmp_path, 
     monkeypatch.setattr(allocation, "run", lambda argv, **kwargs: clean)
     item = down.Request("/repo", "scratch", "scratch-one", False, "")
     with pytest.raises(SlopmeisterError, match="owned state.*slot 1"):
-        down._worktree_slot(item, worktree)
+        down._worktree_slot(item, tmp_path / "repo", worktree)
     honest = (tmp_path / "slots/scratch-slot1" / allocation.ALLOCATION).read_text()
     (worktree / allocation.ALLOCATION).write_text(honest)
     (other := tmp_path / "repo/.worktrees/scratch-two").mkdir()
     (other / allocation.ALLOCATION).write_text(honest.replace("scratch-one", "scratch-two"))
     with pytest.raises(SlopmeisterError, match="also claimed by worktree"):
-        down._worktree_slot(item, worktree)
+        down._worktree_slot(item, tmp_path / "repo", worktree)
 
 
 def test_down_refuses_an_occupied_worktree_before_git_or_resource_cleanup(tmp_path, monkeypatch):
@@ -168,7 +154,9 @@ def test_down_refuses_an_occupied_worktree_before_git_or_resource_cleanup(tmp_pa
         lambda root: [occupants.Process(42, "claude", "??", "birth", str(worktree), True, False)],
     )
     with pytest.raises(SlopmeisterError, match="worker still occupies"):
-        down._worktree_slot(down.Request("/repo", "scratch", "scratch-one", True, ""), worktree)
+        down._worktree_slot(
+            down.Request("/repo", "scratch", "scratch-one", True, ""), tmp_path / "repo", worktree
+        )
 
 
 def test_down_requires_force_for_dirty_worktree_then_accepts_it(tmp_path, monkeypatch):
@@ -176,16 +164,18 @@ def test_down_requires_force_for_dirty_worktree_then_accepts_it(tmp_path, monkey
     worktree = slot_identity(tmp_path, monkeypatch)
     monkeypatch.setattr(down, "_occupied", lambda worktree, project: None)
 
-    # A Git setting can hide untracked files from a status call that does not ask for them.
-    def status(argv, **kwargs):
-        shown = "?? local.txt\n" if "--untracked-files=all" in argv else ""
-        return subprocess.CompletedProcess(argv, 0, shown, "")
+    def clean(path, repo, force):
+        assert (path, repo) == (worktree, (tmp_path / "repo").resolve())
+        if not force:
+            raise SlopmeisterError('uncommitted work: "local.txt"; pass --force')
 
-    monkeypatch.setattr(allocation, "run", status)
+    monkeypatch.setattr(down, "clean", clean)
     with pytest.raises(SlopmeisterError, match="uncommitted work"):
-        down._worktree_slot(down.Request("/repo", "scratch", "scratch-one", False, ""), worktree)
+        down._worktree_slot(
+            down.Request("/repo", "scratch", "scratch-one", False, ""), tmp_path / "repo", worktree
+        )
     forced = down.Request("/repo", "scratch", "scratch-one", True, "")
-    assert down._worktree_slot(forced, worktree) == 1
+    assert down._worktree_slot(forced, tmp_path / "repo", worktree) == 1
 
 
 def test_down_refuses_the_current_worktree(tmp_path, monkeypatch):
@@ -208,7 +198,9 @@ def test_down_refuses_allocation_identity_that_disagrees_with_request(tmp_path):
         "SLOT=1\nSLOT_TARGET=other\nSLOT_NAME=scratch-one\n"
     )
     with pytest.raises(SlopmeisterError, match="names target 'other'"):
-        down._worktree_slot(down.Request("/repo", "scratch", "scratch-one", False, ""), worktree)
+        down._worktree_slot(
+            down.Request("/repo", "scratch", "scratch-one", False, ""), tmp_path / "repo", worktree
+        )
 
 
 def test_down_by_number_refuses_another_session_residue(tmp_path, monkeypatch):
@@ -273,3 +265,24 @@ def test_failed_census_keeps_the_slot_and_reports_unavailable(tmp_path, monkeypa
         down._occupied(tmp_path, "scratch-slot1")
     status._workers([allocation.Live("scratch", 1, "scratch-one", tmp_path)])
     assert "worker census unavailable" in capsys.readouterr().out
+
+
+def test_slot_replacement_preserves_live_file_on_failure(tmp_path, monkeypatch):
+    path = tmp_path / allocation.ALLOCATION
+    path.write_text("old allocation")
+    path.chmod(0o640)
+    live = allocation.Live("scratch", 2, "scratch-one", tmp_path)
+    claim = allocation.Claim(live, tmp_path, None, {})
+
+    def failed(source, destination):
+        assert Path(source).parent == destination.parent
+        assert Path(source).read_text() == allocation.content(claim)
+        raise OSError("fixture replace failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(allocation.os, "replace", failed)
+        with pytest.raises(OSError, match="fixture replace failed"):
+            allocation.write(path, claim)
+    assert list(tmp_path.iterdir()) == [path] and path.read_text() == "old allocation"
+    allocation.write(path, claim)
+    assert path.stat().st_mode & 0o777 == 0o640 and allocation.read(path) == live

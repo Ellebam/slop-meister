@@ -24,6 +24,13 @@ from tests.support.review_helpers import (
     env_with_scrubbed_api_keys,
 )
 
+USAGE = {
+    "input_tokens": 12,
+    "cache_creation_input_tokens": 3400,
+    "cache_read_input_tokens": 56000,
+    "output_tokens": 789,
+}
+
 
 def test_run_review_never_calls_live_model_in_tests():
     fake = FakeReviewRuntime()
@@ -213,6 +220,7 @@ def test_run_review_normalizes_claude_json_envelope_stdout():
                 "subtype": "success",
                 "is_error": False,
                 "result": VALID_REVIEW_JSON,
+                "usage": {**USAGE, "service_tier": "standard", "server_tool_use": {}},
             }
         )
     )
@@ -223,6 +231,17 @@ def test_run_review_normalizes_claude_json_envelope_stdout():
         env={},
     )
     assert result.findings[0].title == "Missing guard"
+    assert result.usage == USAGE
+
+
+def test_codex_reviewer_usage_is_the_last_reported_total():
+    """The weekly comparison reads review cost from the saved result, so Codex's total is kept."""
+    fake = FakeReviewRuntime()
+    stderr = "tokens used\n9\nprogress\ntokens used\n12,345\n"
+    fake.set_review_output(CLEAN_REVIEW_JSON, stderr=stderr)
+    target = ReviewTarget(prompt="Review.", cwd=".")
+    result = run_review(ReviewDirection.CLAUDE_TO_CODEX, target, runner=fake, env={})
+    assert result.usage == {"tokens_used": 12345}
 
 
 @pytest.mark.parametrize(

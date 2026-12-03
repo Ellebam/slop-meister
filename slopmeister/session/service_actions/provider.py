@@ -10,9 +10,17 @@ import sys
 import time
 from urllib.parse import urlencode, urlsplit
 
-from . import confluence, confluence_write, jira, jira_write, runtime, transport
+from . import asc, confluence, confluence_write, jira, jira_write, runtime, transport
 from .arguments import TABLES
-from .constants import INCOMPLETE, LIMIT, ORIGIN, REQUEST_TIMEOUT, RESPONSE_LIMIT, SUCCESS
+from .constants import (
+    INCOMPLETE,
+    LIMIT,
+    ORIGIN,
+    REQUEST_LIMIT,
+    REQUEST_TIMEOUT,
+    RESPONSE_LIMIT,
+    SUCCESS,
+)
 from .jira_find import backlog_query
 from .operations import ID, valid
 from .wire import bounded, encode
@@ -34,17 +42,21 @@ class Client:
         value = base + path.lstrip("/")
         return value + (("?" + urlencode(query)) if query else "")
 
-    def get_url(self, url: str, write: tuple[str, bytes] | None = None):
+    def _timeout(self) -> float:
+        """Count one request against the run's budget and return its time allowance."""
         self.requests += 1
-        if self.requests > 100:
+        if self.requests > REQUEST_LIMIT:
             raise ValueError("SEARCH_LIMIT")
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise ValueError("ACTION_TIMEOUT")
+        return min(REQUEST_TIMEOUT, remaining)
+
+    def get_url(self, url: str, write: tuple[str, bytes] | None = None):
         request = transport.CurlRequest(
             url,
             self.token,
-            min(REQUEST_TIMEOUT, remaining),
+            self._timeout(),
             LIMIT,
             self.pfx,
             self.password,
@@ -58,6 +70,9 @@ class Client:
 
     def send(self, method: str, path: str, body: bytes):
         return self.get_url(self.url(path), (method, body))
+
+    def image(self, url: str, limit: int) -> tuple[int, bytes]:
+        return transport.image(url, self._timeout(), limit)
 
 
 DISPATCH = {
@@ -95,10 +110,15 @@ def _operation(data: dict) -> None:
         raise ValueError("REQUEST_INVALID")
 
 
-def _client(data: dict) -> Client:
+def _deadline(data: dict) -> float:
     remaining = data.get("remaining_ms", 290000)
     if type(remaining) is not int or not 0 < remaining <= 300000:
         raise ValueError("ACTION_TIMEOUT")
+    return time.monotonic() + remaining / 1000
+
+
+def _client(data: dict) -> Client:
+    deadline = _deadline(data)
     token = os.environ.pop("JIRA_PAT", "")
     password = os.environ.pop("JIRA_CERT_PASSWORD", None)
     pfx = data.get("pfx")
@@ -111,7 +131,7 @@ def _client(data: dict) -> Client:
     return Client(
         _origin(data.get("origin")),
         token,
-        time.monotonic() + remaining / 1000,
+        deadline,
         decoded,
         password,
         Path(data["server_ca"]) if "server_ca" in data else None,
@@ -120,6 +140,8 @@ def _client(data: dict) -> Client:
 
 def read(data: dict):
     _operation(data)
+    if data["action"] == "asc-read":
+        return asc.read(Client(asc.ORIGIN, asc.token(), _deadline(data)), data)
     expected = data.get("expected_user")
     if not isinstance(expected, str) or not expected:
         raise ValueError("CONFIG_INVALID")

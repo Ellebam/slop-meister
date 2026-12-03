@@ -1,4 +1,4 @@
-# One run, started by vault-commit.timer. See docs/vault-version-control.md, Scheduled history.
+# One run, started by vault-commit.timer. See docs/vault-history-scheduled.md, Scheduled history.
 [Unit]
 Description=Slopmeister scheduled vault commit
 

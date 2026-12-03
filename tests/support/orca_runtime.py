@@ -1,5 +1,6 @@
 """A scratch Orca profile and a stand-in for Orca's runtime socket, never the live Orca."""
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,7 @@ class Runtime:
         self.settings = settings
         self.requests: list[dict] = []
         self.replies: dict = {}
+        self.closing = False
         # macOS caps a socket path at 104 bytes, so the socket lives in a short private folder.
         self.root = Path(tempfile.mkdtemp(prefix="orca", dir="/tmp")).resolve()
         folder = self.root / "r"
@@ -76,8 +78,12 @@ class Runtime:
         return self
 
     def __exit__(self, *_: object) -> None:
-        self.server.close()
+        # Closing the listener does not wake a thread inside accept(), so one own connection does.
+        self.closing = True
+        with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX) as wake:
+            wake.connect(str(self.endpoint))
         self.thread.join(timeout=5)
+        self.server.close()
         shutil.rmtree(self.root, ignore_errors=True)
 
     def methods(self) -> list[str]:
@@ -88,6 +94,9 @@ class Runtime:
             try:
                 connection, _ = self.server.accept()
             except OSError:
+                return
+            if self.closing:
+                connection.close()
                 return
             with connection, connection.makefile("rb") as stream:
                 request = json.loads(stream.readline())

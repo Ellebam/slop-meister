@@ -170,7 +170,10 @@ tasks:
           [ "$(systemctl show "$unit" -p LoadState --value)" = loaded ] ||
             refuse "prerequisite: $unit is not installed"
         done
-        systemctl is-active --quiet grove.service grove-cleanup.timer || refuse 'service or timer is inactive'
+        for unit in grove.service grove-cleanup.timer; do
+          # One call with both units succeeds when either is active.
+          systemctl is-active --quiet "$unit" || refuse "$unit is inactive"
+        done
         port=$GROVE_BACKEND_PORT
         [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port > 0 && 10#$port <= 65535)) ||
           refuse 'invalid GROVE_BACKEND_PORT'

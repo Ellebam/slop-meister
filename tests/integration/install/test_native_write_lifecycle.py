@@ -36,20 +36,21 @@ def _adapter(tmp_path, timeout, after_start=""):
     runner = tmp_path / "runner.py"
     runner.write_text(
         "import os,signal,sys\nfrom pathlib import Path\n"
-        + f"sys.path.insert(0,{str(SOURCE)!r})\n"
+        + f"sys.path[:0]=[{str(SOURCE)!r},{str(SOURCE.parents[1])!r}]\n"
         + "from service_actions import native_tool\n"
         + "native_tool.PYTHON=Path(sys.executable)\n"
         + f"native_tool.ROOT=Path({str(tmp_path)!r})\n"
         + f"native_tool.TIMEOUT={timeout!r}\n"
         + "native_tool.require_host=lambda *_args: None\n"
-        + "original_start=native_tool.start\n"
-        + "def start(request,binding):\n"
-        + " job=original_start(request,binding)\n"
+        + 'native_tool.approval=lambda *_args: "approved"\n'
+        + "original_spawn=native_tool.spawn\n"
+        + "def spawn(job):\n"
+        + " job=original_spawn(job)\n"
         + f" Path({str(tmp_path / 'started.json')!r}).write_text(str([job['child'].pid]))\n"
         + f" {after_start}\n"
         + " return job\n"
-        + "native_tool.start=start\n"
-        + "native_tool.serve({'why':'synthetic lifecycle fixture'})\n"
+        + "native_tool.spawn=spawn\n"
+        + "native_tool.serve({'tool':'codex','why':'synthetic lifecycle fixture'})\n"
     )
     process = subprocess.Popen(
         [sys.executable, str(runner)],
@@ -181,14 +182,16 @@ def test_stop_signal_during_a_blocked_reply_still_stops_the_writer(tmp_path):
 @pytest.mark.parametrize(
     "bad", [b"not-json\n", b"[]\n", b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":[]}\n']
 )
-def test_malformed_request_after_start_in_same_read_cannot_lose_writer(tmp_path, bad):
-    """Bug: batch parsing starts a writer then raises before returning its ownership handle."""
+def test_malformed_request_after_start_cannot_lose_writer(tmp_path, bad):
+    """Bug: a malformed request after a writer started ended the adapter without stopping it."""
     process, request = _adapter(tmp_path, 30)
     pids = []
     try:
-        process.stdin.write(request + bad)
+        process.stdin.write(request)
         process.stdin.flush()
         pids = _ready(tmp_path, "started.json")
+        process.stdin.write(bad)
+        process.stdin.flush()
         process.stdin.close()
         process.stdin = None
         process.wait(timeout=5)

@@ -9,7 +9,7 @@ from slopmeister.workstation import memory
 from tests.native.install.discovery_claude import verify_claude
 from tests.native.install.discovery_codex import verify_codex
 from tests.native.install.discovery_fixture import ROOT, prepare
-from tests.native.install.test_permissions import claude_argv, codex_argv
+from tests.support.native_clients import claude_argv, codex_argv
 from tests.support.standin import Command, capture_server, run
 
 

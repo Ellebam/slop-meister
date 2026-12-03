@@ -85,6 +85,22 @@ def test_missing_executable_is_a_failed_check_not_a_dropped_result(tmp_path):
     assert result["results"][0]["id"] == "missing"
 
 
+def test_invalid_check_limit_keeps_failure_evidence_without_running_the_command(
+    tmp_path, run_root, monkeypatch
+):
+    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "bad")
+    marker = tmp_path / "called"
+    code = f"from pathlib import Path; Path({str(marker)!r}).touch()"
+    result = run(tmp_path, [check("invalid-limit", code)])
+    row = result["results"][0]
+    assert result["complete"] and not result["passed"]
+    assert row["returncode"] == jobs.EXIT_UNSTARTED and not marker.exists()
+    assert "SLOPMEISTER_CHECK_TIMEOUT_SECONDS must be a positive integer" in (
+        Path(row["log"]).read_text()
+    )
+    assert not Path(row["owner"]["root"]).exists()
+
+
 def test_serial_and_parallel_record_the_same_checks(tmp_path):
     """Escaping bug: one concurrency setting dropped a check's result and still passed."""
     checks = [check(name, "print('ok')") for name in ("one", "two", "three")]

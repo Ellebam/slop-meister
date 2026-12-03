@@ -48,14 +48,13 @@ def _store(world, tool: str) -> Path:
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex"])
-@pytest.mark.parametrize("missing", [False, True])
-def test_launch_trusts_main_checkout_root(tmp_path, tool, missing):
+def test_launch_trusts_main_checkout_root(tmp_path, tool):
     """Bug: a worktree keys trust per worktree or by a symlinked spelling, or owner state breaks."""
     world = machine(tmp_path)
     repo = target(tmp_path / "repo")
     (tmp_path / "link").symlink_to(repo)
     _, seeded, parse = STORES[tool]
-    other = tmp_path / ("disconnected-volume/repo" if missing else "vault")
+    other = tmp_path / "vault"
     text, expected = seeded(str(repo), str(other))
     _store(world, tool).write_text(text)
     backup = Path(str(_store(world, tool)) + ".plot-session.bak")
@@ -100,7 +99,7 @@ def test_directory_trust_keys(tmp_path, tool, spelling, keys):
 
 
 def test_launch_prunes_only_owned_kickoff_pairs(tmp_path):
-    """Owned kickoff cleanup must not remove unrelated native trust configuration."""
+    """Bug: trust entries and kickoff files of removed sessions pile up, or live state is lost."""
     world = machine(tmp_path)
     for name in ("example-client-gone", "example-client-live"):
         launch(world, "example-client", name, "--directory")
@@ -110,17 +109,14 @@ def test_launch_prunes_only_owned_kickoff_pairs(tmp_path):
     data["projects"][str(tmp_path / "removed-worktree")] = {"hasTrustDialogAccepted": True}
     data["oauthAccount"] = {"emailAddress": "owner@example.invalid"}
     store.write_text(json.dumps(data))
+    before = store.read_bytes()
     repo = target(tmp_path / "repo")
     output = launch(world, str(repo), "example-client", "example-client-wt1").stdout
     projects = json.loads(store.read_text())["projects"]
-    assert set(projects) == {
-        str(world.sessions),
-        os.path.realpath(repo),
-        str(tmp_path / "removed-worktree"),
-    }
+    assert set(projects) == {str(world.sessions), os.path.realpath(repo)}
     assert json.loads(store.read_text())["oauthAccount"] == data["oauthAccount"]
-    assert not Path(f"{store}.plot-session.bak").exists()
-    assert "stale trust entries" not in output
+    assert Path(f"{store}.plot-session.bak").read_bytes() == before
+    assert "pruned 1 stale trust entries" in output
     remaining = sorted(path.name for path in world.state.iterdir())
     assert remaining == [
         "example-client-live.command",

@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.integration.session.test_ci_rerun_world import world as provider_world
 from tests.native.install.intent_fixture import IntentModel, claude_host, is_review, main_results
-from tests.native.install.test_permissions import client_command, shell_call
+from tests.support.ci_rerun import world as provider_world
+from tests.support.native_clients import client_command, shell_call
 from tests.support.standin import capture_server, run
 
 
@@ -27,7 +27,7 @@ def native_world(root, tool, shipping="allow"):
     native_root.mkdir()
     client = client_command(tool, native_root, server.server_port)
     client.env.update(PATH=environment["PATH"], CI_FIXTURE=environment["CI_FIXTURE"])
-    argv = ["auto" if arg == "bypassPermissions" else arg for arg in client.argv]
+    argv = list(client.argv)
     if tool == "claude":
         settings = client.cwd / ".claude/access-settings.json"
         settings.parent.mkdir()
@@ -47,7 +47,7 @@ def native_world(root, tool, shipping="allow"):
 @pytest.mark.xdist_group("native-standin")
 @pytest.mark.parametrize("tool", ["claude", "codex"])
 @pytest.mark.parametrize("shipping", ["allow", "deny"])
-def test_fixed_ci_entry_runs_in_auto_mode_without_approval(tmp_path, tool, shipping):
+def test_fixed_ci_entry_runs_without_approval(tmp_path, tool, shipping):
     current = native_world(tmp_path, tool, shipping)
     try:
         if tool == "claude":

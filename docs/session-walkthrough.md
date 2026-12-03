@@ -17,7 +17,6 @@ Suppose a shop lists four products. You want a search box that filters the list 
 On a new macOS or Ubuntu workstation, follow the [quick start](../README.md#quick-start) first. On a prepared machine, run these from the Slopmeister checkout:
 
 ```bash
-task check
 task dispatch -- claude slopmeister-dispatcher
 ```
 
@@ -43,7 +42,7 @@ The task gets a branch, a worktree and a fixed copy of the plot instructions. Th
 | Procedures | Fixed `.claude/skills/` copies | Fixed `.agents/skills/` copies |
 | Task | The kickoff, as the opening message | The kickoff, as the opening message |
 
-Where a vault is set up, the agreement sends the worker to `fields/slopmeister/CONTEXT.md` in the vault first, see [context and ownership](context-layer.md). The copies stay fixed for the whole session, even when Slopmeister changes meanwhile. [The launcher](launcher.md) explains what else a workspace gets and which Git actions need your approval.
+Where a vault is set up, the agreement sends the worker to `fields/slopmeister/CONTEXT.md` in the vault first, see [context and ownership](context-layer.md). The copies stay fixed for the whole session, even when Slopmeister changes meanwhile, unless the operator orders a [rule reload](launcher-recovery.md#reload-rules). [The launcher](launcher.md) explains what else a workspace gets and which Git actions need your approval.
 
 The worker keeps its decisions and evidence in an untracked `<TASK-ID>-NOTES.md` in its worktree.
 
@@ -73,7 +72,7 @@ After the plan decision, you receive a handoff with the evidence, confirmed fixe
 
 The illustrations have editable HTML sources for [launch](../assets/launch-animation.html) and [testing](../assets/proof-acceptance-animation.html). To record a variant, open the source at 640 × 400 in a browser with `#capture` on its address. Capture the stage after calling `window.__seek(t)` at 100 ms intervals from zero to `window.__duration`. Keep the time spent on identical frames when encoding the loop.
 
-[Independent testing](testing.md#the-independent-check-and-readable-handoff) explains how the checks run. The [harvest procedure](../src/skills/harvest/SKILL.md) describes what happens when work is complete or you need to stop early.
+[Independent testing](testing.md#the-diff-check-and-readable-handoff) explains how the checks run. The [harvest procedure](../src/skills/harvest/SKILL.md) describes what happens when work is complete or you need to stop early.
 
 ## Pause and resume
 
@@ -82,7 +81,7 @@ Stopping at a gate or running out of context is a pause. The notes file stays, a
 When a worker must be replaced, first have it confirm its state is saved, then relaunch with the same name:
 
 ```bash
-task plot-session -- <slopmeister root> slopmeister slopmeister-120-session-names --redispatch --tool claude < kickoff.md
+task plot-session -- <slopmeister root> slopmeister slopmeister-123-tab-names --redispatch --tool claude < kickoff.md
 ```
 
 The launcher verifies the saved workspace and required native-tool startup before it stops the old worker and starts a fresh conversation in the same workspace, with the same fixed configuration. The new worker reads Git, the notes file and the review and evidence paths recorded there, then resumes at the first unfinished step without rerunning proof or reviews. After a crash, only what's on disk survives.
@@ -94,7 +93,7 @@ The launcher verifies the saved workspace and required native-tool startup befor
 | Pull request, issue and comment in the state the ending permits | Task notes, only after proof and recovery records are retained |
 | Existing proof and recovery records retained outside the worktree | Task worktree. The local branch stays. |
 | Review results under the repository's Git directory, `slopmeister-config/reviews/` | |
-| Tester runs under `~/.local/state/slopmeister/spine-tests/` | |
+| Check runs a live process or slot check lease still holds | The workspace's other check runs |
 | Claude transcript or Codex rollout | |
 | Kickoff files under Slopmeister's `tmp/plot-session/`, until a later launch removes them | |
 
@@ -102,4 +101,4 @@ The launcher verifies the saved workspace and required native-tool startup befor
 
 ## Follow-up work on a task branch
 
-An unchanged follow-up can reuse its original plan approval and completed review only after checking the original evidence. If the plan changes, get the plan answer and review. The [ship procedure](../src/skills/ship/SKILL.md) permits a new pull request after the previous one merged when new commits descend from its head. The new body names exactly the latest predecessor. Retry does not repeat confirmed writes. A closed unmerged or ambiguous request remains a refusal.
+An unchanged follow-up can reuse its original plan approval and completed review only after checking the original evidence. If the plan changes, get the plan answer and review. The [deliver procedure](../src/skills/deliver/SKILL.md) permits a new pull request after the previous one merged when new commits descend from its head. The new body names exactly the latest predecessor. Retry does not repeat confirmed writes. A closed unmerged or ambiguous request remains a refusal.

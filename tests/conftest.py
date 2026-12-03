@@ -18,6 +18,13 @@ os.environ["PYTHONPATH"] = os.pathsep.join(
     filter(None, (str(LIVE_BOARD_GUARD), os.environ.get("PYTHONPATH")))
 )
 runpy.run_path(str(LIVE_BOARD_GUARD / "sitecustomize.py"))
+HOST_TOOLS = ("gh", "glab", "claude", "codex")
+REACHED_STATUS = 97
+STAND_IN = f"""#!/bin/sh
+printf '%s\\n' "${{0##*/}} $*, from ${{PYTEST_CURRENT_TEST:-unknown}}" >> "${{0%/*}}/reached"
+echo "TEST REACHED HOST TOOL ${{0##*/}}: give the test its own stand-in" >&2
+exit {REACHED_STATUS}
+"""
 
 
 @pytest.fixture
@@ -73,11 +80,34 @@ def no_orca(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("PLOT_SESSION_ORCA", str(tmp_path_factory.getbasetemp() / "no-orca"))
 
 
+@pytest.fixture(scope="session")
+def host_tool_stand_ins(tmp_path_factory):
+    """One folder for each test process, because a folder for each test costs scratch space."""
+    directory = tmp_path_factory.mktemp("host-tools")
+    for name in HOST_TOOLS:
+        (directory / name).write_text(STAND_IN)
+        (directory / name).chmod(0o700)
+    return directory
+
+
 @pytest.fixture(autouse=True)
-def no_live_board(monkeypatch, tmp_path_factory):
-    """A board host runs its tests too, so the client's fallback settings name no real board."""
-    absent = tmp_path_factory.getbasetemp() / "no-board.json"
-    monkeypatch.setattr("slopmeister.session.board.HOST_CONFIG", absent)
+def no_host_tools(request, monkeypatch):
+    """An integration test that names no stand-in reaches a refusing one, never the host's tool.
+
+    The record names the test that started each call. A background process can call after its
+    test ended, and that record then fails a later test of the same process.
+    """
+    if not request.node.get_closest_marker("integration"):
+        yield None
+        return
+    directory = request.getfixturevalue("host_tool_stand_ins")
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
+    reached = directory / "reached"
+    yield reached
+    if reached.exists():
+        record = reached.read_text()[:300]
+        reached.unlink()  # The next test of this process starts without the record.
+        pytest.fail(f"reached a host tool without a stand-in: {record}")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -92,3 +122,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         # Live tests start paid sessions, so only a command naming tests/live collects them.
         config.hook.pytest_deselected(items=live)
         items[:] = [item for item in items if item not in live]
+
+
+@pytest.fixture(autouse=True)
+def no_live_board(monkeypatch, tmp_path_factory):
+    """A board host runs its tests too, so the client's fallback settings name no real board."""
+    absent = tmp_path_factory.getbasetemp() / "no-board.json"
+    monkeypatch.setattr("slopmeister.session.board.HOST_CONFIG", absent)

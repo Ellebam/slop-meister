@@ -1,14 +1,17 @@
-"""Run the delivered supervisor with literal, reviewed read arguments."""
+"""Run the delivered supervisor with literal arguments."""
 
 from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import sys
 import tempfile
 
 from service_actions.supervisor import main
+
+from slopmeister.session import launch_identity
 
 
 def _result_file(value: str):
@@ -23,11 +26,10 @@ def _result_file(value: str):
     parent = path.parent.stat()
     if parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode) != 0o700:
         raise ValueError("OUTPUT_FILE_UNSAFE")
-    fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    fd = launch_identity.open_nofollow(path, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
     info = os.fstat(fd)
     if not (
-        stat.S_ISREG(info.st_mode)
-        and info.st_uid == os.getuid()
+        launch_identity.regular_file(info, owned=True)
         and stat.S_IMODE(info.st_mode) == 0o600
         and info.st_nlink == 1
         and info.st_size == 0
@@ -37,14 +39,21 @@ def _result_file(value: str):
     return os.fdopen(fd, "w", encoding="utf-8")
 
 
-def _read(args: list[str]) -> int:
-    """A read owns its result file, so one allowed command is the whole action."""
-    fd, path = tempfile.mkstemp(prefix="slopmeister-read.", suffix=".json")
-    with os.fdopen(fd, "w+", encoding="utf-8") as stream:
-        with redirect_stdout(stream):
-            status = main(args)
-        stream.seek(0)
-        result = json.load(stream)["result"]
+def _read(args: list[str], action: str) -> int:
+    """A read owns its result file and image folder, so one allowed command is the action."""
+    # Only a successful read keeps saved images, a failed or cancelled one leaves none behind.
+    files = tempfile.mkdtemp(prefix="slopmeister-asc.") if action == "asc-read" else None
+    status = 1
+    try:
+        fd, path = tempfile.mkstemp(prefix="slopmeister-read.", suffix=".json")
+        with os.fdopen(fd, "w+", encoding="utf-8") as stream:
+            with redirect_stdout(stream):
+                status = main(args, files)
+            stream.seek(0)
+            result = json.load(stream)["result"]
+    finally:
+        if files and (status or not os.listdir(files)):
+            shutil.rmtree(files)
     print(json.dumps({"result": result, "result_file": path}))
     return status
 
@@ -63,5 +72,7 @@ def _write(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    action = _write if Path(__file__).parent.name.endswith("-write") else _read
-    raise SystemExit(action(sys.argv[1:]))
+    action = Path(__file__).parent.name
+    if action.endswith("-write"):
+        raise SystemExit(_write(sys.argv[1:]))
+    raise SystemExit(_read(sys.argv[1:], action))

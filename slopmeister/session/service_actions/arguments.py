@@ -1,9 +1,9 @@
-"""Parse only the declared Jira and Confluence operations."""
+"""Parse only the declared Jira, Confluence and App Store Connect operations."""
 
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from . import confluence_common, confluence_write, jira, jira_write
+from . import asc, confluence_common, confluence_write, jira, jira_write
 from .jira_find import backlog_query
 from .operations import BODY_LIMIT, Rejected
 from .operations import parse as parse_table
@@ -13,8 +13,9 @@ TABLES = {
     "confluence-read": confluence_common.TABLE,
     "jira-write": jira_write.TABLE,
     "confluence-write": confluence_write.TABLE,
+    "asc-read": asc.TABLE,
 }
-READ_ACTIONS = ("jira-read", "confluence-read")
+READ_ACTIONS = ("jira-read", "confluence-read", "asc-read")
 READ_ARG_LIMIT = 4096
 ARG_COUNT = 64
 

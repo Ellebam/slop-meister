@@ -1,46 +1,24 @@
 """The diff check reviews and tests the snapshot commit or candidate in its own clean checkout."""
 
+import fcntl
 import json
+import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import uuid
 
 import pytest
 
 from slopmeister.review import check, cli
-from slopmeister.review.process import CommandResult
 from slopmeister.review.schema import CrossToolReviewError
 from slopmeister.session import launch_identity
 from slopmeister.spine import candidate
 from tests.support.repos import git, scratch_repo
+from tests.support.review_helpers import Checker, answer
 
 GUIDE = "### Scenario basic: Read the subject\nRun `cat README.md`, expect its text.\n"
-LENS = {"finding": None, "checks": ["secrets"], "evidence": "Nothing crosses a boundary."}
-
-
-def answer(status="pass", quote="saved output"):
-    rows = [{"id": "basic", "status": status, "reason": "", "evidence": [
-        {"path": "evidence/basic.out", "quote": quote}]}]  # fmt: skip
-    return json.dumps(
-        {"findings": [], "security_lens": LENS, "scenarios": rows, "guide_findings": []}
-    )
-
-
-class Checker:
-    """A stand-in reviewer process that saves evidence and may touch its copy."""
-
-    def __init__(self, act=None, output=None):
-        self.act, self.output, self.seen = act, output or answer(), []
-
-    def __call__(self, argv, **options):
-        cwd = Path(options["cwd"])
-        root = cwd.parent
-        self.seen.append((cwd, sorted(p.name for p in cwd.iterdir()), options.get("stdin_text")))
-        (root / "evidence/basic.out").write_text("saved output\n")
-        if self.act:
-            self.act(cwd)
-        return CommandResult(0, self.output)
 
 
 @pytest.fixture
@@ -67,11 +45,20 @@ def runs(tmp_path):
     return sorted((tmp_path / "state/slopmeister/checks").glob("run-*"))
 
 
+def released(root: Path) -> bool:
+    """The run's owner record names the workspace and no process holds its lock anymore."""
+    with (root / "owner").open() as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return bool(record.read())
+
+
 def test_commit_check_tests_a_clean_copy_and_keeps_only_evidence(
     workspace, tmp_path, monkeypatch, capsys
 ):
     commit = git(workspace, "rev-parse", "HEAD").strip()
-    checker = Checker()
+    usage = {"input_tokens": 5, "output_tokens": 7}
+    envelope = {"type": "result", "is_error": False, "result": answer(), "usage": usage}
+    checker = Checker(output=json.dumps(envelope))
     assert run(workspace, checker, monkeypatch) == 0
     cwd, names, prompt = checker.seen[0]
     assert cwd != workspace and cwd.name == "checkout" and ".slopmeister-config" not in names
@@ -82,13 +69,38 @@ def test_commit_check_tests_a_clean_copy_and_keeps_only_evidence(
     [root] = runs(tmp_path)
     assert not (root / "checkout").exists() and (root / "evidence/basic.out").is_file()
     assert stat.S_IMODE(root.stat().st_mode) == 0o700
-    assert (root / "finished").read_text() == str(workspace.resolve())
+    assert (root / "owner").read_text() == str(workspace.resolve()) and released(root)
+    [saved] = (workspace / ".git/slopmeister-config/reviews").glob("*-diff.json")
+    value = json.loads(saved.read_text())
+    assert value["usage"] == usage and isinstance(value["elapsed_seconds"], float)
+    assert run(workspace, checker, monkeypatch) == 0 and len(checker.seen) == 1
 
 
-def test_failed_or_unproven_scenario_makes_the_gate_not_clean(workspace, monkeypatch, capsys):
+def test_failed_or_unproven_scenario_makes_the_gate_not_clean(
+    workspace, tmp_path, monkeypatch, capsys
+):
     assert run(workspace, Checker(output=answer(quote="invented")), monkeypatch) == 1
     gate = capsys.readouterr().out
     assert "**Status:** TEST_INCOMPLETE" in gate and "evidence not verified" in gate
+    assert not (runs(tmp_path)[0] / "checkout").exists()
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_ended_check_removes_its_checkout_and_exits_with_the_signal(
+    workspace, tmp_path, monkeypatch, number
+):
+    """Bug: a session that ended the check by signal left its checkout behind for good."""
+    previous = signal.getsignal(number)
+
+    def ended(argv, **options):
+        os.kill(os.getpid(), number)
+        raise AssertionError("the signal did not end the check")
+
+    with pytest.raises(SystemExit) as stop:
+        run(workspace, ended, monkeypatch)
+    assert stop.value.code == 128 + number and signal.getsignal(number) is previous
+    [root] = runs(tmp_path)
+    assert not (root / "checkout").exists() and released(root)
 
 
 def test_uncommitted_change_is_refused_before_any_run(workspace, tmp_path, monkeypatch, capsys):
@@ -146,7 +158,7 @@ def test_unverified_reviewer_stop_keeps_checkout_and_reports_it(
 
     assert run(workspace, hang, monkeypatch) == 1
     [root] = runs(tmp_path)
-    assert (root / "checkout/README.md").is_file() and not (root / "finished").exists()
+    assert (root / "checkout/README.md").is_file() and released(root)
     assert "reviewer stop unverified" in capsys.readouterr().err
 
 

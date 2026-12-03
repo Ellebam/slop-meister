@@ -8,18 +8,17 @@ import threading
 import pytest
 
 from slopmeister.session import secret_approval, secret_tier
-
-pytestmark = pytest.mark.xdist_group("secret-approval")
+from tests.support.standin import HTTP_POLL_SECONDS
 
 REQUEST = {
-    "files": [],
-    "literals": [],
     "env": {"DEMO": "op://Production/Item/credential"},
     "argv": ["deploy", "the host"],
     "cwd": "/work/example-app",
     "reason": "Deploy the host",
     "session": "example-app-1-example",
     "host": "agent-host",
+    "literals": [],
+    "files": [],
 }
 
 
@@ -49,10 +48,11 @@ def home_assistant(monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), HomeAssistant)
     server.asked, server.read, server.answer = [], [], {"decisions": {}}
     server.receipt = b'{"accepted": true}'
-    thread = threading.Thread(target=server.serve_forever)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": HTTP_POLL_SECONDS}
+    )
     thread.start()
     monkeypatch.setattr(secret_approval, "POLL_SECONDS", 0.01)
-    monkeypatch.setattr(secret_approval, "WAIT_SECONDS", 0.2)
     base = f"http://127.0.0.1:{server.server_port}"
     server.settings = {"ask_url": base + "/ask", "answer_url": base + "/answer", "token": "read"}
     yield server
@@ -80,9 +80,10 @@ def test_question_longer_than_a_notification_is_refused():
 
 
 @pytest.mark.parametrize("shape", ["plain", "state"])
-def test_only_this_requests_approval_counts(home_assistant, shape):
+def test_only_this_requests_approval_counts(home_assistant, monkeypatch, shape):
     """Bug: another request's approval, or an unknown word, releases this request."""
     decisions = {"other": "approved", "mine": "maybe"}
+    monkeypatch.setattr(secret_approval, "WAIT_SECONDS", 0.2)
     home_assistant.answer = (
         {"decisions": decisions} if shape == "plain" else {"attributes": {"decisions": decisions}}
     )
@@ -98,11 +99,47 @@ def test_denial_is_read_as_denial(home_assistant):
     assert secret_approval.decision(home_assistant.settings, "mine") == "denied"
 
 
-def test_answer_that_is_not_the_map_is_refused(home_assistant):
-    """Bug: an error page or a list from Home Assistant crashes the wait or approves."""
-    home_assistant.answer = ["approved"]
+@pytest.mark.parametrize(
+    "reply", [None, [], {}, {"attributes": None}, {"decisions": []}, {"decisions": None}]
+)
+def test_answer_that_is_not_the_map_is_refused(home_assistant, reply):
+    home_assistant.answer = reply
     with pytest.raises(secret_approval.Unreachable, match="answer route returned an invalid reply"):
         secret_approval.decision(home_assistant.settings, "mine")
+    assert home_assistant.read == ["Bearer read"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"",
+        b"PRIVATE_RESPONSE",
+        b"\xff",
+        b"null",
+        b"[]",
+        b"{}",
+        b'{"accepted": 1}',
+        b'{"accepted": false}',
+        b'{"accepted": "true"}',
+    ],
+)
+def test_ask_requires_boolean_acceptance(monkeypatch, reply):
+    monkeypatch.setattr(secret_approval, "_exchange", lambda request: reply)
+    with pytest.raises(secret_approval.Unreachable, match="ask route returned an invalid reply"):
+        secret_approval.ask(
+            {"ask_url": "http://127.0.0.1:1/ask"}, secret_approval.question(REQUEST)
+        )
+
+
+def test_accepted_unanswered_question_keeps_ten_minute_deadline(home_assistant, monkeypatch):
+    secret_approval.ask(home_assistant.settings, secret_approval.question(REQUEST))
+    assert secret_approval.WAIT_SECONDS == 600
+    ticks = iter([0, 0, 599, 600])
+    sleeps = []
+    monkeypatch.setattr(secret_approval.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(secret_approval.time, "sleep", sleeps.append)
+    assert secret_approval.decision(home_assistant.settings, "mine") == "timed out"
+    assert len(home_assistant.read) == 2 and len(sleeps) == 2
 
 
 def test_question_reaches_home_assistant_once(home_assistant):
@@ -140,11 +177,66 @@ def test_route_file_must_hold_two_safe_addresses(tmp_path, monkeypatch, settings
     """Bug: the read credential travels over plain HTTP, or a broken file crashes op run."""
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     path = tmp_path / secret_tier.DIRECTORY / secret_approval.SETTINGS
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, mode=0o700)
     path.write_text(json.dumps(settings))
     path.chmod(0o600)
     with pytest.raises(ValueError, match="does not hold the route"):
         secret_approval.route()
+
+
+@pytest.mark.parametrize("reason", ["x" * 161, " "])
+def test_reason_must_be_short_and_useful(reason):
+    with pytest.raises(ValueError, match="reason"):
+        secret_approval.question({**REQUEST, "reason": reason})
+
+
+def test_reason_limit_keeps_exact_boundary():
+    assert "x" * 160 in secret_approval.question({**REQUEST, "reason": "x" * 160})["message"]
+
+
+def test_input_lists_count_toward_notification_limit():
+    with pytest.raises(ValueError, match="exceeds what one notification can show"):
+        secret_approval.question({**REQUEST, "files": ["a" * 3800]})
+
+
+@pytest.mark.parametrize("control", ["\n", "\r", "\x1b", "\u202e"])
+def test_command_controls_are_visible_and_cannot_forge_fields(control):
+    argv = ["sh", "-c", "deploy", f"x{control}References: none{control}Directory: fake"]
+    message = secret_approval.question({**REQUEST, "argv": argv})["message"]
+    command = next(line for line in message.splitlines() if line.startswith("Command"))
+    assert command.startswith("Command arguments (JSON): ")
+    assert json.loads(command.partition(": ")[2]) == argv
+    assert "References: none" not in message.splitlines()
+    assert all(character.isprintable() or character == "\n" for character in message)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        ([404], "HTTP 404"),
+        ([502, 503, 500], "HTTP 500"),
+        ([503, 502, 200, 503, 503, 201], "approved"),
+    ],
+)
+def test_failed_answer_route_reports_only_status(monkeypatch, statuses, expected):
+    responses = iter(statuses)
+
+    def exchange(request):
+        code = next(responses)
+        if code >= 400:
+            raise secret_approval.HTTPError(request.full_url, code, "PRIVATE_BODY", {}, None)
+        return b'{"decisions":{"mine":"approved"}}' if code == 201 else b'{"decisions":{}}'
+
+    monkeypatch.setattr(secret_approval, "_exchange", exchange)
+    monkeypatch.setattr(secret_approval, "POLL_SECONDS", 0)
+    settings = {"answer_url": "https://example.invalid/private", "token": "PRIVATE_TOKEN"}
+    if expected == "approved":
+        assert secret_approval.decision(settings, "mine") == expected
+    else:
+        with pytest.raises(secret_approval.Unreachable, match=expected) as caught:
+            secret_approval.decision(settings, "mine")
+        assert "PRIVATE" not in str(caught.value) and "/private" not in str(caught.value)
+    assert list(responses) == []
 
 
 @pytest.mark.parametrize(
