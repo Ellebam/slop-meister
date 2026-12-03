@@ -14,6 +14,7 @@ import time
 import pytest
 
 from slopmeister.check import catalogue, cli, jobs, ownership
+from tests.support.check_process import terminate, wait_for
 
 ROOT = Path(__file__).resolve().parents[3]
 CHECK_BIN = ROOT / "bin/slopmeister"
@@ -60,19 +61,6 @@ cli.catalogue.catalogue = lambda *_, **__: [
 os.umask({mask})
 raise SystemExit(cli.main(['--jobs', '1', '--report', {str(report)!r}]))
 """
-
-
-def wait_for(path, process):
-    deadline = time.monotonic() + 5
-    while not path.exists():
-        assert process.poll() is None and time.monotonic() < deadline, path.name
-        time.sleep(0.01)
-
-
-def terminate(process):
-    if process.poll() is None:
-        process.terminate()
-    process.wait(timeout=5)
 
 
 def stop_group_from(path):

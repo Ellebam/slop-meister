@@ -14,15 +14,16 @@ PACKAGE_INIT = "slopmeister/__init__.py"
 SESSION = "slopmeister/session"
 FILE_MODE = 0o644
 DIRECTORY_MODE = 0o755
-# Skill to (script name, program): the entry sits at <skill>/scripts/<script>.py in either tool.
 SKILL_PROGRAMS = {
-    "plot-session": ("context_redispatch", "slopmeister.session.context_redispatch"),
-    "browser-login": ("browser", "slopmeister.session.browser_login"),
-    "bloom": ("bloom", "slopmeister.session.bloom"),
-    "board": ("board", "slopmeister.session.board"),
-    "ci-rerun": ("ci_rerun", "slopmeister.session.ci_rerun"),
-    "ship": ("ship", "slopmeister.session.ship"),
-    "vault-todos": ("vault_todos", "slopmeister.session.vault_todos"),
+    ("plot-session", "context_redispatch.py"): "slopmeister.session.context_redispatch",
+    ("plot-session", "worker_status.py"): "slopmeister.session.worker_status",
+    ("browser-login", "browser.py"): "slopmeister.session.browser_login",
+    ("browser-login", "authenticator.py"): "slopmeister.session.browser_authenticator",
+    ("bloom", "bloom.py"): "slopmeister.session.bloom",
+    ("board", "board.py"): "slopmeister.session.board",
+    ("ci-rerun", "ci_rerun.py"): "slopmeister.session.ci_rerun",
+    ("deliver", "deliver.py"): "slopmeister.session.ship",
+    ("vault-todos", "vault_todos.py"): "slopmeister.session.vault_todos",
 }
 STATE_ENTRIES = {
     "config-install.py": "slopmeister.session.verify",
@@ -104,9 +105,8 @@ def program(delivered: str) -> str | None:
     """The session program behind a delivered path, or None for a file that is not an entry."""
     for prefix in SKILL_ROOTS:
         if delivered.startswith(prefix):
-            skill, _, tail = delivered.removeprefix(prefix).partition("/")
-            script, module = SKILL_PROGRAMS.get(skill, ("", ""))
-            return module if module and tail == f"scripts/{script}.py" else None
+            skill, separator, script = delivered.removeprefix(prefix).partition("/scripts/")
+            return SKILL_PROGRAMS.get((skill, script)) if separator else None
     return None
 
 

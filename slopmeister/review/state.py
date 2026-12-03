@@ -13,6 +13,7 @@ from slopmeister.review.schema import CrossToolReviewError
 from slopmeister.session.launch_identity import private_json, state_home
 
 RESULT_KEYS = {"gate", "exit_code"}
+OPTIONAL_KEYS = {"candidate", "elapsed_seconds", "usage"}
 
 
 def _git_common(cwd: str) -> Path:
@@ -62,7 +63,10 @@ def _prepare_directory(path: Path) -> None:
         raise ValueError("review result directory must be owned and private")
 
 
-def save_result(path: Path, gate: str, outcome: tuple[int, str | None]) -> None:
+def save_result(
+    path: Path, gate: str, outcome: tuple[int, str | None], cost: dict | None = None
+) -> None:
+    """`cost` holds an executed review's run time and reported token use; an exemption has none."""
     code, candidate = outcome
     _prepare_directory(path.parent)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".part")
@@ -73,6 +77,7 @@ def save_result(path: Path, gate: str, outcome: tuple[int, str | None]) -> None:
             value = {"gate": gate, "exit_code": code}
             if candidate is not None:
                 value["candidate"] = candidate
+            value |= cost or {}
             json.dump(value, stream)
             stream.write("\n")
             stream.flush()
@@ -86,7 +91,7 @@ def read_result(path: Path) -> tuple[str, int, str | None]:
     value = private_json(path, "review result file")
     gate, code = value.get("gate"), value.get("exit_code")
     if (
-        set(value) not in (RESULT_KEYS, RESULT_KEYS | {"candidate"})
+        not RESULT_KEYS <= set(value) <= RESULT_KEYS | OPTIONAL_KEYS
         or not isinstance(gate, str)
         or not gate
     ):

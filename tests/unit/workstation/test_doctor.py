@@ -1,12 +1,14 @@
 """Doctor answers that need no scratch home. Each names the bug that escapes without it."""
 
 from contextlib import closing
+import json
 
 import pytest
 
 from slopmeister import cli
-from slopmeister.workstation import doctor, host, memory
-from tests.support.fakes import fake_binary, memory_database, path_with
+from slopmeister.session import bloom
+from slopmeister.workstation import doctor, memory
+from tests.support.fakes import fake_binary, memory_database
 
 
 @pytest.fixture(autouse=True)
@@ -278,7 +280,8 @@ def test_missing_linux_system_tool_needs_the_operator(tmp_path, monkeypatch, too
     assert tool in doctor.TOOLS
     found = doctor._tool(tool)
     assert found.status == "problem" and found.evidence == "not on PATH"
-    assert "ask the operator" in found.fix
+    assert found.name == f"tool:{tool}"
+    assert "ask the operator to install it" in found.fix
 
 
 def test_old_python_names_the_floor_before_any_command_loads():
@@ -306,53 +309,45 @@ def test_invalid_vaults_are_refused(tmp_path):
     assert doctor.vault_problem(tmp_path / "empty") is None
 
 
-@pytest.mark.parametrize("tool", ["gh", "glab"])
-def test_hanging_probe_is_unknown_not_a_hang(tmp_path, monkeypatch, tool):
-    """Bug: one stuck launchctl, gh or glab call stalls the whole report or reads as ok."""
-    fake_binary(tmp_path, tool, "sleep 5")
-    monkeypatch.setenv("PATH", path_with(tmp_path))
-    monkeypatch.setattr(host, "TIMEOUT", 0.2)
-    found = doctor.cli_login(tool)
-    assert found.status == "unknown"
-    assert "timed out" in found.evidence
+@pytest.mark.parametrize("broken", [None, "absent", "invalid", "undeclared", "ssh-absent"])
+def test_mac_grove_setup_is_read_only_and_value_free(tmp_path, monkeypatch, broken):
+    settings = tmp_path / ".config/slopmeister/grove.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(
+        json.dumps({"host": "private-alias", "base_url": "https://example.ts.net:8443"})
+    )
+    settings.chmod(0o600)
+    route = tmp_path / ".ssh/slopmeister-remote.conf"
+    route.parent.mkdir(mode=0o700)
+    route.write_text("Host private-alias\n")
+    route.chmod(0o600)
+    if broken == "absent":
+        settings.unlink()
+    elif broken == "invalid":
+        settings.write_text("[]")
+    elif broken == "undeclared":
+        route.write_text("Host another\n")
+    if broken == "ssh-absent":
+        route.unlink()
+    before = [p.read_bytes() if p.exists() else None for p in (settings, route)]
+    monkeypatch.setattr(bloom.subprocess, "run", lambda *a, **kw: pytest.fail("transport opened"))
+    result = doctor._grove(tmp_path)
+    assert result.status == ("problem" if broken not in (None, "absent") else "ok")
+    assert "private-alias" not in str(result) and "example.ts.net" not in str(result)
+    expected = {None: "network not checked", "absent": "not set up"}.get(
+        broken, "docs/agent-hosts.md#grove"
+    )
+    assert expected in result.fix + result.evidence
+    assert before == [p.read_bytes() if p.exists() else None for p in (settings, route)]
 
 
-@pytest.mark.parametrize("reply", ["not json", '{"other": true}'])
-def test_unreadable_claude_login_is_unknown(tmp_path, monkeypatch, reply):
-    """Bug: an unexpected auth reply reads as logged in, or as logged out when it is not."""
-    fake_binary(tmp_path, "claude", f"printf '%s\\n' '{reply}'")
-    monkeypatch.setenv("PATH", path_with(tmp_path))
-    assert doctor.claude_login().status == "unknown"
-
-
-@pytest.mark.parametrize(
-    ("code", "logged_in", "expected"),
-    [(1, "true", "unknown"), (1, "false", "problem"), (0, "true", "ok")],
-)
-def test_claude_login_needs_a_clean_exit_to_be_ok(tmp_path, monkeypatch, code, logged_in, expected):
-    """Bug: a failed claude auth status that still printed loggedIn=true read as logged in."""
-    fake_binary(tmp_path, "claude", f"printf '{{\"loggedIn\": {logged_in}}}\\n'; exit {code}")
-    monkeypatch.setenv("PATH", path_with(tmp_path))
-    assert doctor.claude_login().status == expected
-
-
-def test_missing_login_tool_is_unknown_not_a_second_problem(tmp_path, monkeypatch):
-    """Bug: a missing gh or glab is blamed twice, once as a tool and once as a login."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert doctor.cli_login("gh").status == "unknown"
-    assert doctor.cli_login("glab").status == "unknown"
-    assert doctor.claude_login().status == "unknown"
-
-
-def test_glab_is_logged_in_when_one_host_is_despite_the_unused_default_host(tmp_path, monkeypatch):
-    """Bug: glab fails the unused gitlab.com entry and exits 1, so a working login reads broken."""
-    fake_binary(tmp_path, "glab", "echo 'x gitlab.com: 401'; echo 'Logged in to h as u'; exit 1")
-    monkeypatch.setenv("PATH", path_with(tmp_path))
-    found = doctor.cli_login("glab")
-    assert found.status == "ok"
-    assert found.evidence == "glab auth status exited 1, one host is logged in"
-    fake_binary(tmp_path, "gh", "echo 'Logged in to h as u'; exit 1")
-    assert doctor.cli_login("gh").status == "problem"
+@pytest.mark.parametrize("free,status", [(49 * 10**9, "problem"), (51 * 10**9, "ok")])
+def test_low_disk_names_the_clean_command(tmp_path, monkeypatch, free, status):
+    usage = doctor.shutil.disk_usage(tmp_path)._replace(free=free)
+    monkeypatch.setattr(doctor.shutil, "disk_usage", lambda path: usage)
+    found = doctor._disk(tmp_path)
+    assert (found.name, found.status) == ("disk", status)
+    assert "bin/slopmeister workstation clean" in found.fix and "operator" in found.fix
 
 
 def test_no_vault_is_ok_until_one_is_named_or_given_history(tmp_path, monkeypatch):

@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import stat
 
+from slopmeister.session import launch_identity
+
 DIRECTORY = ".config/slopmeister/op"
 TIER_ONE, TIER_TWO = "tier-one", "tier-two"
 TIERS = (TIER_ONE, TIER_TWO)
@@ -24,12 +26,26 @@ def directory() -> Path:
 def private(path: Path) -> str:
     """The text of a regular file only its owner can read, or a ValueError naming the file."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            info = os.fstat(parent)
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise ValueError(
+                    f"{path.parent} must be a directory of this user with mode 700; "
+                    "run task op:setup"
+                )
+            fd = launch_identity.open_nofollow(
+                path.name,
+                os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=parent,
+            )
+        finally:
+            os.close(parent)
     except OSError as error:
         raise ValueError(f"{path}: {error.strerror}") from None
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
-        owned = stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+        owned = launch_identity.regular_file(info, owned=True) and info.st_nlink == 1
         if not owned or stat.S_IMODE(info.st_mode) != 0o600:
             raise ValueError(f"{path} must be a regular file of this user with mode 600")
         data = stream.read(FILE_LIMIT + 1)

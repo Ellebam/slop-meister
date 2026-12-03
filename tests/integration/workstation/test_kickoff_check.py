@@ -12,6 +12,7 @@ CHECK = [str(ROOT / "bin/slopmeister"), "kickoff"]
 FIXTURES = ROOT / "tests/data/kickoff"
 FULL = FIXTURES / "restatements.md"
 TRIMMED = FIXTURES / "minimal.md"
+SMALL_FIX = FIXTURES / "small-fix-freeform.md"
 
 
 def run_check(path: Path | None = None, stdin: str | None = None):
@@ -58,6 +59,13 @@ def test_codex_kickoff_form_adheres(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout
 
 
+@pytest.mark.parametrize("header", ["", "slopmeister-999-typo\n\n"])
+def test_freeform_small_fix_kickoff_adheres_in_each_tool_form(header: str) -> None:
+    result = run_check(Path("-"), header + SMALL_FIX.read_text())
+    assert result.returncode == 0, result.stdout
+    assert result.stdout.startswith("kickoff adheres:")
+
+
 def test_task_check_fact_is_not_a_restatement(tmp_path: Path) -> None:
     paragraph = (
         "`task check` is red on main for a drift this branch did not cause, record it and move on."
@@ -97,10 +105,7 @@ PROBES = {
         "Never start one yourself.",
         "the review section of the agreement",
     ),
-    "close-out": (
-        "Close out at every pause or completion.",
-        "harvest, which the operator orders",
-    ),
+    "close-out": ("Close out at every pause or completion.", "harvest, which the operator orders"),
     "spine-run": ("Run the whole seven-step spine in this one worker.", "the mode line"),
     "writing-style": (
         "No em dashes and no mid-sentence semicolons.",
@@ -183,3 +188,61 @@ def test_undecodable_bytes_are_checked_not_crashed(tmp_path: Path) -> None:
     result = run_check(path)
     assert result.returncode == 1 and "Traceback" not in result.stderr
     assert "line 3: restates close-out" in result.stdout
+
+
+GOAL_BLOCK = (
+    "Goal: the sample outcome.\nDone when:\n- `task check` passes.\n"
+    "- the page shows the new line,\n  after a reload."
+)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [GOAL_BLOCK, "```markdown\nGoal: an example.\nDone when:\n```"],
+    ids=["block", "fenced-example"],
+)
+def test_goal_block_adheres(tmp_path: Path, block: str) -> None:
+    result = run_check(with_paragraph(tmp_path, "goal.md", block))
+    assert result.returncode == 0, result.stdout
+    assert result.stdout.startswith("kickoff adheres:")
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        pytest.param(
+            "Goal: the sample outcome.\nDone when:",
+            "line 15: Goal block: 'Done when:' lists no '- ' entry",
+            id="no-entries",
+        ),
+        pytest.param(
+            "Goal:\nDone when:\n- `task check` passes.",
+            "line 15: Goal block: the 'Goal:' line names no outcome",
+            id="no-outcome",
+        ),
+        pytest.param(
+            "Goal: the sample outcome.\n- `task check` passes.",
+            "line 15: Goal block: 'Done when:' must be the line after 'Goal:'",
+            id="no-done-line",
+        ),
+        pytest.param(
+            GOAL_BLOCK + "\n\nGoal: a second outcome.\nDone when:\n- it passes.",
+            "line 21: Goal block: a second 'Goal:' line",
+            id="second-goal",
+        ),
+        pytest.param(
+            "Done when:\n- `task check` passes.",
+            "line 15: Goal block: 'Done when:' without a 'Goal:' line",
+            id="done-without-goal",
+        ),
+        pytest.param(
+            "Goal: the sample outcome.\nDone when:\n- `task check` passes.\n- ",
+            "line 18: Goal block: an empty '- ' entry",
+            id="empty-entry",
+        ),
+    ],
+)
+def test_malformed_goal_block_is_refused(tmp_path: Path, block: str, message: str) -> None:
+    result = run_check(with_paragraph(tmp_path, "bad-goal.md", block))
+    assert result.returncode == 1
+    assert message in result.stdout

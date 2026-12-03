@@ -68,14 +68,14 @@ def test_unreachable_orca_stops_before_anything_opens(seam, tmp_path, capsys):
 def test_worktree_opens_named_with_its_issue_and_records_the_handle(seam, tmp_path, capsys):
     """Bug: the handle was not recorded, or the workspace carried no session name or issue."""
     fake = seam()
-    launch = _worktree(tmp_path, issue_id="337")
+    launch = _worktree(tmp_path, issue_id="999")
     cli._open(launch)
     line = f" /bin/zsh -l '{tmp_path}/example-client-a.command'"
     assert fake.calls == [
         ("ready",),
         ("register", tmp_path / "repo", False),
         ("create", launch.wt, "example-client-a", line),
-        ("name", launch.wt, "example-client-a", "337"),
+        ("name", launch.wt, "example-client-a", "999"),
     ]
     assert launch.orca_file.read_text() == "term_1\n"
     said = capsys.readouterr()

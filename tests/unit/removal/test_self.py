@@ -29,18 +29,18 @@ def context(tmp_path, monkeypatch):
             str(repo / ".git")
             if "--git-common-dir" in args
             else ""
-            if "status" in args
+            if "status" in args or "ls-files" in args
             else str(path)
         ),
     )
     steps = []
     monkeypatch.setattr(guards, "git", removal._git)
-    monkeypatch.setattr(removal, "check_companions", lambda *_: [])
+    monkeypatch.setattr(removal, "check_companions", lambda *_: (frozenset(), frozenset()))
     monkeypatch.setattr(removal, "_slot", lambda path, repo, **_: steps.append("slot"))
     monkeypatch.setattr(removal.claimed, "refuse", lambda *args: steps.append("claim"))
     caller = removal.occupants.Process(50, "codex", "?", "started", str(path), True, False)
     monkeypatch.setattr(
-        removal.down, "_calling_worker", lambda *args: steps.append("caller") or caller
+        removal.down, "calling_worker", lambda *args: steps.append("caller") or caller
     )
     monkeypatch.setattr(removal, "_occupied", lambda path: steps.append("occupants"))
 
@@ -48,7 +48,7 @@ def context(tmp_path, monkeypatch):
         assert expected is caller
         steps.append("stop")
 
-    monkeypatch.setattr(removal.down, "_stop_worker", stop)
+    monkeypatch.setattr(removal.down, "stop_worker", stop)
     monkeypatch.setattr(removal, "_remove", lambda *args: steps.append("remove") or 0)
     return path, steps
 
@@ -56,7 +56,7 @@ def context(tmp_path, monkeypatch):
 def test_detached_cleanup_stops_then_rechecks_before_removal(context, monkeypatch):
     """Bug: a self-cleanup removed a still-occupied workspace or skipped its second guards."""
     path, steps = context
-    monkeypatch.setattr(removal.down, "_detach", lambda log: steps.append("detach") or True)
+    monkeypatch.setattr(removal.down, "detach", lambda log: steps.append("detach") or True)
     assert removal.main([str(path), "--self"]) == 0
     assert steps == [
         "slot",
@@ -71,11 +71,15 @@ def test_detached_cleanup_stops_then_rechecks_before_removal(context, monkeypatc
     ]
 
 
-def test_original_command_reports_pending_and_never_deletes(context, monkeypatch, capsys):
+@pytest.mark.parametrize("protected", [False, True])
+def test_original_command_reports_pending_and_never_deletes(
+    context, monkeypatch, capsys, protected
+):
     """Bug: returning from the command claimed completed cleanup or deleted before shutdown."""
     path, steps = context
-    monkeypatch.setattr(removal.down, "_detach", lambda log: False)
-    assert removal.main([str(path), "--self"]) == 0
+    monkeypatch.setattr(removal.down, "detach", lambda log: False)
+    argv = ["--self", "--", str(path)] if protected else [str(path), "--self"]
+    assert removal.main(argv) == 0
     assert "cleanup pending" in capsys.readouterr().out and path.exists()
     assert "remove" not in steps and "stop" not in steps
 
@@ -83,12 +87,12 @@ def test_original_command_reports_pending_and_never_deletes(context, monkeypatch
 def test_shutdown_failure_keeps_the_workspace(context, monkeypatch):
     """Bug: deletion continued after the worker failed to stop."""
     path, steps = context
-    monkeypatch.setattr(removal.down, "_detach", lambda log: True)
+    monkeypatch.setattr(removal.down, "detach", lambda log: True)
 
     def fail(*args):
         raise SlopmeisterError("worker did not stop")
 
-    monkeypatch.setattr(removal.down, "_stop_worker", fail)
+    monkeypatch.setattr(removal.down, "stop_worker", fail)
     with pytest.raises(SlopmeisterError, match="did not stop") as raised:
         removal.main([str(path), "--self"])
     assert path.exists() and "remove" not in steps
@@ -99,11 +103,11 @@ def test_shutdown_failure_keeps_the_workspace(context, monkeypatch):
 def _forked(monkeypatch):
     """The detached helper is a fork, so it runs under another process identity."""
     forked = []
-    monkeypatch.setattr(removal.down, "_detach", lambda log: forked.append(True) or True)
+    monkeypatch.setattr(removal.down, "detach", lambda log: forked.append(True) or True)
     monkeypatch.setattr(removal.os, "getpid", lambda: 2 if forked else 1)
 
 
-@pytest.mark.parametrize("failing", ["_stop_worker", "_occupied", "_remove"])
+@pytest.mark.parametrize("failing", ["stop_worker", "_occupied", "_remove"])
 def test_failed_detached_cleanup_names_the_workspace_and_its_command(context, monkeypatch, failing):
     """Bug: the terminal closes late or the final check refuses after the worker was told to
     stop, and the private log names neither the leftover workspace nor the command that removes
@@ -114,7 +118,7 @@ def test_failed_detached_cleanup_names_the_workspace_and_its_command(context, mo
     def fail(*args):
         raise OSError("disk") if failing == "_remove" else SlopmeisterError("terminal still open")
 
-    monkeypatch.setattr(removal.down if failing == "_stop_worker" else removal, failing, fail)
+    monkeypatch.setattr(removal.down if failing == "stop_worker" else removal, failing, fail)
     command = f"task --dir {removal.ROOT} workspace:remove -- {path}"
     with pytest.raises(SlopmeisterError) as raised:
         removal.main([str(path), "--self"])
@@ -153,7 +157,7 @@ def test_failed_stop_only_names_no_cleanup(context, monkeypatch):
     def fail(*args):
         raise SlopmeisterError("terminal still open")
 
-    monkeypatch.setattr(removal.down, "_stop_worker", fail)
+    monkeypatch.setattr(removal.down, "stop_worker", fail)
     with pytest.raises(SlopmeisterError) as raised:
         removal.main([str(path), "--self", "--stop-only"])
     assert str(raised.value) == "terminal still open"
@@ -167,7 +171,7 @@ def test_active_claim_refuses_before_detachment(context, monkeypatch):
         raise SlopmeisterError("active claim")
 
     monkeypatch.setattr(removal.claimed, "refuse", refuse)
-    monkeypatch.setattr(removal.down, "_detach", lambda log: pytest.fail("detached before refusal"))
+    monkeypatch.setattr(removal.down, "detach", lambda log: pytest.fail("detached before refusal"))
     with pytest.raises(SlopmeisterError, match="active claim"):
         removal.main([str(path), "--self"])
     assert path.exists() and "stop" not in steps
@@ -178,7 +182,7 @@ def test_git_lock_refuses_self_cleanup_before_the_worker_is_stopped(context, mon
     path, steps = context
     (path / "locked").touch()
     monkeypatch.setattr(
-        removal.down, "_detach", lambda log: pytest.fail("detached before lock check")
+        removal.down, "detach", lambda log: pytest.fail("detached before lock check")
     )
     with pytest.raises(SlopmeisterError, match="locked"):
         removal.main([str(path), "--self", "--force"])
@@ -205,7 +209,7 @@ def test_stop_only_cannot_enable_removal_or_force(context, capsys, flags):
 
 def test_stop_only_skips_deletion_guards_and_never_removes(context, monkeypatch, capsys):
     path, steps = context
-    monkeypatch.setattr(removal.down, "_detach", lambda log: steps.append("detach") or True)
+    monkeypatch.setattr(removal.down, "detach", lambda log: steps.append("detach") or True)
     assert removal.main(["--self", "--stop-only", "--", str(path)]) == 0
     assert steps == ["caller", "detach", "stop"]
     assert path.exists() and "session stopped; workspace kept:" in capsys.readouterr().out
@@ -227,7 +231,7 @@ def test_slot_preflight_precedes_shared_shutdown(context, monkeypatch, capsys, r
             raise SlopmeisterError("allocation disagrees")
 
     monkeypatch.setattr(removal.down, "_context", prepare)
-    monkeypatch.setattr(removal.down, "_detach", lambda log: steps.append(str(log)) or True)
+    monkeypatch.setattr(removal.down, "detach", lambda log: steps.append(str(log)) or True)
     monkeypatch.setattr(removal.down, "_release", lambda _: steps.append("release") or 0)
     if refusal:
         with pytest.raises(SlopmeisterError, match="check lease|allocation disagrees"):

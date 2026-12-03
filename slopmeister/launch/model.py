@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-import subprocess
+import time
 
-from slopmeister.paths import codex_home, main_checkout
+from slopmeister.paths import CODEX_BINARY, ROOT, codex_home, main_checkout
 
 RED = "\033[0;31m"
 REPORT = "; stop and report this to the operator"
 NC = "\033[0m"
-ROOT = Path(__file__).resolve().parent.parent.parent
 CLI = ROOT / "bin/slopmeister"
+CODEX_PROCESS = "codex --no-daemon"
+CLAUDE_PROCESS = "remote-control={name}($| )"
+pause: Callable[[float], None] = time.sleep
 
 
 class Stop(Exception):
@@ -33,17 +36,14 @@ def plain(message: str) -> Stop:
     return Stop(1, message)
 
 
-def pause(seconds: float) -> None:
-    """The external sleep, as the shell launcher used, so process doubles can drive polling."""
-    subprocess.run(["sleep", str(seconds)], check=True)
-
-
 # The home-installed op reads this mark and then picks the tier of an op run and refuses
 # value-printing commands, see docs/1password-access.md. Without it, the operator's own
 # terminals keep the real op.
 BROKER_MARK = "SLOPMEISTER_SECRET_BROKER=1"
 
 
+# A failed inbox setup ends the first prompt with this fixed text, through this unexported
+# shell variable, so delivery checks accept exactly one variant of the kickoff.
 NOTICE_VARIABLE = "inbox_notice"
 
 INBOX_NOTICE = (
@@ -80,21 +80,25 @@ class Launch:
     handoff: str = ""
     model: str = ""
     redispatch: bool = False
+    reload: bool = False
+    resume: str | None = None
     abandon: bool = False
-    manager: bool = False
     weekly_update: bool = False
+    weekly_housekeeping: bool = False
     proof_for: str = ""
     proof_handle: str = ""
     managed_by: str = ""
     manager_run: str = ""
     directory_requested: bool = False
     model_set: bool = False
+    kind: str = ""
+    tier: str = ""
+    tier_reason: str = ""
+    cheap_allowed: bool = False
+    unattended: bool = False
     extra: list[str] = field(default_factory=list)
     repositories: list[str] = field(default_factory=list)
     push_branches: dict[str, str] = field(default_factory=dict)
-    service_actions: bool = False
-    git_prompts: bool = False
-    approval_required: bool = False
     delivery: str = ""
     tasks: str = ""
     repo: Path | None = None
@@ -117,9 +121,6 @@ class Launch:
     session_id: str = ""
     line: str = ""
     open_attempted: bool = False
-    native_pending: bool = False
-    native_server_pins: bool = True
-    scratch: Path | None = None
 
     @property
     def directory(self) -> bool:
@@ -131,7 +132,7 @@ class Launch:
 
     @property
     def codex_bin(self) -> Path:
-        return Path.home() / ".local/bin/codex"
+        return Path.home() / CODEX_BINARY
 
     @property
     def state_dir(self) -> Path:
@@ -155,6 +156,11 @@ class Launch:
     def run_file(self) -> Path:
         """The task inbox Run, kept through closure so the successor reads the same mail."""
         return self.state_dir / f"{self.name}.run"
+
+    @property
+    def tier_file(self) -> Path:
+        """The tier of a delivered launch, kept after the workspace for the weekly measurement."""
+        return self.state_dir / f"{self.name}.tier"
 
     @property
     def orca_workspace(self) -> Path:

@@ -1,4 +1,4 @@
-"""Publish an eligible worktree's Bloom through Grove, or keep its local path."""
+"""Publish every worktree's ignored Bloom through Grove, or keep its local path."""
 
 import argparse
 import json
@@ -6,13 +6,11 @@ import os
 from pathlib import Path
 import platform
 import re
-import stat
 import subprocess
 import sys
 
 from slopmeister.session import bloom_storage as store
-from slopmeister.session import git_environment, remote_ssh
-from slopmeister.session.launch_identity import private_json
+from slopmeister.session import git_environment, launch_identity, remote_ssh
 
 HOST_COMMAND = ("/usr/local/bin/grove", "receive")
 HOST_CONFIG = Path("/etc/slopmeister/grove.json")
@@ -20,6 +18,10 @@ COMMAND_SECONDS = 30
 MAX_RECEIPT_BYTES = 1024
 UNEXPECTED_ENTRY_EXIT = 65
 UNEXPECTED_ENTRY = "GROVE_UNEXPECTED_ENTRY"
+MAC_SETUP = (
+    "check ~/.config/slopmeister/grove.json and its pinned SSH alias; "
+    "follow docs/agent-hosts.md#grove, then run bin/slopmeister workstation doctor"
+)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -37,21 +39,6 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _policy(root: Path) -> str:
-    state_file = (
-        Path(_git(root, "rev-parse", "--absolute-git-dir")) / "slopmeister-config/state.json"
-    )
-    if not state_file.exists() and not state_file.is_symlink():
-        return "local"
-    state = private_json(state_file, "owning worktree state")
-    if state.get("worktree") != str(root) or state.get("version") != 3:
-        raise ValueError("Bloom's saved owning worktree identity differs")
-    permission = state.get("bloom", "local")
-    if permission not in ("local", "tailnet"):
-        raise ValueError("invalid saved Bloom publication permission")
-    return "local" if state.get("directory") else permission
-
-
 def _source(root: Path, page: Path) -> tuple[Path, bytes]:
     if root != Path(_git(root, "rev-parse", "--show-toplevel")).resolve():
         raise ValueError("name the owning worktree root")
@@ -67,23 +54,25 @@ def _source(root: Path, page: Path) -> tuple[Path, bytes]:
     if Path(_git(page.parent, "rev-parse", "--show-toplevel")).resolve() != root:
         raise ValueError("page belongs to another repository")
     with store.directory(page.parent) as parent:
-        descriptor = os.open(page.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        descriptor = launch_identity.open_nofollow(
+            page.name, os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent
+        )
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            if not launch_identity.regular_file(info) or info.st_nlink != 1:
                 raise ValueError("Bloom page must be a regular file without links")
             data = store.read_page(stream)
     return page, data
 
 
 def _config(path: Path) -> dict:
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    flags = os.O_RDONLY | os.O_NONBLOCK
     with store.directory(path.parent) as parent:
-        descriptor = os.open(path.name, flags, dir_fd=parent)
+        descriptor = launch_identity.open_nofollow(path.name, flags, dir_fd=parent)
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
             if (
-                not stat.S_ISREG(info.st_mode)
+                not launch_identity.regular_file(info)
                 or info.st_uid not in (0, os.getuid())
                 or info.st_mode & 0o022
             ):
@@ -107,12 +96,12 @@ def _config(path: Path) -> dict:
 def _send(data: bytes, config: dict) -> str:
     command = list(HOST_COMMAND)
     if platform.system() == "Darwin":
-        host = config.get("host")
-        if not isinstance(host, str):
-            raise ValueError("Mac Grove settings require a declared SSH alias")
-        command = remote_ssh.argv(
-            Path.home(), host, " ".join(remote_ssh.shq(p) for p in HOST_COMMAND)
-        )
+        try:
+            command = remote_ssh.argv(
+                Path.home(), config.get("host"), " ".join(remote_ssh.shq(p) for p in HOST_COMMAND)
+            )
+        except OSError, ValueError:
+            raise ValueError(MAC_SETUP) from None
     try:
         result = subprocess.run(
             command,
@@ -141,11 +130,16 @@ def _publish(args: argparse.Namespace) -> int:
     baseline = _git(root, "status", "--porcelain", "--untracked-files=all")
     page, data = _source(root, Path(args.page))
     link = str(page)
-    if _policy(root) == "tailnet":
-        try:
-            link = _send(data, _config(Path(args.config)))
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"Grove unavailable; kept the page locally: {error}", file=sys.stderr)
+    config = None
+    try:
+        config = _config(Path(args.config))
+        link = _send(data, config)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        detail = MAC_SETUP if platform.system() == "Darwin" and config is None else str(error)
+        print(
+            f"Grove unavailable; no verified Grove link; kept the page locally: {detail}",
+            file=sys.stderr,
+        )
     if _git(root, "status", "--porcelain", "--untracked-files=all") != baseline:
         raise ValueError("owning worktree status changed during publication")
     print(link)

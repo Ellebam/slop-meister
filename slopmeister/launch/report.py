@@ -6,7 +6,7 @@ import json
 import time
 
 from slopmeister import paths
-from slopmeister.launch import arguments, command, kickoff, model
+from slopmeister.launch import account_resume, arguments, command, kickoff, model
 from slopmeister.launch.model import Delivery, Launch, Stop, shq
 from slopmeister.opencode import launch as opencode
 from slopmeister.session import launch_identity
@@ -40,31 +40,30 @@ def delivered(launch: Launch, delivery: Delivery) -> None:
     else:
         thread = delivery.session
         lines += [f"  thread id: {thread}", f"  thread name: {_thread_name(launch, thread)}"]
-        resume = _codex_resume(launch, thread)
+        wt = shq(str(launch.wt))
+        overrides = "".join(
+            " -c " + shq(value)
+            for index, token in enumerate(launch.extra)
+            if (value := arguments.config_override(token, launch.extra, index))
+        )
+        # The settings follow the launch order, so the pins and accepted disables come last.
+        settings = (
+            command.codex_mode(launch)
+            + overrides
+            + command._native_approvals(launch)
+            + command.CODEX_ROOTS
+        )
+        # The resuming shell may name another vault than the one this launch granted, and it
+        # lacks the marker that gives the worker its secret route and its manager's prompt route.
+        vault = " ".join(shq(value) for value in paths.vault_env(launch.vault))
+        resume = (
+            f"cd {wt} && env {vault} CODEX_HOME={shq(str(launch.codex_home))} "
+            f"{command.session_marker(launch)} "
+            f"{shq(str(launch.codex_bin))} resume {shq(thread)} --no-daemon{settings} -C {wt}"
+        )
         lines.append(f"  resume: {resume}")
     lines += [f"  kickoff: {kickoff.receipt(launch)}", f"  evidence: {delivery.evidence}"]
     print("\n".join(lines))
-
-
-def _codex_resume(launch: Launch, thread: str) -> str:
-    wt = shq(str(launch.wt))
-    overrides = "".join(
-        " -c " + shq(value)
-        for index, token in enumerate(launch.extra)
-        if (value := arguments.config_override(token, launch.extra, index))
-    )
-    # A manually reviewed launch must not resume with automatic approval.
-    settings = (
-        command.CODEX_APPROVAL + command._native_approvals(launch) + overrides + command.CODEX_ROOTS
-    )
-    # The resuming shell may name another vault than the one this launch granted.
-    vault = " ".join(shq(value) for value in paths.vault_env(launch.vault))
-    resume = (
-        f"cd {wt} && env {vault} CODEX_HOME={shq(str(launch.codex_home))} "
-        f"{shq(str(launch.codex_bin))} resume {shq(thread)} --no-daemon"
-        f"{settings} -C {wt}"
-    )
-    return resume
 
 
 def prepare_identity(launch: Launch) -> None:
@@ -75,6 +74,7 @@ def prepare_identity(launch: Launch) -> None:
 def confirm_identity(launch: Launch, delivery: Delivery) -> None:
     try:
         path = launch_identity.write(launch.wt, (launch.name, launch.tool, delivery.session))
+        account_resume.clear(launch.wt)
     except (OSError, ValueError) as error:
         raise Stop(
             1,
@@ -89,7 +89,8 @@ def confirm_identity(launch: Launch, delivery: Delivery) -> None:
     print(f"  launcher identity: confirmed ({path})")
 
 
-def _observed(tool: str, evidence: str) -> tuple[str, int] | None:
+def _observed(tool: str, evidence: str, after: str = "") -> tuple[str, int] | None:
+    """A resumed transcript holds earlier turns, so its model counts only after `after`."""
     record_type, field = (
         ("turn_context", "payload") if tool == "codex" else ("assistant", "message")
     )
@@ -98,7 +99,10 @@ def _observed(tool: str, evidence: str) -> tuple[str, int] | None:
             lines = stream.readlines()
     except OSError, UnicodeError:
         return None
-    for number, line in enumerate(lines, 1):
+    start = (
+        next((n for n, line in enumerate(lines, 1) if after in line), len(lines)) if after else 0
+    )
+    for number, line in enumerate(lines[start:], start + 1):
         if not line.endswith("\n"):
             return None  # A writer may still be appending this record.
         model = _model(line, record_type, field)
@@ -130,7 +134,11 @@ def observe_model(launch: Launch, delivery: Delivery) -> None:
     for attempt in range(MODEL_CONFIRM_SECONDS + 1):
         if launch.tool == "opencode":
             opencode.refresh(launch, delivery)
-        found = _observed(launch.tool, delivery.evidence)
+        found = _observed(
+            launch.tool,
+            delivery.evidence,
+            json.dumps(launch.kickoff)[1:-1] if launch.resume else "",
+        )
         if found:
             print("  model observed: " + json.dumps(found[0]))
             print("  model comparison: " + ("same" if found[0] == requested else "different"))

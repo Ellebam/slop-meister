@@ -10,7 +10,9 @@ import subprocess
 from slopmeister.launch import model
 from slopmeister.launch.model import NC, RED, Delivery, Launch, Stop
 from slopmeister.opencode import launch as opencode
+from slopmeister.threads import occupants
 
+REGISTRATION_TIMEOUT = 30
 PROCESS_POLL = 20
 REGISTRATION_POLL = 15
 TRANSCRIPT_POLL = 60
@@ -49,23 +51,22 @@ def undelivered(launch: Launch, record: str, seconds: int) -> Stop:
     return _lines(*lines)
 
 
-def _pgrep(pattern: str) -> list[int]:
-    found = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
-    return [int(pid) for pid in found.stdout.split()]
+_pgrep = occupants.matching
 
 
 def _pids(launch: Launch) -> list[int]:
     """Pids only, command lines carry whole kickoffs; a standalone Codex is new and carries -C."""
     if launch.tool == "claude":
-        return _pgrep(f"remote-control={launch.name}($| )")
+        return _pgrep(model.CLAUDE_PROCESS.format(name=launch.name))
     if launch.tool == "opencode":
         return opencode.pids(launch)
     found = []
-    for pid in _pgrep("codex --no-daemon"):
+    for pid in _pgrep(model.CODEX_PROCESS):
         if pid in launch.codex_baseline:
             continue
-        args = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
-        text = args.stdout.rstrip("\n")
+        text = occupants.process_text(pid, "args=")
+        if text is None:
+            continue
         if f"-C {launch.wt} " in text or text.endswith(f"-C {launch.wt}"):
             found.append(pid)
     return found
@@ -76,7 +77,7 @@ def _hint(launch: Launch) -> str:
         return f"pgrep -f 'remote-control={launch.name}'"
     if launch.tool == "opencode":
         return "pgrep -lx opencode"
-    return "pgrep -f 'codex --no-daemon'"
+    return f"pgrep -f '{model.CODEX_PROCESS}'"
 
 
 def _one_pid(launch: Launch) -> int:
@@ -95,19 +96,16 @@ def _one_pid(launch: Launch) -> int:
 
 def process(launch: Launch) -> Delivery:
     """lsof fails when the process exits meanwhile, and that race gets its own diagnosis."""
-    pid = _one_pid(launch)
-    listed = subprocess.run(
-        ["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True
-    )
-    cwd = "".join(
-        line[1:] + "\n" for line in listed.stdout.splitlines() if line.startswith("n")
-    ).rstrip("\n")
+    try:
+        pid = _one_pid(launch)
+        cwd = occupants.cwd(pid)
+    except occupants.CensusError as error:
+        raise inspect(str(error), _hint(launch)) from error
+    if cwd is None:
+        raise fallback(
+            launch, f"process {pid} exited during confirmation, the launch did not survive startup"
+        )
     if cwd != os.path.realpath(launch.wt):
-        if subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode:
-            raise fallback(
-                launch,
-                f"process {pid} exited during confirmation, the launch did not survive startup",
-            )
         message = f"process {pid} is alive but its cwd is '{cwd}', not the prepared directory"
         raise inspect(message, _hint(launch))
     return Delivery(pid)
@@ -119,13 +117,17 @@ def _registered(launch: Launch, pid: int) -> bool:
         env["CLAUDE_CONFIG_DIR"] = str(launch.claude_root)
     else:
         env.pop("CLAUDE_CONFIG_DIR", None)
-    listed = subprocess.run(
-        [launch.claude_bin, "agents", "--json"],
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        listed = subprocess.run(
+            [launch.claude_bin, "agents", "--json"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=REGISTRATION_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise inspect("claude registration timed out", _hint(launch)) from error
     try:
         return any(agent.get("pid") == pid for agent in json.loads(listed.stdout))
     except ValueError, AttributeError, TypeError:

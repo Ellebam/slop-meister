@@ -1,15 +1,22 @@
-"""File length, document words and nesting depth. Ruff owns function complexity."""
+"""File length, document words, always-loaded words and nesting depth. Ruff owns complexity."""
 
 import ast
 from dataclasses import dataclass
 from pathlib import Path
 
+from slopmeister.errors import SlopmeisterError
+from slopmeister.install.roles import BYPASS, NIGHT_STANDING, TERMINAL_INPUT
 from slopmeister.quality.inventory import Source
 
 HARD_MAX_LINES = 400
 DOCUMENT_WORDS = 2000
 NESTING_DEPTH = 3
 NESTING_NODES = (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.Match)
+# Every session and bot loads these renders on every turn. A launched session also receives the
+# installer's role text after its plot, so a plot is counted with it.
+TOOLS = ("claude", "codex")
+GLOBAL_RENDERS = ("CLAUDE.md", "AGENTS.md")
+ROLE_WORDS = len((TERMINAL_INPUT + "\n" + BYPASS + "\n" + NIGHT_STANDING).split())
 
 
 @dataclass(frozen=True)
@@ -79,4 +86,44 @@ def measure(source: Source, root: Path) -> list[Violation]:
             found.append(
                 Violation(relative, 1, "document_words", "__file__", words, DOCUMENT_WORDS)
             )
+    return found
+
+
+def _entries(root: Path, relative: str) -> list[Path]:
+    """List one fixed render directory after refusing a link at or inside it.
+
+    Errors name only this fixed directory. A name read inside a link can lie outside the checkout,
+    where the identifier check never saw it.
+    """
+    path = root / relative
+    if path.is_symlink() or path.exists() and not path.is_dir():
+        raise SlopmeisterError(f"{relative}: always-loaded render directory is a link or a file")
+    entries = sorted(path.iterdir()) if path.exists() else []
+    if any(entry.is_symlink() for entry in entries):
+        raise SlopmeisterError(f"{relative}: holds a symlinked always-loaded render")
+    return entries
+
+
+def _renders(root: Path) -> list[tuple[str, Path, int]]:
+    """Each render with its fixed directory and the role words its session also loads."""
+    _entries(root, "dist")
+    found = []
+    for tool in TOOLS:
+        home, plots = f"dist/{tool}", f"dist/{tool}/plots"
+        found += [(home, path, 0) for path in _entries(root, home) if path.name in GLOBAL_RENDERS]
+        found += [(plots, md, ROLE_WORDS) for md in _entries(root, plots) if md.suffix == ".md"]
+    return found
+
+
+def loaded_violations(root: Path) -> list[Violation]:
+    found = []
+    for directory, path, extra in sorted(_renders(root)):
+        if path.is_symlink():
+            raise SlopmeisterError(f"{directory}: holds a symlinked always-loaded render")
+        if not path.is_file():
+            raise SlopmeisterError(f"{directory}: holds a render that is not a regular file")
+        words = len(path.read_text().split()) + extra
+        if words > DOCUMENT_WORDS:
+            relative = str(path.relative_to(root))
+            found.append(Violation(relative, 1, "loaded_words", "__file__", words, DOCUMENT_WORDS))
     return found

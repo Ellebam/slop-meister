@@ -1,27 +1,11 @@
 """The catalogue selects each declared check in the correct execution layer."""
 
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 
 from slopmeister.check import catalogue
 from tests.support.trees import write
-
-PORTABLE_IDS = "render ruff format shellcheck quality pytest-unit pytest-integration"
-PORTABLE = set(PORTABLE_IDS.split())
-
-
-def test_ci_catalogue_contains_portable_additions_without_native_or_live_jobs():
-    checks = catalogue.catalogue(catalogue.Selection(layer="portable"))
-    argv = "\n".join(" ".join(item.argv) for item in checks if item.id != "shellcheck")
-    assert {item.id for item in checks} == PORTABLE
-    for layer in ("tests/unit", "tests/integration"):
-        assert layer in argv
-
-
-def test_legacy_vault_argument_only_reaches_drift():
-    checks = catalogue.catalogue(catalogue.Selection(vault="/tmp/vault with spaces"))
-    routed = [item for item in checks if "/tmp/vault with spaces" in item.argv]
-    assert len(routed) == 1
-    assert routed[0].id == "drift"
 
 
 def test_catalogue_never_falls_back_from_the_locked_environment(
@@ -66,3 +50,9 @@ def test_shellcheck_uses_all_inventory_bash_paths_and_excludes_non_bash(tmp_path
     monkeypatch.setattr(catalogue, "ROOT", tmp_path)
     check = next(check for check in catalogue.first_phase() if check.id == "shellcheck")
     assert check.argv == ("shellcheck", "--severity=warning", *sorted(bash))
+
+
+def test_unit_databases_never_wait_for_the_disk(tmp_path: Path) -> None:
+    """Escaping bug: a slow runner disk took board store tests past the unit phase limit."""
+    with closing(sqlite3.connect(tmp_path / "store.db")) as database:
+        assert database.execute("PRAGMA synchronous").fetchone() == (0,)

@@ -103,6 +103,8 @@ def test_service_action_programs_per_system(load):
 def test_no_skill_names_one_machines_home():
     """Bug: a Linux worker is told to launch the tester below a macOS home that does not exist."""
     named = [
-        path.name for path in (paths.SRC / "skills").rglob("*.md") if "/Users/" in path.read_text()
+        path.name
+        for path in (paths.ROOT / "src/skills").rglob("*.md")
+        if "/Users/" in path.read_text()
     ]
     assert named == []

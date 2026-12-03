@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from slopmeister.errors import SlopmeisterError
 from slopmeister.quality import budgets, inventory
 from slopmeister.quality.inventory import Source
 from tests.support.trees import nested, write
@@ -91,3 +92,41 @@ def test_code_has_one_400_line_limit(tmp_path, language):
     with (tmp_path / name).open("a") as stream:
         stream.write(body)
     assert measure(tmp_path, name, language) == ["file_lines"]
+
+
+@pytest.mark.parametrize("path", ("dist/claude/CLAUDE.md", "dist/codex/AGENTS.md"))
+def test_always_loaded_render_has_the_document_word_cap(tmp_path: Path, path: str) -> None:
+    write(tmp_path, path, "word " * 2000)
+    assert budgets.loaded_violations(tmp_path) == []
+    write(tmp_path, path, "word " * 2001)
+    found = budgets.loaded_violations(tmp_path)
+    assert [(v.path, v.metric, v.value) for v in found] == [(path, "loaded_words", 2001)]
+
+
+def test_plot_render_counts_the_role_text_every_session_receives(tmp_path: Path) -> None:
+    """Without the role text, a plot ceiling moves new rule text into the installer unseen."""
+    room = budgets.DOCUMENT_WORDS - budgets.ROLE_WORDS
+    write(tmp_path, "dist/codex/plots/x.md", "word " * room)
+    assert budgets.loaded_violations(tmp_path) == []
+    write(tmp_path, "dist/codex/plots/x.md", "word " * (room + 1))
+    assert [v.value for v in budgets.loaded_violations(tmp_path)] == [budgets.DOCUMENT_WORDS + 1]
+
+
+@pytest.mark.parametrize(
+    ("link", "target", "named"),
+    (
+        ("dist/claude/CLAUDE.md", "outside/x.md", "dist/claude: holds a symlinked"),
+        ("dist/codex/plots", "outside", "dist/codex: holds a symlinked"),
+        ("dist", "outside", "dist: always-loaded render directory is a link"),
+    ),
+)
+def test_linked_render_stops_the_gate_without_naming_what_it_reaches(
+    tmp_path: Path, link: str, target: str, named: str
+) -> None:
+    """A name inside a link can lie outside the checkout, unseen by the identifier check."""
+    write(tmp_path, "outside/x.md", "word\n")
+    (tmp_path / link).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / link).symlink_to(tmp_path / target)
+    with pytest.raises(SlopmeisterError, match=named) as stop:
+        budgets.loaded_violations(tmp_path)
+    assert "x.md" not in str(stop.value)

@@ -71,6 +71,17 @@ class ToolEvent:
 
 
 @dataclass
+class VaultCall:
+    """One vault tool call. Only its kind, size and the field IDs it named leave the reader."""
+
+    timestamp: datetime | None
+    kind: str
+    size: int | None = None
+    fields: frozenset[str] = frozenset()
+    error: bool = False
+
+
+@dataclass
 class Session:
     client: str
     cwd: str | None = None
@@ -82,6 +93,11 @@ class Session:
     unsupported: int = 0
     tools: list[ToolEvent] = field(default_factory=list)
     messages: list[tuple[datetime | None, str]] = field(default_factory=list)
+    stops: list[tuple[datetime | None, str]] = field(default_factory=list)
+    goal: bool = False
+    edited: bool = False
+    key: str | None = None
+    vault: list[VaultCall] = field(default_factory=list)
 
 
 def records(path: Path, session: Session, hints: tuple[str, ...]) -> Iterator[dict[str, object]]:

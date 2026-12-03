@@ -11,13 +11,14 @@ import sys
 import tempfile
 
 from slopmeister.claims import evidence
+from slopmeister.companions import check_companions, remove_companions
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import terminal
+from slopmeister.nested_repositories import nested
 from slopmeister.paths import ROOT, main_checkout, session_root
-from slopmeister.removal import check_ignored, ignored_work, nested, read_inventory, remove_tree
 from slopmeister.removal import clean as _clean
 from slopmeister.removal import git as _git
-from slopmeister.repositories import check_companions, remove_companions
+from slopmeister.removal import remove_tree
 from slopmeister.review.check import remove_finished
 from slopmeister.session import git_environment
 from slopmeister.slots import allocation, claimed, down, leftover, tester
@@ -76,8 +77,9 @@ def _slot(
         if own:
             return down.Request(str(repo), plot, path.name, force, number, True)
     else:
-        receipt = claimed._receipt(path, repo)
-        saved = (read_inventory(receipt.parent) or {}) if receipt else {}
+        receipt = claimed.receipt(path, repo)
+        state = receipt.with_name("state.json") if receipt else None
+        saved = evidence.read(state) if state and state.exists() else {}
         if saved.get("allocation") != allocation.ALLOCATION:
             return
         plot, number = saved.get("plot"), "<n>"
@@ -103,21 +105,6 @@ def _occupied(path: Path) -> None:
         raise SlopmeisterError(f"a worker still occupies {path}, refusing: {names}")
 
 
-def _contents(
-    path: Path, repo: Path | None, registered: bool, force: bool, slotted: bool = False
-) -> None:
-    """Refuse unsaved ignored work and nested worktrees other than the checked companions.
-
-    A slot release allows the slot's own allocation file, so it checks ignored work itself."""
-    children = check_companions(path, force) if registered else []
-    owned = frozenset(Path(row["worktree"]) for row in children)
-    if registered and not force and not slotted:
-        ignored_work(path, owned)
-    if repo is None and not force:
-        check_ignored(path, ["? " + p.name for p in path.iterdir()], path / ".slopmeister-config")
-    nested(path, owned)
-
-
 def _check(
     path: Path, repo: Path | None, args: argparse.Namespace
 ) -> tuple[occupants.Process | None, down.Request | None]:
@@ -125,7 +112,7 @@ def _check(
     if args.self and repo is not None and not registered:
         raise SlopmeisterError("--self requires a registered worktree or a session directory")
     if args.stop_only:
-        return down._calling_worker(path, "workspace"), None
+        return down.calling_worker(path, "workspace"), None
     slot = _slot(path, repo, own=args.self, force=args.force)
     claimed.refuse(path, "<plot>", repo)
     if Path.cwd().resolve().is_relative_to(path):
@@ -133,12 +120,13 @@ def _check(
     if registered:
         _clean(path, repo, args.force)
     elif repo is not None:
-        if claimed._receipt(path, repo) is not None:
+        if claimed.receipt(path, repo) is not None:
             raise SlopmeisterError("Git still identifies this workspace, use its owning repository")
         leftover.confirm(args.force, _retry(path))
-    _contents(path, repo, registered, args.force, slot is not None)
+    checked, pruned = check_companions(path, args.force) if registered else (frozenset(),) * 2
+    nested(path, checked, args.force, pruned)
     if args.self:
-        return down._calling_worker(path, "workspace"), slot
+        return down.calling_worker(path, "workspace"), slot
     else:
         _occupied(path)
     return None, None
@@ -157,15 +145,17 @@ def _drop_folder(path: Path) -> None:
         print(f"orca: {path} stays in Orca's sidebar, remove it there", file=sys.stderr)
 
 
-def _remove(path: Path, repo: Path | None) -> int:
+def _remove(path: Path, repo: Path | None, force: bool) -> int:
     if repo is not None:
         if _registered(path, repo):
-            remove_companions(path)
+            remove_companions(path, force)
         leftover.remove(path, _retry(path), repo)
     else:
         _drop_folder(path)
         remove_tree(path)
     print(f"workspace removed: {path}; branches kept")
+    if repo is not None:
+        leftover.forget_removed(path, repo)
     remove_finished(path)
     return 0
 
@@ -179,7 +169,7 @@ def _self(
 ) -> int:
     # A directory session keeps its launcher state in itself, it has no Git metadata.
     saved = evidence.receipt_path(path).parent if repo else path / ".slopmeister-config"
-    plot = (read_inventory(saved) or {}).get("plot")
+    plot = evidence.read(saved / "state.json").get("plot")
     if not isinstance(plot, str):
         raise SlopmeisterError("self-cleanup requires the saved launcher plot")
     allocation.validate_name(plot, "plot")
@@ -189,12 +179,12 @@ def _self(
     directory.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(prefix=f"{path.name}.remove.", suffix=".log", dir=directory)
     os.close(descriptor)
-    if not down._detach(Path(name)):
+    if not down.detach(Path(name)):
         action = "session stop" if args.stop_only else "workspace cleanup"
         print(f"{action} pending; this worker stops now; result in {name}; branches kept")
         return 0
     request = slot or down.Request(str(repo or ""), plot, path.name, args.force, "")
-    down._stop_worker(request, repo, path, caller)
+    down.stop_worker(request, repo, path, caller)
     if args.stop_only:
         print(f"session stopped; workspace kept: {path}")
         return 0
@@ -202,7 +192,7 @@ def _self(
         return down._release(replace(slot, own=False))
     args.self = False
     _check(path, repo, args)
-    return _remove(path, repo)
+    return _remove(path, repo, args.force)
 
 
 def _detached(
@@ -254,6 +244,10 @@ def main(argv: Sequence[str]) -> int:
             if tester.find(slot.target, slot.name, slot.wanted):
                 raise SlopmeisterError("slot has a check lease; finish or recover it before --self")
             down._context(slot)
-        return _detached(path, repo, args, caller, slot) if args.self else _remove(path, repo)
+        return (
+            _detached(path, repo, args, caller, slot)
+            if args.self
+            else _remove(path, repo, args.force)
+        )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         raise SlopmeisterError(f"workspace removal failed: {error}") from error

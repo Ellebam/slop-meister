@@ -18,7 +18,18 @@ def violations(root: Path) -> list[tuple[str, str]]:
 def test_cycle_between_two_modules_is_reported(tmp_path: Path, prefix: str) -> None:
     write(tmp_path, "slopmeister/a.py", f"from {prefix} import b\n")
     write(tmp_path, "slopmeister/b.py", f"from {prefix} import a\n")
-    assert ("import_cycle", "slopmeister.a") in violations(tmp_path)
+    sources = inventory.sources(tmp_path)
+    assert imports.cycles(imports.graph(sources, tmp_path)) == [
+        ["slopmeister.a", "slopmeister.b", "slopmeister.a"]
+    ]
+    assert violations(tmp_path) == [("import_cycle", "slopmeister.a")]
+    write(tmp_path, "slopmeister/b.py", "")
+    assert violations(tmp_path) == []
+
+
+def test_cycle_does_not_hide_the_next_import_from_the_same_module():
+    edges = {"a": ["b"], "b": ["a", "c"], "c": ["b"]}
+    assert imports.cycles(edges) == [["a", "b", "a"], ["b", "c", "b"]]
 
 
 def test_package_importing_tests_is_reported(tmp_path: Path) -> None:
@@ -91,3 +102,39 @@ def test_snapshot_boundary_does_not_include_a_sibling_prefix(
     write(tmp_path, f"slopmeister/{subtree}/x.py", f"from ..{target} import Z\n")
     write(tmp_path, f"slopmeister/{sibling.replace('.', '/')}.py", "Z = 1\n")
     assert violations(tmp_path) == [(metric, "slopmeister." + subtree.replace("/", ".") + ".x")]
+
+
+@pytest.mark.parametrize("subtree", ["session", "vault/runtime"])
+@pytest.mark.parametrize(
+    "statement", ["import yaml", "from yaml import safe_load", "import slopmeister_sibling"]
+)
+def test_delivered_runtime_rejects_third_party_imports(tmp_path, subtree, statement):
+    write(tmp_path, f"slopmeister/{subtree}/entry.py", statement + "\n")
+    found = imports.import_violations(inventory.sources(tmp_path), tmp_path)
+    assert len(found) == 1
+    assert found[0].metric == subtree.replace("/", "_") + "_self_contained"
+    assert found[0].symbol == statement.split()[1]
+
+
+@pytest.mark.parametrize("subtree", ["session", "vault/runtime"])
+def test_delivered_runtime_accepts_standard_library(tmp_path, subtree):
+    write(tmp_path, f"slopmeister/{subtree}/entry.py", "import json\nfrom pathlib import Path\n")
+    assert violations(tmp_path) == []
+
+
+def test_delivered_internal_package_alias_is_resolved_without_allowing_third_party(tmp_path):
+    write(tmp_path, "slopmeister/session/service_actions/__init__.py", "")
+    write(tmp_path, "slopmeister/session/service_actions/constants.py", "VALUE = 1\n")
+    entry = "slopmeister/session/entry.py"
+    write(tmp_path, entry, "from service_actions.constants import VALUE\n")
+    edges = imports.graph(inventory.sources(tmp_path), tmp_path)
+    assert edges["slopmeister.session.entry"] == ["slopmeister.session.service_actions.constants"]
+    assert violations(tmp_path) == []
+    write(tmp_path, entry, "from service_actions_other import VALUE\n")
+    assert violations(tmp_path) == [("session_self_contained", "slopmeister.session.entry")]
+
+
+@pytest.mark.parametrize("statement", ["sys.path.append('x')", "runpy.run_module('x')"])
+def test_other_runtime_loading_forms_are_rejected(tmp_path, statement):
+    write(tmp_path, "slopmeister/entry.py", statement + "\n")
+    assert violations(tmp_path) == [("runtime_edge", "slopmeister/entry.py")]

@@ -85,8 +85,8 @@ def approved(asked: dict) -> None:
     """Return once the operator approved this request in Home Assistant, else raise Refusal."""
     if os.environ.get(ROUTE) != TIER_TWO:
         raise Refusal(
-            "a tier-two secret needs the operator's word. Once the operator ordered this "
-            "command, run it as op tier-two -- <command>."
+            "a tier-two secret needs Home Assistant approval. "
+            'Run the command as op tier-two --reason "<one line>" -- <command>.'
         )
     try:
         body = secret_approval.question(asked | secret_approval.origin())

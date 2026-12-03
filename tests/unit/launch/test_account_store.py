@@ -1,5 +1,7 @@
 """A Claude start follows Orca's account switcher by the rule of Orca's own `claude` function."""
 
+from pathlib import Path
+
 import pytest
 
 from slopmeister import paths
@@ -121,3 +123,19 @@ def test_abandon_never_reads_the_selection(homes):
     launch.abandon = True
     workspace.claude_store(launch)
     assert launch.claude_root is None
+
+
+def test_a_resume_outside_an_orca_terminal_reads_orcas_selection_file(homes, monkeypatch):
+    """Bug: a recovery owner outside an Orca terminal reopens the worker on the default store."""
+    monkeypatch.delenv(POINTER)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(homes / "config"))
+    selection = paths.orca_selection(Path.home())
+    selection.parent.mkdir(parents=True)
+    selection.write_text(f"{homes}/second\n")
+    launch = Launch("example-client", "example-client-one", "/repo")
+    launch.claude_wt = homes
+    workspace.claude_store(launch)
+    assert launch.claude_root is None
+    launch.resume = "0b9d7c1e-6a51-4f3c-9d55-2c1e6a3f8b10"
+    workspace.claude_store(launch)
+    assert launch.claude_root == homes / "second"

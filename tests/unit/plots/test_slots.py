@@ -30,7 +30,6 @@ def test_max_boundaries_and_omitted_default(maximum):
     assert slot_rows(validate(VALID, PATH))[-1] == "slots\tmax\t6"
 
 
-@pytest.mark.parametrize("kind", ["ports"])
 @pytest.mark.parametrize(
     "key",
     [
@@ -46,16 +45,15 @@ def test_max_boundaries_and_omitted_default(maximum):
         "SLOT_COMPOSE",
     ],
 )
-def test_variable_cannot_override_allocation_or_inject_env(kind, key):
-    with pytest.raises(ValueError, match="slots." + kind):
-        validate(change("slots." + kind, {key: 45432}), PATH)
+def test_variable_cannot_override_allocation_or_inject_env(key):
+    with pytest.raises(ValueError, match="slots.ports"):
+        validate(change("slots.ports", {key: 45432}), PATH)
 
 
-@pytest.mark.parametrize("kind", ["ports"])
 @pytest.mark.parametrize("port", [1023, 65536, True, 1024.0, "45432", 10**30, {}, None])
-def test_port_is_strictly_typed_and_bounded(kind, port):
-    with pytest.raises(ValueError, match="slots." + kind):
-        validate(change("slots." + kind, {"TEST": port}), PATH)
+def test_port_is_strictly_typed_and_bounded(port):
+    with pytest.raises(ValueError, match="slots.ports"):
+        validate(change("slots.ports", {"TEST": port}), PATH)
 
 
 @pytest.mark.parametrize(
@@ -107,14 +105,26 @@ def test_literal_compose_spaces_and_metacharacters_are_not_shell_code():
     assert "compose\t-\tdocker/$(touch sentinel) stack.yml" in slot_rows(data)
 
 
-@pytest.mark.parametrize(
-    "slots",
-    [
-        {"ports": {"LOW": 1024, "HIGH": 65534}, "max": 1},
-    ],
-)
-def test_valid_port_boundaries_are_not_overrestricted(slots):
+def test_valid_port_boundaries_are_not_overrestricted():
+    slots = {"ports": {"LOW": 1024, "HIGH": 65534}, "max": 1}
     assert validate(change("slots", slots), PATH)
+
+
+@pytest.mark.parametrize("command", ["task setup:slot", [], [""], ["task", 1], ["task\n"]])
+def test_setup_requires_literal_nonempty_arguments(command):
+    with pytest.raises(ValueError, match="slots.setup"):
+        validate(change("slots.setup", command), PATH)
+
+
+def test_setup_query_preserves_arguments():
+    slots = dict(VALID["slots"], setup=["task", "setup:slot"])
+    data = validate(change("slots", slots), PATH)
+    assert 'setup\t-\t["task", "setup:slot"]' in slot_rows(data)
+
+
+@pytest.mark.parametrize("path", ["./docker/compose.yml", "docker//compose.yml"])
+def test_setup_validation_preserves_existing_relative_compose_spellings(path):
+    assert validate(change("slots.compose", path), PATH)["slots"]["compose"] == path
 
 
 def test_setup_is_optional_and_reported():
@@ -126,11 +136,6 @@ def test_setup_is_optional_and_reported():
     data = validate(change("slots", slots), PATH)
     assert data["slots"] == slots
     assert 'setup\t-\t["python3", "prepare.py"]' in slot_rows(data)
-
-
-@pytest.mark.parametrize("path", ["./docker/compose.yml", "docker//compose.yml"])
-def test_setup_validation_preserves_existing_relative_compose_spellings(path):
-    assert validate(change("slots.compose", path), PATH)["slots"]["compose"] == path
 
 
 @pytest.mark.parametrize("command", ["prepare", [], [""], ["x\n"], [1]])

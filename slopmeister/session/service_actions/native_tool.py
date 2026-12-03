@@ -1,19 +1,23 @@
-"""Expose one fixed writer through the native client's per-tool approval boundary."""
+"""Expose one fixed writer as a native tool that runs each write after the operator's tap."""
 
 from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import secrets
 import selectors
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 from service_actions.constants import PYTHON, PYTHON_FLAGS
 from service_actions.native_gate import diagnostic, require_host
-from service_actions.native_process import NATIVE_ERROR
+from service_actions.native_process import NATIVE_ERROR, require_sealed, sealed_pipe
+
+from slopmeister.session import launch_identity, secret_approval
 
 ROOT = Path(__file__).resolve().parent
 MAX_INPUT = 512 * 1024
@@ -41,6 +45,10 @@ def tool(why: str) -> dict:
     )
 
 
+def _prefix() -> list[str]:
+    return [str(PYTHON), *PYTHON_FLAGS, str(ROOT / "entry.py"), "--output"]
+
+
 def arguments(params: dict) -> tuple[list[str], str]:
     if params.get("name") != "run" or not isinstance(params.get("arguments"), dict):
         raise ValueError("ARGUMENTS_NOT_SUPPORTED")
@@ -49,29 +57,72 @@ def arguments(params: dict) -> tuple[list[str], str]:
     if set(values) != {"command"} or not isinstance(command, str) or len(command) > MAX_COMMAND:
         raise ValueError("ARGUMENTS_NOT_SUPPORTED")
     argv = shlex.split(command)
-    prefix = [str(PYTHON), *PYTHON_FLAGS, str(ROOT / "entry.py"), "--output"]
-    if argv[: len(prefix)] != prefix or len(argv) < len(prefix) + 2:
+    if argv[: len(_prefix())] != _prefix() or len(argv) < len(_prefix()) + 2:
         raise ValueError("ARGUMENTS_NOT_SUPPORTED")
-    return argv, argv[len(prefix)]
+    return argv, argv[len(_prefix())]
+
+
+def approval(argv: list[str], binding: dict, stop: threading.Event) -> str:
+    """The operator approves each write with a Home Assistant tap, never a client menu."""
+    try:
+        settings = secret_approval.route()
+        session = launch_identity.read(Path(binding["workspace"]))["task"]
+        output = argv[len(_prefix())]
+        # A line separator in the name would draw a line that reads like another field.
+        shown = output if output.isprintable() else json.dumps(output)
+        text = (
+            f"Session: {session}\nAction: {ROOT.name}\nResult file: {shown}\n"
+            f"{secret_approval.command_text(argv[len(_prefix()) + 1 :])}"
+        )
+        body = {"id": secrets.token_hex(16), "title": "Write approval: " + session, "message": text}
+        if len(json.dumps(body).encode()) > secret_approval.MESSAGE_LIMIT:
+            return "WRITE_TOO_LONG_TO_SHOW"
+        secret_approval.ask(settings, body)
+        return secret_approval.decision(settings, body["id"], stop)
+    except (OSError, ValueError, KeyError, TypeError, secret_approval.Unreachable) as error:
+        return "WRITE_APPROVAL_UNAVAILABLE: " + str(error)
+
+
+def refused(identity, decision: str) -> None:
+    text = json.dumps({"result": "WRITE_NOT_APPROVED", "decision": decision})
+    reply(identity, dict(content=[dict(type="text", text=text)], isError=True))
 
 
 def start(request: dict, binding: dict) -> dict:
+    """The tap is awaited beside the request loop, so a cancellation or a disconnect while it
+    is pending still ends the request, and a later approval starts nothing."""
     require_host(ROOT, binding)
     argv, output = arguments(request.get("params", {}))
+    answer, stop = {}, threading.Event()
+    threading.Thread(target=_await, args=(answer, argv, binding, stop), daemon=True).start()
+    return dict(
+        child=None, answer=answer, stop=stop, argv=argv, identity=request["id"], output=output
+    )
+
+
+def _await(answer: dict, argv: list[str], binding: dict, stop: threading.Event) -> None:
+    decision = "WRITE_APPROVAL_UNAVAILABLE"
+    try:
+        decision = approval(argv, binding, stop)
+    finally:
+        answer["decision"] = decision
+
+
+def spawn(job: dict) -> dict:
     child = subprocess.Popen(
-        argv,
+        job["argv"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    return dict(
-        child=child, identity=request["id"], output=output, deadline=time.monotonic() + TIMEOUT
-    )
+    return dict(job, child=child, deadline=time.monotonic() + TIMEOUT)
 
 
 def stop(job: dict) -> None:
     child = job["child"]
+    if child is None:
+        return
     if child.poll() is None:
         try:
             os.killpg(child.pid, signal.SIGTERM)
@@ -95,14 +146,22 @@ def completed(job: dict, *, uncertain=False) -> None:
     )
 
 
+def cancel(request: dict, job: dict | None) -> dict | None:
+    if not job or request.get("params", {}).get("requestId") != job["identity"]:
+        return job
+    if job["child"] is None:
+        job["stop"].set()
+        refused(job["identity"], "cancelled")
+    else:
+        stop(job)
+        completed(job, uncertain=True)
+    return None
+
+
 def dispatch(request: dict, binding: dict, job: dict | None) -> dict | None:
     method, identity = request.get("method"), request.get("id")
     if method == "notifications/cancelled":
-        if job and request.get("params", {}).get("requestId") == job["identity"]:
-            stop(job)
-            completed(job, uncertain=True)
-            job = None
-        return job
+        return cancel(request, job)
     if identity is None:
         return job
     if method == "initialize":
@@ -124,8 +183,8 @@ def dispatch(request: dict, binding: dict, job: dict | None) -> dict | None:
 
 
 def fresh_state() -> dict:
-    """The served job and the two signal flags, shared by serve, batch and the handler."""
-    return {"job": None, "handoff": False, "stopping": False}
+    """The served job, the two signal flags and the input watch, shared by serve and batch."""
+    return {"job": None, "handoff": False, "stopping": False, "watch": None}
 
 
 def stop_signal(state: dict):
@@ -145,6 +204,8 @@ def batch(pending: bytes, binding: dict, state: dict) -> bytes | None:
     chunk = os.read(0, MAX_INPUT)
     if not chunk:
         return None
+    # The kernel queues the open of any new writer before that writer can send these bytes.
+    require_sealed(state["watch"])
     pending += chunk
     if len(pending) > MAX_INPUT:
         raise ValueError("INPUT_INVALID")
@@ -160,8 +221,6 @@ def batch(pending: bytes, binding: dict, state: dict) -> bytes | None:
         except ValueError, UnicodeError, RecursionError:
             reply(None, {"code": -32600, "message": "INPUT_INVALID"}, error=True)
             return None
-        # A writer may be spawned before it is recorded, so preserve an active handoff.
-        state["handoff"] = state["handoff"] or request.get("method") == "tools/call"
         try:
             state["job"] = dispatch(request, binding, state["job"])
         except (ValueError, KeyError, TypeError, OSError) as error:
@@ -173,9 +232,22 @@ def batch(pending: bytes, binding: dict, state: dict) -> bytes | None:
 
 
 def settle(state: dict) -> None:
-    """Report a job that exited or ran past its deadline, stopping what it left behind."""
+    """Start an approved writer, refuse an unapproved one, and report a job that exited or ran
+    past its deadline, stopping what it left behind."""
     job = state["job"]
-    if job and (job["child"].poll() is not None or time.monotonic() > job["deadline"]):
+    if job and job["child"] is None:
+        if "decision" not in job["answer"]:
+            return
+        if (decision := job["answer"]["decision"]) != "approved":
+            refused(job["identity"], decision)
+            state["job"] = None
+            return
+        state["handoff"] = True
+        state["job"] = spawn(job)
+        state["handoff"] = False
+        if state["stopping"]:
+            raise SystemExit(1)
+    elif job and (job["child"].poll() is not None or time.monotonic() > job["deadline"]):
         expired = job["child"].poll() is None
         stop(job)
         completed(job, uncertain=expired)
@@ -185,20 +257,21 @@ def settle(state: dict) -> None:
 def serve(binding: dict) -> None:
     require_host(ROOT, binding)
     state = fresh_state()
+    state["watch"] = sealed_pipe() if binding["tool"] == "codex" else None
     signal.signal(signal.SIGTERM, stop_signal(state))
     signal.signal(signal.SIGHUP, stop_signal(state))
     pending = b""
     poll = selectors.DefaultSelector()
     poll.register(0, selectors.EVENT_READ)
+    if state["watch"] is not None:
+        poll.register(state["watch"], selectors.EVENT_READ)
     try:
         while pending is not None:
             settle(state)
             if not poll.select(0.1):
                 continue
+            require_sealed(state["watch"])
             pending = batch(pending, binding, state)
-            state["handoff"] = False
-            if state["stopping"]:
-                raise SystemExit(1)
     finally:
         poll.close()
         if state["job"]:

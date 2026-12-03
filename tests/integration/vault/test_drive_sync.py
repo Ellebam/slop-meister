@@ -1,19 +1,14 @@
 """The Drive sync command against a recording stand-in for rclone. Nothing is synced."""
 
-import os
 from pathlib import Path
 import stat
-import subprocess
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[3]
-SYNC = ROOT / "plots/home/drive/drive-sync.sh"
-STAND_IN = """#!/bin/bash
-if [ "$1" = version ]; then echo "rclone v${FAKE_VERSION:-1.75.1}"; exit 0; fi
-printf '%s\\n' "$@" > "$FAKE_LOG"
-exit "${FAKE_EXIT:-0}"
-"""
+from tests.support.drive_sync import World
+from tests.support.drive_sync import world as world
+from tests.support.vault_lint import run as lint_vault
+
 SAFETY = (
     "--max-delete\n2\n",
     "--conflict-resolve\nnewer\n",
@@ -26,39 +21,6 @@ SAFETY = (
     "--resilient\n",
     "--max-lock\n2m\n",
 )
-
-
-class World:
-    def __init__(self, root: Path) -> None:
-        self.vault, self.documents = root / "vault", root / "My Drive"
-        self.state, self.log = root / "state", root / "rclone.args"
-        (root / "bin").mkdir()
-        rclone = root / "bin/rclone"
-        rclone.write_text(STAND_IN)
-        rclone.chmod(0o755)
-        self.env = {
-            **os.environ,
-            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
-            "HOME": str(root / "home"),
-            "SLOPMEISTER_VAULT": str(self.vault),
-            "DRIVE_SYNC_DOCUMENTS": str(self.documents),
-            "DRIVE_SYNC_REMOTE": "drive:",
-            "DRIVE_SYNC_STATE": str(self.state),
-            "FAKE_LOG": str(self.log),
-        }
-
-    def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [str(SYNC), *args], env={**self.env, **env}, capture_output=True, text=True, check=False
-        )
-
-    def recorded(self) -> str:
-        return self.log.read_text() if self.log.exists() else ""
-
-
-@pytest.fixture
-def world(tmp_path: Path) -> World:
-    return World(tmp_path)
 
 
 def test_vault_run_carries_every_safety_flag_and_private_state(world: World) -> None:
@@ -87,7 +49,7 @@ def test_documents_run_leaves_the_vault_folder_to_the_vault_run(world: World) ->
     "args", [(), ("notes",), ("vault", "--recover"), ("vault", "--force", "--resync")]
 )
 def test_unknown_mode_or_argument_never_reaches_rclone(world: World, args: tuple[str, ...]) -> None:
-    """Bug: a typed flag such as --recover passes through and removes the halt on errors."""
+    """Unknown CLI arguments must not change the fixed sync configuration."""
     result = world.run(*args)
     assert result.returncode == 2 and "usage" in result.stderr
     assert world.recorded() == ""
@@ -118,3 +80,108 @@ def test_rclone_before_the_conflict_fix_is_refused(world: World, version: str, s
     result = world.run("vault", FAKE_VERSION=version)
     assert result.returncode == status
     assert (world.recorded() == "") == bool(status)
+
+
+@pytest.mark.parametrize(
+    ("mode", "message", "status", "expected"),
+    [
+        ("vault", "Duplicate object found in destination - ignoring", 0, 1),
+        ("vault", "Duplicate object found in source - ignoring", 0, 1),
+        ("vault", "Duplicate directory found in destination - ignoring", 0, 1),
+        ("vault", "Duplicate object found in destination - ignoring", 7, 7),
+        ("documents", "Duplicate object found in destination - ignoring", 0, 0),
+        ("vault", "ordinary sync message", 0, 0),
+        ("vault", "ordinary sync message", 7, 7),
+    ],
+)
+def test_duplicate_vault_entries_fail_without_hiding_output_or_rclone_errors(
+    world: World, mode: str, message: str, status: int, expected: int
+) -> None:
+    stdout, stderr = "ordinary stdout\n", f"NOTICE: folder/note.md: {message}\nlast stderr\n"
+    done = world.run(mode, FAKE_STDOUT=stdout, FAKE_STDERR=stderr, FAKE_EXIT=str(status))
+    assert done.stdout == stdout and done.stderr == stderr
+    assert done.returncode == expected
+    assert world.recorded().startswith("bisync\n")
+    assert not list(world.state.glob("output.*"))
+
+
+@pytest.mark.parametrize("args", [(), ("--area", "fields/demo")])
+@pytest.mark.parametrize("base", ["fields/demo/x.md", "other/x.md", None])
+def test_numbered_drive_copy_needs_its_base_beside_it(
+    tmp_path: Path, args: tuple[str, ...], base: str | None
+) -> None:
+    vault = tmp_path / "vault"
+    copy = vault / "fields/demo/x (1).md"
+    copy.parent.mkdir(parents=True)
+    copy.write_text("# Copy with unique text\n")
+    if base:
+        path = vault / base
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# Base\n")
+    before = {p: p.read_bytes() for p in vault.rglob("*.md")}
+    done = lint_vault(vault, *args)
+    paired = base == "fields/demo/x.md"
+    assert done.returncode == int(paired), done.stdout
+    assert ("fields/demo/x (1).md" in done.stdout) == paired
+    if paired:
+        assert "compare with fields/demo/x.md" in done.stdout
+        assert "candidate" in done.stdout and "keep both" in done.stdout
+    assert "git merge-file" not in done.stdout and "remove" not in done.stdout
+    assert {p: p.read_bytes() for p in vault.rglob("*.md")} == before
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "reported"),
+    [
+        ("x (12).pdf", (), True),
+        ("nested/x (2).md", ("--area", "fields/demo"), True),
+        ("nested/x (2).md", ("--area", "fields/demo", "--shallow"), False),
+        ("x (2).md", ("--area", "fields/demo", "--shallow"), True),
+        (".hidden/x (1).md", (), False),
+        ("x (0).md", (), False),
+        ("x (draft).md", (), False),
+    ],
+)
+def test_numbered_copy_selection_respects_visibility_and_scope(
+    tmp_path: Path, name: str, args: tuple[str, ...], reported: bool
+) -> None:
+    vault = tmp_path / "vault"
+    copy = vault / "fields/demo" / name
+    copy.parent.mkdir(parents=True)
+    copy.write_text("copy\n")
+    copy.with_name("x" + copy.suffix).write_text("base\n")
+    done = lint_vault(vault, *args)
+    assert done.returncode == int(reported), done.stdout
+    assert (str(copy.relative_to(vault)) in done.stdout) == reported
+
+
+@pytest.mark.parametrize("args", [(), ("--area", "area")])
+@pytest.mark.parametrize("base_exists", [False, True])
+def test_numbered_conflict_name_never_gets_conflict_merge_guidance(
+    tmp_path: Path, args: tuple[str, ...], base_exists: bool
+) -> None:
+    vault = tmp_path / "vault"
+    area = vault / "area"
+    area.mkdir(parents=True)
+    copy = "area/x.sync-conflict-drive1 (1).md"
+    (vault / copy).write_text("numbered copy\n")
+    if base_exists:
+        (area / "x.sync-conflict-drive1.md").write_text("conflict copy\n")
+    done = lint_vault(vault, *args)
+    assert f"  {copy}\n" not in done.stdout
+    assert f"{copy}: conflict copy" not in done.stdout
+    assert (f"{copy}: numbered copy candidate" in done.stdout) == base_exists
+    assert done.returncode == int(base_exists)
+
+
+@pytest.mark.parametrize("args", [(), ("--area", "area")])
+def test_extensionless_numbered_note_keeps_its_real_conflict_report(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    vault = tmp_path / "vault"
+    (vault / "area").mkdir(parents=True)
+    copy = "area/Plan (2).sync-conflict-linux1"
+    (vault / copy).write_text("older note\n")
+    done = lint_vault(vault, *args)
+    assert done.returncode == 1 and copy in done.stdout
+    assert "numbered copy candidate" not in done.stdout

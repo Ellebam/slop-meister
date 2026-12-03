@@ -1,85 +1,33 @@
 """Installation snapshots selected action payloads in both workspace shapes."""
 
-from contextlib import redirect_stderr, redirect_stdout
-import io
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from slopmeister.install import snapshot
+from slopmeister.install.check import state_directory
+from slopmeister.install.models import InstallRequest
+from slopmeister.install.prepare import prepare
 from slopmeister.install.service_actions import SHEBANG
+from slopmeister.session.verify import snapshot as files
 from tests.integration.install.helpers import ROOT, profile, unlock_deliveries
-from tests.support.repos import git, scratch_repo
-
-CODEX = Path.home() / ".local/bin/codex"
-SAFE_ENV = ("PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
-
-
-def _fixture(tmp_path, shape, selected="jira-read"):
-    home = tmp_path / "home"
-    private = home / ".config/slopmeister/access/example-app"
-    private.mkdir(parents=True)
-    actions = [selected] if isinstance(selected, str) else selected
-    for action in {value.replace("-write", "-read") for value in actions}:
-        config = private / (action + ".json")
-        config.write_text(json.dumps(profile("example-app") | {"action": action}))
-        config.chmod(0o600)
-    declarations = tmp_path / "plots/example-app"
-    declarations.mkdir(parents=True)
-    declaration = (
-        '[plot]\nbase="code"\n[target]\ntasks="manual"\n'
-        f'service_actions={json.dumps(actions)}\n[target.repository]\ncommit="allow"\n'
-        "[slots]\nnone=true\n"
-    )
-    (declarations / "plot.toml").write_text(declaration)
-    env = {key: os.environ[key] for key in SAFE_ENV if key in os.environ} | {
-        "HOME": str(home),
-        "PLOT_DECLARATIONS": str(declarations.parent),
-        "XDG_STATE_HOME": str(tmp_path / "state"),
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_NOSYSTEM": "1",
-    }
-    if shape == "directory":
-        return tmp_path / "workspace", "--directory", env
-    repo = scratch_repo(tmp_path / "repo")
-    workspace = repo / ".worktrees/subject"
-    git(repo, "worktree", "add", "-q", "-b", "subject", str(workspace))
-    return workspace, "--prepare", env
-
-
-def _command(env, *args, ok=True, admission_error=None):
-    from slopmeister.cli import main
-
-    codex = Path(env["HOME"]) / ".local/bin/codex"
-    if not codex.is_symlink():
-        codex.parent.mkdir(parents=True, exist_ok=True)
-        codex.symlink_to(CODEX)
-    stdout, stderr = io.StringIO(), io.StringIO()
-    with (
-        patch.dict(os.environ, env, clear=True),
-        patch("slopmeister.install.prepare.admit", side_effect=admission_error),
-        redirect_stdout(stdout),
-        redirect_stderr(stderr),
-    ):
-        code = main(["install", *args])
-    result = SimpleNamespace(returncode=code, stdout=stdout.getvalue(), stderr=stderr.getvalue())
-    assert (result.returncode == 0) == ok, result.stderr + result.stdout
-    return result
+from tests.support.installed_actions import _command, _fixture
+from tests.support.repos import git
 
 
 def _assert_payload(workspace):
     assert "approvals_reviewer" not in (workspace / ".codex/config.toml").read_text()
     instructions = (workspace / "AGENTS.md").read_text()
-    assert "Codex sessions use `on-request` with an automatic reviewer" in instructions
-    assert "An automatic review decision is not operator approval" in instructions
+    assert "taps approve. In an unattended launch no client menu appears." in instructions
+    assert "In an ask-first launch the client's own approval comes first" in instructions
     assert "operator as reviewer" not in instructions
     settings = json.loads((workspace / ".claude/access-settings.json").read_text())
-    assert any("jira-read/entry.py" in rule for rule in settings["permissions"]["allow"])
-    assert not any("jira-read/entry.py" in rule for rule in settings["permissions"].get("ask", []))
+    reader = "service-actions/jira-read/entry.py"
+    assert any(reader in rule for rule in settings["permissions"]["allow"])
+    assert not any("service-actions" in rule for rule in settings["permissions"].get("ask", []))
     for tool in ("codex", "claude"):
         delivered = workspace / ("." + tool) / "service-actions/jira-read"
         assert (delivered / "service_actions/openssl.cnf").is_file()
@@ -191,9 +139,9 @@ def test_declared_write_prepares_with_native_gates_for_both_tools(tmp_path, shap
             entry = workspace / tool / "service-actions" / selected / "entry.py"
             assert entry.is_file() and entry.stat().st_mode & 0o777 == 0o444
             assert entry.with_name("native_tool.py").is_file()
-        assert f"mcp__{selected.replace('-', '_')}__run" in settings["permissions"]["ask"]
-        assert f"[mcp_servers.{selected.replace('-', '_')}.tools.run]" in config
-        assert 'approval_mode="prompt"' in config
+        assert not any("service-actions" in rule for rule in settings["permissions"].get("ask", []))
+        assert f"[mcp_servers.{selected.replace('-', '_')}]" in config
+        assert "approval_mode" not in config
     finally:
         unlock_deliveries(tmp_path)
 
@@ -222,5 +170,61 @@ def test_named_atlassian_plot_delivers_all_four_selected_actions(tmp_path):
         for selected in actions:
             suffix = "/entry.py" if selected.endswith("-read") else "/native_tool.py"
             assert "/" + selected + suffix in (rules if selected.endswith("-read") else config)
+    finally:
+        unlock_deliveries(tmp_path)
+
+
+def _earlier_release(workspace, gate):
+    """An earlier release's install, verified by the snapshot that release saved."""
+    gate.chmod(0o644)
+    gate.write_bytes(b"# earlier release\n")
+    gate.chmod(0o444)
+    state_file = state_directory(workspace)[0] / "state.json"
+    state = json.loads(state_file.read_text())
+    state["files"] = files(workspace, state["roots"])
+    state_file.write_text(json.dumps(state))
+
+
+@pytest.mark.parametrize("shape", ["directory", "worktree"])
+def test_redispatch_refresh_replaces_an_earlier_release_install(tmp_path, shape):
+    """Bug: a redispatch keeps the write gate an earlier release installed, so its tools fail."""
+    workspace, action, env = _fixture(tmp_path, shape, "jira-write")
+    try:
+        _command(env, action, "example-app", str(workspace))
+        gate = workspace / ".claude/service-actions/jira-write/service_actions/native_gate.py"
+        current = gate.read_bytes()
+        _earlier_release(workspace, gate)
+        _command(env, "--check", "example-app", str(workspace))
+        request = InstallRequest("--check", "example-app", str(workspace), None, [], refresh=True)
+        with patch.dict(os.environ, env, clear=True), patch("slopmeister.install.prepare.admit"):
+            prepare(request)
+        assert gate.read_bytes() == current
+        assert gate.stat().st_mode & 0o777 == 0o444
+        assert gate.parent.stat().st_mode & 0o777 == 0o555
+        _command(env, "--check", "example-app", str(workspace))
+        if shape == "worktree":
+            assert not git(workspace, "status", "--porcelain")
+    finally:
+        unlock_deliveries(tmp_path)
+
+
+def test_failed_refresh_keeps_the_verified_install(tmp_path):
+    """Bug: a write error during refresh removes the install and blocks every later redispatch."""
+    workspace, action, env = _fixture(tmp_path, "worktree", "jira-write")
+    try:
+        _command(env, action, "example-app", str(workspace))
+        gate = workspace / ".claude/service-actions/jira-write/service_actions/native_gate.py"
+        _earlier_release(workspace, gate)
+        request = InstallRequest("--check", "example-app", str(workspace), None, [], refresh=True)
+        failing = patch("slopmeister.install.workspace.write_file", side_effect=OSError("full"))
+        with patch.dict(os.environ, env, clear=True), patch("slopmeister.install.prepare.admit"):
+            with failing, pytest.raises(OSError):
+                prepare(request)
+            assert gate.read_bytes() == b"# earlier release\n"
+            assert gate.parent.stat().st_mode & 0o777 == 0o555
+            _command(env, "--check", "example-app", str(workspace))
+            assert not git(workspace, "status", "--porcelain")
+            prepare(request)
+        assert b"earlier release" not in gate.read_bytes()
     finally:
         unlock_deliveries(tmp_path)

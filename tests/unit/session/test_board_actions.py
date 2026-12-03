@@ -17,7 +17,9 @@ PUSH = {
     "target": {"directory": "/work/repo", "remote": REMOTE, "branch": "task-1", "head": HEAD},
 }
 COMMIT_TARGET = {"directory": "/work/repo", "branch": "task-1", "head": HEAD, "tree": "d" * 40}
-PUSH_COMMAND = "python3 /work/repo/.claude/skills/ship/scripts/ship.py --push-only --cwd /work/repo"
+PUSH_COMMAND = (
+    "python3 /work/repo/.claude/skills/deliver/scripts/deliver.py --push-only --cwd /work/repo"
+)
 GITHUB = {"forge": "github", "repository": "github.com/owner/repo", "pull_request": 7}
 MERGE = {
     "kind": "merge",
@@ -154,99 +156,6 @@ def test_merge_shows_its_base_branch_and_a_retarget_approves_nothing(config, tmp
     assert code == 1 and printed["approved"] is None
 
 
-def private_body(folder: Path, text: str) -> Path:
-    body = folder / "body.md"
-    body.write_text(text)
-    body.chmod(0o600)
-    return body
-
-
-@pytest.mark.parametrize(
-    "folder_mode,file_mode,reason",
-    [
-        (0o700, 0o600, ""),
-        (0o700, 0o620, "unsafe body file, another account can write"),
-        (0o700, 0o602, "unsafe body file, another account can write"),
-        (0o770, 0o600, "unsafe body file, another account can write"),
-        (0o1770, 0o600, "unsafe body file, another account can write"),
-    ],
-    ids=["private", "group-file", "world-file", "group-folder", "own-sticky-folder"],
-)
-def test_body_file_another_account_can_change_is_refused(tmp_path, folder_mode, file_mode, reason):
-    """Bug: the command reads the body file after pickup, so another account could swap the text."""
-    folder = tmp_path / "scratch"
-    folder.mkdir()
-    body = private_body(folder, "Ready.\n")
-    body.chmod(file_mode)
-    folder.chmod(folder_mode)
-    pressed = {"target": {"body_file": str(body)}, "text": "Ready.\n"}
-    assert board_actions.body_differs(pressed).startswith(reason)
-    assert bool(board_actions.body_differs(pressed)) == bool(reason)
-
-
-@pytest.mark.parametrize(
-    "changed", [b"First line\r\nSecond line\n", b"First line\nSecond line\r\n"]
-)
-def test_changed_line_endings_in_the_body_file_approve_nothing(config, tmp_path, capsys, changed):
-    """The forge client sends the file bytes, so a carriage return is a change, also the last."""
-    body = private_body(tmp_path, "First line\nSecond line\n")
-    target = GITHUB | {"body_file": str(body)}
-    comment = {"kind": "pr-comment", "target": target, "text": "First line\nSecond line\n"}
-    number = post(config, comment)
-    assert press(config, number, action="1").status == 303
-    body.write_bytes(changed)
-    code, printed = pickup(tmp_path, capsys, number, comment, "--once")
-    assert code == 1 and printed["approved"] is None
-
-
-def test_changed_body_file_or_pull_request_approves_nothing(config, tmp_path, capsys):
-    body = private_body(tmp_path, "Ready for review.\n")
-    target = GITHUB | {
-        "updated_at": "2026-11-25T10:00:00Z",
-        "title": "Add buttons",
-        "body_file": str(body),
-    }
-    update = {"kind": "pr-update", "target": target, "text": "Ready for review.\n"}
-    number = post(config, update)
-    assert press(config, number, action="1").status == 303
-    later = update | {"target": target | {"updated_at": "2026-11-25T10:05:00Z"}}
-    assert pickup(tmp_path, capsys, number, later, "--once")[0] == 1
-    number = post(config, update)
-    assert press(config, number, action="1").status == 303
-    body.write_text("Something else.\n")
-    code, printed = pickup(tmp_path, capsys, number, update, "--once")
-    assert code == 1 and printed["approved"] is None
-
-
-def test_title_update_keeps_an_empty_description(config, tmp_path, capsys):
-    """Bug: an empty new body was refused, so a title change could not keep an empty description."""
-    body = private_body(tmp_path, "")
-    target = GITHUB | {
-        "updated_at": "2026-11-25T10:00:00Z",
-        "title": "Add buttons",
-        "body_file": str(body),
-    }
-    update = {"kind": "pr-update", "target": target, "text": ""}
-    number = post(config, update)
-    headers = {board_service.LOGIN_HEADER: OPERATOR, "X-Forwarded-For": "192.0.2.3"}
-    assert "the description becomes empty" in page(config, "GET", "/", headers).text
-    assert press(config, number, action="1").status == 303
-    code, printed = pickup(tmp_path, capsys, number, update, "--once")
-    assert code == 0 and printed["approved"]["command"].endswith(f"--body-file {body}")
-
-
-def test_body_file_with_text_beyond_the_read_limit_approves_nothing(config, tmp_path, capsys):
-    """Padding past the limit must not hide a tail the operator never saw."""
-    body = private_body(tmp_path, "Shown.\n")
-    target = GITHUB | {"body_file": str(body)}
-    comment = {"kind": "pr-comment", "target": target, "text": "Shown.\n"}
-    number = post(config, comment)
-    assert press(config, number, action="1").status == 303
-    body.write_text("Shown." + " " * board_actions.MAX_BODY + "Unshown.\n")
-    code, printed = pickup(tmp_path, capsys, number, comment, "--once")
-    assert code == 1 and printed["approved"] is None
-
-
 def test_plain_read_and_plain_pickup_reveal_no_press(config, tmp_path, capsys):
     number = post(config, PUSH)
     assert press(config, number, action="1").status == 303
@@ -273,22 +182,6 @@ def test_take_without_a_matching_expect_reveals_no_press(config):
         assert answer["matched"] is None and "value" not in answer and "source" not in answer
         with pytest.raises(board_store.Refused):
             board_store.read(store, (RUN, ""), number)
-
-
-def test_take_match_is_no_approval_until_pickup_checks_the_body_file(config, tmp_path):
-    """Another reader of the take must not treat a match as approval of a changed body."""
-    body = private_body(tmp_path, "Ready.\n")
-    comment = {
-        "kind": "pr-comment",
-        "target": GITHUB | {"body_file": str(body)},
-        "text": "Ready.\n",
-    }
-    number = post(config, comment)
-    assert press(config, number, action="1").status == 303
-    body.write_text("Changed.\n")
-    request = {"number": number, "expect": comment}
-    answer = board_service.AGENT["take"](Path(config["store"]), (RUN, ""), request)["answer"]
-    assert "approved" not in answer and answer["matched"]["kind"] == "pr-comment"
 
 
 def test_expect_on_an_ordinary_question_keeps_its_answer(config, tmp_path, capsys):
@@ -352,6 +245,86 @@ def test_each_kind_gets_its_one_fixed_command(config, action, command):
     number = post(config, action)
     listed = board_store.read(Path(config["store"]), (RUN, ""), number)["actions"]
     assert [item["command"] for item in listed] == [command]
+
+
+@pytest.mark.parametrize(("skill", "entry"), [("ship", "ship.py"), ("deliver", "deliver.py")])
+def test_push_names_the_helper_its_session_holds(tmp_path, skill, entry):
+    """Bug: a session launched before the rename gets an approved push for a helper it lacks."""
+    helper = tmp_path / ".claude/skills" / skill / "scripts" / entry
+    helper.parent.mkdir(parents=True)
+    helper.write_text("")
+    action = {"kind": "push", "target": PUSH["target"] | {"directory": str(tmp_path)}}
+    assert board_actions.command(action).startswith(f"python3 {helper} --push-only")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        {"actions": [PUSH | {"kind": "deploy"}]},
+        {"actions": [PUSH | {"command": "git push --force"}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"branch": "+main"}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"branch": "-f"}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"branch": "task.lock"}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"mirror": REMOTE}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"remote": "origin"}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"remote": "https://u:t@x.com/o/r"}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"remote": f"{REMOTE}\n{REMOTE}"}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"directory": "/work/\ud800"}}]},
+        {"actions": [PUSH | {"kind": ["push"]}]},
+        {"actions": [MERGE | {"target": MERGE["target"] | {"base": "main"}}]},
+        {"actions": [MERGE | {"target": MERGE["target"] | {"repository": 7}}]},
+        {"actions": [PUSH | {"target": PUSH["target"] | {"directory": "relative"}}]},
+        {"actions": [PUSH | {"text": "unexpected"}]},
+        {"actions": [MERGE | {"target": MERGE["target"] | {"pull_request": "7; rm"}}]},
+        {"actions": [{"kind": "commit", "target": COMMIT_TARGET, "text": "a\nb"}]},
+        {"actions": [MERGE | {"target": MERGE["target"] | {"forge": "gitea"}}]},
+        {"actions": [MERGE | {"target": MERGE["target"] | {"repository": "owner/repo"}}]},
+        {"actions": [MERGE | {"target": MERGE["target"] | {"repository": "github.com/a/b/c"}}]},
+        {"actions": [MERGE | {"target": GITLAB | {"repository": "gitlab.example.com/g/../p"}}]},
+        {
+            "actions": [
+                {"kind": "pr-comment", "target": GITLAB | {"body_file": "/w/c"}, "text": "/merge"}
+            ]
+        },
+        {"actions": [GITLAB_UPDATE | {"text": "Ready.\n  /approve"}]},
+        {"actions": [PUSH], "options": ["Yes", "No"]},
+        {"actions": [PUSH], "input": {"type": "number", "min": 1, "max": 5}},
+        {"actions": [PUSH] * 4},
+        {"actions": []},
+    ],
+    ids=[
+        "unknown-kind",
+        "command-field",
+        "refspec-branch",
+        "option-branch",
+        "lock-branch",
+        "extra-target-key",
+        "remote-name",
+        "remote-password",
+        "two-push-urls",
+        "unpaired-surrogate-path",
+        "list-kind",
+        "base-branch-name",
+        "number-repository",
+        "relative-directory",
+        "push-text",
+        "pull-request-text",
+        "two-line-commit",
+        "unknown-forge",
+        "repository-without-host",
+        "github-nested-path",
+        "dot-dot-segment",
+        "gitlab-comment-quick-action",
+        "gitlab-description-quick-action",
+        "with-options",
+        "with-input",
+        "too-many",
+        "none",
+    ],
+)
+def test_post_refuses_a_widened_or_malformed_action(config, question):
+    with pytest.raises(board_store.Refused):
+        board_store.post(Path(config["store"]), (RUN, ""), QUESTION | question)
 
 
 def test_page_shows_exact_text_escaped_and_the_answer(config):

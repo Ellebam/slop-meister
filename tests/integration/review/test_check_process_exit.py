@@ -14,7 +14,6 @@ from slopmeister.review import check
 from slopmeister.review import run as review_run
 from slopmeister.review.schema import CrossToolReviewError
 from slopmeister.slots import tester
-from tests.integration.review.test_check_slots import borrowed as borrowed
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin", reason="macOS process inspection exit race"
@@ -97,7 +96,7 @@ def test_timeout_with_exited_process_releases_only_a_verified_slot(
     finally:
         for process in processes:
             if process.returncode is None:
-                jobs.stop_group(process, anchored=True)
+                jobs.stop_group(process)
         if (data / tester.RECORD).exists():
             tester.recover(data, repo.parent.parent, "1")
         assert not (data / tester.RECORD).exists()

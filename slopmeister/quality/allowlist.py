@@ -47,7 +47,8 @@ def _entry(item: dict) -> Entry:
         raise SlopmeisterError(f"{FILE_NAME}: entry {item.get('path')} lacks {missing or 'text'}")
     if item["target"] >= item["ceiling"]:
         raise SlopmeisterError(f"{FILE_NAME}: {item['path']} target must be below its ceiling")
-    limit = DOCUMENT_WORDS if item["metric"] == "document_words" else HARD_MAX_LINES
+    words = item["metric"] in ("document_words", "loaded_words")
+    limit = DOCUMENT_WORDS if words else HARD_MAX_LINES
     if item["target"] > limit:
         raise SlopmeisterError(f"{FILE_NAME}: {item['path']} target must not exceed {limit}")
     return Entry(**{field: item[field] for field in FIELDS})
@@ -68,6 +69,11 @@ def apply(violations: list[Violation], entries: list[Entry]) -> tuple[list[Viola
             notes.append(
                 f"{entry.path}: {entry.metric} {entry.symbol} reached its target, "
                 f"set ceiling to {violation.value} and choose a lower target"
+            )
+        elif violation.value < entry.ceiling:
+            notes.append(
+                f"{entry.path}: {entry.metric} {entry.symbol} shrank, "
+                f"set ceiling to {violation.value}"
             )
     for entry in entries:
         if entry not in used:

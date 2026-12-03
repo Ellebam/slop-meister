@@ -54,6 +54,15 @@ def window(response: dict, start: int, limit: int) -> dict:
     }
 
 
+def consistent(pagination: dict, start: int) -> None:
+    total = pagination["total"]
+    end = start + pagination["returned"]
+    if total is not None and (
+        not pagination["has_more"] and end != total or pagination["has_more"] and end >= total
+    ):
+        raise ValueError("RESPONSE_INVALID")
+
+
 def version(content: dict, identity: str, number: int | None = None) -> dict:
     value = content.get("version") if isinstance(content, dict) else None
     actual = value.get("number") if isinstance(value, dict) else None

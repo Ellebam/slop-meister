@@ -9,7 +9,7 @@ import pytest
 from slopmeister.errors import SlopmeisterError
 from slopmeister.slots import allocation, down, leftover
 from slopmeister.threads import occupants
-from tests.unit.slots.test_allocation import slot_identity
+from tests.support.slot_claims import slot_identity
 
 FORCED = down.Request("repo", "scratch", "scratch-one", True, "1")
 
@@ -115,3 +115,16 @@ def test_git_inventory_keeps_a_locked_worktree_without_its_git_link(tmp_path, mo
     with pytest.raises(SlopmeisterError, match="locked working tree"):
         leftover.remove(worktree, "rerun")
     assert worktree.is_dir()
+
+
+def test_forget_unregisters_its_stand_in_even_when_orca_deleted_only_the_directory(
+    tmp_path, monkeypatch
+):
+    """Bug: a half-failed Orca removal left the stand-in registered and every retry refused."""
+    calls = []
+    done = subprocess.CompletedProcess([], 0, "", "")
+    monkeypatch.setattr(allocation, "run", lambda argv, **kwargs: calls.append(argv) or done)
+    monkeypatch.setattr(leftover.terminal, "forget", lambda key: False)
+    worktree = tmp_path / ".worktrees/gone"
+    assert not leftover.forget(worktree, tmp_path, "r1")
+    assert calls[-1] == ["git", "-C", str(tmp_path), "worktree", "remove", "--force", str(worktree)]

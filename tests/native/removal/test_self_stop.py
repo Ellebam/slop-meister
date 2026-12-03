@@ -6,15 +6,7 @@ import subprocess
 
 import pytest
 
-from tests.native.removal.test_example_app_remove import (
-    REPORT,
-    WORKER,
-    _ps,
-    _stop_owned,
-    _until,
-    _worker,
-    _world,
-)
+from tests.support.removal_process import REPORT, WORKER, _ps, _stop_owned, _until, _worker, _world
 from tests.support.repos import git
 
 

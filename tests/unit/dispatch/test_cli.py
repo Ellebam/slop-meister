@@ -61,17 +61,22 @@ def test_launch_line_quotes_workspace_arguments_and_kickoff(tmp_path):
     assert ' -- "$(cat ' in line and "kick off" in line
 
 
-def test_codex_dispatcher_pins_approval_policy_and_reviewer(tmp_path, monkeypatch):
+def test_dispatchers_keep_the_native_approval_boundary(tmp_path, monkeypatch):
     """Bug: a dispatcher inherits permissive approval settings unlike its worker."""
     executable = tmp_path / ".local/bin/codex"
     executable.parent.mkdir(parents=True)
     executable.write_text("#!/bin/sh\nexit 0\n")
     executable.chmod(0o755)
     monkeypatch.setattr(command.Path, "home", lambda: tmp_path)
-    args = command.prefix(command.Settings("codex", "", ""), tmp_path / "workspace")
-    pins = [args[index + 1] for index, value in enumerate(args[:-1]) if value == "-c"]
+    monkeypatch.setattr(command.shutil, "which", lambda _name: "/bin/claude")
+    codex = command.prefix(command.Settings("codex", "", ""), tmp_path / "workspace")
+    claude = command.prefix(command.Settings("claude", "", ""), tmp_path / "workspace")
+    pins = [codex[index + 1] for index, value in enumerate(codex[:-1]) if value == "-c"]
     assert pins.count('approval_policy="on-request"') == 1
     assert pins.count('approvals_reviewer="auto_review"') == 1
+    assert "--dangerously-bypass-approvals-and-sandbox" not in codex
+    assert "--dangerously-skip-permissions" not in claude
+    assert claude[claude.index("--permission-mode") + 1] == "auto"
 
 
 def _guard(monkeypatch, path) -> None:
@@ -112,7 +117,12 @@ def test_codex_launch_reaches_execute_without_daemon_preflight(tmp_path, monkeyp
     assert called == [(tmp_path, ["tool"], "text")]
 
 
-def test_open_uses_orca_without_preparing_in_the_callers_session(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("argument", "name"), [("phone-claude", "phone-claude"), ("--host-name", "mac-claude")]
+)
+def test_open_uses_orca_without_preparing_in_the_callers_session(
+    tmp_path, monkeypatch, capsys, argument, name
+):
     """Bug: phone bootstrap replaced its own Claude session with the dispatcher."""
     from types import SimpleNamespace
 
@@ -120,6 +130,10 @@ def test_open_uses_orca_without_preparing_in_the_callers_session(tmp_path, monke
     runnable.write_text("")
     runnable.chmod(0o755)
     _guard(monkeypatch, runnable)
+    host_file = tmp_path / ".config/slopmeister/host"
+    host_file.parent.mkdir(parents=True)
+    host_file.write_text("mac\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(cli, "_process_exists", lambda pattern: False)
     monkeypatch.setattr(cli, "_prepare", lambda settings: pytest.fail("prepared in caller"))
     calls = []
@@ -133,8 +147,9 @@ def test_open_uses_orca_without_preparing_in_the_callers_session(tmp_path, monke
         ),
         raising=False,
     )
-    assert cli.main(["--open", "claude", "phone-claude"]) == 0
+    assert cli.main(["--open", "claude", argument]) == 0
     assert [name for name, _ in calls] == ["register", "create"]
+    assert calls[1][1][1] == f"{name} dispatcher" and name in calls[1][1][2]
     assert "term_fixture" in capsys.readouterr().out
 
 
@@ -287,9 +302,10 @@ def test_printed_dispatch_line_keeps_the_prepared_vault(tmp_path, monkeypatch, c
     assert cli.main(["claude", ""]) == 0
     printed = capsys.readouterr().out.splitlines()
     line = next(row for row in printed if " && exec " in row)
-    shell = {"PATH": "/usr/bin:/bin", "SLOPMEISTER_VAULT": str(tmp_path / "other")}
-    result = subprocess.run(["sh", "-c", line], capture_output=True, text=True, env=shell)
-    assert result.stdout.splitlines()[:1] == ([str(selected)] if granted else [])
+    words = shlex.split(line.partition(" && exec ")[2])
+    start = words.index("env") + 1
+    chosen = [f"SLOPMEISTER_VAULT={selected}"] if granted else ["-u", "SLOPMEISTER_VAULT"]
+    assert words[start : start + len(chosen)] == chosen
 
 
 @pytest.mark.parametrize("selection", ["selected", "none", "missing"])
@@ -322,10 +338,23 @@ def test_open_carries_the_callers_vault_into_orca(tmp_path, monkeypatch, selecti
         return
     assert cli._open(settings) == 0
     line = shlex.split(created[0])[2]
-    probe = line.replace("'task' 'dispatch' '--'", "'printenv' 'SLOPMEISTER_VAULT' #")
-    assert probe != line
-    terminal = {"PATH": "/usr/bin:/bin", "SLOPMEISTER_VAULT": str(tmp_path / "terminal")}
-    result = subprocess.run(["sh", "-c", probe], capture_output=True, text=True, env=terminal)
-    assert result.stdout.strip() == (
-        str((tmp_path / "selected").resolve()) if selection == "selected" else ""
+    words = shlex.split(line.partition(" && ")[2])
+    chosen = (
+        [f"SLOPMEISTER_VAULT={(tmp_path / 'selected').resolve()}"]
+        if selection == "selected"
+        else ["-u", "SLOPMEISTER_VAULT"]
     )
+    assert words[: 1 + len(chosen)] == ["env", *chosen]
+
+
+def test_codex_dispatcher_pins_approval_policy_and_reviewer(tmp_path, monkeypatch):
+    """Bug: a dispatcher inherits permissive approval settings unlike its worker."""
+    executable = tmp_path / ".local/bin/codex"
+    executable.parent.mkdir(parents=True)
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o755)
+    monkeypatch.setattr(command.Path, "home", lambda: tmp_path)
+    args = command.prefix(command.Settings("codex", "", ""), tmp_path / "workspace")
+    pins = [args[index + 1] for index, value in enumerate(args[:-1]) if value == "-c"]
+    assert pins.count('approval_policy="on-request"') == 1
+    assert pins.count('approvals_reviewer="auto_review"') == 1

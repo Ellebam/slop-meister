@@ -25,9 +25,17 @@ class Installed:
 def environment(tmp_path: Path) -> dict[str, str]:
     home = tmp_path / "home"
     home.mkdir()
+    plots = tmp_path / "plots"
+    shutil.copytree(ROOT / "plots", plots)
+    self_plot = plots / "example-app/plot.toml"
+    # A selected service action needs the host's op and Python, which portable checks lack.
+    source = self_plot.read_text().replace('service_actions = ["asc-read"]\n', "")
+    assert "service_actions" not in source
+    self_plot.write_text(source)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(
         HOME=str(home),
+        PLOT_DECLARATIONS=str(plots),
         XDG_STATE_HOME=str(tmp_path / "state"),
         GIT_CONFIG_GLOBAL=str(tmp_path / "gitconfig"),
         GIT_CONFIG_NOSYSTEM="1",
@@ -79,17 +87,17 @@ def worktree(repo: Path, name: str) -> Path:
     return path
 
 
-def prepared(tmp_path: Path, permission: str = "allow", shipping: str = "allow") -> Installed:
+def prepared(
+    tmp_path: Path, permission: str = "allow", shipping: str = "allow", unattended: bool = False
+) -> Installed:
     env = environment(tmp_path)
     repo = project(tmp_path / "project")
     target = "example-app"
-    if permission == "deny" or shipping == "deny":
-        plots = tmp_path / "plots"
-        source = (ROOT / "plots/example-app/plot.toml").read_text()
-        source = source.replace('commit = "allow"', f'commit = "{permission}"')
-        source = source.replace('shipping = "allow"', f'shipping = "{shipping}"')
-        write(plots, "example-app/plot.toml", source)
-        env["PLOT_DECLARATIONS"] = str(plots)
+    self_plot = tmp_path / "plots/example-app/plot.toml"
+    source = self_plot.read_text().replace('commit = "allow"', f'commit = "{permission}"')
+    if unattended:
+        source = source.replace("[target]\n", "[target]\nunattended = true\n", 1)
+    self_plot.write_text(source.replace('shipping = "allow"', f'shipping = "{shipping}"'))
     workspace = worktree(repo, "worker-" + permission + "-" + shipping)
     baseline = git(repo, "rev-parse", "HEAD").strip()
     install(env, "--prepare", target, str(workspace))

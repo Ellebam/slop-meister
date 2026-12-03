@@ -7,7 +7,7 @@ from slopmeister.claims import evidence
 from slopmeister.errors import SlopmeisterError
 
 
-def _receipt(worktree: Path, root: Path | None = None) -> Path | None:
+def receipt(worktree: Path, root: Path | None = None) -> Path | None:
     """The association lives in the repository's metadata, also once the worktree lost its link."""
     root = root or worktree.parent.parent
     for pointer in (root / ".git").glob("worktrees/*/gitdir"):
@@ -30,18 +30,19 @@ def _receipt(worktree: Path, root: Path | None = None) -> Path | None:
 
 def refuse(worktree: Path, target: str, root: Path | None = None) -> None:
     try:
-        path = _receipt(worktree, root)
+        path = receipt(worktree, root)
         saved = evidence.read(path) if path and (path.exists() or path.is_symlink()) else None
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         raise SlopmeisterError(
             f"cannot read the issue association of {worktree}, refusing: {error}"
         ) from error
     # Any phase but the two finished ones keeps the worktree, an unknown one may hide an owner.
-    if saved is not None and saved.get("phase") not in ("released", "closed"):
-        root = worktree.parent.parent
-        raise SlopmeisterError(
-            f"worktree {worktree} still holds the claim on issue {saved.get('issue')} "
-            f"(phase {saved.get('phase')}), refusing. Harvest the task or release the claim: "
-            f"task plot-session -- {root} {target} {worktree.name} --abandon "
-            "--handoff <absolute-task-notes> --tool <tool>"
-        )
+    if saved is None or saved.get("phase") in ("released", "closed"):
+        return
+    root = worktree.parent.parent
+    raise SlopmeisterError(
+        f"worktree {worktree} still holds the claim on issue {saved.get('issue')} "
+        f"(phase {saved.get('phase')}), refusing. Harvest the task, or release the claim: "
+        f"task plot-session -- {root} {target} {worktree.name} --abandon "
+        "--handoff <absolute-task-notes> --tool <tool>"
+    )

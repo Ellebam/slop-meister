@@ -5,12 +5,19 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 import dataclasses
+import os
 from pathlib import Path
 import sys
 import time
 
 from slopmeister.review import check
-from slopmeister.review.config import ReviewerConfig, command_timeout_seconds, load_config
+from slopmeister.review.config import (
+    DEFAULT_CONFIG_PATH,
+    STRONG_EFFORTS,
+    ReviewerConfig,
+    command_timeout_seconds,
+    load_config,
+)
 from slopmeister.review.process import stderr_tail_log
 from slopmeister.review.prompt import ReviewTarget
 from slopmeister.review.redact import sanitize_text
@@ -55,7 +62,16 @@ def _config(args: argparse.Namespace, direction: ReviewDirection) -> ReviewerCon
         for key, value in (("model", args.model), ("effort", args.effort))
         if value
     }
-    return dataclasses.replace(config, **updates)
+    chosen = dataclasses.replace(config, **updates)
+    model, effort = chosen.for_direction(direction)
+    # An independent review always runs on the strong tier, judged by the committed defaults.
+    if config.tier_of(model) != "strong" or effort not in STRONG_EFFORTS:
+        raise _refuse(
+            f"a review runs on the strong tier, got model '{model}' and effort '{effort}'; "
+            f"use a strong model from {DEFAULT_CONFIG_PATH.name} and effort "
+            + ", ".join(STRONG_EFFORTS)
+        )
+    return chosen
 
 
 def _refuse(message: str) -> CrossToolReviewError:
@@ -175,14 +191,21 @@ def _complete(result, context: tuple[Path, float, str | None], footer: str) -> i
         result = dataclasses.replace(result, preexisting_dirty=False)
     gate = render_hard_gate(result) + footer
     code = 1 if status(result) in BLOCKING else 0
-    _feedback(f"completed elapsed={_monotonic() - started:.3f}s")
-    save_result(path, gate, (code, candidate))
+    elapsed = round(_monotonic() - started, 3)
+    _feedback(f"completed elapsed={elapsed:.3f}s")
+    save_result(path, gate, (code, candidate), {"elapsed_seconds": elapsed, "usage": result.usage})
     _feedback(f"result artifact: {path}")
     print(gate)
     return code
 
 
 def _replace(args: argparse.Namespace) -> int:
+    # A launched session runs replace by rule, so it may remove only its own workspace's result.
+    # Without the launcher's variable, as in the operator's own terminal, nothing changes.
+    session = os.environ.get("SLOPMEISTER_SESSION_WORKSPACE")
+    if session and Path(session).resolve() != Path.cwd().resolve():
+        _feedback(f"replace refused, run it from this session's own workspace {session}")
+        return 1
     identity = launch_identity.read(Path.cwd())
     path = result_path(args, identity["task"])
     if path.exists():

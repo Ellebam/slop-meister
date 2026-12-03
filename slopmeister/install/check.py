@@ -51,12 +51,6 @@ def state_directory(repo: Path) -> tuple[Path, bool]:
 
 
 def _identity(state: dict, context: CheckContext, directory: bool) -> None:
-    if state.get("version") == 2:
-        refuse(
-            "legacy prepared workspace still uses the removed Git guard and cannot be "
-            "redispatched; the operator can restore ordinary Git in this worktree with "
-            "`git config --worktree --unset core.hooksPath`"
-        )
     if state.get("worktree") != str(context.repo):
         refuse(
             f"this workspace moved from {state.get('worktree')} to {context.repo} and its saved "
@@ -74,8 +68,6 @@ def _identity(state: dict, context: CheckContext, directory: bool) -> None:
         refuse("saved configuration identity or permission disagrees with this launch")
     if state.get("shipping", "deny") not in ("allow", "deny"):
         refuse("saved shipping permission is invalid")
-    if state.get("bloom", "local") not in ("local", "tailnet"):
-        refuse("saved Bloom publication permission is invalid")
 
 
 def _roots(state: dict) -> list[str]:

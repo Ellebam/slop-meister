@@ -8,7 +8,7 @@ tasks:
       - bin/slopmeister workspace-remove {{.CLI_ARGS}}
 
   dispatch:
-    desc: Open a standing dispatcher here, or use --open for a separate Orca terminal, task dispatch -- [--open] [claude|codex] [remote-name] [--model <model>]
+    desc: Open a standing dispatcher here, or use --open for a separate Orca terminal, task dispatch -- [--open] [claude|codex] [remote-name|--host-name] [--model <model>]
     interactive: true
     cmds:
       - bin/slopmeister dispatch {{.CLI_ARGS}}

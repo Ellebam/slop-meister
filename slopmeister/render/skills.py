@@ -77,25 +77,6 @@ def _metadata(request: SkillRequest) -> dict:
     return meta
 
 
-def _claude_prefix(prefix: str, frontmatter: str, request: SkillRequest) -> str:
-    if request.overlay is None:
-        return prefix
-    path = request.overlay / "claude.frontmatter.yaml"
-    if not path.exists():
-        return prefix
-    meta = parse_meta(path)
-    check_meta_keys(meta, {"allowed-tools"}, path)
-    if not meta.get("allowed-tools"):
-        raise ValueError(f"{path}: must declare allowed-tools")
-    allowed = single_line(meta["allowed-tools"], path, "allowed-tools")
-    if frontmatter_value(frontmatter, "allowed-tools") is not None:
-        raise ValueError(f"{path}: allowed-tools collides with shared skill frontmatter")
-    closing = prefix.rfind("\n---")
-    if closing < 0:
-        raise ValueError(f"{request.source / 'SKILL.md'}: frontmatter has no closing --- line")
-    return prefix[:closing] + f"\nallowed-tools: {allowed}" + prefix[closing:]
-
-
 def _write_skill(request: SkillRequest, tool: str, content: SkillContent) -> list[Path]:
     parts = ("targets", request.target, "skills") if request.target else ("skills",)
     destination = request.out / tool / Path(*parts) / request.source.name
@@ -122,7 +103,7 @@ def _write_skill(request: SkillRequest, tool: str, content: SkillContent) -> lis
             _copy_payload(
                 request.overlay,
                 destination,
-                {"SKILL.md", "skill.meta.yaml", "claude.frontmatter.yaml"},
+                {"SKILL.md", "skill.meta.yaml"},
             )
         )
     return copied
@@ -156,9 +137,9 @@ def render_skill(request: SkillRequest) -> list[Path]:
         raise ValueError(f"{source}: '{{{{' token in skill frontmatter")
     prefix = text[: len(text) - len(body)]
     meta = _metadata(request)
-    claude = SkillContent(_claude_prefix(prefix, frontmatter, request), body, meta, frontmatter)
-    copied = _write_skill(request, "claude", claude)
-    _write_skill(request, "codex", SkillContent(prefix, body, meta, frontmatter))
+    content = SkillContent(prefix, body, meta, frontmatter)
+    copied = _write_skill(request, "claude", content)
+    _write_skill(request, "codex", content)
     _write_interface(
         request, meta, frontmatter_value(frontmatter, "disable-model-invocation") == "true"
     )

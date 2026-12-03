@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-from slopmeister.render.permissions import memory_denies, permission_contract
-from tests.integration.workstation.test_install import ROOT, machine, workstation
+from slopmeister.render.settings import memory_denies, permission_contract
+from tests.support.workstation import ROOT, machine, workstation
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
@@ -38,15 +38,12 @@ def test_central_policy_installs_restrictions_without_session_allows(tmp_path, p
         for node in ast.parse(policy.read_text()).body
         if (fields := {field.arg: ast.literal_eval(field.value) for field in node.value.keywords})
     }
-    commands = permission_contract(ROOT / "src/permissions.toml")["command"]
     expected = {
-        tuple(entry["prefix"].split()): {"deny": "forbidden", "needs_intent": "prompt"}[
-            entry["decision"]
-        ]
-        for entry in commands
-        if entry["decision"] != "allow" and not entry.get("terminal_input")
+        tuple(entry["prefix"].split()): "forbidden"
+        for entry in permission_contract(ROOT / "src/permissions.toml")["command"]
+        if entry["decision"] == "deny"
     }
-    assert parsed == expected and set(parsed.values()) == {"forbidden", "prompt"}
+    assert parsed == expected and set(parsed.values()) == {"forbidden"}
     current = json.loads(settings.read_text())
     generated = json.loads((ROOT / "dist/claude/settings.json").read_text())
     assert current["permissions"] == {
@@ -62,6 +59,10 @@ def test_central_policy_installs_restrictions_without_session_allows(tmp_path, p
         "soft_deny": generated["autoMode"]["soft_deny"],
     }
     assert current["private_setting"] == "do-not-print" and current["autoMemoryEnabled"] is False
+    assert (
+        "skipDangerousModePermissionPrompt" not in current
+        and "defaultMode" not in current["permissions"]
+    )
     assert saved.read_bytes() == before
     assert "do-not-print" not in result.stdout + result.stderr
     assert "personal-approval" not in result.stdout + result.stderr
@@ -230,16 +231,20 @@ def test_custom_soft_denials_survive_without_duplicate_central_entries(tmp_path)
 
 
 def test_missing_central_soft_rule_diffs_beside_custom_rules(tmp_path):
+    """Bug: a missing soft rule never returns, a custom one goes or $defaults drops."""
+    key = "soft_deny"
     home, bin_dir = machine(tmp_path)
     settings = home / ".claude/settings.json"
     settings.parent.mkdir()
     generated = json.loads((ROOT / "dist/claude/settings.json").read_text())
+    mode = {"soft_deny": generated["autoMode"]["soft_deny"]}
     current = {
         "permissions": {
             "deny": [r for r in generated["permissions"]["deny"] if r.startswith("Bash(")]
         },
-        "autoMode": {"soft_deny": [*generated["autoMode"]["soft_deny"][:-1], "private-soft-rule"]},
+        "autoMode": {**mode, key: [*mode[key][:-1], "private-soft-rule"]},
     }
+    assert mode[key][0] == "$defaults"
     settings.write_text(json.dumps(current))
     before = workstation(home, bin_dir, "diff")
     assert before.returncode == 0 and "differs: .claude/settings.json" in before.stdout
@@ -247,5 +252,46 @@ def test_missing_central_soft_rule_diffs_beside_custom_rules(tmp_path):
     assert repaired.returncode == 0
     after = workstation(home, bin_dir, "diff")
     assert after.returncode == 0 and "unchanged: .claude/settings.json" in after.stdout
-    assert "private-soft-rule" in json.loads(settings.read_text())["autoMode"]["soft_deny"]
+    assert json.loads(settings.read_text())["autoMode"][key] == [
+        *mode[key][:-1],
+        "private-soft-rule",
+        mode[key][-1],
+    ]
     assert "private-soft-rule" not in before.stdout + repaired.stdout + after.stdout
+
+
+# A retired read text, exactly as an earlier render shipped it.
+EARLIER_READ_TEXT = (
+    "For requested repository and tracker inspection, prefer existing named gh and glab "
+    "read commands when they provide the requested result. Write an API read as gh api or"
+    " glab api with --method GET or -X GET directly after api and the query in the URL. A"
+    " launched session runs that form by rule, also with --hostname or a raw field after "
+    "the method. A second method option, a request body, a typed field, GraphQL and a "
+    "listed credential endpoint, such as variables, tokens or secrets, ask the operator. "
+    "Other gh api and glab api commands retain native review of the exact command. The "
+    "task supplies authority for requested repository and tracker reads through the "
+    "existing signed-in client, including a read requested in the kickoff. This is read "
+    "authority, never write consent. Verify the known task destination and repository or "
+    "tracker endpoint, a read-only method and no request body. GET alone does not "
+    "establish a safe endpoint. Unrequested writes, changed methods, request bodies, "
+    "GraphQL mutations, variable and credential endpoints, account changes and unknown "
+    "destinations keep their operator-intent or deny rules. Do not change authentication "
+    "or bypass native review."
+)
+
+
+def test_changed_central_soft_rule_replaces_its_earlier_text_and_keeps_custom_rules(tmp_path):
+    """Bug: a home install keeps the superseded read text beside the new one, so the classifier
+    still treats an explicit GET as allowed by rule."""
+    home, bin_dir = machine(tmp_path)
+    settings = home / ".claude/settings.json"
+    settings.parent.mkdir()
+    central = json.loads((ROOT / "dist/claude/settings.json").read_text())["autoMode"]["soft_deny"]
+    # An operator rule that shares a Slopmeister text's opening words is still the operator's.
+    lookalike = " ".join(central[2].split()[:8]) + " the operator's own rule."
+    soft = [central[0], EARLIER_READ_TEXT, "private-soft-rule", lookalike]
+    settings.write_text(json.dumps({"autoMode": {"soft_deny": soft}}))
+    result = workstation(home, bin_dir, "install", ".claude/settings.json")
+    assert result.returncode == 0, result.stderr
+    current = json.loads(settings.read_text())["autoMode"]["soft_deny"]
+    assert current == [central[0], "private-soft-rule", lookalike, *central[1:]]

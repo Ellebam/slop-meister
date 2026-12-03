@@ -1,4 +1,4 @@
-"""The owning worktree's authority precedes any host or SSH access."""
+"""Every ignored Bloom can publish, while file and transport boundaries remain enforced."""
 
 import json
 import os
@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from slopmeister.session import bloom
+from tests.support.bloom import publish_args
 from tests.support.repos import git
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -50,28 +51,13 @@ def scene(tmp_path, policy="tailnet"):
     return root, page, state, pages, config
 
 
-def publish_args(root, page, config):
-    return ["publish", "--worktree", str(root), "--page", str(page), "--config", str(config)]
-
-
-def test_nested_repository_cannot_hide_a_tracked_page(tmp_path, monkeypatch, capsys):
-    root, page, _, pages, config = scene(tmp_path)
-    nested = page.parent / "nested"
-    nested.mkdir()
-    git(nested, "init", "-q")
-    page = page.rename(nested / page.name)
-    git(nested, "add", page.name)
-    git(nested, "commit", "-qm", "Track nested fixture")
-    monkeypatch.setattr(bloom, "_send", lambda *_: "unexpected publication")
-    assert bloom.main(publish_args(root, page, config)) == 1
-    assert "page belongs to another repository" in capsys.readouterr().err
-    assert list(pages.iterdir()) == []
-
-
-def test_local_publication_calls_the_installed_protocol_and_keeps_git_state(
-    tmp_path, monkeypatch, capsys
+@pytest.mark.parametrize("policy", ["tailnet", "local", None])
+def test_publication_calls_the_installed_protocol_without_a_plot_grant(
+    tmp_path, monkeypatch, capsys, policy
 ):
-    root, page, _, pages, config = scene(tmp_path)
+    root, page, state, pages, config = scene(tmp_path, policy)
+    if policy is None:
+        state.unlink()
     monkeypatch.setattr(
         bloom, "HOST_COMMAND", (sys.executable, str(ENTRY), "receive", "--config", str(config))
     )
@@ -81,32 +67,6 @@ def test_local_publication_calls_the_installed_protocol_and_keeps_git_state(
     assert url.startswith(ORIGIN + "/")
     assert (pages / url.rsplit("/", 1)[1]).read_bytes() == page.read_bytes()
     assert git(root, "status", "--porcelain") == before
-
-
-@pytest.mark.parametrize("policy", ["local", None])
-def test_excluded_owning_worktree_never_opens_settings_or_transport(
-    tmp_path, monkeypatch, capsys, policy
-):
-    root, page, state, pages, _ = scene(tmp_path, policy)
-    if policy is None:
-        state.unlink()
-    caller_folder = tmp_path / "caller"
-    caller_folder.mkdir()
-    caller, _, _, _, _ = scene(caller_folder, "tailnet")
-    monkeypatch.setattr(bloom, "_send", lambda *_: pytest.fail("transport opened"))
-    monkeypatch.setattr(bloom, "_config", lambda *_: pytest.fail("settings opened"))
-    monkeypatch.chdir(caller)
-    assert bloom.main(publish_args(root, page, tmp_path / "absent")) == 0
-    assert capsys.readouterr().out.strip() == str(page)
-    assert list(pages.iterdir()) == []
-
-
-def test_identity_mismatch_cannot_borrow_another_worktrees_grant(tmp_path, capsys):
-    root, page, state, pages, config = scene(tmp_path)
-    state.write_text(json.dumps({"version": 3, "worktree": str(ROOT), "bloom": "tailnet"}))
-    assert bloom.main(publish_args(root, page, config)) == 1
-    assert "saved owning worktree identity differs" in capsys.readouterr().err
-    assert list(pages.iterdir()) == []
 
 
 def test_unavailable_service_keeps_local_artifact_with_a_diagnostic(tmp_path, capsys):
@@ -122,6 +82,7 @@ def test_unavailable_service_keeps_local_artifact_with_a_diagnostic(tmp_path, ca
     "kind,expected",
     [
         ("tracked", "must not be tracked"),
+        ("unignored", "Git check-ignore failed"),
         ("symlink", "Too many levels of symbolic links"),
         ("parent-symlink", "Git check-ignore failed"),
         ("traversal", "unsafe page path"),
@@ -135,6 +96,8 @@ def test_source_boundary_preserves_outside_data(tmp_path, capsys, kind, expected
     match kind:
         case "tracked":
             git(root, "add", "-f", "tmp/bloom-example.html")
+        case "unignored":
+            (root / ".gitignore").write_text("")
         case "symlink":
             page.unlink()
             page.symlink_to(outside)
@@ -151,6 +114,26 @@ def test_source_boundary_preserves_outside_data(tmp_path, capsys, kind, expected
     diagnostic = capsys.readouterr().err
     assert expected in diagnostic
     assert outside.read_text() == "private sentinel"
+    assert list(pages.iterdir()) == []
+
+
+def test_nested_directory_cannot_stand_in_for_the_owning_root(tmp_path, capsys):
+    _, page, _, pages, config = scene(tmp_path)
+    assert bloom.main(publish_args(page.parent, page, config)) == 1
+    assert "name the owning worktree root" in capsys.readouterr().err
+    assert list(pages.iterdir()) == []
+
+
+def test_nested_repository_cannot_hide_a_tracked_page(tmp_path, capsys):
+    root, page, _, pages, config = scene(tmp_path)
+    nested = page.parent / "nested"
+    nested.mkdir()
+    git(nested, "init", "-q")
+    page = page.rename(nested / page.name)
+    git(nested, "add", page.name)
+    git(nested, "commit", "-qm", "Track nested fixture")
+    assert bloom.main(publish_args(root, page, config)) == 1
+    assert "page belongs to another repository" in capsys.readouterr().err
     assert list(pages.iterdir()) == []
 
 
@@ -183,7 +166,6 @@ def test_mac_uses_pinned_alias_and_sends_page_only_on_stdin(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("reply", [b"https://example.org/page.html", b"garbage", b"x" * 1025])
 def test_invalid_remote_receipt_cannot_be_presented_as_a_link(monkeypatch, reply):
-    monkeypatch.setattr(bloom.platform, "system", lambda: "Linux")
     monkeypatch.setattr(
         bloom.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, reply, b"")
     )
@@ -219,3 +201,79 @@ def test_hardlinked_source_cannot_export_outside_data(tmp_path, monkeypatch, cap
     assert bloom.main(publish_args(root, page, config)) == 1
     assert "regular file without links" in capsys.readouterr().err
     assert outside.read_text() == "private sentinel" and list(pages.iterdir()) == []
+
+
+@pytest.mark.parametrize("broken", ["absent", "invalid", "undeclared", "newline"])
+def test_mac_setup_failure_is_actionable_and_never_echoes_settings(
+    tmp_path, monkeypatch, capsys, broken
+):
+    root, page, _, pages, config = scene(tmp_path)
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh/slopmeister-remote.conf").write_text("Host example\n")
+    private = "private-alias-value" + ("\ninjected-line" if broken == "newline" else "")
+    config.write_text(json.dumps({"base_url": ORIGIN, "host": private}))
+    if broken == "absent":
+        config.unlink()
+    elif broken == "invalid":
+        config.write_text("not JSON")
+    monkeypatch.setattr(bloom.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(bloom.Path, "home", classmethod(lambda _: home))
+    assert bloom.main(publish_args(root, page, config)) == 0
+    output = capsys.readouterr()
+    assert output.out.strip() == str(page)
+    assert "no verified Grove link" in output.err
+    assert "docs/agent-hosts.md#grove" in output.err
+    assert "~/.config/slopmeister/grove.json" in output.err
+    assert "private-alias-value" not in output.err and "injected-line" not in output.err
+    assert page.exists() and not list(pages.iterdir())
+
+
+@pytest.mark.parametrize(
+    "cause",
+    ["Grove intake timed out", "Grove intake failed", "Grove returned an invalid publication URL"],
+)
+def test_configured_mac_preserves_safe_transport_diagnostics(tmp_path, monkeypatch, capsys, cause):
+    root, page, _, _, config = scene(tmp_path)
+    config.write_text(json.dumps({"host": "example", "base_url": ORIGIN}))
+    monkeypatch.setattr(bloom.platform, "system", lambda: "Darwin")
+
+    def unavailable(data, settings):
+        assert data == page.read_bytes() and settings["host"] == "example"
+        raise ValueError(cause)
+
+    monkeypatch.setattr(bloom, "_send", unavailable)
+    assert bloom.main(publish_args(root, page, config)) == 0
+    output = capsys.readouterr()
+    assert output.out.strip() == str(page) and cause in output.err
+    assert "no verified Grove link" in output.err
+
+
+def test_publisher_receives_fixed_reason_for_unexpected_entry(tmp_path, monkeypatch, capsys):
+    root, page, _, pages, config = scene(tmp_path)
+    foreign = pages / "private-entry"
+    foreign.touch()
+    monkeypatch.setattr(
+        bloom, "HOST_COMMAND", (sys.executable, str(ENTRY), "receive", "--config", str(config))
+    )
+    assert bloom.main(publish_args(root, page, config)) == 0
+    result = capsys.readouterr()
+    assert result.out.strip() == str(page)
+    assert result.err.endswith(": GROVE_UNEXPECTED_ENTRY\n")
+    assert str(pages) not in result.err and foreign.name not in result.err
+    assert foreign.exists() and not list(pages.glob("*.html"))
+
+
+def test_local_publication_calls_the_installed_protocol_and_keeps_git_state(
+    tmp_path, monkeypatch, capsys
+):
+    root, page, _, pages, config = scene(tmp_path)
+    monkeypatch.setattr(
+        bloom, "HOST_COMMAND", (sys.executable, str(ENTRY), "receive", "--config", str(config))
+    )
+    before = git(root, "status", "--porcelain")
+    assert bloom.main(publish_args(root, page, config)) == 0
+    url = capsys.readouterr().out.strip()
+    assert url.startswith(ORIGIN + "/")
+    assert (pages / url.rsplit("/", 1)[1]).read_bytes() == page.read_bytes()
+    assert git(root, "status", "--porcelain") == before

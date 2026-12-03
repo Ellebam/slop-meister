@@ -22,9 +22,11 @@ INTERRUPTS = (signal.SIGINT, signal.SIGTERM)
 
 def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="slopmeister check")
-    parser.add_argument("vault", nargs="?", help="Legacy path forwarded only to the drift check")
     parser.add_argument("--layer", choices=("portable", "all"), default="all")
     parser.add_argument("--kind", choices=("lint", "quality", "tests", "all"), default="all")
+    parser.add_argument(
+        "--skip", action="append", default=[], metavar="ID", help="leave out a check"
+    )
     parser.add_argument("--ci", action="store_true", help="the same as --layer portable")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--report", type=Path)
@@ -33,6 +35,8 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.jobs < 1:
         raise UsageError("--jobs must be positive")
+    if args.clean and args.skip:
+        raise UsageError("--clean runs no check, so it takes no --skip")
     if args.ci:
         args.layer = "portable"
     return args
@@ -95,7 +99,7 @@ def execute(args: argparse.Namespace) -> int:
     if args.clean:
         return 0 if clean_leftovers(sys.stdout) else 1
     child_umask = os.umask(0o077)
-    selection = catalogue.Selection(args.layer, args.kind, args.vault)
+    selection = catalogue.Selection(args.layer, args.kind, frozenset(args.skip))
     checks = catalogue.catalogue(selection)
     if args.list:
         for check, line in zip(checks, catalogue.describe(checks), strict=True):

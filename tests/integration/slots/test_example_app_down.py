@@ -12,7 +12,7 @@ import os, sys, time
 from pathlib import Path
 from slopmeister.slots import down
 command = os.getpid()
-if down._detach(Path(sys.argv[1])):
+if down.detach(Path(sys.argv[1])):
     print(os.getppid() != command, os.getsid(0) == os.getpid())
 else:
     time.sleep(1)

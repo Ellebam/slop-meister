@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from slopmeister.install.prepare import EVERY_SESSION
+from slopmeister.install.roles import BYPASS, NIGHT_STANDING, TERMINAL_INPUT
 from tests.integration.launch.helpers import (
     ROOT,
     codex_writable,
@@ -21,10 +21,12 @@ ALLOW = (
     b"Agent commit permission for this plot is allow. Agent commits are allowed in this "
     b"session's repository. This grants no push, merge or other remote write.\nAgent shipping "
     b"permission for this session is allow. Ordinary push and PR create/update are allowed only "
-    b"for the saved repository and current non-default task branch through ship. The helper "
-    b"refuses the default branch. On another forge its push-only command pushes the branch "
-    b"recorded at launch and new pre-release tags at HEAD, and every other push keeps native "
-    b"approval. Merge and harvest remain operator-controlled.\n"
+    b"for the saved repository and current non-default task branch through deliver. The helper "
+    b"refuses main and the default branch. On another forge its push-only command pushes the "
+    b"branch recorded at launch and new pre-release tags at HEAD. After a deliver refusal, fix the "
+    b"cause it names or report it, never push the "
+    b"branch directly with git push. Merge and harvest remain operator-controlled, and in some "
+    b"plots the operator's acceptance orders them.\n"
 )
 
 
@@ -50,6 +52,10 @@ def test_plot_grants_reach_each_tool(tmp_path, tool, grants):
     """Bug: a slopmeister worker loses its main-checkout or vault access, keeps the foreign
     agreement, rewrites the index, or cannot commit the application change it was allowed."""
     world = machine(tmp_path)
+    declaration = world.root / "plots/slopmeister/plot.toml"
+    declaration.write_text(
+        declaration.read_text().replace("[target]\n", "[target]\nunattended = true\n")
+    )
     repo = target(tmp_path / "repo")
     (repo / "AGENTS.md").write_text("foreign agreement\n")
     git(repo, "add", "AGENTS.md")
@@ -57,11 +63,23 @@ def test_plot_grants_reach_each_tool(tmp_path, tool, grants):
     result = launch(world, str(repo), "slopmeister", "slopmeister-s1", "--tool", tool)
     worktree = repo / ".worktrees/slopmeister-s1"
     render = (ROOT / "dist/codex/plots/slopmeister.md").read_bytes()
+    vault_command = Path(world.env["HOME"]) / ".vault-git/bin/slopmeister-vault"
     assert (
-        worktree / "AGENTS.md"
-    ).read_bytes() == render + b"\n" + ALLOW + EVERY_SESSION.encode() + b"\n"
+        (worktree / "AGENTS.md").read_bytes()
+        == render
+        + b"\n"
+        + ALLOW
+        + f"Use {vault_command} commit for named vault commits.\n".encode()
+        + (
+            f"Check a vault note before you edit it with {vault_command.parent}/vaultgit "
+            "status --porcelain --untracked-files=all -- <path>.\n"
+        ).encode()
+        + f"{TERMINAL_INPUT}\n{BYPASS}\n".encode()
+        + NIGHT_STANDING.encode()
+        + b"\n"
+    )
     assert git(worktree, "show", ":AGENTS.md") == "foreign agreement\n"
     assert git(repo, "status", "--porcelain") == git(worktree, "status", "--porcelain") == ""
     git(worktree, "commit", "-q", "--allow-empty", "-m", "allowed")
     granted = [os.path.realpath(repo), os.path.realpath(world.vault)]
-    grants(result.stdout, worktree, granted, temporary_roots(world))
+    grants(result.stdout, worktree, granted, temporary_roots(worktree))

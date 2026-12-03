@@ -1,5 +1,19 @@
 # Releases
 
+## Upgrading to 0.10.0
+
+This release brings the core up to date and adds optional [Orca bots](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/orca.md#bots). A dispatcher bot takes your orders for all agent work, and a manager bot runs the worker waves of a group of plots. Copy the templates in [examples/bots](https://github.com/Ellebam/slop-meister/blob/v0.10.0/examples/bots/dispatcher.md) into Orca's bot settings, and name the machine that runs them in the `bots` group of the [hosts file](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/agent-hosts.md#the-hosts-file). The settings example matches the denies of `dist/claude/settings.json`, so add any further denies of your own. Workers accept a relay only from their own manager or from the fixed name `bot:Dispatcher`. The session manager role is removed. `--manager` no longer exists, and `--managed-by` takes an Orca bot as `bot:<name>`.
+
+Sessions, and now the Codex diff check, ask first. A plot opts in to bypass mode with `target.unattended = true`, as [plot shape](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/plot-shape.md) describes. Its sessions, except the standing dispatcher, proof sessions and weekly housekeeping, also get the standing Night mode grant, unless the plot declares `night_mode = "off"`. The launcher refuses a tool argument that chooses the permission mode, and a redispatch refuses a workspace whose unattended mode or standing grant now differs from its launch. The deny list now holds only the three secret classes and workflow denies such as `AskUserQuestion`. A production deploy, a delete, a security setting and terminal input reach the selected reviewer in an ask-first session, see [permissions](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/permissions.md). `src/permissions.toml` is now the one source of command rules. The separate GitHub and native rule files are removed, so move your own edits of them into it. The operator's Home Assistant tap approves every service write in both modes, and Codex no longer sets its own approval for service actions.
+
+Workspace removal no longer refuses untracked or ignored files. Uncommitted tracked changes still need `--force`, also when Git's assume-unchanged or skip-worktree flag hides them, and so does staged submodule work or a submodule commit or stash that no remote branch holds. Removal refuses a nested repository that names its own Git filter command, and the workspace itself only without `--force`. `spine-timing` links tickets only for the GitHub owner that `SLOPMEISTER_GITHUB_OWNER` names. The plot key `target.bloom` is removed, and a plot that declares it no longer loads. Bloom now publishes the pages of every plot on a machine with Grove settings, so run plots that must keep their pages local on a machine without them.
+
+The `ship` skill is now called `deliver`, so call `/deliver` or `$deliver` where you called `ship`. Run `task home:diff`, then the common install command of the [home install guide](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/home-install.md) with the optional entries your setup already uses added. Do not reuse the 0.9.0 entry list, because it names a retired vault module and lacks the new Claude wait hook module. Without entry names it also installs the optional jobs. Start fresh workers for the changed fixed instructions. The install keeps every existing Claude deny rule, so remove the retired Git staging and commit denies from `~/.claude/settings.json` yourself.
+
+OpenCode users of 0.9.0 move the provider key out of `~/.zshenv`, because every Orca pane runs the startup files and passes their exports to every agent. Delete the export there, put the key's 1Password reference in `~/.config/slopmeister/opencode.env` as [OpenCode](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/opencode.md) shows, then open fresh panes so none keeps the old value.
+
+Tests cover both launch modes, the bot mail route, the stall notices and the bot settings example. Real Claude and Codex sessions on the new instructions and a real Orca bot were not checked on a clean machine. `task test:live`, the smoke with two real sessions, was not run.
+
 ## Upgrading to 0.9.0
 
 The vault is now optional. Without `SLOPMEISTER_VAULT` and with nothing at `~/.slopmeister/vault`, a launch and the dispatcher start without a vault grant, and sessions work from their repository. The doctor reports `vault` as ok with no vault set up, unless vault history is set up or `--vault` names a folder. A `SLOPMEISTER_VAULT` that names a missing folder, or a link at the default place that points nowhere, still stops the launch with "vault not found".
@@ -32,47 +46,9 @@ Workers have their own Chrome profiles. The independent review checks the tested
 
 Start a fresh worker to receive the fixed executable for preselected Jira and Confluence reads. Read the browser setup before your first sign-in. Run `task home:diff` to see which settings changed, install the common runtime entries together as described in the home-install guide and start a fresh worker. The optional schedules require macOS and your own configuration.
 
-## Upgrading to 0.6.0
+## Older releases
 
-Start fresh workers for the changed fixed instructions. A session can now span several repositories of one plot, with one worktree per repository. Pass `--repository` at [launch](launcher.md#repositories) or add one later with `bin/slopmeister repository add`. Every planned task starts with a thin runnable path that is proved before later steps. A Night mode grant now lasts until the operator returns or revokes it.
-
-Review the home install before you run it. `task home:diff` shows the pending changes and the central policy status and writes nothing. `task home:install` now adds the central denials and ask-first rules to the live `~/.claude/settings.json` and `~/.codex/rules/permissions.rules`. It keeps saved approvals, existing denials and soft-deny entries and makes private backups. It also switches off the private memory of both tools, so the vault stays the one memory. See [global agent configuration](architecture.md#global-agent-configuration).
-
-Under the [permission contract](permissions.md), Claude now runs explicit `GET` API reads by rule and Codex keeps its prompt for them. Both tools run the Orca mailbox, terminal read and terminal list commands by rule. Merges, tracker and review posts, raw CI reruns and `op tier-two` still need the operator's order. Write API reads as `gh api --method GET` or `glab api --method GET`. An inner command of `op run` that starts with a denied prefix is refused. The new [ci-rerun](../src/skills/ci-rerun/SKILL.md) procedure retries initially failed jobs once for the task branch or its exact merge.
-
-Remove the retired `slots.testers` key from local plot definitions. The independent check now uses the worker slot under a [check lease](slots.md#independent-checks). Update each slot setup command to implement the `stop`, `reset` and `ready` phases and to print the acknowledgement of each, or the check is refused. `task slot:down` no longer accepts `--self`. A worker ends itself only through harvest, whose `workspace-remove --self` call needs the harvest report on standard input. Directory sessions end the same way. See [slot release](slot-release.md) and [workspace removal](workspace-removal.md). Public cleanup still refuses unknown ignored work and uncommitted changes without `--force`.
-
-Sessions compact earlier and receive their task notes again after each compaction. For Codex, add the notes hook to `~/.codex/hooks.json` once per machine and trust it with `/hooks`, as [global agent configuration](architecture.md#global-agent-configuration) describes. A worker asks for [automatic replacement](launcher-recovery.md) after three compactions, and its dispatcher or manager checks the request independently. `bin/slopmeister context-census` aggregates recorded context and usage. Orca reads the selected [Claude account](claude-accounts.md) at every launch. Jira moves match a transition name or a target status. Browser login works on a Linux desktop with no monitor. Harvest proposes ticket updates at handoff and sends only the approved ones.
-
-The host checks use Node 24.22.1.
-
-## Upgrading to 0.5.0
-
-Start fresh workers for the changed fixed instructions. The independent diff check now runs the test guide in a clean copy. It replaces the separate tester command. Rinse replaces leak-check for outward drafts. Night mode requires an explicit bounded operator grant.
-
-Selected Jira and Confluence reads run as one allowed command and return a private result-file path. Writes retain their exact-command native approval. The local Atlassian sandbox is removed. Before upgrading an existing sandbox installation, use its previous reviewed version to stop or remove its resources under an explicit operator order. The update does not delete containers, credentials or retained data.
-
-Browser login now uses the operator’s Chrome through the Playwright Extension. Follow [browser setup and migration](browser-login.md). Existing task profiles are not adopted or deleted. The optional Linux certificate-import command is operator-only.
-
-The retired slot `setup_files` and `disposable` declarations must be removed from local plot definitions. Setup commands remain supported. Public cleanup continues to protect unknown ignored work and uncommitted changes. Unfinished harvest keeps the workspace and claim. Vault notes are checked before editing and committed by name immediately after each edit.
-
-The optional host layer pins Home Assistant 2026.10.2. Deploy the host services separately after reviewing their configuration.
-
-## Upgrading to 0.4.0
-
-Start fresh workers to receive the updated fixed configuration. Harvest replaces the finalize and close-out procedures and accepts an operator order in ordinary words. Sessions no longer create automatic retro records. Existing notes and explicit legacy-log commands remain available. Follow-up pull requests retain their predecessor link and retry safely. Managers can relay only the exact operator-ordered worker approval. Terminal sends require operator intent.
-
-The `update-prs` skill and `slopmeister-vault retro-count` command are removed with no replacement.
-
-Bloom creates one decision page for three or more open operator choices and verifies pages in an isolated headless browser. Authorized sign-ins can use an existing generated one-time code through the protected consumer. Task-owned loopback fixture factors remain separate from real account MFA. Keep codes and seeds out of output.
-
-The [host boundaries](../host/README.md#public-host-boundaries) describe the minimal approval and page services. Deploy these services separately with a reviewed revision.
-
-## Upgrading to 0.3.0
-
-Update the Home Assistant approval route before upgrading workstation requesters. The requester now requires an explicit receipt from the server. Follow the [approval protocol and setup](1password-access.md) for the update order.
-
-Existing workers retain their fixed configuration. Start a fresh workspace to receive the updated instructions, as described in [Updates](../README.md#updates-and-limits). Persistent browser authentication was optional in this version. See the current [browser migration](browser-login.md#upgrade-from-task-owned-profiles) before upgrading further. New [session retros](vault-version-control.md#session-retros-and-legacy-logs) use separate notes, while explicit legacy-log commands and public path overrides remain available. Existing logs are not migrated automatically.
+The upgrade notes for 0.6.0 and earlier are in [docs/releases.md at v0.6.0](https://github.com/Ellebam/slop-meister/blob/v0.6.0/docs/releases.md).
 
 ## Publishing
 

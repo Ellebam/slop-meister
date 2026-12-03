@@ -160,7 +160,7 @@ def test_request_identity_does_not_follow_the_command_directory(tmp_path, monkey
     nested = tmp_path / "some-command-directory"
     nested.mkdir()
     monkeypatch.chdir(nested)
-    assert secret_approval.origin()["session"] == "example-task"
+    assert secret_approval.origin()["session"] == "task-123"
     monkeypatch.delenv(secret_approval.WORKSPACE)
     with pytest.raises(ValueError, match="launcher identity is unavailable"):
         secret_approval.origin()

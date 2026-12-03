@@ -56,9 +56,9 @@ def test_changed_source_add_and_permission_recovery(tmp_path, changed_source):
         )
 
     result = add(service)
-    assert result.returncode != 0 and "session delivery differs" in result.stdout
+    assert result.returncode == 0, result.stdout + result.stderr
     assert saved.read(primary)["source_identity"] == original
-    assert not (primary / saved.DIRECTORY / service.name).exists()
+    assert saved.read(primary / saved.DIRECTORY / service.name)["source_identity"] != original
 
     declare(plots, "example-app", "committed", commit="deny")
     other = target(tmp_path / "second companion")
@@ -94,7 +94,7 @@ def test_changed_source_add_and_permission_recovery(tmp_path, changed_source):
     assert [row["repository"] for row in saved.members(replacement)] == list(
         map(str, (app, service, other))
     )
-    assert len(saved.members(primary)) == 1
+    assert len(saved.members(primary)) == 2
     # The untouched product checkout has the launch source and the original plot declaration.
     recovery = subprocess.run(
         retry,
@@ -110,12 +110,8 @@ def test_changed_source_add_and_permission_recovery(tmp_path, changed_source):
 def status_pushes(world, primary):
     status = subprocess.run(
         [str(CLI), "repository", "status", "--workspace", str(primary)],
-        env=world.env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
+        env=world.env, capture_output=True, text=True, timeout=60, check=True,
+    )  # fmt: skip
     return [line.rsplit(" ", 1)[1] for line in status.stdout.splitlines()]
 
 

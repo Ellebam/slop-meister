@@ -91,6 +91,62 @@ def test_unknown_repository_is_added(orca):
     assert fake.asked("repo add") == [["repo", "add", "--path", "/r"]]
 
 
+def test_unknown_session_folder_is_added_as_a_folder(orca):
+    """Orca refuses a Git-free session directory as a repository, a folder workspace takes it."""
+    fake = orca(**{"repo list": [{"repos": []}], "repo add": [{}]})
+    terminal.register(Path("/s/example-client-a"), folder=True)
+    assert fake.asked("repo add") == [
+        ["repo", "add", "--path", "/s/example-client-a", "--kind", "folder"]
+    ]
+
+
+def test_removal_lookup_and_drop_stay_on_the_local_orca(monkeypatch):
+    """A paired-host selector or a doubled path must never aim a forced deletion elsewhere."""
+    monkeypatch.delenv("PLOT_SESSION_ORCA", raising=False)
+    monkeypatch.setattr(terminal.os, "access", lambda *_: True)
+    monkeypatch.setenv("ORCA_ENVIRONMENT", "paired")
+    monkeypatch.setenv("ORCA_PAIRING_CODE", "code")
+    rows = [{"path": "/s/a", "id": "a"}, {"path": "/s/b", "id": "b1"}, {"path": "/s/b", "id": "b2"}]
+    envs = []
+
+    def run(args, **kwargs):
+        envs.append(kwargs.get("env"))
+        result = {"status": UP, "repo": {"repos": rows}}.get(args[1], {})
+        return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "result": result}), "")
+
+    monkeypatch.setattr(terminal.subprocess, "run", run)
+    assert terminal.repos() == {"/s/a": "a"}
+    assert terminal.drop("a")
+    assert len(envs) == 3 and all(env is not None and "HOME" in env for env in envs)
+    assert not any("ORCA_ENVIRONMENT" in env or "ORCA_PAIRING_CODE" in env for env in envs)
+
+
+def test_refused_listing_is_unknown_not_empty(orca, monkeypatch):
+    """Bug: a refused listing read as an empty one, so removal skipped its sidebar notice."""
+    monkeypatch.setattr(terminal.os, "access", lambda *_: True)
+    orca(status=[UP], **{"repo list": [None]})
+    assert terminal.repos() is None
+
+
+def test_forget_removes_by_id_once_orca_sees_the_checkout(orca, monkeypatch):
+    """Bug: `worktree rm` ran before Orca saw the stand-in checkout, so the entry stayed."""
+    monkeypatch.setattr(terminal, "SHOW_POLL", 0)
+    fake = orca(**{"worktree show": [None, {}], "worktree rm": [{}]})
+    assert terminal.forget("repo-1::/r/.worktrees/w")
+    selector = ["--worktree", "id:repo-1::/r/.worktrees/w"]
+    assert fake.asked("worktree show") == [["worktree", "show", *selector]] * 2
+    assert fake.asked("worktree rm") == [["worktree", "rm", *selector, "--force"]]
+
+
+def test_forget_removes_nothing_when_orca_never_sees_the_checkout(orca, monkeypatch):
+    """Bug: a removal hung on an Orca that never listed the checkout."""
+    monkeypatch.setattr(terminal, "SHOW_WAIT", 0)
+    monkeypatch.setattr(terminal, "SHOW_POLL", 0)
+    fake = orca()
+    assert not terminal.forget("repo-1::/w")
+    assert fake.asked("worktree rm") == []
+
+
 def test_open_returns_the_runtime_handle(orca):
     """Bug: the handle was lost, so a later redispatch could not close the tab."""
     created = {"terminal": {"handle": "term_1"}}
@@ -121,9 +177,9 @@ def test_name_links_the_issue_only_when_there_is_one(orca):
     """Bug: an empty issue argument unlinked or broke the workspace naming."""
     fake = orca(**{"worktree set": [{}, {}]})
     assert terminal.name(Path("/w"), "example-client-a", "")
-    assert terminal.name(Path("/w"), "example-client-a", "337")
+    assert terminal.name(Path("/w"), "example-client-a", "999")
     base = ["worktree", "set", "--worktree", "path:/w", "--display-name", "example-client-a"]
-    assert fake.asked("worktree set") == [base, [*base, "--issue", "337"]]
+    assert fake.asked("worktree set") == [base, [*base, "--issue", "999"]]
 
 
 def test_terminals_maps_handles_to_workspaces(orca):

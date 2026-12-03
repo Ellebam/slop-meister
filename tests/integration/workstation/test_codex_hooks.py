@@ -11,7 +11,7 @@ import tomllib
 import pytest
 
 from slopmeister.workstation import codex_hooks, manifest
-from tests.integration.workstation.test_install import machine, workstation
+from tests.support.workstation import machine, workstation
 
 ORCA_GROUP = {"hooks": [{"type": "command", "command": ": orca-agent-hook-form=1; true"}]}
 OURS = {

@@ -1,5 +1,6 @@
 #!/bin/bash
-# The notice only signals a pending dialog. The guard must fail closed.
+# The notice only signals a pending dialog, and `state` reports Claude's wait to the local board
+# without answering the prompt. The guard must fail closed.
 set -u
 for python in /opt/homebrew/bin/python3.14 /usr/local/bin/python3.14 /usr/bin/python3.14; do
     [ -x "$python" ] || continue
@@ -16,10 +17,13 @@ for python in /opt/homebrew/bin/python3.14 /usr/local/bin/python3.14 /usr/bin/py
         echo "slopmeister-prompt: the memory guard failed, the write is refused" >&2
         exit 2
     fi
+    if [ "${1-}" = state ]; then
+        exec "$python" -P -s -m slopmeister.session.prompt_signal >/dev/null 2>&1
+    fi
     # The first available interpreter replaces this launcher.
     # shellcheck disable=SC2093
     exec "$python" -P -s -m slopmeister.session.prompt_record "$@"
 done
-[ "${1-}" = notice ] && exit 0
+case ${1-} in notice|state) exit 0 ;; esac
 echo "slopmeister-prompt: Python 3.14 is required at a fixed system path" >&2
 exit 2

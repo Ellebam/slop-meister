@@ -1,6 +1,5 @@
 """Portable provider semantics do not need Node, TLS or workstation credentials."""
 
-from collections import deque
 import json
 from pathlib import Path
 import sys
@@ -8,21 +7,7 @@ import sys
 import pytest
 
 from slopmeister.session.service_actions import confluence, jira, provider
-
-
-class Client:
-    def __init__(self, *responses):
-        self.origin = "https://jira.example.invalid/app"
-        self.responses = deque(responses)
-        self.calls = []
-
-    def get(self, path, query=None):
-        self.calls.append((path, query))
-        return self.responses.popleft()
-
-    def url(self, path, query=None):
-        suffix = "?pageId=" + str(query["pageId"]) if query else ""
-        return self.origin + "/" + path + suffix
+from tests.support.service_client import Client
 
 
 def test_provider_proves_its_interpreter_without_repeating_the_tool_probes(monkeypatch, capsys):
@@ -106,6 +91,26 @@ def test_confluence_discovery_never_follows_returned_next_url():
     assert result["pagination"]["next_start"] == 1
     assert len(client.calls) == 2
     assert all("untrusted.invalid" not in path for path, _ in client.calls)
+
+
+SPACE = {"key": "TEST", "name": "Test", "type": "global"}
+
+
+@pytest.mark.parametrize(
+    ("results", "total", "more"),
+    [([SPACE], 2, False), ([SPACE], 1, True), ([SPACE, SPACE], 2, False)],
+    ids=["final-window-short", "more-past-total", "duplicate-result"],
+)
+def test_confluence_discovery_refuses_a_window_that_does_not_add_up(results, total, more):
+    """Bug: a short, overrun or repeated server window reaches the agent as a consistent page."""
+    response = {"start": 0, "size": len(results), "results": results, "totalSize": total}
+    if more:
+        response["_links"] = {"next": "/rest/api/space?start=1"}
+    client = Client({"type": "known", "username": "reader"}, response)
+    operation = {"mode": "spaces", "start": 0, "limit": 25}
+    with pytest.raises(ValueError, match="^RESPONSE_INVALID$"):
+        confluence.read(client, "reader", operation)
+    assert len(client.calls) == 2
 
 
 def test_confluence_operation_missing_window_is_rejected():

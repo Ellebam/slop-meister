@@ -17,6 +17,7 @@ task home:install -- \
   .vault-git/bin/slopmeister-vault .local/bin/slopmeister-vault \
   .local/bin/op .local/bin/slopmeister-prompt .codex/hooks.json \
   .local/lib/slopmeister-op/slopmeister/session/prompt_record.py \
+  .local/lib/slopmeister-op/slopmeister/session/prompt_signal.py \
   .local/lib/slopmeister-op/slopmeister/session/memory_guard.py \
   .local/lib/slopmeister-op/slopmeister/__init__.py \
   .local/lib/slopmeister-op/slopmeister/session/__init__.py \
@@ -35,7 +36,6 @@ task home:install -- \
   .vault-git/lib/slopmeister_vault/lint.py \
   .vault-git/lib/slopmeister_vault/conflicts.py \
   .vault-git/lib/slopmeister_vault/obsidian.py \
-  .vault-git/lib/slopmeister_vault/retro_legacy.py \
   .vault-git/lib/slopmeister_vault/exclude
 ```
 

@@ -1,11 +1,8 @@
 """The census is reached through the registered command and emits no transcript text."""
 
 import json
-from pathlib import Path
-import subprocess
-import sys
 
-ROOT = Path(__file__).resolve().parents[3]
+from tests.support.census import invoke
 
 
 def test_tracer(tmp_path):
@@ -33,26 +30,7 @@ def test_tracer(tmp_path):
         "message": {"role": "user", "content": "MESSAGE_SENTINEL"},
     }
     log.write_text(json.dumps(prompt) + "\n" + json.dumps(record) + "\n")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "slopmeister",
-            "context-census",
-            "--since",
-            "2026-10-03",
-            "--until",
-            "2026-11-08",
-            "--home",
-            str(tmp_path),
-            "--plots",
-            "sample",
-        ],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    result = invoke(tmp_path)
     assert result.returncode == 0, result.stderr
     cell = json.loads(result.stdout)["cells"][0]
     assert (cell["requests"], cell["input"], cell["output"]) == (1, 100, 5)
@@ -64,30 +42,7 @@ def test_tracer(tmp_path):
     assert "TRANSCRIPT_SENTINEL" not in result.stdout + result.stderr
     assert "MESSAGE_SENTINEL" not in result.stdout + result.stderr
     assert record["cwd"] not in result.stdout + result.stderr
-
-
-def invoke(home, *options):
-    return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "slopmeister",
-            "context-census",
-            "--since",
-            "2026-10-03",
-            "--until",
-            "2026-11-08",
-            "--home",
-            str(home),
-            "--plots",
-            "sample",
-            *options,
-        ],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    assert "sample-job" not in result.stdout + result.stderr
 
 
 def test_codex_mirrors_and_missing_input_through_the_command(tmp_path):

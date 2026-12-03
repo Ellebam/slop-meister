@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from slopmeister.session import secret_approval, secret_run, secret_tier
+from slopmeister.session import secret_approval, secret_env, secret_run, secret_tier
 from tests.support.op_session import ONE, TWO, approve, env_file
 
 pytestmark = pytest.mark.usefixtures("session")
@@ -28,10 +28,10 @@ def test_tier_one_runs_the_real_op_with_its_token_and_no_question(tmp_path, monk
     assert not set(secret_run.OVERRIDES) & set(env)
 
 
-def test_tier_two_without_the_operators_word_releases_nothing(tmp_path, capsys, session):
-    """Bug: a production secret resolves on the task's own intent."""
+def test_plain_run_of_tier_two_releases_nothing(tmp_path, capsys, session):
+    """Bug: a production secret resolves without the op tier-two route."""
     assert secret_run.main(env_file(tmp_path, "DEMO=op://Production/Item/credential\n")) == 1
-    assert "op tier-two -- <command>" in capsys.readouterr().err
+    assert 'op tier-two --reason "<one line>" -- <command>' in capsys.readouterr().err
     assert session == []
 
 
@@ -245,3 +245,35 @@ def test_linked_token_file_is_refused(tmp_path, kind):
         os.link(target, link)
     with pytest.raises(ValueError):
         secret_tier.private(link)
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_private_os_root_ignores_the_session_tmpdir(tmp_path, monkeypatch, platform):
+    runtime = tmp_path / "runtime"
+    calls = []
+    monkeypatch.setattr(secret_env.sys, "platform", platform)
+    monkeypatch.setattr(secret_env.os, "confstr", lambda key: calls.append(key) or str(runtime))
+    inherited = tmp_path / "wrong-runtime" if platform == "darwin" else runtime
+    env = {"TMPDIR": str(tmp_path / "task"), "XDG_RUNTIME_DIR": str(inherited)}
+    assert secret_env.cli_environment(env)["TMPDIR"] == str(runtime)
+    assert calls == ([secret_env.DARWIN_USER_TEMP_DIR] if platform == "darwin" else [])
+    assert env["TMPDIR"] == str(tmp_path / "task")
+
+
+def test_foreign_os_root_is_refused_before_the_cli(tmp_path, monkeypatch, capsys, session):
+    monkeypatch.setattr(secret_env.os, "getuid", lambda: (tmp_path / "runtime").stat().st_uid + 1)
+    assert secret_run.main(["--version"]) == 2
+    assert "private temporary root" in capsys.readouterr().err and session == []
+
+
+@pytest.mark.parametrize("shape", ["readable", "writable", "symlink"])
+def test_insecure_secret_directory_refuses_before_any_consumer(tmp_path, session, shape):
+    files = secret_tier.directory()
+    if shape == "symlink":
+        moved = files.with_name("moved")
+        files.rename(moved)
+        files.symlink_to(moved, target_is_directory=True)
+    else:
+        files.chmod(0o755 if shape == "readable" else 0o770)
+    result = secret_run.main(env_file(tmp_path, "DEMO=op://Everyday/Item/credential\n"))
+    assert result == 1 and session == []

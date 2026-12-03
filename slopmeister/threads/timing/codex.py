@@ -109,6 +109,9 @@ class _Reader:
         argv = item.get("command")
         text = argv[-1] if isinstance(argv, list) and argv else str(argv or "")
         self.session.add_command(span, text, item.get("exit_code") not in (0, None))
+        if self.session.notice_run and isinstance(text, str):
+            output = item.get("aggregated_output") if item.get("exit_code") == 0 else ""
+            self.session.inbox_result(span[0], text, output)
 
     def extension(self, span: tuple[float, float], item: dict) -> None:
         if item.get("kind") == "clock.sleep":

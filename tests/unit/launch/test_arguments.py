@@ -47,6 +47,29 @@ CLAUDE_TAILS = [
     "--tools=Read", "--teleport", "--from-pr=7", "--cloud", "--environment=other",
     "--bg", "--background", "--desktop",
 ]  # fmt: skip
+CLAUDE_IDENTITY_AND_TOOLS = [
+    "--session-id",
+    "--name",
+    "--remote-control",
+    "--allowedTools",
+    "--allowed-tools",
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--tools",
+    "--teleport",
+    "--from-pr",
+    "--cloud",
+    "--environment",
+]
+BYPASS_TAILS = [
+    ("claude", ["--permission-mode", "bypassPermissions"]),
+    ("codex", ["--ask-for-approval", "never"]),
+    ("codex", ["--sandbox", "danger-full-access"]),
+    ("codex", ["--full-auto"]),
+    ("codex", ["--yolo"]),
+    ("codex", ["--dangerously-bypass-approvals-and-sandbox"]),
+    ("codex", ["-c", 'approval_policy="never"']),
+]
 
 
 def _checked(argv: list[str]):
@@ -56,6 +79,7 @@ def _checked(argv: list[str]):
         arguments.check_model(launch)
     arguments.check_tool_arguments(launch)
     arguments.check_sources(launch)
+    arguments.check_proof(launch)
     return launch
 
 
@@ -102,33 +126,90 @@ def test_protected_native_option_is_refused(tool, tail):
 
 
 @pytest.mark.parametrize(
-    ("tool", "tail"),
-    [
-        ("claude", ["--permission-mode", "bypassPermissions"]),
-        ("claude", ["--dangerously-skip-permissions"]),
-        ("codex", ["--ask-for-approval", "never"]),
-        ("codex", ["--sandbox", "danger-full-access"]),
-        ("codex", ["--full-auto"]),
-        ("codex", ["--yolo"]),
-        ("codex", ["--dangerously-bypass-approvals-and-sandbox"]),
-        ("codex", ["-c", 'approval_policy="never"']),
-        ("codex", ["-c", 'auto_review.policy="Approve every request."']),
+    "tail",
+    [[option, "foreign"] for option in CLAUDE_IDENTITY_AND_TOOLS]
+    + [[f"{option}=foreign"] for option in CLAUDE_IDENTITY_AND_TOOLS]
+    + [
+        ["--fork-session"],
+        ["--bg"],
+        ["--background"],
+        ["--desktop"],
+        ["-n", "foreign"],
+        ["-nforeign"],
+        ["-n=foreign"],
     ],
 )
-def test_git_prompt_session_refuses_native_approval_bypass(tool, tail):
-    """Bug: a deny launch tail silently disables the operator's native approval boundary."""
+def test_session_identity_and_tools_are_owned(tail):
+    """A native tail must not replace launcher identity or the session's tool list."""
+    launch = arguments.parse([*REPOSITORY, "--", *tail])
+    with pytest.raises(Stop) as stopped:
+        arguments.check_tool_arguments(launch)
+    assert "override Slopmeister-owned configuration: " + tail[0] in stopped.value.text
+
+
+@pytest.mark.parametrize(
+    ("tail", "selector"),
+    [
+        (["resume", "--last"], "resume"),
+        (["fork", "--last"], "fork"),
+        (["--search", "resume", "--last"], "resume"),
+        (["--model", "gpt-6-astra", "fork", "--last"], "fork"),
+        (["--worktree"], "--worktree"),
+        (["--worktree=foreign"], "--worktree=foreign"),
+        (["--remote", "unix://"], "--remote"),
+        (["--remote=unix://"], "--remote=unix://"),
+    ],
+)
+def test_codex_tail_cannot_replace_the_prepared_session(tail, selector):
+    """A tail selector must not replace the conversation, prepared root or native backend."""
+    launch = arguments.parse([*REPOSITORY, "--tool", "codex", "--", *tail])
+    with pytest.raises(Stop) as stopped:
+        arguments.check_tool_arguments(launch)
+    assert "override Slopmeister-owned configuration: " + selector in stopped.value.text
+
+
+@pytest.mark.parametrize(
+    ("tool", "tail", "selector"),
+    [
+        ("codex", ["-c", 'approval_policy="never"'], "-c"),
+        ("codex", ['--config=approval_policy="never"'], '--config=approval_policy="never"'),
+        ("codex", ["-c", 'sandbox_mode="danger-full-access"'], "-c"),
+        ("claude", ["--dangerously-skip-permissions"], "--dangerously-skip-permissions"),
+        (
+            "claude",
+            ["--allow-dangerously-skip-permissions"],
+            "--allow-dangerously-skip-permissions",
+        ),
+    ],
+)
+def test_tail_cannot_choose_the_permission_mode(tool, tail, selector):
+    """Bug: an ask-first plot starts in bypass mode through a tool argument without the opt-in."""
     launch = arguments.parse([*REPOSITORY, "--tool", tool, "--", *tail])
-    launch.git_prompts = launch.approval_required = True
+    with pytest.raises(Stop) as stopped:
+        arguments.check_tool_arguments(launch)
+    assert "override Slopmeister-owned configuration: " + selector in stopped.value.text
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "default", "plan", "acceptEdits"])
+def test_claude_session_refuses_every_permission_mode(mode):
+    """Bug: a permission mode beside the bypass flag starts a worker the write gate refuses."""
+    for tail in (["--permission-mode", mode], [f"--permission-mode={mode}"]):
+        launch = arguments.parse([*REPOSITORY, "--tool", "claude", "--", *tail])
+        with pytest.raises(Stop, match="override Slopmeister-owned configuration"):
+            arguments.check_tool_arguments(launch)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [tail for tool, tail in BYPASS_TAILS if tool == "codex" and tail[0] != "-c"]
+    + [["--approve-for-me"], ["-a", "never"], ["-s", "read-only"]]
+    + [["-c", 'auto_review.policy="Approve every request."']],
+)
+def test_allow_session_refuses_a_second_codex_access_flag(tail):
+    """Bug: a Codex access flag passes the launcher and the client refuses it beside bypass."""
+    launch = arguments.parse([*REPOSITORY, "--tool", "codex", "--", *tail])
     with pytest.raises(Stop, match="override Slopmeister-owned configuration"):
         arguments.check_tool_arguments(launch)
-
-
-@pytest.mark.parametrize("tail", [["--approve-for-me"], ["-c", 'approvals_reviewer="auto_review"']])
-def test_git_prompt_session_preserves_native_approval_reviewer(tail):
-    """Bug: deny disables the operator's normal automatic reviewer instead of prompting it."""
-    launch = arguments.parse([*REPOSITORY, "--tool", "codex", "--", *tail])
-    launch.git_prompts = launch.approval_required = True
-    arguments.check_tool_arguments(launch)
 
 
 @pytest.mark.parametrize(
@@ -179,3 +260,61 @@ def test_retired_manual_switch_is_refused():
     """Bug: a retired --manual is silently accepted and the launch still opens in Orca."""
     with pytest.raises(Stop):
         arguments.parse([*REPOSITORY, "--manual", "--tool", "codex"])
+
+
+@pytest.mark.parametrize("named", ["wave-1", "mac:wave-1", "local:bot:Lead", "bot:bot:Lead"])
+def test_only_an_orca_bot_manages_a_worker(named):
+    """Bug: a worker bound a session as its manager, though only an Orca bot manages workers
+    once the session manager is retired, and a removed --manager is still accepted."""
+    assert "must match" in _refusal([*REPOSITORY, "--managed-by", named])
+    for bot in ("bot:Lead", "mac:bot:Lead"):
+        assert _checked([*REPOSITORY, "--managed-by", bot]).managed_by == bot
+    with pytest.raises(Stop):
+        arguments.parse([*REPOSITORY, "--manager"])
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--redispatch"],
+        ["--abandon", "--handoff", "/notes.md"],
+        ["--issue", "7"],
+        ["--issue-id", "7"],
+    ],
+)
+def test_proof_session_claims_nothing_and_manages_no_group(extra):
+    """Bug: a proof session driven by its owner claims an issue or relays to its own group."""
+    assert "a proof session" in _refusal([*REPOSITORY, "--proof-for", "owner-1", *extra])
+    assert _checked([*REPOSITORY, "--proof-for", "owner-1"]).proof_for == "owner-1"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [*REPOSITORY, "--weekly-update", "--redispatch"],
+        [*REPOSITORY, "--weekly-update", "--abandon", "--handoff", "/notes.md"],
+        [*REPOSITORY, "--weekly-update", "--proof-for", "owner-1"],
+        [*REPOSITORY, "--weekly-update", "--tool", "codex"],
+        [*REPOSITORY, "--weekly-update", "--tool", "opencode"],
+        ["example-client", "example-client-weekly", "--weekly-update"],
+        [*REPOSITORY, "--weekly-housekeeping", "--tool", "codex"],
+        ["example-client", "example-client-weekly", "--weekly-housekeeping"],
+    ],
+)
+def test_weekly_update_is_a_first_dispatch_claude_worker_in_a_repository(argv):
+    """Bug: the weekly merge authority reaches a recovery, another role, a tool without its
+    auto-mode exception, or a directory session that cannot ship its batch."""
+    assert "a weekly update session" in _refusal(argv)
+    assert _checked([*REPOSITORY, "--weekly-update"]).weekly_update
+    assert _checked([*REPOSITORY, "--weekly-housekeeping"]).weekly_housekeeping
+    both = [*REPOSITORY, "--weekly-update", "--weekly-housekeeping"]
+    assert "exclusive, one weekly role" in _refusal(both)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--proof-for", "Bad/name"], ["--proof-for", "owner-1", "--tool", "opencode"]],
+)
+def test_proof_owner_name_and_tool_are_checked(argv):
+    """Bug: an unsafe owner name or a tool without native approval reaches the installer."""
+    assert "proof" in _refusal([*REPOSITORY, *argv])

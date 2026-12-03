@@ -8,8 +8,8 @@ from pathlib import Path
 
 import slopmeister.review.cli as review_cli
 from slopmeister.review.config import DEFAULT_CONFIG_PATH, ReviewerConfig
-from slopmeister.review.run import CommandResult, project_child_env
-from slopmeister.review.schema import ReviewResult, SecurityLens
+from slopmeister.review.process import CommandResult
+from slopmeister.review.run import project_child_env
 
 REPO_DIR = Path(__file__).resolve().parents[2]
 DEFAULTS = __import__("tomllib").loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
@@ -19,9 +19,7 @@ CLEAN_LENS = {
     "checks": ["secrets", "trust-boundary inputs"],
     "evidence": "Nothing crosses a boundary.",
 }
-CLEAN_LENS_JSON = json.dumps(CLEAN_LENS)
 CLEAN_REVIEW_JSON = json.dumps({"findings": [], "security_lens": CLEAN_LENS})
-CLEAN_RESULT = ReviewResult((), SecurityLens(None, ("secrets",), "Nothing found."))
 VALID_REVIEW_JSON = """{
   "findings": [{
     "severity": "MUST-FIX", "file": "scripts/lib/example.py", "line": 12,
@@ -144,3 +142,30 @@ def canned_cli(monkeypatch, tmp_path: Path, output: str = CLEAN_REVIEW_JSON):
         review_cli, "owned_reviewer_runner", lambda argv, **options: CommandResult(0, output)
     )
     return review_cli
+
+
+LENS = {"finding": None, "checks": ["secrets"], "evidence": "Nothing crosses a boundary."}
+
+
+def answer(status="pass", quote="saved output"):
+    rows = [{"id": "basic", "status": status, "reason": "", "evidence": [
+        {"path": "evidence/basic.out", "quote": quote}]}]  # fmt: skip
+    return json.dumps(
+        {"findings": [], "security_lens": LENS, "scenarios": rows, "guide_findings": []}
+    )
+
+
+class Checker:
+    """A stand-in reviewer process that saves evidence and may touch its copy."""
+
+    def __init__(self, act=None, output=None):
+        self.act, self.output, self.seen = act, output or answer(), []
+
+    def __call__(self, argv, **options):
+        cwd = Path(options["cwd"])
+        root = cwd.parent
+        self.seen.append((cwd, sorted(p.name for p in cwd.iterdir()), options.get("stdin_text")))
+        (root / "evidence/basic.out").write_text("saved output\n")
+        if self.act:
+            self.act(cwd)
+        return CommandResult(0, self.output)

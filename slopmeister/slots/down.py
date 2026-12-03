@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import select
@@ -13,15 +14,41 @@ import time
 from slopmeister.errors import SlopmeisterError, UsageError
 from slopmeister.launch import closure
 from slopmeister.launch.model import Launch, Stop
-from slopmeister.removal import nested
+from slopmeister.nested_repositories import nested
+from slopmeister.removal import clean
 from slopmeister.review.check import remove_finished
 from slopmeister.slots import allocation, claimed, leftover, setup, tester
-from slopmeister.slots.down_arguments import Request as Request
-from slopmeister.slots.down_arguments import parse as parse
 from slopmeister.threads import occupants
 
+USAGE = "usage: slopmeister slots down <repo> <target> <name> [--force] [--slot <n>]"
 REPORT_BYTES = 64 * 1024
 REPORT_TIMEOUT = 5
+
+
+@dataclass(frozen=True)
+class Request:
+    repo: str
+    target: str
+    name: str
+    force: bool
+    wanted: str
+    own: bool = False
+
+
+def parse(argv: Sequence[str]) -> Request:
+    args = list(argv)
+    if len(args) < 3:
+        raise UsageError(USAGE)
+    repo, target, name, *tail = args
+    flags, wanted = set(), ""
+    while tail:
+        if tail[0] == "--force":
+            flags.add(tail.pop(0))
+        elif tail[0] == "--slot" and len(tail) >= 2:
+            wanted, tail = tail[1], tail[2:]
+        else:
+            raise UsageError(USAGE)
+    return Request(repo, target, name, "--force" in flags, wanted)
 
 
 def _occupied(worktree: Path, project: str) -> None:
@@ -41,12 +68,7 @@ def _occupied(worktree: Path, project: str) -> None:
         )
 
 
-def _parents() -> dict[int, int]:
-    rows = allocation.run(["ps", "-axo", "pid=,ppid="], capture=True).stdout.splitlines()
-    return {int(pid): int(parent) for pid, parent in map(str.split, rows)}
-
-
-def _calling_worker(worktree: Path, project: str) -> occupants.Process:
+def calling_worker(worktree: Path, project: str) -> occupants.Process:
     """Only the session that runs the command may have its slot released beneath it."""
     try:
         workers = {process.pid: process for process in occupants.census(str(worktree))}
@@ -55,7 +77,7 @@ def _calling_worker(worktree: Path, project: str) -> occupants.Process:
             f"cannot tell whether a worker occupies {worktree}, refusing to release {project}: "
             f"{error}, run this command outside the tool's sandbox"
         ) from error
-    parents, nearest = _parents(), os.getpid()
+    parents, nearest = occupants.parents(), os.getpid()
     # The nearest worker decides, a reviewer or tester child must not release its parent's slot.
     while nearest in parents and nearest not in workers:
         nearest = parents[nearest]
@@ -104,8 +126,8 @@ def _refuse_duplicate(worktree: Path, owned: allocation.Live) -> None:
         )
 
 
-def _worktree_slot(request: Request, worktree: Path) -> int:
-    from slopmeister.repositories import check_companions
+def _worktree_slot(request: Request, root: Path, worktree: Path) -> int:
+    from slopmeister.companions import check_companions
 
     path = worktree / allocation.ALLOCATION
     if not path.is_file():
@@ -126,18 +148,12 @@ def _worktree_slot(request: Request, worktree: Path) -> int:
         raise SlopmeisterError(
             f"the allocation is slot {owned.slot}, not --slot {request.wanted}, refusing"
         )
-    (_calling_worker if request.own else _occupied)(worktree, f"{request.target}-slot{owned.slot}")
-    dirty = allocation.run(
-        ["git", "-C", str(worktree), "status", "--porcelain", "--untracked-files=all"],
-        capture=True,
-    ).stdout.strip()
-    if dirty and not request.force:
-        raise SlopmeisterError(f"uncommitted work in {worktree}; pass --force to confirm deletion")
-    children = check_companions(worktree, request.force)
-    companions = frozenset(Path(row["worktree"]) for row in children)
-    nested(worktree, companions)
-    if not request.force:
-        setup.check_ignored_output(worktree, owned, companions)
+    (calling_worker if request.own else _occupied)(worktree, f"{request.target}-slot{owned.slot}")
+    # A slot without its Git link would show the main checkout's state, and a detached commit
+    # is on no branch, so release checks the slot as workspace removal does.
+    clean(worktree, root.resolve(), request.force)
+    checked, pruned = check_companions(worktree, request.force)
+    nested(worktree, checked, request.force, pruned)
     return owned.slot
 
 
@@ -154,13 +170,14 @@ def _context(request: Request) -> tuple[dict, Path, Path, int]:
         raise SlopmeisterError(f"refusing to tear down this shell's worktree; run from {root}")
     claimed.refuse(worktree, request.target)
     if worktree.is_dir() and not leftover.found(worktree):
-        return slots, root, worktree, _worktree_slot(request, worktree)
+        return slots, root, worktree, _worktree_slot(request, root, worktree)
     if not request.wanted:
         raise SlopmeisterError(f"no worktree at {worktree}, pass --slot <n> to release resources")
     number = leftover.numbered(worktree, request.target, request.wanted)
     if worktree.is_dir():
         leftover.confirm(request.force, leftover.command(worktree, request.target, number))
         _occupied(worktree, f"{request.target}-slot{number}")
+        nested(worktree)
     return slots, root, worktree, number
 
 
@@ -187,7 +204,7 @@ def _report() -> str:
     return report if report.endswith("\n") else report + "\n"
 
 
-def _detach(log: Path) -> bool:
+def detach(log: Path) -> bool:
     """Deliver the report before forking the process that outlives the worker."""
     try:
         report = _report()
@@ -215,7 +232,7 @@ def _detach(log: Path) -> bool:
     return True
 
 
-def _stop_worker(
+def stop_worker(
     request: Request, root: Path | None, worktree: Path, caller: occupants.Process
 ) -> None:
     # No repository argument marks a directory session, whose tab the launcher saved elsewhere.
@@ -251,7 +268,7 @@ def _stop_applications(worktree: Path, data: Path) -> None:
 
 
 def _release(request: Request) -> int:
-    from slopmeister.repositories import remove_companions
+    from slopmeister.companions import remove_companions
 
     number = request.wanted or str(_owned_state(request).slot)
     if data := tester.find(request.target, request.name, number):
@@ -265,7 +282,7 @@ def _release(request: Request) -> int:
     released = allocation.remove_project(project) if relative else []
     present = worktree.is_dir()
     if present:
-        remove_companions(worktree)
+        remove_companions(worktree, request.force)
         leftover.remove(worktree, leftover.command(worktree, request.target, number))
     # The state outlives a failed removal, a rerun needs it to prove the slot's identity.
     if data.is_dir():
@@ -274,6 +291,7 @@ def _release(request: Request) -> int:
     if present:
         released.append("worktree")
     allocation.run(["git", "-C", str(root), "worktree", "prune"])
+    leftover.forget_removed(worktree, root)
     remove_finished(worktree.resolve())
     message = f"slot: {project} released, {' '.join(released)}"
     print(message if released else f"slot: nothing live for {project}")

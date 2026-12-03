@@ -1,18 +1,13 @@
 """Credential input stays bound to the page and never reaches native keyboard focus."""
 
 import json
-from pathlib import Path
-import shutil
-import subprocess
 
 import pytest
 
 from slopmeister.session import browser_login as browser
 from slopmeister.session import browser_runtime as runtime
 from slopmeister.session import browser_state as state
-
-HELPER = Path(__file__).resolve().parents[3] / "src/skills/browser-login/scripts/input.cjs"
-
+from tests.support.browser_input import HELPER, node
 
 SECRET = "dummy-private-value"
 
@@ -65,16 +60,6 @@ const page={url:()=>fault==='elsewhere'?'https://other.example/login':'https://e
  console.log(JSON.stringify(output));
 })();
 """
-
-
-def node(*arguments, payload=None):
-    executable = shutil.which("node")
-    if executable is None:
-        pytest.fail("Browser consumer tests need Node on PATH")
-    env = state.environment(state.TEMP_ROOT)
-    return subprocess.run(
-        [executable, *arguments], input=payload, capture_output=True, text=True, timeout=10, env=env
-    )
 
 
 @pytest.mark.parametrize(
@@ -131,7 +116,8 @@ def inner_failure(code, step=0):
 
 @pytest.mark.parametrize("fault", ["gated", "passthrough", "later", "disabled"])
 def test_submit_must_be_enabled_after_input_not_before_it(fault):
-    result = node("-e", FIXTURE, str(HELPER), fault)
+    # A fast clock under load can end the submit wait before the page timer enables the button.
+    result = node("-e", FIXTURE, str(HELPER), fault, fast=fault != "later")
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["clicks"] == (0 if fault == "disabled" else 1)

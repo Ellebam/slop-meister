@@ -82,52 +82,12 @@ def test_target_tree_holds_exactly_the_folders_the_target_declares():
         assert {path.name for path in root.iterdir() if path.is_dir()} == declared
 
 
-@pytest.fixture
-def patched_tree(tmp_path):
-    root = scaffold(tmp_path, "skill-fixtures")
-    write(root, "plots/base/plot.md", "# Fixture\n\nRead details.md when checking the result.\n")
-    write(
-        root,
-        "plots/probe/plot.toml",
-        '[plot]\nbase="base"\n[target]\ntasks="manual"\n'
-        '[target.repository]\ncommit="deny"\n[slots]\nnone=true\n',
-    )
-    write(root, "plots/probe/skills/gated/claude.frontmatter.yaml", "allowed-tools: Read\n")
-    write(root, "plots/probe/skills/plain/details.md", "Fixture payload.\n")
-    result = run_render(root)
-    assert result.returncode == 0, result.stderr
-    return root
-
-
-def test_a_folder_without_skill_md_patches_the_shared_skill(patched_tree):
-    """A metadata or payload overlay must retain the body of its shared skill."""
-    root = patched_tree
-    patched = root / "dist/claude/targets/probe/skills/gated/SKILL.md"
-    assert _body(patched) == _body(root / "dist/claude/skills/gated/SKILL.md")
-    assert "allowed-tools:" in patched.read_text().split("---")[1]
-    for tool in ("claude", "codex"):
-        payload = root / f"dist/{tool}/targets/probe/skills/plain"
-        assert _body(payload / "SKILL.md") == _body(root / f"dist/{tool}/skills/plain/SKILL.md")
-        assert (payload / "details.md").read_text() == "Fixture payload.\n"
-
-
 def test_example_app_uses_the_shared_slot_skill_without_a_target_shadow():
     """Bug: the old target-local allocator shadowed the supported generic slot procedure."""
     for tool in ("claude", "codex"):
         assert not (ROOT / f"dist/{tool}/targets/example-app/skills/slot").exists()
         shared = ROOT / f"dist/{tool}/skills/slot/SKILL.md"
         assert _body(shared) == _body(ROOT / "src/skills/slot/SKILL.md")
-
-
-def test_a_target_patch_never_reaches_the_shared_render(patched_tree):
-    """A plot's extra permission must not reach any other plot or the other tool."""
-    for path in (
-        "dist/claude/skills/gated/SKILL.md",
-        "dist/codex/targets/probe/skills/gated/SKILL.md",
-        "src/skills/gated/SKILL.md",
-    ):
-        assert "allowed-tools:" not in (patched_tree / path).read_text()
-    assert not (patched_tree / "dist/claude/skills/plain/details.md").exists()
 
 
 def test_a_skill_without_a_metadata_file_renders(tmp_path):
@@ -139,3 +99,45 @@ def test_a_skill_without_a_metadata_file_renders(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (root / "dist/claude/skills/plain/SKILL.md").is_file()
     assert (root / "dist/codex/skills/plain/SKILL.md").read_text().startswith("---\nname: plain\n")
+
+
+@pytest.fixture
+def patched_tree(tmp_path):
+    root = scaffold(tmp_path, "skill-fixtures")
+    write(
+        root,
+        "plots/base/plot.md",
+        "# Fixture\n\nRead details.md when checking the result.\n",
+    )
+    write(
+        root,
+        "plots/probe/plot.toml",
+        '[plot]\nbase="base"\n[target]\ntasks="manual"\n'
+        '[target.repository]\ncommit="deny"\n[slots]\nnone=true\n',
+    )
+    write(root, "plots/probe/skills/plain/details.md", "Fixture payload.\n")
+    result = run_render(root)
+    assert result.returncode == 0, result.stderr
+    return root
+
+
+def test_a_folder_without_skill_md_patches_the_shared_skill(patched_tree):
+    """A payload overlay must retain the body of its shared skill."""
+    root = patched_tree
+    for tool in ("claude", "codex"):
+        payload = root / f"dist/{tool}/targets/probe/skills/plain"
+        assert _body(payload / "SKILL.md") == _body(root / f"dist/{tool}/skills/plain/SKILL.md")
+        assert (payload / "details.md").read_text() == "Fixture payload.\n"
+
+
+def test_a_target_payload_never_reaches_the_shared_render(patched_tree):
+    """A plot's extra payload must not reach any other plot."""
+    assert not (patched_tree / "dist/claude/skills/plain/details.md").exists()
+
+
+def test_no_skill_names_one_machines_home():
+    """Bug: a Linux worker is told to launch the tester below a macOS home that does not exist."""
+    named = [
+        path.name for path in (ROOT / "src/skills").rglob("*.md") if "/Users/" in path.read_text()
+    ]
+    assert named == []

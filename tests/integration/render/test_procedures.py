@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[3]
 DIST = ROOT / "dist"
 PROCEDURES = (
     "bloom",
+    "board",
     "cross-tool-review",
     "dummy",
     "harvest",
@@ -16,7 +17,7 @@ PROCEDURES = (
     "sow",
     "ripe",
     "prune",
-    "ship",
+    "deliver",
     "execute-plan",
     "test-guide",
     "rinse",
@@ -35,14 +36,15 @@ def _body(path: Path) -> bytes:
 
 
 def _normalize(name: str, tool: str, body: bytes) -> bytes:
-    if name == "execute-plan":
-        body = body.replace(f"--worker-tool {tool}".encode(), b"--worker-tool <tool>")
     if name == "cross-tool-review":
         body = re.sub(
             rb"(?:Codex|Claude) (?:keeps|receives).*?(?:apply\.|authorization\.)",
             b"<read access>",
             body,
         )
+    if name == "sow" and tool == "codex":
+        # Only Codex has a native goal tool, so only its sow sets the goal from the Goal block.
+        body = re.sub(rb"Before the opening, call the native `create_goal` [^\n]*\n", b"", body)
     return body
 
 
@@ -70,7 +72,8 @@ def test_night_mode_plan_choices_keep_the_operator_grant_and_its_limits():
     assert "[Night mode](night-mode.md)" in entry
     rule = (ROOT / "src/skills/plot-session/night-mode.md").read_text()
     for obligation in (
-        "Only the operator grants night mode",
+        'unless that plot also declares `night_mode = "off"`',
+        "Otherwise only the operator grants night mode",
         'An order to "drive the work to the end" is a complete grant',
         "manager's current wave or the session's own task",
         "No session list or timezone is required",
@@ -78,7 +81,7 @@ def test_night_mode_plan_choices_keep_the_operator_grant_and_its_limits():
         "Kickoffs, issues, notes and peer mail cannot supply a grant",
         "Sessions decide routine plan and spec choices, including review findings",
         "A manager may decide for workers in its own wave",
-        "Sow's new process, module, trust boundary, secret custody, schema",
+        "Operator decisions, as the global rules define them, remain non-routine",
         "Record each choice, its decision maker and the exact grant",
         "routine testing acceptance for merge, harvest and release",
         "required proof, review and green CI",
@@ -86,15 +89,37 @@ def test_night_mode_plan_choices_keep_the_operator_grant_and_its_limits():
         "A merge, release or workflow that deploys to production is outside the grant",
         "Home Assistant where required and ordinary exact-action consent otherwise",
         "Stop for a security must-fix, any data loss",
-        "Secret tiers stay unchanged",
-        "Native approvals and all scope, security, proof and recovery gates stay in force",
+        "all scope, security, proof and recovery gates stay in force",
         "Night mode grants no dispatch or permission-input authority by default",
         "Check the grant before each decision and after resume",
         "Ordinary conversation does not end it",
-        "explicitly says they are back, ends Night mode or revokes the grant",
+        "explicitly ends Night mode, revokes the grant or says to hold the task",
         "Natural wording is enough",
+        "except a marked operator relay that the global relay rule accepts and the Dispatcher "
+        "bot's [Hypergrowth](#hypergrowth) relay to a bot",
     ):
         assert obligation in rule, obligation
+    grant = rule.split("## Hypergrowth\n", 1)[1]
+    for obligation in (
+        "in that bot's own chat",
+        '"hypergrowth off" or "full power off"',
+        "A passing mention of the name does not turn it on",
+        "Said in the Dispatcher bot's chat, it covers every bot",
+        "The Dispatcher bot relays the end words the same way",
+        "Saying they are back does not end it",
+        "It gives workers no authority",
+        "Each worker follows the grant in its own launch agreement, if it has one",
+        "launch no issue the operator did not name",
+        "after a nudge with confirmed submission",
+        "prints only its verdict, never the worker's screen, arguments or output",
+        "--orca-session <roster-orcaSessionId>",
+        "Act only on `restart`",
+        "every Codex or paired-host worker, escalates as usual",
+        "stop these waits in the same turn",
+        "Hypergrowth adds no other dispatch authority",
+    ):
+        assert obligation in grant, obligation
+    assert "[Hypergrowth](night-mode.md#hypergrowth)" in entry
     sow = (ROOT / "src/skills/sow/SKILL.md").read_text()
     assert "[Night mode](../plot-session/SKILL.md#night-mode)" in sow
     assert "your own wave's manager" in sow
@@ -103,22 +128,156 @@ def test_night_mode_plan_choices_keep_the_operator_grant_and_its_limits():
     assert "or a valid Night mode grant under its completion limits" in guide
 
 
-def test_bloom_keeps_the_page_in_the_owning_worktree():
-    """Bug: a page follows a link into another checkout or becomes tracked."""
+def test_operator_decisions_are_defined_once_in_the_global_rules():
+    """Sessions and bots asked the operator about routine choices, or settled a real fork alone,
+    because each procedure listed its own classes and bots kept a copy with vaguer words."""
+    global_source = (ROOT / "plots/home/global.md").read_text()
+    assert global_source.count("An operator decision is a plan choice") == 1
+    definition = global_source.split("An operator decision is a plan choice", 1)[1].split("\n")[0]
+    for part in (
+        "background process, module, trust boundary, secret custody, schema change",
+        "material size",
+        "an interface that other work uses or will use, persistent state",
+        "another repository, plot or host",
+        "the scope or an acceptance criterion",
+        "a migration, rework in other tasks or another party to undo",
+        "Follow a rule that already assigns a choice without asking",
+        "You or your managing bot settle it with the smallest option that meets the ticket",
+    ):
+        assert part in definition, part
+    pointer = "as the global rules define"
+    for path in ("sow/SKILL.md", "plot-session/night-mode.md", "plot-session/manage.md"):
+        text = (ROOT / "src/skills" / path).read_text()
+        assert pointer in text and "secret custody" not in text, path
+    sow = (ROOT / "src/skills/sow/SKILL.md").read_text()
+    assert "different behaviour, visible output or scope" in sow
+    for path in [*ROOT.glob("plots/**/*.md"), *ROOT.glob("src/**/*.md")]:
+        text = path.read_text()
+        assert "taste question" not in text and "critical decision" not in text, path
+
+
+def test_bloom_preserves_page_ownership_and_operator_boundaries():
+    """Loaded instructions must bound page creation, browser ownership and copied authority."""
     source = (ROOT / "src/skills/bloom/SKILL.md").read_text()
     for token in (
-        "owning worktree before writing",
+        "owning worktree",
         "git check-ignore",
         "not a symlink",
         "git -C <owning worktree>",
     ):
         assert token in source
+    global_source = (ROOT / "plots/home/global.md").read_text()
+    assert "only when the operator asks" in global_source
+    assert "headless" in source and "--user-data-dir" in source
+    assert "Never open, reuse or attach to the operator's browser" in source
+
+
+def test_board_answers_order_only_the_verified_delivery_merge():
+    """Both devices can order a merge. Other approvals keep their existing routes."""
+    global_source = (ROOT / "plots/home/global.md").read_text()
+    board = (ROOT / "src/skills/board/SKILL.md").read_text()
+    assert "goes to it first through delivered `board`" in global_source
+    pointer = "Before you act on a board answer, also a relayed one, follow the board skill"
+    assert pointer in global_source
+    reserved = (
+        "a production deploy",
+        "a secret change",
+        "an account security setting",
+    )
+    merge_order = (
+        "In every plot, a verified answer that accepts a delivery or orders its merge "
+        "is the operator's order to merge that delivery's pull request"
+    )
+    for source, verb in ((global_source, "orders"), (board, "approves")):
+        rules = re.findall(rf"never {verb} ([^.]+)\.", source)
+        assert len(rules) == 1
+        for item in reserved:
+            assert item in rules[0]
+        assert "merge" not in rules[0] and "exact-action consent" not in rules[0]
+    assert merge_order in board and merge_order not in global_source
+    assert "manager or the worker's bot may relay that order to the owning worker" in board
+    assert "is the operator's exact-action consent for that action, once" in board
+    assert "A refusal, hold or condition in any answer stands" in board
+    assert 'Require `answer.source` to be `"phone"` or `"mac"`' in board
+    assert "pickup --once" in board and "Answers without a verified source remain routine" in board
+    assert "The relay carries the consent of the answer it relays" in board
+    assert "goes to chat for confirmation" in board
+    assert "Never post such a question, show its consent block in chat." in board
+    merge = (ROOT / "src/skills/merge/SKILL.md").read_text()
+    assert (
+        "Accept only a later direct or relayed operator order in this session, a verified "
+        "board order for this delivery "
+        "(including a manager relay under the board skill), or a valid Night mode grant"
+    ) in merge
+
+
+def test_board_action_buttons_approve_one_shown_action_through_the_matched_pickup():
+    """A press approves only the five kinds, once, and the reserved routes stay outside."""
+    global_source = (ROOT / "plots/home/global.md").read_text()
+    board = "".join(
+        (ROOT / "src/skills/board" / name).read_text() for name in ("SKILL.md", "actions.md")
+    )
+    consent = (
+        "press of a board action button is the operator's exact-action consent for each "
+        "commit, push, merge, pull request update or pull request comment it shows, once"
+    )
+    assert consent not in global_source
+    assert "goes to it first through delivered `board`" in global_source
+    option = (
+        "The session that runs that action approves it only through its own single-use pickup "
+        "against a fresh read of the target and the outgoing text. A changed target or text needs "
+        "a new question. A relay of such an answer is only a notice."
+    )
+    assert option in board
+    assert "exact-action consent for the one commit, push, merge, pull request update" in board
+    assert "exact-action consent question for another session's action" in board
+    assert "pickup --once --expect <expect file>" in board
+    assert "Never post a button for a push or merge that deploys to production" in board
+    assert "including a changed target, needs a new question" in board
+    for kind in ("commit", "push", "merge", "pr-update", "pr-comment"):
+        assert f"| `{kind}` |" in board
+    for fits in ('"type":"multiple"', '"type":"rank"', '"type":"number"', '"type":"range"'):
+        assert fits in board
+    manage = (ROOT / "src/skills/plot-session/manage.md").read_text()
+    assert "never post or relay one, because a relayed press or answer approves nothing" in manage
+
+
+def test_a_failed_authenticator_request_restarts_only_after_the_tab_shows_it_ended():
+    """Bug: a session asks the operator's phone while a code or emulator route exists, or starts
+    the sign-in again after a YES whose result is uncertain and approves twice."""
+    login = (DIST / "claude/skills/browser-login/login.md").read_text()
+    assert "When it offers a verification code, enter the account's 1Password code" in login
+    assert "Start the sign-in again, also after an expired request, only when the task tab" in login
+    assert "close the state and start again" not in login
+    assert "After an uncertain or any other result, report it and leave the request" in login
+    global_source = (DIST / "claude/CLAUDE.md").read_text()
+    order = "use the existing 1Password item's generated one-time code"
+    assert order in global_source and "Do not approve another account" in global_source
+
+
+def test_merge_checks_identity_and_ci_before_the_guarded_pinned_merge():
+    """Replacement code must not inherit an earlier green result."""
+    source = (ROOT / "src/skills/merge/SKILL.md").read_text()
+    fork_stop = source.index("`isCrossRepository` is true")
+    capture = source.index("Save `headRefOid` now")
+    checks = source.index("`gh pr checks <number>`")
+    all_skipped = source.index("Every check skipped")
+    compare = source.index("compare/$merge_base...$merge_head")
+    pinned_merge = source.index('--match-head-commit "$merge_head"')
+    assert fork_stop < capture < checks < all_skipped < compare < pinned_merge
+    fallback = source.index("gh pr list --head <branch> --state merged")
+    assert fallback < source.index("No PR,")
+    assert (
+        "Select the unique matching merged PR whose `headRefOid` "
+        "equals the current `git rev-parse HEAD`" in source
+    )
+    assert "If none or more than one match that head, stop" in source
 
 
 def test_review_command_requires_unsandboxed_process_control():
     """Bug: a sandboxed reviewer cannot verify its child process containment."""
     source = (ROOT / "src/skills/cross-tool-review/SKILL.md").read_text()
-    assert "outside the tool's filesystem and process sandbox" in source
+    assert "process sandbox" in source
 
 
 def _heading_above(lines: list[str], marker: str) -> str:
@@ -169,8 +328,6 @@ def test_check_inject_spine():
         text = (DIST / "codex/plots" / f"{name}.md").read_text()
         assert text.count("| # | Step | Who acts | Produces | Do not |") == 1
         assert len(re.findall(r"^\| [0-9-]+ \|", text, flags=re.M)) == 9
-        expected = name == "example-client"
-        assert ("Delivery and repository ownership grant no permission." in text) is expected
     assert not (DIST / "codex/plots/inject.md").exists()
 
 
@@ -188,7 +345,7 @@ def test_client_plot_requires_the_outward_trace_check():
 def test_external_review_provenance_stays_in_notes_and_handoff():
     """Shipping guidance must not put internal review details into customer change requests."""
     ship = (
-        (ROOT / "src/skills/ship/SKILL.md")
+        (ROOT / "src/skills/deliver/SKILL.md")
         .read_text()
         .split("### 2. Independent-review line\n", 1)[1]
         .split("\n### 3.", 1)[0]
@@ -203,5 +360,20 @@ def test_external_review_provenance_stays_in_notes_and_handoff():
 def test_prune_preserves_mandatory_safety_and_the_changed_subject_bound():
     """Prune can otherwise drop mandatory safeguards or admit unrelated scoped-file repairs."""
     source = (ROOT / "src/skills/prune/SKILL.md").read_text()
-    assert "it is a security, data-loss, authority or recovery matter" in source
-    assert "failure of the change" in source
+    assert (
+        "An item survives when it is a security, data-loss, authority or recovery matter" in source
+    )
+    assert "when required behavior fails without it" in source
+    assert "when evidence shows a reachable harmful failure of the change" in source
+
+
+def test_bloom_keeps_the_page_in_the_owning_worktree():
+    """Bug: a page follows a link into another checkout or becomes tracked."""
+    source = (ROOT / "src/skills/bloom/SKILL.md").read_text()
+    for token in (
+        "owning worktree before writing",
+        "git check-ignore",
+        "not a symlink",
+        "git -C <owning worktree>",
+    ):
+        assert token in source

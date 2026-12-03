@@ -3,9 +3,9 @@
 import json
 
 from slopmeister.workstation import orca
-from tests.integration.workstation.test_install import ORCA_STORE, ROOT, machine, workstation
 from tests.support.fakes import fake_binary
 from tests.support.orca_runtime import TOKEN, Runtime, profile
+from tests.support.workstation import ORCA_STORE, ROOT, machine, workstation
 
 COMMAND_ID = "slopmeister-phone-claude"
 KEPT = {"id": "operator-command", "label": "Keep", "command": "echo keep"}
@@ -113,3 +113,22 @@ def test_doctor_reports_orca_hooks_off_from_the_two_cli_replies(tmp_path):
     found = {item["name"]: item for item in json.loads(result.stdout)}
     assert (found["orca:runtime"]["status"], found["orca:runtime"]["evidence"]) == ("ok", "running")
     assert (found["orca:hooks"]["status"], found["orca:hooks"]["evidence"]) == ("problem", "off")
+
+
+def test_template_uses_manual_agent_defaults_and_safe_quick_commands():
+    """Bug: Orca's direct launcher silently used bypass flags or a Codex home from its daemon."""
+    settings = orca._wanted()
+    assert settings["agentDefaultArgs"]
+    assert set(settings["agentDefaultArgs"].values()) == {""}
+    commands = settings["terminalQuickCommands"]
+    assert len(commands) == 3
+    for item in commands:
+        assert item["action"] == "terminal-command" and item["appendEnter"] is True
+        assert item["scope"] == {"type": "global"}
+    for item in commands[:2]:
+        assert item["command"].startswith("/bin/zsh -lc 'cd ")
+    assert commands[0]["command"].endswith("task dispatch -- claude --host-name'")
+    assert commands[1]["command"].endswith("task dispatch -- codex --host-name'")
+    assert 'CODEX_HOME="$HOME/.codex"' in commands[1]["command"]
+    # Typed into the terminal itself, where Orca's `claude` function applies the selected account.
+    assert commands[2]["command"] == "claude auth login --claudeai"

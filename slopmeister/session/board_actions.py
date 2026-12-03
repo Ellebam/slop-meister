@@ -30,8 +30,10 @@ REMOTE = re.compile(
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
 UPDATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z")
 FORGES = ("github", "gitlab")
-# The session's fixed ship helper, delivered in both tool trees, so a push keeps its checks.
-SHIP = Path(".claude", "skills", "ship", "scripts", "ship.py")
+# The session's fixed deliver helper, delivered in both tool trees, so a push keeps its checks.
+SHIP = Path(".claude", "skills", "deliver", "scripts", "deliver.py")
+# Sessions launched before the skill was renamed from ship still hold the helper at this path.
+LEGACY_SHIP = Path(".claude", "skills", "ship", "scripts", "ship.py")
 # Text sent as a body file, compared byte for byte with the file at pickup.
 BODY_KINDS = ("pr-update", "pr-comment")
 # Target keys per kind, and the label of the action's text, empty for no text.
@@ -159,7 +161,9 @@ def _git(action: dict) -> list[str]:
     if action["kind"] == "commit":
         return ["git", "-C", directory, "commit", "--message", action["text"]]
     # The helper pushes HEAD to the branch recorded at launch, which the fresh read binds.
-    return ["python3", f"{directory}/{SHIP}", "--push-only", "--cwd", directory]
+    legacy = Path(directory, LEGACY_SHIP).is_file() and not Path(directory, SHIP).is_file()
+    helper = LEGACY_SHIP if legacy else SHIP
+    return ["python3", f"{directory}/{helper}", "--push-only", "--cwd", directory]
 
 
 def _gitlab(action: dict) -> list[str]:

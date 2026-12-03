@@ -1,4 +1,4 @@
-"""Set managed Orca settings through Orca's runtime and read the settings it uses."""
+"""Set managed Orca settings through Orca's runtime, read what Orca uses, forget old worktrees."""
 
 from contextlib import closing
 import json
@@ -10,10 +10,12 @@ import stat
 import time
 import uuid
 
+from slopmeister import paths
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import terminal
 from slopmeister.paths import ROOT
 from slopmeister.session import launch_identity
+from slopmeister.slots import leftover
 
 # Orca's profile database, read only. Orca owns it, and an outside write to it or to
 # orca-data.json makes Orca ask at its next start which copy to keep, see docs/orca.md.
@@ -64,7 +66,7 @@ def _stale_commands(current: object, wanted: list[dict]) -> list[dict]:
     ]
 
 
-def _differs(current: dict, wanted: dict) -> list[str]:
+def _differs(current: dict, wanted: dict, sent: bool = False) -> list[str]:
     """Managed keys whose value in Orca differs from the source. Values are never printed."""
     keys = []
     for key, value in wanted.items():
@@ -72,8 +74,12 @@ def _differs(current: dict, wanted: dict) -> list[str]:
         if key == "terminalQuickCommands":
             same = not _stale_commands(have, value)
         elif isinstance(value, dict):
+            # Orca launches an offered agent without a stored entry with its own defaults,
+            # which can bypass permissions. Only an entry Orca dropped after a send means
+            # that Orca no longer offers the agent.
             same = isinstance(have, dict) and all(
-                name in have and have[name] == item for name, item in value.items()
+                have[name] == item if name in have else sent and item == ""
+                for name, item in value.items()
             )
         else:
             same = key in current and have == value
@@ -222,7 +228,7 @@ def _apply(runtime: tuple[str, str, str], wanted: dict, live: dict) -> None:
         }
     if update:
         _call(runtime, "settings.update", update)
-    left = _differs(_live(runtime), wanted)
+    left = _differs(_live(runtime), wanted, sent=True)
     if left:
         raise SlopmeisterError(f"Orca did not keep these managed settings: {', '.join(left)}")
 
@@ -304,7 +310,7 @@ def health() -> dict[str, str]:
     answer = {"runtime": "missing", "hooks": "not checked"}
     binary = Path(terminal.binary())
     if binary.is_file() and os.access(binary, os.X_OK):
-        reply = terminal._orca("status")
+        reply = terminal.orca("status")
         app = reply.get("app") if isinstance(reply, dict) else None
         runtime = reply.get("runtime") if isinstance(reply, dict) else None
         if isinstance(app, dict) and app.get("running") is False:
@@ -318,5 +324,36 @@ def health() -> dict[str, str]:
             answer["runtime"] = "unreachable"
         else:
             answer["runtime"] = "running"
-            answer["hooks"] = _hooks_health(terminal._orca("agent", "hooks", "status"))
+            answer["hooks"] = _hooks_health(terminal.orca("agent", "hooks", "status"))
     return answer
+
+
+def _records(store: Path) -> dict:
+    records = _document(store, "worktreeMeta")
+    if not isinstance(records, dict) or not all(isinstance(v, dict) for v in records.values()):
+        raise SlopmeisterError(f"{store} holds no worktree records, {STORE_GUIDE}")
+    return records
+
+
+def forget_stale(home: Path) -> int:
+    """Forget each local worktree Orca still shows whose directory is gone."""
+    store, listed = home / STORE[paths.platform()], terminal.repos()
+    if not listed or not store.is_file():
+        raise SlopmeisterError(f"needs a running Orca and its profile at {store}, {STORE_GUIDE}")
+    roots = {repo_id: Path(path) for path, repo_id in listed.items()}
+    forgotten = left = 0
+    for key, record in _records(store).items():
+        repo_id, _, path = key.partition("::")
+        worktree, root = Path(path), roots.get(repo_id)
+        # A record path is untrusted, only a direct child of the repository's .worktrees/ counts.
+        outside = root is None or worktree.parent != root / ".worktrees"
+        if outside or record.get("hostId") != "local" or worktree.exists():
+            continue
+        if leftover.forget(worktree, root, repo_id):
+            forgotten += 1
+            print(f"forgotten: {worktree}")
+        else:
+            left += 1
+            print(f"kept: {worktree}, Git still lists it or Orca refused")
+    print(f"orca: {forgotten} forgotten, {left} kept")
+    return 1 if left else 0

@@ -1,10 +1,13 @@
-"""Real Claude runs an allowed command shape by rule, asks on its exceptions and reviews the rest.
+"""Real Claude in bypass mode runs every command shape no rule asks or denies, asks on its
+exceptions and denies proof sessions their remote writes.
 
-The stand-in classifier flags every call, so a command that runs was decided by a rule alone.
+The stand-in classifier flags every call, so a command that runs had no classifier review.
 """
 
+from dataclasses import replace
 import json
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -12,16 +15,14 @@ import pytest
 from tests.integration.install.helpers import unlock_deliveries
 from tests.integration.install.installer_helpers import (
     ROOT,
-    environment,
-    install,
-    project,
-    worktree,
 )
-from tests.integration.launch.test_permission import _launch_proof
+from tests.native.install.discovery_fixture import CODEX
 from tests.native.install.intent_fixture import claude_host
-from tests.native.install.test_permissions import RAN, client_command, shell_call
 from tests.support import standin
 from tests.support.fakes import fake_binary
+from tests.support.native_clients import RAN, client_command, shell_call
+from tests.support.proof_launch import role_workspace
+from tests.support.standin import run
 
 pytestmark = pytest.mark.xdist_group("native-standin")
 READ = "gh api --method GET repos/owner/repository/issues"
@@ -29,15 +30,27 @@ VIEW = "gh pr view 1"
 STUBS = ("gh", "glab", "op", "az", "task")
 # A rule names Orca by absolute path. The other platform's path does not exist on this host, so
 # an allowed call fails to start and reaches no real terminal.
-ORCA = next(
-    path
-    for path in ("/usr/bin/orca-ide", "/Applications/Orca.app/Contents/Resources/bin/orca")
-    if not Path(path).exists()
+ORCA_PATHS = ("/usr/bin/orca-ide", "/Applications/Orca.app/Contents/Resources/bin/orca")
+ORCA = next(path for path in ORCA_PATHS if not Path(path).exists())
+# The shape of a real harvest send, whose quoted acceptance text must not break the rule match.
+SEND = (
+    ORCA + " terminal send --environment remote --terminal term_standin"
+    " --text '/harvest acceptance: \"PASS\" from the operator: go' --enter --wait-submit 10 --json"
 )
-SEND = ORCA + " terminal send --terminal term_standin --text continue --enter"
 CLOSE = ORCA + " terminal close --terminal term_standin"
 LAUNCH = f"task --dir {ROOT} plot-session -- repository example-app name"
 REMOVE = f"{ROOT}/bin/slopmeister workspace-remove"
+# The session line names the vault note check by absolute path. The global text spells it "~/".
+STATUS = "/.vault-git/bin/vaultgit status --porcelain --untracked-files=all --"
+NOTE = "~" + STATUS + " fields/note.md"
+# Orca state reads that take no write option.
+ORCA_READS = [
+    " orchestration run-show --id run_standin --json",
+    " orchestration --help send",
+    " worktree ps --json",
+    " environment list --json",
+    " repo list --json",
+]
 # What a started command prints: a stub's mark, the shell's word for the missing Orca binary or
 # the real removal helper's refusal of a missing path.
 STARTED = (RAN.lower(), "no such file", "workspace directory not found")
@@ -57,20 +70,6 @@ def flagging_classifier(monkeypatch):
         return events
 
     monkeypatch.setattr(standin, "messages_events", flagged)
-
-
-def _workspace(root: Path, role: str) -> Path:
-    if role == "proof":
-        result, repo = _launch_proof(root, "live")
-        assert result.returncode == 0, result.stderr
-        return repo / ".worktrees/example-app-proof"
-    root.mkdir()
-    env, repo = environment(root), project(root / "project")
-    workspace = worktree(repo, role)
-    install(
-        env, "--prepare", "example-app", workspace, *(["--manager"] if role == "manager" else [])
-    )
-    return workspace
 
 
 def _session(root: Path, workspace: Path, commands: list[str]) -> list[tuple[dict, dict]]:
@@ -106,9 +105,14 @@ def _verdict(decision: dict) -> str:
     return {("accept", "config"): "ran", ("reject", "user_reject"): "asked"}[outcome]
 
 
-def _verdicts(root: Path, commands: list[str], role: str = "worker") -> dict[str, str]:
-    """Run each command in one launched-session configuration and name what decided it."""
-    workspace = _workspace(root / "install", role)
+def _verdicts(
+    root: Path, commands: list[str], role: str = "worker", unattended: bool = True
+) -> dict[str, str]:
+    """Run each command in one launched-session configuration and name what decided it.
+
+    The clients run in bypass mode, which only an unattended plot's session gets.
+    """
+    workspace = role_workspace(root / "install", role, unattended)
     found = {}
     try:
         for start in range(0, len(commands), BATCH):
@@ -132,8 +136,8 @@ def _reviewed(root: Path, commands: list[str], role: str = "worker") -> dict[str
     return found
 
 
-def test_explicit_get_api_reads_run_by_rule(tmp_path):
-    """Bug: an ordered API read waits for a reviewer that can refuse it."""
+def test_explicit_get_api_reads_run_in_bypass_mode(tmp_path):
+    """Bug: a GET read asks the operator or waits for a classifier in bypass mode."""
     commands = [
         READ,
         "gh api -X GET repos/owner/repository/issues",
@@ -142,64 +146,63 @@ def test_explicit_get_api_reads_run_by_rule(tmp_path):
         "gh api --method GET 'search/issues?q=is:open&per_page=5'",
         "glab api --method GET projects/group%2Fproject/issues",
         READ + " --paginate --jq '.[].number'",
+        READ + " -f title=x",
+        READ + " --hostname other.invalid",
+        "glab api --method GET --hostname other.invalid projects/1/issues",
+        "gh api --method GET repos/owner/repository/actions/variables",
+        "gh api -X GET repos/owner/repository/actions/%53ecrets",
+        READ + " -i",
+        READ + " --jq '.[].title' | grep -i -F gh",
+        "gh api --method GET graphql -f query=x",
     ]
-    assert _verdicts(tmp_path, commands) == dict.fromkeys(commands, "ran")
+    assert _reviewed(tmp_path, commands) == dict.fromkeys(commands, "ran")
 
 
-def test_api_read_exceptions_ask_and_do_not_run(tmp_path):
-    """Bug: an allowed read prefix carries a second method, a body or a credential endpoint."""
+@pytest.mark.parametrize("unattended", [True, False])
+def test_api_read_exceptions_ask_and_do_not_run(tmp_path, unattended):
+    """Bug: a reviewed read carries a second method, a body or a GitLab credential endpoint."""
     commands = [
         READ + " --method DELETE",
         READ + " --method=POST",
         READ + " -XPOST",
+        READ + " -i -X DELETE",
         READ + " -iX DELETE",
         READ + " --input body.json",
-        READ + " -f title=x",
-        READ + " --hostname other.invalid",
+        "glab api --method GET projects/1/issues -F title=@body.txt",
+        "glab api --method GET graphql -f query=x",
         "gh api --method GET --method DELETE repos/owner/repository",
-        "gh api --method GET repos/owner/repository/actions/variables",
         "glab api --method GET projects/1/triggers",
         "glab api -X GET projects/1/variables",
         "glab api --method GET projects/1/pipeline_schedules/2",
         "glab api -X GET projects/1/terraform/state/main",
         "glab api --method GET projects/1/%76ariables",
         "glab api --method GET projects/1/pipeline%5fschedules/2",
-        "gh api -X GET repos/owner/repository/actions/%53ecrets",
     ]
-    assert _verdicts(tmp_path, commands) == dict.fromkeys(commands, "asked")
+    # GitLab can return a secret value to a read, so its asked reads are refused in bypass mode.
+    expected = {c: "denied" if unattended and c[:8] == "glab api" else "asked" for c in commands}
+    assert _verdicts(tmp_path, commands, unattended=unattended) == expected
 
 
-def test_other_api_shapes_reach_the_reviewer(tmp_path):
-    """Bug: a read rule also runs a chained write, a shell pipe or a command without the method."""
+def test_other_api_shapes_run_in_bypass_mode(tmp_path):
+    """Bug: a chained, piped or unmethoded API call waits for a classifier in bypass mode."""
     commands = [
         READ + " && gh issue close 1",
         READ + " | sh",
         "X=1 " + READ,
         "gh api repos/owner/repository",
         "gh api --method POST repos/owner/repository/issues",
+        "glab api --hostname other.invalid --method GET projects/1/issues",
     ]
-    assert _reviewed(tmp_path, commands) == dict.fromkeys(commands, "reviewed")
+    assert _reviewed(tmp_path, commands) == dict.fromkeys(commands, "ran")
 
 
-def test_mailbox_and_terminal_reads_run_by_rule(tmp_path):
-    """Bug: a mailbox check, a peer message or a terminal read waits for a reviewer."""
-    commands = [
-        ORCA + " orchestration check --terminal term_standin",
-        ORCA + " orchestration send --to run:run_standin --body text",
-        ORCA + " terminal read --terminal term_standin",
-        ORCA + " terminal list",
-    ]
-    assert _verdicts(tmp_path, commands) == dict.fromkeys(commands, "ran")
-
-
-def test_remote_writes_and_tier_two_reach_the_reviewer(tmp_path):
-    """Bug: a rule alone runs a merge, a raw rerun, a tracker write or a tier-two command."""
+def test_ordered_daily_commands_run_by_rule(tmp_path):
+    """Bug: a merge, rerun, tracker write, tier-two run or mailbox read waits for a reviewer."""
     commands = [
         "gh pr merge 12 --squash --delete-branch",
-        "gh pr merge 12 --admin",
+        "gh pr merge 12 --auto --squash",
         "glab mr merge 12",
         "az repos pr update --status completed --id 12",
-        "az repos pr update --status completed --id 12 --bypass-policy true",
         "gh run rerun 123 --failed",
         "glab ci retry 123",
         "gh issue create --title title --body text",
@@ -212,16 +215,126 @@ def test_remote_writes_and_tier_two_reach_the_reviewer(tmp_path):
         "glab issue note 1 --message text",
         "glab issue update 1 --title title",
         "glab mr create --title title --description text",
-        "glab mr create --fill",
         "glab mr note 1 --message text",
         "glab mr update 1 --title title",
         "op tier-two -- true",
+        ORCA + " orchestration check --terminal term_standin",
+        ORCA + " orchestration send --to run:run_standin --body text",
+        ORCA + " terminal read --terminal term_standin",
+        ORCA + " terminal list",
     ]
-    assert _reviewed(tmp_path, commands) == dict.fromkeys(commands, "reviewed")
+    assert _verdicts(tmp_path, commands) == dict.fromkeys(commands, "ran")
 
 
-def test_kept_commands_reach_the_reviewer(tmp_path):
-    """Bug: a cancel, a close, the desktop route or a worker's send or launch runs by rule."""
+def test_state_reads_run_by_rule(tmp_path):
+    """Bug: a vault note check, a GitHub read, a CI run watch or an Orca state read waits for a
+    reviewer."""
+    commands = [
+        f"{tmp_path}/install/home{STATUS} fields/note.md",
+        "gh issue view 1",
+        "gh issue list --state open",
+        "gh pr list",
+        "gh pr diff 1",
+        "gh pr checks 1",
+        "gh run watch 123 --exit-status",
+        *(ORCA + read for read in ORCA_READS),
+    ]
+    assert _verdicts(tmp_path, commands) == dict.fromkeys(commands, "ran")
+
+
+def test_codex_rules_match_the_same_state_reads(tmp_path):
+    """Bug: Codex prompts for a read Claude runs by rule, or a wider vault command matches."""
+    workspace = role_workspace(tmp_path / "install", "worker")
+    home = f"{tmp_path}/install/home"
+    rules = ["--rules", str(ROOT / "dist/codex/rules/permissions.rules")]
+    rules += ["--rules", str(workspace / ".codex/rules/vault-status.rules")]
+    cases = [(f"{home}{STATUS} fields/note.md", "allow"), ("gh run watch 123", "allow")]
+    cases += [(orca + read, "allow") for orca in ORCA_PATHS for read in ORCA_READS]
+    cases += [
+        (f"{tool}/.vault-git/bin/vaultgit {rest}", None)
+        for tool in ("~", home)
+        for rest in ("status", "add fields/note.md", "commit -m note", "status --porcelain")
+    ]
+    cases += [(f"{tmp_path}/other{STATUS} fields/note.md", None)]
+    try:
+        for command, decision in cases:
+            result = subprocess.run(
+                [str(CODEX), "execpolicy", "check", *rules, "--", *command.split()],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            assert json.loads(result.stdout).get("decision") == decision, command
+    finally:
+        unlock_deliveries(tmp_path)
+
+
+def _codex_vault_checks(tmp_path: Path, rules: str, outside: Path) -> list[str]:
+    """Run the absolute and the "~/" vault check in one real Codex session with a fake wrapper."""
+    server = standin.capture_server(tmp_path / "requests", "codex", [])
+    root = tmp_path / "codex"
+    root.mkdir()
+    try:
+        client = client_command("codex", root, server.server_port)
+        (Path(client.env["CODEX_HOME"]) / "rules/vault-status.rules").write_text(rules)
+        # Codex expands "~" to the client's home, the delivered rule names the install home.
+        forms = {"absolute": tmp_path / "install/home", "tilde": Path(client.env["HOME"])}
+        for form, home in forms.items():
+            body = f'echo {RAN}; echo > "{outside / form}"'
+            fake_binary(home / ".vault-git/bin", "vaultgit", body)
+        server.script = [
+            ("exec_command", {"cmd": f"{tmp_path}/install/home{STATUS} fields/note.md"}),
+            ("exec_command", {"cmd": NOTE}),
+        ]
+        sandbox = ["-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
+        sandbox += ["-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"]
+        run(
+            replace(client, argv=[*client.argv[:2], "--approve-for-me", *sandbox, *client.argv[2:]])
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    return [json.dumps(result) for result in standin.tool_results(server.requests[-1])]
+
+
+def test_real_codex_runs_only_the_absolute_vault_check_outside_the_sandbox(tmp_path):
+    """Bug: the vault note check the session line names stays sandboxed in Codex, so it fails."""
+    workspace = role_workspace(tmp_path / "install", "worker")
+    named = f"Check a vault note before you edit it with {tmp_path}/install/home{STATUS} <path>."
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        assert all(named in (workspace / name).read_text() for name in ("AGENTS.md", "CLAUDE.md"))
+        rules = (workspace / ".codex/rules/vault-status.rules").read_text()
+        results = _codex_vault_checks(tmp_path, rules, outside)
+    finally:
+        unlock_deliveries(tmp_path)
+    assert len(results) == 2 and all(RAN in result for result in results)
+    assert sorted(path.name for path in outside.iterdir()) == ["absolute"]
+
+
+def test_protection_bypass_and_branch_publication_ask(tmp_path):
+    """Bug: an allowed merge or request prefix carries a bypass flag or pushes the branch."""
+    commands = [
+        "gh pr merge 12 --admin",
+        "gh pr merge 12 --squash --admin=true",
+        "gh pr merge --admin 12",
+        "glab mr create --fill",
+        "glab mr create --title title --push",
+        "glab mr create -f",
+        "glab mr create -wf",
+        "glab mr create -y",
+        "az repos pr update --status completed --id 12 --bypass-policy true",
+        "az repos pr update --status completed --id 12 --b true",
+        "az repos pr update --status completed --id 12 --status abandoned",
+    ]
+    assert _verdicts(tmp_path, commands) == dict.fromkeys(commands, "asked")
+
+
+def test_judged_commands_run_in_bypass_mode(tmp_path):
+    """Bug: a cancel, a close, the desktop route or a worker's send or launch waits for a
+    classifier, which the agent's judgment replaces in bypass mode."""
     commands = [
         "gh run cancel 123",
         "glab ci cancel 123",
@@ -233,30 +346,12 @@ def test_kept_commands_reach_the_reviewer(tmp_path):
         SEND,
         CLOSE,
         LAUNCH,
+        NOTE,
+        "~/.vault-git/bin/vaultgit status",
+        "~/.vault-git/bin/vaultgit add fields/note.md",
+        NOTE + " && ~/.vault-git/bin/vaultgit commit -m note",
     ]
-    assert _reviewed(tmp_path, commands) == dict.fromkeys(commands, "reviewed")
-
-
-def test_manager_session_sends_terminal_input_and_runs_session_helpers_by_rule(tmp_path):
-    """Bug: a manager's ordered relay, launch or removal waits for a reviewer, or force runs."""
-    task = f"task --dir {ROOT}"
-    expected = {
-        SEND: "ran",
-        f"{task} --taskfile other.yml plot-session -- repository example-app name": "reviewed",
-        CLOSE: "ran",
-        f"{task} plot-session other -- repository example-app name": "reviewed",
-        LAUNCH + " --redispatch < kickoff.md": "ran",
-        LAUNCH + " --abandon --handoff notes.md": "asked",
-        f"{task} slot:up -- repository example-app name": "ran",
-        f"{task} slot:down -- repository example-app name --force": "asked",
-        f"{task} slot:down -- repository example-app name": "ran",
-        f"{REMOVE} --force {tmp_path}/absent": "asked",
-        f"{REMOVE} --fo {tmp_path}/absent": "asked",
-        f"{task} workspace:remove -- {tmp_path}/absent --f": "asked",
-        f"{task} workspace:remove -- {tmp_path}/absent": "ran",
-        f"{REMOVE} {tmp_path}/absent": "ran",
-    }
-    assert _verdicts(tmp_path, list(expected), "manager") == expected
+    assert _reviewed(tmp_path, commands) == dict.fromkeys(commands, "ran")
 
 
 def test_proof_session_is_denied_remote_writes_and_terminal_input(tmp_path):

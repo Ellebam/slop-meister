@@ -178,7 +178,7 @@ def _restore(root: Path, slot: dict, ready: bool = True) -> None:
     (claim.data / RECORD).unlink()
 
 
-def cleanup(root: Path, run: dict, preparation: bool = False) -> str | None:
+def cleanup(root: Path, run: dict) -> str | None:
     """Restore the worker, then remove only this lease and its private checkout."""
     if "slot" not in run:
         return None

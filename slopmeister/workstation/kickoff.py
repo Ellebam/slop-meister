@@ -4,7 +4,8 @@ A kickoff carries the task, the live siblings and the constraints no loaded laye
 contract is docs/contracts.md. This refuses the paragraphs a dispatcher copies forward from the
 last kickoff, and a kickoff without its mode line. It matches the recorded phrasings, so a
 paraphrase passes, and the operator's read of the first kickoff after a change stays the
-semantic check. Exit 0 when the kickoff adheres, 1 when it does not, 2 on usage.
+semantic check. It also checks the shape of the optional Goal block. Exit 0 when the kickoff
+adheres, 1 when it does not, 2 on usage.
 """
 
 from collections.abc import Sequence
@@ -65,6 +66,64 @@ RULES = (
 )
 
 
+GOAL = "Goal:"
+DONE = "Done when:"
+ENTRY = "- "
+
+
+def _entries(lines: list[str]) -> tuple[int, int]:
+    """Count the `- ` entries at the start of lines, where an indented line continues one, and
+    return the count with the index of the line that ends the list."""
+    entries = 0
+    for index, line in enumerate(lines):
+        if line.startswith(ENTRY) and line[len(ENTRY) :].strip():
+            entries += 1
+        elif not (entries and line.startswith((" ", "\t")) and line.strip()):
+            return entries, index
+    return entries, len(lines)
+
+
+def _unfenced(lines: list[str]) -> list[str]:
+    """The lines with fenced code blanked, so an example block is not read as the kickoff's own."""
+    fenced, kept = False, []
+    for line in lines:
+        fence = line.lstrip().startswith("```")
+        kept.append("" if fenced or fence else line)
+        fenced = fenced != fence
+    return kept
+
+
+def goal_problems(lines: list[str]) -> list[str]:
+    """Shape problems of the optional Goal block, a `Goal:` line with the outcome, then a
+    `Done when:` line, then one `- ` line per check, where an indented line continues an entry."""
+    lines = _unfenced(lines)
+    goals = [number for number, line in enumerate(lines) if line.startswith(GOAL)]
+    dones = [number for number, line in enumerate(lines) if line.strip() == DONE]
+    if not goals:
+        return [f"line {n + 1}: Goal block: '{DONE}' without a '{GOAL}' line" for n in dones[:1]]
+    first, where = goals[0], f"line {goals[0] + 1}: Goal block:"
+    if len(goals) > 1:
+        return [f"line {goals[1] + 1}: Goal block: a second '{GOAL}' line"]
+    found = []
+    if not lines[first][len(GOAL) :].strip():
+        found.append(f"{where} the '{GOAL}' line names no outcome")
+    if first + 1 not in dones:
+        found.append(f"{where} '{DONE}' must be the line after '{GOAL}'")
+    else:
+        count, end = _entries(lines[first + 2 :])
+        if not count:
+            found.append(f"{where} '{DONE}' lists no '{ENTRY}' entry")
+        elif first + 2 + end < len(lines) and lines[first + 2 + end].strip() == ENTRY.strip():
+            found.append(f"line {first + 3 + end}: Goal block: an empty '{ENTRY}' entry")
+    return found
+
+
+def has_goal(text: str) -> bool:
+    """Whether a kickoff carries a well-formed Goal block."""
+    lines = text.replace("\r", "").split("\n")
+    return any(line.startswith(GOAL) for line in _unfenced(lines)) and not goal_problems(lines)
+
+
 def paragraphs(lines: list[str]) -> list[tuple[int, str]]:
     """(first line number, joined text) for every run of non-empty lines."""
     found, current, start = [], [], 0
@@ -89,6 +148,7 @@ def hits(text: str) -> tuple[list[str], int]:
     if not any(line in MODES for line in lines[:MODE_LINES]):
         missing = f"no 'Mode: spine' or 'Mode: freeform' line within the first {MODE_LINES} lines"
         found.insert(0, f"line 1: {missing}")
+    found.extend(goal_problems(lines))
     return found, len(paragraphs(lines))
 
 

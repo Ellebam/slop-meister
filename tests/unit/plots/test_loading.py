@@ -71,30 +71,6 @@ def test_slot_row_order_and_values_match_old_normalizer():
     assert slot_rows({"slots": {"none": True}}) == ["none\t-\t-"]
 
 
-SAMPLES = {
-    "with-ports": (
-        "[slots]\nmax=3\n[slots.ports]\nPG_PORT=45432\nAPI_PORT=43100\n",
-        ["port\tPG_PORT\t45432", "port\tAPI_PORT\t43100", "slots\tmax\t3"],
-    ),
-    "scratch": (
-        "[slots]\nmax=3\n[slots.ports]\nPG_PORT=45432\nAPI_PORT=43100\n",
-        ["port\tPG_PORT\t45432", "port\tAPI_PORT\t43100", "slots\tmax\t3"],
-    ),
-    "composed": (
-        "[slots]\ncompose='docker/compose.yml'\n[slots.ports]\nWEB_PORT=45080\n",
-        ["port\tWEB_PORT\t45080", "compose\t-\tdocker/compose.yml", "slots\tmax\t6"],
-    ),
-    "without-ports": ("[slots]\nnone=true\n", ["none\t-\t-"]),
-}
-
-
-@pytest.mark.parametrize("name,expected", [(name, value[1]) for name, value in SAMPLES.items()])
-def test_each_migrated_sample_preserves_its_old_slot_rows(tmp_path, name, expected):
-    prefix = "[plot]\nbase='code'\n[target]\ntasks='github'\n[target.repository]\ncommit='deny'\n"
-    path = write(tmp_path, f"{name}/plot.toml", prefix + SAMPLES[name][0])
-    assert slot_rows(load_file(path)) == expected
-
-
 @pytest.mark.parametrize("kind", ["symlink", "directory", "fifo"])
 def test_nonregular_declaration_is_refused_before_read(tmp_path, kind):
     path = tmp_path / "example" / "plot.toml"

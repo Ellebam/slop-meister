@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from slopmeister.install.roles import NIGHT_STANDING
 from slopmeister.install.service_actions import ActionContext, action_payload
 from tests.integration.install.helpers import (
     fixture,
@@ -11,7 +12,7 @@ from tests.integration.install.helpers import (
     rule_decisions,
     unlock_deliveries,
 )
-from tests.integration.install.test_install_service_actions import _command
+from tests.support.installed_actions import _command
 
 
 def _selected(tmp_path):
@@ -108,8 +109,14 @@ def test_fresh_dispatcher_delivers_only_declared_jira_reads_and_verifies_snapsho
         assert rule_decisions(workspace, "/usr/bin/orca-ide terminal send") == ("allow", "allow")
         access = json.loads((workspace / ".claude/access-settings.json").read_text())["permissions"]
         launches = [rule for rule in access["allow"] if rule.endswith(" plot-session -- *)")]
-        forced = [rule for rule in access["ask"] if rule.endswith("workspace-remove --f*)")]
-        assert len(launches) == len(forced) == 1
+        # Bug: a selected read or a plain launch shows a native menu before it runs.
+        assert len(launches) == 1
+        asks = access.get("ask", [])
+        assert not [rule for rule in asks if "service-actions" in rule], asks
+        # Only a forced or abandoning launch asks first.
+        assert all(
+            rule.endswith(("--f*)", "--abandon*)")) for rule in asks if "plot-session" in rule
+        )
         for native in (".claude", ".codex"):
             root = workspace / native / "service-actions"
             assert (root / "one/jira-read").stat().st_mode & 0o777 == 0o555
@@ -138,16 +145,6 @@ def test_missing_reader_prerequisites_preserve_dispatcher_launch(tmp_path, monke
     _command(env, "--check", "slopmeister", str(workspace))
 
 
-def test_no_valid_profile_grants_no_selected_action_exception(tmp_path, monkeypatch):
-    """Bug: an entirely unavailable reader set still enables the selected-action exception."""
-    env, workspace = _world(tmp_path, monkeypatch)
-    (tmp_path / "home/.config/slopmeister/access/one/jira-read.json").unlink()
-    _command(env, "--directory", "slopmeister", str(workspace), "--dispatcher-jira")
-    access = json.loads((workspace / ".claude/access-settings.json").read_text())
-    assert "Selected fixed service read action" not in str(access.get("autoMode", {}))
-    assert not (workspace / ".codex/service-actions").exists()
-
-
 def test_dispatcher_selection_cannot_be_requested_in_worker_or_check_mode(tmp_path, monkeypatch):
     """Bug: an aggregation flag turns an ordinary worker/check into a cross-plot reader."""
     env, workspace = _world(tmp_path, monkeypatch)
@@ -158,3 +155,32 @@ def test_dispatcher_selection_cannot_be_requested_in_worker_or_check_mode(tmp_pa
     assert "dispatcher Jira delivery requires a fresh Slopmeister directory" in worker.stderr
     assert "dispatcher Jira delivery requires a fresh Slopmeister directory" in check.stderr
     assert not workspace.exists()
+
+
+def test_no_valid_profile_grants_no_selected_action_exception(tmp_path, monkeypatch):
+    """Bug: an entirely unavailable reader set still enables the selected-action exception."""
+    env, workspace = _world(tmp_path, monkeypatch)
+    (tmp_path / "home/.config/slopmeister/access/one/jira-read.json").unlink()
+    _command(env, "--directory", "slopmeister", str(workspace), "--dispatcher-jira")
+    access = json.loads((workspace / ".claude/access-settings.json").read_text())
+    assert "Selected fixed service read action" not in str(access.get("autoMode", {}))
+    assert not (workspace / ".codex/service-actions").exists()
+
+
+def test_standing_dispatcher_asks_first_when_its_plot_opts_workers_in(tmp_path, monkeypatch):
+    """Bug: a worker opt-in gives the standing dispatcher the grant and drops its ask rules."""
+    env, workspace = _world(tmp_path, monkeypatch)
+    declaration = tmp_path / "plots/slopmeister/plot.toml"
+    declaration.write_text(
+        declaration.read_text().replace("[target]\n", "[target]\nunattended=true\n")
+    )
+    try:
+        _command(env, "--directory", "slopmeister", str(workspace), "--dispatcher-jira")
+        assert NIGHT_STANDING not in (workspace / "AGENTS.md").read_text()
+        access = json.loads((workspace / ".claude/access-settings.json").read_text())
+        assert access["permissions"].get("ask")
+        rules = "".join(p.read_text() for p in (workspace / ".codex/rules").glob("*.rules"))
+        assert 'decision="prompt"' in rules
+        _command(env, "--check", "slopmeister", str(workspace))
+    finally:
+        unlock_deliveries(tmp_path)

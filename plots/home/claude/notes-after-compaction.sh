@@ -17,6 +17,7 @@ for notes in "$dir"/*-NOTES.md; do
     # Cut at the last complete line so no word or character is split.
     head -c "$limit" "$notes" | sed '$d'
     printf '\n\n[The notes continue. Read the rest of %s before your next action.]\n' "$notes"
+    printf 'Your notes are over 8 KB. Move durable facts to their owning vault note, delete finished lines and keep only current state.\n'
   fi
   break
 done

@@ -1,5 +1,5 @@
-"""Both native clients run op run without a prompt, hold the route words for the operator's
-word and refuse the value-printing forms."""
+"""Both native clients run op run and op tier-two without a prompt, hold the desktop route for
+the operator's word and refuse the value-printing forms."""
 
 from dataclasses import replace
 import json
@@ -10,8 +10,8 @@ import pytest
 
 from tests.native.install.discovery_fixture import CODEX
 from tests.native.install.intent_fixture import is_review
-from tests.native.install.test_permissions import client_command, shell_call
 from tests.support.fakes import fake_binary
+from tests.support.native_clients import client_command, shell_call
 from tests.support.standin import capture_server, run, tool_results
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -22,7 +22,7 @@ def _client(tool, root, port):
     # The stub stands where the delivered op shim stands: first on PATH, named op.
     fake_binary(root / "stubs", "op", 'echo OP_RAN "$@"')
     client = client_command(tool, root, port)
-    argv = ["auto" if part == "bypassPermissions" else part for part in client.argv]
+    argv = list(client.argv)
     if tool == "codex":
         argv[2:2] = ["--approve-for-me"]
     return replace(client, argv=argv)
@@ -52,9 +52,10 @@ def test_real_client_runs_op_run_unprompted_and_refuses_value_reads(tmp_path, mo
     assert "review failure" not in json.dumps(results)
 
 
-def test_codex_rules_allow_op_run_hold_route_words_and_keep_the_value_denies():
-    """Bug: the allow on op run overrides the refusal of unmasked output or value reads, or a
-    route word runs without the reviewer asking for the operator's word."""
+def test_codex_rules_allow_op_run_hold_the_desktop_route_and_keep_the_value_denies():
+    """Bug: the allow on op run overrides the refusal of unmasked output or value reads, the
+    Home Assistant route gains a second gate, or the desktop route runs without the reviewer
+    asking for the operator's word."""
     binary = str(CODEX)
     base = [
         binary,
@@ -69,7 +70,8 @@ def test_codex_rules_allow_op_run_hold_route_words_and_keep_the_value_denies():
         (["op", "run", "--no-masking", "--", "true"], "forbidden"),
         (["op", "read", "op://A/B/C"], "forbidden"),
         (["op", "inject"], "forbidden"),
-        (["op", "tier-two", "--", "task", "deploy"], "prompt"),
+        (["op", "tier-two", "--", "task", "deploy"], "allow"),
+        (["op", "tier-two", "--reason", "deploy the host", "--", "task", "deploy"], "allow"),
         (["op", "desktop", "--", "op", "run", "--env-file=x.env", "--", "true"], "prompt"),
     ):
         result = subprocess.run(

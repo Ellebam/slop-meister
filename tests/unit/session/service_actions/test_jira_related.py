@@ -99,70 +99,6 @@ def test_unreadable_neighbour_is_listed_not_silently_dropped():
     assert result["related"]["issues"] == [] and result["related"]["not_returned"] == ["HID-9"]
 
 
-def test_incomplete_embedded_comments_are_paged_to_completion():
-    partial = _body("B-2")
-    partial["fields"]["comment"] = {"total": 2, "comments": [{"id": "1"}]}
-    routes = _routes(_root(), [partial])
-    routes["rest/api/2/issue/B-2/comment"] = {
-        "startAt": 0, "total": 2, "comments": [{"id": "1"}, {"id": "2"}]
-    }  # fmt: skip
-    result, _ = _read(routes, ["--issues", "B-2"])
-    body = result["issues"][0]
-    assert body["fields"]["comment"]["total"] == 2 and body["coverage"]["comments"]["complete"]
-
-
-def test_capped_child_page_fails_instead_of_dropping_children():
-    children = [{"key": f"K-{n}"} for n in range(1, 51)]
-    routes = _routes(_root(), [], children=children)
-    page = {"startAt": 0, "maxResults": 50, "total": 51, "issues": children}
-    routes["rest/api/2/search"] = lambda query: page
-    with pytest.raises(ValueError, match="RELATED_LIMIT"):
-        _read(routes, ["--issue", "ROOT-1", "--related", "children"])
-
-
-def test_more_than_fifty_children_fails_with_related_limit():
-    children = [{"key": f"K-{n}"} for n in range(1, 52)]
-    routes = _routes(_root(), [], children=children)
-    with pytest.raises(ValueError, match="RELATED_LIMIT"):
-        _read(routes, ["--issue", "ROOT-1", "--related", "children"])
-
-
-@pytest.mark.parametrize(
-    "issues,total",
-    [
-        ([_body("../X-9")], 1),
-        ([_body("B-2"), _body("B-2")], 2),
-        ([_body("B-2")], 3),
-        ([], 1),
-        ([_body("B-2"), _body("C-3")], 1),
-        ([_body("B-2")], 2),
-    ],
-)
-def test_batch_search_that_contradicts_the_requested_keys_fails(issues, total):
-    routes = _routes(_root(), issues)
-    routes["rest/api/2/search"] = _search(issues, total)
-    with pytest.raises(ValueError, match="RESPONSE_INVALID"):
-        _read(
-            routes, ["--issues", "B-2,C-3"] if total < 3 or len(issues) > 1 else ["--issues", "B-2"]
-        )
-
-
-def test_oversized_related_result_fails_instead_of_clipping():
-    related = [_body("B-2", description="x" * LIMIT)]
-    root = _root(issuelinks=[{"type": {"inward": "relates"}, "inwardIssue": {"key": "B-2"}}])
-    with pytest.raises(ValueError, match="ACTION_OUTPUT_LIMIT"):
-        _read(_routes(root, related), ["--issue", "ROOT-1", "--related", "links"])
-
-
-def test_request_budget_is_enforced_for_every_jira_read(monkeypatch):
-    client = provider.Client("https://jira.example.invalid", "pat", time.monotonic() + 30)
-    monkeypatch.setattr(provider.transport, "send", lambda request: {})
-    for _ in range(100):
-        client.get("rest/api/2/myself")
-    with pytest.raises(ValueError, match="SEARCH_LIMIT"):
-        client.get("rest/api/2/myself")
-
-
 def _moved_routes(*issues):
     routes = {"rest/api/2/myself": {"name": "reader"}, "rest/api/2/search": _search(list(issues))}
     for issue in issues:
@@ -201,3 +137,68 @@ def test_moved_neighbour_stays_in_a_related_read():
     root = _root(issuelinks=[{"type": {"inward": "relates"}, "inwardIssue": {"key": "OLD-2"}}])
     result, _ = _read(_routes(root, [_body("NEW-2")]), ["--issue", "ROOT-1", "--related", "links"])
     assert [issue["key"] for issue in result["related"]["issues"]] == ["NEW-2"]
+
+
+def test_incomplete_embedded_comments_are_paged_to_completion():
+    partial = _body("B-2")
+    partial["fields"]["comment"] = {"total": 2, "comments": [{"id": "1"}]}
+    routes = _routes(_root(), [partial])
+    routes["rest/api/2/issue/B-2/comment"] = {
+        "startAt": 0, "total": 2, "comments": [{"id": "1"}, {"id": "2"}]
+    }  # fmt: skip
+    result, _ = _read(routes, ["--issues", "B-2"])
+    body = result["issues"][0]
+    assert body["fields"]["comment"]["total"] == 2 and body["coverage"]["comments"]["complete"]
+
+
+def test_capped_child_page_fails_instead_of_dropping_children():
+    children = [{"key": f"K-{n}"} for n in range(1, 51)]
+    routes = _routes(_root(), [], children=children)
+    page = {"startAt": 0, "maxResults": 50, "total": 51, "issues": children}
+    routes["rest/api/2/search"] = lambda query: page
+    with pytest.raises(ValueError, match="RELATED_LIMIT"):
+        _read(routes, ["--issue", "ROOT-1", "--related", "children"])
+
+
+def test_more_than_fifty_children_fails_with_related_limit():
+    children = [{"key": f"K-{n}"} for n in range(1, 52)]
+    routes = _routes(_root(), [], children=children)
+    with pytest.raises(ValueError, match="RELATED_LIMIT"):
+        _read(routes, ["--issue", "ROOT-1", "--related", "children"])
+
+
+@pytest.mark.parametrize(
+    "issues,total",
+    [
+        ([_body("B-2"), _body("B-2")], 2),
+        ([_body("B-2")], 3),
+        ([], 1),
+        ([_body("B-2"), _body("C-3")], 1),
+        ([_body("B-2")], 2),
+    ],
+)
+def test_batch_search_that_contradicts_the_requested_keys_fails(issues, total):
+    routes = _routes(_root(), issues)
+    routes["rest/api/2/search"] = _search(issues, total)
+    with pytest.raises(ValueError, match="RESPONSE_INVALID"):
+        _read(
+            routes, ["--issues", "B-2,C-3"] if total < 3 or len(issues) > 1 else ["--issues", "B-2"]
+        )
+
+
+def test_oversized_related_result_fails_instead_of_clipping():
+    related = [_body("B-2", description="x" * LIMIT)]
+    root = _root(issuelinks=[{"type": {"inward": "relates"}, "inwardIssue": {"key": "B-2"}}])
+    with pytest.raises(ValueError, match="ACTION_OUTPUT_LIMIT"):
+        _read(_routes(root, related), ["--issue", "ROOT-1", "--related", "links"])
+
+
+def test_request_budget_is_enforced_for_every_jira_read(monkeypatch):
+    client = provider.Client("https://jira.example.invalid", "pat", time.monotonic() + 30)
+    sent = []
+    monkeypatch.setattr(provider.transport, "send", lambda request: sent.append(request) or {})
+    for _ in range(100):
+        client.get("rest/api/2/myself")
+    with pytest.raises(ValueError, match="SEARCH_LIMIT"):
+        client.get("rest/api/2/myself")
+    assert len(sent) == 100

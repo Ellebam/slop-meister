@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import uuid
 
@@ -14,20 +15,24 @@ from slopmeister.launch import terminal
 from slopmeister.quality import identifiers
 from slopmeister.session import launch_identity
 from slopmeister.session.service_actions.process import Run, invoke
-from slopmeister.threads.timing import claude, codex, history, progress
+from slopmeister.threads.timing import claude, codex, history, progress, queued
 from slopmeister.threads.timing.events import Session
 from slopmeister.threads.timing.stages import RANK
 
 TIMEOUT = 15
-NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
+NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}")
+TOOLS = ("claude", "codex")
 
 
-def inventory() -> list[dict]:
+def _local(*args: str) -> dict:
     env = os.environ.copy()
     for key in ("ORCA_ENVIRONMENT", "ORCA_PAIRING_CODE"):
         env.pop(key, None)
-    output = invoke(Run([terminal.binary(), "terminal", "list", "--json"], env, timeout=TIMEOUT))
-    envelope = json.loads(output)
+    return json.loads(invoke(Run([terminal.binary(), *args, "--json"], env, timeout=TIMEOUT)))
+
+
+def inventory() -> list[dict]:
+    envelope = _local("terminal", "list")
     data = envelope.get("result", {})
     if envelope.get("ok") is not True or data.get("truncated") is not False:
         raise SlopmeisterError("local session inventory incomplete")
@@ -40,11 +45,45 @@ def _running(entry: dict) -> bool:
     if not isinstance(entry, dict):
         raise ValueError("invalid terminal")
     return (
-        entry.get("agentIdentity") in ("claude", "codex")
+        (entry.get("agentIdentity") in TOOLS or _launched(entry))
         and entry.get("executionHostId") == "local"
         and entry.get("connected") is not False
         and entry.get("orphaned") is not True
     )
+
+
+def bot_listing() -> dict | None:
+    """This host's bots, None when Orca cannot list them."""
+    try:
+        envelope = _local("bot", "list", "--environment", "local")
+    except SlopmeisterError, OSError, ValueError, TypeError, RecursionError:
+        return None
+    if not isinstance(envelope, dict) or envelope.get("ok") is not True:
+        return None
+    result = envelope.get("result")
+    return result if isinstance(result, dict) else None
+
+
+def _launched(entry: dict) -> bool:
+    """Orca can report no agent for a live agent, so a launched workspace still counts."""
+    location = entry.get("worktreePath")
+    if entry.get("agentIdentity") is not None or not isinstance(location, str) or not location:
+        return False
+    try:
+        return launch_identity.path(Path(location)).exists()
+    except OSError, RuntimeError:
+        return False
+
+
+def _launched_tool(workspace: Path) -> str | None:
+    """The identity's tool, only where that identity also confirms the session."""
+    for tool in TOOLS:
+        try:
+            _identity(workspace, tool)
+        except OSError, ValueError, KeyError, TypeError:
+            continue
+        return tool
+    return None
 
 
 def _identity(workspace: Path, tool: str) -> dict:
@@ -98,14 +137,16 @@ def _row(entry: dict, host: str, plots: set[str], now: float) -> tuple[dict, Ses
         workspace = Path(location).resolve() if isinstance(location, str) else None
     except OSError, RuntimeError:
         workspace = None
+    agent = entry.get("agentIdentity")
+    tool = agent or (_launched_tool(workspace) if workspace else None)
     key = str(workspace) if workspace else str(entry.get("handle"))
-    identity = key + str(entry["agentIdentity"]) + str(entry.get("handle"))
+    identity = key + str(agent) + str(entry.get("handle"))
     result = {
         "session": hashlib.sha256(identity.encode()).hexdigest()[:20],
         "name": workspace.name if workspace else None,
         "host": host,
         "plot": history.plot_for(str(workspace), plots) if workspace else None,
-        "tool": entry["agentIdentity"],
+        "tool": tool,
         "manager_host": None,
         "manager": None,
         "state": "unknown",
@@ -117,11 +158,14 @@ def _row(entry: dict, host: str, plots: set[str], now: float) -> tuple[dict, Ses
         "extra_rounds": None,
         "expected_finish_at": None,
         "estimate_sessions": None,
+        "step_usual_seconds": None,
+        "step_usual_sessions": None,
         "observed_at": round(now),
         "last_activity_at": None,
+        "ticket": queued.live_ticket(workspace) if workspace else None,
     }
     try:
-        session = _session(workspace, entry["agentIdentity"]) if workspace else None
+        session = _session(workspace, tool) if workspace and tool else None
         if session and session.mode == "spine" and session.activity:
             result.update(progress.timings(session, now))
             if session.manager:
@@ -131,21 +175,33 @@ def _row(entry: dict, host: str, plots: set[str], now: float) -> tuple[dict, Ses
         return result, None, str(workspace) if workspace else ""
 
 
-def rows(host: str) -> list[dict]:
+def label_pattern() -> re.Pattern[str] | None:
     try:
-        pattern = identifiers._pattern(paths.ROOT)
+        return identifiers._pattern(paths.ROOT)
     except SlopmeisterError:
-        pattern = None
+        return None
+
+
+def rows(host: str, with_queue: bool = False) -> list[dict]:
+    pattern = label_pattern()
     now = time.time()
     try:
         plots = {p.parent.name for p in paths.plot_declarations().glob("*/plot.toml")}
         pairs = [_row(entry, host, plots, now) for entry in inventory()]
+        declared = queued.declarations(Path.home(), plots, bot_listing()) if with_queue else []
+        if declared is None:
+            print("bot list unavailable, no queued rows", file=sys.stderr)
         needed = {row["plot"] for row, _, _ in pairs if row["plot"]}
+        needed |= {entry[3] for item in declared or [] for entry in item.entries or ()}
         earlier, complete = (
             history.scan(Path.home(), needed, now, declared=plots) if needed else ([], True)
         )
         active = {cwd for _, _, cwd in pairs if cwd}
-        return _finish(pairs, earlier, active, pattern, complete)
+        tickets = {row["ticket"] for row, _, _ in pairs if row["ticket"]}
+        context = {"host": host, "now": now, "history": earlier, "complete": complete}
+        context |= {"active": active, "tickets": tickets, "pattern": pattern}
+        waiting = queued.rows(declared or [], context)
+        return _finish(pairs, earlier, active, pattern, complete) + waiting
     except OSError, ValueError, TypeError, AttributeError:
         raise SlopmeisterError("local session inventory unavailable") from None
 
@@ -155,10 +211,14 @@ def _finish(pairs: list, earlier: list, active: set[str], pattern, complete: boo
     for row, session, _ in pairs:
         if session and row["state"] == "known":
             _enrich(row, session, earlier, active)
-            if not complete and RANK[row["stage"]] < RANK["accept"]:
+            # History read newest first still estimates from what it read before the bound.
+            early = RANK[row["stage"]] < RANK["accept"]
+            if not complete and early and not row["estimate_sessions"]:
                 row.update(state="unknown", estimate_sessions=None, expected_finish_at=None)
+                row.update(step_usual_seconds=None, step_usual_sessions=None)
         for key in ("name", "host", "plot", "manager_host", "manager"):
             row[key] = _label(row[key], pattern)
+        row["ticket"] = queued.public(row["ticket"], pattern)
         rows.append(row)
     return sorted(
         rows, key=lambda row: (row["manager_host"] or "", row["manager"] or "", row["session"])
@@ -176,4 +236,16 @@ def _enrich(row: dict, session: Session, earlier: list[Session], active: set[str
         # History omits live call starts. Retain them from the confirmed current record.
         combined.command_starts = session.command_starts
         row.update(progress.timings(combined, row["observed_at"]))
+    if not session.manager:
+        # A redispatch, also to the other tool, keeps the manager of the workspace's first kickoff.
+        workspace = sorted(
+            (
+                s
+                for s in earlier
+                if s.cwd == session.cwd and s.manager and min(s.activity) < min(session.activity)
+            ),
+            key=lambda s: max(s.activity),
+        )
+        if workspace:
+            row["manager_host"], row["manager"] = workspace[-1].manager
     progress.estimate(row, earlier, active)

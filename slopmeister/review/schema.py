@@ -79,6 +79,7 @@ class ReviewResult:
     scenarios: tuple[Scenario, ...] = ()
     guide_findings: tuple[tuple[str, str], ...] = ()
     withheld: tuple[str, ...] = ()
+    usage: dict[str, int] | None = None
 
 
 def _invalid(message: str) -> CrossToolReviewError:

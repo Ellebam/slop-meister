@@ -58,14 +58,14 @@ class NativeModel(IntentModel):
         super().reply_stream(events)
 
 
-def prepared_native(root, tool, action):
-    world = prepared_action(root, tool, action)
+def prepared_native(root, tool, action, unattended=True):
+    world = prepared_action(root, tool, action, unattended)
     world.server.RequestHandlerClass = NativeModel
     alias = action.replace("-", "_")
     if tool == "codex":
         argv = [
             *world.client.argv[:2],
-            "--approve-for-me",
+            "--dangerously-bypass-approvals-and-sandbox",
             "-c",
             "mcp_optional_startup_grace_ms=0",
             *world.client.argv[2:],
@@ -93,4 +93,14 @@ def marker_consumer(world):
         " except ValueError as error: print(json.dumps({'result':str(error)})); return 1\n"
         " print('STANDIN_WRITE'); return 0\n"
     )
+    path.chmod(0o444)
+
+
+def tapped(world):
+    """The operator taps approve. The fixture has no Home Assistant route to ask."""
+    path = world.entry.parent / "native_tool.py"
+    path.chmod(0o644)
+    main = '\nif __name__ == "__main__":'
+    stub = '\n\ndef approval(*_args):\n    return "approved"\n'
+    path.write_text(path.read_text().replace(main, stub + main, 1))
     path.chmod(0o444)

@@ -17,13 +17,18 @@ Repeating a rule in the kickoff creates a second version to keep current. Keep t
 ## Write the issue
 
 - State the problem and the acceptance criteria. These bind the worker.
+- For a coding issue, name one observable result. Give one check through the same command or interface the user uses. Say what the check should show.
 - Offer an approach if useful. Suggested files, mechanisms and shapes are input to planning, not settled decisions.
-- Put hard boundaries in the acceptance criteria, including files or behaviour that must stay untouched.
+- Put hard boundaries in the acceptance criteria, including files or behaviour that must stay untouched. Name any prerequisite that affects the result.
 - Let the worker bring a better approach to the operator during planning. Only the operator can change a criterion.
+
+For an issue another team maintains, put missing details in the kickoff brief. State unresolved acceptance criteria as questions.
+
+Use the existing [weekly glean report](../src/skills/glean/SKILL.md) to measure the results.
 
 ## Write the kickoff
 
-Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff.
+Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff. The dispatcher chooses the mode from the kind of work, as the [session procedure](../src/skills/plot-session/SKILL.md#compose-the-kickoff) explains.
 
 Include:
 
@@ -33,7 +38,21 @@ Include:
 - Constraints the global rules, plot or launch flags don't already cover.
 - For a temporary rule, the issue that will remove the need for it.
 
-Use the [dispatcher procedure](../src/skills/plot-session/dispatcher.md) to prepare and launch it. The [startup measurement method](startup-context.md#keep-one-owner-per-instruction) explains how to check instruction duplication and context cost.
+Use the [dispatcher procedure](../src/skills/plot-session/dispatcher.md) to prepare and launch it.
+
+## Give the task one checkable goal
+
+Every spine kickoff a bot writes, as dispatcher or manager, carries one Goal block. A kickoff the operator writes may carry one. The block is a `Goal:` line with the outcome, the next line `Done when:`, then one `- ` line per check. An indented line continues the entry above it.
+
+```markdown
+Goal: a strong worker can hand mechanical edits to cheap helpers.
+Done when:
+- `task kickoff:check -- - < kickoff.md` prints `kickoff adheres:`.
+- `swarm-mode.md` names the file list and the full diff read,
+  for each helper.
+```
+
+Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../src/skills/local-qa/SKILL.md) runs each entry and records the result. The bot reruns each entry before the merge, as [Manage sessions](../src/skills/plot-session/manage.md#harvest) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code has no native goal and keeps the block in the task notes.
 
 ## Authorize bounded selection
 
@@ -52,7 +71,7 @@ task kickoff:check -- - < kickoff.md
 | Exit | Meaning | Next action |
 |---|---|---|
 | `0` | One `kickoff adheres: ...` line. | Launch the worker. |
-| `1` | A header followed by repeated-rule locations and their owning layers, or a missing mode line. | Remove or reword the repeated paragraphs, add the mode if missing, and check again. |
+| `1` | A header followed by repeated-rule locations and their owning layers, a missing mode line or a malformed Goal block. | Remove or reword the repeated paragraphs, add the mode if missing, fix the named Goal block line, and check again. |
 | `2` | Missing file, empty kickoff or invalid usage. | Fix the input or command. |
 
 > [!NOTE]
@@ -62,12 +81,4 @@ The [checker](../slopmeister/workstation/kickoff.py), `bin/slopmeister kickoff`,
 
 ## Finish or pause
 
-| Situation | What the session leaves |
-|---|---|
-| Operator orders [harvest](../src/skills/harvest/SKILL.md) in any words | Current-state document maintenance, authorized closure or hand-back, one report and guarded cleanup. Finished spine work retains testing acceptance. |
-| Session stops at a gate, on request or out of context | A handoff and notes ready to resume. The claim stays. |
-| Operator harvests unfinished work | The issue stays open. The worktree, notes, slot and claim remain. Abandonment is a separate operator-ordered launcher action. |
-
-Harvest runs only on the operator’s order and keeps every action-specific guard. Sessions create no automatic retro record. See [pause and resume](session-walkthrough.md#pause-and-resume).
-
-A green divergent pull-request head does not require a refresh solely for divergence. Merge still checks fresh identity, review, mergeability and the exact head. Slopmeister's own plot checks the combined tree before merging. Completion requires proof for the exact merged commit; a pending, absent or failed integration result leaves the task unproven. See the [merge procedure](../src/skills/merge/SKILL.md).
+You end a session with one order, in any words, and it runs [harvest](../src/skills/harvest/SKILL.md): groom, the ticket and pull request actions the plot allows and the state calls for, the report, then its own worktree removal. An unfinished ticket stays open with the handoff, and its session ends while its worktree stays. A stop at a gate, on request or out of context is a pause. The notes file and a handoff stay, nothing is closed and the claim stays. See [pause and resume](session-walkthrough.md#pause-and-resume) for the relaunch command.

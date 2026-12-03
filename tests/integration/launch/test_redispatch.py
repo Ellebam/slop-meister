@@ -1,12 +1,14 @@
 """Redispatch adopts a prepared workspace as it is, or refuses without repairing anything."""
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import subprocess
 
 import pytest
 
-from slopmeister.launch import closure
+from slopmeister.launch import closure, native_check
+from slopmeister.launch import workspace as launch_workspace
 from slopmeister.launch.model import Stop
 from slopmeister.removal import remove_tree
 from tests.integration.launch.helpers import (
@@ -80,8 +82,7 @@ def test_adoption_preserves_workspace(tmp_path, mode, tool):
     assert codex_writable(scene.wt) == {
         vault,
         *upstream,
-        *temporary_roots(scene.world),
-        str(scene.wt / ".slopmeister-tmp"),
+        *temporary_roots(scene.wt),
     }
     assert "--add-dir" not in result.stdout
     if mode != "directory":
@@ -170,6 +171,13 @@ def _kickoff_directory(scene: Scene) -> dict[str, str]:
     return {}
 
 
+def _command_fifo(scene: Scene) -> dict[str, str]:
+    command = scene.world.state / f"{scene.wt.name}.command"
+    command.unlink()
+    os.mkfifo(command)
+    return {}
+
+
 def _foreign(scene: Scene) -> dict[str, str]:
     remove_tree(scene.wt)
     git(target(scene.world.root / "foreign"), "worktree", "add", "-q", "-b", "x", str(scene.wt))
@@ -179,6 +187,11 @@ def _foreign(scene: Scene) -> dict[str, str]:
 def _unregistered(scene: Scene) -> dict[str, str]:
     remove_tree(scene.wt)
     scene.wt.mkdir()
+    return {}
+
+
+def _scratch_open(scene: Scene) -> dict[str, str]:
+    (scene.wt / ".slopmeister-tmp").chmod(0o755)
     return {}
 
 
@@ -214,6 +227,7 @@ REFUSALS = [
     ("inject", _env("PLOT_SESSION_WORKTREE_FILE", "{tmp}/a-file"), "do not pass PLOT_SESSION"),
     ("inject", _env("PLOT_SESSION_STATE_DIR", "{tmp}/a-file"), "state path is not a directory"),
     ("inject", _kickoff_directory, "output path is not a regular file"),
+    ("inject", _command_fifo, "output path is not a regular file"),
     ("inject", _git("checkout", "-q", "--detach"), "must have branch example-client-worker"),
     ("inject", _git("checkout", "-qb", "wrong"), "must have branch example-client-worker"),
     ("inject", _link("."), "symlinked workspace"),
@@ -221,6 +235,9 @@ REFUSALS = [
     ("inject", _unregistered, "worktree root"),
     ("inject", _permission_changed, "report the refusal to the operator"),
     ("inject", _paragraph_removed, "saved session configuration"),
+    ("inject", _scratch_open, "private owned directory"),
+    ("inject", _remove(".slopmeister-tmp"), "private owned directory"),
+    ("inject", _link(".slopmeister-tmp"), "private owned directory"),
     ("directory", _env("SLOPMEISTER_VAULT", "{tmp}/no-vault"), "vault not found at"),
     ("directory", _git("init", "-q"), "session directory lies inside a git repository"),
 ]
@@ -235,3 +252,35 @@ def test_damaged_workspace_is_refused_unrepaired(tmp_path, mode, damage, message
     result = launch(scene.world, *scene.args, "--redispatch", ok=False, **env)
     assert message in result.stderr
     assert snapshot(tmp_path) == before
+
+
+def test_scratch_is_refused_before_the_install_check_refreshes(tmp_path, monkeypatch):
+    """Bug: the install check refreshes service actions under a scratch redispatch refuses."""
+    scene = _prepared(tmp_path, "committed")
+    _scratch_open(scene)
+    installs = []
+    monkeypatch.setattr(launch_workspace, "_install", lambda *call: installs.append(call))
+    assert launch_here(monkeypatch, scene.world, *scene.args, "--redispatch") == 1
+    assert installs == []
+
+
+def test_failed_preflight_leaves_the_predecessor_running(tmp_path, monkeypatch, capfd):
+    """Bug: redispatch closes the running worker before its write tools fail the preflight."""
+    scene = _prepared(tmp_path, "committed")
+    closed = _refuse_closure(monkeypatch)
+    monkeypatch.setattr(native_check, "writers", lambda launch: ["jira_write"])
+
+    def refuse(launch, names):
+        raise native_check.Refused("jira_write failed")
+
+    monkeypatch.setattr(native_check, "_start", refuse)
+    requests = []
+    real = launch_workspace.prepare
+    monkeypatch.setattr(launch_workspace, "prepare", lambda r: requests.append(r) or real(r))
+    live = {"PLOT_SESSION_NO_LAUNCH": "0"}
+    assert launch_here(monkeypatch, scene.world, *scene.args, "--redispatch", **live) == 1
+    stderr = capfd.readouterr().err
+    assert "native write tools jira_write cannot start" in stderr
+    assert "the earlier session keeps running" in stderr
+    assert closed == []
+    assert [request.refresh for request in requests] == [True]

@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from slopmeister.threads.census import readers, report
 from slopmeister.threads.census.records import Interval, stamp
 
@@ -75,6 +77,27 @@ def test_codex_mirror_zero_and_unknown_are_not_the_same(tmp_path):
     assert session.compactions[0].before == 10
 
 
+def test_cell_names_the_tier_of_its_model(tmp_path):
+    """Bug: the weekly reader cannot split tokens by tier, or a made-up model counts as strong."""
+    rows = [
+        {"type": "session_meta", "payload": {"cwd": "/scratch/sample-task"}},
+        {"type": "turn_context", "payload": {"model": "gpt-6.1-terra"}},
+        token(10, 10),
+        {"type": "turn_context", "payload": {"model": "gpt-6.2-sol"}},
+        token(10, 20),
+        {"type": "turn_context", "payload": {"model": "gpt-sample"}},
+        token(10, 30),
+    ]
+    session = readers.codex(log(tmp_path, rows))
+    interval = Interval(stamp("2026-10-03T00:00:00Z"), stamp("2026-11-08T00:00:00Z"))
+    cells = report.cells([session], interval, "local", set())
+    assert {cell["model"]: cell["tier"] for cell in cells} == {
+        "gpt-6.1-terra": "cheap",
+        "gpt-6.2-sol": "strong",
+        "gpt-sample": "other",
+    }
+
+
 def test_event_only_weeks_and_limit_timestamps_are_clipped(tmp_path):
     hit = token(10, 10, "2026-09-30T00:00:00Z")
     hit["payload"]["rate_limits"] = {"primary": {"used_percent": 100}}
@@ -95,10 +118,13 @@ def test_untrusted_shapes_and_boolean_counts_stay_unknown(tmp_path):
     assert all(request.context is None for request in session.requests)
 
 
-def test_declared_manager_and_native_auxiliary_roles(tmp_path):
+@pytest.mark.parametrize("mark", report.DELIVERED_MARKS)
+def test_delivered_worker_and_native_auxiliary_roles(tmp_path, mark):
+    """Bug: a session delivered before or after the session manager was retired drops out of
+    the worker count, or a former manager copy counts as a role that no longer exists."""
     workspace = tmp_path / "sample-job"
     workspace.mkdir()
-    (workspace / "AGENTS.md").write_text(report.DELIVERED_MARK + "\n" + report.MANAGER_MARK)
+    (workspace / "AGENTS.md").write_text(mark + "\nRules for a session dispatched as a manager.")
     usage = {
         "input_tokens": 1,
         "cache_read_input_tokens": 0,
@@ -106,7 +132,7 @@ def test_declared_manager_and_native_auxiliary_roles(tmp_path):
         "output_tokens": 1,
     }
     session = readers.claude(log(tmp_path, [assistant(usage, cwd=str(workspace))]))
-    assert report.classification(session, {"sample"}) == ("sample", "manager")
+    assert report.classification(session, {"sample"}) == ("sample", "worker")
     session = readers.codex(
         log(
             tmp_path,
@@ -223,3 +249,72 @@ def test_codex_review_prompts_are_not_operator_messages(tmp_path):
             "requests": {"autoreview": 2},
         }
     }
+
+
+def test_task_route_needs_a_goal_kickoff_or_a_cheap_edit_helper(tmp_path):
+    """Bug: the task route counts malformed goals, read-only sweeps or strong edits as goal work."""
+    usage = {"input_tokens": 1, "output_tokens": 1}
+    stamp_at = "2026-10-05T00:00:00Z"
+
+    def claude_session(folder, cwd, model, tools=(), prompt=None):
+        directory = tmp_path / folder
+        directory.mkdir(parents=True)
+        content = [
+            {
+                "type": "tool_use",
+                "id": f"{folder}-{name}",
+                "name": name,
+                "input": {"file_path": "/w/a.py"},
+            }
+            for name in tools
+        ]
+        record = assistant(usage, cwd=cwd)
+        record["message"] = {**record["message"], "id": folder, "model": model, "content": content}
+        rows = [user(prompt, stamp_at)] if prompt else []
+        return readers.claude(log(directory, [*rows, record]))
+
+    goal = "Mode: spine\n\nGoal: the sample outcome.\nDone when:\n- it passes."
+    codex_rows = [
+        {
+            "type": "session_meta",
+            "payload": {"cwd": "/w/slopmeister-9-helper", "source": {"subagent": {}}},
+        },
+        {"type": "turn_context", "payload": {"model": "gpt-6.1-terra"}},
+        {
+            "type": "response_item",
+            "timestamp": stamp_at,
+            "payload": {"type": "custom_tool_call", "name": "apply_patch", "input": "x"},
+        },
+        token(10, 10),
+    ]
+    (tmp_path / "e").mkdir()
+    sessions = [
+        claude_session("a", "/w/slopmeister-9-goal", "claude-opus-5-5", prompt=goal),
+        claude_session(
+            "b",
+            "/w/slopmeister-9-plain",
+            "claude-opus-5-5",
+            prompt="Mode: spine\n\nGoal: the sample outcome.\nDone when:",
+        ),
+        claude_session(
+            "c/subagents", "/w/slopmeister-9-plain", "claude-sonnet-5-5", ("Read", "Bash")
+        ),
+        claude_session("d/subagents", "/w/slopmeister-9-plain", "claude-opus-5-5", ("Edit",)),
+        readers.codex(log(tmp_path / "e", codex_rows)),
+        claude_session("f", "/w/client-9-secret", "claude-opus-5-5"),
+    ]
+    for session in sessions:
+        session.role = report.classification(session, {"slopmeister", "example-app", "client"})[1]
+    interval = Interval(stamp("2026-10-03T00:00:00Z"), stamp("2026-11-08T00:00:00Z"))
+    assert report.tasks(sessions, interval, {"slopmeister", "client"}) == [
+        row
+        for row in report.tasks(sessions, interval, {"slopmeister", "example-app", "client"})
+        if row["name"].startswith("slopmeister-")
+    ]
+    rows = report.tasks(sessions, interval, {"slopmeister", "example-app", "client"})
+    assert {row["name"]: row["route"] for row in rows} == {
+        "slopmeister-9-helper": "helpers",
+        "slopmeister-9-goal": "goal",
+        "slopmeister-9-plain": "plain",
+    }
+    assert not any("client" in row["name"] for row in rows)

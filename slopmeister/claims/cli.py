@@ -7,7 +7,31 @@ from pathlib import Path
 import subprocess
 import sys
 
-from slopmeister.claims import arguments, evidence, github, inventory, lifecycle
+from slopmeister.claims import evidence, github, inventory, lifecycle
+
+ACTIONS = (
+    "inspect",
+    "backlog",
+    "reconcile",
+    "close",
+)
+
+
+def parse(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="GitHub claim labels backed by worker evidence.")
+    parser.add_argument("action", choices=ACTIONS)
+    parser.add_argument("--repo", type=Path)
+    parser.add_argument("--plot")
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--issue-id", type=github.issue_number)
+    parser.add_argument("--kickoff", type=Path)
+    parser.add_argument("--tool", choices=("claude", "codex", "opencode"))
+    parser.add_argument("--session")
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--pid", type=int)
+    parser.add_argument("--reason", choices=("completed", "not-planned"), default="completed")
+    parser.add_argument("--json", action="store_true")
+    return parser.parse_args(argv)
 
 
 def _repository(args: argparse.Namespace) -> github.Repository:
@@ -91,7 +115,7 @@ MUTATIONS = {
 
 
 def main(argv: Sequence[str]) -> int:
-    args = arguments.parse(argv)
+    args = parse(argv)
     try:
         if args.action == "backlog":
             _print_backlog(inventory.backlog(_repository(args)), args.json)

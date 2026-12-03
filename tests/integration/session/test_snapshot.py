@@ -15,11 +15,12 @@ from tests.integration.install.installer_helpers import (
     prepared,
     state,
 )
+from tests.support.repos import git
 
 SKILL_ENTRIES = [
-    f"{root}{skill}/scripts/{script}.py"
+    f"{root}{skill}/scripts/{script}"
     for root in snapshot.SKILL_ROOTS
-    for skill, (script, _) in snapshot.SKILL_PROGRAMS.items()
+    for skill, script in snapshot.SKILL_PROGRAMS
 ]
 ENTRIES = SKILL_ENTRIES + sorted(snapshot.STATE_ENTRIES)
 # Arguments and exit code per entry name; the default is --help and a clean exit.
@@ -67,6 +68,17 @@ def run_entry(path: Path, env: dict, elsewhere: Path) -> subprocess.CompletedPro
     )
 
 
+def test_every_skill_script_in_the_source_has_a_bound_entry():
+    """A script without its row stays unbound and fails in a workspace of another repository."""
+    scripts = (ROOT / "src/skills").glob("*/scripts/*.py")
+    sources = {
+        f"{root}{script.parts[-3]}/scripts/{script.name}"
+        for script in scripts
+        for root in snapshot.SKILL_ROOTS
+    }
+    assert sources == set(SKILL_ENTRIES)
+
+
 @pytest.mark.parametrize("entry", ENTRIES)
 def test_every_entry_runs_from_its_snapshot_with_the_checkout_hidden(session, entry, tmp_path):
     path = delivered(session, entry)
@@ -96,6 +108,59 @@ def test_one_changed_snapshot_byte_is_refused_by_check(session):
     directory = not (workspace / ".git").exists()
     result = install(env, "--check", "example-app", str(workspace), ok=False)
     assert "changed since preparation" in result.stderr, (directory, result.stderr)
+
+
+@pytest.mark.parametrize(
+    "field,value,diagnostic",
+    [
+        ("version", -1, "identity or permission"),
+        ("shipping", "invalid", "shipping permission"),
+        ("roots", [], "roots are incomplete"),
+        ("files", None, '"CLAUDE.md"'),
+        ("directory_missing", None, "required native directory"),
+        ("helper_sha256", "", "helper has changed"),
+        ("baseline", "", "baseline"),
+        ("exclude_unwired", None, "exclusion"),
+        ("exclude_sha256", "", "ignore rules"),
+        ("unchanged", None, ""),
+    ],
+)
+def test_installer_and_delivered_verifier_agree(tmp_path, field, value, diagnostic):
+    installed = prepared(tmp_path)
+    repo = installed.workspace
+    path, saved = state(repo)
+    match field:
+        case "files":
+            saved["files"]["CLAUDE.md"][0] = ""
+        case "directory_missing":
+            # Keep the file record in sync so each verifier reaches its directory check.
+            name = ".claude/commands"
+            (repo / name).rename(tmp_path / "commands")
+            saved["files"] = {
+                path: record
+                for path, record in saved["files"].items()
+                if path != name and not path.startswith(name + "/")
+            }
+        case "exclude_unwired":
+            git(repo, "config", "--worktree", "--unset", "core.excludesFile")
+        case _ if field != "unchanged":
+            saved[field] = value
+    path.write_text(json.dumps(saved))
+    installer = install(installed.env, "--check", "example-app", str(repo), ok=not diagnostic)
+    shipping = subprocess.run(
+        [sys.executable, "-I", str(path.parent / "config-install.py"), "--verify-shipping"],
+        cwd=tmp_path,
+        env=installed.env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert shipping.returncode == installer.returncode, shipping.stderr
+    if diagnostic:
+        assert diagnostic in installer.stderr
+        assert shipping.stderr == installer.stderr
+    else:
+        assert "Slopmeister configuration verified" in shipping.stdout
 
 
 def test_module_rewritten_with_its_manifest_is_refused_by_check(session):

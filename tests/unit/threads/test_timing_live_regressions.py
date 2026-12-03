@@ -7,8 +7,8 @@ import pytest
 
 from slopmeister.session import launch_identity
 from slopmeister.threads.timing import cli, live
-from tests.unit.threads.test_timing_live import BASE, NOW, log, stamp
-from tests.unit.threads.test_timing_live import setup_live as setup_live
+from tests.support.timing_live import BASE, NOW, log, stamp
+from tests.support.timing_live import setup_live as setup_live
 
 
 @pytest.mark.parametrize(

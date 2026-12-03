@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from slopmeister.install.fileops import lock_service_actions
+from slopmeister.install.workspace import lock_service_actions
 from slopmeister.removal import remove_tree
 from slopmeister.session.verify import snapshot as delivery_snapshot
 from tests.support.repos import GIT_ENV, git, scratch_repo
@@ -38,7 +38,10 @@ def workspace(tmp_path):
         action.mkdir(parents=True)
         (action / "entry.py").write_text("# fixture\n")
     lock_service_actions(worktree, True)
-    _record_delivery(repo, worktree)
+    metadata = repo / ".git/worktrees/scratch/slopmeister-config"
+    metadata.mkdir()
+    files = delivery_snapshot(worktree, [".claude", ".codex"])
+    (metadata / "state.json").write_text(json.dumps({"files": files}))
     binaries = tmp_path / "bin"
     binaries.mkdir()
     (binaries / "ps").write_text("#!/bin/sh\nexit 0\n")

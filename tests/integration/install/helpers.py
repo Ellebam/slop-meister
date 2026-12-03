@@ -5,9 +5,17 @@ from pathlib import Path
 import shutil
 
 from slopmeister.install.service_actions import CONSUMER_FILES, ActionContext
+from slopmeister.install.workspace import FIXED
 from slopmeister.session.service_actions import supervisor
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def copy_file_owner(action):
+    for name in ("__init__.py", "session/__init__.py", "session/launch_identity.py"):
+        target = action / "slopmeister" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "slopmeister" / name, target)
 
 
 def profile(plot="example"):
@@ -26,6 +34,21 @@ def profile(plot="example"):
     )
 
 
+def asc_profile(plot="example-app"):
+    return dict(
+        action="asc-read",
+        plot=plot,
+        account_id="A" * 26,
+        vault_id="b" * 26,
+        vault_name="Automation",
+        token_file="/private/credentials/service.env",
+        key_ref="op://Automation/ASC_KEY/notesPlain",
+        key_id_ref="op://Automation/ASC_KEY/key_id",
+        issuer_ref="op://Automation/ASC_KEY/issuer_id",
+        app_id="1234567890",
+    )
+
+
 def action_context(tmp_path, actions, profile_root=None):
     return ActionContext(
         tmp_path, "example", {"service_actions": actions}, tmp_path / "session", profile_root
@@ -35,12 +58,15 @@ def action_context(tmp_path, actions, profile_root=None):
 def fixture(tmp_path):
     root = tmp_path / "slopmeister"
     (root / "src").mkdir(parents=True)
-    for name in ("permissions.toml", "native-permissions.toml", "github-permissions.toml"):
-        shutil.copyfile(ROOT / "src" / name, root / "src" / name)
+    shutil.copyfile(ROOT / "src/permissions.toml", root / "src/permissions.toml")
     source = root / "slopmeister/session/service_actions"
     source.mkdir(parents=True)
     for name in CONSUMER_FILES:
-        path = source / name.removeprefix("service_actions/")
+        path = (
+            root / name
+            if name.startswith("slopmeister/")
+            else source / name.removeprefix("service_actions/")
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("synthetic " + name)
     instructions = root / "src/service-actions/instructions.md"
@@ -79,7 +105,7 @@ def unlock_deliveries(tmp_path):
     for root in tmp_path.rglob("service-actions"):
         if root.parent.name in (".codex", ".claude") and root.is_dir():
             _unlock(root)
-    for root in (*tmp_path.rglob("ci-rerun"), *tmp_path.rglob("ship")):
+    for root in (path for name in FIXED for path in tmp_path.rglob(name)):
         if root.parent.name == "skills" and root.parent.parent.name in (".agents", ".claude"):
             _unlock(root)
 
@@ -90,12 +116,12 @@ def _unlock(root):
             path.chmod(0o755)
 
 
-def rule_decisions(workspace: Path, prefix: str) -> tuple[str | None, str]:
+def rule_decisions(workspace: Path, prefix: str) -> tuple[str | None, str | None]:
     """The rule decision each tool holds for a command prefix in this prepared session."""
     access = json.loads((workspace / ".claude/access-settings.json").read_text())["permissions"]
     kinds = ("deny", "ask", "allow")
     claude = next((k for k in kinds if f"Bash({prefix} *)" in access.get(k, [])), None)
     pattern = f"pattern={json.dumps(prefix.split())}, "
     rules = (workspace / ".codex/rules/permissions.rules").read_text().splitlines()
-    codex = next(line for line in rules if pattern in line).split('decision="')[1].split('"')[0]
-    return claude, codex
+    line = next((line for line in rules if pattern in line), None)
+    return claude, line and line.split('decision="')[1].split('"')[0]

@@ -101,7 +101,7 @@ def test_job_end_stops_detached_sigterm_ignoring_helper(
     tmp_path, run_root, monkeypatch, outcome, expected
 ):
     """Escaping bug: a helper in its own session that ignores SIGTERM outlived its job."""
-    monkeypatch.setattr(jobs, "CHECK_TIMEOUT", 3)
+    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "3")
     unrelated = sleeper(tmp_path, "unrelated")
     pid_file = tmp_path / f"{outcome}.pid"
     try:
@@ -211,29 +211,25 @@ def test_cleanup_failure_does_not_hide_the_original_result(
     assert Path(row["owner"]["root"]).exists(), "a folder with surviving processes is kept"
 
 
-def test_timeout_stop_failure_remains_a_reportable_result(tmp_path, monkeypatch):
-    """Escaping bug: a stop error replaced the timeout row and aborted the gate."""
-
-    class TimedOut:
-        pid = 123
-
-    stream = io.StringIO()
-    context = jobs.Context(tmp_path, tmp_path)
-    monkeypatch.setattr(jobs.subprocess, "Popen", lambda *args, **kwargs: TimedOut())
-
-    def timeout(*_args, **_kwargs):
-        raise subprocess.TimeoutExpired("fixture", jobs.CHECK_TIMEOUT)
-
-    def fail_stop(process, *, anchored=False):
-        assert anchored is True
-        raise RuntimeError("stuck")
-
-    monkeypatch.setattr(jobs, "wait_unreaped", timeout)
-    monkeypatch.setattr(jobs, "stop_group", fail_stop)
-    subject = jobs.Check("timeout", ("true",))
-    assert jobs._run_child(jobs.Launch(subject, {}, stream), context) == jobs.EXIT_TIMEOUT
-    assert "cleanup failed: stuck" in stream.getvalue()
-    assert stream.getvalue().index("Check exceeded its") < stream.getvalue().index("cleanup failed")
+def test_timeout_explanation_precedes_child_shutdown_output(tmp_path, run_root, monkeypatch):
+    """A shutdown traceback must not appear to be the cause of a timed-out check."""
+    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "2")
+    code = """
+import signal, sys, time
+def stopped(*_):
+    print('CHILD RECEIVED SIGTERM', flush=True)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stopped)
+time.sleep(60)
+"""
+    settings = scheduler.Settings(1, tmp_path, tmp_path / "logs")
+    result = scheduler.run_checks([jobs.Check("timeout", (sys.executable, "-c", code))], settings)
+    row = result["results"][0]
+    log = Path(row["log"]).read_text()
+    assert row["returncode"] == jobs.EXIT_TIMEOUT
+    assert log.index("Check exceeded its 2-second execution limit.") < log.index(
+        "CHILD RECEIVED SIGTERM"
+    )
 
 
 def test_interrupted_removal_keeps_the_folder_provable(run_root, monkeypatch):
@@ -247,3 +243,27 @@ def test_interrupted_removal_keeps_the_folder_provable(run_root, monkeypatch):
             ownership.clean()
         assert (ended / "owner.json").exists()
     assert ownership.clean() == (0, 1) and not ended.exists()
+
+
+def test_timeout_stop_failure_remains_a_reportable_result(tmp_path, monkeypatch):
+    """Escaping bug: a stop error replaced the timeout row and aborted the gate."""
+
+    class TimedOut:
+        pid = 123
+
+    stream = io.StringIO()
+    context = jobs.Context(tmp_path, tmp_path)
+    monkeypatch.setattr(jobs.subprocess, "Popen", lambda *args, **kwargs: TimedOut())
+
+    def timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("fixture", jobs.CHECK_TIMEOUT)
+
+    def fail_stop(process):
+        raise RuntimeError("stuck")
+
+    monkeypatch.setattr(jobs, "wait_unreaped", timeout)
+    monkeypatch.setattr(jobs, "stop_group", fail_stop)
+    subject = jobs.Check("timeout", ("true",))
+    assert jobs._run_child(jobs.Launch(subject, {}, stream), context) == jobs.EXIT_TIMEOUT
+    assert "cleanup failed: stuck" in stream.getvalue()
+    assert stream.getvalue().index("Check exceeded its") < stream.getvalue().index("cleanup failed")

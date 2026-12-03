@@ -7,6 +7,8 @@ import sys
 
 from .environment import commit_environment, git_path, vault_path
 
+INIT_TIMEOUT, PROBE_TIMEOUT = 300, 30
+
 
 def _git(
     git_dir: Path, vault: Path, *args: str, quiet: bool = False
@@ -17,6 +19,7 @@ def _git(
         env=commit_environment(),
         stdout=subprocess.DEVNULL if quiet else None,
         check=False,
+        timeout=INIT_TIMEOUT,
     )
 
 
@@ -34,7 +37,9 @@ def _create(git_dir: Path, bundle: Path | None) -> int:
             str(git_dir),
         ]
     )
-    return subprocess.run(command, env=commit_environment(), check=False).returncode
+    return subprocess.run(
+        command, env=commit_environment(), check=False, timeout=INIT_TIMEOUT
+    ).returncode
 
 
 def _baseline(vault: Path, git_dir: Path, bundle: Path | None) -> int:
@@ -56,6 +61,7 @@ def _baseline(vault: Path, git_dir: Path, bundle: Path | None) -> int:
         text=True,
         check=False,
         env=commit_environment(),
+        timeout=PROBE_TIMEOUT,
     ).stdout.strip()
     print(f"ready, {count} commit(s), run task home:install for the installed commands")
     return 0
@@ -63,8 +69,16 @@ def _baseline(vault: Path, git_dir: Path, bundle: Path | None) -> int:
 
 def _initialize(vault: Path, git_dir: Path, bundle: Path | None) -> int:
     git_dir.parent.mkdir(parents=True, exist_ok=True)
-    status = _create(git_dir, bundle)
-    return status or _baseline(vault, git_dir, bundle)
+    try:
+        status = _create(git_dir, bundle)
+        return status or _baseline(vault, git_dir, bundle)
+    except subprocess.TimeoutExpired:
+        print(
+            f"vault init: git timed out; {git_dir} may be incomplete. Inspect and move it "
+            "aside before retrying init; do not treat its existence as success.",
+            file=sys.stderr,
+        )
+        return 124
 
 
 def init_cli(vault_value: str | None, bundle_value: str | None) -> int:

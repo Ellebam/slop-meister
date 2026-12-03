@@ -36,12 +36,12 @@ class _BSDInfo(ctypes.Structure):
     ]
 
 
-def _darwin_process(pid: int) -> tuple[str | None, int | None]:
+def _darwin_identity(pid: int) -> str | None:
     info = _BSDInfo()
     inspect = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidinfo
     size = inspect(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
     if size == 0 and ctypes.get_errno() == errno.ESRCH:
-        return None, None
+        return None
     if size != ctypes.sizeof(info):
         error = OSError(ctypes.get_errno(), f"cannot inspect test process {pid}")
         # A process can exit between the native permission check and inspection.
@@ -49,24 +49,19 @@ def _darwin_process(pid: int) -> tuple[str | None, int | None]:
         if (size == 0 and ctypes.get_errno() == errno.ESRCH) or (
             size == ctypes.sizeof(info) and info.header[1] == 5
         ):
-            return None, None
+            return None
         raise error
-    birth = None if info.header[1] == 5 else f"{info.seconds}:{info.microseconds}"
-    return (None, None) if birth is None else (birth, int(info.details[1]))
-
-
-def _process(pid: int) -> tuple[str | None, int | None]:
-    if sys.platform == "darwin":
-        return _darwin_process(pid)
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        return (None, None) if fields[0] == "Z" else (fields[19], int(fields[2]))
-    except FileNotFoundError, ProcessLookupError:
-        return None, None
+    return None if info.header[1] == 5 else f"{info.seconds}:{info.microseconds}"
 
 
 def identity(pid: int) -> str | None:
-    return _process(pid)[0]
+    if sys.platform == "darwin":
+        return _darwin_identity(pid)
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return None if fields[0] == "Z" else fields[19]
+    except FileNotFoundError, ProcessLookupError:
+        return None
 
 
 def new_run() -> tuple[Path, dict]:

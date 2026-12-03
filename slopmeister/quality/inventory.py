@@ -7,6 +7,7 @@ import subprocess
 
 from slopmeister.errors import SlopmeisterError
 
+COMMAND_TIMEOUT = 30
 PYTHON = (
     "slopmeister/**/*.py",
     "tests/**/*.py",
@@ -51,7 +52,12 @@ def committable(root: Path) -> list[str]:
         found = (p for p in root.rglob("*") if p.is_file() or p.is_symlink())
         return sorted(str(p.relative_to(root)) for p in found)
     command = ["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z"]
-    listing = subprocess.run(command, capture_output=True, text=True, check=False)
+    try:
+        listing = subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=COMMAND_TIMEOUT
+        )
+    except subprocess.TimeoutExpired as error:
+        raise SlopmeisterError("git ls-files inventory timed out") from error
     if listing.returncode:
         raise SlopmeisterError(
             f"git ls-files failed: {listing.stderr.strip() or listing.returncode}"
@@ -77,7 +83,7 @@ KINDS = (
 
 
 def classify(relative: str) -> str:
-    """First matching kind wins, so data under scripts/ is data before it is Python."""
+    """Data and generated files take precedence over runtime file patterns."""
     path = Path(relative)
     if (
         relative in ("README.md", "host/README.md")

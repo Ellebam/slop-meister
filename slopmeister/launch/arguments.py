@@ -5,26 +5,55 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import tomllib
+import uuid
 
 from slopmeister.launch.model import Launch, Stop, die, plain
-from slopmeister.launch.tool_arguments import check_tool_arguments as check_tool_arguments
-from slopmeister.launch.tool_arguments import config_override as config_override
+from slopmeister.session import prompt_record
+from slopmeister.session.remote_ssh import ALIAS as SESSION_NAME
 
 USAGE = (
     "usage: slopmeister plot-session [<repo-path>] <plot> <name> "
-    "[--redispatch | --abandon --handoff <path>] [--directory] [--manager] [--weekly-update] "
-    "[--proof-for <name>] [--managed-by <manager>] "
+    "[--redispatch [--resume <session-id>] | --reload | --abandon --handoff <path>] [--directory] "
+    "[--weekly-update | --weekly-housekeeping] "
+    "[--proof-for <name>] [--managed-by [<env>:]bot:<name>] "
     "[--tool claude|codex|opencode] "
-    "[--host <alias>] [--model <model>] [--repository <path>] "
+    "[--host <alias>] [--model <model> | [--kind <kind>] [--tier strong|cheap <reason>]] "
+    "[--repository <path>] "
     "[--push-branch <main-checkout> <branch>] "
     "[--issue <n> | --issue-id <n> | --note <path>] [-- <extra tool args>]"
 )
-SESSION_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+SOURCES = {
+    "--add-dir", "--settings", "--setting-sources", "--system-prompt", "--system-prompt-file",
+    "--append-system-prompt", "--append-system-prompt-file", "--plugin-dir", "--agents",
+    "--agent", "--mcp-config", "--no-strict-mcp-config", "--cd", "--profile",
+}  # fmt: skip
+CLAUDE_OWNED = {
+    "--worktree", "--resume", "--continue", "--bare", "--safe-mode", "--restricted",
+    "--disable-slash-commands", "--session-id", "--name", "--remote-control", "--fork-session",
+    "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools",
+    "--teleport", "--from-pr", "--cloud", "--environment", "--bg", "--background", "--desktop",
+}  # fmt: skip
+# The plot's unattended opt-in alone chooses between ask-first and bypass mode.
+CLAUDE_APPROVAL_FLAGS = {
+    "--permission-mode", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+}  # fmt: skip
+PROTECTED = {
+    "project_root_markers", "project_doc_fallback_filenames", "project_doc_max_bytes",
+    "developer_instructions", "model_instructions_file", "experimental_instructions_file",
+    "skills", "plugins", "agents", "mcp_servers", "profiles", "projects", "hooks", "auto_review",
+    "approval_policy", "sandbox_mode", "sandbox_workspace_write",
+}  # fmt: skip
+# The launcher sets Codex access, and the client refuses a second access flag beside it.
+ACTION_FLAGS = {
+    "--ask-for-approval", "--sandbox", "--full-auto", "--yolo",
+    "--dangerously-bypass-approvals-and-sandbox",
+}  # fmt: skip
 MODEL_KEY = re.compile(r"""^\s*(?:model|"model"|'model')\s*=""")
 EFFORT_KEY = re.compile(
     r"""^\s*(?:model_reasoning_effort|"model_reasoning_effort"|'model_reasoning_effort')\s*="""
 )
 SPLIT_SELECTORS = {"--model", "-m", "--effort", "-c", "--config"}
+MCP_KEY = re.compile(r"""^\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.""")
 
 
 def usage() -> Stop:
@@ -68,14 +97,30 @@ def _repository(launch: Launch, args: list[str]) -> int:
     return 3
 
 
+def _tier(launch: Launch, args: list[str]) -> int:
+    if launch.tier:
+        raise die("--tier may be supplied only once")
+    if len(args) < 3:
+        raise usage()
+    if not args[1]:
+        raise die("--tier must be strong or cheap, got ''")
+    launch.tier, launch.tier_reason = args[1], args[2]
+    return 3
+
+
+# Options that take more than one value report their own width.
+WIDE = {"--repository": _repository, "--push-branch": _repository, "--tier": _tier}
+
+
 def _option(launch: Launch, args: list[str]) -> int:
     flag = args[0]
-    if flag in ("--repository", "--push-branch"):
-        return _repository(launch, args)
+    if flag in WIDE:
+        return WIDE[flag](launch, args)
     if flag == "--directory":
         launch.directory_requested = True
         return 1
-    if flag in ("--redispatch", "--abandon", "--manager", "--weekly-update"):
+    if flag in ("--redispatch", "--reload", "--abandon", "--weekly-update",
+                "--weekly-housekeeping"):  # fmt: skip
         setattr(launch, flag[2:].replace("-", "_"), True)
         return 1
     if flag == "--model":
@@ -84,7 +129,7 @@ def _option(launch: Launch, args: list[str]) -> int:
         launch.proof_for = _value(args)
         if not launch.proof_for:
             raise die("--proof-for needs a name, an empty owner would launch an ordinary session")
-    elif flag in ("--handoff", "--tool", "--note", "--managed-by"):
+    elif flag in ("--handoff", "--tool", "--note", "--managed-by", "--kind", "--resume"):
         setattr(launch, flag[2:].replace("-", "_"), _value(args))
     else:
         _issue(launch, flag, args)
@@ -108,7 +153,17 @@ def parse(argv: list[str]) -> Launch:
     return launch
 
 
+def config_override(token: str, tail: list[str], index: int) -> str:
+    if token in ("-c", "--config"):
+        return tail[index + 1] if index + 1 < len(tail) else ""
+    if token.startswith("--config="):
+        return token[len("--config=") :]
+    return token[2:].removeprefix("=") if token.startswith("-c") else ""
+
+
 def check_model(launch: Launch) -> None:
+    if not launch.model_set:
+        return
     model = launch.model
     control = any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in model)
     if not model.strip() or model.startswith("-") or control:
@@ -133,6 +188,54 @@ def selector(tool: str, tokens: list[str], setting: str) -> list[str]:
         if found:
             return tokens[index : index + 1 + (token in SPLIT_SELECTORS)]
     return []
+
+
+def disable_only(config: str) -> bool:
+    """A native connection may be disabled for an isolated test, never replaced or enabled."""
+    if not MCP_KEY.match(config):
+        return False
+    try:
+        parsed = tomllib.loads(config)
+    except ValueError, TypeError:
+        return False
+    servers = parsed.get("mcp_servers", {})
+    if set(parsed) != {"mcp_servers"} or len(servers) != 1:
+        return False
+    entry = next(iter(servers.values()))
+    return isinstance(entry, dict) and set(entry) == {"enabled"} and entry["enabled"] is False
+
+
+def _codex_refused(token: str, config: str) -> bool:
+    refused = (
+        token in ("resume", "fork")
+        or token.split("=", 1)[0] in ("--worktree", "--remote")
+        or token.startswith(("-C", "-p"))
+        or token == "--dangerously-bypass-hook-trust"
+        or token.startswith(("-a", "-s"))
+        or token.split("=", 1)[0] in ACTION_FLAGS
+        or token == "--approve-for-me"
+    )
+    key = re.split(r"[.=]", config, maxsplit=1)[0].strip().strip("\"'")
+    return refused or key in PROTECTED and not disable_only(config)
+
+
+def check_tool_arguments(launch: Launch) -> None:
+    if launch.tool == "opencode" and launch.extra:
+        # OpenCode flags such as --auto, --session or --prompt replace owned session identity.
+        raise plain(
+            "tool argument would override Slopmeister-owned configuration: " + launch.extra[0]
+        )
+    for index, token in enumerate(launch.extra):
+        refused = token.split("=", 1)[0] in SOURCES
+        if launch.tool == "claude":
+            refused |= token.split("=", 1)[0] in CLAUDE_OWNED
+            refused |= token.startswith(("-w", "-r", "-n")) or token == "-c"
+            refused |= token.split("=", 1)[0] in CLAUDE_APPROVAL_FLAGS
+        else:
+            config = config_override(token, launch.extra, index)
+            refused |= _codex_refused(token, config)
+        if refused:
+            raise plain("tool argument would override Slopmeister-owned configuration: " + token)
 
 
 def _config_model(config: str) -> str | None:
@@ -176,8 +279,8 @@ def check_basics(launch: Launch) -> None:
         raise die("--directory cannot be combined with a repository path")
     if not SESSION_NAME.fullmatch(launch.name):
         raise die(
-            f"session name '{launch.name}' must match [a-z0-9][a-z0-9-]*, it becomes the branch, "
-            "the worktree or the directory, and the process identity"
+            f"session name '{launch.name}' must match {SESSION_NAME.pattern}, "
+            "it becomes the branch, the worktree or the directory, and the process identity"
         )
     if launch.tool not in ("claude", "codex", "opencode"):
         raise die(f"--tool must be claude, codex or opencode, got '{launch.tool}'")
@@ -186,6 +289,22 @@ def check_basics(launch: Launch) -> None:
             "--redispatch and --abandon are not supported for OpenCode yet, see docs/opencode.md; "
             "close the worker's tab yourself and start a new session name"
         )
+
+
+def _uuid(text: str) -> bool:
+    try:
+        return str(uuid.UUID(text)) == text
+    except ValueError:
+        return False
+
+
+def check_resume(launch: Launch) -> None:
+    # It reopens the conversation a plain resume stopped, whose kickoff it already holds.
+    # An explicit empty id is refused too, so it never falls back to an ordinary redispatch.
+    if launch.resume is not None and not (launch.redispatch and launch.tool == "claude"):
+        raise die("--resume requires --redispatch of a Claude worker")
+    if launch.resume is not None and (launch.issue or launch.note or not _uuid(launch.resume)):
+        raise die("--resume takes the stopped session id and excludes a kickoff source")
 
 
 def check_sources(launch: Launch) -> None:
@@ -199,30 +318,58 @@ def check_sources(launch: Launch) -> None:
         raise die("--abandon requires --handoff and excludes --redispatch")
     if launch.handoff and not launch.abandon:
         raise die("--handoff requires --abandon")
-    if launch.manager and (launch.redispatch or launch.abandon):
-        raise die("a manager is declared at first dispatch, redispatch keeps it")
     # Its auto-mode exception is Claude's, and a directory session cannot ship the batch.
-    roles = launch.manager or launch.proof_for or launch.redispatch or launch.abandon
-    if launch.weekly_update and (roles or launch.tool != "claude" or launch.directory):
+    roles = launch.proof_for or launch.redispatch or launch.abandon
+    weekly = launch.weekly_update or launch.weekly_housekeeping
+    if weekly and (roles or launch.tool != "claude" or launch.directory):
         raise die(
             "a weekly update session is a Claude worker in a repository, declared at first "
             "dispatch, redispatch keeps it"
         )
+    if launch.weekly_update and launch.weekly_housekeeping:
+        raise die("--weekly-update and --weekly-housekeeping are exclusive, one weekly role")
+    check_resume(launch)
+
+
+def check_reload(launch: Launch) -> None:
+    """A reload keeps the launch role and task state, so it takes nothing a launch would set."""
+    chosen = (
+        launch.redispatch or launch.abandon or launch.weekly_update
+        or launch.weekly_housekeeping or launch.proof_for or launch.managed_by or launch.issue_id
+        or launch.note or launch.handoff or launch.model_set or launch.kind or launch.tier
+        or launch.repositories or launch.push_branches or launch.extra or launch.tool != "claude"
+        or launch.resume is not None
+    )  # fmt: skip
+    if chosen:
+        raise die(
+            "--reload takes only the repository path, plot and name, the session keeps its "
+            "launch role"
+        )
 
 
 def check_proof(launch: Launch) -> None:
-    if launch.managed_by and (
-        launch.redispatch or launch.abandon or launch.proof_for or launch.manager
-    ):
+    if launch.managed_by and (launch.abandon or launch.proof_for):
         raise die(
-            "a managed worker is declared at first dispatch as a plain worker, redispatch keeps "
-            "its manager"
+            "a managed worker is a plain worker, --managed-by excludes --abandon and --proof-for"
         )
-    if launch.managed_by and not SESSION_NAME.fullmatch(launch.managed_by):
-        raise die(f"--managed-by '{launch.managed_by}' must match {SESSION_NAME.pattern}")
+    # Only an Orca bot manages a worker. An optional paired Orca environment comes first, so a bot
+    # on another host is named. Orca reserves `local` for this host and `bot` for an Orca bot.
+    named = launch.managed_by
+    environment, colon, name = named.partition(":")
+    paired = bool(colon) and not prompt_record.BOT.fullmatch(named)
+    if not paired:
+        name = named
+    host = not paired or (
+        SESSION_NAME.fullmatch(environment) and environment not in ("local", "bot")
+    )
+    if named and not (host and prompt_record.BOT.fullmatch(name)):
+        raise die(
+            f"--managed-by '{named}' must match {prompt_record.BOT.pattern}, optionally after a "
+            "paired Orca environment other than local or bot and a colon"
+        )
     if not launch.proof_for:
         return
-    if launch.redispatch or launch.abandon or launch.manager or launch.issue_id:
+    if launch.redispatch or launch.abandon or launch.issue_id:
         raise die(
             "a proof session is declared at first dispatch and claims no issue or worker group"
         )

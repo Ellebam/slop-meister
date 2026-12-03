@@ -1,8 +1,8 @@
 """The doctor on Linux, through the command line, with fake systemctl and loginctl."""
 
 from slopmeister.workstation import manifest
-from tests.integration.workstation.test_doctor import HOST_BOUND, healthy, results
 from tests.support.fakes import fake_binary
+from tests.support.workstation import HOST_BOUND, healthy, results
 
 UNIT = "systemd:claude-remote-control"
 TIMERS = {"vault-sync", "documents-sync", "vault-sweep"}
@@ -30,6 +30,7 @@ def test_healthy_linux_reports_every_vault_row_from_its_own_evidence(tmp_path):
     assert problems(found) == set()
     assert {UNIT, "linger", "sleep-guard", "login:codex", "tool:zsh", "tool:lsof"} <= set(found)
     assert {*TIMERS, "vault-delete-guard", "vault-history", "tool:rclone"} <= set(found)
+    assert found["tool:shellcheck"]["status"] == "ok"
     assert found["vault-sync"]["evidence"] == "active, enabled, inactive"
     assert found["vault-local"]["status"] == "ok"
     assert not [name for name in found if name.startswith("launchd:")]

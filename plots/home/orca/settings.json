@@ -11,6 +11,7 @@
       "claude": "",
       "claude-agent-teams": "",
       "cline": "",
+      "codebuddy": "",
       "codex": "",
       "command-code": "",
       "continue": "",
@@ -19,16 +20,19 @@
       "cursor": "",
       "devin": "",
       "droid": "",
-      "gemini": "",
       "grok": "",
       "hermes": "",
       "kimi": "",
       "kiro": "",
       "mistral-vibe": "",
+      "muse": "",
       "openclaude": "",
+      "qoder": "",
+      "qoder-cn": "",
       "qwen-code": "",
       "rovo": "",
-      "trae": ""
+      "trae": "",
+      "zcode": ""
     },
     "experimentalAgentHibernation": false,
     "notifications": {"enabled": true, "agentTaskComplete": true},
@@ -39,7 +43,7 @@
         "label": "Claude dispatcher",
         "scope": {"type": "global"},
         "action": "terminal-command",
-        "command": "/bin/zsh -lc 'cd \"$HOME/dev/slop-meister\" && task dispatch -- claude phone-claude'",
+        "command": "/bin/zsh -lc 'cd \"$HOME/dev/slop-meister\" && task dispatch -- claude --host-name'",
         "appendEnter": true
       },
       {
@@ -47,7 +51,7 @@
         "label": "Codex dispatcher",
         "scope": {"type": "global"},
         "action": "terminal-command",
-        "command": "/bin/zsh -lc 'cd \"$HOME/dev/slop-meister\" && env CODEX_HOME=\"$HOME/.codex\" task dispatch -- codex phone-codex'",
+        "command": "/bin/zsh -lc 'cd \"$HOME/dev/slop-meister\" && env CODEX_HOME=\"$HOME/.codex\" task dispatch -- codex --host-name'",
         "appendEnter": true
       },
       {

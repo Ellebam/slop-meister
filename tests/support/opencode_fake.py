@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 
+from tests.integration.launch.helpers import Machine, executable, machine, target
+
 SCRIPT = r"""#!/usr/bin/env python3
 import json, os, sys
 state_path = "@STATE@"
@@ -77,3 +79,13 @@ def exported(session: str, directory: str, prompt: str) -> dict:
             {"info": answer, "parts": [{"type": "text", "text": "done"}]},
         ],
     }
+
+
+def launch_world(tmp_path: Path, recorder: str) -> tuple[Machine, Path]:
+    world = machine(tmp_path)
+    (tmp_path / "plots/example-client/plot.toml").write_text(
+        '[plot]\nbase = "code"\n[target]\ntasks = "manual"\n'
+        '[target.repository]\ncommit = "allow"\nshipping = "allow"\n[slots]\nnone = true\n'
+    )
+    executable(tmp_path / "bin/opencode", recorder)
+    return world, target(tmp_path / "repo")

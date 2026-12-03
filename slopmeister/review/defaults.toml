@@ -1,4 +1,7 @@
 # Default models for reviews and launched agents. An explicit model or effort option wins.
+# The two tables below are the strong tier. `strong` names the other models that count as strong.
+
+strong = ["claude-fable-5-2", "gpt-6.2-astra"]
 
 [codex]
 model = "gpt-6.2-sol"
@@ -7,3 +10,27 @@ effort = "high"
 [claude]
 model = "claude-opus-5-5"
 effort = "high"
+
+# The cheap tier of a launch, for plots that allow it.
+[cheap.codex]
+model = "gpt-6.1-terra"
+effort = "high"
+
+[cheap.claude]
+model = "claude-sonnet-5-5"
+effort = "high"
+
+# The cheapest model per tool, for read-only subagent sweeps inside a session. Never a launch tier.
+[cheapest]
+claude = "claude-haiku-5-5"
+codex = "gpt-6-luna"
+
+# The default tier of a launch per task kind.
+[kinds]
+planning = "strong"
+hard = "strong"
+review = "strong"
+testing = "strong"
+mechanical = "cheap"
+routine = "cheap"
+retrieval = "cheap"

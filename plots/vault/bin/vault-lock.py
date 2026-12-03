@@ -106,8 +106,9 @@ def terminal() -> Iterator[int | None]:
 
 
 def job_control(process: subprocess.Popen) -> None:
-    status = os.waitid(os.P_PID, process.pid, os.WSTOPPED | os.WNOHANG | os.WNOWAIT)
-    if status is None or status.si_status != signal.SIGTSTP:
+    # Linux refuses a stop-only query for a writer that exited since the last poll.
+    status = os.waitid(os.P_PID, process.pid, os.WSTOPPED | os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if status is None or status.si_code != os.CLD_STOPPED or status.si_status != signal.SIGTSTP:
         return
     try:
         fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)

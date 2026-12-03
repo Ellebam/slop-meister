@@ -9,9 +9,8 @@ from slopmeister.review.process import CommandResult
 from slopmeister.review.schema import ReviewResult, SecurityLens
 from slopmeister.session import launch_identity
 from slopmeister.spine import candidate
-from tests.integration.review.test_check import Checker
 from tests.support.repos import git, scratch_repo
-from tests.support.review_helpers import CLEAN_REVIEW_JSON
+from tests.support.review_helpers import CLEAN_REVIEW_JSON, Checker
 
 CLEAN = ReviewResult((), SecurityLens(None, ("secrets",), "Nothing found."))
 

@@ -36,6 +36,8 @@ def merge(sessions: list[Session]) -> Session:
     ):
         setattr(result, name, [item for session in ordered for item in getattr(session, name)])
     result.resumed = all(session.resumed for session in ordered)
+    # A redispatch kickoff need not repeat the manager line of the first kickoff.
+    result.manager = next((s.manager for s in reversed(ordered) if s.manager), None)
     return result
 
 
@@ -56,11 +58,21 @@ def _spine_cwd(path: Path, tool: str, deadline: float) -> str:
     return ""
 
 
-def _candidates(home: Path, plots: set[str]):
-    yield from ((path, "codex") for path in paths.codex_home().glob("sessions/**/*.jsonl"))
+def _candidates(home: Path, plots: set[str], now: float) -> list[tuple[Path, str]]:
+    """Newest first, so a read that the bound stops keeps the most recent records."""
+    found = [(path, "codex") for path in paths.codex_home().glob("sessions/**/*.jsonl")]
     for directory in (home / ".claude/projects").glob("*"):
         if any(directory.name == p or f"-{p}-" in directory.name for p in plots):
-            yield from ((path, "claude") for path in directory.glob("*.jsonl"))
+            found += [(path, "claude") for path in directory.glob("*.jsonl")]
+    dated = []
+    for path, tool in found:
+        try:
+            modified = path.stat().st_mtime
+        except OSError:
+            continue
+        if modified >= now - LOOKBACK_SECONDS:
+            dated.append((modified, path, tool))
+    return [(path, tool) for _, path, tool in sorted(dated, reverse=True)]
 
 
 def scan(
@@ -70,7 +82,7 @@ def scan(
     deadline = time.monotonic() + HISTORY_SECONDS
     selected = {name: name in plots for name in declared or plots}
     count = 0
-    for path, tool in _candidates(home, plots):
+    for path, tool in _candidates(home, plots, now):
         if time.monotonic() > deadline:
             return [merge(group) for group in found.values()], False
         try:

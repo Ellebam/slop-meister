@@ -9,8 +9,8 @@ import pytest
 
 from slopmeister.session import secret_approval, secret_tier
 from slopmeister.workstation import op_setup
-from tests.integration.workstation.test_install import machine, workstation
 from tests.support.fakes import fake_binary
+from tests.support.workstation import machine, workstation
 
 ONE, TWO = "ops_one-synthetic", "ops_two-synthetic"
 # Each token lists its own vaults, as each service account does, and any other is rejected.

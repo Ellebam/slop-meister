@@ -16,6 +16,8 @@ For a multi-repository session, compare the saved members with `## Scope` and ru
 
 Run every acceptance command and every test `## Plan` names, and keep the actual output. Reuse valid current-revision evidence when the subject and inputs are unchanged. Another execution must add a distinct claim, changed input or resolution of a failure. Independent testing still executes its required scenarios itself. A planned test is cited by file and line, or reported missing. An acceptance command that is not runnable as written is a setup or guide finding, diagnose and write the command that works within scope.
 
+Run each acceptance check, Done when entries included, by its `Proof route:` line in `## Plan`. A proof that does not run the changed code or read the live system the check names is Weak, never PASS. Examples are expected output copied from the plan or a guide, a fixture that bypasses the change and a test of an unchanged path. A missing route stays missing until its gap closes.
+
 A probe that always passes is not a probe. Require an observed subject signal before accepting an absence claim. Empty capture without subject activity is missing proof. When setup, capture or fallback could pass without exercising the subject, use a positive control that the check must detect. Require the intended stage and its relevant diagnostic or state for a negative case. A fallback status code needs an assertion on the actual result.
 
 Do not claim portability from local success alone. Show minimal-environment execution or fixture ownership of every relevant external dependency. Keep real host requirements native and report the host and unproven platforms.
@@ -48,13 +50,13 @@ Three arms.
 
 Read the repository's CI configuration, including triggers, changed-path filters, job rules and includes. List the jobs the changed paths select and the commands they run. Run each job that can run locally, including checks absent from `Local gates here`. Reuse a local gate's evidence for the same commands and inputs. A job that the plot explicitly reserves for CI stays there. Under Weak, name every unrun job, its reason and any job whose selection you could not determine. A green local gate does not prove those jobs passed.
 
-Run each gate `Local gates here` names once, by default after the break-it pass. Before that, run only the checks your change affects. Run a gate again only when it failed, or when a later fix has an impact you cannot bound. Every other fix runs the checks it affects. A local gate is a regression suite, never coverage of your change. A failure that also happens on a clean checkout of the merge base is recorded with a follow-up, never fixed on this branch. Tear down only what you started.
+Run each gate `Local gates here` names once after the break-it pass. Earlier checks target the change. Run a gate again only when it failed or a later fix has an impact you cannot bound. Other fixes run affected checks. Gates cover regressions, not the change itself. For failed acceptance commands, gates and live checks, invoke `prune` and follow Test failures in the working agreement. Tear down only what you started.
 
 ### 5. Prove and record
 
 Before you report this step done, run `ripe` against the task and its acceptance. Say what works for its user and what remains. Missing proof is not done.
 
-Write `## Validation` in the notes file, free-form, with the date and PASS or FAIL, the acceptance output, what you drove and saw, the three break-it arms with the `**Security Lens:**` line, and each local gate result. Then continue as `execute-plan` directs.
+Write `## Validation` in the notes file, free-form, with the date, each acceptance check once with PASS, FAIL or Weak, its route and its output, what you drove and saw, the three break-it arms with the `**Security Lens:**` line, and each local gate result. A failed Done when entry is a failed acceptance. Name each Weak proof and missing route under the handoff's Weak line, each with one recommended way to close it. A managed worker merges only after its manager relays the answer to each, also under Night mode. Then continue as `execute-plan` directs.
 
 ## Rules
 

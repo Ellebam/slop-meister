@@ -50,7 +50,7 @@ Run `bin/slopmeister quality` and `task lint` before every commit. When the gate
 
 Use the shared [test-purpose rule](src/skills/implement/SKILL.md#test-purpose). Name the caller or input, observable consequence and coverage gap before adding a permanent test. Extend existing coverage first. A negative test must reach its intended guard and observe its diagnostic or preserved state. New behavior gets a valid failing reproducer first where possible. Apply [behavior proof](src/skills/local-qa/SKILL.md#3-the-break-it-pass) to distinct changed behaviors and boundaries, not to every parameter row or wording assertion.
 
-A test that binds a socket or drives a process tree declares `@pytest.mark.xdist_group("<group>")`. The gate uses `--dist loadgroup`, so tests in one group never overlap. Other groups and layers still run beside it. Raise the 60-second timeout only with a marked reason.
+A test that binds a socket or drives a process tree declares `@pytest.mark.xdist_group("<group>")`. The gate uses `--dist loadgroup`, so tests in one group never overlap. Other groups and layers still run beside it. The claims fixture is an exception because it isolates each test's home, sockets, repositories and process records. Raise the 60-second timeout only with a marked reason.
 
 Scratch repositories use `tests/support/repos.py`, which isolates Git identity and configuration. Instruction tests check each safety rule once in source with a short stable token. Render tests keep parity, structure and delivery checks. Avoid assertions that only forbid retired names.
 
@@ -61,6 +61,10 @@ Follow [release maintenance](docs/releases.md) to update the version and lockfil
 ## Hand-port maintenance
 
 Port changes by hand into the owning modules, tests and documents. Preserve established interfaces and trust boundaries, select only the required files, and remove environment-specific values before admission. Do not add a synchronization generator or copy generated output. Regenerate `dist/` from the reviewed sources and rerun the affected checks.
+
+## Child processes
+
+When Python starts `gh` and sends it no input, pass `stdin=subprocess.DEVNULL`. Otherwise `gh` can wait for input until the caller's timeout instead of failing at once. A call that sends a body through `input=` keeps that pipe, because it closes after the body.
 
 ## Bias toward less code
 

@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from slopmeister.launch import command as launch_command
 from slopmeister.session.service_actions.constants import PYTHON
 from tests.integration.install.helpers import unlock_deliveries
-from tests.integration.install.test_install_service_actions import _command, _fixture
-from tests.native.install.test_permissions import client_command
+from tests.support.installed_actions import _command, _fixture
+from tests.support.native_clients import client_command
 from tests.support.standin import (
     StandIn,
     capture_server,
@@ -108,8 +108,9 @@ class IntentModel(StandIn):
         self.reply_stream(events)
 
 
-def prepared_action(root, tool, action):
-    workspace, mode, env = _fixture(root / "install", "directory", action)
+def prepared_action(root, tool, action, unattended=True):
+    """A session of the plot, unattended in bypass mode unless the test asks for ask-first."""
+    workspace, mode, env = _fixture(root / "install", "directory", action, unattended)
     action = action if isinstance(action, str) else action[0]
     profile = Path(env["HOME"]) / ".config/slopmeister/access/example-app"
     profile /= action.replace("-write", "-read") + ".json"
@@ -186,7 +187,7 @@ def close(world):
 
 def claude_host(world, approved):
     client = world.client
-    argv = ["auto" if arg == "bypassPermissions" else arg for arg in client.argv[:-2]]
+    argv = client.argv[:-2]
     argv.extend(("--settings", str(client.cwd / ".claude/access-settings.json")))
     argv.extend(("--input-format", "stream-json", "--permission-prompt-tool", "stdio"))
     with client.evidence.with_suffix(".stderr").open("w") as stderr:

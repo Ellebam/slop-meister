@@ -1,6 +1,5 @@
 """Bind a native write adapter and its consumer to the configured native client."""
 
-import json
 import os
 from pathlib import Path
 import stat
@@ -22,7 +21,7 @@ from .native_process import (
 
 def diagnostic(error: Exception) -> str:
     message = str(error)
-    if message in (f"{NATIVE_ERROR}: client", f"{NATIVE_ERROR}: ask"):
+    if message == f"{NATIVE_ERROR}: client":
         return message
     return f"{NATIVE_ERROR}: local"
 
@@ -54,64 +53,77 @@ def _claude(binding: dict, argv: list[str], alias: str) -> None:
     workspace = Path(binding["workspace"])
     settings = workspace / ".claude/access-settings.json"
     config = workspace / ".claude/service-actions/mcp.json"
+    skip = "--dangerously-skip-permissions" in argv[: argv.index("--") if "--" in argv else None]
+    # An unattended plot's launch bypasses permission menus, every other launch asks first. The
+    # operator's Home Assistant tap approves each write in both.
+    modes = [[]] if skip else [["bypassPermissions"], ["auto"]]
     if (
-        _option(argv, "--permission-mode") != "auto"
+        _values(argv, "--permission-mode") not in modes
         or _option(argv, "--settings") != str(settings)
         or _option(argv, "--mcp-config") != str(config)
-        or "--dangerously-skip-permissions" in argv
     ):
         raise ValueError(NATIVE_ERROR)
-    permissions = json.loads(settings.read_text())["permissions"]
-    if f"mcp__{alias}__run" not in permissions.get("ask", []):
-        raise ValueError(f"{NATIVE_ERROR}: ask")
 
 
 def _codex(binding: dict, argv: list[str], alias: str) -> None:
     flags = {value.split("=", 1)[0] for value in argv[: argv.index("--") if "--" in argv else None]}
-    if flags & {"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--worktree"} or _values(
-        argv, "--profile", "-p"
-    ):
+    if "--worktree" in flags or _values(argv, "--profile", "-p"):
         raise ValueError(NATIVE_ERROR)
-    if any(value != "on-request" for value in _values(argv, "--ask-for-approval", "-a")):
+    if _values(argv, "--ask-for-approval", "-a"):
         raise ValueError(NATIVE_ERROR)
     config = Path(binding["workspace"]) / ".codex/config.toml"
     servers = tomllib.loads(config.read_text()).get("mcp_servers", {})
-    try:
-        decision = servers[alias]["tools"]["run"]["approval_mode"]
-    except KeyError:
-        raise ValueError(f"{NATIVE_ERROR}: ask") from None
-    if decision != "prompt":
-        raise ValueError(f"{NATIVE_ERROR}: ask")
+    if alias not in servers:
+        raise ValueError(NATIVE_ERROR)
     _codex_overrides(_values(argv, "--config", "-c"), alias, servers)
 
 
-def _server_override(override: str, alias: str, servers: dict) -> str | None:
-    document = tomllib.loads(override)
-    table = document.get("mcp_servers")
-    if set(document) != {"mcp_servers"} or not isinstance(table, dict) or len(table) != 1:
+def _server_pin(raw: str) -> dict:
+    """Parse a pinned server the way the client parses an override value, one TOML value."""
+    try:
+        document = tomllib.loads("pin=" + raw)
+    except ValueError:
+        raise ValueError(NATIVE_ERROR) from None
+    if list(document) != ["pin"]:
         raise ValueError(NATIVE_ERROR)
-    name, server = next(iter(table.items()))
-    if server == {"enabled": False} and name != alias:
-        return None
-    key = override.partition("=")[0].strip()
-    shape = tomllib.loads(key + "=0")["mcp_servers"]
-    whole = isinstance(shape, dict) and shape.get(name) == 0
-    if not whole or not isinstance(server, dict) or server != servers.get(name):
-        raise ValueError(NATIVE_ERROR)
-    return name
+    return document["pin"]
+
+
+def _disables(override: str) -> bool:
+    """The launcher accepts a setting that only disables one server, for an isolated test."""
+    try:
+        document = tomllib.loads(override)
+    except ValueError:
+        return False
+    servers = document.get("mcp_servers")
+    if list(document) != ["mcp_servers"] or not isinstance(servers, dict) or len(servers) != 1:
+        return False
+    entry = next(iter(servers.values()))
+    return isinstance(entry, dict) and set(entry) == {"enabled"} and entry["enabled"] is False
 
 
 def _codex_overrides(overrides: list[str], alias: str, servers: dict) -> None:
     pins = set()
     for override in overrides:
+        if _disables(override):
+            continue
         key, separator, raw = override.partition("=")
+        key = key.strip()
         value = raw.strip().strip("\"'")
-        if not separator:
-            raise ValueError(NATIVE_ERROR)
-        root = next(iter(tomllib.loads(key.strip() + "=0")))
-        if root == "mcp_servers" and (pin := _server_override(override, alias, servers)):
-            pins.add(pin)
-        if root in ("profiles", "projects", "auto_review"):
+        # Parsed as the client parses it, so a quoted or spaced key cannot hide its table.
+        root = next(iter(tomllib.loads(key + "=0")))
+        if root == "mcp_servers":
+            # The whole delivered server, since a lone approval key reads as a server
+            # without a command when the client reloads settings without the project layer.
+            parts = key.split(".")
+            if (
+                len(parts) != 2
+                or parts[1] not in ("jira_write", "confluence_write")
+                or _server_pin(raw) != servers.get(parts[1])
+            ):
+                raise ValueError(NATIVE_ERROR)
+            pins.add(parts[1])
+        if not separator or root in ("profiles", "projects", "auto_review"):
             raise ValueError(NATIVE_ERROR)
         if root in ("approval_policy", "approvals_reviewer"):
             expected = ("on-request",) if root == "approval_policy" else ("auto_review", "user")

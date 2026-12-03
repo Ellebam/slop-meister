@@ -2,27 +2,34 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import stat
 import subprocess
 
 from slopmeister.errors import SlopmeisterError
-from slopmeister.install.check import state_directory
 from slopmeister.install.models import InstallRequest
 from slopmeister.install.preflight import reject_git_context
 from slopmeister.install.prepare import prepare
+from slopmeister.install.reload import reload as reload_rules
 from slopmeister.install.trust import TrustRequest, trust
 from slopmeister.launch.model import REPORT, Launch, Stop, die, plain
 from slopmeister.paths import claude_store as selected_store
-from slopmeister.paths import optional_vault, session_root
+from slopmeister.paths import optional_vault, orca_selection, session_root
 from slopmeister.removal import SCRATCH
 from slopmeister.session import repositories
 
+PROBE_TIMEOUT = 30
+WORKTREE_TIMEOUT = 120
+
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    try:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=PROBE_TIMEOUT
+        )
+    except subprocess.TimeoutExpired as error:
+        raise die("git workspace inspection timed out") from error
 
 
 def grants(launch: Launch) -> None:
@@ -42,7 +49,10 @@ def claude_store(launch: Launch) -> None:
     """Chosen again at every start, so a redispatch follows a changed account selection."""
     try:
         # An abandon starts no Claude session, so an unusable selection must not block it.
-        launch.claude_root, _ = selected_store(launch.claude_wt, switcher=not launch.abandon)
+        # The recovery owner may run outside an Orca terminal, so it reads Orca's selection file.
+        pointer = str(orca_selection(Path.home())) if launch.resume else None
+        switcher = not launch.abandon
+        launch.claude_root, _ = selected_store(launch.claude_wt, switcher=switcher, pointer=pointer)
     except SlopmeisterError as error:
         raise die(str(error)) from error
 
@@ -119,9 +129,16 @@ def add_worktree(launch: Launch) -> None:
             f"the target tracks {launch.wt_file_name} in HEAD, refusing to copy over it" + REPORT
         )
     trust_check(launch)
-    argv = ["worktree", "add", "--quiet", "--no-track"]
-    path = f".worktrees/{launch.name}"
-    added = subprocess.run(["git", "-C", str(launch.repo), *argv, "-b", launch.name, path])
+    argv = ["git", "-C", str(launch.repo), "worktree", "add", "--quiet", "--no-track"]
+    argv += ["-b", launch.name, f".worktrees/{launch.name}"]
+    try:
+        added = subprocess.run(argv, timeout=WORKTREE_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        raise die(
+            f"git worktree add timed out: {launch.wt}, branch {launch.name}. "
+            "A partial worktree with an initializing lock may remain. Inspect git worktree list "
+            "before git worktree unlock/remove; preserve work before retrying."
+        ) from error
     if added.returncode:
         raise Stop(added.returncode)
 
@@ -134,8 +151,8 @@ def _install(launch: Launch, action: str) -> None:
         str(workspace),
         (launch.wt_file_name or None) if action in ("--preflight", "--prepare") else None,
         launch.grants[1::2],
-        manager=launch.manager and action in ("--prepare", "--directory"),
         weekly_update=launch.weekly_update and action == "--prepare",
+        weekly_housekeeping=launch.weekly_housekeeping and action == "--prepare",
         proof_owner={"name": launch.proof_for, "handle": launch.proof_handle}
         if launch.proof_for and action in ("--prepare", "--directory")
         else None,
@@ -143,10 +160,11 @@ def _install(launch: Launch, action: str) -> None:
         push_branch=launch.push_branches.get(str(launch.repo.resolve()))
         if launch.push_branches
         else None,
+        refresh=launch.redispatch,
     )
     try:
         reject_git_context()
-        prepare(request)
+        reload_rules(request) if action == "--reload" else prepare(request)
         if action == "--check" and not launch.directory:
             repositories.members(launch.wt)
     except (ValueError, OSError, KeyError, TypeError) as error:
@@ -227,8 +245,7 @@ def _output_paths(launch: Launch) -> None:
             raise plain("redispatch state or trust parent is not writable: " + parent + REPORT)
 
 
-def adopt(launch: Launch) -> None:
-    """Recovery reads the prepared workspace instead of replaying creation or configuration."""
+def _located(launch: Launch) -> None:
     if launch.directory:
         root = session_root()
     elif launch.repo is None:
@@ -250,28 +267,41 @@ def adopt(launch: Launch) -> None:
     if not launch.directory:
         _registered(launch)
     grants(launch)
+
+
+def adopt(launch: Launch, private_scratch: bool = False) -> None:
+    """Recovery reads the prepared workspace instead of replaying creation or configuration."""
+    _located(launch)
+    if private_scratch:
+        # Before the install check, whose service-action refresh clears staging under it.
+        scratch(launch)
     _install(launch, "--check")
     trust_check(launch)
     _output_paths(launch)
 
 
-def capabilities(launch: Launch) -> None:
-    """Use the saved delivery contract; redispatch never upgrades its fixed consumer."""
-    directory, _ = state_directory(launch.wt)
-    state = json.loads((directory / "state.json").read_text())
-    launch.native_server_pins = state.get("native_server_pins", False)
-    if type(launch.native_server_pins) is not bool:
-        raise die("invalid saved native-server capability")
-    if "scratch" not in state:
-        return
-    if state["scratch"] != SCRATCH:
-        raise die("invalid saved scratch ownership")
-    path = launch.wt / SCRATCH
-    info = path.lstat()
+def scratch(launch: Launch) -> None:
+    """The worker gets the scratch as TMPDIR, so it must still be the private folder its launch
+    made."""
+    try:
+        info = (launch.wt / SCRATCH).lstat()
+    except FileNotFoundError:
+        info = None
     if (
-        not stat.S_ISDIR(info.st_mode)
+        info is None
+        or not stat.S_ISDIR(info.st_mode)
         or info.st_uid != os.getuid()
         or stat.S_IMODE(info.st_mode) != 0o700
     ):
-        raise die("saved session scratch must be a private owned directory")
-    launch.scratch = path
+        raise die(f"workspace scratch {SCRATCH} must be a private owned directory" + REPORT)
+
+
+def reload(launch: Launch) -> None:
+    """The running session's terminal, inbox, kickoff, notes and branch stay as they are."""
+    _located(launch)
+    _install(launch, "--reload")
+    print(
+        f"plot-session: rules reloaded at {launch.wt}, read CLAUDE.md (Claude Code) or AGENTS.md "
+        "(Codex) again and follow it over your launch rules, and reread each skill before you "
+        "use it"
+    )

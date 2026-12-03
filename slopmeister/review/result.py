@@ -4,7 +4,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 
-from slopmeister.review.command import normalize_review_stdout
+from slopmeister.review.command import normalize_review_stdout, reviewer_usage
 from slopmeister.review.process import CommandResult, stderr_tail
 from slopmeister.review.prompt import ReviewTarget
 from slopmeister.review.redact import redact
@@ -61,7 +61,8 @@ def parse_result(
         raw = normalize_review_stdout(direction, review.stdout)
         result = parse_review_json(raw, check is not None)
         result = grade(result, raw, check.scenarios, check.root) if check else result
-        return withhold_unverified(result, target)
+        usage = reviewer_usage(direction, review.stdout, review.stderr)
+        return withhold_unverified(replace(result, usage=usage), target)
     except CrossToolReviewError as error:
         error.raw_stdout = redact(review.stdout)
         if control_denial(review.stdout):
@@ -74,15 +75,21 @@ def parse_result(
 def withhold_unverified(result: ReviewResult, target: ReviewTarget) -> ReviewResult:
     """Keep a finding only when every quote is in its cited file, so no invented claim reaches
     the worker. The Security Lens finding stays regardless, because a security defect is never
-    set aside."""
+    set aside. A relative evidence/ path names the check's saved output, as in a scenario."""
     base = Path(target.cwd).resolve()
-    roots = (base, *map(Path, target.read_dirs))
-    if target.check_root and not (evidence := Path(target.check_root) / "evidence").is_symlink():
-        roots += (evidence,)
+    check = Path(target.check_root) if target.check_root else None
+    saved = (check / "evidence",) if check and not (check / "evidence").is_symlink() else ()
+    roots = (base, *map(Path, target.read_dirs), *saved)
+
+    def problem(item: tuple[str, str]) -> str:
+        if check and Path(item[0]).parts[:1] == ("evidence",):
+            return quote_problem(item, check, saved)
+        return quote_problem(item, base, roots)
+
     lens = result.security_lens
     kept, withheld, index = [], [], None
     for number, finding in enumerate(result.findings, 1):
-        problems = [p for item in finding.evidence if (p := quote_problem(item, base, roots))]
+        problems = [p for item in finding.evidence if (p := problem(item))]
         if problems and number != lens.finding:
             withheld.append(f"{finding.file}:{finding.line} ({'; '.join(problems)})")
             continue

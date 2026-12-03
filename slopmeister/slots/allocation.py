@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -12,19 +13,47 @@ from slopmeister.errors import SlopmeisterError
 from slopmeister.paths import main_checkout, plot_declarations
 from slopmeister.plots.declaration import load_all
 from slopmeister.session.launch_identity import replace_bytes
-from slopmeister.slots.models import Claim as Claim
-from slopmeister.slots.models import Listener as Listener
-from slopmeister.slots.models import Live as Live
-from slopmeister.slots.models import Resource as Resource
+from slopmeister.session.remote_ssh import ALIAS
 
 ALLOCATION = ".slot.env"
 TESTER_RECORD = "tester.json"
-NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 RESOURCE_QUERIES = (
     ("container", ("ps", "-a"), "{{.ID}}\t{{.Names}}\t{{.Status}}"),
     ("volume", ("volume", "ls"), "{{.Name}}\t{{.Name}}"),
     ("network", ("network", "ls"), "{{.ID}}\t{{.Name}}"),
 )
+
+
+@dataclass(frozen=True)
+class Live:
+    target: str
+    slot: int
+    name: str
+    worktree: Path
+
+
+@dataclass(frozen=True)
+class Listener:
+    port: int
+    pid: int
+    command: str
+
+
+@dataclass(frozen=True)
+class Resource:
+    kind: str
+    identifier: str
+    name: str
+    state: str = ""
+
+
+@dataclass(frozen=True)
+class Claim:
+    live: Live
+    data: Path
+    compose: Path | None
+    ports: dict[str, int]
+    lease: int | None = None
 
 
 def declarations_path() -> Path:
@@ -36,8 +65,8 @@ def state_path() -> Path:
 
 
 def validate_name(value: str, label: str) -> None:
-    if not NAME.fullmatch(value):
-        raise SlopmeisterError(f"{label} name '{value}' must match [a-z0-9][a-z0-9-]*")
+    if not ALIAS.fullmatch(value):
+        raise SlopmeisterError(f"{label} name '{value}' must match {ALIAS.pattern}")
 
 
 def declarations() -> dict[str, dict]:
@@ -111,7 +140,7 @@ def remove_project(project: str) -> list[str]:
     if resources is None:
         raise SlopmeisterError(f"Docker is unavailable, refusing to release {project}")
     commands = {
-        "container": ["docker", "rm", "-f"],
+        "container": ["docker", "rm", "-f", "-v"],
         "volume": ["docker", "volume", "rm"],
         "network": ["docker", "network", "rm"],
     }
@@ -152,9 +181,9 @@ def read(path: Path) -> Live:
     except OSError as error:
         raise SlopmeisterError(f"cannot read allocation {path}") from error
     patterns = {
-        "target": re.compile(r"SLOT_TARGET=([a-z0-9][a-z0-9-]*)$"),
+        "target": re.compile(rf"SLOT_TARGET=({ALIAS.pattern})$"),
         "slot": re.compile(r"SLOT=([1-9][0-9]?)$"),
-        "name": re.compile(r"SLOT_NAME=([a-z0-9][a-z0-9-]*)$"),
+        "name": re.compile(rf"SLOT_NAME=({ALIAS.pattern})$"),
     }
     values = {
         key: next((match.group(1) for line in lines if (match := pattern.fullmatch(line))), "")

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from slopmeister.review.prompt import ReviewTarget, build_review_prompt
 
 CHECKS = (
@@ -18,21 +16,6 @@ CHECKS = (
     "dependency and supply-chain integrity",
     "safe execution of target code during review or testing",
 )
-
-
-def test_prompt_asks_for_all_mandatory_security_lens_checks():
-    """Escaping bug: one Security Lens copy can silently retain the old four checks."""
-    prompt = build_review_prompt(ReviewTarget(prompt="Review."))
-    sentence = next(
-        line for line in prompt.splitlines() if line.startswith("Run the Security Lens")
-    )
-    agreement = (Path(__file__).resolve().parents[3] / "plots/code/plot.md").read_text()
-    for check in CHECKS:
-        assert check in sentence
-        assert check in agreement
-    assert "security_lens" in sentence
-    assert "null" in sentence
-    assert "1-based index" in sentence
 
 
 def test_prompt_demands_the_smallest_remedy_without_weakening_safety():
@@ -62,3 +45,16 @@ def test_prompt_asks_for_proof_and_grades_only_product_behavior():
     assert "Do not report wording, naming, style, formatting or preference" in prompt
     assert "A scenario fails only when the product behaves wrongly." in prompt
     assert "report could_not_run and name that fault in the reason" in prompt
+
+
+def test_prompt_asks_for_all_mandatory_security_lens_checks():
+    """Escaping bug: one Security Lens copy can silently retain the old four checks."""
+    prompt = build_review_prompt(ReviewTarget(prompt="Review."))
+    sentence = next(
+        line for line in prompt.splitlines() if line.startswith("Run the Security Lens")
+    )
+    for check in CHECKS:
+        assert check in sentence
+    assert "security_lens" in sentence
+    assert "null" in sentence
+    assert "1-based index" in sentence

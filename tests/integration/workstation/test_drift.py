@@ -7,12 +7,18 @@ import pytest
 from slopmeister.errors import SlopmeisterError
 from slopmeister.workstation import drift, manifest, orca, rules
 from tests.integration.install.installer_helpers import prepared, state
-from tests.integration.workstation.test_install import ORCA_STORE, machine, workstation
 from tests.support.orca_runtime import profile
 from tests.support.repos import git, scratch_repo
+from tests.support.workstation import ORCA_STORE, machine, workstation
 
-HELPER = ".claude/skills/ship/scripts/ship.py"
-PREPARED_ENV = ("HOME", "XDG_STATE_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")
+HELPER = ".claude/skills/deliver/scripts/deliver.py"
+PREPARED_ENV = (
+    "HOME",
+    "XDG_STATE_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM",
+    "PLOT_DECLARATIONS",
+)
 
 
 def _installed_home(tmp_path, monkeypatch):
@@ -146,7 +152,7 @@ def test_prepared_worktree_with_changed_delivery_fails(tmp_path, monkeypatch, ca
         lambda home: [type("Difference", (), {"status": "differs", "name": ".codex/AGENTS.md"})()],
     )
     helper = installed.workspace / HELPER
-    # The ship entry is delivered read-only, the drift check must still see an owner's change.
+    # The deliver entry is delivered read-only, the drift check must still see an owner's change.
     helper.parent.chmod(0o755)
     helper.chmod(0o644)
     helper.write_bytes(helper.read_bytes() + b"\nchanged helper\n")

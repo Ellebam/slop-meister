@@ -10,11 +10,29 @@ import subprocess
 from slopmeister import paths
 from slopmeister.errors import SlopmeisterError, UsageError
 from slopmeister.session.launch_identity import replace_bytes
-from slopmeister.workstation import codex_config, codex_hooks, manifest, orca, rules, state
+from slopmeister.workstation import (
+    codex_config,
+    codex_hooks,
+    manifest,
+    orca,
+    rules,
+    state,
+)
 from slopmeister.workstation.manifest import APPLET, CODEX_CONFIG, EXEC, RELOAD, Entry
 
 BACKUP_ROOT = ".slopmeister-backup"
 STOPPED = {"darwin": "launchd job(s) not running", "linux": "systemd unit(s) not set up"}
+SERVICE_TIMEOUT = 30
+APPLET_TIMEOUT = 120
+
+
+def _run(
+    command: list[str], *, seconds: int = SERVICE_TIMEOUT, capture: bool = False
+) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(command, capture_output=capture, check=False, timeout=seconds)
+    except subprocess.TimeoutExpired as error:
+        raise SlopmeisterError(f"{Path(command[0]).name} install step timed out") from error
 
 
 def backup_dir(home: Path) -> Path:
@@ -40,7 +58,7 @@ def _systemd(unit: str) -> bool:
         ["loginctl", "enable-linger"],
     )
     for step in steps:
-        if subprocess.run(step, check=False).returncode != 0:
+        if _run(step).returncode != 0:
             print(f"  NOT set up, this step failed: {' '.join(step)}")
             return False
     print("  systemd unit enabled and restarted, lingering on")
@@ -52,11 +70,8 @@ def _reload(destination: Path, label: str) -> bool:
     if paths.platform() == "linux":
         return _systemd(destination.name)
     domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True, check=False)
-    if (
-        subprocess.run(["launchctl", "bootstrap", domain, str(destination)], check=False).returncode
-        == 0
-    ):
+    _run(["launchctl", "bootout", f"{domain}/{label}"], capture=True)
+    if _run(["launchctl", "bootstrap", domain, str(destination)]).returncode == 0:
         print("  launchd job reloaded")
         return True
     print(f"  NOT running, load it with: launchctl bootstrap {domain} {destination}")
@@ -85,9 +100,14 @@ def _applet(home: Path) -> bool:
     target = home / APPLET
     target.parent.mkdir(parents=True, exist_ok=True)
     command = ["osacompile", "-o", str(target), "-e", manifest.APPLET_SCRIPT]
-    if subprocess.run(command, check=False).returncode != 0:
+    try:
+        result = _run(command, seconds=APPLET_TIMEOUT)
+    except SlopmeisterError:
         shutil.rmtree(target, ignore_errors=True)
-        print("  osacompile failed, build it by hand, see docs/vault-version-control.md")
+        raise
+    if result.returncode != 0:
+        shutil.rmtree(target, ignore_errors=True)
+        print("  osacompile failed, build it by hand, see docs/vault-history-macos.md")
         return False
     print(f"  built: {APPLET}")
     print("  first run blocks on a consent dialog, allow it once")
@@ -176,7 +196,7 @@ def install(home: Path, chosen: set[str]) -> int:
     if APPLET in chosen and not (home / APPLET).exists():
         print(
             "The VaultCommit applet is still absent, the launchd job cannot reach the vault "
-            "without it, build it by hand per docs/vault-version-control.md."
+            "without it, build it by hand per docs/vault-history-macos.md."
         )
     if stopped:
         raise SlopmeisterError(f"{STOPPED[paths.platform()]}: {', '.join(stopped)}")

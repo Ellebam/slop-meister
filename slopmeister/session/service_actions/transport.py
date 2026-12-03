@@ -164,3 +164,81 @@ def send(request: CurlRequest):
     if paired and (not request.pfx or not request.password or request.password.startswith("op://")):
         raise ValueError("CREDENTIAL_INPUT_INVALID")
     return _result(_run(request), request)
+
+
+def _image_command(config_fd: int, timeout: float, limit: int) -> list[str]:
+    # The config holds only the URL, so no Authorization header. No --location makes a redirect a
+    # status, and --globoff keeps one validated URL to one request.
+    return [
+        str(CURL),
+        "--disable",
+        "--silent",
+        "--show-error",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--noproxy",
+        "*",
+        "--max-time",
+        str(max(1, math.ceil(timeout))),
+        "--max-filesize",
+        str(limit),
+        "--write-out",
+        "%{stderr}" + MARKER.decode() + "%{http_code}",
+        "--config",
+        f"/dev/fd/{config_fd}",
+    ]
+
+
+def _image_process(url: str, timeout: float, limit: int) -> subprocess.Popen:
+    # A screenshot link can grant access by itself, so it travels in a pipe, not in the arguments.
+    config_read, config_write = os.pipe()
+    try:
+        process = subprocess.Popen(
+            _image_command(config_read, timeout, limit),
+            env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            pass_fds=(config_read,),
+        )
+    finally:
+        os.close(config_read)
+    with os.fdopen(config_write, "wb") as config:
+        config.write(("url = " + _quote(url) + "\n").encode())
+    return process
+
+
+def image(url: str, timeout: float, limit: int) -> tuple[int, bytes]:
+    """Fetch one image without credentials, stopping as soon as it passes `limit` bytes."""
+    process = _image_process(url, timeout, limit)
+    content = bytearray()
+    try:
+        while chunk := process.stdout.read1(65536):
+            content.extend(chunk)
+            if len(content) > limit:
+                raise ValueError("RESPONSE_TOO_LARGE")
+        errors = process.stderr.read(65537)
+        code = process.wait(timeout=timeout + 2)
+    except subprocess.TimeoutExpired:
+        raise ValueError("REQUEST_TIMEOUT") from None
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        process.stdout.close()
+        process.stderr.close()
+    return _image_status(code, errors), bytes(content)
+
+
+def _image_status(code: int, errors: bytes) -> int:
+    if code == 63:
+        raise ValueError("RESPONSE_TOO_LARGE")
+    if code == 28:
+        raise ValueError("REQUEST_TIMEOUT")
+    if code or len(errors) > 65536 or MARKER not in errors:
+        raise ValueError("NETWORK_OR_TLS_FAILED")
+    try:
+        return int(errors.rsplit(MARKER, 1)[1])
+    except ValueError:
+        raise ValueError("RESPONSE_INVALID") from None

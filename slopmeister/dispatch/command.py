@@ -62,7 +62,7 @@ def _claude(settings: Settings, workspace: Path) -> list[str]:
 
 
 def _codex(workspace: Path) -> list[str]:
-    executable = Path.home() / ".local/bin/codex"
+    executable = Path.home() / paths.CODEX_BINARY
     codex_home = paths.codex_home().resolve()
     if not os.access(executable, os.X_OK):
         raise SlopmeisterError(f"codex not found at {executable}")

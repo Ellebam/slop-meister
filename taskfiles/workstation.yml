@@ -12,6 +12,11 @@ tasks:
     cmds:
       - bin/slopmeister workstation diff
 
+  orca:forget:
+    desc: Forget removed worktrees Orca still shows, with Orca running, see docs/workspace-removal.md
+    cmds:
+      - bin/slopmeister workstation orca-forget
+
   glab:login:
     desc: Sign glab in using the operator's private 1Password reference file
     preconditions:
@@ -54,9 +59,10 @@ tasks:
         mkdir -p "$prefix"
         cp slopmeister/session/playwright/package.json slopmeister/session/playwright/package-lock.json "$prefix/"
         npm ci --ignore-scripts --no-audit --no-fund --prefix "$prefix"
+        python3 -m slopmeister.session.playwright.patch "$prefix"
         INSTALL
 
   browser:certificate:
-    desc: Install a client certificate into Chrome on Linux, operator only, in your own terminal
+    desc: Let Chrome choose a client certificate without a prompt, operator only, in your own terminal
     cmds:
       - bash slopmeister/workstation/chrome_certificate.sh {{range .CLI_ARGS_LIST}}{{. | shellQuote}} {{end}}

@@ -9,31 +9,16 @@ import sys
 import pytest
 
 from slopmeister.launch.model import INBOX_NOTICE
-from tests.integration.launch.helpers import (
-    Machine,
-    executable,
-    launch,
-    machine,
-    reported,
-    target,
-)
+from tests.integration.launch.helpers import launch, reported
+from tests.support.opencode_fake import launch_world
 
 RECORDER = (
     "#!/usr/bin/env python3\nimport json, os, sys\n"
-    "keys = ('OPENCODE_DISABLE_CLAUDE_CODE', 'OPENCODE_CONFIG_CONTENT')\n"
+    "keys = ('OPENCODE_DISABLE_CLAUDE_CODE', 'OPENCODE_CONFIG_CONTENT', "
+    "'SLOPMEISTER_SESSION_WORKSPACE', 'TMPDIR')\n"
     "record = {'argv': sys.argv[1:], 'env': {k: os.environ.get(k) for k in keys}}\n"
     "open(os.environ['MODEL_ARGS'], 'w').write(json.dumps(record))\n"
 )
-
-
-def _world(tmp_path: Path) -> tuple[Machine, Path]:
-    world = machine(tmp_path)
-    (tmp_path / "plots/example-client/plot.toml").write_text(
-        '[plot]\nbase = "code"\n[target]\ntasks = "manual"\n'
-        '[target.repository]\ncommit = "allow"\nshipping = "allow"\n[slots]\nnone = true\n'
-    )
-    executable(tmp_path / "bin/opencode", RECORDER)
-    return world, target(tmp_path / "repo")
 
 
 @pytest.mark.parametrize(
@@ -46,7 +31,7 @@ def test_denied_plot_permission_refuses_opencode_before_preparation(
     tmp_path, permission, replacement, directory
 ):
     """Bug: OpenCode bypasses the plot's denied Git policy, including a directory launch."""
-    world, repo = _world(tmp_path)
+    world, repo = launch_world(tmp_path, RECORDER)
     plot = tmp_path / "plots/example-client/plot.toml"
     plot.write_text(plot.read_text().replace(f'{permission} = "allow"', replacement))
     args = (
@@ -61,37 +46,62 @@ def test_denied_plot_permission_refuses_opencode_before_preparation(
     assert not world.state.exists() and not world.sessions.exists()
 
 
-def test_command_file_starts_opencode_with_owned_configuration(tmp_path):
-    """Bug: OpenCode starts with the operator's Claude skills, without the permission rules,
-    with --auto, or with a kickoff zsh mangled."""
-    world, repo = _world(tmp_path)
-    kickoff = 'Mode: freeform\n\nIt\'s "quoted" $(touch SHOULD-NOT-EXIST) `false` $HOME'
-    args = ("--tool", "opencode", "--model", "p/m")
-    result = launch(world, str(repo), "example-client", "example-client-oc", *args, kickoff=kickoff)
+def started(tmp_path, kickoff="Mode: freeform", unattended=False):
+    """Launch an OpenCode worker, run its command file and return what OpenCode received."""
+    world, repo = launch_world(tmp_path, RECORDER)
+    if unattended:
+        plot = tmp_path / "plots/example-client/plot.toml"
+        plot.write_text(plot.read_text().replace("[target]\n", "[target]\nunattended = true\n"))
+    args = ("example-client-oc", "--tool", "opencode", "--model", "p/m")
+    result = launch(world, str(repo), "example-client", *args, kickoff=kickoff)
     record = tmp_path / "argv.json"
     command = reported(result.stdout, "command file")
     subprocess.run(["zsh", "-f", command], env={**world.env, "MODEL_ARGS": str(record)}, check=True)
-    recorded = json.loads(record.read_text())
+    return json.loads(record.read_text()), command, world, repo
+
+
+def test_command_file_starts_opencode_with_owned_configuration(tmp_path):
+    """Bug: OpenCode starts with the operator's Claude skills, without the permission rules,
+    with --auto, or with a kickoff zsh mangled."""
+    kickoff = 'Mode: freeform\n\nIt\'s "quoted" $(touch SHOULD-NOT-EXIST) `false` $HOME'
+    recorded, command, world, repo = started(tmp_path, kickoff)
     worktree = repo / ".worktrees/example-client-oc"
     assert recorded["argv"] == [str(worktree), "-m", "p/m", "--prompt", kickoff + INBOX_NOTICE]
     assert not list(tmp_path.rglob("SHOULD-NOT-EXIST"))
     assert recorded["env"]["OPENCODE_DISABLE_CLAUDE_CODE"] == "1"
+    assert recorded["env"]["SLOPMEISTER_SESSION_WORKSPACE"] == str(worktree)
+    assert recorded["env"]["TMPDIR"] == str(worktree / ".slopmeister-tmp")
     rules = json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["permission"]["bash"]
     assert rules["op read *"] == "deny"
-    # Bug: the tester silently gains merge rights when needs_intent renders as allow.
-    assert rules["gh pr merge"] == rules["gh pr merge *"] == "ask"
     assert rules["gh pr view *"] == "allow"
-    permission = json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["permission"]
-    assert permission["external_directory"] == {f"{world.vault}/*": "allow"}
+    assert json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["permission"][
+        "external_directory"
+    ] == {f"{world.vault}/*": "allow"}
     # Bug: OpenCode misses the global rules, so it never learns that the vault is optional.
     instructions = json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["instructions"]
     assert instructions == [str(Path(world.env["HOME"]) / ".codex/AGENTS.md")]
     assert "--auto" not in Path(command).read_text()
 
 
+@pytest.mark.parametrize("unattended", [False, True], ids=["ask-first", "unattended"])
+def test_opencode_asks_first_unless_its_plot_opts_in(tmp_path, unattended):
+    """Bug: an OpenCode worker on an ask-first plot deletes a release without its approval,
+    or an opted-in one shows a menu or runs a GitLab API call that can read a secret value."""
+    recorded, *_ = started(tmp_path, unattended=unattended)
+    rules = json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["permission"]["bash"]
+    asked, gitlab = ("allow", "deny") if unattended else ("ask", "ask")
+    assert ("ask" in rules.values()) is not unattended
+    assert rules["gh pr merge"] == rules["gh pr merge *"] == asked
+    assert rules["gh release delete"] == rules["gh release delete *"] == asked
+    assert rules["glab api"] == rules["glab api --method GET *"] == gitlab
+    assert rules["*/service-actions/jira-write/entry.py"] == "deny"
+    assert rules["op read *"] == "deny"
+    assert rules["glab variable get"] == rules["glab variable get *"] == "deny"
+
+
 def test_extra_tool_arguments_are_refused(tmp_path):
     """Bug: `-- --auto` or `-- --session <id>` weakens permissions or swaps the session."""
-    world, repo = _world(tmp_path)
+    world, repo = launch_world(tmp_path, RECORDER)
     for extra in (["--auto"], ["--session", "ses_x"], ["--prompt", "other"]):
         result = launch(
             world,
@@ -108,7 +118,7 @@ def test_extra_tool_arguments_are_refused(tmp_path):
 
 
 def test_redispatch_is_refused_until_supported(tmp_path):
-    world, repo = _world(tmp_path)
+    world, repo = launch_world(tmp_path, RECORDER)
     result = launch(
         world,
         str(repo),
@@ -124,7 +134,7 @@ def test_redispatch_is_refused_until_supported(tmp_path):
 
 def test_missing_provider_variable_refuses_before_anything_starts(tmp_path):
     """Bug: the worker opens without its key and the provider answers with an opaque error page."""
-    world, repo = _world(tmp_path)
+    world, repo = launch_world(tmp_path, RECORDER)
     # A CI runner sets XDG_CONFIG_HOME, and OpenCode reads its configuration from there.
     home = Path(world.env["HOME"]) / ".config"
     config = home / "opencode/opencode.json"
@@ -139,7 +149,7 @@ def test_missing_provider_variable_refuses_before_anything_starts(tmp_path):
 
 
 def test_missing_binary_refuses(tmp_path):
-    world, repo = _world(tmp_path)
+    world, repo = launch_world(tmp_path, RECORDER)
     (tmp_path / "bin/opencode").unlink()
     # Homebrew keeps python3 beside opencode, so the interpreter is linked in on its own.
     (tmp_path / "python").mkdir()

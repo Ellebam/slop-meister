@@ -1,0 +1,172 @@
+"""Reload a running session's agreements and skills from its source checkout's merged rules."""
+
+from __future__ import annotations
+
+import dataclasses
+import fcntl
+import json
+from pathlib import Path
+import subprocess
+
+from slopmeister.install import check
+from slopmeister.install import snapshot as session_snapshot
+from slopmeister.install.models import InstallContext, InstallRequest, PayloadContext
+from slopmeister.install.payload import payload
+from slopmeister.install.preflight import git, refuse, safe_path
+from slopmeister.install.prepare import _context, _service_actions, _terminal_role
+from slopmeister.install.roles import BYPASS, HOUSEKEEPING, NIGHT_STANDING, WEEKLY
+from slopmeister.install.workspace import (
+    _discard,
+    _save_snapshot,
+    lock_service_actions,
+    remove,
+    write_file,
+)
+from slopmeister.removal import SCRATCH
+from slopmeister.session import git_environment
+from slopmeister.session.repositories import save
+
+RELOAD_ROOTS = ("AGENTS.md", "CLAUDE.md", ".agents/skills", ".claude/skills")
+UNSAVED_ROLES = tuple(text.split(".", 1)[0] for text in (WEEKLY, HOUSEKEEPING))
+STATE_FILES = (session_snapshot.DIRECTORY, "config-install.py")
+REMOTE_SECONDS = 30
+
+
+def _origin_main(root: Path) -> bytes:
+    """A stalled remote or a credential prompt refuses the reload instead of blocking the worker."""
+    command = ["git", "-C", str(root), "ls-remote", "origin", "refs/heads/main"]
+    environment = {**git_environment.child(), "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        result = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL,
+                                env=environment, timeout=REMOTE_SECONDS)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        refuse(f"origin main did not answer within {REMOTE_SECONDS} seconds, reload again later")
+    if result.returncode:
+        refuse("Git could not read origin main: " + result.stderr.decode(errors="replace").strip())
+    return result.stdout.split(b"\t", 1)[0].strip()
+
+
+def _reload_source(root: Path, state: dict) -> None:
+    """A reload takes only rules merged to main, from the checkout that launched the session."""
+    if str(root) != state.get("source_root"):
+        refuse(f"reload this session with {state.get('source_root')}/bin/slopmeister")
+    # The payload walks the rendered tree, so an ignored file there is a rule Git never merged.
+    rows = git(root, ("status", "--porcelain", "-z", "--ignored")).split(b"\0")
+    if any(row and (not row.startswith(b"!! ") or row.startswith(b"!! dist/")) for row in rows):
+        refuse(
+            "the Slopmeister checkout has uncommitted changes or ignored files under dist, "
+            "reload takes only merged rules"
+        )
+    if git(root, ("rev-parse", "HEAD")).strip() != _origin_main(root):
+        refuse("the Slopmeister checkout is not at origin main, update it and reload again")
+
+
+def _reload_context(request: InstallRequest) -> tuple[InstallContext, dict[str, bytes]]:
+    """The launch role comes from saved state and the agreement, never from new arguments."""
+    probe = _context(request)
+    state = check.check(
+        check.CheckContext(probe.repo, request.target, probe.permission, probe.grants)
+    )
+    _reload_source(probe.root, state)
+    agreements = {name: (probe.repo / name).read_bytes() for name in RELOAD_ROOTS[:2]}
+    if any(role.encode() in text for role in UNSAVED_ROLES for text in agreements.values()):
+        refuse("a weekly session keeps its launch rules, start a fresh session")
+    saved = {key: state.get(key) for key in ("proof_owner", "session", "manager_run")}
+    context = _context(dataclasses.replace(request, **saved))
+    launched = (state.get("shipping", "deny"), state.get("service_actions", []))
+    if (context.shipping, context.state["service_actions"]) != launched:
+        refuse("plot permissions changed since launch, start a fresh session for new rules")
+    context.state_dir = check.state_directory(context.repo)[0]
+    return context, agreements
+
+
+def _launch_text(context: InstallContext, launched: dict[str, bytes]) -> None:
+    """Authority text keeps its launch form, a reload only brings new rules.
+    The installed service actions stay fixed, so their command text must match the launch."""
+    _terminal_role(context)
+    for role, reason in ((NIGHT_STANDING, "Night mode grant"), (BYPASS, "unattended choice")):
+        text = role.encode()
+        if any((text in context.files[name][0]) != (text in launched[name]) for name in launched):
+            refuse(f"the plot's {reason} changed since launch, start a fresh session")
+    rules = {name: context.files[name][0] for name in launched}
+    _service_actions(context)
+    for name, text in launched.items():
+        if not text.endswith(context.files[name][0][len(rules[name]) :]):
+            refuse("service actions changed since launch, start a fresh session for new rules")
+
+
+def _install(context: InstallContext, state: dict, files: dict, snapshot: Path) -> None:
+    repo, state_dir = context.repo, context.state_dir
+    snapshot.rename(state_dir / session_snapshot.DIRECTORY)
+    for relative, value in files.items():
+        write_file(repo / relative, value)
+    root = state_dir / session_snapshot.DIRECTORY
+    digests = session_snapshot.state_entries(state_dir, root)
+    state.update(
+        helper_sha256=digests["config-install.py"],
+        snapshot_sha256=session_snapshot.digest(root / session_snapshot.MANIFEST),
+        source_identity=context.state["source_identity"],
+    )
+    save(state_dir / "state.json", state)
+    lock_service_actions(repo, (repo / ".codex/service-actions").is_dir())
+    _save_snapshot(repo, state_dir, list(RELOAD_ROOTS))
+
+
+def _restore(context: InstallContext, moves: list[tuple[Path, Path]], saved: bytes) -> None:
+    repo = context.repo
+    for current, kept in moves:
+        if kept.exists():
+            _discard(current) if current.is_dir() else remove(current)
+            kept.rename(current)
+    (context.state_dir / "state.json").write_bytes(saved)
+    lock_service_actions(repo, (repo / ".codex/service-actions").is_dir())
+
+
+def _swap(context: InstallContext, files: dict) -> None:
+    """Replace the rule trees and the snapshot together, or restore the verified launch copies."""
+    repo, state_dir = context.repo, context.state_dir
+    staging = (repo / SCRATCH / "rules-reload", state_dir / "reload", state_dir / "reload-old")
+    moves = [(repo / name, staging[0] / name) for name in RELOAD_ROOTS]
+    moves += [(state_dir / name, staging[2] / name) for name in STATE_FILES]
+    # The staging folders are shared, so a waiting reload must not clear a running one's copies.
+    with (state_dir / "repositories.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for path in staging:
+            safe_path(path)
+            _discard(path)
+        snapshot = session_snapshot.write(context.root, staging[1])
+        # A repository add saves its member under this lock, so its record is read only here.
+        saved = (state_dir / "state.json").read_bytes()
+        try:
+            # A rename keeps each locked fixed skill and every mode, so a restore is exact.
+            for current, kept in moves:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                current.rename(kept)
+            _install(context, json.loads(saved), files, snapshot)
+            check.check(
+                check.CheckContext(repo, context.request.target, context.permission, context.grants)
+            )
+        except BaseException:
+            _restore(context, moves, saved)
+            raise
+        for path in staging:
+            _discard(path)
+
+
+def reload(request: InstallRequest) -> None:
+    """Write the current agreements and skills into a verified running session, in place.
+    Native settings, permission rules and service actions stay as the session launched."""
+    context, launched = _reload_context(request)
+    payload_context = PayloadContext(
+        context.root, request.target, context.permission, context.directory, context.shipping
+    )
+    context.files, context.settings = payload(payload_context)
+    _launch_text(context, launched)
+    snapshot = context.state_dir / session_snapshot.DIRECTORY
+    session_snapshot.bake(context.files, snapshot, companion=bool(context.request.session))
+    files = {name: value for name, value in context.files.items() if _reloaded(name)}
+    _swap(context, files)
+
+
+def _reloaded(name: str) -> bool:
+    return any(name == root or name.startswith(root + "/") for root in RELOAD_ROOTS)

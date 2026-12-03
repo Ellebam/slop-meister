@@ -12,6 +12,10 @@ MAX_LINE_BYTES = 8 * 1024 * 1024
 READ_SECONDS = 10
 
 
+class ReadLimit(ValueError):
+    """A record line or the read time exceeded its bound."""
+
+
 def _decode(line: bytes, strict: bool, passive: re.Pattern[bytes] | None) -> dict | None:
     # Unused native payloads can duplicate megabytes of command output. Their timestamp is enough.
     if passive is not None and (match := passive.match(line)):
@@ -40,7 +44,7 @@ def records(
             raise ValueError("native record unavailable")
         while line := stream.readline(MAX_LINE_BYTES + 1):
             if len(line) > MAX_LINE_BYTES or time.monotonic() > deadline:
-                raise ValueError("native read limit")
+                raise ReadLimit("native read limit")
             record = _decode(line, strict, passive)
             if record is not None:
                 yield record

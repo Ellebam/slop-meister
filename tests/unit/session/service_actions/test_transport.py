@@ -36,7 +36,7 @@ def test_certificate_and_password_reach_curl_only_through_pipes():
     config = transport._config(request)
     joined = " ".join(command)
     assert "disposable-pat" not in joined
-    assert "disposable-password" not in joined
+    assert request.password not in joined
     assert "disposable-p12" not in joined
     assert "/dev/stdin" in config.decode()
     assert "disposable-pat" in config.decode()

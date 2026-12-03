@@ -1,6 +1,7 @@
 """Prepared worktrees are isolated snapshots with preserved repository state."""
 
 import json
+from pathlib import Path
 import tomllib
 
 import pytest
@@ -20,17 +21,15 @@ from tests.support.repos import git, scratch_repo
 
 def test_preparation_replaces_only_root_configuration(installed):
     workspace = installed.workspace
-    expected_denies = json.loads((ROOT / "dist/claude/settings.json").read_text())["permissions"][
-        "deny"
-    ]
+    home = json.loads((ROOT / "dist/claude/settings.json").read_text())["permissions"]
     access = json.loads((workspace / ".claude/access-settings.json").read_text())
     assert access["permissions"]["deny"] == [
-        *expected_denies,
+        *home["deny"],
         "Edit(~/.local/state/slopmeister/**)",
         *(
             "Edit(/" + str(workspace / native / "skills" / skill) + "/**)"
             for native in (".agents", ".claude")
-            for skill in ("ci-rerun", "ship")
+            for skill in ("ci-rerun", "deliver")
         ),
     ]
     assert not (workspace / "CLAUDE.md").is_symlink()
@@ -71,7 +70,7 @@ def test_prepared_worktree_is_clean_and_repository_isolated(installed):
 def test_delivered_helpers_are_copies_and_snapshot_drift_is_refused(installed):
     workspace = installed.workspace
     for native in (".agents", ".claude"):
-        helper = workspace / native / "skills/ship/scripts/ship.py"
+        helper = workspace / native / "skills/deliver/scripts/deliver.py"
         bound = state(workspace)[0].parent / snapshot.DIRECTORY
         assert helper.read_text() == entry_text("slopmeister.session.ship", bound)
         assert not helper.is_symlink()
@@ -90,16 +89,8 @@ def test_existing_permission_and_payload_ignore_later_source_changes(installed, 
     path, saved = state(installed.workspace)
     assert saved["shipping"] == "allow"
     before = installed.workspace.joinpath("AGENTS.md").read_bytes()
-    source = tmp_path / "plots"
-    declaration = (
-        (ROOT / "plots/example-app/plot.toml")
-        .read_text()
-        .replace('shipping = "allow"', 'shipping = "deny"')
-    )
-    target = source / "example-app/plot.toml"
-    target.parent.mkdir(parents=True)
-    target.write_text(declaration)
-    installed.env["PLOT_DECLARATIONS"] = str(source)
+    target = Path(installed.env["PLOT_DECLARATIONS"]) / "example-app/plot.toml"
+    target.write_text(target.read_text().replace('shipping = "allow"', 'shipping = "deny"'))
     install(installed.env, "--check", "example-app", str(installed.workspace))
     assert installed.workspace.joinpath("AGENTS.md").read_bytes() == before
     assert path.exists()

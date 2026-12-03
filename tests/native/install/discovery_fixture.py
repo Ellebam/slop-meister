@@ -178,8 +178,6 @@ def commit_repository(fixture):
 
 
 def write_product(fixture):
-    for name in ("permissions.toml", "native-permissions.toml", "github-permissions.toml"):
-        put(fixture.product / "src" / name, (ROOT / "src" / name).read_text())
     for name in ("bin", "slopmeister"):
         shutil.copytree(ROOT / name, fixture.product / name)
     put(
@@ -198,11 +196,12 @@ def write_product(fixture):
             skill("slopmeister-probe", "SLOPMEISTER_SKILL_MARKER"),
         )
     shutil.copy2(ROOT / "dist/claude/settings.json", fixture.product / "dist/claude/settings.json")
+    put(fixture.product / "src/permissions.toml", (ROOT / "src/permissions.toml").read_text())
     rules = ROOT / "dist/codex/rules/permissions.rules"
     put(fixture.product / "dist/codex/rules/permissions.rules", rules.read_text())
 
 
 def copy_skills(fixture, tool):
-    for name in ("execute-plan", "ship"):
+    for name in ("execute-plan", "deliver"):
         source = ROOT / f"dist/{tool}/skills/{name}"
         shutil.copytree(source, fixture.product / f"dist/{tool}/skills/{name}")

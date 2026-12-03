@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.integration.session.test_browser_login import HELPER, node
+from tests.support.browser_input import HELPER, node
 
 
 @pytest.mark.parametrize(("value", "expected"), [("", "EMPTY"), ("kept", "FILLED")])
@@ -58,13 +58,14 @@ operate(pages,{action:'filled',selectors:['input[type=password]']})
 
 
 @pytest.mark.parametrize(
-    ("origin", "expected"),
+    ("origin", "copies", "expected"),
     [
-        ("https://example.com", {"result": "BROWSER_FILL_READY"}),
-        ("https://other.example", {"reason": "WRONG_DESTINATION", "credential_input": False}),
+        ("https://example.com", 1, {"result": "BROWSER_FILL_READY"}),
+        ("https://other.example", 1, {"reason": "WRONG_DESTINATION", "credential_input": False}),
+        ("https://example.com", 2, {"reason": "WRONG_DESTINATION", "credential_input": False}),
     ],
 )
-def test_check_inspects_the_page_and_writes_nothing(origin, expected):
+def test_check_inspects_the_page_and_writes_nothing(origin, copies, expected):
     script = """
 const {operate}=require(process.argv[1]);
 const events=[];
@@ -88,11 +89,11 @@ global.document={querySelectorAll:s=>s==='*'?[field,button]:s==='#p'?[field]:s==
  elementFromPoint:x=>x>=20?button:field};
 const page={url:()=>process.argv[2]+'/login',
  evaluateHandle:async()=>({evaluate:async(fn,step)=>fn(document,step)})};
-operate([page],{action:'check',steps:[{origin:process.argv[2],path:'/login',submit:'#s',
+operate(Array(Number(process.argv[3])).fill(page),{action:'check',steps:[{origin:process.argv[2],path:'/login',submit:'#s',
  fields:[{selector:'#p',types:['password'],value:''}]}]})
  .then(result=>console.log(JSON.stringify({result,events})));
 """
-    result = node("-e", script, str(HELPER), origin)
+    result = node("-e", script, str(HELPER), origin, str(copies))
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["events"] == [] and expected.items() <= data["result"].items()

@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 import signal
-import subprocess
 import time
 
 from slopmeister.launch import terminal
@@ -52,17 +51,6 @@ def census(closure: Closure) -> list[Process]:
         return inventory.census(str(launch.claude_wt), launch.name)
     except inventory.CensusError as failure:
         raise fail(closure, str(failure)) from failure
-
-
-def _run(closure: Closure, argv: list[str]) -> str:
-    try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise fail(closure, "inspection or closure command unavailable") from error
-    if result.returncode:
-        name = argv[0].rsplit("/", 1)[-1]
-        raise fail(closure, f"cannot complete {name} inspection or closure")
-    return result.stdout.strip()
 
 
 def _select(closure: Closure) -> None:
@@ -114,36 +102,18 @@ def unchanged(closure: Closure) -> bool:
 
 def _signature(closure: Closure, pid: int) -> str | None:
     try:
-        result = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "stat=,lstart=,comm="],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise fail(closure, "inspection or closure command unavailable") from error
-    if result.returncode:
-        if not _alive(pid):
-            return None
-        raise fail(closure, f"cannot determine identity of descendant PID {pid}")
-    value = result.stdout.strip()
-    state, separator, signature = value.partition(" ")
-    if state.startswith("Z"):
-        return None
-    if not separator or not signature.strip():
-        raise fail(closure, f"cannot determine identity of descendant PID {pid}")
-    return signature.lstrip()
+        return inventory.signature(pid, living=True)
+    except inventory.CensusError as error:
+        raise fail(closure, str(error)) from error
 
 
 def _snapshot(closure: Closure) -> None:
-    rows = _run(closure, ["ps", "-axo", "pid=,ppid="]).splitlines()
     parents: dict[int, list[int]] = {}
     try:
-        for row in rows:
-            pid, parent = map(int, row.split())
+        for pid, parent in inventory.parents().items():
             parents.setdefault(parent, []).append(pid)
-    except ValueError as error:
-        raise fail(closure, "invalid descendant process inventory") from error
+    except inventory.CensusError as error:
+        raise fail(closure, str(error)) from error
     found = [Owned(closure.old.pid, 0, closure.old.signature)]
     pending = [(closure.old.pid, 1)]
     while pending:
@@ -170,14 +140,6 @@ def _preflight_signals(closure: Closure) -> None:
             continue
         except PermissionError as error:
             raise fail(closure, f"captured PID {process.pid} cannot be signalled") from error
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
 
 
 def _terminate(closure: Closure, process: Owned) -> None:

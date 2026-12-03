@@ -1,16 +1,13 @@
 """Declaration writes require exact authority and preserve existing sources."""
 
 import os
-from pathlib import Path
-import subprocess
 import tomllib
 
 import pytest
 
 from tests.support.fakes import fake_binary
+from tests.support.plot_declaration import run
 from tests.support.trees import write
-
-ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture
@@ -21,16 +18,6 @@ def plots(tmp_path, monkeypatch):
     monkeypatch.setenv("PLOT_DECLARATIONS", str(directory))
     monkeypatch.setenv("PATH", f"{binary.parent}{os.pathsep}{os.environ['PATH']}")
     return directory
-
-
-def run(*args, answers=""):
-    return subprocess.run(
-        [str(ROOT / "bin/slopmeister"), "plots", *args],
-        input=answers,
-        text=True,
-        capture_output=True,
-        timeout=10,
-    )
 
 
 @pytest.mark.parametrize("permission", ["allow", "deny"])

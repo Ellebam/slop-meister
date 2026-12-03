@@ -16,26 +16,35 @@ from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import arguments, terminal
 from slopmeister.launch.model import BROKER_MARK, INBOX_NOTICE, NOTICE_VARIABLE, Launch, shq
 from slopmeister.opencode import launch as opencode
+from slopmeister.removal import SCRATCH
 from slopmeister.review.config import load_config
 from slopmeister.session import prompt_record
 
 RUN = r"run_[A-Za-z0-9_-]{1,128}"
 RUN_FILE_LIMIT = 200
+# A plot with target.unattended = true starts its sessions in bypass mode, every other session
+# asks before commands its rules do not name.
+CODEX_BYPASS = " --dangerously-bypass-approvals-and-sandbox"
+SKIP = "--dangerously-skip-permissions"
+CLAUDE_ASK = "--permission-mode auto"
 CODEX_APPROVAL = " -c 'approval_policy=\"on-request\"' -c 'approvals_reviewer=\"auto_review\"'"
-CODEX_ROOTS = " -c 'project_root_markers=[\"AGENTS.md\"]' -c 'project_doc_fallback_filenames=[]'"
 # The session's op starts the real op, which reaches 1Password and Home Assistant over the
 # network. The Mac's sandbox gets network access for it, Linux runs without the sandbox.
 CODEX_SANDBOX = {
     "linux": " -c 'sandbox_mode=\"danger-full-access\"'",
     "darwin": " -c 'sandbox_workspace_write.network_access=true'",
 }
+CODEX_ROOTS = (
+    " -c 'project_root_markers=[\"AGENTS.md\"]' -c 'project_doc_fallback_filenames=[]'"
+    " -c 'project_doc_max_bytes=65536'"
+)
 
 
 def _mailbox_handle() -> str:
     handle = os.environ.get("ORCA_TERMINAL_HANDLE", "")
     if not re.fullmatch(r"term_[A-Za-z0-9_-]{1,128}", handle):
         raise SlopmeisterError("no inherited Orca terminal identity")
-    listed = terminal._orca("terminal", "list", checked=True)
+    listed = terminal.orca("terminal", "list", checked=True)
     rows = listed.get("terminals")
     if listed.get("truncated") is not False or not isinstance(rows, list):
         raise SlopmeisterError("incomplete terminal discovery")
@@ -82,12 +91,12 @@ def _run(handle: str, objective: str, previous: str | None) -> object:
     full: tuple[str, ...] = ("--full",)
     lookup = ("orchestration", "run-current", "--from", handle)
     try:
-        current = terminal._orca(*lookup, *full, checked=True)
+        current = terminal.orca(*lookup, *full, checked=True)
     except SlopmeisterError as error:
         if str(error) != "invalid_argument":
             raise
         full = ()
-        current = terminal._orca(*lookup, checked=True)
+        current = terminal.orca(*lookup, checked=True)
     if "run" not in current:
         raise SlopmeisterError("unsupported inbox lookup")
     if current["run"] is not None:
@@ -96,7 +105,7 @@ def _run(handle: str, objective: str, previous: str | None) -> object:
         change = ("run-use", "--id", previous, "--from", handle)
     else:
         change = ("run-create", "--from", handle, "--objective", objective)
-    return terminal._orca("orchestration", *change, *full, checked=True).get("run")
+    return terminal.orca("orchestration", *change, *full, checked=True).get("run")
 
 
 def initialize_mailbox(workspace: Path, saved: Path | None = None, adopt: bool = False) -> str:
@@ -146,7 +155,7 @@ def _saved_tail(launch: Launch) -> list[str]:
     return tokens[: len(tokens) - 1 - tokens[::-1].index("--")]
 
 
-def _default(tool: str, setting: str, value: str) -> list[str]:
+def native(tool: str, setting: str, value: str) -> list[str]:
     if setting == "model":
         return ["--model", value]
     return ["--effort", value] if tool == "claude" else ["-c", f'model_reasoning_effort="{value}"']
@@ -164,11 +173,14 @@ def select(launch: Launch) -> None:
         and not arguments.selector(launch.tool, launch.extra, setting)
     ]
     config = load_config()
-    saved = _saved_tail(launch) if launch.redispatch and missing else []
+    # A tier launch names its model, so only its effort is missing, and the tier gives it.
+    saved = _saved_tail(launch) if launch.redispatch and missing and not launch.tier else []
     chosen: list[str] = []
     for setting in missing:
         value = getattr(config, f"{launch.tool}_{setting}")
-        chosen += arguments.selector(launch.tool, saved, setting) or _default(
+        if launch.tier:
+            value = config.tier(launch.tool, launch.tier)[1]
+        chosen += arguments.selector(launch.tool, saved, setting) or native(
             launch.tool, setting, value
         )
     launch.extra[:0] = chosen
@@ -180,39 +192,64 @@ def _tail(launch: Launch) -> str:
 
 
 def _inline(value: object) -> str:
+    """JSON spells the delivered strings, lists, booleans and integers as valid TOML, as long as
+    characters outside the basic plane stay literal rather than JSON surrogate escapes."""
     if isinstance(value, dict):
-        return (
-            "{"
-            + ", ".join(
-                f"{json.dumps(key, ensure_ascii=False)}={_inline(item)}"
-                for key, item in value.items()
-            )
-            + "}"
-        )
+        items = (f"{json.dumps(key, ensure_ascii=False)}={_inline(v)}" for key, v in value.items())
+        return "{" + ", ".join(items) + "}"
     return json.dumps(value, ensure_ascii=False)
 
 
-def native_pins(config: Path, whole: bool = True) -> list[str]:
+def native_pins(config: Path) -> list[str]:
+    """Pin each delivered write server whole, because a client that reloads its settings without
+    the project layer reads a lone approval key as a server without a command. Optional plot
+    servers carry no approval key, and the write servers refuse a client that pins them."""
     if not config.is_file():
         return []
     servers = tomllib.loads(config.read_text()).get("mcp_servers", {})
-    if whole:
-        return [f"mcp_servers.{name}={_inline(server)}" for name, server in servers.items()]
     return [
-        f"mcp_servers.{name}.tools.run.approval_mode={json.dumps(server['tools']['run']['approval_mode'])}"
+        f"mcp_servers.{name}={_inline(server)}"
         for name, server in servers.items()
-        if "run" in server.get("tools", {})
+        if server.get("required")
     ]
 
 
+def disabled(launch: Launch) -> dict[str, str]:
+    """Each accepted disable-only server setting, with the server it names."""
+    found = {}
+    for index, token in enumerate(launch.extra if launch.tool == "codex" else []):
+        value = arguments.config_override(token, launch.extra, index)
+        if value and arguments.disable_only(value):
+            found[value] = next(iter(tomllib.loads(value)["mcp_servers"]))
+    return found
+
+
 def _native_approvals(launch: Launch) -> str:
-    return "".join(
-        " -c " + shq(pin)
-        for pin in native_pins(launch.wt / ".codex/config.toml", launch.native_server_pins)
-    )
+    pins = native_pins(launch.wt / ".codex/config.toml")
+    # A whole-server pin enables its server again, so an accepted disable follows the pins.
+    return "".join(" -c " + shq(value) for value in [*pins, *disabled(launch)])
+
+
+def codex_mode(launch: Launch) -> str:
+    """The approval and sandbox options of a Codex session or its native check."""
+    if launch.unattended:
+        return CODEX_BYPASS
+    return CODEX_APPROVAL + CODEX_SANDBOX[paths.platform()]
+
+
+def _claude_mcp(launch: Launch) -> str:
+    files = (launch.wt / ".claude/service-actions/mcp.json", launch.wt / ".claude/plot-mcp.json")
+    configs = [shq(str(path)) for path in files if path.is_file()]
+    return " --mcp-config " + " ".join(configs) if configs else ""
 
 
 def _prompt_route(launch: Launch) -> str:
+    """The route is always set, empty without one, so a worker never keeps the route of the shell
+    that starts or resumes it."""
+    return f" {prompt_record.ROUTE_VARIABLE}={shq(_route(launch))}"
+
+
+def _route(launch: Launch) -> str:
     """A managed worker's permission hook waits for its manager only where a prompt would wait for
     a person, because Codex runs the hook before its automatic reviewer."""
     if not launch.manager_run:
@@ -226,37 +263,49 @@ def _prompt_route(launch: Launch) -> str:
         ]
         if reviewers[-1:] != ["user"]:
             return ""
-    return f" {prompt_record.ROUTE_VARIABLE}={shq(launch.manager_run)}"
+    return launch.manager_run
+
+
+def session_marker(launch: Launch) -> str:
+    """The variables that tie the worker to its workspace, secret route and prompt route."""
+    wt = shq(str(launch.wt))
+    scratch = shq(str(launch.wt / SCRATCH))
+    marker = f"{BROKER_MARK} SLOPMEISTER_SESSION_WORKSPACE={wt} TMPDIR={scratch}"
+    return marker + _prompt_route(launch)
 
 
 def line(launch: Launch) -> str:
     """Extra arguments land before a non-variadic separator so no option swallows the kickoff."""
     prompt = f'-- "$(cat {shq(str(launch.kickoff_file))})${{{NOTICE_VARIABLE}}}"'
+    session = f"--session-id {launch.session_id}"
+    if launch.resume:
+        prompt, session = (
+            f'-- {shq(launch.kickoff)}"${{{NOTICE_VARIABLE}}}"',
+            f"--resume {launch.resume}",
+        )
     wt = shq(str(launch.wt))
-    marker = BROKER_MARK + _prompt_route(launch)
+    marker = session_marker(launch)
     if launch.tool == "opencode":
         return opencode.line(launch)
     if launch.tool == "claude":
-        config = launch.wt / ".claude/service-actions/mcp.json"
-        mcp = f" --mcp-config {shq(str(config))}" if config.is_file() else ""
+        mcp = _claude_mcp(launch)
         env = "env -u CLAUDE_CONFIG_DIR"
         if launch.claude_root:
             env = f"env CLAUDE_CONFIG_DIR={shq(str(launch.claude_root))}"
-        env += " " + marker
         return (
-            f"cd {wt} && {env} {shq(launch.claude_bin)} "
-            f"--remote-control={launch.name} -n {launch.name} --session-id {launch.session_id} "
+            f"cd {wt} && {env} {marker} {shq(launch.claude_bin)} "
+            f"--remote-control={launch.name} -n {launch.name} {session} "
             f"--strict-mcp-config{mcp} "
             f"--append-system-prompt-file {shq(str(launch.wt / 'CLAUDE.md'))} "
             "--setting-sources user,project "
             f"--settings {shq(str(launch.wt / '.claude/access-settings.json'))}"
-            f"{_tail(launch)} --permission-mode auto {prompt}"
+            f"{_tail(launch)} {SKIP if launch.unattended else CLAUDE_ASK} {prompt}"
         )
     # Orca may carry its own CODEX_HOME, while the worker must use its saved store.
     env = f"env CODEX_HOME={shq(str(launch.codex_home))} {marker} "
     return (
-        f"cd {wt} && {env}{shq(str(launch.codex_bin))} --no-daemon{CODEX_APPROVAL}"
-        f"{CODEX_SANDBOX[paths.platform()]}{_native_approvals(launch)}{_tail(launch)}"
+        f"cd {wt} && {env}{shq(str(launch.codex_bin))} --no-daemon{codex_mode(launch)}"
+        f"{_tail(launch)}{_native_approvals(launch)}"
         f"{CODEX_ROOTS} -C {wt} {prompt}"
     )
 
@@ -267,17 +316,11 @@ def write(launch: Launch) -> None:
     if not launch.redispatch:
         # The pane may never start, and a later redispatch must not find an earlier session's Run.
         launch.run_file.unlink(missing_ok=True)
-    lines = [
-        "#!/bin/zsh -l",
-        mailbox_line(launch.wt, launch.run_file, launch.redispatch),
-        f"export SLOPMEISTER_SESSION_WORKSPACE={shq(str(launch.wt))}",
-    ]
+    mailbox = mailbox_line(launch.wt, launch.run_file, launch.redispatch)
     # The worker starts in Orca's environment, so it must search the vault this launch granted.
     vault, name = launch.vault, paths.VAULT_VARIABLE
-    lines.append(f"export {name}={shq(str(vault))}" if vault else f"unset {name}")
-    if launch.scratch is not None:
-        lines.append(f"export TMPDIR={shq(str(launch.scratch))}")
-    lines.append(f"{first} && exec {rest}")
+    export = f"export {name}={shq(str(vault))}" if vault else f"unset {name}"
+    lines = ["#!/bin/zsh -l", mailbox, export, f"{first} && exec {rest}"]
     descriptor = os.open(launch.command_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as stream:
         stream.write("\n".join(lines) + "\n")

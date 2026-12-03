@@ -13,6 +13,11 @@
         "hosts": {
           "agent-host": {}
         }
+      },
+      "bots": {
+        "hosts": {
+          "agent-host": {}
+        }
       }
     }
   }

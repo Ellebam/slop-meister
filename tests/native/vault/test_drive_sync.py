@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -12,6 +13,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SYNC = ROOT / "plots/home/drive/drive-sync.sh"
+SHELLS = tuple(
+    dict.fromkeys(
+        str(Path(shell).resolve()) for shell in ("/bin/bash", shutil.which("bash") or "/bin/bash")
+    )
+)
 LINT = [str(ROOT / "bin/slopmeister"), "vault", "lint"]
 NOTES = 20
 HOUR = 3600
@@ -22,7 +28,8 @@ pytestmark = pytest.mark.skipif(shutil.which("rclone") is None, reason="rclone i
 class World:
     """A local vault and documents folder, and a folder that stands in for Drive."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, shell: str) -> None:
+        self.command = [shell, str(SYNC)]
         self.vault, self.documents = root / "v", root / "m"
         self.drive = root / "d"
         self.drive_vault = self.drive / "obsidian"
@@ -34,6 +41,8 @@ class World:
             **os.environ,
             "HOME": str(root / "h"),
             "RCLONE_CONFIG": str(root / "rclone.conf"),
+            # APFS clones bypass the slow copy and permission failures these tests exercise.
+            "RCLONE_LOCAL_NO_CLONE": "true",
             "SLOPMEISTER_VAULT": str(self.vault),
             "DRIVE_SYNC_DOCUMENTS": str(self.documents),
             "DRIVE_SYNC_REMOTE": f"{self.drive}/",
@@ -42,7 +51,7 @@ class World:
 
     def sync(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(SYNC), *args], env=self.env, capture_output=True, text=True, check=False
+            [*self.command, *args], env=self.env, capture_output=True, text=True, check=False
         )
 
     def first_sync(self, mode: str = "vault") -> None:
@@ -56,12 +65,12 @@ def edit(path: Path, text: str, age: int) -> None:
     os.utime(path, (stamp, stamp))
 
 
-@pytest.fixture
-def world() -> Iterator[World]:
+@pytest.fixture(params=SHELLS)
+def world(request: pytest.FixtureRequest) -> Iterator[World]:
     # bisync names its state files after both paths, so a deep pytest folder overflows a name.
     root = Path(tempfile.mkdtemp(prefix="ds", dir="/tmp"))
     try:
-        yield World(root)
+        yield World(root, request.param)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -164,3 +173,62 @@ def test_a_second_conflict_keeps_the_copy_of_the_first(world: World) -> None:
     for side in (world.vault, world.drive_vault):
         kept = sorted(path.read_text() for path in side.glob("n3.sync-conflict-*.md"))
         assert kept == ["the first older edit\n", "the second older edit, other\n"]
+
+
+@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
+def test_group_stop_keeps_notes(world: World, stop_signal: signal.Signals) -> None:
+    world.first_sync()
+    for _ in range(3):
+        assert (ready := world.sync("vault")).returncode == 0, ready.stderr
+    content = b"download complete\n" * 32768
+    local, remote = world.vault / "n3.md", world.drive_vault / "n3.md"
+    before = local.read_bytes()
+    remote.write_bytes(content)
+    world.env["RCLONE_BWLIMIT"] = "128k"
+    with subprocess.Popen(
+        [*world.command, "vault"], env=world.env, stderr=subprocess.PIPE, start_new_session=True
+    ) as proc:
+        try:
+            deadline = time.monotonic() + 10
+            while not list(world.vault.glob("n3.md*.partial")):
+                assert proc.poll() is None and time.monotonic() < deadline
+                time.sleep(0.05)
+            assert local.read_bytes() == before
+            os.killpg(proc.pid, stop_signal)
+            _, stderr = proc.communicate(timeout=30)
+            assert b"Attempting to gracefully shutdown" in stderr
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=30)
+    assert local.read_bytes() in (before, content)
+    done = world.sync("vault")
+    assert (done.returncode == 0 and local.read_bytes() == content) or (
+        done.returncode == 7 and "cannot find prior" in done.stderr
+    )
+
+
+def test_a_critical_copy_error_keeps_later_runs_halted(world: World) -> None:
+    """Recovery from an older listing can overwrite a restored note without a conflict."""
+    world.first_sync()
+    for _ in range(3):
+        assert world.sync("vault").returncode == 0
+    local, remote = world.vault / "n3.md", world.drive_vault / "n3.md"
+    saved = world.vault.parent / "saved.md"
+    shutil.copy2(local, saved)
+    remote.write_text("a later, longer version\n")
+    assert world.sync("vault").returncode == 0
+    (world.drive_vault / "n4.md").write_text("a copy that must fail\n")
+    world.vault.chmod(0o500)
+    try:
+        failed = world.sync("vault")
+        assert failed.returncode == 7 and "permission denied" in failed.stderr
+        assert "Must run --resync" in failed.stderr
+    finally:
+        world.vault.chmod(0o700)
+    shutil.copy2(saved, local)
+    halted = world.sync("vault")
+    assert halted.returncode == 7 and "cannot find prior" in halted.stderr
+    assert local.read_bytes() == saved.read_bytes()
+    assert remote.read_text() == "a later, longer version\n"
+    assert not list(world.vault.glob("*sync-conflict*"))

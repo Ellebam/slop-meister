@@ -1,4 +1,4 @@
-"""The Orca seam: open a command in an Orca terminal, name the workspace, list and close."""
+"""The Orca seam: open a command in an Orca terminal, name the workspace, list, close, forget."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 from slopmeister import paths
 from slopmeister.errors import SlopmeisterError
@@ -19,6 +20,9 @@ ORCA = {
 }
 TIMEOUT = 30
 LIST_LIMIT = "1000"
+# Orca saw a new checkout after 1 s in a measured run.
+SHOW_WAIT = 10
+SHOW_POLL = 0.25
 # Orca hands its start environment to every terminal it opens, never an agent's session.
 START_ENV = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG")
 # A Linux desktop app opens no window without its session's display and bus.
@@ -37,7 +41,7 @@ def binary() -> str:
     return os.environ.get("PLOT_SESSION_ORCA") or ORCA[paths.platform()]
 
 
-def _orca(
+def orca(
     *args: str,
     env: dict[str, str] | None = None,
     checked: bool = False,
@@ -74,7 +78,7 @@ def _local() -> dict[str, str]:
 
 
 def _usable(env: dict[str, str] | None = None) -> bool:
-    status = _orca("status", env=env) or {}
+    status = orca("status", env=env) or {}
     app, runtime = status.get("app") or {}, status.get("runtime") or {}
     return bool(app.get("running") and runtime.get("reachable"))
 
@@ -84,14 +88,14 @@ def ready() -> bool:
     if _usable():
         return True
     names = START_ENV + (LINUX_SESSION_ENV if paths.platform() == "linux" else ())
-    _orca("open", env={key: os.environ[key] for key in names if key in os.environ})
+    orca("open", env={key: os.environ[key] for key in names if key in os.environ})
     return _usable()
 
 
 def register(repo: Path, folder: bool = False) -> None:
-    listed = _orca("repo", "list") or {}
+    listed = orca("repo", "list") or {}
     if str(repo) not in {entry.get("path") for entry in listed.get("repos", [])}:
-        _orca("repo", "add", "--path", str(repo), *(("--kind", "folder") if folder else ()))
+        orca("repo", "add", "--path", str(repo), *(("--kind", "folder") if folder else ()))
 
 
 def repos() -> dict[str, str] | None:
@@ -100,7 +104,7 @@ def repos() -> dict[str, str] | None:
         return {}
     if not _usable(_local()):
         return None
-    listed = _orca("repo", "list", env=_local())
+    listed = orca("repo", "list", env=_local())
     if listed is None:
         return None
     rows = listed.get("repos", [])
@@ -110,16 +114,25 @@ def repos() -> dict[str, str] | None:
     }
 
 
+def forget(worktree_id: str) -> bool:
+    """Orca's CLI looks a worktree up before it removes it, so the checkout must exist again."""
+    selector = ("--worktree", f"id:{worktree_id}")
+    deadline = time.monotonic() + SHOW_WAIT
+    while orca("worktree", "show", *selector) is None:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(SHOW_POLL)
+    return orca("worktree", "rm", *selector, "--force") is not None
+
+
 def drop(setup_id: str) -> bool:
     """A folder workspace is a whole Orca project, `worktree rm` refuses its root."""
-    return (
-        _orca("project", "setup-delete", "--setup", setup_id, "--force", env=_local()) is not None
-    )
+    return orca("project", "setup-delete", "--setup", setup_id, "--force", env=_local()) is not None
 
 
 def create(workspace: Path, title: str, command: str) -> str:
     args = ["--worktree", f"path:{workspace}", "--title", title, "--command", command]
-    created = _orca("terminal", "create", *args, checked=True) or {}
+    created = orca("terminal", "create", *args, checked=True) or {}
     tab = created.get("terminal")
     handle = tab.get("handle") if isinstance(tab, dict) else None
     if isinstance(handle, str) and handle:
@@ -132,16 +145,16 @@ def name(workspace: Path, display: str, issue: str) -> bool:
     args = ["--worktree", f"path:{workspace}", "--display-name", display]
     if issue:
         args += ["--issue", issue]
-    return _orca("worktree", "set", *args) is not None
+    return orca("worktree", "set", *args) is not None
 
 
 def terminals(*, timeout: float = TIMEOUT) -> dict[str, str] | None:
     """Handle to workspace path. `terminal show` still answers for a closed handle, the list not."""
-    listed = _orca("terminal", "list", "--limit", LIST_LIMIT, timeout=timeout)
+    listed = orca("terminal", "list", "--limit", LIST_LIMIT, timeout=timeout)
     if listed is None or listed.get("truncated") is not False:
         return None
     return {entry.get("handle"): entry.get("worktreePath") for entry in listed.get("terminals", [])}
 
 
 def close(handle: str, *, timeout: float = TIMEOUT) -> None:
-    _orca("terminal", "close", "--terminal", handle, timeout=timeout)
+    orca("terminal", "close", "--terminal", handle, timeout=timeout)

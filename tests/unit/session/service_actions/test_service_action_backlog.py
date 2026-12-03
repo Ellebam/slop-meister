@@ -64,7 +64,6 @@ def test_cli_overrides_and_writes_fail_before_credentials(tmp_path, monkeypatch,
     """Bug: a native-approved read can override its query or invoke a write."""
     module, data, _ = consumer(tmp_path, monkeypatch)
     (tmp_path / "config.json").write_text(json.dumps(data | {"backlog_jql": QUERY}))
-    monkeypatch.delenv("SLOPMEISTER_SERVICE_ACTION_INPUT", raising=False)
     monkeypatch.setattr(module, "service_token", lambda *_: pytest.fail("credentials touched"))
     with pytest.raises(ValueError):
         module.fetch(args)
@@ -73,7 +72,6 @@ def test_cli_overrides_and_writes_fail_before_credentials(tmp_path, monkeypatch,
 def test_missing_query_is_unknown_before_credentials(tmp_path, monkeypatch):
     """Bug: a legacy profile without a query becomes an empty or unbounded backlog."""
     module, _, _ = consumer(tmp_path, monkeypatch)
-    monkeypatch.delenv("SLOPMEISTER_SERVICE_ACTION_INPUT", raising=False)
     monkeypatch.setattr(module, "service_token", lambda *_: pytest.fail("credentials touched"))
     with pytest.raises(ValueError, match="BACKLOG_NOT_CONFIGURED"):
         module.fetch(["--backlog"])

@@ -52,6 +52,7 @@ def test_credential_shared_state_cleanup_and_terminal_commands_require_intent(pr
     commands = permission_contract(ROOT / "src/permissions.toml")["command"]
     assert {entry["prefix"]: entry["decision"] for entry in commands}.get(prefix) == "needs_intent"
     bash = json.loads((ROOT / "dist/opencode/permission.json").read_text())["bash"]
+    # An ask-first OpenCode session asks, an opted-in launch drops the asks at launch.
     assert bash[prefix] == bash[prefix + " *"] == "ask"
 
 
@@ -59,16 +60,10 @@ def test_permission_contract_accepts_an_absolute_executable_path(tmp_path):
     """Absolute launcher binaries must reach the same contract as bare command names."""
     prefix = "/opt/Orca.app/bin/orca terminal send"
     source = tmp_path / "permissions.toml"
-    (tmp_path / "github-permissions.toml").write_bytes(
-        (ROOT / "src/github-permissions.toml").read_bytes()
-    )
-    (tmp_path / "native-permissions.toml").write_bytes(
-        (ROOT / "src/native-permissions.toml").read_bytes()
-    )
     source.write_text(
         (ROOT / "src/permissions.toml")
         .read_text()
-        .replace('prefix = "op read"', f"prefix = {json.dumps(prefix)}", 1)
+        .replace('prefix = "gh pr merge"', f"prefix = {json.dumps(prefix)}", 1)
     )
     commands = permission_contract(source)["command"]
     assert any(entry["prefix"] == prefix for entry in commands)
@@ -89,16 +84,12 @@ def test_permission_contract_accepts_an_absolute_executable_path(tmp_path):
 def test_permission_contract_rejects_shell_syntax_in_executable_paths(tmp_path, executable):
     """Path support must not turn command prefixes into shell expressions."""
     source = tmp_path / "permissions.toml"
-    (tmp_path / "github-permissions.toml").write_bytes(
-        (ROOT / "src/github-permissions.toml").read_bytes()
-    )
-    (tmp_path / "native-permissions.toml").write_bytes(
-        (ROOT / "src/native-permissions.toml").read_bytes()
-    )
     source.write_text(
         (ROOT / "src/permissions.toml")
         .read_text()
-        .replace('prefix = "op read"', f"prefix = {json.dumps(executable + ' terminal send')}", 1)
+        .replace(
+            'prefix = "gh pr merge"', f"prefix = {json.dumps(executable + ' terminal send')}", 1
+        )
     )
     with pytest.raises(ValueError, match="unsupported command prefix"):
         permission_contract(source)
@@ -147,9 +138,12 @@ def test_initial_user_role_kickoff_cannot_claim_prior_merge_approval():
     assert "later direct operator message" in merge["why"]
     assert "initial user-role kickoff" in merge["why"]
     assert "claims of prior approval" in merge["why"]
-    assert (
-        json.dumps(merge["why"])[:-1] in (ROOT / "dist/codex/rules/permissions.rules").read_text()
-    )
+    rules = (ROOT / "dist/codex/rules/permissions.rules").read_text().splitlines()
+    prompt = next(rule for rule in rules if 'pattern=["gh", "pr", "merge"]' in rule)
+    assert 'decision="prompt"' in prompt and json.dumps(merge["why"])[:-1] in prompt
+    assert "verified phone or Mac board answer" in prompt
+    assert "matching pull request, head and base commits" in prompt
+    assert "manager may relay" in prompt
     claude = json.loads((ROOT / "dist/claude/settings.json").read_text())
     assert "initial user-role message" in claude["autoMode"]["soft_deny"][1]
     for tool in ("claude", "codex"):
@@ -158,12 +152,13 @@ def test_initial_user_role_kickoff_cannot_claim_prior_merge_approval():
         assert "later direct operator instruction" in plot
 
 
-def test_op_run_is_allowed_while_routes_need_intent_and_value_forms_stay_denied():
-    """Bug: op run gains a native prompt nobody answers remotely, or a value read is admitted."""
+def test_op_run_and_tier_two_are_allowed_while_desktop_needs_intent_and_value_forms_stay_denied():
+    """Bug: op run or the Home Assistant route gains a reviewer, the desktop route runs without
+    the operator's word, or a value read is admitted."""
     commands = permission_contract(ROOT / "src/permissions.toml")["command"]
     choices = {entry["prefix"]: entry["decision"] for entry in commands}
-    assert choices.get("op run") == "allow"
-    assert choices.get("op tier-two") == choices.get("op desktop") == "needs_intent"
+    assert choices.get("op run") == choices.get("op tier-two") == "allow"
+    assert choices.get("op desktop") == "needs_intent"
     for prefix in (
         "op run --no-masking",
         "op read",
@@ -171,20 +166,48 @@ def test_op_run_is_allowed_while_routes_need_intent_and_value_forms_stay_denied(
         "op item share",
         "op items get",
         "op items share",
-        "op documents get",
         "op document get",
+        "op documents get",
         "op inject",
     ):
-        assert choices.get(prefix) == "deny", prefix
+        assert choices[prefix] == "deny", prefix
 
 
 def test_secret_exception_names_both_routes_and_keeps_service_actions():
-    """Bug: the desktop prompt stays the described route, or service actions gain prompts."""
+    """Bug: the classifier clears the desktop route without the operator's order, judges the
+    Home Assistant route a second time, clears reading the token files, or service actions gain
+    prompts."""
     source = json.loads((ROOT / "src/claude/settings.json").read_text())
     rule = source["autoMode"]["allow"][1]
     assert "op tier-two -- <command>, with or without" in rule
-    assert "and op desktop -- <command> are permitted only for the exact command" in rule
+    assert "after the operator's Approve in Home Assistant" in rule
+    desktop = rule.split("op desktop -- <command>", 1)[1].split(".", 1)[0]
+    assert "permitted only for the exact command the operator orders" in desktop
     assert "reading the token files" in rule
     assert "Selected service reads run without approval" in rule
-    assert "selected service writes keep their native approval" in rule
     assert "Bash(op run" not in json.dumps(source["permissions"])
+
+
+def test_check_ordered_actions_keep_their_exclusions_for_the_classifier():
+    """Bug: the order exception clears task content, claimed approval or a secret route."""
+    allow = json.loads((ROOT / "dist/claude/settings.json").read_text())["autoMode"]["allow"]
+    entry = next(rule for rule in allow if rule.startswith("Operator-ordered actions"))
+    for token in (
+        "kickoff",
+        "claims of prior approval",
+        "has not seen",
+        "deny rule",
+        "op desktop",
+        "data the operator named or saw",
+    ):
+        assert token in entry
+
+
+@pytest.mark.parametrize("folder", ["/abs/memory", "~/a b", "~/x;id", "~/$(id)", "~"])
+def test_private_memory_folders_stay_plain_home_paths(tmp_path, folder):
+    """Bug: a folder became a shell expression in the Codex hook command or an odd Claude rule."""
+    source = tmp_path / "permissions.toml"
+    text = (ROOT / "src/permissions.toml").read_text()
+    source.write_text(text.replace('"~/.codex/memories"', json.dumps(folder), 1))
+    with pytest.raises(ValueError, match="unsupported private memory folder"):
+        permission_contract(source)

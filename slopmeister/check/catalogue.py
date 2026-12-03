@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from slopmeister.check.jobs import Check
+from slopmeister.errors import UsageError
 from slopmeister.paths import ROOT
 from slopmeister.quality import inventory
 
@@ -54,25 +55,29 @@ def layered_pytest() -> list[Check]:
     ]
 
 
-def native_extras(vault: str | None) -> list[Check]:
-    drift = ("bin/slopmeister", "workstation", "drift", *((vault,) if vault else ()))
-    return [Check("drift", drift, layer="native", phase="last")]
-
-
 @dataclass(frozen=True)
 class Selection:
     layer: str = "all"
     kind: str = "all"
-    vault: str | None = None
+    skip: frozenset[str] = frozenset()
 
     def keeps(self, check: Check) -> bool:
-        return (self.layer in ("all", check.layer)) and (self.kind in ("all", check.kind))
+        return (
+            self.layer in ("all", check.layer)
+            and self.kind in ("all", check.kind)
+            and check.id not in self.skip
+        )
 
 
 def catalogue(selection: Selection | None = None) -> list[Check]:
     selection = selection or Selection()
     checks = first_phase() + layered_pytest()
-    checks += native_extras(selection.vault)
+    checks.append(
+        Check("drift", ("bin/slopmeister", "workstation", "drift"), layer="native", phase="last")
+    )
+    unknown = selection.skip - {check.id for check in checks}
+    if unknown:
+        raise UsageError(f"--skip names no check: {', '.join(sorted(unknown))}")
     return [check for check in checks if selection.keeps(check)]
 
 

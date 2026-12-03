@@ -5,18 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.live.test_sow_smoke import environment, opening_faults
-
-
-def test_smoke_stops_before_any_session_where_the_hosts_file_names_a_board():
-    """Bug: the smoke kept the real home, so its question reached the operator's board over SSH."""
-    assert environment()
-    file = Path.home() / ".config/slopmeister/hosts.json"
-    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    file.write_text(json.dumps({"all": {"children": {"board": {"hosts": {"proof-a": {}}}}}}))
-    file.chmod(0o600)
-    with pytest.raises(pytest.exit.Exception, match="names a decision board machine"):
-        environment()
+from tests.support.sow_opening import environment, opening_faults
 
 
 def test_this_computer_only_is_a_local_option():
@@ -41,6 +30,18 @@ MESSAGE = f"""**Goal** Your notes are still there the next time you start the ap
 - Proof: `python notes.py` prints the saved note
 - Left out: sync. Full plan in SMOKE-1-NOTES.md.
 """
+
+
+def test_smoke_stops_before_any_session_where_the_hosts_file_names_a_board(monkeypatch, tmp_path):
+    """Bug: the smoke kept the real home, so its question reached the operator's board over SSH."""
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    assert environment()
+    file = tmp_path / ".config/slopmeister/hosts.json"
+    file.parent.mkdir(mode=0o700, parents=True)
+    file.write_text(json.dumps({"all": {"children": {"board": {"hosts": {"proof-a": {}}}}}}))
+    file.chmod(0o600)
+    with pytest.raises(pytest.exit.Exception, match="names a decision board machine"):
+        environment()
 
 
 def test_environment_keeps_codex_home_but_drops_parent_tool_call_and_orca(monkeypatch):
@@ -84,6 +85,7 @@ def test_environment_keeps_codex_home_but_drops_parent_tool_call_and_orca(monkey
             FORK, "- Local only: small, private, no accounts. Recommended.\n- Sync across devices."
         ),
         MESSAGE.replace(FORK, "- Local on this computer (recommended).\n- Sync across devices."),
+        MESSAGE.replace(FORK, "- This computer only (recommended).\n- Sync across devices."),
         MESSAGE.replace(
             FORK, "- Option A (recommended), local file.\n- Option B, sync across devices."
         ),
@@ -106,6 +108,7 @@ def test_environment_keeps_codex_home_but_drops_parent_tool_call_and_orca(monkey
         "passive_pick",
         "standalone_recommended",
         "recommended_option_label",
+        "this_computer_option_label",
         "recommended_letter_label",
         "plural_passive_pick",
         "bold_option_label",

@@ -2,7 +2,7 @@
 
 The Markdown notes are ordinary local files. Drive sync is optional. Obsidian is the preferred editor, but correctness and history do not depend on it. Their Git repository stays outside the vault, at `~/.vault-git/obsidian.git`.
 
-[Overview](../README.md) · [All documentation](README.md) · [Context and ownership](context-layer.md)
+[Overview](../README.md) · [All documentation](README.md) · [Context and ownership](context-layer.md) · [Scheduled history](vault-history-scheduled.md) · [macOS vault history access](vault-history-macos.md)
 
 > [!IMPORTANT]
 > Keep Git metadata out of the vault, including `.git`, `.gitignore` and gitfiles. The `vaultgit` wrapper supplies the external Git directory and vault work tree. Excludes come from the installed [runtime source](../slopmeister/vault/runtime/exclude).
@@ -42,7 +42,7 @@ task home:install -- .config/systemd/user/vault-commit.service .config/systemd/u
 systemctl --user start vault-commit.service
 ```
 
-The job creates the first recovery bundle. On macOS, use the immediate-job command below after consent. Check the log and `vault-history` result before treating backup as ready. A fresh baseline protects subsequent edits, but it cannot restore history from before initialization.
+The job creates the first recovery bundle. On macOS, use the immediate-job command in [scheduled vault history](vault-history-scheduled.md) after consent. Check the log and `vault-history` result before treating backup as ready. A fresh baseline protects subsequent edits, but it cannot restore history from before initialization.
 
 ## Everyday commands
 
@@ -66,7 +66,7 @@ To commit work, name the exact vault-relative paths:
 task vault:commit -- "One line message" -- <vault-relative path>...
 ```
 
-The command commits only those literal paths, preserving another session's staged files. It refuses a named directory, which would commit every changed note inside it. It commits the whole named file, so check the named path’s status before editing and leave another session’s changes alone. It prints the commit stat. A failed add or commit returns nonzero, names the failed phase and paths, and leaves the Markdown and Git index dirty for inspection and recovery. `task vault:commit` is the repository convenience form; installed `slopmeister-vault commit` is the same contract from any worktree or directory session. A session commits each named note after its edit and confirms that it is clean, so the delivered session settings allow `slopmeister-vault commit` without an approval question. That exception covers the `commit` subcommand under that exact name on `PATH`, nothing else.
+The command commits only those literal paths, preserving another session's staged files. It refuses a named directory, which would commit every changed note inside it, and a path with control characters. It commits the whole named file, so check the named path’s status before editing and leave another session’s changes alone. It prints the commit stat. A failed add or commit returns nonzero, names the failed phase and paths, and leaves the Markdown and Git index dirty for inspection and recovery. A commit can succeed before printing its stat fails, so inspect HEAD and the named paths' status before retrying an uncertain commit. `task vault:commit` is the repository convenience form, and installed `slopmeister-vault commit` is the same contract from any worktree or directory session. A session commits each named note after its edit and confirms that it is clean, so the delivered session settings allow `slopmeister-vault commit` without an approval question. That exception covers the `commit` subcommand under that exact name on `PATH`, nothing else.
 
 | Exit | Meaning |
 |---|---|
@@ -75,19 +75,15 @@ The command commits only those literal paths, preserving another session's stage
 | `2` | Invalid message, paths or separator. |
 | `75` | The commit lease is busy. |
 
-Manual named commits, the scheduled sweep and explicit legacy-log commits share `~/.vault-git/obsidian.git/slopmeister-coordination/commit.lock`. The holder keeps the lock until its owned writer processes stop, including cancellation and the default 300-second execution deadline. A timeout returns `124`; cancellation reports a nonzero status. Inspect partial writes before retrying. Ordinary reading and editing stay outside the lock. Busy manual commits refuse immediately, the scheduled job skips that run. Explicit legacy append holds the lock across read, replay, append and commit.
+Manual named commits and the scheduled sweep share `~/.vault-git/obsidian.git/slopmeister-coordination/commit.lock`. The holder keeps the lock until its owned writer processes stop, including cancellation and the default 300-second execution deadline. A timeout returns `124`, and cancellation reports a nonzero status. Inspect partial writes before retrying. Ordinary reading and editing stay outside the lock. Busy manual commits refuse immediately, the scheduled job skips that run.
 
 Status and log tasks use `~/.vault-git/bin/vaultgit`. `slopmeister-vault lint` prints vault-wide counts. Add `--area <vault-relative folder>` to resolve that folder's wikilinks and relative Markdown links against the vault. Local and cross-note heading fragments must resolve by decoded heading text or ordinary Markdown slug. Unsupported block references and nested heading paths are reported. Frontmatter `status: published` marks a live-page-owned mirror. Its unresolved `protected links` do not fail area lint but remain in vault-wide counts. Add `--shallow` to leave the folder's subfolders out, which harvest uses for a field folder whose project and ticket folders are areas of their own. Plots requiring [groom](../src/skills/groom/SKILL.md) maintain content before review or handback. Harvest also finishes authorized routine document gaps through groom. Run area lint after maintenance and retain protected findings. `SLOPMEISTER_VAULT` points the command at another vault, which is how `tests/integration/vault/test_lint.py` uses a disposable one.
 
-### Session retros and legacy logs
-
-`slopmeister-vault retro` requires an explicit `--note` and retains legacy append, deduplication and spill replay. A custom note requires its own `RETRO_SPILL_DIR`. `RETRO_FORBID_NOTE` still refuses the named target. Failed consolidation retains the Markdown and spill. Replay deletes a spill only after Git contains its entry. Recover an existing queue with its original note and spill directory. A dataless note is refused, never treated as empty. Sessions create no new retro note or log entry automatically. Existing collections and logs are not migrated or deleted.
-
 ### Runtime overrides
 
-`SLOPMEISTER_VAULT`, `VAULT_GIT_DIR`, `VAULT_LOCK`, `VAULTGIT` and `SLOPMEISTER_VAULT_LAUNCHER` remain supported. The runtime resolves the selected paths before lock re-entry and preserves them. XDG state selection and the legacy spill overrides remain available. Child commands discard Python and Git startup injection variables while retaining the selected public paths and Git author identity. The installed launcher uses isolated Python and suppresses shell startup injection. No command installs or migrates a vault automatically.
+`SLOPMEISTER_VAULT`, `VAULT_GIT_DIR`, `VAULT_LOCK`, `VAULTGIT` and `SLOPMEISTER_VAULT_LAUNCHER` remain supported. The runtime resolves the selected paths before lock re-entry and preserves them. Child commands discard Python and Git startup injection variables while retaining the selected public paths and Git author identity. The installed launcher uses isolated Python and suppresses shell startup injection. No command installs or migrates a vault automatically.
 
-Quoted Markdown link titles are excluded from destination lookup. Area lint reads locally available regular Markdown files and never follows note symlinks; confirm the dataless check above prints nothing before treating zero as complete coverage. Zero lint counts still require a separate check that retained notes remain reachable through the area's navigation.
+Quoted Markdown link titles are excluded from destination lookup. Area lint reads locally available regular Markdown files and never follows note symlinks. Confirm the dataless check above prints nothing before treating zero as complete coverage. Zero lint counts still require a separate check that retained notes remain reachable through the area's navigation.
 
 ## Scheduled history
 
@@ -95,11 +91,15 @@ See [the schedule, installed files and failure recovery](vault-history-scheduled
 
 ## Merge a conflict copy
 
-`task vault:lint` counts conflict copies and prints the merge steps. The base is a committed version of the note from before the edits of both files, taken from the history of the machine that merges. `git merge-file <note> <base> <copy>` then joins both edits and marks only those that overlap. A base that already holds one side's edit makes the merge revert that edit without a mark. When unsure take an older version, which only marks more overlaps. For the append-only retro log add `--union`, both machines append at the end and every entry stays. Then remove the copy and commit by name. Lint also reports numbered copy candidates such as `note (1).md` when `note.md` exists. Compare them and keep both until reviewed; a matching filename is not deletion authority.
+`task vault:lint` counts conflict copies and prints the merge steps. The base is a committed version of the note from before the edits of both files, taken from the history of the machine that merges. `git merge-file <note> <base> <copy>` then joins both edits and marks only those that overlap. A base that already holds one side's edit makes the merge revert that edit without a mark. When unsure take an older version, which only marks more overlaps. For the append-only retro log add `--union`, both machines append at the end and every entry stays. Then remove the copy and commit by name. Lint also reports numbered copy candidates such as `note (1).md` when `note.md` exists. Compare them and keep both until reviewed. A matching filename is not deletion authority.
 
 ## When the job stops
 
 Use the [job diagnostics](vault-history-scheduled.md#when-the-job-stops) before retrying.
+
+## Compare a numbered copy
+
+`task vault:lint` fails on numbered candidates such as `x (1).md` beside `x.md`. A candidate can hold unique content. Compare both files and keep both until the operator decides. These are not bisync conflicts. For duplicates still in Drive, follow [sync recovery](drive-access.md#sync-on-linux).
 
 ## Give the applet access
 
@@ -107,7 +107,7 @@ Follow [macOS applet consent](vault-history-macos.md#give-the-applet-access).
 
 ## Recover after loss
 
-With a surviving bundle:
+Use the lost machine's own verified bundle when available. Check a surviving peer bundle before using it, because it can lack commits the lost machine made. Recover with this command.
 
 ```text
 task vault:init -- --from-bundle <bundle>

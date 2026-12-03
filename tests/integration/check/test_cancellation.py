@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from slopmeister.check import jobs, ownership, scheduler
-from tests.integration.check.test_cli import terminate, wait_for
+from tests.support.check_process import terminate, wait_for
 
 
 def cancellation_program(root, phase):

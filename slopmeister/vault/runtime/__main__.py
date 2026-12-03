@@ -4,7 +4,7 @@ import argparse
 from collections.abc import Sequence
 import sys
 
-from . import lint, obsidian, repository, retro_legacy
+from . import lint, obsidian, repository
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -16,12 +16,6 @@ def _parser() -> argparse.ArgumentParser:
     lint_parser = commands.add_parser("lint", help="check the vault or one area")
     lint_parser.add_argument("--area")
     lint_parser.add_argument("--shallow", action="store_true", help="skip the area's subfolders")
-    retro_parser = commands.add_parser("retro", help="explicitly append to a legacy log")
-    for name in ("repo", "task", "title", "tool", "model"):
-        retro_parser.add_argument(f"--{name}", required=True)
-    retro_parser.add_argument(
-        "--note", required=True, help="append to an existing legacy log and replay its spills"
-    )
     commands.add_parser("commit", help="commit only explicitly named vault paths")
     return parser
 
@@ -37,7 +31,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = {
         "init": lambda: repository.init_cli(parsed.vault, parsed.from_bundle),
         "lint": lambda: lint.run(parsed.area, parsed.shallow),
-        "retro": lambda: retro_legacy.run(parsed),
     }
     return commands[parsed.command]()
 

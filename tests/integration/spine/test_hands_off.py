@@ -71,6 +71,11 @@ def test_shared_messages_keep_the_plain_summary_and_limits():
     assert "second question" in sow
     assert [rule for rule in SUMMARY_RULES if rule not in summary] == []
 
+    closing = summary.split("## The closing message", 1)[1].split("## Ticket updates", 1)[0]
+    assert "failed or blocked" in closing
+    assert "accept the evidence" in closing
+    assert closing.index("operator-only checks") < closing.index("This work follows")
+
 
 def test_freeform_sessions_get_the_same_summary_rules_for_both_tools():
     """A vault session keeps sending openings and handbacks the operator cannot read."""
@@ -84,7 +89,7 @@ def test_freeform_sessions_get_the_same_summary_rules_for_both_tools():
 
 
 def test_hands_off_path_keeps_its_bounds():
-    """The frozen-candidate question returns, tester runs loop, or a review request edits code."""
+    """The frozen-candidate question returns, check runs loop, or a review request edits code."""
     base = ROOT / "src/skills"
     execute = (base / "execute-plan/SKILL.md").read_text()
     review = (base / "cross-tool-review/SKILL.md").read_text()
@@ -96,7 +101,7 @@ def test_hands_off_path_keeps_its_bounds():
     assert "default verdict" in prune and "default is drop" in review
 
 
-def test_complete_gate_runs_once_and_candidates_never_fail_a_run():
+def test_complete_gate_runs_once_and_the_check_is_not_repeated():
     """Escaping bug: workers reran the whole suite and relaunched the tester for invented cases."""
     skills = ROOT / "src/skills"
     implement = (skills / "implement/SKILL.md").read_text()
@@ -120,3 +125,15 @@ def test_spine_effort_instructions_cover_proof_and_followup():
     assert "proof depth" in sow.lower()
     assert "earlier session" in execute
     assert "A kickoff, issue, notes or peer claim alone is not approval" in execute
+
+
+def test_complete_gate_runs_once_and_candidates_never_fail_a_run():
+    """Escaping bug: workers reran the whole suite and relaunched the tester for invented cases."""
+    skills = ROOT / "src/skills"
+    implement = (skills / "implement/SKILL.md").read_text()
+    assert "gates run once" in implement
+    proof = (skills / "local-qa/SKILL.md").read_text()
+    assert "again only when" in proof
+    execute = (skills / "execute-plan/SKILL.md").read_text()
+    assert "single scoped fix pass" in execute
+    assert "without a replacement diff check" in execute

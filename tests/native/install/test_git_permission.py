@@ -1,7 +1,9 @@
-"""Installed Codex Git policy keeps agent writes behind native approval."""
+"""Installed Codex Git policy asks before agent writes, and shows no prompt in bypass."""
 
 import json
 import subprocess
+
+import pytest
 
 from tests.integration.install.installer_helpers import prepared
 from tests.native.install.discovery_fixture import CODEX
@@ -12,9 +14,12 @@ def _decision(base, argv):
     return json.loads(result.stdout)["decision"]
 
 
-def test_deny_prompt_wins_over_saved_allow_without_prompting_read_only_git(tmp_path):
-    """Bug: a broad home allow bypasses deny, or the project policy prompts harmless Git reads."""
-    installed = prepared(tmp_path, "deny")
+@pytest.mark.parametrize("unattended", [False, True])
+def test_commit_deny_session_prompts_only_when_attended_and_allows_git_reads(tmp_path, unattended):
+    """Bug: a broad home allow bypasses deny, a prompt rule shows a menu in bypass, or the project
+    policy blocks Git reads. Under commit deny in bypass the agreement states the operator's order.
+    """
+    installed = prepared(tmp_path, "deny", unattended=unattended)
     saved = tmp_path / "saved.rules"
     saved.write_text('prefix_rule(pattern=["git"], decision="allow")\n')
     base = [
@@ -32,6 +37,8 @@ def test_deny_prompt_wins_over_saved_allow_without_prompting_read_only_git(tmp_p
             ["git", command, "example"],
             ["git", "-C", str(installed.workspace), command, "example"],
         ):
-            assert _decision(base, argv) == "prompt"
+            assert _decision(base, argv) == ("allow" if unattended else "prompt")
+    rules = installed.workspace / ".codex/rules/git-permission.rules"
+    assert ('decision="prompt"' in rules.read_text()) != unattended
     for command in ("status", "diff", "add"):
         assert _decision(base, ["git", command, "example"]) == "allow"
