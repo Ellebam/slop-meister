@@ -51,7 +51,7 @@ The HA role adds only `tailscale serve --bg --https=443 http://127.0.0.1:8123`. 
 
 HA manages HTTP proxy trust in its UI. In Settings, System, Network, HTTP server, enable forwarded-header trust for the exact proxy peer. With Docker bridge networking this can be the bridge gateway rather than loopback. Read the gateway with `docker inspect homeassistant` and compare it with the proxy address HA reports. Trust only the verified gateway address as a `/32`, never the entire bridge subnet. Save, wait for restart, test the HTTPS login and confirm the change within HA's confirmation window. An unconfirmed change reverts. If the observed peer differs, diagnose it before granting trust.
 
-[The example tailnet policy](tailnet-policy.example.json) admits only the selected operator and workstation tag to HTTPS 443, 8443 and 8445. It denies other users and the raw backends. Replace the example logins and merge these narrow grants and tests into the existing policy through Tailscale's editor. Preserve unrelated rules and run the provider's policy validation. This example is not a replacement for an existing full policy and adds no SSH or desktop access.
+[The example tailnet policy](tailnet-policy.example.json) admits only the selected operator and workstation tag to HTTPS 443, 8443, 8444 and 8445. It denies other users and the raw backends. Replace the example logins and merge these narrow grants and tests into the existing policy through Tailscale's editor. Preserve unrelated rules and run the provider's policy validation. This example is not a replacement for an existing full policy and adds no SSH or desktop access.
 
 ## Home Assistant approval route
 
