@@ -57,21 +57,16 @@ def _prompt(args: argparse.Namespace) -> str:
 def _config(args: argparse.Namespace, direction: ReviewDirection) -> ReviewerConfig:
     config = load_config()
     tool = "claude" if direction == ReviewDirection.CODEX_TO_CLAUDE else "codex"
-    updates = {
-        f"{tool}_{key}": value
-        for key, value in (("model", args.model), ("effort", args.effort))
-        if value
-    }
-    chosen = dataclasses.replace(config, **updates)
-    model, effort = chosen.for_direction(direction)
-    # An independent review always runs on the strong tier, judged by the committed defaults.
-    if config.tier_of(model) != "strong" or effort not in STRONG_EFFORTS:
+    default, default_effort = config.tier(tool, "default")
+    model, effort = args.model or default, args.effort or default_effort
+    # An independent review always runs on the tool's default model, judged by the defaults file.
+    if model != default or effort not in STRONG_EFFORTS:
         raise _refuse(
-            f"a review runs on the strong tier, got model '{model}' and effort '{effort}'; "
-            f"use a strong model from {DEFAULT_CONFIG_PATH.name} and effort "
-            + ", ".join(STRONG_EFFORTS)
+            f"a review runs on the default model, got model '{model}' and effort '{effort}'; "
+            f"use {default} from {DEFAULT_CONFIG_PATH.name} and effort " + ", ".join(STRONG_EFFORTS)
         )
-    return chosen
+    terms = {**config.terms, "default": {**config.terms["default"], tool: (model, effort)}}
+    return dataclasses.replace(config, terms=terms)
 
 
 def _refuse(message: str) -> CrossToolReviewError:

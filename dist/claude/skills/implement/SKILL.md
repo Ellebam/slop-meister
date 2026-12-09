@@ -65,6 +65,7 @@ In scoped fix-pass mode, prove the edited lines with every affected suite and ac
 ## Rules
 
 - Don't be sloppy. Read the whole error, check the whole diff, run every check the change affects, and put real output behind every claim you record.
+- A read-only sweep's subagent call names the cheapest model by default ([swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session)).
 - The plan is the spec. If you disagree with it, raise it, do not silently diverge.
 - Read before you write. No exceptions.
 - If a required edit touches a file within 5 percent of its applicable cap or above it, split the file or ask the operator. Never compress or delete unrelated text to make room.

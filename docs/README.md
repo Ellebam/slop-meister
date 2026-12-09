@@ -68,7 +68,7 @@ The [review consent](review-consent.md), [issue ownership](issue-claims.md) and 
 | Where are command decisions defined and enforced? | [Permission contract](permissions.md) |
 | How are ports and resources kept apart? | [Slots](slots.md) |
 | Who owns each part of an agent machine? | [Agent machines](agent-hosts.md) |
-| Where are plots and the default models declared? | [Plot declarations](plot-shape.md#declaration) and [default models](../slopmeister/review/defaults.toml) |
+| Where are plots and the default, advanced and light models declared? | [Plot declarations](plot-shape.md#declaration) and [default models](../slopmeister/review/defaults.toml) |
 
 ## Find a procedure
 

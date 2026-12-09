@@ -175,7 +175,7 @@ def test_slot_retry_keeps_the_tier_options(tmp_path):
     """Bug: the tier's own effort counts as a native argument, so the retry line loses the
     task kind and the override, and the retried worker starts on the wrong tier."""
     world, repo, _ = _world(tmp_path)
-    tail = ["--kind", "routine", "--tier", "strong", "needs design judgment"]
+    tail = ["--kind", "routine", "--tier", "default", "needs design judgment"]
     result = launch(
         world, str(repo), "example-app", "example-app-9-x", *tail, kickoff=SPINE, ok=False
     )
@@ -188,7 +188,7 @@ def test_slot_retry_redacts_the_tier_reason(tmp_path):
     """Bug: the retry line repeats a credential typed into the override reason."""
     world, repo, _ = _world(tmp_path)
     secret = "ghp_" + "a1B2" * 9
-    tail = ["--tier", "strong", f"token {secret} failed"]
+    tail = ["--tier", "default", f"token {secret} failed"]
     result = launch(
         world, str(repo), "example-app", "example-app-9-x", *tail, kickoff=SPINE, ok=False
     )

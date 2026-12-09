@@ -117,6 +117,7 @@ def _validate_target(data: dict, plot: dict, path: Path) -> dict:
             "mcp_servers",
             "night_mode",
             "cheap_tier",
+            "light_tier",
             "unattended",
         },
         (path, "target"),
@@ -127,7 +128,9 @@ def _validate_target(data: dict, plot: dict, path: Path) -> dict:
     if "night_mode" in target:
         enum(target["night_mode"], ("off",), (path, "target.night_mode"))
     if "cheap_tier" in target:
-        enum(target["cheap_tier"], ("on",), (path, "target.cheap_tier"))
+        fail(path, "target.cheap_tier", "renamed, use target.light_tier")
+    if "light_tier" in target:
+        enum(target["light_tier"], ("on",), (path, "target.light_tier"))
     # Sessions ask before commands by default, the plot opts in to bypass mode and the grant.
     if "unattended" in target and target["unattended"] is not True:
         fail(path, "target.unattended", "must be boolean true when set")

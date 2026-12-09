@@ -72,7 +72,10 @@ def _read_dir_args(workspace, prompt, directories):
     return args
 
 
-def test_model_and_effort_override_only_the_reviewer(monkeypatch, tmp_path):
+CLAUDE_DEFAULT = DEFAULTS["default"]["claude"]
+
+
+def test_effort_override_changes_only_the_reviewer(monkeypatch, tmp_path):
     workspace = _ready(monkeypatch, tmp_path)
     seen = {}
 
@@ -81,29 +84,35 @@ def test_model_and_effort_override_only_the_reviewer(monkeypatch, tmp_path):
         return CLEAN
 
     monkeypatch.setattr(cli, "run_review", run)
-    assert cli.main(_args(workspace, "--model", "claude-fable-5-2", "--effort", "xhigh")) == 0
+    tail = ("--model", CLAUDE_DEFAULT["model"], "--effort", "xhigh")
+    assert cli.main(_args(workspace, *tail)) == 0
     assert isinstance(seen["config"], ReviewerConfig)
-    assert seen["config"].claude_model == "claude-fable-5-2"
-    assert seen["config"].claude_effort == "xhigh"
+    assert seen["config"].for_direction(seen["direction"]) == (CLAUDE_DEFAULT["model"], "xhigh")
 
 
 @pytest.mark.parametrize(
     "tail",
-    [["--model", "claude-sonnet-5-5"], ["--model", "claude-made-up"], ["--effort", "medium"]],
+    [
+        ["--model", DEFAULTS["advanced"]["claude"]["model"]],
+        ["--model", DEFAULTS["light"]["claude"]["model"]],
+        ["--model", "claude-made-up"],
+        ["--effort", "medium"],
+    ],
 )
-def test_review_refuses_a_reviewer_below_the_strong_tier(monkeypatch, tmp_path, capsys, tail):
-    """Bug: an independent review runs on the cheap model, an unlisted one or a low effort."""
+def test_review_refuses_any_reviewer_but_the_default_model(monkeypatch, tmp_path, capsys, tail):
+    """Bug: an independent review runs on the advanced or light model, an unlisted one or a low
+    effort, although reviews always use the tool's default model."""
     workspace = _ready(monkeypatch, tmp_path)
     monkeypatch.setattr(cli, "run_review", lambda *args, **kwargs: pytest.fail("review started"))
     assert cli.main(_args(workspace, *tail)) != 0
-    assert "a review runs on the strong tier" in capsys.readouterr().out
+    assert "a review runs on the default model" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
     "tail, expected",
     [
-        (["--model", "claude-fable-5-2"], ("claude-fable-5-2", DEFAULTS["claude"]["effort"])),
-        (["--effort", "xhigh"], (DEFAULTS["claude"]["model"], "xhigh")),
+        (["--model", CLAUDE_DEFAULT["model"]], (CLAUDE_DEFAULT["model"], CLAUDE_DEFAULT["effort"])),
+        (["--effort", "xhigh"], (CLAUDE_DEFAULT["model"], "xhigh")),
     ],
 )
 def test_single_axis_override_keeps_the_other_default(monkeypatch, tmp_path, tail, expected):
@@ -112,12 +121,12 @@ def test_single_axis_override_keeps_the_other_default(monkeypatch, tmp_path, tai
     seen = {}
 
     def run(direction, target, *, runner, config):
-        seen["config"] = config
+        seen.update(direction=direction, config=config)
         return CLEAN
 
     monkeypatch.setattr(cli, "run_review", run)
     assert cli.main(_args(workspace, *tail)) == 0
-    assert (seen["config"].claude_model, seen["config"].claude_effort) == expected
+    assert seen["config"].for_direction(seen["direction"]) == expected
 
 
 def test_help_has_no_caller_controlled_identity_or_collection(capsys):

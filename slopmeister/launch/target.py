@@ -64,7 +64,7 @@ def policy(launch: Launch) -> None:
     except (ValueError, OSError) as error:
         raise plain(str(error)) from error
     target = declared.get("target", {})
-    launch.cheap_allowed = target.get("cheap_tier") == "on"
+    launch.light_allowed = target.get("light_tier") == "on"
     launch.unattended = target.get("unattended") is True
     repository = target.get("repository", {})
     if launch.tool == "opencode" and repository:

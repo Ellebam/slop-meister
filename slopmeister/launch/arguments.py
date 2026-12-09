@@ -17,7 +17,7 @@ USAGE = (
     "[--weekly-update | --weekly-housekeeping] "
     "[--proof-for <name>] [--managed-by [<env>:]bot:<name>] "
     "[--tool claude|codex|opencode] "
-    "[--host <alias>] [--model <model> | [--kind <kind>] [--tier strong|cheap <reason>]] "
+    "[--host <alias>] [--model <model> | [--kind <kind>] [--tier default|light <reason>]] "
     "[--repository <path>] "
     "[--push-branch <main-checkout> <branch>] "
     "[--issue <n> | --issue-id <n> | --note <path>] [-- <extra tool args>]"
@@ -103,7 +103,7 @@ def _tier(launch: Launch, args: list[str]) -> int:
     if len(args) < 3:
         raise usage()
     if not args[1]:
-        raise die("--tier must be strong or cheap, got ''")
+        raise die("--tier must be default or light, got ''")
     launch.tier, launch.tier_reason = args[1], args[2]
     return 3
 

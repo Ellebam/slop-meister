@@ -54,8 +54,8 @@ The launcher accepts individual Codex `mcp_servers.<name>.enabled=false` overrid
 
 Selected reads need real sessions, because a scripted model cannot show that a worker reads on the first try. Use a sample plot declaration kept outside the repository that selects `jira-read` and `confluence-read`, with the machine-local sample profile. Run proof sessions with `--proof-for` from a worktree of the pushed branch on each workstation. Each row is one fresh session that runs one `--issue` read and one Confluence page or search read with no human input:
 
-- Codex `gpt-6.2-sol` and `gpt-6.1-terra`, reasoning high.
-- Claude Code `claude-opus-5-5` and `claude-sonnet-5-5`, effort high.
+- Codex, default and light model, reasoning high.
+- Claude Code, default and light model, effort high.
 
 Run all four rows on each workstation. Record the session record and success code only, never provider content. The matrix never runs in `task check` or CI.
 

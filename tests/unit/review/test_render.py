@@ -174,7 +174,7 @@ def _missing_runner(argv, *, cwd=None, env=None, stdin_text=None):
 def test_cli_broken_config_renders_blocked_gate(tmp_path: Path, monkeypatch, capsys):
     """Escaping bug: a broken defaults file surfaces as a traceback instead of a gate."""
     broken = tmp_path / "c.toml"
-    broken.write_text('[codex]\nmodel = "m"\n', encoding="utf-8")
+    broken.write_text('[default.claude]\nmodel = "m"\n', encoding="utf-8")
     monkeypatch.setattr(config_module, "DEFAULT_CONFIG_PATH", broken)
     module = canned_cli(monkeypatch, tmp_path)
     result = module.main(
@@ -192,7 +192,7 @@ def test_cli_broken_config_renders_blocked_gate(tmp_path: Path, monkeypatch, cap
     assert result == 1
     assert "**Status:** BLOCKED" in out
     assert "**Category:** `START_PRECONDITION`" in out
-    assert "[codex].effort" in out
+    assert "[default.claude].effort" in out
 
 
 def test_cli_missing_binary_renders_blocked_gate(monkeypatch, tmp_path: Path, capsys):

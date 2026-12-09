@@ -222,7 +222,7 @@ def _route(sessions: list[Session], tier_of) -> str:
     helpers = any(
         s.edited
         and s.role == "subagent"
-        and any(tier_of(q.model or "") == "cheap" for q in s.requests)
+        and any(tier_of(q.model or "") == "light" for q in s.requests)
         for s in sessions
     )
     used = [name for name, on in (("goal", goal), ("helpers", helpers)) if on]

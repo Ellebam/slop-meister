@@ -22,12 +22,15 @@ def test_service_actions_require_an_explicit_unique_declaration(actions):
     assert result["target"]["service_actions"] == actions
 
 
-def test_cheap_tier_is_on_or_absent():
-    """Bug: a typo such as off or yes reads as an allowance for the cheap model tier."""
-    assert validate(change("target.cheap_tier", "on"), PATH)["target"]["cheap_tier"] == "on"
+def test_light_tier_is_on_or_absent():
+    """Bug: a typo such as off or yes reads as an allowance for the light model tier, or a plot
+    that still names the former key loses its tier without a word."""
+    assert validate(change("target.light_tier", "on"), PATH)["target"]["light_tier"] == "on"
     for bad in ("off", "yes", True):
-        with pytest.raises(ValueError, match=r"target\.cheap_tier"):
-            validate(change("target.cheap_tier", bad), PATH)
+        with pytest.raises(ValueError, match=r"target\.light_tier"):
+            validate(change("target.light_tier", bad), PATH)
+    with pytest.raises(ValueError, match=r"target\.cheap_tier: renamed, use target\.light_tier"):
+        validate(change("target.cheap_tier", "on"), PATH)
 
 
 @pytest.mark.parametrize(

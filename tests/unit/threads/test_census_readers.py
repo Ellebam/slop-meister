@@ -78,7 +78,7 @@ def test_codex_mirror_zero_and_unknown_are_not_the_same(tmp_path):
 
 
 def test_cell_names_the_tier_of_its_model(tmp_path):
-    """Bug: the weekly reader cannot split tokens by tier, or a made-up model counts as strong."""
+    """Bug: the weekly reader cannot split tokens by tier, or a made-up model counts as default."""
     rows = [
         {"type": "session_meta", "payload": {"cwd": "/scratch/sample-task"}},
         {"type": "turn_context", "payload": {"model": "gpt-6.1-terra"}},
@@ -92,8 +92,8 @@ def test_cell_names_the_tier_of_its_model(tmp_path):
     interval = Interval(stamp("2026-10-03T00:00:00Z"), stamp("2026-11-08T00:00:00Z"))
     cells = report.cells([session], interval, "local", set())
     assert {cell["model"]: cell["tier"] for cell in cells} == {
-        "gpt-6.1-terra": "cheap",
-        "gpt-6.2-sol": "strong",
+        "gpt-6.1-terra": "light",
+        "gpt-6.2-sol": "default",
         "gpt-sample": "other",
     }
 
@@ -251,8 +251,8 @@ def test_codex_review_prompts_are_not_operator_messages(tmp_path):
     }
 
 
-def test_task_route_needs_a_goal_kickoff_or_a_cheap_edit_helper(tmp_path):
-    """Bug: the task route counts malformed goals, read-only sweeps or strong edits as goal work."""
+def test_task_route_needs_a_goal_kickoff_or_a_light_edit_helper(tmp_path):
+    """Bug: the task route counts malformed goals, read-only sweeps or default-model edits."""
     usage = {"input_tokens": 1, "output_tokens": 1}
     stamp_at = "2026-10-05T00:00:00Z"
 

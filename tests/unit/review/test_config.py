@@ -10,7 +10,7 @@ from slopmeister.review.command import (
     build_review_command,
 )
 import slopmeister.review.config as config_module
-from slopmeister.review.config import ReviewerConfig, load_config
+from slopmeister.review.config import TOOLS, ReviewerConfig, load_config
 from slopmeister.review.prompt import ReviewTarget
 from slopmeister.review.schema import (
     CrossToolReviewError,
@@ -22,16 +22,23 @@ from tests.support.review_helpers import (
     canned_cli,
 )
 
-STRONG = '[codex]\nmodel = "m"\neffort = "high"\n[claude]\nmodel = "m"\neffort = "high"\n'
+TABLES = [f"{term}.{tool}" for term in ("default", "advanced", "light") for tool in TOOLS]
+
+
+def terms_toml(*, skip: str = "", **models: str) -> str:
+    """Every term table with model m, a named table with its own model, one table left out."""
+    return "".join(
+        f'[{name}]\nmodel = "{models.get(name.replace(".", "_"), "m")}"\neffort = "high"\n'
+        for name in TABLES
+        if name != skip
+    )
 
 
 def test_config_file_values_reach_reviewer_argv(tmp_path: Path):
     """Escaping bug: a model bump in the data file is silently ignored and the old model reviews."""
     config_path = tmp_path / "defaults.toml"
     config_path.write_text(
-        '[codex]\nmodel = "codex-bumped"\neffort = "xhigh"\n\n'
-        '[claude]\nmodel = "claude-bumped"\neffort = "medium"\n',
-        encoding="utf-8",
+        terms_toml(default_codex="codex-bumped", default_claude="claude-bumped"), encoding="utf-8"
     )
     config = load_config(config_path)
     target = ReviewTarget(prompt="Review.")
@@ -40,33 +47,35 @@ def test_config_file_values_reach_reviewer_argv(tmp_path: Path):
     Path(codex_argv[codex_argv.index("--output-schema") + 1]).unlink(missing_ok=True)
 
     assert codex_argv[codex_argv.index("--model") + 1] == "codex-bumped"
-    assert "model_reasoning_effort='xhigh'" in codex_argv
+    assert "model_reasoning_effort='high'" in codex_argv
     assert claude_argv[claude_argv.index("--model") + 1] == "claude-bumped"
-    assert claude_argv[claude_argv.index("--effort") + 1] == "medium"
+    assert claude_argv[claude_argv.index("--effort") + 1] == "high"
 
 
-def test_committed_config_carries_both_reviewers():
-    """Escaping bug: the committed defaults file loses a key and every review is blocked."""
+def test_committed_config_carries_every_term_of_every_tool():
+    """Escaping bug: the committed defaults file loses a term and a review or launch starts on
+    the wrong model or not at all."""
     config = load_config()
-    assert config == ReviewerConfig(
-        codex_model=DEFAULTS["codex"]["model"],
-        codex_effort=DEFAULTS["codex"]["effort"],
-        claude_model=DEFAULTS["claude"]["model"],
-        claude_effort=DEFAULTS["claude"]["effort"],
-        cheap={tool: tuple(DEFAULTS["cheap"][tool].values()) for tool in ("codex", "claude")},
-        kinds=DEFAULTS["kinds"],
-        strong=frozenset(DEFAULTS["strong"]),
-    )
+    expected = {
+        term: {tool: tuple(DEFAULTS[term][tool].values()) for tool in DEFAULTS[term]}
+        for term in ("default", "advanced", "light")
+    }
+    assert config == ReviewerConfig(expected, DEFAULTS["kinds"], DEFAULTS["cheapest"])
+    assert all(set(config.terms[term]) == set(TOOLS) for term in ("default", "advanced", "light"))
 
 
-def test_committed_config_sorts_models_into_tiers():
-    """Bug: a cheap model counts as strong for a review, or the weekly count misfiles a model."""
+def test_committed_config_sorts_models_into_terms():
+    """Bug: an advanced or light model counts as the default for a review, or the weekly count
+    misfiles a model."""
     config = load_config()
-    assert config.tier("claude", "cheap") == ("claude-sonnet-5-5", "high")
-    assert config.tier("codex", "strong") == (DEFAULTS["codex"]["model"], "high")
-    names = ("claude-sonnet-5-5", "gpt-6.1-terra", "claude-opus-5-5", "claude-fable-5-2", "x")
+    assert config.tier("claude", "light") == ("claude-sonnet-5-5", "high")
+    assert config.tier("codex", "default") == (DEFAULTS["default"]["codex"]["model"], "high")
+    names = (
+        "claude-sonnet-5-5", "gpt-6.1-terra", "claude-opus-5-5", "claude-fable-5-2",
+        "claude-haiku-5-5", "gpt-6-luna", "x",
+    )  # fmt: skip
     assert [config.tier_of(name) for name in names] == [
-        "cheap", "cheap", "strong", "strong", "other",
+        "light", "light", "default", "advanced", "cheapest", "cheapest", "other",
     ]  # fmt: skip
 
 
@@ -85,26 +94,14 @@ def test_cheapest_tier_reaches_both_tools():
 @pytest.mark.parametrize(
     "toml_text, match",
     [
-        ("", r"lacks \[codex\]\.model"),
-        (
-            '[codex]\nmodel = "m"\neffort = "high"\n[claude]\neffort = "high"\n',
-            r"lacks \[claude\]\.model",
-        ),
-        ('[codex]\nmodel = ""\neffort = "high"\n', r"lacks \[codex\]\.model"),
-        ('[codex]\nmodel = 3\neffort = "high"\n', r"lacks \[codex\]\.model"),
+        ("", r"lacks \[default\.claude\]\.model"),
+        (terms_toml(skip="advanced.claude"), r"lacks \[advanced\.claude\]\.model"),
+        (terms_toml(skip="light.codex"), r"lacks \[light\.codex\]\.model"),
+        (terms_toml(default_codex=""), r"lacks \[default\.codex\]\.model"),
+        ('[default.claude]\nmodel = 3\neffort = "high"\n', r"lacks \[default\.claude\]\.model"),
         ("not toml [", "not valid TOML"),
-        (
-            STRONG + '[cheap.codex]\nmodel = "c"\neffort = "high"\n',
-            r"lacks \[cheap\.claude\]\.model",
-        ),
-        (
-            STRONG + '[kinds]\nroutine = "medium"\n',
-            "strong or cheap tier",
-        ),
-        (
-            'strong = "one"\n' + STRONG,
-            "strong list",
-        ),
+        (terms_toml() + '[kinds]\nroutine = "cheapest"\n', "default or light tier"),
+        (terms_toml() + '[kinds]\nplanning = "advanced"\n', "default or light tier"),
     ],
 )
 def test_load_config_fails_closed_naming_the_missing_key(
@@ -146,4 +143,5 @@ def test_default_config_path_is_anchored_beside_the_cli(tmp_path: Path, monkeypa
         == 0
     )
     err = capsys.readouterr().err
-    assert f"model={DEFAULTS['claude']['model']} effort={DEFAULTS['claude']['effort']}" in err
+    claude = DEFAULTS["default"]["claude"]
+    assert f"model={claude['model']} effort={claude['effort']}" in err

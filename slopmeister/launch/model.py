@@ -94,7 +94,7 @@ class Launch:
     kind: str = ""
     tier: str = ""
     tier_reason: str = ""
-    cheap_allowed: bool = False
+    light_allowed: bool = False
     unattended: bool = False
     extra: list[str] = field(default_factory=list)
     repositories: list[str] = field(default_factory=list)

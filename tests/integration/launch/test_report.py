@@ -139,7 +139,7 @@ TIERS = {
     "default": ("claude", ("--kind", "routine"), "claude-sonnet-5-5", ""),
     "override": (
         "codex",
-        ("--kind", "routine", "--tier", "strong", "needs design judgment"),
+        ("--kind", "routine", "--tier", "default", "needs design judgment"),
         "gpt-6.2-sol",
         "needs design judgment",
     ),
@@ -151,11 +151,11 @@ def test_kind_launch_reports_and_keeps_its_tier(tmp_path, monkeypatch, capfd, ca
     """Bug: a bot's task kind never reaches the started worker, or the weekly reader finds no
     record of the tier and the override reason."""
     tool, options, model, reason = case
-    tier = "strong" if reason else "cheap"
+    tier = "default" if reason else "light"
     lines = [f"  tier: {tier} (kind routine)"] + ([f'  tier reason: "{reason}"'] if reason else [])
     world, _, _ = _world(tmp_path, monkeypatch, tool, model)
     declaration = tmp_path / "declared/example-client/plot.toml"
-    declaration.write_text(declaration.read_text() + 'cheap_tier = "on"\n')
+    declaration.write_text(declaration.read_text() + 'light_tier = "on"\n')
     try:
         assert (
             launch_here(

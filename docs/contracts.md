@@ -45,7 +45,7 @@ Use the [dispatcher procedure](../src/skills/plot-session/dispatcher.md) to prep
 Every spine kickoff a bot writes, as dispatcher or manager, carries one Goal block. A kickoff the operator writes may carry one. The block is a `Goal:` line with the outcome, the next line `Done when:`, then one `- ` line per check. An indented line continues the entry above it.
 
 ```markdown
-Goal: a strong worker can hand mechanical edits to cheap helpers.
+Goal: a default-tier worker can hand mechanical edits to light helpers.
 Done when:
 - `task kickoff:check -- - < kickoff.md` prints `kickoff adheres:`.
 - `swarm-mode.md` names the file list and the full diff read,

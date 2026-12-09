@@ -60,7 +60,7 @@ none = true
 | `mcp_servers` | Optional `[target.mcp_servers.<name>]` tables, each exactly `command` and `args`, which launched Claude sessions of this plot load beside strict MCP and Codex sessions read as optional servers from the delivered `.codex/config.toml`. Pin package versions. A plot with a write action cannot declare one. |
 | `unattended` | Optional. `true` starts the plot's sessions in bypass mode, except the standing dispatcher, see [ask-first and unattended plots](permissions.md). Omitted, they ask first. |
 | `night_mode` | Optional. In an unattended plot, when omitted, each session of the plot except the standing dispatcher, a proof session or a weekly housekeeping session has the operator's standing [Night mode](../src/skills/plot-session/night-mode.md) grant for its own task from launch, with the same limits and end. `off` means a grant comes only from the operator's message. |
-| `cheap_tier` | Optional. `on` allows the cheap model tier of [Swarm mode](../src/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the strong tier. |
+| `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../src/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |
 | `[plot] seed` | `true` records that outside configuration was reviewed into Slopmeister. It changes nothing at runtime. |
 

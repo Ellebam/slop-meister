@@ -177,9 +177,8 @@ def select(launch: Launch) -> None:
     saved = _saved_tail(launch) if launch.redispatch and missing and not launch.tier else []
     chosen: list[str] = []
     for setting in missing:
-        value = getattr(config, f"{launch.tool}_{setting}")
-        if launch.tier:
-            value = config.tier(launch.tool, launch.tier)[1]
+        index = 0 if setting == "model" else 1
+        value = config.tier(launch.tool, launch.tier or "default")[index]
         chosen += arguments.selector(launch.tool, saved, setting) or native(
             launch.tool, setting, value
         )

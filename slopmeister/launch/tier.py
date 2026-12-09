@@ -13,7 +13,7 @@ from slopmeister.review.config import TIERS, ReviewerConfig, load_config
 from slopmeister.review.redact import redact
 
 REASON_LIMIT = 200
-NEVER_CHEAP = ("review", "testing")
+NEVER_LIGHT = ("review", "testing")
 
 
 def _refusal(launch: Launch, config: ReviewerConfig) -> str:
@@ -29,7 +29,7 @@ def _refusal(launch: Launch, config: ReviewerConfig) -> str:
         ),
         (
             bool(launch.tier) and launch.tier not in TIERS,
-            f"--tier must be strong or cheap, got '{launch.tier}'",
+            f"--tier must be default or light, got '{launch.tier}'",
         ),
         (
             bool(launch.tier)
@@ -45,24 +45,24 @@ def _refusal(launch: Launch, config: ReviewerConfig) -> str:
         ),
         (
             launch.redispatch and bool(launch.kind),
-            "a redispatch keeps the saved model, --kind is refused; only --tier strong <reason> "
+            "a redispatch keeps the saved model, --kind is refused; only --tier default <reason> "
             "moves a worker up",
         ),
     )
     return next((message for failed, message in checks if failed), "")
 
 
-def _strong_only(launch: Launch) -> str:
-    """Why this launch cannot start on the cheap tier, empty when it can."""
+def _default_only(launch: Launch) -> str:
+    """Why this launch cannot start on the light tier, empty when it can."""
     checks = (
-        (launch.kind in NEVER_CHEAP, "a review or a test of a result runs on the strong tier"),
-        (bool(launch.proof_for), "a proof session tests a result on the strong tier"),
+        (launch.kind in NEVER_LIGHT, "a review or a test of a result runs on the default tier"),
+        (bool(launch.proof_for), "a proof session tests a result on the default tier"),
         (
             launch.weekly_update or launch.weekly_housekeeping,
-            "a weekly session runs on the strong tier",
+            "a weekly session runs on the default tier",
         ),
         (launch.redispatch, "a redispatch never moves a worker down"),
-        (not launch.cheap_allowed, f"plot {launch.plot} does not allow the cheap tier"),
+        (not launch.light_allowed, f"plot {launch.plot} does not allow the light tier"),
     )
     return next((message for failed, message in checks if failed), "")
 
@@ -80,11 +80,11 @@ def apply(launch: Launch) -> None:
     override = launch.tier
     launch.tier_reason = redact(launch.tier_reason.strip())
     wanted = override or config.kinds[launch.kind]
-    if wanted == "cheap" and (blocked := _strong_only(launch)):
+    if wanted == "light" and (blocked := _default_only(launch)):
         if override:
-            raise die(f"--tier cheap is refused, {blocked}")
-        print(f"plot-session: {blocked}, kind {launch.kind} starts on the strong tier")
-        wanted = "strong"
+            raise die(f"--tier light is refused, {blocked}")
+        print(f"plot-session: {blocked}, kind {launch.kind} starts on the default tier")
+        wanted = "default"
     launch.tier = wanted
     launch.model = config.tier(launch.tool, wanted)[0]
     launch.model_set = True

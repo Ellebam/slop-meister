@@ -17,20 +17,20 @@ From each output take:
 
 ## Tiers
 
-Each cell names the `tier` of its model, `strong`, `cheap` or `other` for a model outside both, as [Swarm mode](../plot-session/swarm-mode.md) defines them. Sum input and output tokens per tier and week over both hosts.
+Each cell names the `tier` of its model, `default`, `advanced`, `light`, `cheapest` or `other`, as [Swarm mode](../plot-session/swarm-mode.md) defines them. Sum input and output tokens per tier and week over both hosts, and report each tier's input share.
 
-A delivery is cheap when a launch record with the cheap tier names its head branch. Run the first command from the main checkout on this host. Request the second in the census peer mail to the paired host. The second prints only branches of the slopmeister plot whose names start with that plot, because a branch of another plot can be a field fact. The split of other plots' deliveries on the paired host is `not read`.
+A delivery is light when a launch record with the light tier names its head branch. Records written before the rename name that tier `cheap`. Run the first command from the main checkout on this host. Request the second in the census peer mail to the paired host. The second prints only branches of the slopmeister plot whose names start with that plot, because a branch of another plot can be a field fact. The split of other plots' deliveries on the paired host is `not read`.
 
 ```bash
-find tmp/plot-session -name '*.tier' -exec jq -r 'select(.tier == "cheap") | .branches[]' {} +
-find tmp/plot-session -name 'slopmeister-*.tier' -exec jq -r 'select(.tier == "cheap") | .branches[] | select(startswith("slopmeister-"))' {} +
+find tmp/plot-session -name '*.tier' -exec jq -r 'select(.tier == "light" or .tier == "cheap") | .branches[]' {} +
+find tmp/plot-session -name 'slopmeister-*.tier' -exec jq -r 'select(.tier == "light" or .tier == "cheap") | .branches[] | select(startswith("slopmeister-"))' {} +
 ```
 
-Every other delivery counts as strong. A host that did not answer makes the split `not read`.
+Every other delivery counts as default. A host that did not answer makes the split `not read`.
 
 ## Routes
 
-A route says how a delivery of the slopmeister plot was worked. The census `tasks` field has one row per task workspace of that plot only, with its `start`, its `input` and `output` tokens over every request read, and its `route`. `goal` means the kickoff carried a valid Goal block, as `docs/contracts.md` describes it. `helpers` means a subagent on the cheap tier made an edit with its file edit tool, as [Swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session) defines it. `goal+helpers` means both and `plain` means neither. Code mode has no signal yet and is `not recorded`.
+A route says how a delivery of the slopmeister plot was worked. The census `tasks` field has one row per task workspace of that plot only, with its `start`, its `input` and `output` tokens over every request read, and its `route`. `goal` means the kickoff carried a valid Goal block, as `docs/contracts.md` describes it. `helpers` means a subagent on the light model made an edit with its file edit tool, as [Swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session) defines it. `goal+helpers` means both and `plain` means neither. Code mode has no signal yet and is `not recorded`.
 
 The baseline is the fixed week from 2026-11-15T18:00:00Z to 2026-11-22T18:00:00Z, the last full week before the first route launch. Run the census a second time on each host with `--since 2026-11-15T18:00:00Z` and the same `--until`, and keep only `tasks`. Ask the paired host for that `tasks` field in the same census peer mail.
 

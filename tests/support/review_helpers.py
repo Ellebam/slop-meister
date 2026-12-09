@@ -12,7 +12,9 @@ from slopmeister.review.process import CommandResult, project_child_env
 
 REPO_DIR = Path(__file__).resolve().parents[2]
 DEFAULTS = __import__("tomllib").loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
-CONFIG = ReviewerConfig("codex-model-x", "medium", "claude-model-x", "low")
+CONFIG = ReviewerConfig(
+    {"default": {"codex": ("codex-model-x", "medium"), "claude": ("claude-model-x", "low")}}
+)
 CLEAN_LENS = {
     "finding": None,
     "checks": ["secrets", "trust-boundary inputs"],
