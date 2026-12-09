@@ -4,7 +4,8 @@ import socket
 
 import pytest
 
-from slopmeister.session import board_service
+from slopmeister.session.decision_board import notice as board_notice
+from slopmeister.session.decision_board import service as board_service
 from tests.support.board import RUN
 
 ORCA = "/usr/bin/orca-example"
@@ -28,9 +29,9 @@ def test_notice_addresses_the_asking_run_by_its_stored_route(environment, route,
         ]
         return {"run": {"id": RUN, "legacy": 0, "coordinator_handle": "term_recipient"}}
 
-    monkeypatch.setattr(board_service, "_orca", lookup)
+    monkeypatch.setattr(board_notice, "_orca", lookup)
     target = "term_recipient" if environment else f"run:{RUN}"
-    command = board_service.notice(ORCA, {"number": 12, "run": RUN, "environment": environment})
+    command = board_notice.notice(ORCA, {"number": 12, "run": RUN, "environment": environment})
     assert command[: 3 + len(route) + 2] == [
         ORCA, "orchestration", "send", *route, "--to", target
     ]  # fmt: skip
@@ -46,12 +47,12 @@ def test_notice_addresses_the_asking_run_by_its_stored_route(environment, route,
 )
 def test_notice_mails_a_bot_by_its_address_without_a_run_lookup(environment, route, monkeypatch):
     """Orca refuses untyped bot mail, and a status mail runs as a bot turn with no reply."""
-    monkeypatch.setattr(board_service, "_orca", lambda command: pytest.fail("looked up a Run"))
-    command = board_service.notice(
-        ORCA, {"number": 7, "run": "bot:Dispatcher", "environment": environment}
+    monkeypatch.setattr(board_notice, "_orca", lambda command: pytest.fail("looked up a Run"))
+    command = board_notice.notice(
+        ORCA, {"number": 7, "run": "bot:Bobbin", "environment": environment}
     )
     assert command[: 3 + len(route) + 4] == [
-        ORCA, "orchestration", "send", *route, "--to", "bot:Dispatcher", "--type", "status"
+        ORCA, "orchestration", "send", *route, "--to", "bot:Bobbin", "--type", "status"
     ]  # fmt: skip
 
 
@@ -65,7 +66,7 @@ def test_notice_mails_a_bot_by_its_address_without_a_run_lookup(environment, rou
 )
 def test_notice_refuses_a_stored_value_that_would_add_an_argument(item):
     with pytest.raises(ValueError):
-        board_service.notice(ORCA, item)
+        board_notice.notice(ORCA, item)
 
 
 def test_failed_notice_keeps_the_answer_pending_and_waits_before_the_next_try(monkeypatch):
@@ -83,20 +84,20 @@ def test_failed_notice_keeps_the_answer_pending_and_waits_before_the_next_try(mo
         return outcomes.pop(0)
 
     monkeypatch.setattr(board_service, "call", call)
-    monkeypatch.setattr(board_service, "send_notice", sent)
-    monkeypatch.setattr(board_service.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(board_notice, "send_notice", sent)
+    monkeypatch.setattr(board_notice.time, "monotonic", lambda: clock[0])
     retry_at: dict[int, float] = {}
     settings = {"orca": ORCA}
 
     lifetime, peer = socket.socketpair()
     with lifetime, peer:
-        board_service.notify_once(settings, retry_at, lifetime)
+        board_notice.notify_once(settings, retry_at, lifetime)
         assert len(sends) == 1 and {"op": "delivered", "number": 5} not in requests
-        clock[0] += board_service.RETRY_SECONDS - 1
-        board_service.notify_once(settings, retry_at, lifetime)
+        clock[0] += board_notice.RETRY_SECONDS - 1
+        board_notice.notify_once(settings, retry_at, lifetime)
         assert len(sends) == 1, "the notice was sent again inside the waiting time"
         clock[0] += 2
-        board_service.notify_once(settings, retry_at, lifetime)
+        board_notice.notify_once(settings, retry_at, lifetime)
         assert len(sends) == 2 and requests[-1] == {"op": "delivered", "number": 5}
         assert retry_at == {}
 
@@ -115,8 +116,8 @@ def test_paired_notice_fails_without_sending_to_an_unverified_recipient(monkeypa
         calls.append(command)
         return {"run": run}
 
-    monkeypatch.setattr(board_service, "_orca", lookup)
-    assert not board_service.send_notice(ORCA, {"number": 2, "run": RUN, "environment": "mac"})
+    monkeypatch.setattr(board_notice, "_orca", lookup)
+    assert not board_notice.send_notice(ORCA, {"number": 2, "run": RUN, "environment": "mac"})
     assert len(calls) == 1 and calls[0][2] == "run-show"
 
 
@@ -127,7 +128,7 @@ def test_failed_delivery_reaches_the_service_journal_before_retry(monkeypatch):
         supervisor.setblocking(False)
         pending = {"number": 5, "run": RUN, "environment": ""}
         monkeypatch.setattr(board_service, "call", lambda *_: {"pending": [pending]})
-        monkeypatch.setattr(board_service, "send_notice", lambda *_: False)
+        monkeypatch.setattr(board_notice, "send_notice", lambda *_: False)
 
         def wait(readable, writable, exceptional, timeout):
             if timeout == 0:
@@ -135,5 +136,5 @@ def test_failed_delivery_reaches_the_service_journal_before_retry(monkeypatch):
             assert supervisor.recv(1024) == b"decision-board: notice for question 5 failed\n"
             return readable, [], []
 
-        monkeypatch.setattr(board_service.select, "select", wait)
-        board_service._notify_pending({"orca": ORCA}, sender)
+        monkeypatch.setattr(board_notice.select, "select", wait)
+        board_notice.notify_pending({"orca": ORCA}, sender)

@@ -1,0 +1,75 @@
+// Test only, never in the release list: a stand-in for the decision board and one Ikarus page beside it.
+// The stand-in speaks the data routes of Slopmeister's docs/board-data.md. It can drift from the real board, so decisions-real-board.test.mjs runs the real one.
+import http from 'node:http';
+import {mkdtemp, rm, realpath} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {chromium} from '../node_modules/@playwright/test/index.mjs';
+import {createServer} from './server.mjs';
+import {LiveState} from './live-state.mjs';
+import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
+
+// One open question in the shape the board sends. All data is invented.
+export const question = (number, extra = {}) => ({number, token: 'token-' + number, run: 'run_' + String(number).padStart(6, '0'), environment: 'mac', plot: 'fixture', title: 'Question ' + number,
+  context: '', recommendation: '', options: [], input: {type: 'single'}, table: null, actions: null, approve_all: false, posted: 1796342400 + number, ...extra});
+
+const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const shut = server => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); };
+
+// `origins` are the Ikarus addresses that may read and send. `requests` holds every request the board saw, `answers` the stored form body of each answered question.
+// `open` holds the open questions by number, and `closed` the outcome that the board gives for a question that left them: taken or removed. Without one it says gone. `refuse` holds the reason of one 400 reply for a question.
+export async function standInBoard(questions, origins = []) {
+  const open = new Map(questions.map(q => [q.number, q])), closed = new Map(), refuse = new Map(), requests = [], answers = new Map();
+  const server = http.createServer(async (req, res) => {
+    let body = ''; for await (const chunk of req) body += chunk;
+    requests.push({method: req.method, path: req.url, type: req.headers['content-type'] ?? '', body});
+    const reply = (status, value, allow = true) => { res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(allow && {'Access-Control-Allow-Origin': req.headers.origin})}); res.end(JSON.stringify(value)); };
+    // a refused origin learns nothing: no allow header, so the page sees a network error
+    if (!origins.includes(req.headers.origin)) return reply(403, {error: 'this board answers its operator only'}, false);
+    if (req.method === 'GET' && req.url === '/api/questions') return reply(200, {device: 'mac', questions: [...open.values()].sort((a, b) => b.posted - a.posted)});
+    const match = /^\/api\/(answer|remove)\/(\d+)$/.exec(req.url);
+    if (req.method !== 'POST' || !match) return reply(404, {error: 'not found'});
+    const number = Number(match[2]), asked = open.get(number);
+    if (!asked) return reply(200, {number, outcome: closed.get(number) ?? 'gone'});
+    if (refuse.has(number)) { const error = refuse.get(number); refuse.delete(number); return reply(400, {number, error}); }
+    if (new URLSearchParams(body).get('token') !== asked.token) return reply(400, {number, error: 'this form is out of date, reload the board'});
+    open.delete(number); answers.set(number, match[1] === 'remove' ? 'removed' : body);
+    reply(200, {number, outcome: 'stored'});
+  });
+  await listen(server);
+  return {origin: `http://127.0.0.1:${server.address().port}`, origins, requests, answers, open, closed, refuse, stop: () => shut(server)};
+}
+
+export const launchBrowser = () => chromium.launch({headless: true});
+
+// The real Ikarus server with one synthetic session on `host` (plus optional `sessions` and `extraHosts`), and the Run `aliases` of the feed. Set `config.board` before `open`. `asked` holds every request the page sent to the Ikarus address.
+export async function startIkarus({host = 'mac', aliases = {}, sessions = [], contexts = [], extraHosts = [], browser = null} = {}) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-decisions-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: '', board: ''}, asked = [], errors = [];
+  const server = createServer(() => live.value(), config, id => live.icon(id));
+  await listen(server);
+  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions', sequence: 0, aliases, contexts, events: [],
+    sessions: [{id: host + ':term-fixture', host, name: 'fixture', tool: 'Claude Code', status: 'connected', plot: 'fixture', turn: 'asks'}, ...sessions],
+    host: {id: host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
+  for (const extra of extraHosts) {
+    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions-' + extra.host, sequence: 0, aliases: extra.aliases ?? {}, contexts: [], events: [],
+      sessions: extra.sessions ?? [],
+      host: {id: extra.host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
+  }
+  await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+  let owned; const browserContexts = [];
+  async function open(viewport = {width: 1440, height: 900}) {
+    if (!browser) owned = browser = await launchBrowser();
+    const context = await browser.newContext({viewport, hasTouch: viewport.width < 720, reducedMotion: 'reduce'}); browserContexts.push(context);
+    const page = await context.newPage(); page.setDefaultTimeout(60000);
+    page.on('pageerror', error => errors.push(error.message)); page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('request', request => { if (request.url().startsWith(config.origin)) asked.push({method: request.method(), url: request.url(), body: request.postData() ?? ''}); });
+    await page.goto(config.origin + '/');
+    await page.waitForFunction(() => window.__ikarus?.frames > 10);
+    // Software rendering slows DOM checks on headless Linux. Clear the 3D layer once the page has drawn.
+    await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
+    return page;
+  }
+  const stop = async () => { for (const c of browserContexts) await c.close(); await owned?.close(); server.closeStreams(); await shut(server); await rm(directory, {recursive: true}); };
+  return {origin: config.origin, config, asked, errors, open, stop, server};
+}
