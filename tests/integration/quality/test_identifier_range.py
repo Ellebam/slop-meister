@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import resource
 import subprocess
+import sys
 
 import pytest
 
@@ -14,6 +15,7 @@ from tests.support.repos import git, scratch_repo
 ROOT = Path(__file__).resolve().parents[3]
 PROBE = "sample-customer"
 MIB = 1024**2
+ADDRESS_LIMIT = pytest.mark.skipif(sys.platform != "linux", reason="only Linux enforces RLIMIT_AS")
 
 
 def _fixture(tmp_path: Path) -> Path:
@@ -122,6 +124,7 @@ def _binary_files(root: Path, sizes: tuple[int, ...]) -> None:
     git(root, "commit", "-q", "-m", "Remove assets")
 
 
+@ADDRESS_LIMIT
 def test_range_reads_binary_blobs_one_at_a_time(tmp_path):
     """Bug: the check held every object of the range at once, so a clean branch with a few large
     files crashed where each file alone fits."""
@@ -131,6 +134,7 @@ def test_range_reads_binary_blobs_one_at_a_time(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
+@ADDRESS_LIMIT
 def test_range_refuses_one_object_beyond_memory_without_a_traceback(tmp_path):
     root = _fixture(tmp_path)
     _binary_files(root, (70,))
