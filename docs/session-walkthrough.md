@@ -63,7 +63,7 @@ At the end of the spine, the worker also runs the live check named in its plan (
 | # | Step | What the worker does | What you (or your bot) do |
 |---|---|---|---|
 | 1–2 | [sow](../src/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and sends one plan message listing any real forks or remote-consent needs. | Answer once (or let a bot under [Hypergrowth](../src/skills/plot-session/hypergrowth.md) settle routine plan choices). |
-| 3 | [plan review](../src/skills/cross-tool-review/SKILL.md) | Sends the plan to another tool (Claude, Codex, or `agy`), verifies every finding, prunes noise, and applies what survives. | |
+| 3 | [plan review](../src/skills/cross-tool-review/SKILL.md) | Sends the plan to the default other tool (Codex for Claude and `agy` workers, Claude for Codex workers, or `agy` read-only on request), verifies every finding, prunes noise, and applies what survives. | |
 | 4 | [implement](../src/skills/implement/SKILL.md) | Builds the tracer bullet first, then the rest of the plan test-first inside `## Scope`. | |
 | 5 | [local-qa](../src/skills/local-qa/SKILL.md) & [execute-plan](../src/skills/execute-plan/SKILL.md) | Drives the change like a real user, tries counterexamples to break it, runs local gates (`task check`), writes a [test guide](../src/skills/test-guide/SKILL.md), and prepares the diff check. | |
 | 6 | [diff review](../src/skills/cross-tool-review/SKILL.md) | Has Claude Code or Codex review the diff and execute the test guide against a clean copy. (`agy` reviews read-only and never runs the step-6 guide.) | |

@@ -1,6 +1,6 @@
 # Decision board
 
-The decision board is one private page where the operator sees open agent questions and answers each once, also from the phone. It is an optional part of a setup. Where it is set up, it is the first route for every question a session owes the operator, in every plot. Chat stays the route for a decision the board cannot grant and when a board command fails. Where no board is set up, the global question rule applies. The [board skill](../src/skills/board/SKILL.md) owns what a session does with the board and its commands. The [host guide](../host/README.md#decision-board) owns the deployment commands. This page owns the contract between them.
+The decision board is one private page where the operator sees open agent questions and answers each once, also from the phone. It is an optional part of a setup, and an Ikarus app for answering questions comes in a later release. Where it is set up, it is the first route for every question a session owes the operator, in every plot. Chat stays the route for a decision the board cannot grant and when a board command fails. Where no board is set up, the global question rule applies. The [board skill](../src/skills/board/SKILL.md) owns what a session does with the board and its commands. The [host guide](../host/README.md#decision-board) owns the deployment commands. This page owns the contract between them.
 
 ## How a question travels
 

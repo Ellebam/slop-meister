@@ -59,7 +59,7 @@ Slopmeister treats **Claude Code**, **Codex**, and **Antigravity (`agy`)** as su
 |---|---|---|---|---|
 | **Claude Code** | All plots | Plan & diff (with test guide) | Yes | Required base tool. Supports ask-first and unattended plots, proof sessions, weekly sessions, and service actions. |
 | **Codex** | All plots | Plan & diff (with test guide) | Yes | Required base tool. Supports ask-first and unattended plots, proof sessions, and service actions. |
-| **Antigravity (`agy`)** | Unattended plots (`target.unattended = true`) | Plan & diff (read-only, all plots) | Yes (all plots) | Optional in preflight. Uses Google's Gemini models on plan quota (never paid credits). Refuses service-action plots, agreements over 24 KB, proof/weekly sessions, and running a step-6 test guide. See [Antigravity CLI](docs/agy.md). |
+| **Antigravity (`agy`)** | Unattended plots (`target.unattended = true`) | Plan & diff (read-only, on request) | Yes (all plots) | Optional in preflight. Uses Google's Gemini models on plan quota (never paid credits). Refuses service-action plots, agreements over 24 KB, proof/weekly sessions, and running a step-6 test guide. See [Antigravity CLI](docs/agy.md). |
 
 [OpenCode](docs/opencode.md) is also available as an experimental worker option.
 
@@ -119,7 +119,7 @@ Follow [Onboard a project](docs/context-layer.md#onboard-a-project) to add your 
 
 - **Two-tier secrets:** On macOS and Ubuntu, 1Password secrets run through Slopmeister's masked `op` wrapper. Tier one resolves immediately using a local service account. Tier two requires your explicit approval tap in Home Assistant for the exact command. You can also order the 1Password desktop app route for any single command ([Secret requests](docs/1password-access.md)).
 - **Browser login:** Workers can sign into authorized websites inside dedicated, isolated Chrome profiles under the same secret-tier rules ([Browser login](docs/browser-login.md)).
-- **Decision board:** An optional private Linux web page where you answer agent questions once from your computer or phone. Agents post questions there first and pick up answers by number. Without a board, they ask in chat ([Decision board](docs/board.md)).
+- **Decision board:** An optional private Linux web page where you answer agent questions once from your computer or phone. Agents post questions there first and pick up answers by number. Without a board, they ask in chat ([Decision board](docs/board.md)). An Ikarus app for answering questions comes in a later release.
 
 [![The decision board lists two open agent questions and shows the newest with its recommendation and options.](assets/decision-board.png)](assets/decision-board.png)
 

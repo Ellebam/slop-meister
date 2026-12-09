@@ -2,7 +2,7 @@
 
 The operator decides which review inputs may be sent to which providers. The policy below is an example for recording that decision. It grants no consent until the operator adopts it. For an authorized review, carry the actual inputs, destination and existing consent into its execution justification.
 
-Where you also use Antigravity (`agy`), you can extend review consent to Google as a read-only review destination. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
+Whenever Antigravity (`agy`) is installed, [council](../src/skills/council/SKILL.md) includes it automatically across every plot (as long as `useG1Credits` stays off), and on-request `agy` reviews also send inputs to Google. Treat Google through `agy` as a covered read-only review destination before installing `agy`. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
 
 [Overview](../README.md) · [Review procedure](../src/skills/cross-tool-review/SKILL.md)
 

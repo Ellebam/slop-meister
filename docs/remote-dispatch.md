@@ -43,7 +43,8 @@ Verify the route without 1Password (it should exit `0` with no password or agent
 ssh -F ~/.ssh/slopmeister-remote.conf agent-host true
 ```
 
-LAN access with this key is intentionally refused. The key grants the controller's agents the remote user's rights (not vice versa). No credential file is copied between workstations by the launcher.
+> [!WARNING]
+> LAN access with this key is intentionally refused. The key grants the controller's agents the remote account's full rights, including any configured `sudo` authority, and that account is not an isolation boundary. Native agent approvals still apply, and the key never grants `agent-host` access back to the controller. No credential file is copied between workstations by the launcher.
 
 ## Launching remote workers
 
@@ -132,6 +133,6 @@ To upgrade Orca on a remote Linux host on operator order without interrupting li
 1. Record the installed version, architecture, active agent rows, worker PIDs and start times, and the `orca-daemon-*` user unit. Confirm the app and daemon run as separate user units.
 2. Download the stable `.deb` package and matching `latest-linux.yml` (or `latest-linux-arm64.yml`) from [Orca releases](https://github.com/stablyai/orca/releases) into an owner-only temp directory.
 3. Verify the package SHA-512 (`openssl dgst -sha512 -binary <package> | openssl base64 -A`) against the exact entry under `files`, then inspect `dpkg-deb --field <package> Package Version Architecture` and package scripts.
-4. Dry-run `apt-get --simulate --no-remove install -- <absolute-package>` and stop if it removes packages or touches the daemon. Recheck the checksum immediately before running the authorized `sudo apt-get install --yes --no-remove -- <absolute-package>`.
-5. Keep `orca-daemon-*` running (even if a new protocol spawns a second daemon for new tabs). If `orca-ide-app.service` manages the app, restart only that unit once.
-6. With `XDG_RUNTIME_DIR=/run/user/$(id -u)`, wait for `orca-ide status --json` to report the new `appVersion` and verify the same worker rows, PIDs, and start times survived. Remove only your temporary downloads.
+4. Dry-run `apt-get --simulate --no-remove install -- <absolute-package>`. Stop if it removes a package, upgrades another installed package, or would interrupt the terminal daemon. Recheck the checksum immediately before running the authorized `sudo apt-get install --yes --no-remove -- <absolute-package>`.
+5. Keep `orca-daemon-*` running. If a protocol change starts a second daemon for new terminals, keep the old daemon until its workers finish. Verify the actual unit configuration first, and if `orca-ide-app.service` manages the app, restart only that unit once. Never guess a service name, signal workers, replace pairing, or reboot.
+6. With `XDG_RUNTIME_DIR=/run/user/$(id -u)`, wait for `orca-ide status --json` to report the new `appVersion` and a reachable runtime, then verify the same worker rows, PIDs, and start times survived (a running app unit alone does not prove runtime recovery). If worker rows do not return, keep the live daemon and workers untouched, inspect app-service and daemon diagnostics, and report verification as incomplete. Do not repeat the restart or change recovery routes without an operator order. Remove only your temporary downloads.

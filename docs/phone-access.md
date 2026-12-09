@@ -9,7 +9,7 @@ You can talk to your **Orca bots**, check active workers, and approve actions fr
 | Route | Best for | Network path | Works after reboot before desktop login? |
 |---|---|---|---|
 | **Orca Mobile** | Talking to your [Orca bots](orca.md#bots), inspecting worker branches and diffs, checking Agent Dashboard, and running Quick Commands | Tailscale (fast path) with **Orca Relay** fallback | No (Orca requires a desktop login on macOS and Linux) |
-| **Claude app (`claude remote-control`)** | Opening a quick direct Claude session on your workstation, approving tier-two secrets, or running a fallback standalone dispatcher | Outbound TLS to Anthropic (no VPN, open port, or screen sharing needed) | On Linux with lingering enabled, yes. On macOS, no |
+| **Claude app (`claude remote-control`)** | Opening a quick direct Claude session on your workstation, requesting tier-two secrets (approved in Home Assistant), or running a fallback standalone dispatcher | Outbound TLS to Anthropic (no VPN, open port, or screen sharing needed) | On Linux with lingering enabled, yes. On macOS, no |
 
 A Claude phone session can also request tier-two secrets and item metadata directly, showing the `Phone session` label in Home Assistant without needing a task worker ([Secret approval](1password-access.md#tier-two)). Workers launched from it still carry their own saved task identity.
 
@@ -45,9 +45,12 @@ The service connects outbound to the Anthropic API for your signed-in account, e
 3. Install the agent: `task home:install -- Library/LaunchAgents/local.claude-remote-control.plist`.
 4. Confirm it is running: `launchctl print gui/$(id -u)/local.claude-remote-control | grep -E "state|last exit"` should show `state = running`.
 5. Sign into the Claude app on your phone with the same account and verify this Mac appears.
-6. While at the Mac, open a phone session and test a command in Orca to confirm no OS prompt blocks it.
+6. Sitting at the Mac, open a phone session and have it run `task dispatch -- --open claude --host-name`. Confirm the Orca terminal opens without an OS prompt on screen, then close that terminal if you do not need it.
 
-The shipped templates expect `~/.local/bin/claude` and `~/dev/slop-meister`. If either path differs, update the template before installing. After upgrading the Claude CLI, restart the running job once no phone session is active (`launchctl kickstart -k ...`) so it picks up the new binary. Never run `task home:install` from inside a phone session, because reloading the unit disconnects the session you are typing in.
+The shipped templates expect `~/.local/bin/claude` and `~/dev/slop-meister`. If either path moves, update the template before installing. Because output goes to `/dev/null`, a broken path fails silently every minute, so check `launchctl print` first whenever the Mac stops appearing on the phone.
+
+> [!WARNING]
+> **Stale binary after a Claude CLI update:** A running `launchd` job can keep using the older binary even while `launchctl print` shows `state = running` and `workstation doctor` shows `ok` (both check liveness, not binary version). If the phone app reports `failed to start session`, check the job and your current Claude login, then restart only this agent when no phone session is active (`launchctl kickstart -k gui/$(id -u)/local.claude-remote-control`). Never run `task home:install` from inside a phone session, because reloading the unit disconnects the session you are typing in.
 
 ### One-time Linux setup
 

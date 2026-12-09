@@ -9,7 +9,7 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 | Area | Supported on this branch | Real limit to know |
 |---|---|---|
 | **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only in plots with `target.unattended = true` (no interactive approval menu) and no `service_actions`. Agreement must be 24,000 bytes or smaller. |
-| **Reviewer** | Yes, read-only plan and diff review in every plot | Runs in plan mode inside its sandbox and runs no test guide (`--guide` and `--slot-target` are refused), so Claude Code or Codex owns the step-6 diff check. |
+| **Reviewer** | Yes, read-only plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Runs in plan mode inside its sandbox and runs no test guide (`--guide` and `--slot-target` are refused), so Claude Code or Codex owns the step-6 diff check. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
 | **Model tiers** | `default` and `advanced` (in [`defaults.toml`](../slopmeister/review/defaults.toml)) | No `light` model (`--tier light` is refused, and light task kinds fall back to `default` with a notice). |

@@ -73,7 +73,7 @@ Each workstation keeps its tier-one and tier-two tokens and Home Assistant route
 
 Declare each optional part group under `all` or at the top level (not both), with at most one machine per part group. Omitting a group (or having no hosts file) simply marks that optional part as not set up. On a single machine, point groups at that machine with `"ansible_connection": "local"`.
 
-Keep `~/.config/slopmeister/hosts.json` and `~/.config/slopmeister/host` at mode `600` in an owner-only folder. Clients and `host:board:deploy` refuse files, `host_vars`/`group_vars`, or parent folders (including symlinks) that another user can write, damaged JSON, or multi-host part groups. Never silently treat an unsafe file as "not set up". Keep real hostnames and logins out of Git.
+Keep `~/.config/slopmeister/hosts.json` and `~/.config/slopmeister/host` at mode `600` in an owner-only folder. A client refuses a hosts file (or an alias file once the hosts file names a machine for the part) that another account can write or replace through any folder or symlink from home, a damaged or non-regular file, a broken link, a part group with more than one machine, or a nested group. `task host:board:deploy` uses the same reader and also refuses when another account can write or replace its settings file, the `host_vars` and `group_vars` folders beside the hosts file, or any link or folder above them. Never silently treat an unsafe file as "not set up". Keep real hostnames and logins out of Git.
 
 ## Grove
 
