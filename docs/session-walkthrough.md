@@ -82,7 +82,7 @@ If the search box finds the wrong product, send feedback to your bot or worker. 
 
 Stopping at a question, hitting a gate, or reaching the context limit is a **pause**. The worktree, notes file, and issue claim stay intact, and the worker leaves a handoff with open questions and next commands.
 
-After three context compactions, [automatic context redispatch](launcher-recovery.md) lets the worker's recovery owner replace it cleanly with a fresh conversation in the same worktree. You or your bot can also trigger a manual replacement after the worker confirms its state is saved:
+After three context compactions, [automatic context redispatch](launcher-recovery.md) lets the worker's recovery owner replace it cleanly with a fresh conversation in the same worktree. This recovery is verified only on a Mac. On another host, your bot hands recovery to the Dispatcher, or tells you before the launch that recovery is unavailable. You or your bot can also trigger a manual replacement after the worker confirms its state is saved:
 
 ```bash
 task plot-session -- <repo-root> slopmeister slopmeister-123-search-box --redispatch --tool claude < kickoff.md

@@ -45,7 +45,7 @@ When you run `bin/slopmeister render`, Slopmeister compiles each job file into `
 4. Open the bot's chat and tell it which issues to tackle and which tool (`claude`, `codex`, or `agy`) to launch. Turn on [Hypergrowth](../src/skills/plot-session/hypergrowth.md) with `"hypergrowth on"` when you want the bot to settle routine plan answers and accept verified proof within your bounds.
 
 > [!NOTE]
-> **Optional `bot:Dispatcher` and standalone `task dispatch`:** This branch also ships [`dispatcher.md`](../plots/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator, cross-bot relay sender, and non-Mac recovery fallback. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.
+> **Optional `bot:Dispatcher` and standalone `task dispatch`:** Slopmeister also ships [`dispatcher.md`](../plots/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.
 
 ### Bots and chats running on `agy`
 
