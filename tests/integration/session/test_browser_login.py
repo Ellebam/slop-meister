@@ -42,7 +42,7 @@ global.location={origin:fault==='origin'?'https://wrong.example':'https://exampl
 global.document={querySelectorAll:s=>s==='*'?[field,button]:s==='#field'?(fault==='duplicate'?[field,field]:[field]):s==='#submit'?(fault==='duplicate-submit'?[button,button]:[button]):[],
  elementFromPoint:x=>x>=20?(fault==='covered-submit'||fault==='passthrough'&&button.disabled?{}:button):fault==='covered'?null:fault==='own-label'?{closest:()=>({control:field})}:fault==='other-label'?{closest:()=>({control:{}})}:field};
 const requests=[];
-const page={url:()=>fault==='elsewhere'?'https://other.example/login':'https://example.com/login',
+const page={on(){},off(){},mainFrame(){return this},url:()=>fault==='elsewhere'?'https://other.example/login':'https://example.com/login',
  evaluateHandle:async()=>({evaluate:async(fn,step)=>{
   requests.push({step});
   if(fn.toString().includes(secret))throw Error('value in source');
@@ -74,7 +74,7 @@ def test_page_bound_input_refuses_bad_state_without_native_focus(fault):
     if fault in {"origin", "hidden", "covered", "other-label", "duplicate"}:
         assert data["secretCalls"] == 0 and data["events"] == 0
     if fault == "none":
-        assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+        assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     if fault == "changed":
         assert data["result"] == inner_failure("FIELD_CHANGED")
     assert not data["remaining"], "a filled credential must not stay in the page"
@@ -84,7 +84,8 @@ def test_a_floating_label_of_the_exact_field_does_not_count_as_a_cover():
     result = node("-e", FIXTURE, str(HELPER), "own-label")
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"} and data["clicks"] == 1
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
+    assert data["clicks"] == 1
 
 
 @pytest.mark.parametrize("raw", ["not-json", '{"library":"/nonexistent/dummy-private-value"}'])
@@ -99,7 +100,7 @@ def test_code_challenge_authenticates_and_clears_without_capture():
     result = node("-e", FIXTURE, str(HELPER), "otp")
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     assert data["authenticated"] and data["clicks"] == 1 and data["events"] > 0
     assert not data["remaining"] and not data["failed"]
     assert data["secretCalls"] == 3, "only fill, submit and clear carry private arguments"
@@ -125,7 +126,7 @@ def test_submit_must_be_enabled_after_input_not_before_it(fault):
     if fault == "disabled":
         assert data["result"] == inner_failure("SUBMIT_UNAVAILABLE")
     else:
-        assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+        assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     assert not data["remaining"], "a refused submit must still clear the filled credential"
 
 
@@ -198,7 +199,8 @@ global.document={querySelectorAll:s=>s==='*'?[input,button]:s===input.selector?[
  elementFromPoint:x=>x<20?input:button};
 // A document handle stops working when its page is replaced, as a real execution context does.
 let refusedWrites=0;
-const page={url:()=>location.origin+location.pathname,evaluateHandle:async()=>{
+const page={on(){},off(){},mainFrame(){return this},url:()=>location.origin+location.pathname,
+ evaluateHandle:async()=>{
  const owner=input;
  return {evaluate:async(fn,value)=>{
   if(owner!==input){refusedWrites++;throw Error('context destroyed')}
@@ -264,7 +266,7 @@ def ordered_fill(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("code", ["001234", "00123456"], ids=["six-digits", "eight-digits"])
 def test_password_type_code_submits_in_order_and_clears(ordered_fill, code):
     data = ordered_fill("complete", code)
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     assert data["clicks"] == 3
     assert data["codeFilled"] and data["codeEmpty"], "the submitted code field must be empty"
     assert [s for s in data["seen"] if s.endswith(("user", "pass", "code"))][:3] == [
@@ -302,7 +304,8 @@ def test_a_later_step_stops_before_its_value_leaves_this_process(ordered_fill, m
 
 def test_a_redirect_receives_nothing_when_a_step_clears_its_fields(ordered_fill):
     data = ordered_fill("redirect")
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"} and data["codeFilled"]
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
+    assert data["codeFilled"]
     assert data["refusedWrites"] == 3, "each clear must stop at the old, gone document"
 
 

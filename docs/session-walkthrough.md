@@ -54,6 +54,8 @@ For the shop, the smallest working change lets a reader type “blue” and see 
 
 [![The ten steps run from planning through independent review and testing to harvest on your order.](../assets/spine.svg)](../assets/spine.svg)
 
+Last, the worker runs the live check its plan names on the real system and reports the result, or names the check as owed with its exact command when only a merge, install or deploy can run it.
+
 | # | Step | The worker | You |
 |---|---|---|---|
 | 1-2 | [sow](../src/skills/sow/SKILL.md) | Names the user result, checks existing tools and consumers, scopes the smallest useful change and sends one message with real forks, paid checks and explicit remote consent. | Answer once. |

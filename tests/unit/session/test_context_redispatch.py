@@ -6,7 +6,6 @@ import json
 import pytest
 
 from slopmeister.session import context_redispatch as context
-from slopmeister.session import process_tree
 
 SESSION = "00000000-0000-4000-8000-000000000001"
 WORKSPACE = "/scratch/example-worker"
@@ -38,7 +37,16 @@ def readings():
             "worktrees": [
                 {
                     "path": WORKSPACE,
-                    "agents": [{"agentType": "codex", "state": "done", "agentWait": None}],
+                    "agents": [
+                        {
+                            "agentType": "codex",
+                            "state": "done",
+                            "agentWait": None,
+                            "hasLivePty": True,
+                            "orcaSessionId": "worker",
+                            "updatedAt": 2000,
+                        }
+                    ],
                 }
             ],
         },
@@ -113,6 +121,42 @@ def test_empty_duplicate_workspace_registration_is_not_a_second_agent():
     assert verify(meter, status) == "redispatch"
     status["result"]["worktrees"].append(copy.deepcopy(status["result"]["worktrees"][0]))
     assert verify(meter, status) == "unknown-agent"
+
+
+def test_a_dead_agent_beside_the_live_worker_is_not_a_second_agent():
+    """Bug: Orca keeps a dead agent row in the workspace next to the worker's live one, so
+    recovery refused the worker as unknown-agent. Two live agents still refuse."""
+    meter, status = readings()
+    agents = status["result"]["worktrees"][0]["agents"]
+    agents.insert(
+        0, dict(agents[0], state="working", agentWait={}, hasLivePty=None, updatedAt=1000)
+    )
+    assert verify(meter, status) == "redispatch"
+    agents.append(dict(agents[1]))
+    assert verify(meter, status) == "unknown-agent"
+
+
+@pytest.mark.parametrize(
+    "updated,live",
+    [(2000, 2000), (3000, 2000), (None, 2000), (0, 2000), (1.5, 2000), (1000, 1e300)],
+)
+def test_a_dead_agent_updated_since_the_live_one_may_be_the_sender(updated, live):
+    """Bug: the sender's terminal died after it ended its turn, and the meter gave its newest
+    log to another live agent of the tool, whose ended turn then passed as the sender's."""
+    meter, status = readings()
+    agents = status["result"]["worktrees"][0]["agents"]
+    agents[0]["updatedAt"] = live
+    agents.insert(0, dict(agents[0], hasLivePty=None, updatedAt=updated))
+    assert verify(meter, status) == "unknown-agent"
+    agents[0]["agentType"] = "claude"
+    assert verify(meter, status) == "redispatch"
+    for unnamed in (None, "", {}):
+        agents[0]["agentType"] = unnamed
+        assert verify(meter, status) == "unknown-agent"
+    agents[0].update(agentType="claude", hasLivePty="true")
+    assert verify(meter, status) == "unknown-agent"
+    agents[0]["hasLivePty"] = False
+    assert verify(meter, status) == "redispatch"
 
 
 @pytest.mark.parametrize(
@@ -299,97 +343,3 @@ def test_local_verify_uses_resolved_workspace(tmp_path, monkeypatch, capsys, spe
     assert json.loads(capsys.readouterr().out)["action"] == (
         "unknown-session" if spelling == "different" else "redispatch"
     )
-
-
-@pytest.mark.parametrize(
-    ("changes", "row", "commands", "action"),
-    [
-        ({}, {}, None, "restart"),
-        ({}, {}, "running-command", "running-command"),
-        ({}, {"state": "working"}, None, "turn-not-ended"),
-        ({"receiver": "bot:Dispatcher"}, {}, None, "wrong-recovery-owner"),
-        ({"windows_clear": False}, {}, None, "window-not-clear"),
-        ({}, {"hostId": "runtime:paired"}, None, "unknown-agent"),
-        ({}, {"hasLivePty": False}, None, "unknown-agent"),
-        ({"orca_session": "another-worker"}, {}, None, "unknown-agent"),
-        ({"orca_session": ""}, {}, None, "unknown-agent"),
-    ],
-)
-def test_a_stall_restart_needs_its_owner_worker_an_ended_turn_and_no_running_command(
-    monkeypatch, changes, row, commands, action
-):
-    """Bug: a Hypergrowth bot restarts a stalled worker that is mid-turn, waits on a prompt or
-    still runs a background job, restarts another owner's worker, or takes the ended turn of a
-    paired host's row, a dead terminal or another worker at the same path."""
-    _, status = readings()
-    worktree = status["result"]["worktrees"][0]
-    worktree["hostId"] = row.get("hostId", "local")
-    agent = dict(agentType="claude", state="done", hasLivePty=True, orcaSessionId="worker")
-    worktree["agents"][0].update(agent | {k: v for k, v in row.items() if k != "hostId"})
-    monkeypatch.setattr(process_tree, "commands", lambda tool, workspace: commands)
-    args = dict(workspace=WORKSPACE, tool="claude", session_id="", owner="bot:Lead")
-    args.update(receiver="bot:Lead", handoff=True, questions_clear=True, windows_clear=True)
-    args.update({"orca_session": "worker"} | changes)
-    assert context.stall(status, context.Request(**args)) == action
-
-
-def test_an_agent_in_an_unknown_directory_leaves_the_worker_unknown(monkeypatch):
-    """Bug: lsof skips one Claude process, so a second agent in the workspace goes unseen and
-    the restart stops the wrong one or both."""
-    monkeypatch.setattr(process_tree, "capture", lambda argv: b"p101\nn/scratch/example-worker\n")
-    with pytest.raises(process_tree.ReadError):
-        process_tree._directories([101, 102])
-
-
-def test_a_codex_or_paired_host_stall_stays_with_the_operator(capsys):
-    """Bug: Codex helpers look like commands and a paired host's processes are not readable here,
-    so a guess would stop running work."""
-    assert process_tree.commands("codex", WORKSPACE) == "unsupported-tool"
-    argv = ["stall", "--workspace", WORKSPACE, "--tool", "claude", "--host", "linux"]
-    assert context.main(argv) == 1
-    assert json.loads(capsys.readouterr().out)["action"] == "unknown"
-
-
-def _turn(state):
-    status = readings()[1]
-    status["result"]["worktrees"][0]["agents"][0]["state"] = state
-    return status
-
-
-@pytest.fixture
-def sleeps(monkeypatch):
-    slept = []
-    monkeypatch.setattr(context.time, "sleep", slept.append)
-    monkeypatch.setattr(context.time, "monotonic", lambda: sum(slept))
-    return slept
-
-
-@pytest.mark.parametrize(
-    "states,changes,action,reads",
-    [
-        (["working", "working", "done"], {}, "redispatch", 2),
-        (["working"] * 200, {}, "turn-not-ended", 60),
-        (["working", "done"], {"owner": "run:run_manager"}, "wrong-recovery-owner", 0),
-        (["working", "done"], {"handoff": False}, "handoff-not-verified", 0),
-    ],
-)
-def test_a_request_from_a_busy_turn_waits_for_that_turn_within_a_bound(
-    sleeps, states, changes, action, reads
-):
-    """Bug: the owner verifies seconds after a worker mails from inside its turn and refuses
-    with turn-not-ended, so the worker's only allowed request never leads to a redispatch."""
-    later = iter(_turn(s) for s in states[1:])
-    args = dict(workspace=WORKSPACE, tool="codex", session_id=SESSION, owner=ROUTE)
-    args.update(receiver=ROUTE, handoff=True, questions_clear=True, windows_clear=True)
-    request = context.Request(**{**args, **changes})
-    assert context.settle(readings()[0], _turn(states[0]), lambda: next(later), request) == action
-    assert len(sleeps) == reads and sum(sleeps) <= context.TURN_WAIT
-
-
-def test_the_verify_command_waits_for_a_busy_turn(sleeps, monkeypatch, capsys):
-    monkeypatch.setattr(context, "observe", lambda host: (readings()[0], _turn("working")))
-    monkeypatch.setattr(context, "_status", lambda host: _turn("done"))
-    argv = ["verify", "--workspace", WORKSPACE, "--tool", "codex", "--session-id", SESSION]
-    argv += ["--questions-clear", "--windows-clear", "--handoff-checked", "--owner-run", ROUTE]
-    assert context.main([*argv, "--self-run", ROUTE, "--host", "linux"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"action": "redispatch"} and sleeps == [5]

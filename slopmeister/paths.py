@@ -1,9 +1,11 @@
 """Repository locations and the operator's environment. Nothing here names a field."""
 
+from collections.abc import Mapping
 from functools import cache
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -22,6 +24,11 @@ VAULT_VARIABLE = "SLOPMEISTER_VAULT"
 DEFAULT_VAULT = ".slopmeister/vault"
 PLATFORM_VARIABLE = "SLOPMEISTER_PLATFORM"
 PLATFORMS = ("darwin", "linux")
+CLAUDE_SELECTION = "orca/claude-profiles/selected-host"
+CLAUDE_INJECTED = "ORCA_CLAUDE_INJECTED_CONFIG_DIR"
+CLAUDE_ACCOUNT_KEYS = ("CLAUDE_CONFIG_DIR", CLAUDE_INJECTED)
+# One absolute folder path fits many times over.
+SELECTION_BYTES = 4096
 
 
 @cache
@@ -107,18 +114,50 @@ def codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
-def _orca_selection(pointer: str) -> str:
+def claude_selection(home: Path, env: Mapping[str, str] | None = None) -> Path:
+    """The file in which Orca's account switcher names the selected account on this host."""
+    env = os.environ if env is None else env
+    if platform() == "darwin":
+        return home / "Library/Application Support" / CLAUDE_SELECTION
+    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / CLAUDE_SELECTION
+
+
+def _read_selection(path: Path) -> str:
+    # Every Claude start reads this file before any child timeout applies, so a named pipe or a
+    # huge file must not block or fill memory.
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError("not a regular file")
+        data = os.read(descriptor, SELECTION_BYTES + 1)
+    finally:
+        os.close(descriptor)
+    if len(data) > SELECTION_BYTES:
+        raise ValueError(f"longer than {SELECTION_BYTES} bytes")
+    return data.decode()
+
+
+def claude_pointer(env: Mapping[str, str]) -> Path:
+    """The file a start from `env` reads Orca's selection from, the override or the host's."""
+    home = Path(env.get("HOME") or Path.home())
+    pointer = env.get("ORCA_CLAUDE_PROFILE_POINTER")
+    if not pointer:
+        return claude_selection(home, env)
+    # Orca writes `~/` for the home of the environment the start comes from.
+    return home / pointer[2:] if pointer.startswith("~/") else Path(pointer)
+
+
+def _orca_selection(path: Path) -> str:
     """The account home Orca's switcher names now, empty for System default."""
-    path = Path(os.path.expanduser(pointer) if pointer.startswith("~/") else pointer)
     fix = "select an account or System default in Orca, then start again"
     try:
-        selected = path.read_text().rstrip("\n")
+        selected = _read_selection(path).rstrip("\n")
     except FileNotFoundError:
         # Orca removes the file when it manages no account.
         return ""
     except (OSError, ValueError) as error:
         raise SlopmeisterError(
-            f"cannot read Orca's Claude account selection {path}; {fix}"
+            f"cannot read Orca's Claude account selection {path}: {error}; {fix}"
         ) from error
     if not selected.isprintable():
         # A terminal would act on a control sequence in the name, also from an existing folder.
@@ -133,40 +172,53 @@ def _orca_selection(pointer: str) -> str:
     return selected
 
 
-def orca_selection(home: Path) -> Path:
-    """Where Orca names the account it starts its sessions with, also outside an Orca terminal."""
-    name = "orca/claude-profiles/selected-host"
-    if sys.platform == "darwin":
-        return home / "Library/Application Support" / name
-    return Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / name
-
-
 def claude_store(
-    base: Path, *, switcher: bool = True, pointer: str | None = None
+    base: Path, *, switcher: bool = True, env: Mapping[str, str] | None = None
 ) -> tuple[Path | None, bool]:
     """The Claude store for a start in `base` now, and whether Orca's account switcher chose it.
 
     This is the rule of the `claude` function Orca defines in its terminals, which a launch line
     bypasses. A relative CLAUDE_CONFIG_DIR is relative to the directory the session runs in.
-    `pointer` names Orca's selection file for a caller outside an Orca terminal.
+    ORCA_CLAUDE_PROFILE_POINTER overrides where Orca's selection is read, otherwise every start
+    reads the host's selection file, also outside an Orca terminal. `env` is the environment the
+    start comes from, the current one by default.
     """
-    value = os.environ.get("CLAUDE_CONFIG_DIR")
+    env = os.environ if env is None else env
+    value = env.get("CLAUDE_CONFIG_DIR")
     if value == "":
         raise SlopmeisterError(
             "CLAUDE_CONFIG_DIR is empty, refusing to choose a Claude store; "
             "unset it or name a store"
         )
-    pointer = os.environ.get("ORCA_CLAUDE_PROFILE_POINTER") or pointer
-    user = os.environ.get("ORCA_CLAUDE_USER_CONFIG_DIR", "")
+    user = env.get("ORCA_CLAUDE_USER_CONFIG_DIR", "")
     operator_set = (
         value is not None
-        and value != os.environ.get("ORCA_CLAUDE_INJECTED_CONFIG_DIR")
+        and value != env.get(CLAUDE_INJECTED)
         and (not user or value.removesuffix("/") != user.removesuffix("/"))
     )
-    if switcher and pointer and not operator_set:
-        selected = _orca_selection(pointer)
+    if switcher and not operator_set:
+        selected = _orca_selection(claude_pointer(env))
         if selected:
             # Unchanged, because the exact text names the login's macOS Keychain entry.
             return Path(selected), True
         value = user if value and user else None
     return (None if value is None else Path(os.path.realpath(os.path.join(base, value)))), False
+
+
+def claude_env(
+    base: Path, env: Mapping[str, str] | None = None, *, switcher: bool = True
+) -> dict[str, str]:
+    """A copy of `env` whose account keys start Claude in `base` on the store claude_store chose.
+
+    Orca's injected mark goes only with a store the switcher chose, so a later start inside the
+    child reads the selection again, and an operator's own store stays the operator's.
+    """
+    child = dict(os.environ if env is None else env)
+    root, switched = claude_store(base, switcher=switcher, env=child)
+    child.pop(CLAUDE_INJECTED, None)
+    child.pop("CLAUDE_CONFIG_DIR", None)
+    if root is not None:
+        child["CLAUDE_CONFIG_DIR"] = str(root)
+    if switched:
+        child[CLAUDE_INJECTED] = str(root)
+    return child

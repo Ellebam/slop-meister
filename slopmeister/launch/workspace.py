@@ -14,8 +14,8 @@ from slopmeister.install.prepare import prepare
 from slopmeister.install.reload import reload as reload_rules
 from slopmeister.install.trust import TrustRequest, trust
 from slopmeister.launch.model import REPORT, Launch, Stop, die, plain
+from slopmeister.paths import claude_pointer, optional_vault, session_root
 from slopmeister.paths import claude_store as selected_store
-from slopmeister.paths import optional_vault, orca_selection, session_root
 from slopmeister.removal import SCRATCH
 from slopmeister.session import repositories
 
@@ -49,10 +49,11 @@ def claude_store(launch: Launch) -> None:
     """Chosen again at every start, so a redispatch follows a changed account selection."""
     try:
         # An abandon starts no Claude session, so an unusable selection must not block it.
-        # The recovery owner may run outside an Orca terminal, so it reads Orca's selection file.
-        pointer = str(orca_selection(Path.home())) if launch.resume else None
         switcher = not launch.abandon
-        launch.claude_root, _ = selected_store(launch.claude_wt, switcher=switcher, pointer=pointer)
+        store = selected_store(launch.claude_wt, switcher=switcher)
+        launch.claude_root, launch.claude_switched = store
+        if os.environ.get("ORCA_CLAUDE_PROFILE_POINTER"):
+            launch.claude_pointer = claude_pointer(os.environ).absolute()
     except SlopmeisterError as error:
         raise die(str(error)) from error
 
@@ -213,7 +214,8 @@ def _registered(launch: Launch) -> None:
         raise die(f"existing workspace is not the worktree root: {launch.wt}" + REPORT)
     if git(launch.wt, "symbolic-ref", "-q", "HEAD").stdout.strip() != f"refs/heads/{launch.name}":
         raise die(
-            f"existing workspace must have branch {launch.name} checked out: {launch.wt}" + REPORT
+            f"existing workspace must have branch {launch.name} checked out: {launch.wt}; "
+            "plot-session recovery.md, Another branch checked out, moves it back" + REPORT
         )
     records = git(launch.repo, "worktree", "list", "--porcelain", "-z").stdout.split("\0")
     listed = {os.path.realpath(r[9:]) for r in records if r.startswith("worktree ")}

@@ -98,8 +98,9 @@ def failed_tests(ctx: Context, run_id: int) -> tuple[dict[str, list[str]], set[s
     for job in jobs:
         if job.get("conclusion") not in ("failure", "timed_out"):
             continue
-        tests = found.setdefault(text(job["name"]), set())  # Two jobs can share a name.
-        endpoint = f"repos/{ctx.project}/actions/jobs/{number(job['id'])}/logs"
+        name = text(job.get("name"))
+        tests = found.setdefault(name, set())  # Two jobs can share a name.
+        endpoint = f"repos/{ctx.project}/actions/jobs/{number(job.get('id'))}/logs"
         try:
             # Without the flag `gh` refuses a log that holds color sequences.
             log = ctx.command(
@@ -113,7 +114,7 @@ def failed_tests(ctx: Context, run_id: int) -> tuple[dict[str, list[str]], set[s
                 endpoint,
             )
         except ValueError:
-            unread.add(text(job["name"]))  # The job name still records the flake.
+            unread.add(name)  # The job name still records the flake.
             continue
         tests.update(test for test in TEST.findall(log) if len(test) <= MAX_NAME)
     return {name: sorted(tests)[:MAX_TESTS] for name, tests in found.items()}, unread

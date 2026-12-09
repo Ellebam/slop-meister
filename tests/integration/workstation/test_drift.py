@@ -7,6 +7,7 @@ import pytest
 from slopmeister.errors import SlopmeisterError
 from slopmeister.workstation import drift, manifest, orca, rules
 from tests.integration.install.installer_helpers import prepared, state
+from tests.integration.launch.helpers import snapshot
 from tests.support.orca_runtime import profile
 from tests.support.repos import git, scratch_repo
 from tests.support.workstation import ORCA_STORE, machine, workstation
@@ -182,3 +183,32 @@ def test_prepared_worktree_with_a_directory_for_state_fails(tmp_path, monkeypatc
     path.mkdir()
     assert drift.drift(tmp_path) == 1
     assert "invalid Slopmeister configuration state" in capsys.readouterr().out
+
+
+def test_prepared_worktree_with_a_git_written_link_fails_and_stays_unrepaired(
+    tmp_path, monkeypatch, capsys
+):
+    """Bug: the read-only drift report put the delivered copy back over a Git-written link."""
+    installed = _prepared(tmp_path, monkeypatch)
+    relative = ".agents/skills/sow/SKILL.md"
+    (installed.repo / "shared").mkdir()
+    (installed.repo / "shared/sow.md").write_text("repository sow\n")
+    (installed.repo / relative).parent.mkdir(parents=True)
+    (installed.repo / relative).symlink_to("../../../shared/sow.md")
+    git(installed.repo, "add", "-f", ".")
+    git(installed.repo, "commit", "-qm", "Track a skill link")
+    git(
+        installed.workspace,
+        "merge",
+        "-q",
+        "--no-edit",
+        git(installed.repo, "branch", "--show-current").strip(),
+    )
+    assert (installed.workspace / relative).is_symlink()
+    before = snapshot(tmp_path), git(installed.workspace, "ls-files", "-v", "--", relative)
+    assert drift.drift(tmp_path) == 1
+    assert "symlinked configuration path" in capsys.readouterr().err
+    assert (
+        snapshot(tmp_path),
+        git(installed.workspace, "ls-files", "-v", "--", relative),
+    ) == before

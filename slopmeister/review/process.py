@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import subprocess
 
+from slopmeister import paths
 from slopmeister.check import jobs
+from slopmeister.errors import SlopmeisterError
 from slopmeister.review.config import command_timeout_seconds
 from slopmeister.review.redact import redact, sanitize_text
 from slopmeister.review.schema import CrossToolReviewError, ReviewErrorCategory
@@ -78,6 +81,43 @@ def project_child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Project only the seven process keys required by local reviewer CLIs."""
     parent = os.environ if env is None else env
     return {key: parent[key] for key in CHILD_ENV_KEYS if key in parent}
+
+
+def claude_child_env(cwd: str | Path, env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The projected keys plus the Claude account the resolver chooses for a start in `cwd`."""
+    parent = os.environ if env is None else env
+    try:
+        account = paths.claude_env(Path(cwd), parent)
+    except SlopmeisterError as error:
+        raise CrossToolReviewError(
+            str(error), category=ReviewErrorCategory.START_PRECONDITION
+        ) from error
+    child = project_child_env(parent)
+    # The terminal's own store goes along, so a nested start after a switch to System default
+    # restores it as the parent would.
+    keys = (*paths.CLAUDE_ACCOUNT_KEYS, "ORCA_CLAUDE_USER_CONFIG_DIR")
+    child.update({key: account[key] for key in keys if key in account})
+    if user := child.get("ORCA_CLAUDE_USER_CONFIG_DIR"):
+        # The same spelling as the store the resolver restores from it, so after a later switch a
+        # start inside the child still sees that store as the terminal's own.
+        child["ORCA_CLAUDE_USER_CONFIG_DIR"] = os.path.realpath(os.path.join(cwd, user))
+    # The projection drops XDG_CONFIG_HOME and the override, so without this a start inside the
+    # reviewer would read another selection file than the one that chose its account. The child
+    # runs in another folder, so a relative override goes as an absolute path.
+    pointer = paths.claude_pointer(parent).absolute()
+    if pointer != paths.claude_pointer(child):
+        child["ORCA_CLAUDE_PROFILE_POINTER"] = str(pointer)
+    return child
+
+
+def codex_child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The projected keys plus the Codex store the parent chose, so a Codex child grades on it."""
+    parent = os.environ if env is None else env
+    child = project_child_env(parent)
+    if parent.get("CODEX_HOME"):
+        # The child runs in the review folder, so a relative store goes as an absolute path.
+        child["CODEX_HOME"] = os.path.abspath(parent["CODEX_HOME"])
+    return child
 
 
 def subprocess_runner(argv: Sequence[str], **options) -> CommandResult:

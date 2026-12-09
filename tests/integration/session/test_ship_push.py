@@ -5,9 +5,11 @@ import subprocess
 
 import pytest
 
+from slopmeister.session.ship import check_configuration
 from tests.integration.install.installer_helpers import environment, install, project, worktree
-from tests.support.repos import git
+from tests.support.repos import git, scratch_repo
 from tests.support.ship_push import Pushed, pushed, remote_head
+from tests.support.trees import write
 
 
 @pytest.fixture
@@ -169,3 +171,92 @@ def test_invalid_push_branch_is_refused_at_preparation(tmp_path, name):
         env, "--prepare", "example-app", str(workspace), "--push-branch=" + name, ok=False
     )
     assert "push branch is not a valid branch name" in result.stderr
+
+
+def _main_takes_links(session: Pushed, tmp_path) -> None:
+    """Main gains tracked skill links, the task branch merges them, then main moves on."""
+    upstream = tmp_path / "upstream"
+    git(tmp_path, "clone", "-q", str(session.origin), str(upstream))
+    for skill in ("sow", "only-repo"):
+        write(upstream, f"shared/{skill}.md", f"repository {skill}\n")
+        link = upstream / ".agents/skills" / skill / "SKILL.md"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(f"../../../shared/{skill}.md")
+    git(upstream, "add", "-f", ".")
+    git(upstream, "commit", "-qm", "Track skill links")
+    git(upstream, "push", "-q", "origin", "main")
+    git(session.workspace, "fetch", "-q", "origin", "main")
+    git(session.workspace, "merge", "-q", "--no-edit", "FETCH_HEAD")
+    write(upstream, "later.txt", "later\n")
+    git(upstream, "add", "later.txt")
+    git(upstream, "commit", "-qm", "Move main on")
+    git(upstream, "push", "-q", "origin", "main")
+
+
+def test_tracked_links_merged_after_launch_ship(session, tmp_path):
+    """Bug: the deliver helper refuses tracked in-repository links the branch took from main."""
+    delivered = (session.workspace / ".agents/skills/sow/SKILL.md").read_bytes()
+    _main_takes_links(session, tmp_path)
+    result = ship(session)
+    assert result.returncode == 0, result.stderr
+    head = git(session.workspace, "rev-parse", "HEAD").strip()
+    assert remote_head(session.origin, "refs/heads/shop-t") == head
+    assert (session.workspace / ".agents/skills/sow/SKILL.md").read_bytes() == delivered
+    assert git(session.workspace, "status", "--porcelain") == ""
+
+
+def test_own_configuration_commit_still_refuses(session, tmp_path):
+    """Bug: inheriting configuration from main also lets the session ship its own change to it."""
+    _main_takes_links(session, tmp_path)
+    write(session.workspace, ".agents/skills/mine/SKILL.md", "session skill\n")
+    git(session.workspace, "add", "-f", ".agents/skills/mine/SKILL.md")
+    git(session.workspace, "commit", "-qm", "Add own skill")
+    before = git(session.origin, "for-each-ref").strip()
+    result = ship(session)
+    assert result.returncode == 1
+    assert "delivered session configuration changed in the commit" in result.stderr
+    assert git(session.origin, "for-each-ref").strip() == before
+
+
+def _delete(repo, kept: str) -> None:
+    """Rename detection would pair this deletion with main's identical copy and hide it."""
+    git(repo, "rm", "-q", kept)
+
+
+def _revert(repo, kept: str) -> None:
+    """The launch baseline holds this content, so a diff from the launch alone shows nothing."""
+    write(repo, kept, "same skill\n")
+    git(repo, "add", "-f", kept)
+
+
+def _decoy(repo, kept: str) -> None:
+    """A longer remote ref ending in refs/heads/main, at HEAD, must not stand in for main."""
+    write(repo, kept, "session skill\n")
+    git(repo, "add", "-f", kept)
+    git(repo, "commit", "-qm", "Change the skill")
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/a/refs/heads/main")
+
+
+@pytest.mark.parametrize("change", [_delete, _revert, _decoy])
+def test_own_change_against_main_still_refuses(tmp_path, change):
+    """Bug: the guard misses a session change to a root that differs from the remote default."""
+    repo = scratch_repo(tmp_path / "project")
+    kept, copy = ".agents/skills/kept/SKILL.md", ".agents/skills/copy/SKILL.md"
+    write(repo, kept, "same skill\n")
+    git(repo, "add", "-f", kept)
+    git(repo, "commit", "-qm", "Track a skill")
+    baseline = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "branch", "task")
+    write(repo, copy, "same skill\n")
+    if change is _revert:
+        write(repo, kept, "newer skill\n")
+    git(repo, "add", "-f", ".agents")
+    git(repo, "commit", "-qm", "Change skills on main")
+    git(repo, "clone", "-q", "--bare", ".", str(tmp_path / "origin.git"))
+    git(repo, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    git(repo, "switch", "-q", "task")
+    git(repo, "merge", "-q", "--no-edit", "main")
+    change(repo, kept)
+    git(repo, "commit", "-qm", "Session change", "--allow-empty")
+    with pytest.raises(ValueError, match="delivered session configuration changed"):
+        check_configuration(repo, {"roots": [".agents"], "baseline": baseline}, "main")

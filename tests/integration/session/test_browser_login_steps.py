@@ -17,6 +17,7 @@ SECRET = "dummy-private-value"
 # button on only while both fields hold a value.
 STEPS = """
 const {operate}=require(process.argv[1]);
+const {EventEmitter}=require('node:events');
 const fault=process.argv[2];
 const NAME='dummy-user@example.com',SECRET='dummy-private-value';
 let clicks=0,clock=0,phase='name',submitted=false;
@@ -37,14 +38,25 @@ const button={matches(s){return s===':disabled'&&!!this.disabled},
  isConnected:true,checkVisibility:()=>true,contains:e=>e===button,
  getBoundingClientRect:()=>({x:20,y:0,width:10,height:10}),
  get disabled(){return !name.value||phase==='pass'&&(fault==='refuses'||!pass.value)},
- click(){clicks++;if(phase==='name')phase='pass';
+ click(){clicks++;if(phase==='name'){
+  if(fault!=='none')seenPost(401);
+  phase='pass';
+ }
   else submitted=name.value===NAME&&pass.value===SECRET}};
 global.location={origin:'https://example.com',pathname:'/login'};
 const nodes={'*':[name,pass,button],'#name':[name],'#pass':[pass],'#go':[button]};
 global.document={querySelectorAll:s=>nodes[s]||[],
  elementFromPoint:x=>x>=40?pass:x>=20?button:name};
-const page={url:()=>'https://example.com/login',
- evaluateHandle:async()=>({evaluate:async(fn,step)=>fn(document,step)})};
+const page=Object.assign(new EventEmitter(),{mainFrame(){return this},url:()=>'https://example.com/login',
+ evaluateHandle:async()=>({evaluate:async(fn,step)=>{
+  if(phase==='pass'&&fault==='refuses'&&step.mode==='submit')seenPost(500);
+  return fn(document,step);
+ }})});
+function seenPost(status){
+ const request={method:()=>'POST',url:()=>'https://example.com/session',frame:()=>page,redirectedFrom:()=>null};
+ page.emit('request',request);
+ page.emit('response',{request:()=>request,status:()=>status});
+}
 const step=(selector,type,value)=>({origin:'https://example.com',path:'/login',submit:'#go',
  fields:[{selector,types:type==='name'?['text','email']:['password'],value}]});
 operate([page],{action:'fill',steps:[step('#name','name',NAME),step('#pass','pass',SECRET)]})
@@ -73,7 +85,7 @@ def run(fault):
 
 def test_a_username_the_password_page_still_needs_stays_until_the_last_click():
     data = run("none")
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     assert data["clicks"] == 2 and data["submitted"]
     assert data["remaining"] == 0, "every filled field must be empty after success"
 
@@ -88,6 +100,7 @@ def test_a_username_the_password_page_still_needs_stays_until_the_last_click():
                 "phase": "input",
                 "step": 1,
                 "reason": "SUBMIT_UNAVAILABLE: do not retry submission",
+                "posts": [{"status": 401}],
             },
         ),
         (
@@ -99,11 +112,12 @@ def test_a_username_the_password_page_still_needs_stays_until_the_last_click():
                 "reason": "FIELD_UNAVAILABLE",
                 "credential_input": True,
                 "submission_attempted": True,
+                "posts": [{"status": 401}],
             },
         ),
     ],
 )
-def test_a_later_step_that_fails_still_empties_the_kept_username(fault, result):
+def test_a_later_step_failure_clears_the_username_and_keeps_confirmed_posts(fault, result):
     data = run(fault)
     assert data["result"] == result
     assert data["clicks"] == 1 and not data["submitted"]
@@ -133,7 +147,7 @@ global.location={origin:'https://example.com',pathname:'/login'};
 const nodes={'*':[name,pass,button],'#name':[name],'#pass':[pass],'#go':[button]};
 global.document={querySelectorAll:s=>nodes[s]||[],elementFromPoint:x=>x>=40?pass:x>=20?button:name};
 const cdp={send:async()=>({targetInfo:{targetId:'T1'}}),detach:async()=>{}};
-const page={context:()=>({newCDPSession:async()=>cdp}),url:()=>'https://example.com/login',evaluateHandle:async()=>({evaluate:async(fn,step)=>
+const page={on(){},off(){},mainFrame(){return this},context:()=>({newCDPSession:async()=>cdp}),url:()=>'https://example.com/login',evaluateHandle:async()=>({evaluate:async(fn,step)=>
  phase==='pass'&&step.mode!=='clear'?new Promise(()=>{}):fn(document,step)})};
 process.on('exit',()=>fs.writeFileSync(__dirname+'/out.json',JSON.stringify({phase,nameLeft:!!name.stored})));
 module.exports={chromium:{connect:async()=>({contexts:()=>[{pages:()=>[page]}]})}};

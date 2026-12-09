@@ -61,19 +61,27 @@ def build_review_command(
     prompt = build_review_prompt(target)
     model, effort = settings.for_direction(direction)
     if direction == ReviewDirection.CLAUDE_TO_CODEX:
-        return _codex_command((model, effort), prompt, target)
+        env = options.get("env") or os.environ
+        home = Path(env.get("CODEX_HOME") or Path(env.get("HOME") or Path.home()) / ".codex")
+        return _codex_command((model, effort), prompt, target, home)
     if direction == ReviewDirection.CODEX_TO_CLAUDE:
         return _claude_command((model, effort), target)
     raise CrossToolReviewError(f"unknown review direction: {direction}")
 
 
-def _workspace_mcp_overrides(cwd: str) -> list[str]:
+def _mcp_overrides(cwd: str, codex_home: Path) -> list[str]:
     """A write adapter refuses every parent but the workspace's interactive client, and a
-    required server that fails ends the session, so the reviewer loads none of them."""
-    config = Path(cwd) / ".codex/config.toml"
-    if not config.is_file():
-        return []
-    servers = tomllib.loads(config.read_text()).get("mcp_servers", {})
+    required server that fails ends the session, so the reviewer loads none of them. The
+    profile's servers are off too, the review has no authority to run them."""
+    return mcp_off(codex_home / "config.toml", Path(cwd) / ".codex/config.toml")
+
+
+def mcp_off(*configs: Path) -> list[str]:
+    """One Codex override that turns off every MCP server the given configuration files name."""
+    servers: dict = {}
+    for config in configs:
+        if config.is_file():
+            servers |= tomllib.loads(config.read_text()).get("mcp_servers", {})
     if not servers:
         return []
     # Codex refuses a server without a transport when it has not loaded an untrusted
@@ -86,7 +94,9 @@ def _workspace_mcp_overrides(cwd: str) -> list[str]:
     return ["--config", f"mcp_servers={{{disabled}}}"]
 
 
-def _codex_command(settings: tuple[str, str], prompt: str, target: ReviewTarget) -> list[str]:
+def _codex_command(
+    settings: tuple[str, str], prompt: str, target: ReviewTarget, codex_home: Path
+) -> list[str]:
     model, effort = settings
     return [
         "codex",
@@ -110,7 +120,7 @@ def _codex_command(settings: tuple[str, str], prompt: str, target: ReviewTarget)
         f"model_reasoning_effort={effort!r}",
         "--config",
         "notify=[]",
-        *_workspace_mcp_overrides(target.cwd),
+        *_mcp_overrides(target.cwd, codex_home),
         "--ephemeral",
         "--output-schema",
         _review_schema_file_path(bool(target.check_root)),

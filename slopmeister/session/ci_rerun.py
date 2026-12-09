@@ -67,7 +67,7 @@ def flakes(ctx: common.Context, run_id: int, run: common.Run) -> None:
             # GitLab and Azure count a job's attempts, so a retried job that passed is the record.
             first = {job.name: [] for job in run.jobs if job.attempt > 1}
             runs = [run.url]
-    except (ValueError, KeyError) as error:  # A missing field must not block a passed result.
+    except ValueError as error:
         print(json.dumps(dict(flaky_unread=str(error))), flush=True)
         return
     for name in sorted(first.keys() & passed):

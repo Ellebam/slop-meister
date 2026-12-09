@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from slopmeister import paths
 from slopmeister.session import board, hosts
 from tests.support.standin import Command, run
 
@@ -80,6 +81,14 @@ def environment():
         for key, value in os.environ.items()
         if key != "CODEX_TOOL_CALL_ID" and not key.startswith(drop)
     }
+
+
+def claude_environment(cwd, env=None):
+    """`env`, environment() by default, plus the Claude account a start in `cwd` uses now."""
+    account = paths.claude_env(Path(cwd))
+    env = dict(environment() if env is None else env)
+    env.update({key: account[key] for key in paths.CLAUDE_ACCOUNT_KEYS if key in account})
+    return env
 
 
 def git(root, cwd, arguments):

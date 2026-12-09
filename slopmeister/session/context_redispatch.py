@@ -1,7 +1,7 @@
 """Read context recovery eligibility without sending mail or starting a worker."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from slopmeister.session import launch_identity, process_tree
+from slopmeister.session.context_agent import live_agent, text
 
 COMPACTIONS = 3
 MAX_LINE_BYTES = 64 * 1024 * 1024
@@ -184,26 +185,9 @@ def _meter(meter: dict, request: Request) -> str | None:
 
 
 def _wait(status: dict, request: Request) -> str | None:
-    result = status.get("result", {})
-    if (
-        status.get("ok") is not True
-        or not isinstance(result, dict)
-        or result.get("truncated") is not False
-        or not isinstance(result.get("worktrees"), list)
-    ):
-        return "unavailable-host"
-    rows = [
-        w for w in result["worktrees"] if isinstance(w, dict) and w.get("path") == request.workspace
-    ]
-    groups = [w.get("agents") for w in rows]
-    agents = [agent for group in groups if isinstance(group, list) for agent in group]
-    if (
-        not all(isinstance(group, list) for group in groups)
-        or len(agents) != 1
-        or not isinstance(agents[0], dict)
-    ):
-        return "unknown-agent"
-    agent = agents[0]
+    agent = live_agent(status, request.workspace, request.tool, request.orca_session)
+    if isinstance(agent, str):
+        return agent
     if agent.get("agentType") != request.tool or agent.get("state") != "done":
         return "turn-not-ended"
     return "wait-not-clear" if "agentWait" not in agent or agent["agentWait"] is not None else None
@@ -235,25 +219,25 @@ def settle(meter: dict, status: dict, read_status, request: Request) -> str:
     while (action := verify(meter, status, request)) == "turn-not-ended":
         if time.monotonic() + TURN_POLL > deadline:
             break
+        # Rereads must show the agent whose turn runs now, so another one never lends its turn.
+        if not request.orca_session:
+            agent = live_agent(status, request.workspace, request.tool, request.orca_session)
+            if not isinstance(agent, dict) or not text(agent.get("orcaSessionId")):
+                return "unknown-agent"
+            request = replace(request, orca_session=agent["orcaSessionId"])
         time.sleep(TURN_POLL)
         status = read_status()
     return action
 
 
 def _identity(status: dict, request: Request) -> str | None:
-    """The ended turn must belong to the worker the roster names, in a live terminal here."""
+    """The ended turn must belong to the worker the roster names, on this host."""
     rows = [
         w
         for w in status["result"]["worktrees"]
         if isinstance(w, dict) and w.get("path") == request.workspace
     ]
-    agent = next(a for w in rows for a in w["agents"])
-    named = (
-        all(w.get("hostId") == "local" for w in rows)
-        and agent.get("hasLivePty") is True
-        and bool(request.orca_session)
-        and agent.get("orcaSessionId") == request.orca_session
-    )
+    named = all(w.get("hostId") == "local" for w in rows) and bool(request.orca_session)
     return None if named else "unknown-agent"
 
 

@@ -79,16 +79,33 @@ def test_missing_cli_is_not_ready(monkeypatch):
 
 def test_known_repository_is_not_added_again(orca):
     """Bug: every launch re-registered its repository in Orca."""
-    fake = orca(**{"repo list": [{"repos": [{"path": "/r"}]}]})
+    fake = orca(
+        **{"repo list": [{"repos": [{"path": "/r", "externalWorktreeVisibility": "show"}]}]}
+    )
     terminal.register(Path("/r"))
-    assert fake.asked("repo add") == []
+    assert fake.asked("repo add") == [] and fake.asked("repo set") == []
+
+
+SHOW = ["repo", "set", "--repo", "path:/r", "--external-worktree-visibility", "show"]
+
+
+def test_hidden_repository_shows_its_worker_worktrees(orca):
+    """Bug: Orca hides worktrees it did not create, so a running worker had no agent row and
+    status and context recovery could not find it."""
+    fake = orca(
+        **{"repo list": [{"repos": [{"path": "/r", "externalWorktreeVisibility": "hide"}]}]}
+    )
+    terminal.register(Path("/r"))
+    assert fake.asked("repo add") == [] and fake.asked("repo set") == [SHOW]
 
 
 def test_unknown_repository_is_added(orca):
-    """Bug: the first launch of a repository Orca had not seen found no workspace to open in."""
+    """Bug: the first launch of a repository Orca had not seen found no workspace to open in,
+    or a new repository took Orca's default that hides the worker's worktree."""
     fake = orca(**{"repo list": [{"repos": [{"path": "/other"}]}], "repo add": [{}]})
     terminal.register(Path("/r"))
     assert fake.asked("repo add") == [["repo", "add", "--path", "/r"]]
+    assert fake.asked("repo set") == [SHOW]
 
 
 def test_unknown_session_folder_is_added_as_a_folder(orca):
@@ -98,6 +115,7 @@ def test_unknown_session_folder_is_added_as_a_folder(orca):
     assert fake.asked("repo add") == [
         ["repo", "add", "--path", "/s/example-client-a", "--kind", "folder"]
     ]
+    assert fake.asked("repo set") == []
 
 
 def test_removal_lookup_and_drop_stay_on_the_local_orca(monkeypatch):

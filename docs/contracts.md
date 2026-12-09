@@ -52,7 +52,7 @@ Done when:
   for each helper.
 ```
 
-Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../src/skills/local-qa/SKILL.md) runs each entry and records the result. The bot reruns each entry before the merge, as [Manage sessions](../src/skills/plot-session/manage.md#harvest) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code has no native goal and keeps the block in the task notes.
+Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../src/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../src/skills/plot-session/manage.md#harvest) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code has no native goal and keeps the block in the task notes.
 
 ## Authorize bounded selection
 

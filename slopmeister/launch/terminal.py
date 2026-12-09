@@ -94,8 +94,12 @@ def ready() -> bool:
 
 def register(repo: Path, folder: bool = False) -> None:
     listed = orca("repo", "list") or {}
-    if str(repo) not in {entry.get("path") for entry in listed.get("repos", [])}:
+    known = {entry.get("path"): entry for entry in listed.get("repos", [])}
+    if str(repo) not in known:
         orca("repo", "add", "--path", str(repo), *(("--kind", "folder") if folder else ()))
+    # Orca hides worktrees it did not create by default, and a hidden worker has no agent row.
+    if not folder and known.get(str(repo), {}).get("externalWorktreeVisibility") != "show":
+        orca("repo", "set", "--repo", f"path:{repo}", "--external-worktree-visibility", "show")
 
 
 def repos() -> dict[str, str] | None:

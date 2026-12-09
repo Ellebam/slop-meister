@@ -89,6 +89,20 @@ def _check_primary(workspace: Path, state: dict) -> None:
         raise ValueError("OpenCode does not support adding repositories")
 
 
+def _on_session_branch(workspace: Path, rows: list[dict]) -> None:
+    # Members are saved with the primary's branch, and redispatch requires the session branch.
+    # A first add saves the row read after the live check, so that row is checked as well.
+    branches = {saved.git(workspace, "branch", "--show-current")}
+    if len(rows) == 1:
+        branches.add(rows[0]["branch"])
+    if branches != {workspace.name}:
+        raise ValueError(
+            f"the primary must have its session branch {workspace.name} checked out. "
+            "Record another remote branch with --push-branch instead of switching. "
+            "See plot-session recovery.md, Another branch checked out"
+        )
+
+
 def _refuse_delivery(reason: str, workspace: Path, repo: Path, push: str | None) -> None:
     command = [
         "bin/slopmeister",
@@ -149,6 +163,7 @@ def _request(workspace: Path, repo: Path, state: dict, push: str | None) -> Inst
 def _attach(workspace: Path, repo: Path, state: dict, push: str | None) -> dict:
     _check_primary(workspace, state)
     rows = saved.members(workspace)
+    _on_session_branch(workspace, rows)
     for row in rows:
         if row["repository"] != str(repo):
             continue

@@ -90,6 +90,25 @@ def test_a_job_name_of_the_tested_branch_reaches_the_flaky_line_with_a_bounded_l
     assert [(len(line["flaky"]), len(line["job"])) for line in lines] == [(MAX_NAME, MAX_NAME)]
 
 
+def test_a_coding_fault_in_the_first_attempt_fails_status(tmp_path, monkeypatch, capsys):
+    """A bad provider read may be unread, but a coding fault must fail the command."""
+    ctx = Context(tmp_path, "task", "a" * 40, "github", "github.com", "e/p", 101)
+    jobs = (Job("1", "check", "success", 2, {}),)
+    run = Run("https://ci.example.invalid/run/7", "success", True, 2, jobs, {})
+
+    def broken_read(_ctx, endpoint):
+        assert "/attempts/1/jobs?" in endpoint
+        raise KeyError("coding fault")
+
+    monkeypatch.setattr(ci_rerun.common, "context", lambda _: (ctx, tmp_path))
+    monkeypatch.setattr(ci_rerun.github, "read", lambda *_: run)
+    monkeypatch.setattr(ci_rerun.github, "api", broken_read)
+    assert ci_rerun.main(["--status", "--run", "7"]) == 1
+    out, err = capsys.readouterr()
+    assert "CI RERUN BLOCKED: 'coding fault'" in err
+    assert "flaky_unread" not in out
+
+
 def test_a_job_that_failed_again_is_not_flaky_because_another_job_has_its_name(monkeypatch, capsys):
     jobs = (Job("1", "same", "failure", 2, {}), Job("2", "same", "success", 1, {}))
     first = {"same": ["tests/t.py::test_failed_again"]}

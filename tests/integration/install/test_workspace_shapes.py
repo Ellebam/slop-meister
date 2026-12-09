@@ -168,6 +168,9 @@ def test_directory_destination_and_grants_must_be_safe(tmp_path, problem):
         args = ["--directory", "example-notes", str(workspace)]
     result = install(env, *args, ok=False)
     assert "config-install:" in result.stderr
+    if problem == "inside-git":
+        assert "session directory must be outside every Git repository" in result.stderr
+        assert not workspace.exists()
 
 
 def test_allocation_is_ignored_and_saved_with_delivery_state(tmp_path):

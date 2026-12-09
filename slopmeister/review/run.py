@@ -14,8 +14,9 @@ from slopmeister.review.config import command_timeout_seconds, load_config
 from slopmeister.review.process import (
     CommandResult,
     _AnchoredPopen,
+    claude_child_env,
+    codex_child_env,
     group_members,
-    project_child_env,
     stderr_tail,
     subprocess_runner,
 )
@@ -198,12 +199,12 @@ def _run_repository_review(
 ) -> ReviewResult:
     runner = options.get("runner", subprocess_runner)
     settings = options.get("config") or load_config()
-    child_env = project_child_env(options.get("env"))
+    child_env = _child_env(direction, target.cwd, options.get("env"))
     check = options.get("check")
     # A check runs in its own copy, so the guard watches the worker's live workspace.
     guarded = str(check.workspace) if check else target.cwd
     before, dirty = _worktree(guarded)
-    argv = build_review_command(direction, target, config=settings)
+    argv = build_review_command(direction, target, config=settings, env=child_env)
     try:
         mutation = partial(_mutation, guarded, before)
         review = _execute_review(direction, target, (runner, child_env, argv, mutation))
@@ -236,9 +237,9 @@ def _run_directory_review(direction, target, options) -> ReviewResult:
     )
     runner = options.get("runner", subprocess_runner)
     settings = options.get("config") or load_config()
-    child_env = project_child_env(options.get("env"))
+    child_env = _child_env(direction, copied, options.get("env"))
     before = directory_subject.tree_digest(copied)
-    argv = build_review_command(direction, isolated, config=settings)
+    argv = build_review_command(direction, isolated, config=settings, env=child_env)
     try:
         mutation = partial(_directory_mutation, copied, before, subject.manifest)
         review = _execute_review(direction, isolated, (runner, child_env, argv, mutation))
@@ -251,6 +252,12 @@ def _run_directory_review(direction, target, options) -> ReviewResult:
     finally:
         cleanup_schema_file(argv)
         temporary.cleanup()
+
+
+def _child_env(direction: ReviewDirection, cwd, env) -> dict[str, str]:
+    if direction == ReviewDirection.CODEX_TO_CLAUDE:
+        return claude_child_env(cwd, env)
+    return codex_child_env(env)
 
 
 def _execute_review(

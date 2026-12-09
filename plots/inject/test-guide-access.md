@@ -1,1 +1,1 @@
-Who tests a change here and how they reach it is the project's own answer, the working rules row of the context note and the ticket carry it. The guide travels in the report with the shipped branch where the plot allows shipping, otherwise with the working tree.
+The context note's working rules row and ticket state who tests and how. The guide travels with the shipped branch or working tree.

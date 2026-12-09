@@ -91,7 +91,11 @@ def _existing(context: InstallContext) -> bool:
     if context.request.action != "--check":
         return False
     request = check.CheckContext(
-        context.repo, context.request.target, context.permission, context.grants
+        context.repo,
+        context.request.target,
+        context.permission,
+        context.grants,
+        context.request.restore,
     )
     state = check.check(request)
     # Only a continuing worker needs its launch authority, so --abandon can still retire it.

@@ -49,6 +49,14 @@ def record(workspace: Path, state: dict) -> dict:
     )
 
 
+def _expected(workspace: Path, index: int, row: dict, current: dict) -> dict:
+    # A primary row can name a branch the worker switched to. Redispatch and the shipping
+    # helper both require the session branch, so the primary on that branch always matches.
+    if index == 0 and current["branch"] == workspace.name:
+        return row | {"branch": workspace.name}
+    return row
+
+
 def members(workspace: Path) -> list[dict]:
     state = read(workspace)
     rows = state.get("repositories") or [record(workspace, state)]
@@ -67,7 +75,11 @@ def members(workspace: Path) -> list[dict]:
             if index and member.get("session") != str(workspace):
                 raise ValueError("repository member belongs to a different session")
             current = record(path, member)
-            if current != row or row["common"] in seen or row["branch"] != rows[0]["branch"]:
+            if (
+                current != _expected(workspace, index, row, current)
+                or row["common"] in seen
+                or row["branch"] != rows[0]["branch"]
+            ):
                 raise ValueError("repository member identity or permission changed")
             registration = f"worktree {path}\n"
             if registration not in git(path, "worktree", "list", "--porcelain") + "\n":

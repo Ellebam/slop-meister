@@ -335,3 +335,42 @@ def test_an_ask_first_primary_saved_before_the_opt_in_keys_still_adds_a_companio
     repositories.add(primary, repo)
     member = saved.read(primary / saved.DIRECTORY / repo.name)
     assert member["unattended"] is False and member["night_mode"] is False
+
+
+def test_add_refuses_a_primary_off_its_session_branch(tmp_path, prepared_primary):
+    """Bug: add saved the branch a worker had switched to, so redispatch could never pass."""
+    world, primary = prepared_primary
+    service = target(tmp_path / "service")
+    git(primary, "switch", "-qc", "fix/topic")
+    result = subprocess.run(
+        [str(CLI), "repository", "add", "--workspace", str(primary), "--repo", str(service)],
+        env=world.env, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert result.returncode == 1
+    assert "session branch example-app-attach" in result.stdout and "--push-branch" in result.stdout
+    assert not (primary / saved.DIRECTORY / service.name).exists()
+    assert not git(service, "for-each-ref", "refs/heads/fix/topic")
+
+
+def test_session_saved_on_another_branch_redispatches_after_recovery(
+    tmp_path, prepared_primary, monkeypatch
+):
+    """Bug: once add saved another branch, redispatch refused on either branch."""
+    world, primary = prepared_primary
+    service = target(tmp_path / "service")
+    args = [str(primary.parents[1]), "example-app", "example-app-attach"]
+    git(primary, "switch", "-qc", "fix/topic")
+    monkeypatch.setattr(repositories, "_on_session_branch", lambda *args: None)
+    repositories.add(primary, service)
+    refused = launch(world, *args, "--redispatch", ok=False)
+    assert "must have branch example-app-attach" in refused.stderr
+    assert "recovery.md, Another branch checked out" in refused.stderr
+    old = git(primary, "show-ref", "--verify", "--hash", "refs/heads/example-app-attach").strip()
+    git(primary, "merge-base", "--is-ancestor", old, "HEAD")
+    git(primary, "update-ref", "refs/heads/example-app-attach", "HEAD", old)
+    git(primary, "switch", "-q", "example-app-attach")
+    launch(world, *args, "--redispatch")
+    assert [row["branch"] for row in saved.members(primary)] == ["fix/topic", "fix/topic"]
+    git(primary / saved.DIRECTORY / service.name, "switch", "-qc", "example-app-attach")
+    with pytest.raises(ValueError, match="identity or permission changed"):
+        saved.members(primary)

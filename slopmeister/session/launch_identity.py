@@ -75,7 +75,8 @@ def private_json(source: Path, label: str) -> dict:
     return value
 
 
-def read(workspace: Path, expected_tool: str | None = None) -> dict:
+def read(workspace: Path, expected_tool: str | None = None, *, own: bool = True) -> dict:
+    """`own=False` reads another session's identity, so the caller's Codex thread proves nothing."""
     workspace = workspace.resolve()
     value = private_json(path(workspace), "launcher identity file")
     required = {"version", "state", "workspace", "task", "tool", "session_id"}
@@ -93,7 +94,7 @@ def read(workspace: Path, expected_tool: str | None = None) -> dict:
     if tool != "opencode" and str(uuid.UUID(value["session_id"])) != value["session_id"]:
         raise ValueError("launcher session identity mismatch")
     selected = os.environ.get("CODEX_THREAD_ID", value["session_id"])
-    if tool == "codex" and selected != value["session_id"]:
+    if own and tool == "codex" and selected != value["session_id"]:
         raise ValueError("native session identity mismatch")
     return value
 

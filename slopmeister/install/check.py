@@ -11,7 +11,6 @@ import re
 from slopmeister.errors import SlopmeisterError
 from slopmeister.install import snapshot as session_snapshot
 from slopmeister.install.preflight import (
-    DIRECTORIES,
     ROOTS,
     directory_parent,
     refuse,
@@ -20,7 +19,14 @@ from slopmeister.install.preflight import (
     setting,
 )
 from slopmeister.install.workspace import worktree_relative
-from slopmeister.session.verify import snapshot
+from slopmeister.session.verify import (
+    Restore,
+    apply_restore,
+    compare,
+    missing_directories,
+    plan_restore,
+    snapshot,
+)
 
 VERSION = 3
 
@@ -31,6 +37,8 @@ class CheckContext:
     target: str
     permission: str
     grants: list[str]
+    # Recovery callers put Git-written delivered entries back, a drift report only reads.
+    restore: bool = True
 
 
 @dataclass(frozen=True)
@@ -87,7 +95,7 @@ def _roots(state: dict) -> list[str]:
     return roots
 
 
-def _files(checked: CheckedState) -> None:
+def _files(checked: CheckedState) -> Restore | None:
     context, state_dir, state, roots = (
         checked.context,
         checked.state_dir,
@@ -95,16 +103,9 @@ def _files(checked: CheckedState) -> None:
         checked.roots,
     )
     selected = [path for path in roots if path != state["allocation"]]
-    current = snapshot(context.repo, selected)
-    changed = sorted(
-        path
-        for path in {*current, *state["files"]}
-        if current.get(path) != state["files"].get(path)
-    )
-    if changed:
-        names = ", ".join(json.dumps(path) for path in changed)
-        refuse("saved session configuration has changed or is incomplete: " + names)
-    if any(not (context.repo / path).is_dir() for path in DIRECTORIES):
+    planned = plan_restore(context.repo, state, state_dir, selected) if context.restore else None
+    compare(planned.expected if planned else snapshot(context.repo, selected), state["files"])
+    if missing_directories(context.repo, planned):
         refuse("saved configuration lacks a required native directory")
     helper = state_dir / "config-install.py"
     safe_path(helper)
@@ -116,6 +117,7 @@ def _files(checked: CheckedState) -> None:
         session_snapshot.verify(state_dir, state["snapshot_sha256"])
     except SlopmeisterError as error:
         refuse(str(error))
+    return planned
 
 
 def _delivery_isolation(checked: CheckedState) -> None:
@@ -142,8 +144,10 @@ def check(context: CheckContext) -> dict:
     _identity(state, context, directory)
     roots = _roots(state)
     checked = CheckedState(context, state_dir, state, roots)
-    _files(checked)
+    planned = _files(checked)
     if not directory:
         _delivery_isolation(checked)
+    if planned:
+        apply_restore(context.repo, state_dir, planned, state)
     print("Slopmeister configuration verified")
     return state

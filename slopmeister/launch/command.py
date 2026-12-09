@@ -289,9 +289,17 @@ def line(launch: Launch) -> str:
         return opencode.line(launch)
     if launch.tool == "claude":
         mcp = _claude_mcp(launch)
-        env = "env -u CLAUDE_CONFIG_DIR"
+        env = f"env -u CLAUDE_CONFIG_DIR -u {paths.CLAUDE_INJECTED}"
         if launch.claude_root:
-            env = f"env CLAUDE_CONFIG_DIR={shq(str(launch.claude_root))}"
+            root = shq(str(launch.claude_root))
+            env = f"env -u {paths.CLAUDE_INJECTED} CLAUDE_CONFIG_DIR={root}"
+            if launch.claude_switched:
+                # Orca's mark, so a start inside the worker follows a later switch.
+                env = f"env CLAUDE_CONFIG_DIR={root} {paths.CLAUDE_INJECTED}={root}"
+        if launch.claude_pointer:
+            # Orca's terminal carries its own pointer, so a start inside the worker would read
+            # another selection than the override that chose this store.
+            env += f" ORCA_CLAUDE_PROFILE_POINTER={shq(str(launch.claude_pointer))}"
         return (
             f"cd {wt} && {env} {marker} {shq(launch.claude_bin)} "
             f"--remote-control={launch.name} -n {launch.name} {session} "

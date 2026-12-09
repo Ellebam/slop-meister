@@ -109,11 +109,6 @@ def _stopped(launch: Launch) -> None:
         raise die(f"--resume cannot record the stop: {error}") from error
 
 
-def _spared(launch: Launch) -> None:
-    if not account_resume.spared(closure.census(closure.Closure(launch)), launch.resume or ""):
-        raise die("--resume refused: another agent runs in the workspace, inspect it")
-
-
 def _redispatch(launch: Launch) -> None:
     workspace.adopt(launch, private_scratch=True)
     target.saved_roles(launch)
@@ -122,9 +117,6 @@ def _redispatch(launch: Launch) -> None:
     if os.environ.get("PLOT_SESSION_NO_LAUNCH") != "1":
         # Every preflight runs before closure, so a failed one leaves the predecessor running.
         native_check.check(launch)
-        if launch.resume:
-            # Last before closure, so an agent started during the preflight is seen too.
-            _spared(launch)
         closure.close(launch)
         if target.name_lookup(launch):
             raise die(
@@ -212,6 +204,15 @@ def _finish_delivery(launch: Launch, delivery: Delivery) -> None:
     issue.confirm(launch)
 
 
+def _slot_setup(launch: Launch, prepared: Prepared) -> None:
+    prepared(launch)
+    if launch.tool == "claude":
+        # A slot's stack setup can take minutes, so the worker starts on the account selected
+        # after it, and that store trusts the worktree.
+        workspace.claude_store(launch)
+        workspace.trust_write(launch)
+
+
 def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
     if launch.reload:
         workspace.reload(launch)
@@ -227,7 +228,7 @@ def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
         launch.run_file.unlink(missing_ok=True)
     _prepare(launch)
     if prepared:
-        prepared(launch)
+        _slot_setup(launch, prepared)
     # A resume keeps the confirmed identity, so a failed start leaves the stop visible.
     launch.session_id = launch.resume or str(uuid.uuid4())
     if not launch.resume:

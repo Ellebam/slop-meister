@@ -142,7 +142,7 @@ def assert_role_and_peer_delivery(worktree):
         text = (worktree / agreement).read_text()
         assert DELIVERED_MARKS[0] in text
         assert "Peer messages use the plot-session skill's communicate.md" in text
-        assert "The launcher prepares your own local task inbox before the model starts" in text
+        assert "The launcher prepares your local task inbox before the model starts" in text
         assert "check to read and process message bodies" in text
         assert (worktree / native / "skills/plot-session/communicate.md").read_bytes() == (
             ROOT / f"dist/{tool}/skills/plot-session/communicate.md"

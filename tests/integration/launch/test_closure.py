@@ -6,11 +6,13 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 
 import pytest
 
-from slopmeister.launch import closure
+from slopmeister.launch import cli, closure
 from slopmeister.launch.model import Launch, Stop
+from slopmeister.session import launch_identity
 
 REAL_RUN, REAL_KILL, REAL_SLEEP = subprocess.run, os.kill, time.sleep
 
@@ -85,6 +87,65 @@ def _stop_tree(root, neighbour, descendants):
         if process.poll() is None:
             process.kill()
         process.wait()
+
+
+def _resumer(cwd, session_id):
+    # cat stays alive on its open stdin. The confined census identifies its process kind.
+    return subprocess.Popen(
+        [f"claude --resume {session_id}"], executable="/bin/cat", stdin=subprocess.PIPE, cwd=cwd
+    )
+
+
+def _resume_launch(tmp_path, session_id, wrong):
+    workspace = tmp_path / "worker"
+    workspace.mkdir()
+    launch_identity.write(workspace, (workspace.name, "claude", session_id))
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    launch = Launch(
+        "example-client",
+        workspace.name,
+        "",
+        wt=alias / workspace.name,
+        claude_wt=workspace,
+        resume=wrong,
+    )
+    launch.orca_file.parent.mkdir()
+    launch.orca_file.write_text("saved-shell")
+    return launch
+
+
+@pytest.mark.xdist_group("launch-processes")
+def test_account_resume_redispatch_signals_only_the_confirmed_outside_process(
+    tmp_path, monkeypatch
+):
+    session_id, wrong = (str(uuid.uuid4()) for _ in range(2))
+    monkeypatch.setenv("PLOT_SESSION_STATE_DIR", str(tmp_path / "state"))
+    launch = _resume_launch(tmp_path, session_id, wrong)
+    old, unrelated = (_resumer(tmp_path, native) for native in (session_id, wrong))
+    try:
+        _confine(monkeypatch, {process.pid: process for process in (old, unrelated)})
+        with pytest.raises(Stop, match="--resume refused: the workspace's session is"):
+            cli._stopped(launch)
+        assert old.poll() is None and unrelated.poll() is None
+
+        launch.resume = session_id
+        cli._stopped(launch)
+        duplicate = tmp_path / "duplicate"
+        duplicate.mkdir()
+        identity = launch_identity.write(duplicate, (duplicate.name, "claude", session_id))
+        with pytest.raises(Stop, match="outside resume does not identify this workspace uniquely"):
+            closure.close(launch)
+        assert old.poll() is None and unrelated.poll() is None
+        identity.unlink()
+
+        closure.close(launch)
+        assert old.wait(timeout=5) == -signal.SIGTERM
+        assert unrelated.poll() is None
+    finally:
+        for process in (old, unrelated):
+            process.kill()
+            process.wait()
 
 
 @pytest.mark.xdist_group("launch-processes")

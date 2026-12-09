@@ -121,7 +121,7 @@ def pages(fetch, endpoint: str, key: str | None = None) -> list[dict]:
     separator = "&" if "?" in endpoint else "?"
     for page in range(1, MAX_PAGES + 1):
         value = fetch(f"{endpoint}{separator}per_page={PAGE_SIZE}&page={page}")
-        batch = rows(object_value(value)[key] if key else value)
+        batch = rows(object_value(value).get(key) if key else value)
         result.extend(batch)
         if len(batch) < PAGE_SIZE:
             return result

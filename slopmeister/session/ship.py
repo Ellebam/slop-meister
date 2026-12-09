@@ -80,11 +80,43 @@ def authorized_state(repo):
     permissions = (state.get("commit"), state.get("shipping"))
     if state.get("directory") or any(value not in ("allow", "deny") for value in permissions):
         raise ValueError("repository shipping declaration is missing or invalid")
-    command(repo, sys.executable, str(directory / "config-install.py"), "--verify-shipping")
-    roots = [":(literal)" + root for root in state["roots"]]
-    if command(repo, "git", "diff", "--name-only", state["baseline"], "HEAD", "--", *roots):
-        raise ValueError("delivered session configuration changed in the commit being shipped")
+    command(
+        repo, sys.executable, str(directory / "config-install.py"), "--verify-shipping", "--restore"
+    )
     return state
+
+
+def _optional(repo, *args):
+    try:
+        return command(repo, *args)
+    except ValueError:
+        return None
+
+
+def check_configuration(repo, state, default):
+    """Refuse a delivered root the branch changes against the remote default branch. Changes
+    from before launch stay allowed while the default branch lacks them."""
+    roots = ["--", *(":(literal)" + root for root in state["roots"])]
+    # Rename detection would name only one side of a rename and hide the other path.
+    names = ("diff", "--name-only", "--no-renames")
+    # The remote tip, never a local ref the session could move.
+    tip = remote_sha(repo, default)
+    if tip and _optional(repo, "git", "cat-file", "-e", tip + "^{commit}") is None:
+        _optional(repo, "git", "fetch", "-q", "--no-tags", "origin", f"refs/heads/{default}")
+    base = tip and _optional(repo, "git", "merge-base", "HEAD", tip)
+
+    def diff(start):
+        return set(command(repo, "git", *names, start, "HEAD", *roots).splitlines())
+
+    changed = diff(base or state["baseline"])
+    # A branch with commits from before launch that the default branch lacks keeps those.
+    if (
+        base
+        and _optional(repo, "git", "merge-base", "--is-ancestor", state["baseline"], base) is None
+    ):
+        changed &= diff(state["baseline"])
+    if changed:
+        raise ValueError("delivered session configuration changed in the commit being shipped")
 
 
 def ship_target(repo, state, body, review_in_notes=False):
@@ -109,12 +141,12 @@ def ship_target(repo, state, body, review_in_notes=False):
         raise ValueError("repository differs or the task branch is main or the default branch")
     if branch != state["ship_target"]["branch"]:
         raise ValueError("current task branch changed or HEAD is detached")
+    check_configuration(repo, state, base)
     return dict(repository=match[1], branch=branch, base=base)
 
 
 def remote_sha(repo, branch):
-    remote = command(repo, "git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}")
-    return remote.split()[0] if remote else None
+    return remote_ref(repo, f"refs/heads/{branch}")
 
 
 def push(repo, branch, sha, source=None):
@@ -143,11 +175,13 @@ def push_target(repo, state):
     # A push to main keeps consent also where the remote defaults to another branch.
     if target == PROTECTED_BRANCH:
         raise ValueError("the push branch is main")
+    check_configuration(repo, state, default[1])
     return target
 
 
-def remote_tag(repo, ref):
+def remote_ref(repo, ref):
     remote = command(repo, "git", "ls-remote", "origin", ref)
+    # A pattern also matches longer refs ending in it, such as refs/heads/x/refs/heads/main.
     return next(
         (line.split()[0] for line in remote.splitlines() if line.endswith("\t" + ref)), None
     )
@@ -160,7 +194,7 @@ def check_tag(repo, tag, sha):
     if command(repo, "git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}") != sha:
         raise ValueError("the tag does not point at HEAD")
     local = command(repo, "git", "rev-parse", "--verify", "--end-of-options", ref)
-    if remote_tag(repo, ref) not in (None, local):
+    if remote_ref(repo, ref) not in (None, local):
         raise ValueError("the remote tag exists at another object and is never moved")
     return ref, local
 
@@ -175,11 +209,11 @@ def push_only(repo, tag=None):
         push(repo, target, sha, source=sha)
     result = dict(sha=sha, branch=target, pushed=pushed)
     if tag:
-        result.update(tag=tag, tag_pushed=remote_tag(repo, ref) is None)
+        result.update(tag=tag, tag_pushed=remote_ref(repo, ref) is None)
         if result["tag_pushed"]:
             flags = ("--no-follow-tags", "--no-recurse-submodules")
             command(repo, "git", "push", *flags, "origin", f"{ref}:{ref}")
-            if remote_tag(repo, ref) != local:
+            if remote_ref(repo, ref) != local:
                 raise ValueError("pushed tag is unconfirmed")
     return result
 

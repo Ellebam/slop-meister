@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import stat
@@ -14,6 +15,11 @@ from slopmeister.errors import SlopmeisterError
 from slopmeister.session import git_environment
 
 SCRATCH = ".slopmeister-tmp"
+# Claude Code keeps a Git database of the files before each shell command to show its edits, in
+# claude-<uid>/bash-edit-diff of the scratch, and checks this name before it deletes one.
+CLAUDE_SCRATCH = re.compile(r"claude-\d+")
+EDIT_SNAPSHOTS = "bash-edit-diff"
+SNAPSHOT_NAME = re.compile(r"[0-9a-f-]+-\d+-[0-9a-f]{16}")
 SHOWN_PATHS = 8
 GITLINK = "160000"
 # A commit that no remote-tracking ref reaches, from every local ref including the stash and
@@ -61,6 +67,26 @@ def remove_tree(root: Path) -> None:
         function(path)
 
     shutil.rmtree(root, onexc=retry)
+
+
+def edit_snapshot(folder: Path, path: Path) -> bool:
+    """Whether folder is one of Claude Code's edit snapshot databases in workspace path, which
+    serve no checkout and which Claude Code itself deletes."""
+    parts = folder.relative_to(path).parts
+    return (
+        len(parts) == 4
+        and parts[0] == SCRATCH
+        and CLAUDE_SCRATCH.fullmatch(parts[1]) is not None
+        and parts[2] == EDIT_SNAPSHOTS
+        and SNAPSHOT_NAME.fullmatch(parts[3]) is not None
+    )
+
+
+def in_venv(here: Path, path: Path) -> bool:
+    """Whether here lies in a Python virtual environment inside workspace path."""
+    folders = (here, *here.parents)
+    inside = (f for f in folders if f != path and f.is_relative_to(path))
+    return any((f / "pyvenv.cfg").is_file() for f in inside)
 
 
 def git(root: Path, *args: str) -> str:
@@ -196,8 +222,9 @@ def named_refs(database: Path) -> bool:
     packed = database / "packed-refs"
     readable = packed.is_file() and not packed.is_symlink()
     lines = packed.read_text(errors="replace").splitlines() if readable else []
-    loose = any(ref.is_file() for ref in (database / "refs").rglob("*"))
-    return loose or any(line and line[0] not in "#^" for line in lines)
+    if any(line and line[0] not in "#^" for line in lines):
+        return True
+    return any(ref.is_file() for ref in (database / "refs").rglob("*"))
 
 
 def git_index(path: Path) -> bool:

@@ -112,6 +112,9 @@ class Launch:
     opencode_bin: str = ""
     codex_baseline: set[int] = field(default_factory=set)
     claude_root: Path | None = None
+    claude_switched: bool = False
+    # The explicit override the store was read through, None for the host's selection file.
+    claude_pointer: Path | None = None
     kickoff: str = ""
     wt: Path = Path()
     claude_wt: Path = Path()

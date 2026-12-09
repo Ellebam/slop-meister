@@ -118,7 +118,7 @@ def _task_state(scene: Scene) -> tuple[list, list]:
     """Everything a reload must keep: workspace, branch, index, notes, kickoff, Run and claim."""
     prefix = scene.wt.relative_to(scene.root).as_posix() + "/"
     rules = tuple(prefix + name for name in installer_reload.RELOAD_ROOTS)
-    saved = ("state.json", "repositories.lock", *installer_reload.STATE_FILES)
+    saved = ("state.json", "repositories.lock", "delivered", *installer_reload.STATE_FILES)
 
     def kept(path: str) -> bool:
         parts = path.split("/")

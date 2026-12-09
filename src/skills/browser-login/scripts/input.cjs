@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const {observePosts, safeActionPath} = require('./posts.cjs');
 const LIMIT = 262144;
 const DEADLINE = 55000;
 const CLEAR_DELAY = 2000;
@@ -46,6 +47,23 @@ function pageStep(_document, step) {
       return 'CLEARED';
     }
     if (location.origin !== step.origin || location.pathname !== step.path) return 'WRONG_DESTINATION';
+    if (step.mode === 'form-action') {
+      const [button] = find(step.submit);
+      if (!button?.form) return '';
+      const attribute = (element, name) => Element.prototype.getAttribute.call(element, name);
+      const action = attribute(button, 'formaction') ?? attribute(button.form, 'action');
+      if (!action) return '';
+      const {origin, pathname} = new URL(action, document.baseURI);
+      if (origin !== step.origin || !/^\/[A-Za-z0-9._~/%-]{0,255}$/.test(pathname)) return '';
+      const decoded = decodeURIComponent(pathname);
+      // Short flags can occur in an ordinary route. Text inputs can hold short credentials.
+      const minTokenLength = 3;
+      const textTypes = ['email', 'number', 'password', 'search', 'tel', 'text', 'url'];
+      const matchesField = find('input, select, textarea, button').some(({type, value}) =>
+        value && (value.length >= minTokenLength || textTypes.includes(type))
+        && (pathname.includes(value) || decoded.includes(value)));
+      return matchesField ? '' : pathname;
+    }
     const exposed = e => {
       const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
       let hit = document.elementFromPoint(x, y);
@@ -147,7 +165,7 @@ function refused(index, reason) {
     credential_input: entered, submission_attempted: entered};
 }
 
-async function submit(page, document, step) {
+async function submit(page, document, step, posts, path) {
   const own = inner(step);
   try {
     const filled = await call(document, {...own, mode: 'fill'});
@@ -155,18 +173,22 @@ async function submit(page, document, step) {
     const deadline = Date.now() + SUBMIT_WAIT;
     for (;;) {
       // The top page could have moved or covered the frame while the fields were filled.
-      if (step.frame) {
-        const frame = onDestination(page, step) && target(page, step);
-        if (!frame || await uncovered(page, frame, step) !== 'READY') throw new Error('FRAME_CHANGED');
-      }
+      const frame = step.frame ? onDestination(page, step) && target(page, step) : page.mainFrame();
+      if (step.frame && (!frame || await uncovered(page, frame, step) !== 'READY'))
+        throw new Error('FRAME_CHANGED');
       // Every attempt repeats all checks, and nothing is clicked until they pass.
+      posts.arm(frame, own.origin, path);
       const submitted = await call(document, {...own, mode: 'submit'});
       if (submitted === 'SUBMITTED') break;
+      posts.pause(false);
       if (submitted !== 'SUBMIT_UNAVAILABLE' || Date.now() >= deadline) throw new Error(submitted);
       await sleep(POLL);
     }
     await sleep(CLEAR_DELAY);
-  } finally { await clear(document, {...own, fields: own.fields.filter(field => !kept(field))}); }
+  } finally {
+    posts.pause(true);
+    await clear(document, {...own, fields: own.fields.filter(field => !kept(field))});
+  }
 }
 
 async function operate(pages, request) {
@@ -190,23 +212,34 @@ async function operate(pages, request) {
     const {outcome} = await ready(page, request.steps[0], 0);
     return outcome === 'READY' ? {result: 'BROWSER_FILL_READY'} : refused(0, outcome);
   }
+  const posts = observePosts(page);
   try {
     for (const [index, step] of request.steps.entries()) {
       const {outcome, document} = await ready(page, step, index ? STEP_WAIT : 0);
       if (outcome !== 'READY') {
         if (!CODES.includes(outcome)) throw new Error('PAGE_OPERATION_FAILED');
-        return refused(index, outcome);
+        return await posts.report(refused(index, outcome));
       }
       const held = [document, inner(step)];
       retained.push(held);
-      try { await submit(page, document, step); }
+      let path = '';
+      if (index === 0) {
+        const {origin, path: pagePath} = inner(step);
+        const action = await call(document, {origin, path: pagePath, submit: step.submit, mode: 'form-action'}).catch(() => '');
+        path = safeActionPath(action, request.steps);
+      }
+      try { await submit(page, document, step, posts, path); }
       catch (error) {
         const code = CODES.includes(error?.message) ? error.message : 'PAGE_OPERATION_FAILED';
-        return {result: 'BROWSER_BLOCKED', phase: 'input', step: index, reason: `${code}: do not retry submission`};
+        return await posts.report({result: 'BROWSER_BLOCKED', phase: 'input', step: index,
+          reason: `${code}: do not retry submission`});
       } finally { held[1] = {...held[1], fields: held[1].fields.filter(kept)}; }
     }
-    return {result: 'BROWSER_LOGIN_SUBMITTED'};
-  } finally { for (const [document, step] of retained.splice(0)) await clear(document, step); }
+    return await posts.report({result: 'BROWSER_LOGIN_SUBMITTED'});
+  } finally {
+    posts.stop();
+    for (const [document, step] of retained.splice(0)) await clear(document, step);
+  }
 }
 
 // A credential the page still shows would reach the next snapshot, so it is removed on every path.

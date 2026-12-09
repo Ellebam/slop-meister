@@ -46,7 +46,7 @@ The home layer installs Claude's skill hooks and status line from `plots/home/cl
 
 ## How each tool starts
 
-[Native worker startup](launcher-native.md) owns the client arguments, delivery evidence, protected selectors and write-tool preflight. Existing model, effort and disable-only options remain available. A Claude launch and redispatch reads the [Claude account](claude-accounts.md) selected in Orca again.
+[Native worker startup](launcher-native.md) owns the client arguments, delivery evidence, protected selectors and write-tool preflight. Existing model, effort and disable-only options remain available. Every Claude start reads the [Claude account](claude-accounts.md) selected in Orca again.
 
 The [permission contract](permissions.md) describes the ask-first default, the `target.unattended = true` bypass opt-in for a plot and the restricted Claude reviewer exception. The dispatcher keeps its full MCP surface. The consent rules in its agreement guard an operator-requested launch and the narrowly bounded automatic context recovery above. A dispatcher Claude session also runs its launch and removal helpers by [role rule](permissions.md). A manager bot gets its helper rules from its Orca settings, as the [bot settings example](../examples/bots/settings.example.json) shows. Follow the delivered agreement for launch authority.
 
@@ -60,7 +60,7 @@ Where a vault is set up, every launch grants file access to the vault selected b
 
 Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants.
 
-Tests needing temporary files outside Git must reset `TMPDIR` through native execution. `task check` and `task test:portable` already do this.
+A direct pytest run from the workspace moves its scratch out of this `TMPDIR`, as [testing](testing.md#test-files-and-cleanup) describes. `task check` and `task test:portable` give each job its own `TMPDIR` outside Git.
 
 Before opening a terminal, the launcher trusts the root each tool uses:
 
@@ -77,7 +77,7 @@ The delivered agreement governs Git authority. `commit = "allow"` grants standin
 
 Slopmeister installs no Git hooks and leaves identity, includes and signing unchanged. Repository hooks run normally. Signing proves the key, not approval.
 
-**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately refuses a committed change under a delivered root. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
+**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately refuses a committed change under a delivered root. The guard ignores a root change the remote default branch already holds, so a branch can take newer tracked configuration from it. A later merge, reset or checkout can write tracked configuration back under a delivered root. Redispatch, the configuration check and the deliver helper then put the delivered copies back over each entry that still equals HEAD, from private copies in the state directory. `bin/slopmeister workstation drift` only reports such an entry as drift and writes nothing. A link that leaves the repository, an untracked link or a session change refuses with nothing written. A workspace without a private copy of a file it must put back refuses, and needs a fresh launch. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
 
 ## Directory sessions
 

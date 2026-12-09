@@ -36,11 +36,14 @@ Choose proof depth from what the change touches and state it in the opening. Eve
 ## Plan
 <the end-to-end user path with existing and missing parts, step 1's runnable tracer bullet and acceptance command, later steps that widen it, affected files, regression tests, document actions and concrete risks>
 <each acceptance check> Proof route: <the command, driven app or live read that proves it, or "missing <what>, recommend <one way to close it>">
+Live check: <the exact command or action, the real system it runs against and the result that proves it, or "owed: <exact command>" when only a merge, install or deploy can run it, or "none: <why no live check is possible>">
 ```
 
 When the kickoff carries a Goal block, as `docs/contracts.md` describes it, its `Goal:` line is the notes' goal and each of its Done when entries is an acceptance check of the plan.
 
 Give every acceptance check, Done when entries included, one `Proof route:` line. A route runs the changed code or reads the live system the check names. When you cannot reach such a route, write what is missing and one recommended way to close the gap, such as a fixture, a test account, a simulator, a staging read or a read action. A managed worker mails each missing route with its recommendation to its manager at plan time, in the one message when it sends one, and keeps working.
+
+Give every plan one `Live check:` line, which `execute-plan` runs as the last step of the spine. It drives the change where it lives, the way its user meets it, not a test suite. A Done when entry that only a merge, install or deploy can prove names this line as its proof route.
 
 Before the opening, call the native `create_goal` tool with the Goal block as its objective, so the session keeps working toward it.
 

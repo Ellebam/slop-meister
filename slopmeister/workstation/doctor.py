@@ -95,8 +95,18 @@ def cli_login(tool: str) -> Result:
 
 
 def claude_login() -> Result:
+    """The login of the account a Claude start from here would use, Orca's selection included."""
+    try:
+        env = paths.claude_env(Path.cwd())
+    except SlopmeisterError as error:
+        return Result("login:claude", "problem", str(error), "select an account in Orca")
     fix = "ask the operator to run claude auth login"
-    code, output = host.run("claude", "auth", "status")
+    if paths.CLAUDE_INJECTED in env:
+        # A plain sign-in from a shell outside Orca would sign in the system login instead.
+        fix = (
+            "ask the operator to run the Claude sign-in Quick Command, see docs/claude-accounts.md"
+        )
+    code, output = host.run("claude", "auth", "status", env=env)
     try:
         logged_in = json.loads(output).get("loggedIn") if code is not None else None
     except ValueError, AttributeError:

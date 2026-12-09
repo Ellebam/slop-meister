@@ -12,6 +12,8 @@
 
 The four CI check jobs use GitHub-hosted Ubuntu runners, pinned setup actions and read-only tokens. Core jobs retain failed reports and logs as artifacts. Host tasks keep their output in the Actions log. No client login, shared workstation state or model inference is required. The separate [release job](releases.md) can write only after every check job passes. Run host tasks separately from workstation `task check`.
 
+The hosted runner image provides `jq`. The tests job requires and prints the pytest pass lines for both file-list limit cases of the merge gate, so a skipped or missing case fails that job.
+
 CI and the workstation share the catalogue. Real host requirements stay native, never skipped to obtain green. Portability needs minimal-environment execution or fixture ownership of relevant dependencies. CI does not prove macOS launch, discovery, Orca or real-session behavior.
 
 Focused directory-session fixtures must live outside a Git checkout. When the calling session exports workspace scratch as TMPDIR, use an owned external temporary root for those fixtures; do not weaken the directory guard. The complete gate already assigns external job roots.

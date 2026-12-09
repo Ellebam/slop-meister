@@ -64,7 +64,7 @@ function frame(address){
 const addresses={match:['https://id.example/in'],two:['https://id.example/in','https://id.example/in'],
  path:['https://id.example/other'],origin:['https://evil.example/in'],none:[]};
 const frames=(addresses[fault]||addresses.match).map(frame);
-const page={url:()=>topUrl,mainFrame:()=>({childFrames:()=>frames,
+const page={on(){},off(){},url:()=>topUrl,mainFrame:()=>({childFrames:()=>frames,
  evaluate:async(fn,arg)=>{global.document=topDocument;
   if(fault==='moves')topUrl='https://example.com/elsewhere';return fn(arg);}})};
 const step=(path,selector)=>({origin:'https://example.com',path:'/sign-in',submit:'#go',
@@ -101,14 +101,14 @@ def run(fault):
 @pytest.mark.parametrize("fault", ["match", "second"])
 def test_the_named_frame_receives_each_step_and_is_emptied_after_it(fault):
     data = run(fault)
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     assert data["clicks"] == data["writes"] == {"match": 1, "second": 2}[fault]
     assert not data["remaining"], "the clear must reach the frame's own document"
 
 
 def test_a_frame_that_changes_its_own_path_on_submit_keeps_no_value():
     data = run("pushes")
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     assert (data["clicks"], data["writes"], data["remaining"]) == (1, 1, False)
 
 

@@ -102,7 +102,7 @@ def test_both_tools_get_the_same_bounded_mailbox_contract():
     ):
         assert obligation in text
     # The installed agreement names the same one exception, so the two never conflict.
-    assert "except a relay that the global relay rule accepts" in TERMINAL_INPUT
+    assert "except an accepted global relay" in TERMINAL_INPUT
 
 
 @pytest.mark.parametrize("tail", ["conflicting", "error", "truncated"])

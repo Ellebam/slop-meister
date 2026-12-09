@@ -259,7 +259,9 @@ def test_dispatcher_starts_on_the_account_selected_in_orca(tmp_path, monkeypatch
     monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
     store, env = cli._trust("claude", tmp_path / "workspace")
     assert store == tmp_path / ".claude.json"
-    assert "CLAUDE_CONFIG_DIR" not in env and "CLAUDE_CONFIG_DIR" not in cli.os.environ
+    # The exec passes os.environ, so the previous account's keys must be gone from it as well.
+    for source in (env, cli.os.environ):
+        assert not {"CLAUDE_CONFIG_DIR", "ORCA_CLAUDE_INJECTED_CONFIG_DIR"} & set(source)
 
 
 def test_dispatcher_keeps_the_operators_own_store(tmp_path, monkeypatch):
