@@ -98,6 +98,16 @@ def test_both_tools_receive_only_validated_temporary_write_roots(tmp_path):
     assert "replace" not in rules
 
 
+def test_both_tools_allow_the_read_only_council(tmp_path):
+    """Bug: a session must ask before each council round, or Codex lacks the rule Claude has."""
+    workspace = tmp_path / "sessions/example-notes"
+    install(environment(tmp_path), "--directory", "example-notes", str(workspace))
+    access = json.loads((workspace / ".claude/access-settings.json").read_text())
+    assert f"Bash({ROOT}/bin/slopmeister review council *)" in access["permissions"]["allow"]
+    rules = (workspace / ".codex/rules/review-council.rules").read_text()
+    assert f'"{ROOT}/bin/slopmeister", "review", "council"' in rules and '"allow"' in rules
+
+
 def test_codex_grant_with_toml_syntax_stays_one_literal_root(tmp_path):
     """Bug: a grant path carrying quote, bracket, newline and table syntax escapes the
     writable_roots array and injects configuration into the Codex workspace config."""

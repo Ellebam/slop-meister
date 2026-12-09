@@ -53,8 +53,8 @@ def test_config_file_values_reach_reviewer_argv(tmp_path: Path):
 
 
 def test_committed_config_carries_every_term_of_every_tool():
-    """Escaping bug: the committed defaults file loses a term and a review or launch starts on
-    the wrong model or not at all."""
+    """Escaping bug: the committed defaults file loses a term and a review, launch or council
+    starts on the wrong model or not at all."""
     config = load_config()
     expected = {
         term: {tool: tuple(DEFAULTS[term][tool].values()) for tool in DEFAULTS[term]}

@@ -10,10 +10,11 @@ from pathlib import Path
 import sys
 import time
 
-from slopmeister.review import check
+from slopmeister.review import check, council
 from slopmeister.review.config import (
     DEFAULT_CONFIG_PATH,
     STRONG_EFFORTS,
+    TOOLS,
     ReviewerConfig,
     command_timeout_seconds,
     load_config,
@@ -238,11 +239,20 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--guide", help="Absolute test guide the diff check runs.")
     review.add_argument("--slot-target", help="Reserve this plot's ports for the check.")
     _target(sub.add_parser("replace"))
+    grade = sub.add_parser("council", help="Grade one subject with each tool's default model.")
+    grade.add_argument("--prompt-file", required=True)
+    grade.add_argument("--cwd", default=".")
+    grade.add_argument("--dir", required=True, help="Folder for the round results.")
+    grade.add_argument("--round", type=int, default=1)
+    grade.add_argument("--skip", action="append", default=[], choices=TOOLS)
+    grade.add_argument("--advanced", action="store_true", help="Only on the operator's order.")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "council":
+        return council.run(args)
     try:
         return _review(args) if args.command == "review" else _replace(args)
     except (CrossToolReviewError, OSError, ValueError, KeyError, TypeError) as error:

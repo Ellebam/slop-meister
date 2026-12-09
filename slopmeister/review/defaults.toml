@@ -1,5 +1,5 @@
 # The models of each tool. An explicit model or effort option wins.
-# `default` runs reviews, independent testers and every launch without a model.
+# `default` runs reviews, independent testers, council mode and every launch without a model.
 # `advanced` runs only on the operator's explicit order. `light` runs very small, tightly scoped
 # tasks and small freeform fixes, where a plot allows it.
 

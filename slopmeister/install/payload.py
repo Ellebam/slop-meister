@@ -207,6 +207,12 @@ def _native_rules(context: InstallContext, permissions: dict) -> None:
             "Removes only this launcher task's own review result, under the review rule.",
         ),
         (
+            "review-council.rules",
+            [review[0], "review", "council"],
+            "allow",
+            "Read-only council of each tool's default model",
+        ),
+        (
             "vault-commit.rules",
             [str(Path.home() / VAULT_COMMIT), "commit"],
             "allow",

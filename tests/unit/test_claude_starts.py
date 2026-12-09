@@ -21,6 +21,7 @@ EXCEPTIONS = {
     "slopmeister/launch/native_check.py:_version": None,
     "slopmeister/launch/target.py:binaries": "slopmeister/launch/command.py:line",
     "slopmeister/review/command.py:_claude_command": "slopmeister/review/run.py:_child_env",
+    "slopmeister/review/council.py:member_command": "slopmeister/review/council.py:convene",
     "slopmeister/threads/census/questions.py:_version": None,
 }
 # Calls that take the argv first, so subprocess.run("claude") starts Claude.
