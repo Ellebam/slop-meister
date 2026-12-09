@@ -80,6 +80,18 @@ def test_a_viewer_without_senders_refuses_a_receiver_line_left_from_an_earlier_s
     assert result.returncode == 0 and lines is None, result.stdout + result.stderr
 
 
+def test_role_refuses_a_receiver_line_left_from_a_sender_removed_while_another_stays(tmp_path):
+    """Removing one of two Macs must not leave its key able to write snapshots."""
+    first, second = synthetic_key("A"), synthetic_key("B")
+    mac = {"name": "mac", "key": first, "address": "100.64.0.2"}
+    left = f"{receiver(first, 'mac')}\n{receiver(second, 'mac-mini', '100.64.0.3')}\n"
+    result, lines = authorize(tmp_path, [mac], left)
+    assert result.returncode != 0 and "Resolve unsafe or conflicting" in result.stdout, (
+        result.stdout
+    )
+    assert lines == left
+
+
 def test_role_refuses_senders_that_share_a_name_key_or_address_or_break_the_name_rule(tmp_path):
     first, second = synthetic_key("A"), synthetic_key("B")
     mac = {"name": "mac", "key": first, "address": "100.64.0.2"}

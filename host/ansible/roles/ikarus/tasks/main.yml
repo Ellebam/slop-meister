@@ -95,7 +95,8 @@
   when: ikarus_senders | length == 0 and ikarus_key_stat.stat.exists
 
 # A key is found by its blob alone, so another separator or option cannot hide an unrestricted copy.
-# A receiver line names its sender by its last argument, and a line without a name must hold a listed key.
+# A receiver line names its sender by its last argument, and every receiver line must hold a listed key,
+# so a sender removed from the list cannot keep writing snapshots while others stay.
 # Only the form this role writes is read, because quotes, blanks or reordered options would hide the name
 # from this check but not from sshd.
 # A configured name bound to another key is refused, so a replaced key never keeps writing that sender's snapshot.
@@ -121,7 +122,7 @@
         item.name not in (ikarus_receiver_lines | join('\n') | regex_findall('(?m)' + ikarus_receiver_form)
         | rejectattr('1', 'equalto', item.key.split(' ')[1]) | map('first') | list)
       - >-
-        ikarus_receiver_lines | join('\n') | regex_findall('(?m)' + ikarus_receiver_form) | selectattr('0', 'equalto', '')
+        ikarus_receiver_lines | join('\n') | regex_findall('(?m)' + ikarus_receiver_form)
         | map(attribute='1') | reject('in', ikarus_senders | map(attribute='key') | map('split', ' ') | map('last') | list)
         | list | length == 0
     fail_msg: Resolve unsafe or conflicting sender authorizations before installation.
