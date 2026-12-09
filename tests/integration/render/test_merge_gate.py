@@ -283,7 +283,6 @@ def test_merge_tree_checks_work_from_a_repository_subdirectory(gate):
     assert sum(call[:2] == ["pr", "merge"] for call in calls) == 1
 
 
-
 def test_merge_tree_checks_the_branch_range_when_a_pattern_file_exists(gate):
     """Bug: the scratch checkout has no `origin/main`, so the private range check refuses
     every diverged merge on a host with a pattern file."""
@@ -298,6 +297,7 @@ def test_merge_tree_checks_the_branch_range_when_a_pattern_file_exists(gate):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "quality: ok" in result.stdout
     assert sum(call[:2] == ["pr", "merge"] for call in calls) == 1
+
 
 def review_notes(gate, text):
     notes = gate["root"] / "TASK-NOTES.md"

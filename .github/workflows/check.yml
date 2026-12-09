@@ -155,7 +155,7 @@ jobs:
       - run: task tools
       - id: tests_check
         env:
-          PYTEST_ADDOPTS: -rp
+          PYTEST_ADDOPTS: -rpfE
         run: task test:portable -- --report ci-evidence/tests.json
       - name: Show jq integration proof
         run: |

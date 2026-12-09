@@ -89,7 +89,7 @@ def test_ephemeral_runners_install_the_portable_system_prerequisites() -> None:
 def test_tests_job_fails_when_a_jq_case_skips() -> None:
     """Bug: without jq on the runner the merge gate filter cases skip and CI stays green."""
     tests = job_block("tests")
-    assert "PYTEST_ADDOPTS: -rp" in tests
+    assert "PYTEST_ADDOPTS: -rpfE" in tests
     assert "      - name: Show jq integration proof\n" in tests
     assert "[299-True]" in tests and "[300-False]" in tests
     assert "ci-evidence/tests.logs/pytest-integration.log" in tests
