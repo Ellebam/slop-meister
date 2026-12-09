@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -19,6 +20,7 @@ BUSY = 75
 COMMAND_TIMEOUT = 300
 KILL_GRACE = 5
 POLL_SECONDS = 0.05
+SCAN_TIMEOUT = 5
 SUPPORTED_COMMANDS = {"slopmeister", "slopmeister-vault", "vault-commit.sh"}
 
 
@@ -139,6 +141,46 @@ def watch(process: subprocess.Popen, seconds: float, cancelled: list[int]) -> bo
     return bool(cancelled) or status is None
 
 
+def live_members(group: int) -> list[str]:
+    """Return the group's running members. A failed scan counts as one."""
+    try:
+        rows = subprocess.run(
+            ["ps", "-axo", "pid=,pgid=,stat="],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=SCAN_TIMEOUT,
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"unknown ({error})"]
+    # Linux shows a zombie leader whose other threads still run as "Zl".
+    return [
+        pid
+        for pid, pgid, state in map(str.split, rows)
+        if int(pgid) == group and (not state.startswith("Z") or "l" in state)
+    ]
+
+
+def drain(group: int) -> None:
+    # A killed member can still finish an in-flight write, so the lease waits until none runs.
+    warn_at = time.monotonic() + KILL_GRACE
+    while live := live_members(group):
+        if warn_at is not None and time.monotonic() >= warn_at:
+            warn_at = None
+            # A closed or hung-up stderr must not end the wait.
+            with contextlib.suppress(OSError):
+                print(
+                    f"warning: vault process group {group} still running after kill: "
+                    f"{' '.join(live)}; keeping the lease until it stops",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        # macOS refuses a group whose live members exited since the scan.
+        with contextlib.suppress(PermissionError):
+            signal_group(group, signal.SIGKILL)
+        time.sleep(POLL_SECONDS)
+
+
 def finish(process: subprocess.Popen, stopped: bool, fd: int | None) -> int:
     # Descendants must not outlive the lease, even when their leader exited normally.
     cleanup_error = None
@@ -151,12 +193,12 @@ def finish(process: subprocess.Popen, stopped: bool, fd: int | None) -> int:
             raise
         cleanup_error = error
     try:
-        owned = fd is not None and os.tcgetpgrp(fd) == process.pid
+        # A background-terminal write can fail before foreground control is restored.
+        if fd is not None and os.tcgetpgrp(fd) == process.pid:
+            foreground(fd, os.getpgrp())
     finally:
+        drain(process.pid)
         result = process.wait()
-    if owned:
-        foreground(fd, os.getpgrp())
-    # A background-terminal write can fail before foreground control is restored.
     if cleanup_error is not None:
         print(
             f"warning: vault process group {process.pid} "
@@ -209,6 +251,8 @@ def main(argv=None) -> int:
     coordination = coordination.resolve(strict=True)
     for item in args.paths:
         relative(item)
+    if shutil.which("ps") is None:
+        raise ValueError("vault transactions need ps to stop the writer group")
     lock_path = coordination / "commit.lock"
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as lock:

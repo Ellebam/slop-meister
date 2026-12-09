@@ -1,5 +1,6 @@
 """Small vault-runtime units that do not need a subprocess or repository."""
 
+import json
 import os
 from pathlib import Path
 
@@ -58,3 +59,20 @@ def test_note_bytes_refuses_symlink_and_parent_escape(tmp_path: Path) -> None:
         repository.note_bytes("linked.md", vault)
     with pytest.raises(OSError, match="vault-relative"):
         repository.note_bytes("../outside.md", vault)
+
+
+def test_only_well_formed_listings_of_other_hosts_count(tmp_path: Path) -> None:
+    """A synced listing is untrusted input. A bad one must read as no proof, never crash adopt."""
+    good = {"alias": "agent-host", "committed": 1.0, "blobs": {"a.md": "0" * 40}}
+    files = {
+        "agent-host": json.dumps(good),
+        "laptop": json.dumps(good | {"alias": "laptop"}),
+        "broken": "{",
+        "renamed": json.dumps(good),
+        "list": "[]",
+        "untimed": json.dumps(good | {"alias": "untimed", "committed": "soon"}),
+        "endless": json.dumps(good | {"alias": "endless"}).replace("1.0", "1e999"),
+    }
+    for alias, text in files.items():
+        (tmp_path / f"vault-head-{alias}.json").write_text(text)
+    assert repository._listings(tmp_path, "laptop") == [good]

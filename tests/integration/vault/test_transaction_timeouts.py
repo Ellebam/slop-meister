@@ -1,7 +1,7 @@
 """The lease outlives cancelled writers, including children that outlive their leader."""
 
+from collections.abc import Callable
 import contextlib
-import fcntl
 import importlib.util
 import os
 from pathlib import Path
@@ -46,7 +46,8 @@ def test_invalid_execution_limit_refuses_before_writer(tmp_path: Path, seconds: 
 
 
 def wait_file(path: Path) -> str:
-    deadline = time.monotonic() + 3
+    # Only an upper bound: a loaded two-CPU runner can take seconds to start Python.
+    deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if path.exists() and path.read_text():
             return path.read_text()
@@ -54,13 +55,24 @@ def wait_file(path: Path) -> str:
     raise AssertionError(f"writer never reached {path.name}")
 
 
-def client_process(root: Path, git: Path, writer: str) -> subprocess.Popen:
+def client_process(root: Path, git: Path, writer: str, hold: Path, kills: Path) -> subprocess.Popen:
     holder = root / "holder"
+    # While the hold file exists, SIGKILL is withheld, like a member still inside a system call.
+    withheld = f"""import os, signal
+_signal_group = lease.signal_group
+def signal_group(pid, signum):
+    if signum == signal.SIGKILL and os.path.exists({str(hold)!r}):
+        with open({str(kills)!r}, "a") as log:
+            log.write("kill\\n")
+        return
+    _signal_group(pid, signum)
+lease.signal_group = signal_group
+"""
     holder.write_text(
         f"#!{sys.executable}\n"
-        + LOAD.replace("lease.KILL_GRACE = 0.2", "lease.KILL_GRACE = 0.6").replace(
-            "lease.COMMAND_TIMEOUT = 0.2", "lease.COMMAND_TIMEOUT = 10"
-        )
+        + LOAD.replace("lease.KILL_GRACE = 0.2", "lease.KILL_GRACE = 0.6")
+        .replace("lease.COMMAND_TIMEOUT = 0.2", "lease.COMMAND_TIMEOUT = 10")
+        .replace("raise SystemExit", withheld + "raise SystemExit")
     )
     holder.chmod(0o755)
     env = subprocess_env()
@@ -87,35 +99,64 @@ def stop_client(client: subprocess.Popen, group: int) -> None:
         client.wait(timeout=3)
 
 
+def running(pid: int) -> bool:
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def wait_until(done: Callable[[], bool], timeout: float = 10) -> None:
+    # Only an upper bound, the caller's assertion decides.
+    deadline = time.monotonic() + timeout
+    while not done() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def withheld_kills(kills: Path) -> int:
+    return len(kills.read_text().splitlines()) if kills.exists() else 0
+
+
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_client_group_cancellation_keeps_lease_until_descendants_stop(tmp_path: Path, sig: int):
-    ready, term, writes = (tmp_path / name for name in ("ready", "term", "writes"))
+    ready, hold, kills = (tmp_path / name for name in ("ready", "hold", "kills"))
     body = f"""import os, signal, time
 from pathlib import Path
-signal.signal(signal.SIGTERM, lambda *_: Path({str(term)!r}).touch())
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 if os.fork() == 0:
-    Path({str(ready)!r}).write_text(str(os.getpgrp()))
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    Path({str(ready)!r}).write_text(f"{{os.getpid()}} {{os.getpgrp()}}")
     while True:
-        Path({str(writes)!r}).write_text(str(time.monotonic()))
         time.sleep(0.01)
 time.sleep(20)
 """
     argv, git = command(tmp_path, body)
-    client = client_process(tmp_path, git, argv[-1])
-    group = int(wait_file(ready))
+    hold.touch()
+    client = client_process(tmp_path, git, argv[-1], hold, kills)
+    child, group = map(int, wait_file(ready).split())
     try:
         os.killpg(client.pid, sig)
-        wait_file(writes)
-        time.sleep(0.1)
-        assert term.exists() and busy(git), "lease released while the writer was still alive"
-        client.wait(timeout=4)
-        with (git / "slopmeister-coordination/commit.lock").open("r+") as competitor:
-            fcntl.flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            before = writes.read_bytes()
-            time.sleep(0.1)
-            assert writes.read_bytes() == before, "old child wrote under the new lease"
+        # The first withheld kill is the holder's group kill. A second one only comes from a
+        # holder that still waits for the child, while an early release frees the lease.
+        wait_until(lambda: withheld_kills(kills) >= 2 or not busy(git))
+        assert running(child) and busy(git), "lease released while the writer's child was alive"
+        # Keep the child past the 0.6 s kill grace so the holder warns once, still holding.
+        wait_until(lambda: withheld_kills(kills) >= 20 or not busy(git))
+        assert running(child) and busy(git), "lease released after the kill-grace warning"
+        hold.unlink()
+        client.wait(timeout=10)
+        assert not running(child) and not busy(git)
         _, error = client.communicate(timeout=1)
         assert client.returncode == 128 + sig and "cancelled" in error
+        # A slow leader can still be exiting when the warning names the live members, and a
+        # timed-out scan names none.
+        warned = f"vault process group {group} still running after kill: "
+        live = [
+            line.split(warned, 1)[1].split(";")[0].split()
+            for line in error.splitlines()
+            if warned in line
+        ]
+        assert len(live) == 1 and (str(child) in live[0] or live[0][0] == "unknown")
     finally:
         stop_client(client, group)
 
@@ -182,11 +223,41 @@ raise SystemExit(subprocess.run(['git', '-C', {str(repo)!r}, 'show', '--stat']).
         os.close(slave)
 
 
-@pytest.mark.parametrize("unavailable", [False, True])
-def test_terminal_ownership_is_saved_before_the_os_removes_the_group(monkeypatch, unavailable):
+def load_lease():
     spec = importlib.util.spec_from_file_location("vault_lock", LOCK)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def test_a_zombie_leader_with_running_threads_counts_as_live(tmp_path: Path, monkeypatch):
+    # Linux shows a killed process as "Zl" while another of its threads finishes a call.
+    ps = tmp_path / "ps"
+    ps.write_text("#!/bin/sh\nprintf '11 5 Zl\\n12 5 Z+\\n13 5 S\\n14 6 R\\n'\n")
+    ps.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    assert load_lease().live_members(5) == ["11", "13"]
+
+
+def test_a_failed_warning_write_keeps_waiting_for_the_group(monkeypatch):
+    module = load_lease()
+    scans = iter([["7"], ["7"], []])
+    monkeypatch.setattr(module, "live_members", lambda _: next(scans))
+    monkeypatch.setattr(module, "signal_group", lambda *_: None)
+    monkeypatch.setattr(module, "KILL_GRACE", 0)
+    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+    read, write = os.pipe()
+    os.close(read)
+    # The suppression covers the failed flush on close. A drain stopped by the write leaves scans.
+    with contextlib.suppress(OSError), open(write, "w") as stderr:
+        monkeypatch.setattr(sys, "stderr", stderr)
+        module.drain(7)
+    assert next(scans, None) is None
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_terminal_ownership_is_saved_before_the_os_removes_the_group(monkeypatch, unavailable):
+    module = load_lease()
     reaped, restored = [], []
 
     def wait():
@@ -200,6 +271,7 @@ def test_terminal_ownership_is_saved_before_the_os_removes_the_group(monkeypatch
 
     process = SimpleNamespace(pid=123, wait=wait)
     monkeypatch.setattr(module, "signal_group", lambda *_: None)
+    monkeypatch.setattr(module, "live_members", lambda _: [])
     monkeypatch.setattr(module.time, "sleep", lambda _: None)
     monkeypatch.setattr(module.os, "tcgetpgrp", group)
     monkeypatch.setattr(module, "foreground", lambda fd, group: restored.append((fd, group)))

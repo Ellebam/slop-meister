@@ -144,12 +144,13 @@ def test_claude_runs_unsandboxed_and_only_the_named_path_vault_commit_skips_a_qu
     # Bug: with no sandbox the secret denies are the only guard on these commands.
     assert {"Bash(gh auth token)", "Bash(gh auth login)"} <= set(access["permissions"]["deny"])
     command = str(Path(env["HOME"]) / ".vault-git/bin/slopmeister-vault")
-    assert f"Bash({command} commit *)" in access["permissions"]["allow"]
     assert "Bash(slopmeister-vault commit *)" not in access["permissions"]["allow"]
-    vault = (workspace / ".codex/rules/vault-commit.rules").read_text()
-    assert json.dumps([command, "commit"]) in vault and 'decision="allow"' in vault
-    for wider in ('["slopmeister-vault"]', "lint", "obsidian"):
-        assert wider not in vault
+    for verb in ("commit", "adopt"):
+        assert f"Bash({command} {verb} *)" in access["permissions"]["allow"]
+        vault = (workspace / f".codex/rules/vault-{verb}.rules").read_text()
+        assert json.dumps([command, verb]) in vault and 'decision="allow"' in vault
+        for wider in ('["slopmeister-vault"]', "lint", "obsidian"):
+            assert wider not in vault
 
 
 def test_inherited_tmpdir_does_not_become_a_shared_grant(tmp_path):

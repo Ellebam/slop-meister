@@ -63,7 +63,7 @@ def test_named_commit_survives_exited_group_cleanup_denial(
     committed = vaultgit(env, "show", f"HEAD:{note.relative_to(vault)}").stdout
     assert committed == note.read_text()
     assert result.returncode == 0, result.stderr
-    warnings = [line for line in result.stderr.splitlines() if line.startswith("warning:")]
+    warnings = [line for line in result.stderr.splitlines() if line.startswith("warning: vault")]
     assert len(warnings) <= 1
     message = f"vault process group {group} cleanup denied after child exit:"
     assert all(message in warning for warning in warnings)

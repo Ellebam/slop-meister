@@ -6,7 +6,7 @@
    "path": "dist/claude/CLAUDE.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 2262,
+   "ceiling": 2261,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
@@ -24,7 +24,7 @@
    "path": "dist/codex/AGENTS.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 2260,
+   "ceiling": 2259,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."

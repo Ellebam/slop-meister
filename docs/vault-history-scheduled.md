@@ -20,6 +20,7 @@ The launchd file and applet run on macOS only. On Linux `vault-commit.timer` run
 | `~/.vault-git/vault-commit.log` | Job log, including the messages of Git and the lock helper. |
 | `~/.vault-git/launchd.out`, `~/.vault-git/launchd.err` | Launchd output. |
 | `My Drive/Backups/vault-history-<alias>.bundle` | Each macOS machine's recovery bundle, in the folder that holds the real vault. |
+| `My Drive/Backups/vault-head-<alias>.json` | Each host's committed blobs after its last named commit, read by [`adopt`](vault-version-control.md#a-note-committed-on-the-other-host). |
 
 > [!WARNING]
 > The scheduled job refuses a commit deleting more than 25 files or 5 percent of tracked files. Check the log and the vault before treating a large deletion as intentional.

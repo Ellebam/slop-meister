@@ -219,6 +219,12 @@ def _native_rules(context: InstallContext, permissions: dict) -> None:
             "Slopmeister named-path vault commit",
         ),
         (
+            "vault-adopt.rules",
+            [str(Path.home() / VAULT_COMMIT), "adopt"],
+            "allow",
+            "Commits only named notes whose content another host already committed",
+        ),
+        (
             "vault-status.rules",
             [str(Path.home() / VAULT_GIT), *VAULT_STATUS],
             "allow",

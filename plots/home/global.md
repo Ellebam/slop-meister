@@ -70,7 +70,7 @@ Before every handoff or pause, keep the owning entry route and directly affected
 
 Keep rendered configuration, tooling and Git metadata out of the vault. Vault history lives in an external bare repository, see Slopmeister's `docs/vault-version-control.md`.
 
-Before editing a vault note, run `~/.vault-git/bin/vaultgit status --porcelain --untracked-files=all -- <path>`. If it shows another session's change, leave the note and report it. After the edit, commit that note by name with `~/.vault-git/bin/slopmeister-vault commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Any other failed commit leaves the task not finished. This needs no approval question.
+Before editing a vault note, run `~/.vault-git/bin/vaultgit status --porcelain --untracked-files=all -- <path>`. On a change, run `~/.vault-git/bin/slopmeister-vault adopt -- <path>`. Leave and report another session's change it does not adopt. After editing, commit by name with `~/.vault-git/bin/slopmeister-vault commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
 
 ## Secret requests
 

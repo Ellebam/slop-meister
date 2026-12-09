@@ -17,6 +17,7 @@ def _parser() -> argparse.ArgumentParser:
     lint_parser.add_argument("--area")
     lint_parser.add_argument("--shallow", action="store_true", help="skip the area's subfolders")
     commands.add_parser("commit", help="commit only explicitly named vault paths")
+    commands.add_parser("adopt", help="commit named notes another host already committed")
     return parser
 
 
@@ -24,6 +25,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "commit":
         return repository.commit_cli(args[1:])
+    if args and args[0] == "adopt":
+        return repository.adopt_cli(args[1:])
     if args and args[0] == "obsidian":
         return obsidian.cli(args[1:])
     parser = _parser()
