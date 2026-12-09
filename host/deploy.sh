@@ -89,8 +89,8 @@ try:
     def fail(error):
         raise error
 
-    for part in ("host_vars", "group_vars"):
-        variables = os.path.join(folder, part)
+    for kind in ("host_vars", "group_vars"):
+        variables = os.path.join(folder, kind)
         # A link without a target is checked too, since another account may create its target.
         if not os.path.lexists(variables):
             continue

@@ -299,7 +299,7 @@ def test_board_refuses_machine_variables_another_account_can_write(deployment, w
     unsafe.chmod(unsafe.stat().st_mode | 0o002)
     result = deploy(deployment, "board")
     assert result.returncode != 0, result.stdout + result.stderr
-    assert f"another account can write {unsafe}" in result.stderr
+    assert f"board:deploy: FAIL another account can write {unsafe}" in result.stderr
     assert not deployment[2].exists()
     assert not list(folder.glob(".board-hosts.*"))
 
