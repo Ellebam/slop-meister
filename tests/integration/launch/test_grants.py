@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from slopmeister.install.roles import BYPASS, NIGHT_STANDING, TERMINAL_INPUT
+from slopmeister.install.roles import BYPASS, TERMINAL_INPUT
 from tests.integration.launch.helpers import (
     ROOT,
     codex_writable,
@@ -26,7 +26,8 @@ ALLOW = (
     b"branch recorded at launch and new pre-release tags at HEAD. After a deliver refusal, fix the "
     b"cause it names or report it, never push the "
     b"branch directly with git push. Merge and harvest remain operator-controlled, and in some "
-    b"plots the operator's acceptance orders them.\n"
+    b"plots the operator's acceptance orders them.\nHypergrowth acceptance for this plot is "
+    b"proof, as the Hypergrowth rule of the plot-session skill defines it.\n"
 )
 
 
@@ -75,8 +76,6 @@ def test_plot_grants_reach_each_tool(tmp_path, tool, grants):
             "status --porcelain --untracked-files=all -- <path>.\n"
         ).encode()
         + f"{TERMINAL_INPUT}\n{BYPASS}\n".encode()
-        + NIGHT_STANDING.encode()
-        + b"\n"
     )
     assert git(worktree, "show", ":AGENTS.md") == "foreign agreement\n"
     assert git(repo, "status", "--porcelain") == git(worktree, "status", "--porcelain") == ""

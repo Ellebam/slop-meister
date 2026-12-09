@@ -289,26 +289,6 @@ def test_changed_delivery_prints_quoted_retry_without_creating_member(tmp_path, 
     assert not git(repo, "for-each-ref", f"refs/heads/{primary.name}").strip()
 
 
-def test_a_companion_of_a_housekeeping_session_gets_no_standing_grant(tmp_path, monkeypatch):
-    """Bug: a companion added to a weekly housekeeping session received the standing Night mode
-    grant its primary lacks."""
-    world = machine(tmp_path)
-    declare(tmp_path / "plots", "example-app", "committed", unattended="true")
-    app = target(tmp_path / "app")
-    launch(world, str(app), "example-app", "example-app-attach", "--weekly-housekeeping")
-    for key, value in world.env.items():
-        monkeypatch.setenv(key, value)
-    primary = app / ".worktrees/example-app-attach"
-    assert saved.read(primary)["night_mode"] is False
-    repo = target(tmp_path / "service")
-    repositories.add(primary, repo)
-    companion = primary / saved.DIRECTORY / repo.name
-    member = saved.read(companion)
-    assert member["weekly_housekeeping"] is True and member["night_mode"] is False
-    for agreement in ("AGENTS.md", "CLAUDE.md"):
-        assert "standing Night mode grant" not in (companion / agreement).read_text()
-
-
 def test_an_ask_first_session_refuses_a_companion_after_the_plot_opts_in(
     tmp_path, prepared_primary
 ):
@@ -325,16 +305,16 @@ def test_an_ask_first_session_refuses_a_companion_after_the_plot_opts_in(
 def test_an_ask_first_primary_saved_before_the_opt_in_keys_still_adds_a_companion(
     tmp_path, prepared_primary
 ):
-    """Bug: a primary launched before the opt-in keys existed saved neither key, and adding an
+    """Bug: a primary launched before the opt-in key existed saved none, and adding an
     ask-first companion after the upgrade failed as changed plot permissions."""
     _, primary = prepared_primary
     state = saved.read(primary)
-    del state["unattended"], state["night_mode"]
+    del state["unattended"]
     saved.save(saved.state_path(primary), state)
     repo = target(tmp_path / "service")
     repositories.add(primary, repo)
     member = saved.read(primary / saved.DIRECTORY / repo.name)
-    assert member["unattended"] is False and member["night_mode"] is False
+    assert member["unattended"] is False
 
 
 def test_add_refuses_a_primary_off_its_session_branch(tmp_path, prepared_primary):

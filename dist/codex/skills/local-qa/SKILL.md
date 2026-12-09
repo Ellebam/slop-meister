@@ -57,7 +57,7 @@ Run each gate `Local gates here` names once after the break-it pass. Earlier che
 
 Before you report this step done, run `ripe` against the task and its acceptance. Say what works for its user and what remains. Missing proof is not done.
 
-Write `## Validation` in the notes file, free-form, with the date, each acceptance check once with PASS, FAIL or Weak, its route and its output, what you drove and saw, the three break-it arms with the `**Security Lens:**` line, and each local gate result. A failed Done when entry is a failed acceptance. Name each Weak proof and missing route under the handoff's Weak line, each with one recommended way to close it. A managed worker merges only after its manager relays the answer to each, also under Night mode. Then continue as `execute-plan` directs.
+Write `## Validation` in the notes file, free-form, with the date, each acceptance check once with PASS, FAIL or Weak, its route and its output, what you drove and saw, the three break-it arms with the `**Security Lens:**` line, and each local gate result. A failed Done when entry is a failed acceptance. Name each Weak proof and missing route under the handoff's Weak line, each with one recommended way to close it. A managed worker merges only after its manager relays the answer to each, also under Hypergrowth. Then continue as `execute-plan` directs.
 
 ## Rules
 

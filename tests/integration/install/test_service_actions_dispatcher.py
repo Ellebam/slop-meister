@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from slopmeister.install.roles import NIGHT_STANDING
+from slopmeister.install.roles import BYPASS
 from slopmeister.install.service_actions import ActionContext, action_payload
 from tests.integration.install.helpers import (
     fixture,
@@ -168,7 +168,7 @@ def test_no_valid_profile_grants_no_selected_action_exception(tmp_path, monkeypa
 
 
 def test_standing_dispatcher_asks_first_when_its_plot_opts_workers_in(tmp_path, monkeypatch):
-    """Bug: a worker opt-in gives the standing dispatcher the grant and drops its ask rules."""
+    """Bug: a worker opt-in gives the standing dispatcher bypass mode and drops its ask rules."""
     env, workspace = _world(tmp_path, monkeypatch)
     declaration = tmp_path / "plots/slopmeister/plot.toml"
     declaration.write_text(
@@ -176,7 +176,7 @@ def test_standing_dispatcher_asks_first_when_its_plot_opts_workers_in(tmp_path, 
     )
     try:
         _command(env, "--directory", "slopmeister", str(workspace), "--dispatcher-jira")
-        assert NIGHT_STANDING not in (workspace / "AGENTS.md").read_text()
+        assert BYPASS not in (workspace / "AGENTS.md").read_text()
         access = json.loads((workspace / ".claude/access-settings.json").read_text())
         assert access["permissions"].get("ask")
         rules = "".join(p.read_text() for p in (workspace / ".codex/rules").glob("*.rules"))

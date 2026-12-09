@@ -24,7 +24,7 @@ The tiers change no hard limit, secret tier, native approval or merge route.
 
 ## A light worker
 
-The bot says in the kickoff that the worker runs on the light tier and that this text applies. A light worker reports its result to its bot and never accepts or merges its own work, also under Night mode. The bot verifies the result on its own default model and decides acceptance.
+The bot says in the kickoff that the worker runs on the light tier and that this text applies. A light worker reports its result to its bot and never accepts or merges its own work, also under Hypergrowth. The bot verifies the result on its own default model and decides acceptance.
 
 A redispatch keeps the worker's saved model. `--redispatch --tier default '<reason>'` moves a stuck worker up, and nothing moves a worker down. The bot keeps [recovery](recovery.md) of every crew worker, whatever its model.
 

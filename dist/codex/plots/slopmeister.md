@@ -56,7 +56,7 @@ Read that context first. If unanswered, search the vault by project and topic.
 
 ## The spine
 
-Use one worker, session and task branch per ticket, without an orchestrator or agent-spawned stages. Subagents, light workers and model choices follow `plot-session/swarm-mode.md`. Multi-repository sessions keep one worktree per repository under its own permissions, Git identity and remote, with files named per repository in `## Scope`. Adding a repository needs the same operator answer as an out-of-scope file, then `repository add`. A different plot or approval policy stays a scope halt. Source, tests and readiness edits wait for the single plan answer, a routine answer under a valid Night mode grant (`plot-session/night-mode.md`), or verified reuse under `execute-plan`. Night mode waives no halt below. Then follow `execute-plan` through the report.
+Use one worker, session and task branch per ticket, without an orchestrator or agent-spawned stages. Subagents, light workers and model choices follow `plot-session/swarm-mode.md`. Multi-repository sessions keep one worktree per repository under its own permissions, Git identity and remote, with files named per repository in `## Scope`. Adding a repository needs the same operator answer as an out-of-scope file, then `repository add`. A different plot or approval policy stays a scope halt. Source, tests and readiness edits wait for the single plan answer, a routine answer under a valid Hypergrowth grant (`plot-session/hypergrowth.md`), or verified reuse under `execute-plan`. Hypergrowth waives no halt below. Then follow `execute-plan` through the report.
 
 Start every spine with a tracer bullet (`sow` plans it, `implement` runs its acceptance command before later steps). QA, candidate freeze, the diff check and shipping cover all touched repositories together.
 
@@ -90,10 +90,10 @@ Before a question, gate, handoff, completion claim or unplanned work, invoke `ri
 | 6 | `cross-tool-review` | agent | Clean-checkout diff check and guide run | Re-plan or repeat review |
 | 7 | `implement` | agent | Scoped fix pass, proof and `ripe` | Substitute suite reruns for proof |
 | 8 | `deliver` where allowed | agent | Branch, guide or N/A, live check, report | Offer merge or claim missing proof complete |
-| 9 | testing | operator or valid Night mode grant | Proof, scenario and operator acceptance | Continue after fail or blocked |
-| 10 | `harvest` | operator or valid Night mode grant | Groom, `deliver`, merge, closure, report, cleanup | Start without operator order or valid grant |
+| 9 | testing | operator or valid Hypergrowth grant | Proof, scenario and operator acceptance | Continue after fail or blocked |
+| 10 | `harvest` | operator or valid Hypergrowth grant | Groom, `deliver`, merge, closure, report, cleanup | Start without operator order or valid grant |
 
-Resume unfinished work from Git and producer results without repeating completed sessions, prompts or confirmed remote writes. Shipping requires both allows and follows the diff check verdict. Acceptance, merge and harvest need the operator's order or a valid Night mode grant (acceptance orders merge and harvest per global rules unless held).
+Resume unfinished work from Git and producer results without repeating completed sessions, prompts or confirmed remote writes. Shipping requires both allows and follows the diff check verdict. Acceptance, merge and harvest need the operator's order or a valid Hypergrowth grant (acceptance orders merge and harvest per global rules unless held).
 
 Use acceptance commands with expected output. `sow` owns consumer discovery and behavior forks. Lint suppressions need an operator decision. Keep unanswered questions verbatim. A wrong approach permits shipping unchanged with a follow-up or abandoning and re-ticketing, never re-planning. Severity is independent of review count, and step 5 fixes its own findings unless the approach changes.
 
@@ -157,7 +157,7 @@ Keep every changed line inside `## Scope`, report adjacent work without doing it
 
 ## Session end
 
-`harvest` owns final duties on operator order or valid Night mode grant. Pauses keep notes and give the handoff.
+`harvest` owns final duties on operator order or valid Hypergrowth grant. Pauses keep notes and give the handoff.
 
 ## The plot-session launcher
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from slopmeister.errors import SlopmeisterError
-from slopmeister.install.roles import BYPASS, NIGHT_STANDING, TERMINAL_INPUT
+from slopmeister.install.roles import BYPASS, TERMINAL_INPUT
 from slopmeister.quality.inventory import Source
 
 HARD_MAX_LINES = 400
@@ -16,7 +16,7 @@ NESTING_NODES = (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.Match)
 # installer's role text after its plot, so a plot is counted with it.
 TOOLS = ("claude", "codex")
 GLOBAL_RENDERS = ("CLAUDE.md", "AGENTS.md")
-ROLE_WORDS = len((TERMINAL_INPUT + "\n" + BYPASS + "\n" + NIGHT_STANDING).split())
+ROLE_WORDS = len((TERMINAL_INPUT + "\n" + BYPASS).split())
 
 
 @dataclass(frozen=True)

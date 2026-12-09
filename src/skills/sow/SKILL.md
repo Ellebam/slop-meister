@@ -61,7 +61,7 @@ Run `prune` on your draft plan. Follow [task summary](../execute-plan/task-summa
 
 Where the decision board is set up, post the one message's question on the [board](../board/SKILL.md) first, with each fork as its own question when several are open, and name each number and the board link in Details. A managed worker mails the message to its manager, which posts it. Elsewhere, when three or more operator decisions are open, use one [Bloom decision page](../bloom/SKILL.md#decision-pages) by standing request and link it in Details with one line per decision. The chat message still carries every recommendation with pros and cons per option. This is still the one plan question, and source edits still wait for the answer.
 
-Under a valid grant of [Night mode](../plot-session/SKILL.md#night-mode), you or your own wave's manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue to plan review. Do not label it as the operator's answer. Otherwise stop until the operator answers. This is the spine's one plan question.
+Under a valid grant of [Hypergrowth](../plot-session/SKILL.md#hypergrowth), you or your own manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue to plan review. Do not label it as the operator's answer. Otherwise stop until the operator answers. This is the spine's one plan question.
 
 ## After the answer
 

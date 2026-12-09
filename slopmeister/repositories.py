@@ -130,15 +130,12 @@ def _request(workspace: Path, repo: Path, state: dict, push: str | None) -> Inst
     shipping = "deny" if state.get("proof_owner") else policy.get("shipping", "deny")
     # The companion gets the primary's role, so it may hold only the primary's launch authority.
     unattended = target.get("unattended") is True and not state.get("dispatcher")
-    roleless = not (state.get("proof_owner") or state.get("weekly_housekeeping"))
-    standing = unattended and target.get("night_mode") != "off" and roleless
     reason = ""
-    if (policy["commit"], shipping, target.get("service_actions", []), unattended, standing) != (
+    if (policy["commit"], shipping, target.get("service_actions", []), unattended) != (
         state["commit"],
         state["shipping"],
         state.get("service_actions", []),
         state.get("unattended", False),
-        state.get("night_mode", False),
     ):
         reason = "plot permissions changed"
     elif str(root) != state.get("source_root") and state.get("source_identity") != source_identity(
@@ -255,7 +252,6 @@ PERMISSION_DEFAULTS = {
     "shipping": None,
     "service_actions": [],
     "unattended": False,
-    "night_mode": False,
 }
 
 

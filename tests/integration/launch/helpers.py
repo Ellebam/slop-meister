@@ -125,6 +125,8 @@ def declare(root: Path, name: str, delivery: str, **values: str) -> Path:
     if delivery != "-":
         permission = values.get("commit", "allow")
         text += f'\n[target.repository]\ncommit = "{permission}"\n\n[slots]\nnone = true\n'
+    if "acceptance" in values:
+        text += f'\n[hypergrowth]\nacceptance = "{values["acceptance"]}"\n'
     path = root / name / "plot.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)

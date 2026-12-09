@@ -29,6 +29,7 @@ class PayloadContext:
     permission: str
     directory: bool
     shipping: str = "deny"
+    acceptance: str = "proof"
 
 
 @dataclass(frozen=True)

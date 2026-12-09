@@ -39,7 +39,7 @@ A running worker takes up rules merged to main in place with `--reload`. Run it 
 
 ## Worker context check
 
-Before every worker turn ends, inspect its launcher-confirmed native session with the [installed context check](SKILL.md#worker-context-check). This is the default without an operator order, Night mode or a manager. Check the task notes and the current question or lab/deploy window first. Add the two clear flags only when both are clear. Run the installed script, not another checkout's current source.
+Before every worker turn ends, inspect its launcher-confirmed native session with the [installed context check](SKILL.md#worker-context-check). This is the default without an operator order, Hypergrowth or a manager. Check the task notes and the current question or lab/deploy window first. Add the two clear flags only when both are clear. Run the installed script, not another checkout's current source.
 
 `continue` needs no action. `protected`, `unknown` or `already-requested` sends nothing. Report an unavailable check or route once, with its cause. Never invent a figure, reset a request marker or compact merely to pass the check. The threshold is three native compactions, shared with the dispatcher check.
 

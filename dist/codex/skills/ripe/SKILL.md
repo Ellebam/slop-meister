@@ -15,6 +15,6 @@ Are the task notes still light? When they exceed 64 KB, the next action is to tr
 
 Keep this check internal unless a report is due. Then state the result, evidence and next action once. Say done only when the outcome works and required gates are complete. Never skip a gate or operator decision.
 
-Before every worker turn ends, run the [context check](../plot-session/recovery.md#worker-context-check). This is routine session care, including outside Night mode and without a manager. An open lab or deploy window blocks its request. A pending operator question blocks it too. Unknown observations remain unknown.
+Before every worker turn ends, run the [context check](../plot-session/recovery.md#worker-context-check). This is routine session care, including outside Hypergrowth and without a manager. An open lab or deploy window blocks its request. A pending operator question blocks it too. Unknown observations remain unknown.
 
 Read-only except for trimming task notes, saving a handoff and the context request. Do not edit product files, repeat a test or review, or create another report or checklist. Simple read-only checks are allowed.

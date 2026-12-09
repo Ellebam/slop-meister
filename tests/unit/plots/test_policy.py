@@ -177,6 +177,37 @@ def test_invalid_shipping_permission_never_grants_remote_authority(value):
         validate(change("target.repository.shipping", value), PATH)
 
 
+@pytest.mark.parametrize("value", ["proof", "live", "by-risk", "operator"])
+def test_hypergrowth_acceptance_takes_each_declared_value(value):
+    data = {**deepcopy(VALID), "hypergrowth": {"acceptance": value}}
+    assert validate(data, PATH)["hypergrowth"]["acceptance"] == value
+
+
+@pytest.mark.parametrize(
+    ("table", "key"),
+    [
+        ({"acceptance": "fast"}, "hypergrowth.acceptance"),
+        ({"acceptance": ""}, "hypergrowth.acceptance"),
+        ({"acceptance": True}, "hypergrowth.acceptance"),
+        ({}, "hypergrowth.acceptance"),
+        ({"acceptance": "proof", "merge": "auto"}, "hypergrowth.merge"),
+        ("proof", "hypergrowth"),
+    ],
+)
+def test_invalid_hypergrowth_acceptance_never_launches_on_a_default(table, key):
+    """Bug: a typo such as fast silently falls back to a value the operator did not choose."""
+    with pytest.raises(ValueError, match=key.replace(".", r"\.") + ": "):
+        validate({**deepcopy(VALID), "hypergrowth": table}, PATH)
+
+
+def test_hypergrowth_on_a_plot_without_target_refuses():
+    """Bug: a middle plot's acceptance never reaches the plots built on it, so they launch on the
+    proof baseline while the declaration looks valid."""
+    data = {"plot": {"base": "freeform"}, "hypergrowth": {"acceptance": "operator"}}
+    with pytest.raises(ValueError, match=r"hypergrowth: requires target"):
+        validate(data, PATH)
+
+
 SIMULATOR = {"ios-simulator": {"command": "npx", "args": ["-y", "ios-simulator-mcp@2.1.0"]}}
 
 

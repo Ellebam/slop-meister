@@ -42,6 +42,8 @@ DENY_COMMIT = (
     "without that instruction leave the change uncommitted and report it. Approval does not "
     "change the saved permission."
 )
+# Reload reads the launched value back from this line, see slopmeister/install/reload.py.
+ACCEPTANCE_LINE = "Hypergrowth acceptance for this plot is "
 DIRECTORY_SHIPPING = (
     "Agent shipping permission for this session is deny. No push or PR write, including during "
     "harvest."
@@ -89,6 +91,8 @@ def permission_paragraph(context: PayloadContext) -> bytes:
     vault = shlex.quote(str(Path.home() / VAULT_COMMIT))
     check = shlex.join([str(Path.home() / VAULT_GIT), *VAULT_STATUS])
     lines = (
+        f"\n{ACCEPTANCE_LINE}{context.acceptance}, as the Hypergrowth rule of the plot-session "
+        "skill defines it.",
         f"\nUse {vault} commit for named vault commits.",
         f"\nCheck a vault note before you edit it with {check} <path>.",
     )

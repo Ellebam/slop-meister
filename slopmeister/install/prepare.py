@@ -16,8 +16,6 @@ from slopmeister.install.roles import (
     BYPASS,
     HOUSEKEEPING,
     HOUSEKEEPING_EXCEPTION,
-    NIGHT_STANDING,
-    NIGHT_STANDING_EXCEPTION,
     PROOF,
     PROOF_OWNER_EXCEPTION,
     PROOF_SOFT_DENY,
@@ -34,7 +32,7 @@ from slopmeister.install.workspace import (
     write_workspace,
 )
 from slopmeister.paths import plot_declarations
-from slopmeister.plots import load_all
+from slopmeister.plots import acceptance, load_all
 from slopmeister.render.settings import codex_rules, helper_rules, permission_contract
 
 GITLAB_API_DENIED = (
@@ -82,8 +80,7 @@ def _context(req: InstallRequest) -> InstallContext:
     context = InstallContext(
         req, root, data, repo, directory, permission, shipping, grants, state=state
     )
-    night = _unattended(context) and data["target"].get("night_mode") != "off"
-    state.update(unattended=_unattended(context), night_mode=night)
+    state["unattended"] = _unattended(context)
     return context
 
 
@@ -99,16 +96,12 @@ def _existing(context: InstallContext) -> bool:
     )
     state = check.check(request)
     # Only a continuing worker needs its launch authority, so --abandon can still retire it.
-    # The saved grant is the one the launch role received. A session prepared before this
-    # release asked first and had no standing grant.
-    authority = (state.get("unattended", False), state.get("night_mode", False))
-    roleless = not (state.get("proof_owner") or state.get("weekly_housekeeping"))
-    expected = (context.state["unattended"], context.state["night_mode"] and roleless)
+    expected = False if state.get("dispatcher") else context.state["unattended"]
     refresh = context.request.refresh
-    if refresh and authority != ((False, False) if state.get("dispatcher") else expected):
+    if refresh and state.get("unattended", False) != expected:
         refuse(
-            "the plot's unattended opt-in or Night mode changed; preserve this workspace and "
-            "start a fresh session"
+            "the plot's unattended opt-in changed; preserve this workspace and start a fresh "
+            "session"
         )
     if refresh and state.get("service_actions", []) != context.data["target"].get(
         "service_actions", []
@@ -225,7 +218,7 @@ def _helper_rules(context: InstallContext) -> None:
 
 
 def _unattended(context: InstallContext) -> bool:
-    """A plot opts in to bypass mode and the standing grant, every other session asks first.
+    """A plot opts in to bypass mode, every other session asks first.
     The standing dispatcher always asks first, whatever its plot opts in to for workers."""
     return not context.request.dispatcher_jira and context.data["target"].get("unattended") is True
 
@@ -267,20 +260,15 @@ def _terminal_role(context: InstallContext) -> None:
     text += "\n" + PROOF.format(name=owner["name"]) if owner else ""
     weekly = _weekly_role(context.request)
     text += "\n" + weekly[0] if weekly else ""
-    # Housekeeping keeps its pull request merge with the operator, so it gets no standing grant.
-    standing = context.state["night_mode"] and not owner and not context.request.weekly_housekeeping
-    context.state["night_mode"] = standing
+    # A companion added later reads the role from the saved state, as for a proof owner.
     if context.request.weekly_housekeeping:
         context.state["weekly_housekeeping"] = True
-    text += "\n" + NIGHT_STANDING if standing else ""
     for agreement in ("AGENTS.md", "CLAUDE.md"):
         content, mode = context.files[agreement]
         context.files[agreement] = (content + text.encode() + b"\n", mode)
     mode = context.settings.setdefault("autoMode", {})
     allow = mode.setdefault("allow", ["$defaults"])
     allow.extend(weekly[1:])
-    if standing:
-        allow.append(NIGHT_STANDING_EXCEPTION)
     if owner:
         mode.setdefault("soft_deny", ["$defaults"]).append(PROOF_SOFT_DENY)
     else:
@@ -293,7 +281,12 @@ def prepare(request: InstallRequest) -> None:
         return
     _validate_allocation(context)
     payload_context = PayloadContext(
-        context.root, request.target, context.permission, context.directory, context.shipping
+        context.root,
+        request.target,
+        context.permission,
+        context.directory,
+        context.shipping,
+        acceptance(context.data),
     )
     context.files, context.settings = payload(payload_context)
     _terminal_role(context)

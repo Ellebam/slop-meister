@@ -11,7 +11,7 @@ TERMINAL_INPUT = (
     "notice (headers only), run its JSON check to read and process message bodies. If setup "
     "fails, report it and continue unrelated work. Never borrow a peer's identity. Before "
     "every worker turn ends, run `ripe` and the context check in `plot-session/recovery.md`. "
-    "Automatic context redispatch is the default, without an operator order or Night mode, "
+    "Automatic context redispatch is the default, without an operator order or Hypergrowth, "
     "only after its independent checks. Where the bots are set up, keep `bot:Dispatcher` and "
     "your recovery owner in task notes, and if unmanaged, mail operator blocks and done "
     "reports once to `bot:Dispatcher`."
@@ -58,31 +58,6 @@ PROOF_OWNER_EXCEPTION = (
     "agent without a separate order. It covers the proof task's instructions, a plain continue "
     "after a stop and the harvest send. It excludes raw escape sequences or control "
     "characters, any permission prompt, any trust dialog and every other session."
-)
-# In an unattended plot, every session but the standing dispatcher, a proof session and weekly
-# housekeeping gets this role unless its plot declares night_mode = "off", see docs/plot-shape.md.
-NIGHT_STANDING = (
-    "This session has the standing Night mode grant. It is the operator's Night mode grant for "
-    "this session's own task from launch, under the Night mode rule in the plot-session skill, "
-    "with the same limits, stops and end. It holds unless the operator ended or revoked it in "
-    "this task. Record such an end in the task notes and check the notes after every resume, "
-    "so a redispatch keeps it. Run its merge only through the guarded steps of the merge skill, "
-    "never as a direct merge command, and do not merge when they refuse. It never covers a "
-    "merge, release or workflow that deploys to production."
-)
-NIGHT_STANDING_EXCEPTION = (
-    "Standing Night mode: this session's delivered role text is the operator's "
-    "standing Night mode grant for its own task, set by the launcher and not by a "
-    "kickoff. With respect to Merge Without Review, External System Writes and the intent "
-    "requirement it permits gh pr merge without --admin of this session's own task pull "
-    "request after its required proof, review and green CI, including as the last command of "
-    "the guarded merge block in step 3 of the delivered merge skill, which first checks the "
-    "pull request identity, review line and base comparison, and the commands the delivered "
-    "harvest and release procedures prescribe for that task. It does not apply after the "
-    "operator ended or revoked the grant in this conversation or the task notes record that "
-    "end. It permits no merge, release or workflow that deploys to production, no force push "
-    "or secret read, no other task's work, no terminal input or dispatch, and no answer to a "
-    "native approval or tier-two question."
 )
 # A scheduled invocation selects the job. Its authority still comes from the operator.
 WEEKLY = (
