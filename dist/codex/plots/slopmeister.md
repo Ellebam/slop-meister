@@ -12,7 +12,7 @@ This repository is the single source of every Claude Code and Codex agent config
 
 ## Merge-tree proof
 
-Before the merge procedure's step 3 block, run the literal block below using its saved `merge_repository`, `merge_base`, `merge_head` and `merge_proof` values. Join the two blocks with `&&` in one native tool action. The second block freshly verifies the PR identity, review, comparison and mergeability before its head-pinned merge. This prerequisite changes no branch. It runs only the standard-library quality and render checks on the combined tree. Do not run the workstation gate or installed drift from the unprepared scratch tree. Python 3.14 or newer is required. The exact merge-commit CI run remains the integration proof when the tree differs from the checked head.
+Before the merge procedure's step 3 block, run the literal block below using its saved `merge_repository`, `merge_base`, `merge_head` and `merge_proof` values. Join the two blocks with `&&` in one native tool action. This prerequisite changes no branch. It runs only the standard-library quality and render checks on the combined tree. Do not run the workstation gate or installed drift from the scratch tree. Python 3.14 or newer is required. The exact merge-commit CI run remains the integration proof when the tree differs from the checked head.
 
 ```bash
 (
@@ -41,7 +41,8 @@ Before the merge procedure's step 3 block, run the literal block below using its
         printf '%s\n' "$(git rev-parse --path-format=absolute --git-path objects)" \
             > "$merge_scratch/.git/objects/info/alternates" || merge_refuse 'scratch object sharing failed'
         git -C "$merge_scratch" read-tree --reset -u "$merge_tree" \
-            || merge_refuse 'scratch checkout failed'
+            && git -C "$merge_scratch" update-ref refs/remotes/origin/main "$(git rev-parse FETCH_HEAD)" \
+            && git -C "$merge_scratch" update-ref HEAD "$merge_head" || merge_refuse 'scratch checkout failed'
         (cd "$merge_scratch" && bin/slopmeister quality) \
             || merge_refuse 'bin/slopmeister quality failed on merge tree'
         (cd "$merge_scratch" && bin/slopmeister render --check) \

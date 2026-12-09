@@ -19,7 +19,7 @@ The launcher sets the rest for every worker. `showFeedbackSurvey` is off. Remote
 
 agy never uses paid AI credits, because the home install and the launcher set `useG1Credits`, the Use AI Credits setting, to off. The launcher refuses to start while agy's own `~/.gemini/antigravity-cli/settings.json` sets it to anything else, because agy would inherit that value. The quota is the plan's 5-hour and weekly limits per model group. `/usage` in an agy session shows it.
 
-These stay on. Model requests carry the prompts and the files the worker reads, because agy cannot work without them. agy checks for updates at startup, and `agy update` needs that check. agy contains a crash reporter with no switch. It has no built-in report address and sent nothing in our checks on 2026-12-02. agy keeps its conversations, logs and one empty crash file per run on the local disk.
+These stay on. Model requests carry the prompts and the files the worker reads, because agy cannot work without them. agy checks for updates at startup, and `agy update` needs that check. agy contains a crash reporter with no switch. It has no built-in report address. agy keeps its conversations, logs and one empty crash file per run on the local disk.
 
 ## What a session receives
 

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from slopmeister import paths
 from slopmeister.agy import native
 from slopmeister.agy.rules import GUARD, agy_path_denies
 from slopmeister.install.models import PayloadContext
@@ -152,8 +153,11 @@ def environment(launch: Launch) -> str:
     worker's shell cannot change, and refuses the session's Git denies from it."""
     wt = shq(str(launch.wt))
     denies = json.dumps(git_denies(launch), separators=(",", ":"))
+    # The resuming shell may name another vault than the one this launch granted.
+    vault = "".join(shq(value) + " " for value in paths.vault_env(launch.vault))
     return (
-        f"env {BROKER_MARK} SLOPMEISTER_SESSION_WORKSPACE={wt} SLOPMEISTER_AGY_DENY={shq(denies)} "
+        f"env {vault}{BROKER_MARK} SLOPMEISTER_SESSION_WORKSPACE={wt} "
+        f"SLOPMEISTER_AGY_DENY={shq(denies)} "
         f"TMPDIR={shq(str(launch.wt / SCRATCH))} {shq(launch.agy_bin)} "
         f"--settings {shq(settings(launch))}"
     )

@@ -7,7 +7,7 @@ import pytest
 
 from slopmeister.errors import SlopmeisterError
 from slopmeister.paths import ROOT
-from slopmeister.workstation import doctor, drift, install, manifest, orca, state
+from slopmeister.workstation import doctor, drift, host, install, manifest, orca, state
 from tests.support.workstation import machine
 from tests.support.workstation import workstation as run_workstation
 
@@ -151,3 +151,16 @@ def test_the_documented_common_install_names_every_common_entry():
     assert command and later
     named = set(command[1].split()) | set(re.findall(r"`([^`]+)`", later[1]))
     assert [entry.destination for entry in manifest.COMMON if entry.destination not in named] == []
+
+
+def test_the_guide_names_every_entry_the_doctor_requires(tmp_path):
+    """Bug: the guide left out the agy files and bot reads, so a home it built failed the doctor."""
+    guide = (ROOT / "docs/home-install.md").read_text()
+    commands = re.findall(r"task home:install -- ([^`]*)", guide)
+    rows = "".join(re.findall(r"\n\|[^|\n]+\|([^\n]*)", guide))
+    named = {word for command in commands for word in command.split()}
+    named |= set(re.findall(r"`([^`]+)`", rows))
+    _, _, optional = host.home_setup(tmp_path)
+    # docs/orca.md owns Orca's managed settings entry.
+    required = {item.name for item in state.items(tmp_path)} - optional - {orca.NAME}
+    assert sorted(required - named) == []

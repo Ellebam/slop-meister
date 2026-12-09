@@ -283,6 +283,22 @@ def test_merge_tree_checks_work_from_a_repository_subdirectory(gate):
     assert sum(call[:2] == ["pr", "merge"] for call in calls) == 1
 
 
+
+def test_merge_tree_checks_the_branch_range_when_a_pattern_file_exists(gate):
+    """Bug: the scratch checkout has no `origin/main`, so the private range check refuses
+    every diverged merge on a host with a pattern file."""
+    merge_subject(gate, False, False)
+    merge_environment(gate)
+    patterns = gate["root"].parent / "patterns"
+    # Joined here, so the committed tree never holds the term itself.
+    patterns.write_text("-".join(("absent", "field", "term")) + "\n")
+    patterns.chmod(0o600)
+    gate["env"]["SLOPMEISTER_PRIVATE_PATTERNS"] = str(patterns)
+    result, calls = run_gate(gate)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "quality: ok" in result.stdout
+    assert sum(call[:2] == ["pr", "merge"] for call in calls) == 1
+
 def review_notes(gate, text):
     notes = gate["root"] / "TASK-NOTES.md"
     notes.write_text(text)

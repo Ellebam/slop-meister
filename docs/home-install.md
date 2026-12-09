@@ -16,6 +16,7 @@ task home:install -- \
   .vault-git/bin/vaultgit .vault-git/bin/vault-lock.py \
   .vault-git/bin/slopmeister-vault .local/bin/slopmeister-vault \
   .local/bin/op .local/bin/slopmeister-prompt .codex/hooks.json \
+  .gemini/config/hooks.json \
   .local/lib/slopmeister-op/slopmeister/session/prompt_record.py \
   .local/lib/slopmeister-op/slopmeister/session/prompt_signal.py \
   .local/lib/slopmeister-op/slopmeister/session/memory_guard.py \
@@ -39,7 +40,9 @@ task home:install -- \
   .vault-git/lib/slopmeister_vault/obsidian.py \
   .vault-git/lib/slopmeister_vault/exclude \
   .orca/bots/dispatcher/SOUL.md .orca/bots/dispatcher/.claude/settings.json \
-  .orca/bots/lead/SOUL.md .orca/bots/lead/.claude/settings.json
+  .orca/bots/lead/SOUL.md .orca/bots/lead/.claude/settings.json \
+  .orca/bots/dispatcher/.claude/service-actions \
+  .orca/bots/lead/.claude/service-actions
 ```
 
 Add these groups only at their setup step through the same named-entry command. Paths are relative to the home directory.
@@ -57,7 +60,7 @@ With Drive declined, omit all five Drive entries and rclone. With the Claude pho
 
 Orca's managed settings are a separate choice. Follow `docs/orca.md` for the exact entry, hooks, repository registration and phone pairing. Open Orca on macOS for the installer to apply supported settings through its local runtime. Linux settings are applied in Orca's UI. Install other named entries while Orca remains open. Do not reload the phone service from a session that depends on it.
 
-`task home:diff` reports pending changes and policy status. Never print live settings or saved approvals. On the operator's order, `task home:install -- .claude/settings.json .codex/rules/permissions.rules` applies central denials and ask-first rules with private backups. Installing `.claude/settings.json` or `.codex/config.toml` also disables that tool's memory. Name this effect before asking. Codex configuration is operator-owned except the top-level keys and `features.memories` of `plots/home/codex/config.toml.tmpl`. Existing allows, other settings and Codex's `default.rules` stay intact. Session-only allows stay in launched sessions. Global agent configuration in `docs/architecture.md` owns the boundaries.
+`task home:diff` reports pending changes and policy status. Never print live settings or saved approvals. On the operator's order, `task home:install -- .claude/settings.json .codex/rules/permissions.rules .gemini/antigravity-cli/settings.json` applies central denials and ask-first rules with private backups. Installing `.claude/settings.json` or `.codex/config.toml` also disables that tool's memory. Name this effect before asking. Codex configuration is operator-owned except the top-level keys and `features.memories` of `plots/home/codex/config.toml.tmpl`. Existing allows, other settings and Codex's `default.rules` stay intact. Session-only allows stay in launched sessions. Global agent configuration in `docs/architecture.md` owns the boundaries.
 
 The vault is the only memory. The doctor's `home-install` result flags switch drift in normal homes. Its memory results check populated stores, active relocated roots and Orca's separate Codex runtime home without exposing memory text. Switches in active relocated Claude homes and secondary Codex homes must be explicitly false. Unreadable input is `unknown`. Orca mirrors normal Codex configuration but can retain runtime edits or stall, so verify its copy. Finish any ordered migration before requesting switch-off or store removal. Never delete a store to make the doctor pass.
 
