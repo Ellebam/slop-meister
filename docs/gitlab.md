@@ -47,7 +47,7 @@ Save the exact comment or replacement description in a file and show its content
 
 Before requesting a description replacement, read it with allowed `glab issue view <iid> -F json -R <host>/<group>/<project>` or `glab mr view <iid> -F json -R <host>/<group>/<project>`. Show the replacement and removals. After the order, repeat that `view` read immediately before writing to confirm it is unchanged. A changed target, text or live state needs a new order. Prefer `view` for the initial inspection. Explicit GET reads run by rule as [permissions](permissions.md) describes.
 
-In an unattended plot, Codex and OpenCode refuse every `glab api` call, as [permissions](permissions.md) describes. There only a Claude session runs the table below, and a Codex or OpenCode session hands the ordered write to the operator.
+In an unattended plot, Codex, OpenCode and agy refuse every `glab api` call, as [permissions](permissions.md) describes. There only a Claude session runs the table below, and another session hands the ordered write to the operator.
 
 Here `<host>` has an existing login. `<project-id>` is numeric, `<iid>` is the project-local issue or merge request number, `<note-id>` is the returned comment ID and `<discussion-id>` is the existing thread ID. The examples use the [notes](https://docs.gitlab.com/api/notes/), [discussions](https://docs.gitlab.com/api/discussions/), [issues](https://docs.gitlab.com/api/issues/) and [merge requests](https://docs.gitlab.com/api/merge_requests/) APIs. The [issue links REST API](https://docs.gitlab.com/api/issue_links/) has no update endpoint. Changing a relationship requires deletion and creation, both covered by the operator's order.
 
