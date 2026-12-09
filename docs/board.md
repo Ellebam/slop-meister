@@ -4,7 +4,7 @@ The decision board is one private page where the operator sees open agent questi
 
 ## How a question travels
 
-1. A Claude Code or Codex session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session plot. It gets a number and belongs to the asking Orca Run, the task's mailbox. A number is never issued twice.
+1. A Claude Code, Codex, or `agy` session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session plot. It gets a number and belongs to the asking Orca Run, the task's mailbox. A number is never issued twice.
 2. The operator opens the board address. The page lists open questions, newest first, with the name of each plot and one of 24 colours derived from that name. A post from a checkout without a session plot has a neutral card. The first submit stores the answer and returns to the board at `/?saved=<number>`, which shows "Answer to 7 saved" above the next open question. A later submit changes nothing and gets an "already answered" page.
 3. The notifier mails the question number through Orca. On the board's machine it addresses the asking Run directly. For a question from another machine it looks up the Run's current coordinator in that machine's paired Orca environment before sending. The mail never carries the answer. If the mail fails, the board tries again after five minutes, and the answer stays available meanwhile.
 4. The asking session picks up the answer by its number. Ordinary pickup prints the answer first and removes the question and the answer afterwards, so a lost reply can be repeated. The board keeps no history.

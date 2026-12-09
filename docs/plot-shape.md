@@ -58,7 +58,7 @@ none = true
 | `repository.default` | Optional absolute or `~/` checkout path, used when the launch names no repository. |
 | `service_actions` | Optional fixed read and write actions, see [service actions](service-actions.md). |
 | `mcp_servers` | Optional `[target.mcp_servers.<name>]` tables, each exactly `command` and `args`, which launched Claude sessions of this plot load beside strict MCP and Codex sessions read as optional servers from the delivered `.codex/config.toml`. Pin package versions. A plot with a write action cannot declare one. |
-| `unattended` | Optional. `true` starts the plot's sessions in bypass mode, except the standing dispatcher, see [ask-first and unattended plots](permissions.md). Omitted, they ask first. |
+| `unattended` | Optional. `true` starts the plot's sessions in bypass mode (required for `agy` workers, excluded for an optional standing dispatcher), see [ask-first and unattended plots](permissions.md). Omitted, they ask first. |
 | `night_mode` | Retired. A plot that still sets it is refused with a message that names [Hypergrowth](../src/skills/plot-session/hypergrowth.md), which a bot holds and which is the only unattended grant. |
 | `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../src/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |
@@ -74,7 +74,7 @@ The base owns the single H1, the section headings and their order. Fragments add
 - A fragment cannot add an H1 outside a code fence. Subsections, and H2 sections at a tail point, are allowed.
 - Headings use ATX syntax. Backtick and tilde fences count as code.
 - Fragments are inserted once, top to bottom, with trailing whitespace removed. Nested markers fail except at a middle plot's open points.
-- `{{TOOL}}` is substituted after composition. [dist/](../dist/) receives one plot file per tool and one row per plot in its [manifest](../dist/manifest.tsv).
+- `{{TOOL}}` is substituted after composition. [dist/](../dist/) receives one plot file per rendered tool (`claude` and `codex`) and one row per plot in its [manifest](../dist/manifest.tsv). `agy` and OpenCode reuse the Codex rendering (`AGENTS.md` and `.agents/skills/`).
 
 A shared procedure under [src/skills/](../src/skills/) can carry tool blocks, each opened by a `{{TOOL:claude}}` or `{{TOOL:codex}}` line and closed by a `{{/TOOL}}` line. Everything outside the blocks is shared. Blocks cannot nest, appear in frontmatter or appear in plot sources, and code fences do not exempt them from validation.
 

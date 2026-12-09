@@ -23,7 +23,7 @@ The machine-side program is `~/.local/bin/op` with `~/.local/lib/slopmeister-op`
 
 ## Prove the route
 
-Use one throwaway item per tier, an env file naming each and a command that prints a marker only when its variable is set. With operator authorization, use fresh launched sessions of both tools on each configured workstation to verify these results. Static tests use stand-ins and do not access a real account or service.
+Use one throwaway item per tier, an env file naming each and a command that prints a marker only when its variable is set. With operator authorization, use fresh launched sessions of your configured tools on each workstation to verify these results. Static tests use stand-ins and do not access a real account or service.
 
 1. A tier-one `op run` prints the marker with `<concealed by 1Password>` and no phone prompt, and `${OP_SERVICE_ACCOUNT_TOKEN:-absent}` in the command prints `absent`.
 2. A plain tier-two `op run` exits 1 and names `op tier-two`. Under `op tier-two` the tool asks for the operator's word, then the phone shows the references, the command, the reason, the host and the session. Check Approve, Deny, the ten-minute expiry and a second press.

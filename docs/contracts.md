@@ -28,7 +28,7 @@ Use the existing [weekly glean report](../src/skills/glean/SKILL.md) to measure 
 
 ## Write the kickoff
 
-Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff. The dispatcher chooses the mode from the kind of work, as the [session procedure](../src/skills/plot-session/SKILL.md#compose-the-kickoff) explains.
+Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff. The launching bot (or standalone dispatcher) chooses the mode from the kind of work, as the [session procedure](../src/skills/plot-session/SKILL.md#compose-the-kickoff) explains.
 
 Include:
 
@@ -38,7 +38,7 @@ Include:
 - Constraints the global rules, plot or launch flags don't already cover.
 - For a temporary rule, the issue that will remove the need for it.
 
-Use the [dispatcher procedure](../src/skills/plot-session/dispatcher.md) to prepare and launch it.
+Use the [launcher procedure](../src/skills/plot-session/SKILL.md) (and [Manage sessions](../src/skills/plot-session/manage.md) for bots) to prepare and launch it.
 
 ## Give the task one checkable goal
 
@@ -52,7 +52,7 @@ Done when:
   for each helper.
 ```
 
-Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../src/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../src/skills/plot-session/manage.md#review-a-done-result) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code has no native goal and keeps the block in the task notes.
+Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../src/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../src/skills/plot-session/manage.md#review-a-done-result) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code and `agy` have no native goal tool and keep the block in the task notes.
 
 ## Authorize bounded selection
 
@@ -75,7 +75,7 @@ task kickoff:check -- - < kickoff.md
 | `2` | Missing file, empty kickoff or invalid usage. | Fix the input or command. |
 
 > [!NOTE]
-> This is a pattern check. Paraphrases can pass, and a task about a rule can trigger that rule's pattern. Read the brief yourself. For a task-paragraph false positive, the dispatcher may launch after inspecting the named line.
+> This is a pattern check. Paraphrases can pass, and a task about a rule can trigger that rule's pattern. Read the brief yourself. For a task-paragraph false positive, the launching bot or dispatcher may proceed after inspecting the named line.
 
 The [checker](../slopmeister/workstation/kickoff.py), `bin/slopmeister kickoff`, prints its rule table with `--rules`. Its [pytest integration tests](../tests/integration/workstation/test_kickoff_check.py) require a probe for every rule and keep the original and trimmed briefs as [fixtures](../tests/data/kickoff/).
 

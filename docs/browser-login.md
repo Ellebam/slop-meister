@@ -1,6 +1,6 @@
 # Browser login
 
-Launched Claude Code and Codex workers use the [browser-login skill](../src/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
+Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../src/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
 
 [Launcher](launcher.md) · [Agent machines](agent-hosts.md) · [Testing](testing.md)
 

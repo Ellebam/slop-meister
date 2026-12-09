@@ -1,6 +1,6 @@
 # OpenCode
 
-OpenCode is an optional third tool. Claude Code and Codex remain the main tools. OpenCode can run as an interactive worker started by the launcher. Workstation preflight does not require it, a machine without OpenCode stays healthy.
+OpenCode is an optional worker tool alongside Claude Code, Codex, and [Antigravity (`agy`)](agy.md). It runs as an interactive worker started by the launcher. Workstation preflight does not require it, so a machine without OpenCode stays healthy.
 
 ## Setup
 

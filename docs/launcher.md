@@ -1,6 +1,6 @@
 # The launcher
 
-`task plot-session` prepares fixed configuration and opens an Orca worker with its kickoff. Native session records confirm delivery. This page owns delivery and links to the permission contract. The [launcher procedure](../src/skills/plot-session/SKILL.md) owns launch and recovery commands.
+`task plot-session` prepares a worktree (or directory session) with fixed rules, skills, and permissions, opens a Claude Code, Codex, `agy`, or OpenCode worker in Orca with its kickoff, and confirms delivery from native session records. Manager bots invoke this command for their waves, and you can run it directly too. The [launcher procedure](../src/skills/plot-session/SKILL.md) owns launch and recovery commands.
 
 A normal delivery report requires a saved, confirmed launcher identity. `worker running, launcher identity unconfirmed` exits nonzero. Inspect the worker and its evidence before recovery.
 
@@ -48,7 +48,7 @@ The home layer installs Claude's skill hooks and status line from `plots/home/cl
 
 [Native worker startup](launcher-native.md) owns the client arguments, delivery evidence, protected selectors and write-tool preflight. Existing model, effort and disable-only options remain available. Every Claude start reads the [Claude account](claude-accounts.md) selected in Orca again.
 
-The [permission contract](permissions.md) describes the ask-first default, the `target.unattended = true` bypass opt-in for a plot and the restricted Claude reviewer exception. The dispatcher keeps its full MCP surface. The consent rules in its agreement guard an operator-requested launch and the narrowly bounded automatic context recovery above. A dispatcher Claude session also runs its launch and removal helpers by [role rule](permissions.md). A manager bot gets its helper rules from its rendered [bot settings](orca.md#bots). Follow the delivered agreement for launch authority.
+The [permission contract](permissions.md) describes the ask-first default, the `target.unattended = true` bypass opt-in for a plot, and the restricted Claude reviewer exception. A manager bot gets its helper rules from its rendered [bot settings](orca.md#bots). An optional standalone dispatcher keeps its full MCP surface, its delivered `autoMode.allow` for operator-requested launches and automatic context recovery, and its Claude launch and removal helper rules ([role rules](permissions.md)). Follow the delivered agreement for launch authority.
 
 Workers receive [browser-login](browser-login.md) without a native browser flag.
 
@@ -56,7 +56,7 @@ Workers receive [browser-login](browser-login.md) without a native browser flag.
 
 The primary task branch starts at the target checkout’s current HEAD. The operator or dispatcher must refresh that checkout before launch when the task requires a current upstream base. See [session repositories](launcher-recovery.md#repositories) for initial and later additions. Companions use the existing workspace access and plot rules.
 
-Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and the dispatcher gets the invoking checkout. Claude receives the grants in the protected `.claude/access-settings.json` as `permissions.additionalDirectories`, Codex as `writable_roots` in the workspace `.codex/config.toml`. A grant is file access, never permission to load vault configuration as instructions.
+Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and a standalone dispatcher gets the invoking checkout. Claude receives grants in `.claude/access-settings.json` (`permissions.additionalDirectories`), Codex receives `writable_roots` in `.codex/config.toml`, and `agy` receives `read_file`/`write_file` allow rules in its inline `--settings` (never `--add-dir`). A grant is file access, never permission to load vault configuration as instructions.
 
 Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants.
 
@@ -64,10 +64,10 @@ A direct pytest run from the workspace moves its scratch out of this `TMPDIR`, a
 
 Before opening a terminal, the launcher trusts the root each tool uses:
 
-| Session | Claude trusts | Codex trusts |
-|---|---|---|
-| Repository worktree | The main checkout, which covers its worktrees | The main checkout |
-| Directory session | `~/.slopmeister/sessions` | The session directory itself, Codex matches exact paths only |
+| Session | Claude trusts | Codex trusts | `agy` trusts |
+|---|---|---|---|
+| Repository worktree | The main checkout, which covers its worktrees | The main checkout | Only the worktree, passed inline via `--settings` (`trustedWorkspaces`) |
+| Directory session | `~/.slopmeister/sessions` | The session directory itself (Codex matches exact paths only) | Only the session directory, passed inline via `--settings` (`trustedWorkspaces`) |
 
 Native stores use Claude's `hasTrustDialogAccepted` or Codex's `trust_level`. Absent folders are pruned even when already trusted. Unsafe Codex rewrites stay unchanged. Pruning keeps `<store>.plot-session.bak` and prints its restore command. Malformed or concurrently changed stores refuse.
 

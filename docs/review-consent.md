@@ -2,7 +2,7 @@
 
 The operator decides which review inputs may be sent to which providers. The policy below is an example for recording that decision. It grants no consent until the operator adopts it. For an authorized review, carry the actual inputs, destination and existing consent into its execution justification.
 
-The operator's board answers 2033 and 2034 extend that consent to Google through agy, as a review destination in every plot. The same no-change instruction, secret filtering, output redaction and mutation checks apply.
+Where you also use Antigravity (`agy`), you can extend review consent to Google as a read-only review destination. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
 
 [Overview](../README.md) · [Review procedure](../src/skills/cross-tool-review/SKILL.md)
 

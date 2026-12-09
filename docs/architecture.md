@@ -12,13 +12,13 @@ The product runs from the checkout through one entry script, `bin/slopmeister <c
 | `slopmeister/agy/` | agy worker launch and native evidence | Library used by `plot-session` |
 | `slopmeister/claims/` | GitHub issue ownership backed by workspace evidence | `claims` |
 | `slopmeister/check/` | Check catalogue, bounded runner and run ownership | `check` |
-| `slopmeister/dispatch/` | Standing dispatcher launch | `dispatch` |
+| `slopmeister/dispatch/` | Optional standalone dispatcher launch | `dispatch` |
 | `slopmeister/install/` | Fixed session configuration, snapshots, trust and hooks | `install` |
 | `slopmeister/launch/` | Worker launch and recovery | `plot-session` |
 | `slopmeister/opencode/` | OpenCode worker launch and native evidence | Library used by `plot-session` |
 | `slopmeister/plots/` | Plot declaration, validation and queries | `plots` |
 | `slopmeister/quality/` | Budgets, import rules, field identifiers and plot style | `quality` |
-| `slopmeister/render/` | Rendering sources and plots for both tools | `render` |
+| `slopmeister/render/` | Rendering sources, plots, bot homes, and tool rules (Claude, Codex, `agy`, OpenCode) | `render` |
 | `slopmeister/review/` | Independent review and final-result replay | `review` |
 | `slopmeister/session/` | Self-contained delivered session programs | No direct command |
 | `slopmeister/session/service_actions/` | Delivered native read and write actions | No direct command |
@@ -55,7 +55,7 @@ These are the native global inputs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` can rel
 | `~/.claude/projects/*/memory/`, `~/.codex/{memories,memories_v2}/`, `memories_1.sqlite` and its WAL/SHM files | Forbidden private memory. Claude and Codex refuse file-tool writes, see [permissions](permissions.md) | Doctor flags populated stores using metadata, including active relocated roots. Unreadable stores are unknown. General session databases remain untouched |
 | `/etc/claude-code/*`, `/Library/Application Support/ClaudeCode/*`, `/etc/codex/*.toml`, managed device policy | Administrator or native management | Native precedence and diagnostics. Home install has no authority over system policy |
 
-After a compaction, both clients run a `SessionStart` hook with source `compact` and add its output to the model's context. The home install copies `plots/home/claude/notes-after-compaction.sh` to `~/.claude/`. It prints a reminder to run the worker context check at that turn's end, then the start of the workspace's root `*-NOTES.md`, marked as the session's own possibly stale notes. Launched Claude sessions receive the registration from `src/claude/settings.json`. Codex runs only hooks the user trusted, so its registration lives in the user layer. The home install adds the group to the `hooks.SessionStart` list in `~/.codex/hooks.json` after Orca's entry and trusts it, as it does for its other groups. The group sets `additionalContextLimit` to 4,000 tokens, because without it Codex cuts hook output at about 2,500 tokens and passes a preview.
+After a compaction, Claude Code and Codex run a `SessionStart` hook with source `compact` and add its output to the model's context (`agy` counts compactions from its own store instead). The home install copies `plots/home/claude/notes-after-compaction.sh` to `~/.claude/`. It prints a reminder to run the worker context check at that turn's end, then the start of the workspace's root `*-NOTES.md`, marked as the session's own possibly stale notes. Launched Claude sessions receive the registration from `src/claude/settings.json`. Codex runs only hooks the user trusted, so its registration lives in the user layer. The home install adds the group to the `hooks.SessionStart` list in `~/.codex/hooks.json` after Orca's entry and trusts it, as it does for its other groups. The group sets `additionalContextLimit` to 4,000 tokens, because without it Codex cuts hook output at about 2,500 tokens and passes a preview.
 
 Existing denials and soft-deny strings are kept, including superseded central ones. Drift checks current strings are present and does not identify older retained versions. Removing retained strings requires a separate operator order.
 
