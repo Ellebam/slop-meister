@@ -105,29 +105,25 @@ def _range(root: Path, pattern: re.Pattern[str]) -> list[str]:
 
 def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
     """The commit that adds each binary-shown blob of the range, read as the tree check reads."""
-    names = _git(root, "rev-list", "--objects", "--no-object-names", f"{base}..HEAD")
+    objects = _git(root, "rev-list", "--objects", "--no-object-names", f"{base}..HEAD")
     argv = ["git", "-C", str(root), "cat-file", "--batch"]
-    found: list[str] = []
     with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
-        feed = threading.Thread(target=_feed, args=(batch.stdin, names.encode()))
+        feed = threading.Thread(target=_feed, args=(batch.stdin, objects.encode()))
         feed.start()
         try:
-            for name, data in _binary(batch.stdout):
-                if any(pattern.search(line) for line in _decode(data)):
-                    hit = f"commit:{_adding_commit(root, base, name)}: field identifier"
-                    found += [hit] if hit not in found else []
-                del data
+            names = list(_matching(batch.stdout, pattern))
         except MemoryError:
             raise SlopmeisterError(MEMORY_REFUSAL) from None
         feed.join()
     if batch.returncode:
         raise SlopmeisterError(BATCH_REFUSAL)
-    return found
+    hits = [f"commit:{_adding_commit(root, base, name)}: field identifier" for name in names]
+    return list(dict.fromkeys(hits))
 
 
-def _binary(stream: IO[bytes]) -> Iterator[tuple[str, bytes]]:
-    """Each blob Git shows as binary, read one at a time, so one large file never shares memory
-    with the next."""
+def _matching(stream: IO[bytes], pattern: re.Pattern[str]) -> Iterator[str]:
+    """Each blob Git shows as binary that holds a term, read one at a time, so one large file
+    never shares memory with the next."""
     while header := stream.readline():
         parts = header.split()
         if len(parts) != 3:
@@ -135,8 +131,9 @@ def _binary(stream: IO[bytes]) -> Iterator[tuple[str, bytes]]:
         name, kind, size = parts
         data = stream.read(int(size))
         stream.read(1)
-        if kind == b"blob" and b"\0" in data[:GIT_BINARY_PROBE]:
-            yield name.decode(), data
+        binary = kind == b"blob" and b"\0" in data[:GIT_BINARY_PROBE]
+        if binary and any(pattern.search(line) for line in _decode(data)):
+            yield name.decode()
         del data
 
 
