@@ -13,10 +13,12 @@
       - decision_board_https_port | int in range(1, 65536)
       - decision_board_web_socket | dirname == '/run/decision-board'
       - decision_board_web_socket | basename not in ['', '.', '..', 'agent.sock']
+      - decision_board_ikarus_origin == '' or decision_board_ikarus_origin is match('^https://[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?\Z')
     fail_msg: >-
       Supply the reviewed archive, decision_board_operator, decision_board_agent,
-      decision_board_orca_workspace, a decision_board_https_port from 1 to 65535
-      and a decision_board_web_socket file name directly in /run/decision-board other than agent.sock.
+      decision_board_orca_workspace, a decision_board_https_port from 1 to 65535,
+      a decision_board_web_socket file name directly in /run/decision-board other than agent.sock
+      and an empty decision_board_ikarus_origin or one https:// address without a path.
 
 - name: Verify the runtime archive before root extraction
   ansible.builtin.stat:
@@ -138,7 +140,8 @@
           'operator_phone_device_id': decision_board_operator_phone_device_id,
           'web_user': 'root',
           'agent_user': decision_board_agent,
-          'orca': decision_board_orca}
+          'orca': decision_board_orca,
+          'ikarus_origins': decision_board_ikarus_origin}
          | to_nice_json }}
     owner: root
     group: root

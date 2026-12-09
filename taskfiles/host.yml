@@ -8,11 +8,13 @@ vars:
     slopmeister/session/hosts.py slopmeister/session/launch_identity.py
   BOARD_ARCHIVE_PATHS: >-
     slopmeister/__init__.py slopmeister/session/__init__.py
-    slopmeister/session/board.py slopmeister/session/board_actions.py
-    slopmeister/session/board_service.py slopmeister/session/board_store.py
-    slopmeister/session/board_style.py slopmeister/session/board_web.py
-    slopmeister/session/hosts.py slopmeister/session/launch_identity.py
-    slopmeister/session/remote_ssh.py
+    slopmeister/session/decision_board/__init__.py
+    slopmeister/session/decision_board/action_commands.py
+    slopmeister/session/decision_board/actions.py slopmeister/session/decision_board/answers.py
+    slopmeister/session/decision_board/cli.py slopmeister/session/decision_board/local.py
+    slopmeister/session/decision_board/local_page.py slopmeister/session/decision_board/notice.py
+    slopmeister/session/decision_board/service.py slopmeister/session/decision_board/store.py
+    slopmeister/session/decision_board/validation.py slopmeister/session/decision_board/web.py
 
 env:
   GROVE_ARCHIVE_PATHS: '{{.GROVE_ARCHIVE_PATHS}}'

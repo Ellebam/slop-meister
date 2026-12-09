@@ -26,21 +26,25 @@ AGENT = {
         "number": store.post(path, owner, (request.get("question"), request.get("plot", "")))
     },
     "read": lambda path, owner, request: store.read(
-        path, store.ReadRequest(owner[0], request.get("number"))
+        path, store.ReadRequest(owner[0], request.get("number"), environment=owner[1])
     ),
     "take": lambda path, owner, request: store.read(
         path,
         store.ReadRequest(
-            owner[0], request.get("number"), consume=True, expected=request.get("expect")
+            owner[0],
+            request.get("number"),
+            consume=True,
+            expected=request.get("expect"),
+            environment=owner[1],
         ),
     ),
     "remove": lambda path, owner, request: {
-        "removed": store.remove(path, owner[0], request.get("number"))
+        "removed": store.remove(path, owner[0], request.get("number"), owner[1])
     },
     "withdraw": lambda path, owner, request: {
-        "removed": store.withdraw(path, owner[0], request.get("number"))
+        "removed": store.withdraw(path, owner[0], request.get("number"), owner[1])
     },
-    "list": lambda path, owner, request: {"questions": store.listing(path, owner[0])},
+    "list": lambda path, owner, request: {"questions": store.listing(path, *owner)},
 }
 # The notifier's two calls. No call on this socket stores an answer.
 NOTIFIER = {

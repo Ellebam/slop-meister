@@ -7,7 +7,7 @@ import pytest
 
 from slopmeister.launch import account_resume, cli, closure
 from slopmeister.launch.model import Launch, Stop
-from slopmeister.session import launch_identity
+from slopmeister.session import launch_identity, remote_ssh
 from slopmeister.threads import occupants
 from tests.unit.launch.test_account_resume import _census, _event, _hook, _workspace
 
@@ -131,6 +131,8 @@ def test_a_hosts_file_under_a_folder_another_account_can_write_selects_no_recipi
 ):
     """Bug: a hosts file in a group-writable folder chose which machine received the worker's
     host, workspace and session ID, although the board client refuses that folder."""
+    # The test account's own group counts as shared here, so a group-writable folder is unsafe.
+    monkeypatch.setattr(remote_ssh, "_private_group", lambda gid: False)
     monkeypatch.setattr(account_resume.Path, "home", lambda: tmp_path)
     folder = tmp_path / ".config/slopmeister"
     folder.mkdir(parents=True)

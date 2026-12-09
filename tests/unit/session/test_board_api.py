@@ -26,14 +26,18 @@ def config(tmp_path):
     return settings(tmp_path, ikarus_origins=f"{IKARUS} https://ikarus-old.example.test:8444 null")
 
 
+# The asking machine, which owns the question together with its Run.
+ASKER = "mac"
+
+
 def ask(config, **changes):
     return board_store.post(
-        Path(config["store"]), (RUN, "mac"), (QUESTION | changes, "slopmeister")
+        Path(config["store"]), (RUN, ASKER), (QUESTION | changes, "slopmeister")
     )
 
 
 def state(config, number):
-    listed = board_store.listing(Path(config["store"]), RUN)
+    listed = board_store.listing(Path(config["store"]), RUN, ASKER)
     return {item["number"]: item["state"] for item in listed}.get(number)
 
 
@@ -51,7 +55,9 @@ def send(config, number, route="answer", headers=None, caller=LOGIN, **fields):
 
 
 def stored(config, number):
-    return board_store.read(Path(config["store"]), board_store.ReadRequest(RUN, number))["answer"]
+    return board_store.read(
+        Path(config["store"]), board_store.ReadRequest(RUN, number, environment=ASKER)
+    )["answer"]
 
 
 def whois(monkeypatch, device):
@@ -181,7 +187,8 @@ def test_each_outcome_comes_back_as_json(config):
         assert reply.status == 200, reply.text
         assert json.loads(reply.text) == {"number": number, "outcome": outcome}
     picked = board_store.read(
-        Path(config["store"]), board_store.ReadRequest(RUN, answered, consume=True)
+        Path(config["store"]),
+        board_store.ReadRequest(RUN, answered, consume=True, environment=ASKER),
     )
     assert picked["answer"]["choice"] == 3
     gone = send(config, answered, token="any", choice="1")
@@ -213,7 +220,7 @@ def test_an_answer_is_picked_up_with_its_choice_note_and_device(config, monkeypa
     reply = send(config, number, headers=PEER, choice="2", note="Thursday suits the queue.")
     assert reply.status == 200
     picked = board_store.read(
-        Path(config["store"]), board_store.ReadRequest(RUN, number, consume=True)
+        Path(config["store"]), board_store.ReadRequest(RUN, number, consume=True, environment=ASKER)
     )["answer"]
     assert picked == {
         "choice": 2,

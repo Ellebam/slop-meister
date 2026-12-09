@@ -4,7 +4,7 @@
 
 const str = value => typeof value === 'string' ? value : '';
 const cells = value => Array.isArray(value) && value.every(cell => typeof cell === 'string' || typeof cell === 'number') ? value.map(String) : null;
-// The names that Slopmeister's board_actions.py gives each action and its text.
+// The names that the decision board's actions.py gives each action and its text.
 const NAMES = {commit: 'commit', push: 'push', merge: 'merge', 'pr-update': 'pull request update', 'pr-comment': 'pull request comment'};
 const TEXTS = {commit: 'Commit message', 'pr-update': 'New body', 'pr-comment': 'Comment'};
 

@@ -75,7 +75,7 @@ const READ = `import json, sys
 from pathlib import Path
 from decision_board import store as board_store
 try:
-    print(json.dumps({"ok": True, "data": board_store.read(Path(sys.argv[1]), board_store.ReadRequest("${RUN}", int(sys.argv[2])))}))
+    print(json.dumps({"ok": True, "data": board_store.read(Path(sys.argv[1]), board_store.ReadRequest("${RUN}", int(sys.argv[2]), environment="mac"))}))
 except board_store.Refused as error:
     print(json.dumps({"ok": False, "error": str(error)}))`;
 

@@ -115,8 +115,7 @@ def test_tailnet_policy_admits_only_selected_sources_and_refuses_backends():
     "paths,module",
     [
         ("GROVE_ARCHIVE_PATHS", "bloom"),
-        ("BOARD_ARCHIVE_PATHS", "board"),
-        ("BOARD_ARCHIVE_PATHS", "board_service"),
+        ("BOARD_ARCHIVE_PATHS", "decision_board.cli"),
     ],
 )
 def test_each_runtime_archive_holds_every_module_its_entry_imports(tmp_path, paths, module):

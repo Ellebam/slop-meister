@@ -214,7 +214,21 @@ def test_notice_is_pending_only_between_the_answer_and_its_delivery(store):
     ]
     board_store.delivered(store, number)
     assert board_store.pending(store) == []
-    assert board_store.read(store, board_store.ReadRequest(RUN, number))["answer"]["choice"] == 1
+    read = board_store.ReadRequest(RUN, number, environment="mac")
+    assert board_store.read(store, read)["answer"]["choice"] == 1
+
+
+def test_the_same_run_on_another_machine_cannot_reach_a_question(store):
+    number = board_store.post(store, (RUN, "mac"), (QUESTION, ""))
+    assert board_store.listing(store, RUN) == []
+    for call in (
+        lambda: board_store.read(store, board_store.ReadRequest(RUN, number)),
+        lambda: board_store.withdraw(store, RUN, number),
+        lambda: board_store.remove(store, RUN, number),
+    ):
+        with pytest.raises(board_store.Refused, match=f"no question {number} for this Run"):
+            call()
+    assert [item["number"] for item in board_store.listing(store, RUN, "mac")] == [number]
 
 
 def test_existing_database_keeps_question_token_and_first_answer(store):

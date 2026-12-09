@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 from tests.support.repos import git, scratch_repo
 
@@ -29,15 +30,8 @@ PAYLOADS = (
     "host/ikarus/server.mjs",
 )
 HOSTS_READER = "slopmeister/session/hosts.py"
-BOARD_PAYLOADS = (
-    "slopmeister/session/board.py",
-    "slopmeister/session/board_actions.py",
-    "slopmeister/session/board_service.py",
-    "slopmeister/session/board_store.py",
-    "slopmeister/session/board_style.py",
-    "slopmeister/session/board_web.py",
-    "slopmeister/session/hosts.py",
-)
+TASKS = yaml.safe_load((ROOT / "taskfiles/host.yml").read_text())
+BOARD_PAYLOADS = tuple(TASKS["vars"]["BOARD_ARCHIVE_PATHS"].split())
 UV = """#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys, time
 args = sys.argv[1:]

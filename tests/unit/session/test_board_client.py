@@ -53,7 +53,7 @@ def test_mac_post_runs_the_fixed_entry_over_the_pinned_alias_with_the_question_o
     assert board.main(["post", "--run", RUN]) == 0
     assert json.loads(capsys.readouterr().out)["number"] == 7
     [(_, probe, _), (command, request, timeout)] = mac.calls
-    assert probe == {"op": "list", "run": RUN}
+    assert probe == {"op": "list", "environment": "workstation", "run": RUN}
     entry = "'/usr/local/bin/decision-board' 'request'"
     assert command == remote_ssh.argv(mac.home, "agent-host", entry)
     assert request == {"op": "post", "environment": "workstation", "question": QUESTION, "run": RUN}
@@ -72,6 +72,15 @@ def test_mac_post_names_this_machine_unless_the_caller_does(
     capsys.readouterr()
     [_, (_, request, _)] = mac.calls
     assert request["environment"] == environment
+
+
+@pytest.mark.parametrize("given,environment", [([], "workstation"), (["--environment", "x"], "x")])
+def test_list_and_withdraw_name_the_asking_machine(mac, capsys, given, environment):
+    """A bot of the same name on another machine must not list or withdraw this one's questions."""
+    mac.replies.extend([{"questions": []}, {"removed": 4}])
+    assert board.main(["list", "--run", RUN, *given]) == 0
+    assert board.main(["withdraw", "--run", RUN, "--number", "4", "--board", "remote", *given]) == 0
+    assert [request["environment"] for _, request, _ in mac.calls] == [environment] * 2
 
 
 def test_mac_refuses_an_alias_the_ssh_route_does_not_declare(mac, monkeypatch, capsys):
@@ -93,8 +102,8 @@ def test_mac_pickup_reads_the_answer_and_then_removes_the_question(mac, capsys):
     assert board.main(["pickup", "--board", "remote", "--run", RUN, "--number", "4"]) == 0
     assert json.loads(capsys.readouterr().out) == ANSWERED
     assert [request for _, request, _ in mac.calls] == [
-        {"op": "read", "number": 4, "run": RUN},
-        {"op": "remove", "number": 4, "run": RUN},
+        {"op": "read", "number": 4, "environment": "workstation", "run": RUN},
+        {"op": "remove", "number": 4, "environment": "workstation", "run": RUN},
     ]
 
 

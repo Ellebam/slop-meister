@@ -228,6 +228,18 @@ def released_viewer(tmp_path, **overrides):
     return arguments, env
 
 
+def request(env, path):
+    """One loopback GET with the origin's host, or None while nothing listens yet."""
+    connection = http.client.HTTPConnection("127.0.0.1", int(env["IKARUS_PORT"]), timeout=2)
+    try:
+        host = urllib.parse.urlsplit(env["IKARUS_ORIGIN"]).netloc
+        connection.request("GET", path, headers={"Host": host})
+        response = connection.getresponse()
+        return response.status, json.loads(response.read())
+    except ConnectionRefusedError:
+        return None
+
+
 def answer(arguments, env, path):
     """The first answer of a viewer started with the unit's flags and settings."""
     node = shutil.which("node")
@@ -236,21 +248,13 @@ def answer(arguments, env, path):
     ) as viewer:
         try:
             deadline = time.monotonic() + 10
-            while True:
+            while (result := request(env, path)) is None:
                 assert viewer.poll() is None, (
                     f"viewer exited {viewer.returncode}: {viewer.stdout.read()}"
                 )
                 assert time.monotonic() < deadline, "viewer never answered on loopback"
-                connection = http.client.HTTPConnection(
-                    "127.0.0.1", int(env["IKARUS_PORT"]), timeout=2
-                )
-                try:
-                    host = urllib.parse.urlsplit(env["IKARUS_ORIGIN"]).netloc
-                    connection.request("GET", path, headers={"Host": host})
-                    response = connection.getresponse()
-                    return response.status, json.loads(response.read())
-                except ConnectionRefusedError:
-                    time.sleep(0.1)
+                time.sleep(0.1)
+            return result
         finally:
             viewer.terminate()
 

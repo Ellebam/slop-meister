@@ -1,13 +1,16 @@
 """Remote dispatch must not prepare a workspace on the calling machine."""
 
 import io
+import os
 from pathlib import Path
 import shlex
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 from slopmeister.launch import cli
+from slopmeister.session import remote_ssh
 from slopmeister.slots import up
 
 
@@ -199,6 +202,8 @@ def test_route_another_account_can_write_never_reaches_ssh(monkeypatch, tmp_path
     """Bug: OpenSSH skips its permission check for -F, so another account could move the route."""
     from slopmeister.errors import UsageError
 
+    # The test account's own group counts as shared here, so a group-writable folder is unsafe.
+    monkeypatch.setattr(remote_ssh, "_private_group", lambda gid: False)
     unsafe_route(tmp_path, unsafe)
 
     def forbidden(*args, **kwargs):
@@ -327,3 +332,23 @@ def test_link_another_account_owns_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "lstat", foreign)
     with pytest.raises(ValueError, match="another account owns the link"):
         remote_ssh.argv(tmp_path, "remote-box", "true")
+
+
+@pytest.mark.parametrize(
+    "members,other_primary,private",
+    [([], False, True), (["me"], False, True), (["guest"], False, False), ([], True, False)],
+    ids=["no-members", "only-me", "another-member", "another-primary"],
+)
+def test_only_a_group_of_this_account_alone_counts_as_private(
+    monkeypatch, members, other_primary, private
+):
+    """Bug: group write was refused even in a user private group, where it grants nobody else."""
+    me = SimpleNamespace(pw_name="me", pw_uid=os.getuid(), pw_gid=4242)
+    guest = SimpleNamespace(
+        pw_name="guest", pw_uid=os.getuid() + 1, pw_gid=4242 if other_primary else 1
+    )
+    monkeypatch.setattr(remote_ssh.pwd, "getpwuid", lambda uid: me)
+    monkeypatch.setattr(remote_ssh.pwd, "getpwall", lambda: [me, guest])
+    monkeypatch.setattr(remote_ssh.grp, "getgrgid", lambda gid: SimpleNamespace(gr_mem=members))
+    assert remote_ssh._private_group(4242) is private
+    assert remote_ssh._private_group(1) is False

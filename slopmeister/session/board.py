@@ -125,10 +125,10 @@ def _board_settings(args: argparse.Namespace, board: str) -> dict:
 
 def _ask(args: argparse.Namespace, request: dict, board: str) -> dict:
     """One request to the named board. Its transport follows its settings, never the OS."""
-    request = {**request, "run": args.run}
+    request = {"environment": args.environment, **request, "run": args.run}
     settings = _board_settings(args, board)
     over_ssh = board == "remote" and "host" in settings
-    if request.get("environment", "") is None:
+    if request["environment"] is None:
         request["environment"] = settings.get("environment", "") if over_ssh else ""
     return _remote(settings, request) if over_ssh else service.call(settings, request)
 
@@ -153,7 +153,7 @@ def _post(args: argparse.Namespace) -> dict:
     if isinstance(actions, list) and len(actions) >= 2:
         # Offers Approve all. An older board refuses the field, so no press is ever lost.
         question = {**question, "approve_all": True}
-    request = {"op": "post", "environment": args.environment, "question": question}
+    request = {"op": "post", "question": question}
     request |= _plot()
     if args.board:
         return {**_ask(args, request, args.board), "board": args.board}
@@ -315,8 +315,9 @@ def _parser() -> argparse.ArgumentParser:
         if name == "pickup":
             command.add_argument("--once", action="store_true", help="consume before delivery")
             command.add_argument("--expect", help="file with the action from a fresh read")
-        if name == "post":
-            command.add_argument("--environment")
+        # The asking machine's Orca environment, by default its alias, which a remote board
+        # uses with the Run to tell this machine's questions from another's.
+        command.add_argument("--environment")
     return parser
 
 

@@ -21,12 +21,12 @@ from pathlib import Path
 
 
 def main(argv):
-    with (Path(__file__).resolve().parents[3] / "board-calls").open("a") as record:
+    with (Path(__file__).resolve().parents[4] / "board-calls").open("a") as record:
         record.write(" ".join(argv) + " " + sys.stdin.readline())
     print(os.environ.get("BOARD_REPLY", '{"pending": []}'))
     return int(os.environ.get("BOARD_EXIT", "0"))
 """
-LEAF = "slopmeister/session/board_web.py"
+LEAF = "slopmeister/session/decision_board/web.py"
 pytestmark = pytest.mark.xdist_group("board-doctor")
 
 
@@ -35,7 +35,7 @@ def doctor(deployment, tmp_path, monkeypatch):
     repo = deployment[0]
     assert set(MEMBERS) <= {*PAYLOADS, *BOARD_PAYLOADS}, "the fixture lacks a board member"
     for name in MEMBERS:
-        text = BOARD if name.endswith("/board.py") else "# synthetic\n"
+        text = BOARD if name.endswith("/decision_board/cli.py") else "# synthetic\n"
         (repo / name).write_text(text)
     (repo / ENTRY).parent.mkdir(parents=True)
     (repo / ENTRY).write_bytes((ROOT / ENTRY).read_bytes())

@@ -30,6 +30,8 @@ class ReadRequest:
     number: object
     consume: bool = False
     expected: object = None
+    # Two machines can run a bot of the same name, so the asking machine is part of the owner.
+    environment: str = ""
 
 
 @dataclass(frozen=True)
@@ -62,8 +64,9 @@ def post(path: Path, owner: tuple[str, str], payload: tuple[object, str]) -> int
         store.execute("BEGIN IMMEDIATE")
         same = store.execute(
             # A removed question stays until its Run's pickup reports the removal.
-            "SELECT number FROM question WHERE run = ? AND json_extract(details, '$.key') = ?",
-            (owner[0], details["key"]),
+            "SELECT number FROM question WHERE run = ? AND environment = ?"
+            " AND json_extract(details, '$.key') = ?",
+            (*owner, details["key"]),
         ).fetchone()
         if same is not None:
             store.execute("ROLLBACK")
@@ -93,12 +96,13 @@ def post(path: Path, owner: tuple[str, str], payload: tuple[object, str]) -> int
         return int(cursor.lastrowid)
 
 
-def _owned(store: sqlite3.Connection, run: str, number: object) -> sqlite3.Row:
+OWNED = "number = ? AND run = ? AND environment = ?"
+
+
+def _owned(store: sqlite3.Connection, owner: tuple[str, str], number: object) -> sqlite3.Row:
     if not isinstance(number, int) or isinstance(number, bool):
         raise Refused("name the question by its number")
-    row = store.execute(
-        "SELECT * FROM question WHERE number = ? AND run = ?", (number, run)
-    ).fetchone()
+    row = store.execute(f"SELECT * FROM question WHERE {OWNED}", (number, *owner)).fetchone()
     if row is None:
         raise Refused(f"no question {number} for this Run")
     return row
@@ -120,11 +124,10 @@ def read(path: Path, request: ReadRequest) -> dict:
     with closing(open_store(path)) as store:
         if request.consume:
             store.execute("BEGIN IMMEDIATE")
-        row = _owned(store, request.run, request.number)
+        owner = (request.run, request.environment)
+        row = _owned(store, owner, request.number)
         if row["answer"] == REMOVED:
-            store.execute(
-                "DELETE FROM question WHERE number = ? AND run = ?", (request.number, request.run)
-            )
+            store.execute(f"DELETE FROM question WHERE {OWNED}", (request.number, *owner))
             store.commit()
             raise Refused(
                 f"question {request.number} was removed from the board by the operator, drop it and"
@@ -137,36 +140,37 @@ def read(path: Path, request: ReadRequest) -> dict:
             recorded = actions.taken(result | {"answer": recorded}, request.expected)
         result = {**result, "answer": recorded}
         if request.consume and recorded is not None:
-            store.execute(
-                "DELETE FROM question WHERE number = ? AND run = ?", (request.number, request.run)
-            )
+            store.execute(f"DELETE FROM question WHERE {OWNED}", (request.number, *owner))
             store.commit()
         return result
 
 
-def remove(path: Path, run: str, number: object) -> int:
+def remove(path: Path, run: str, number: object, environment: str = "") -> int:
     with closing(open_store(path)) as store:
-        _owned(store, run, number)
-        store.execute("DELETE FROM question WHERE number = ? AND run = ?", (number, run))
+        _owned(store, (run, environment), number)
+        store.execute(f"DELETE FROM question WHERE {OWNED}", (number, run, environment))
     return int(number)
 
 
-def withdraw(path: Path, run: str, number: object) -> int:
+def withdraw(path: Path, run: str, number: object, environment: str = "") -> int:
     """Remove an open or operator-removed question. An answered one stays for pickup."""
     with closing(open_store(path)) as store:
-        _owned(store, run, number)
+        _owned(store, (run, environment), number)
         cursor = store.execute(
-            "DELETE FROM question WHERE number = ? AND run = ? AND (answer IS NULL OR answer = ?)",
-            (number, run, REMOVED),
+            f"DELETE FROM question WHERE {OWNED} AND (answer IS NULL OR answer = ?)",
+            (number, run, environment, REMOVED),
         )
     if not cursor.rowcount:
         raise Refused(f"question {number} has an answer, run pickup for it instead")
     return int(number)
 
 
-def listing(path: Path, run: str) -> list[dict]:
+def listing(path: Path, run: str, environment: str = "") -> list[dict]:
     with closing(open_store(path)) as store:
-        rows = store.execute("SELECT * FROM question WHERE run = ? ORDER BY number", (run,))
+        rows = store.execute(
+            "SELECT * FROM question WHERE run = ? AND environment = ? ORDER BY number",
+            (run, environment),
+        )
         return [_public(row) for row in rows]
 
 

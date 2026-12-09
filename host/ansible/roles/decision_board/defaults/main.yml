@@ -8,6 +8,8 @@ decision_board_orca: /usr/bin/orca-ide
 # Each names one verified device of the operator by its Tailscale node ID. Empty turns the check off.
 decision_board_operator_device_id: ""
 decision_board_operator_phone_device_id: ""
+# Empty, or the HTTPS address of the Ikarus page, which then answers the questions of this board.
+decision_board_ikarus_origin: ""
 decision_board_root: /opt/decision-board
 decision_board_web_socket: /run/decision-board/web.sock
 decision_board_https_port: 8445
