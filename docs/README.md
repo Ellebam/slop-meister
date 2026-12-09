@@ -38,6 +38,7 @@ Start with the [quick start](../README.md#quick-start) to set up a workstation. 
 | Run OpenCode as a worker | [OpenCode](opencode.md) |
 | Publish a tested version | [Release maintenance](releases.md) |
 | Run the Antigravity CLI (agy) with Gemini as a worker | [Antigravity CLI](agy.md) |
+| See how each permission rule reaches agy | [agy rules](agy-rules.md) |
 | Change configuration and check it | [Contributing](../CONTRIBUTING.md) |
 | Choose checks, read failures or measure QA time | [Testing and evidence](testing.md) |
 | Read the size limits the quality check enforces | [Size budgets](budgets.md) |

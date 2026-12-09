@@ -63,6 +63,8 @@ For one task, tell the dispatcher which issue to launch. A worker gets its own w
 
 [![The dispatcher starts one worker directly or a manager for a group of workers.](assets/dispatcher-manager.svg)](assets/dispatcher-manager.svg)
 
+The dispatcher and managers can run as [Orca bots](docs/orca.md#bots). When you turn on [Hypergrowth](src/skills/plot-session/hypergrowth.md) in a bot's chat, its workers settle routine plan answers and acceptance without you, within the limits you name. The [council](src/skills/council/SKILL.md) lets each tool's model grade one plan or diff. The optional [Antigravity CLI](docs/agy.md) joins as a third tool in plots that run without asking first.
+
 The [session walkthrough](docs/session-walkthrough.md) shows how the second tool reviews the change, what evidence you receive, and when you can accept testing and order harvest. A change to your rules applies to new workspaces. Existing workers keep the instructions they received at launch.
 
 ## Where project knowledge lives

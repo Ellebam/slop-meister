@@ -1,5 +1,17 @@
 # Releases
 
+## Upgrading to 0.11.0
+
+This release adds Hypergrowth, Swarm mode, the council and the Antigravity CLI (agy) as an optional third tool, and renders the Orca bot homes.
+
+Night mode is retired. A plot that still sets `target.night_mode` or `target.cheap_tier` no longer loads, and the message names the replacement. A bot holds the [Hypergrowth](https://github.com/Ellebam/slop-meister/blob/v0.11.0/src/skills/plot-session/hypergrowth.md) grant, and the plot key `[hypergrowth] acceptance` sets when it accepts work. [Swarm mode](https://github.com/Ellebam/slop-meister/blob/v0.11.0/src/skills/plot-session/swarm-mode.md) uses a light model tier only where a plot sets `target.light_tier = "on"`. The [council](https://github.com/Ellebam/slop-meister/blob/v0.11.0/src/skills/council/SKILL.md) grades one subject with each tool's default model.
+
+The bot examples moved from `examples/bots/` to job files in `plots/home/orca/bots/`, and render writes each bot's `SOUL.md` and settings, see [Orca bots](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/orca.md#bots). [agy](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/agy.md) runs as worker, reviewer or council member only in a plot with `target.unattended = true`.
+
+`bin/slopmeister quality` now also checks each commit since `origin/main`, the branch name and, with `--pr-text`, the pull request text. The vault adds [`adopt`](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/vault-version-control.md) for notes another host changed.
+
+Run `task home:diff`, then the common install command of the [home install guide](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/home-install.md), and start fresh workers.
+
 ## Upgrading to 0.10.0
 
 This release brings the core up to date and adds optional [Orca bots](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/orca.md#bots). A dispatcher bot takes your orders for all agent work, and a manager bot runs the worker waves of a group of plots. Copy the templates in [examples/bots](https://github.com/Ellebam/slop-meister/blob/v0.10.0/examples/bots/dispatcher.md) into Orca's bot settings, and name the machine that runs them in the `bots` group of the [hosts file](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/agent-hosts.md#the-hosts-file). The settings example matches the denies of `dist/claude/settings.json`, so add any further denies of your own. Workers accept a relay only from their own manager or from the fixed name `bot:Dispatcher`. The session manager role is removed. `--manager` no longer exists, and `--managed-by` takes an Orca bot as `bot:<name>`.
