@@ -1,16 +1,24 @@
 """An OpenCode worker starts with Slopmeister's instructions, deny rules and the exact kickoff."""
 
+import fnmatch
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
+import signal
 import subprocess
 import sys
 
 import pytest
 
 from slopmeister.launch.model import INBOX_NOTICE
-from tests.integration.launch.helpers import launch, reported
+from tests.integration.launch.helpers import launch, live_tool, reported
 from tests.support.opencode_fake import launch_world
+from tests.support.repos import git
+
+DELIVER = 'python3 "/w/Clone (x)/.agents/skills/deliver/scripts/deliver.py" --push-only'
+QUOTED_PATHS = ('git -C "/w/Clone (x)/wt" push', "git -C '/w/wt' 'push'")
 
 RECORDER = (
     "#!/usr/bin/env python3\nimport json, os, sys\n"
@@ -22,15 +30,21 @@ RECORDER = (
 
 
 @pytest.mark.parametrize(
-    ("permission", "replacement"),
-    [("commit", 'commit = "deny"'), ("shipping", 'shipping = "deny"'), ("shipping", "")],
+    ("permission", "replacement", "denied"),
+    [
+        ("commit", 'commit = "deny"', ["git commit", "git push"]),
+        ("shipping", 'shipping = "deny"', ["git push"]),
+        ("shipping", "", ["git push"]),
+    ],
     ids=["denied-commit", "denied-shipping", "omitted-shipping"],
 )
 @pytest.mark.parametrize("directory", [False, True])
-def test_denied_plot_permission_refuses_opencode_before_preparation(
-    tmp_path, permission, replacement, directory
+def test_denied_plot_permission_starts_opencode_with_its_git_denies(
+    tmp_path, permission, replacement, denied, directory
 ):
-    """Bug: OpenCode bypasses the plot's denied Git policy, including a directory launch."""
+    """Bug: a plot that denies commit or shipping refused OpenCode. OpenCode has no approval menu,
+    so it refuses what Claude and Codex ask for, and the last matching key must be the deny.
+    A directory session has no repository and no Git rules, as for Claude and Codex."""
     world, repo = launch_world(tmp_path, RECORDER)
     plot = tmp_path / "plots/example-client/plot.toml"
     plot.write_text(plot.read_text().replace(f'{permission} = "allow"', replacement))
@@ -39,11 +53,104 @@ def test_denied_plot_permission_refuses_opencode_before_preparation(
         if directory
         else (str(repo), "example-client", "example-client-oc")
     )
-    result = launch(world, *args, "--tool", "opencode", ok=False)
-    assert f"{permission} permission is deny" in result.stderr
-    assert "docs/opencode.md" in result.stderr
+    command = reported(launch(world, *args, "--tool", "opencode").stdout, "command file")
+    record = tmp_path / "argv.json"
+    subprocess.run(["zsh", "-f", command], env={**world.env, "MODEL_ARGS": str(record)}, check=True)
+    config_text = json.loads(record.read_text())["env"]["OPENCODE_CONFIG_CONTENT"]
+    # Linux limits each exec argument or environment entry to 32 pages.
+    assert len(f"OPENCODE_CONFIG_CONTENT={config_text}".encode()) < 128 * 1024
+    config = json.loads(config_text)
+    rules = list(config["permission"]["bash"].items())
+    keys = [key for key, _ in rules]
+    gated = [key for key in keys if key.lstrip("?").startswith(("git", "python3"))]
+    if directory:
+        assert gated == []
+        return
+    for words in [*denied, "git -C * push", "python3 *.agents/skills/deliver/scripts/deliver.py"]:
+        assert dict(rules)[words] == dict(rules)[words + " *"] == "deny", words
+    assert all(value == "deny" for key, value in rules if key in gated)
+    assert keys.index(gated[0]) > keys.index("*")
+    assert keys[-len(gated) :] == gated
+
+    # OpenCode matches a command with its quotes, and the last matching rule wins.
+    def last(command: str) -> str:
+        return [value for key, value in rules if fnmatch.fnmatchcase(command, key)][-1]
+
+    for quoted in (*(f"git '{d.split()[1]}'" for d in denied), DELIVER, *QUOTED_PATHS):
+        assert last(quoted) == "deny", quoted
+    commit = "deny" if "git commit" in denied else "allow"
+    assert (last("git 'status'"), last("git commit -m x")) == ("allow", commit)
+    # An agent's configured rules follow the top-level ones, so each agent repeats the denies.
+    for agent in ("build", "plan", "general", "explore"):
+        assert all(config["agent"][agent]["permission"]["bash"][k] == "deny" for k in gated)
+
+
+def test_github_body_denies_follow_opencode_agent_rules(tmp_path):
+    """Bug: an opted-in launch turned every ask into allow, GitHub API body options included."""
+    world, _ = launch_world(tmp_path, RECORDER)
+    declared = tmp_path / "plots/example-client/plot.toml"
+    declared.write_text(declared.read_text().replace("[target]\n", "[target]\nunattended = true\n"))
+    result = launch(
+        world, "example-client", "example-client-oc", "--directory", "--tool", "opencode"
+    )
+    record = tmp_path / "argv.json"
+    subprocess.run(
+        ["zsh", "-f", reported(result.stdout, "command file")],
+        env={**world.env, "MODEL_ARGS": str(record)},
+        check=True,
+    )
+    config = json.loads(json.loads(record.read_text())["env"]["OPENCODE_CONFIG_CONTENT"])
+    bash = config["permission"]["bash"]
+    assert set(config["agent"]) == {"build", "plan", "general", "explore"}
+    agent = config["agent"]["build"]
+    assert all(rules == agent for rules in config["agent"].values())
+    # A local agent's allow comes after top-level rules. The inline agent deny must win.
+    agent_rules = [*bash.items(), ("*", "allow"), *agent["permission"]["bash"].items()]
+    for prefix in ("gh api", "gh api --method GET", "gh api -X GET", "gh 'api' -X GET"):
+        for body in ("-F q=@dummy", "-iF q=@dummy", "'--field=q=@dummy'", "--input dummy.json"):
+            for suffix in (f"{body} repos/o/r", f"repos/o/r {body}"):
+                line = f"{prefix} {suffix}"
+                assert [v for k, v in agent_rules if fnmatch.fnmatchcase(line, k)][-1] == "deny", (
+                    line
+                )
+    for line in (
+        "gh api --method POST repos/o/r",
+        "gh api repos/o/r -X POST",
+        "gh api -f q=dummy repos/o/r",
+        "gh api -if q=dummy repos/o/r",
+        "gh api -X GET repos/o/r --method POST",
+        "gh api '-X' GET repos/o/r -f q=dummy",
+    ):
+        assert [v for k, v in agent_rules if fnmatch.fnmatchcase(line, k)][-1] == "deny", line
+    for line in (
+        "gh api repos/o/r",
+        "gh api -X GET repos/o/r -f q=dummy",
+        "gh 'api' -X GET repos/o/r -if q=dummy",
+        "grep -F dummy",
+    ):
+        assert [v for k, v in agent_rules if fnmatch.fnmatchcase(line, k)][-1] == "allow", line
+
+
+@pytest.mark.parametrize("where", ["on-disk", "staged", "committed"])
+@pytest.mark.parametrize("name", ["opencode.json", "opencode.jsonc", ".opencode"])
+def test_project_configuration_refuses_before_preparation(tmp_path, name, where):
+    """Bug: a project agent rule `"*": "allow"` comes after the launch denies and lifts them,
+    also when the file is only staged, because a commit puts it in HEAD. A name with special
+    characters, which Git quotes, is found too."""
+    world, repo = launch_world(tmp_path, RECORDER)
+    path = repo / name / "agënt (1).md" if name.startswith(".") else repo / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("{}")
+    if where != "on-disk":
+        git(repo, "add", name)
+        if where == "committed":
+            git(repo, "commit", "-q", "-m", "config")
+        shutil.rmtree(repo / name) if name.startswith(".") else path.unlink()
+    result = launch(
+        world, str(repo), "example-client", "example-client-oc", "--tool", "opencode", ok=False
+    )
+    assert f"OpenCode would also load {name}" in result.stderr
     assert not (repo / ".worktrees").exists()
-    assert not world.state.exists() and not world.sessions.exists()
 
 
 def started(tmp_path, kickoff="Mode: freeform", unattended=False):
@@ -117,9 +224,36 @@ def test_extra_tool_arguments_are_refused(tmp_path):
         assert "would override Slopmeister-owned configuration: " + extra[0] in result.stderr
 
 
-def test_redispatch_is_refused_until_supported(tmp_path):
+def test_redispatch_keeps_the_saved_tool_and_model(tmp_path):
+    """Bug: OpenCode had no recovery, a redispatch without --tool read the worker as a Claude
+    worker, and one without --model started the replacement on OpenCode's default model."""
     world, repo = launch_world(tmp_path, RECORDER)
-    result = launch(
+    launch(
+        world,
+        str(repo),
+        "example-client",
+        "example-client-oc",
+        "--tool",
+        "opencode",
+        "--model",
+        "p/custom",
+    )
+    launch(world, str(repo), "example-client", "example-client-claude")
+    for name, args, message in (
+        (
+            "example-client-oc",
+            (),
+            "the saved worker runs opencode, so its recovery needs --tool opencode",
+        ),
+        (
+            "example-client-claude",
+            ("--tool", "opencode"),
+            "runs claude, so its recovery needs --tool claude",
+        ),
+    ):
+        refused = launch(world, str(repo), "example-client", name, "--redispatch", *args, ok=False)
+        assert message in refused.stderr
+    again = launch(
         world,
         str(repo),
         "example-client",
@@ -127,9 +261,44 @@ def test_redispatch_is_refused_until_supported(tmp_path):
         "--redispatch",
         "--tool",
         "opencode",
-        ok=False,
     )
-    assert "not supported for OpenCode yet" in result.stderr
+    tokens = shlex.split(Path(reported(again.stdout, "command file")).read_text().splitlines()[-1])
+    assert tokens[tokens.index("--prompt") - 2 : tokens.index("--prompt")] == ["-m", "p/custom"]
+
+
+@pytest.mark.xdist_group("launch-processes")
+def test_abandon_closes_a_running_opencode_worker(tmp_path):
+    """Bug: --abandon refused every OpenCode worker, so a stuck one kept its issue claim. Startup
+    checks do not apply, because abandon starts nothing."""
+    world, repo = launch_world(tmp_path, RECORDER)
+    launch(world, str(repo), "example-client", "example-client-oc", "--tool", "opencode")
+    (repo / "opencode.json").write_text("{}\n")
+    worktree = repo / ".worktrees/example-client-oc"
+    handoff = worktree / "handoff.md"
+    handoff.write_text("Stopped.\n")
+    (tmp_path / "bin/pgrep").unlink()  # the real process table
+    # An unset provider key must not keep a stuck worker alive.
+    config = tmp_path / "config/opencode/opencode.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"provider":{"p":{"options":{"apiKey":"{env:FAKE_PROVIDER_KEY}"}}}}')
+    live = live_tool(tmp_path, worktree, "opencode")
+    try:
+        abandon = (
+            "example-client",
+            "example-client-oc",
+            "--tool",
+            "opencode",
+            "--abandon",
+            "--handoff",
+            str(handoff),
+        )
+        released = launch(world, str(repo), *abandon, XDG_CONFIG_HOME=str(tmp_path / "config"))
+        assert "predecessor closed" in released.stdout
+        assert live.wait(timeout=5) in (-signal.SIGTERM, 128 + signal.SIGTERM)
+    finally:
+        if live.poll() is None:
+            os.killpg(live.pid, signal.SIGKILL)
+            live.wait()
 
 
 def test_missing_provider_variable_refuses_before_anything_starts(tmp_path):

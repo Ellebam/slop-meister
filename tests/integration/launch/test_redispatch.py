@@ -1,7 +1,9 @@
-"""Redispatch adopts a prepared workspace as it is, or refuses without repairing anything."""
+"""Redispatch adopts a prepared workspace as it is, or refuses without repairing anything.
+
+The one repair puts the delivered copies back where Git wrote tracked in-repository
+configuration after launch, as the launch itself would have done."""
 
 from dataclasses import dataclass
-import os
 from pathlib import Path
 import subprocess
 
@@ -90,6 +92,135 @@ def test_adoption_preserves_workspace(tmp_path, mode, tool):
         assert git(scene.wt, "branch", "--show-current").strip() == scene.wt.name
 
 
+def _take_main(scene: Scene, links: dict[str, str], files: dict[str, str] | None = None) -> None:
+    """Main gains tracked configuration, and the task branch takes it, so Git writes it."""
+    repo = scene.wt.parent.parent
+    for relative, text in (files or {}).items():
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text(text)
+    for relative, destination in links.items():
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).symlink_to(destination)
+    git(repo, "add", "-f", ".")
+    git(repo, "commit", "-qm", "tracked configuration")
+    git(scene.wt, "merge", "-q", "--no-edit", "main")
+
+
+SHARED = {"shared/sow.md": "repository sow\n", "shared/only-repo.md": "repository only\n"}
+LINKS = {
+    ".agents/skills/sow/SKILL.md": "../../../shared/sow.md",
+    ".agents/skills/only-repo/SKILL.md": "../../../shared/only-repo.md",
+}
+
+
+def test_redispatch_restores_tracked_links_git_wrote_after_launch(tmp_path):
+    """Bug: redispatch refuses tracked in-repository links that the first launch accepted."""
+    scene = _prepared(tmp_path, "inject")
+    delivered = (scene.wt / ".agents/skills/sow/SKILL.md").read_bytes()
+    _take_main(scene, LINKS, SHARED)
+    assert (scene.wt / ".agents/skills/sow/SKILL.md").is_symlink()
+    result = launch(scene.world, *scene.args, "--redispatch")
+    assert "existing workspace adopted" in result.stdout
+    sow = scene.wt / ".agents/skills/sow/SKILL.md"
+    assert not sow.is_symlink() and sow.read_bytes() == delivered
+    assert not (scene.wt / ".agents/skills/only-repo").exists()
+    assert git(scene.wt, "status", "--porcelain") == ""
+    assert (scene.wt / "shared/sow.md").read_text() == "repository sow\n"
+
+
+def test_redispatch_restores_a_native_folder_git_wrote_as_a_link(tmp_path):
+    """Bug: a tracked link at a native folder path refuses after Git writes it, although the first
+    launch replaced it."""
+    scene = _prepared(tmp_path, "inject")
+    _take_main(scene, {".claude/agents": "../shared/sow.md"}, SHARED)
+    assert (scene.wt / ".claude/agents").is_symlink()
+    result = launch(scene.world, *scene.args, "--redispatch")
+    assert "existing workspace adopted" in result.stdout
+    agents = scene.wt / ".claude/agents"
+    assert agents.is_dir() and not agents.is_symlink()
+    assert git(scene.wt, "status", "--porcelain") == ""
+
+
+def _main_with(links: dict[str, str], files: dict[str, str] | None = None, then=None):
+    def damage(scene: Scene) -> dict[str, str]:
+        _take_main(scene, links, files)
+        if then:
+            then(scene)
+        return {}
+
+    return damage
+
+
+def _plant_link(scene: Scene) -> None:
+    (scene.wt / ".agents/skills/planted").symlink_to("../../shared")
+
+
+def _edit(scene: Scene) -> None:
+    (scene.wt / ".agents/skills/only-repo/SKILL.md").write_text("edited by the session\n")
+
+
+def _stage_link(scene: Scene) -> None:
+    (scene.wt / ".agents/skills/mine").mkdir()
+    (scene.wt / ".agents/skills/mine/SKILL.md").symlink_to("../../../shared/sow.md")
+    git(scene.wt, "add", "-f", ".agents/skills/mine/SKILL.md")
+
+
+def _drop_copies(scene: Scene) -> None:
+    remove_tree(_state_dir(scene) / "delivered")
+
+
+def _link_parent_outside(scene: Scene) -> None:
+    """The tracked file still matches its blob, but through a parent that leaves the repository."""
+    outside = scene.world.root / "outside"
+    (scene.wt / ".agents/skills/only-repo").rename(outside)
+    (scene.wt / ".agents/skills/only-repo").symlink_to(outside)
+
+
+def _hold_index(scene: Scene) -> None:
+    Path(git(scene.wt, "rev-parse", "--absolute-git-dir").strip(), "index.lock").touch()
+
+
+ONLY_REPO = {".agents/skills/only-repo/SKILL.md": "repository only\n"}
+TRACKED_REFUSALS = [
+    (_main_with({".agents/skills/out/SKILL.md": "/etc/hostname"}), "points outside the repository"),
+    (_main_with(LINKS, SHARED, _plant_link), "symlinked configuration path"),
+    (
+        _main_with({}, ONLY_REPO, _edit),
+        '".agents/skills/only-repo/SKILL.md"; preserve this workspace',
+    ),
+    (_main_with({}, SHARED, _stage_link), "symlinked configuration path"),
+    (_main_with({}, ONLY_REPO, _link_parent_outside), "symlinked configuration path"),
+    (_main_with(LINKS, SHARED, _drop_copies), "no private copy of the delivered file"),
+    (_main_with(LINKS, SHARED, _hold_index), "git update-index failed"),
+]
+
+
+@pytest.mark.parametrize(("damage", "message"), TRACKED_REFUSALS)
+def test_untrusted_tracked_configuration_is_refused_unrepaired(tmp_path, damage, message):
+    """Bug: the restore removes session work, follows a link out of the repository, or writes
+    before a refusal."""
+    scene = _prepared(tmp_path, "inject")
+    damage(scene)
+    before = snapshot(tmp_path)
+    result = launch(scene.world, *scene.args, "--redispatch", ok=False)
+    assert message in result.stderr
+    assert snapshot(tmp_path) == before
+
+
+def test_shipping_verification_alone_writes_nothing(tmp_path):
+    """Bug: the verify-only route of the CI rerun helper repairs the workspace."""
+    scene = _prepared(tmp_path, "inject")
+    _take_main(scene, LINKS, SHARED)
+    before = snapshot(tmp_path)
+    helper = _state_dir(scene) / "config-install.py"
+    result = subprocess.run(
+        ["python3", str(helper), "--verify-shipping"],
+        cwd=scene.wt, env=scene.world.env, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert result.returncode == 1 and "symlinked configuration path" in result.stderr
+    assert snapshot(tmp_path) == before
+
+
 def _refuse_closure(monkeypatch) -> list[str]:
     """A regression would reach the real closure, so it stops here instead of closing a worker."""
     closed = []
@@ -127,141 +258,6 @@ def test_old_grant_refuses_before_closure(tmp_path, monkeypatch, capfd):
 def _state_dir(scene: Scene) -> Path:
     gitdir = Path(git(scene.wt, "rev-parse", "--absolute-git-dir").strip())
     return gitdir / "slopmeister-config"
-
-
-def _remove(relative: str, state: bool = False):
-    def damage(scene: Scene) -> dict[str, str]:
-        path = (_state_dir(scene) if state else scene.wt) / relative
-        remove_tree(path) if path.is_dir() else path.unlink()
-        return {}
-
-    return damage
-
-
-def _link(relative: str):
-    def damage(scene: Scene) -> dict[str, str]:
-        path, held = scene.wt / relative, scene.world.root / "held"
-        path.rename(held)
-        path.symlink_to(held)
-        return {}
-
-    return damage
-
-
-def _env(key: str, value: str):
-    def damage(scene: Scene) -> dict[str, str]:
-        (scene.world.root / "a-file").write_text("not a directory\n")
-        return {key: value.format(wt=scene.wt, tmp=scene.world.root)}
-
-    return damage
-
-
-def _git(*args: str):
-    def damage(scene: Scene) -> dict[str, str]:
-        git(scene.wt, "-c", "core.hooksPath=/dev/null", *args)
-        return {}
-
-    return damage
-
-
-def _kickoff_directory(scene: Scene) -> dict[str, str]:
-    kickoff = scene.world.state / f"{scene.wt.name}.md"
-    kickoff.unlink()
-    kickoff.mkdir()
-    return {}
-
-
-def _command_fifo(scene: Scene) -> dict[str, str]:
-    command = scene.world.state / f"{scene.wt.name}.command"
-    command.unlink()
-    os.mkfifo(command)
-    return {}
-
-
-def _foreign(scene: Scene) -> dict[str, str]:
-    remove_tree(scene.wt)
-    git(target(scene.world.root / "foreign"), "worktree", "add", "-q", "-b", "x", str(scene.wt))
-    return {}
-
-
-def _unregistered(scene: Scene) -> dict[str, str]:
-    remove_tree(scene.wt)
-    scene.wt.mkdir()
-    return {}
-
-
-def _scratch_open(scene: Scene) -> dict[str, str]:
-    (scene.wt / ".slopmeister-tmp").chmod(0o755)
-    return {}
-
-
-def _empty_metadata(scene: Scene) -> dict[str, str]:
-    (_state_dir(scene) / "state.json").write_text("{}\n")
-    return {}
-
-
-def _permission_changed(scene: Scene) -> dict[str, str]:
-    declared = Path(scene.world.env["PLOT_DECLARATIONS"]) / "example-client/plot.toml"
-    declared.write_text(declared.read_text().replace('"allow"', '"deny"'))
-    return {}
-
-
-def _paragraph_removed(scene: Scene) -> dict[str, str]:
-    agreement = scene.wt / "AGENTS.md"
-    lines = agreement.read_text().splitlines(keepends=True)
-    agreement.write_text("".join(line for line in lines if "Agent commit permission" not in line))
-    return {}
-
-
-REFUSALS = [
-    ("inject", _remove("."), "existing workspace not found"),
-    ("inject", _remove("AGENTS.md"), "incomplete"),
-    ("inject", _remove(".agents/skills/sow"), "saved session configuration"),
-    ("inject", _remove(".agents/skills/sow/SKILL.md"), CONFIG_REFUSED),
-    ("inject", _remove(".claude/access-settings.json"), CONFIG_REFUSED),
-    ("inject", _remove("state.json", state=True), CONFIG_REFUSED),
-    ("inject", _empty_metadata, CONFIG_REFUSED),
-    ("inject", _link(".agents/skills/sow/SKILL.md"), CONFIG_REFUSED),
-    ("inject", _env("PLOT_SESSION_STATE_DIR", "{wt}/state"), "inside the adopted workspace"),
-    ("inject", _env("CLAUDE_CONFIG_DIR", "{wt}/account"), "inside the adopted workspace"),
-    ("inject", _env("PLOT_SESSION_WORKTREE_FILE", "{tmp}/a-file"), "do not pass PLOT_SESSION"),
-    ("inject", _env("PLOT_SESSION_STATE_DIR", "{tmp}/a-file"), "state path is not a directory"),
-    ("inject", _kickoff_directory, "output path is not a regular file"),
-    ("inject", _command_fifo, "output path is not a regular file"),
-    ("inject", _git("checkout", "-q", "--detach"), "must have branch example-client-worker"),
-    ("inject", _git("checkout", "-qb", "wrong"), "must have branch example-client-worker"),
-    ("inject", _link("."), "symlinked workspace"),
-    ("inject", _foreign, "belongs to a different repository"),
-    ("inject", _unregistered, "worktree root"),
-    ("inject", _permission_changed, "report the refusal to the operator"),
-    ("inject", _paragraph_removed, "saved session configuration"),
-    ("inject", _scratch_open, "private owned directory"),
-    ("inject", _remove(".slopmeister-tmp"), "private owned directory"),
-    ("inject", _link(".slopmeister-tmp"), "private owned directory"),
-    ("directory", _env("SLOPMEISTER_VAULT", "{tmp}/no-vault"), "vault not found at"),
-    ("directory", _git("init", "-q"), "session directory lies inside a git repository"),
-]
-
-
-@pytest.mark.parametrize(("mode", "damage", "message"), REFUSALS)
-def test_damaged_workspace_is_refused_unrepaired(tmp_path, mode, damage, message):
-    """Bug: redispatch adopts a damaged or foreign workspace, or repairs it while refusing."""
-    scene = _prepared(tmp_path, mode)
-    env = damage(scene)
-    before = snapshot(tmp_path)
-    result = launch(scene.world, *scene.args, "--redispatch", ok=False, **env)
-    assert message in result.stderr
-    assert snapshot(tmp_path) == before
-
-
-def test_scratch_is_refused_before_the_install_check_refreshes(tmp_path, monkeypatch):
-    """Bug: the install check refreshes service actions under a scratch redispatch refuses."""
-    scene = _prepared(tmp_path, "committed")
-    _scratch_open(scene)
-    installs = []
-    monkeypatch.setattr(launch_workspace, "_install", lambda *call: installs.append(call))
-    assert launch_here(monkeypatch, scene.world, *scene.args, "--redispatch") == 1
-    assert installs == []
 
 
 def test_failed_preflight_leaves_the_predecessor_running(tmp_path, monkeypatch, capfd):

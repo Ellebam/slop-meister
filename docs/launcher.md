@@ -1,6 +1,6 @@
 # The launcher
 
-`task plot-session` prepares fixed configuration and opens an Orca worker with its kickoff. Native session records confirm delivery. This page owns delivery and links to the permission contract. The [launcher procedure](../src/skills/plot-session/SKILL.md) owns launch and recovery commands.
+`task plot-session` prepares a worktree (or directory session) with fixed rules, skills, and permissions, opens a Claude Code, Codex, `agy`, or OpenCode worker in Orca with its kickoff, and confirms delivery from native session records. Manager bots invoke this command for their waves, and you can run it directly too. The [launcher procedure](../src/skills/plot-session/SKILL.md) owns launch and recovery commands.
 
 A normal delivery report requires a saved, confirmed launcher identity. `worker running, launcher identity unconfirmed` exits nonzero. Inspect the worker and its evidence before recovery.
 
@@ -23,11 +23,11 @@ For fresh workers, follow [Choose the worker command](../src/skills/plot-session
 
 Use `--host <alias>` for a remote launch. The [remote-dispatch process](remote-dispatch.md) owns SSH setup, remote path semantics, preflight and recovery. The executing host supplies the fixed configuration and keeps delivery evidence.
 
-Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, Claude Code and Codex start with the model and effort in `slopmeister/review/defaults.toml`, which reviews also use. A redispatch without them keeps the model and effort of the worker's saved command. `--kind <kind>` and `--tier strong|cheap <reason>` pick the model tier instead, and [Swarm mode](../src/skills/plot-session/swarm-mode.md) owns that rule. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
+Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, Claude Code and Codex start with the default model and effort in `slopmeister/review/defaults.toml`, which reviews also use. An agy launch without `--model` starts on the default agy model there. A redispatch without them keeps the model and effort of the worker's saved command. `--kind <kind>` and `--tier default|light <reason>` pick the model tier instead, and [Swarm mode](../src/skills/plot-session/swarm-mode.md) owns that rule. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
 
 `--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line.
 
-`--managed-by bot:<name>` names the worker's manager, an Orca bot on this host, and `<environment>:bot:<name>` one on a saved paired Orca environment, for worker management and routing any native permission requests the worker receives. Each form refuses unless this host's Orca bot list shows that bot on that host. A session is never a manager. A redispatch keeps a live route, takes a new one except as proof session, warns and skips a dead one, and refuses when Orca is silent.
+`--managed-by bot:<name>` names the worker's manager, an Orca bot on this host, and `<environment>:bot:<name>` one on a saved paired Orca environment, for worker management and routing any native permission requests the worker receives. A bare `bot:<name>` this host lacks takes the one paired host listing it, so a bot manages its worker on another host. Each form refuses unless that host's Orca lists the bot. A bare name that several paired hosts list refuses. A session is never a manager. A redispatch keeps a live route, takes a new one except as proof session, warns and skips a dead one, and refuses when Orca is silent.
 
 `--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../src/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
 
@@ -46,9 +46,9 @@ The home layer installs Claude's skill hooks and status line from `plots/home/cl
 
 ## How each tool starts
 
-[Native worker startup](launcher-native.md) owns the client arguments, delivery evidence, protected selectors and write-tool preflight. Existing model, effort and disable-only options remain available. A Claude launch and redispatch reads the [Claude account](claude-accounts.md) selected in Orca again.
+[Native worker startup](launcher-native.md) owns the client arguments, delivery evidence, protected selectors and write-tool preflight. Existing model, effort and disable-only options remain available. Every Claude start reads the [Claude account](claude-accounts.md) selected in Orca again.
 
-The [permission contract](permissions.md) describes the ask-first default, the `target.unattended = true` bypass opt-in for a plot and the restricted Claude reviewer exception. The dispatcher keeps its full MCP surface. The consent rules in its agreement guard an operator-requested launch and the narrowly bounded automatic context recovery above. A dispatcher Claude session also runs its launch and removal helpers by [role rule](permissions.md). A manager bot gets its helper rules from its Orca settings, as the [bot settings example](../examples/bots/settings.example.json) shows. Follow the delivered agreement for launch authority.
+The [permission contract](permissions.md) describes the ask-first default, the `target.unattended = true` bypass opt-in for a plot, and the restricted Claude reviewer exception. A manager bot gets its helper rules from its rendered [bot settings](orca.md#bots). An optional standalone dispatcher keeps its full MCP surface, its delivered `autoMode.allow` for operator-requested launches and automatic context recovery, and its Claude launch and removal helper rules ([role rules](permissions.md)). Follow the delivered agreement for launch authority.
 
 Workers receive [browser-login](browser-login.md) without a native browser flag.
 
@@ -56,28 +56,28 @@ Workers receive [browser-login](browser-login.md) without a native browser flag.
 
 The primary task branch starts at the target checkout’s current HEAD. The operator or dispatcher must refresh that checkout before launch when the task requires a current upstream base. See [session repositories](launcher-recovery.md#repositories) for initial and later additions. Companions use the existing workspace access and plot rules.
 
-Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and the dispatcher gets the invoking checkout. Claude receives the grants in the protected `.claude/access-settings.json` as `permissions.additionalDirectories`, Codex as `writable_roots` in the workspace `.codex/config.toml`. A grant is file access, never permission to load vault configuration as instructions.
+Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and a standalone dispatcher gets the invoking checkout. Claude receives grants in `.claude/access-settings.json` (`permissions.additionalDirectories`), Codex receives `writable_roots` in `.codex/config.toml`, and `agy` receives `read_file`/`write_file` allow rules in its inline `--settings` (never `--add-dir`). A grant is file access, never permission to load vault configuration as instructions.
 
 Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants.
 
-Tests needing temporary files outside Git must reset `TMPDIR` through native execution. `task check` and `task test:portable` already do this.
+A direct pytest run from the workspace moves its scratch out of this `TMPDIR`, as [testing](testing.md#test-files-and-cleanup) describes. `task check` and `task test:portable` give each job its own `TMPDIR` outside Git.
 
 Before opening a terminal, the launcher trusts the root each tool uses:
 
-| Session | Claude trusts | Codex trusts |
-|---|---|---|
-| Repository worktree | The main checkout, which covers its worktrees | The main checkout |
-| Directory session | `~/.slopmeister/sessions` | The session directory itself, Codex matches exact paths only |
+| Session | Claude trusts | Codex trusts | `agy` trusts |
+|---|---|---|---|
+| Repository worktree | The main checkout, which covers its worktrees | The main checkout | Only the worktree, passed inline via `--settings` (`trustedWorkspaces`) |
+| Directory session | `~/.slopmeister/sessions` | The session directory itself (Codex matches exact paths only) | Only the session directory, passed inline via `--settings` (`trustedWorkspaces`) |
 
 Native stores use Claude's `hasTrustDialogAccepted` or Codex's `trust_level`. Absent folders are pruned even when already trusted. Unsafe Codex rewrites stay unchanged. Pruning keeps `<store>.plot-session.bak` and prints its restore command. Malformed or concurrently changed stores refuse.
 
 ## Git in a prepared worktree
 
-The delivered agreement governs Git authority. `commit = "allow"` grants standing permission to commit. Denied commit permission requires your exact order for any commit-producing command, including `commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`. Follow the agreement's shipping rules for a direct push, and use the [deliver skill](../src/skills/deliver/SKILL.md) for delivery through its fixed helper. An ask-first session sends a direct push and a denied commit-producing command to the reviewer. An unattended plot applies those rules without a routine client prompt. If the client asks for approval, answer that request separately. One approval leaves saved permissions intact. Git itself runs with your account's rights. [OpenCode](opencode.md#worker) has stricter admission and a direct-push limit.
+The delivered agreement governs Git authority. `commit = "allow"` grants standing permission to commit. Denied commit permission requires your exact order for any commit-producing command, including `commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`. Follow the agreement's shipping rules for a direct push, and use the [deliver skill](../src/skills/deliver/SKILL.md) for delivery through its fixed helper. An ask-first session sends a direct push and a denied commit-producing command to the reviewer. An unattended plot applies those rules without a routine client prompt. If the client asks for approval, answer that request separately. One approval leaves saved permissions intact. Git itself runs with your account's rights. [OpenCode](opencode.md#worker) and [agy](agy.md#global-settings) refuse instead of asking.
 
 Slopmeister installs no Git hooks and leaves identity, includes and signing unchanged. Repository hooks run normally. Signing proves the key, not approval.
 
-**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately refuses a committed change under a delivered root. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
+**Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately refuses a committed change under a delivered root. The guard ignores a root change the remote default branch already holds, so a branch can take newer tracked configuration from it. A later merge, reset or checkout can write tracked configuration back under a delivered root. Redispatch, the configuration check and the deliver helper then put the delivered copies back over each entry that still equals HEAD, from private copies in the state directory. `bin/slopmeister workstation drift` only reports such an entry as drift and writes nothing. A link that leaves the repository, an untracked link or a session change refuses with nothing written. A workspace without a private copy of a file it must put back refuses, and needs a fresh launch. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
 
 ## Directory sessions
 

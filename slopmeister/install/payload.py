@@ -42,6 +42,8 @@ DENY_COMMIT = (
     "without that instruction leave the change uncommitted and report it. Approval does not "
     "change the saved permission."
 )
+# Reload reads the launched value back from this line, see slopmeister/install/reload.py.
+ACCEPTANCE_LINE = "Hypergrowth acceptance for this plot is "
 DIRECTORY_SHIPPING = (
     "Agent shipping permission for this session is deny. No push or PR write, including during "
     "harvest."
@@ -89,6 +91,8 @@ def permission_paragraph(context: PayloadContext) -> bytes:
     vault = shlex.quote(str(Path.home() / VAULT_COMMIT))
     check = shlex.join([str(Path.home() / VAULT_GIT), *VAULT_STATUS])
     lines = (
+        f"\n{ACCEPTANCE_LINE}{context.acceptance}, as the Hypergrowth rule of the plot-session "
+        "skill defines it.",
         f"\nUse {vault} commit for named vault commits.",
         f"\nCheck a vault note before you edit it with {check} <path>.",
     )
@@ -203,10 +207,22 @@ def _native_rules(context: InstallContext, permissions: dict) -> None:
             "Removes only this launcher task's own review result, under the review rule.",
         ),
         (
+            "review-council.rules",
+            [review[0], "review", "council"],
+            "allow",
+            "Read-only council of each tool's default model",
+        ),
+        (
             "vault-commit.rules",
             [str(Path.home() / VAULT_COMMIT), "commit"],
             "allow",
             "Slopmeister named-path vault commit",
+        ),
+        (
+            "vault-adopt.rules",
+            [str(Path.home() / VAULT_COMMIT), "adopt"],
+            "allow",
+            "Commits only named notes whose content another host already committed",
         ),
         (
             "vault-status.rules",
@@ -305,19 +321,31 @@ SHIP_ALLOW = (
 )
 
 
+def deliver_helpers(repo: Path) -> list[list[str]]:
+    return [["python3", str(repo / tree / SHIP_ENTRY)] for tree in (".agents", ".claude")]
+
+
+def gated_git(permission: str, shipping: str, repo: Path) -> list[list[str]]:
+    """The Git and deliver commands of a repository session that need the operator's order.
+    Claude and Codex ask for them, OpenCode and agy refuse them."""
+    allowed = permission == "allow" and shipping == "allow"
+    commands = list(GIT_HISTORY_COMMANDS) if permission == "deny" else []
+    # With commit and shipping allowed, the agent judges a raw push, the force push included.
+    commands += [] if allowed else ["push"]
+    patterns = [
+        pattern
+        for command in commands
+        for pattern in (["git", command], ["git", "-C", str(repo), command])
+    ]
+    return patterns + ([] if allowed else deliver_helpers(repo))
+
+
 def _add_git_approval(context: InstallContext) -> None:
     if context.directory:
         return
     allowed = context.permission == "allow" and context.shipping == "allow"
-    commands = list(GIT_HISTORY_COMMANDS) if context.permission == "deny" else []
-    # With commit and shipping allowed, the agent judges a raw push, the force push included.
-    commands += [] if allowed else ["push"]
-    patterns = []
-    for command in commands:
-        patterns.extend((["git", command], ["git", "-C", str(context.repo), command]))
-    ship = [["python3", str(context.repo / tree / SHIP_ENTRY)] for tree in (".agents", ".claude")]
-    if not allowed:
-        patterns.extend(ship)
+    patterns = gated_git(context.permission, context.shipping, context.repo)
+    ship = deliver_helpers(context.repo)
     contract = permission_contract(context.root / "src/permissions.toml")
     why = json.dumps(
         f"Explicit operator intent required. {contract['order']} {contract['board_action']}"

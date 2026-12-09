@@ -117,10 +117,11 @@ def test_a_session_commits_each_vault_note_by_name_and_leaves_foreign_changes():
     source = (ROOT / "plots/home/global.md").read_text()
     for token in (
         "Before editing a vault note",
-        "another session's change, leave the note",
-        "commit that note by name",
+        "On a change, run `~/.vault-git/bin/slopmeister-vault adopt -- <path>`",
+        "Leave and report another session's change it does not adopt",
+        "commit by name",
         "confirm it shows clean",
-        "leaves the task not finished",
+        "Other failures leave the task unfinished",
     ):
         assert token in source
 
@@ -144,7 +145,7 @@ def test_vault_edits_require_status_and_named_commit():
     source = (ROOT / "plots/home/global.md").read_text()
     assert "status --porcelain --untracked-files=all -- <path>" in source
     assert "another session's change" in source
-    assert "After the edit, commit that note by name" in source
+    assert "After editing, commit by name" in source
     assert "confirm it shows clean" in source
 
 

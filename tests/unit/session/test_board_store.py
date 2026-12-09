@@ -234,19 +234,34 @@ def test_invalid_rich_question_does_not_enter_board(store, changes):
     [
         ("multiple", {"value": ["2", "2"]}),
         ("multiple", {"choice": ["2"], "note": ["extra field"]}),
-        ("rank", {"value": ["2", "", "3"]}),
         ("rank", {"value": ["1", "2", "2"]}),
         ("range", {"value": ["4", "2"], "use": ["yes"]}),
         ("number", {"value": ["2.5"], "use": ["yes"]}),
         ("number", {"value": ["6"], "use": ["yes"]}),
-        ("number", {"value": ["2"]}),
-        ("rank", {"value": ["", "", ""]}),
     ],
 )
 def test_invalid_or_untouched_answer_keeps_question_open(store, kind, fields):
     refusal(store, kind, fields)
     assert refusal(store, "rank", {"value": ["1", "2", "2"]}).startswith("Each option")
     assert refusal(store, "range", {"value": ["4", "2"], "use": ["yes"]}).startswith("The lower")
+
+
+def test_a_partly_filled_rank_explains_how_to_finish(store):
+    message = refusal(store, "rank", {"value": ["2", "", "3"]})
+    assert message.startswith("Choose an option for every rank")
+
+
+@pytest.mark.parametrize(
+    "kind, fields, instruction",
+    [
+        ("multiple", {}, "Tick at least one option"),
+        ("rank", {"value": ["", "", ""]}, "Rank every option"),
+        ("number", {"value": ["2"]}, "Move the slider and tick Use this selection"),
+        ("range", {"value": ["2", "4"]}, "Move the sliders and tick Use this selection"),
+    ],
+)
+def test_empty_answers_explain_what_to_do_for_each_input(store, kind, fields, instruction):
+    assert refusal(store, kind, fields).startswith(instruction)
 
 
 def refusal(store, kind, fields):

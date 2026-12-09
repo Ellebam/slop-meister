@@ -30,7 +30,7 @@ The operator-authorized [dedicated Mac-to-agent-host key](remote-dispatch.md#acc
 
 ## Current boundary
 
-Each owning repository documents its Taskfile targets and access requirements for both tools. Separately declared Slopmeister actions use fixed templates and private profiles as described above. A placeholder scaffold is preparation, not proof that credentials work or that a deployment is ready.
+Each owning repository documents its Taskfile targets and access requirements across supported tools. Separately declared Slopmeister actions use fixed templates and private profiles as described above. A placeholder scaffold is preparation, not proof that credentials work or that a deployment is ready.
 
 Operating-system consent, agent command approval and 1Password authorization are separate boundaries. [Secret requests](1password-access.md) owns session authorization and command refusals.
 

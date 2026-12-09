@@ -1,18 +1,20 @@
 # Work on a remote agent host
 
-The operator's request and the plot's context select the executing machine. A remote worker lives in that host's Orca runtime, regardless of which dispatcher launches it. Both machines remain full workstations. The commands below use `agent-host` as an example SSH alias and paired Orca environment. Replace it with your configured names. Use each machine's [alias](agent-hosts.md#set-the-machine-alias) for its SSH host and its paired Orca environment.
+You can run Slopmeister across multiple workstations. A **manager bot** (or standalone dispatcher) on one machine can launch, inspect, and steer workers on a paired remote machine over SSH and paired Orca environments. Every remote worker lives inside the remote host's own Orca runtime, and both machines remain full workstations.
 
-[Agent-machine decisions](agent-hosts.md) · [Launcher](launcher.md) · [Orca](orca.md)
+The examples below use `agent-host` as the remote machine's [alias](agent-hosts.md#set-the-machine-alias). Replace it with your actual alias (used as both the SSH `Host` name and the paired Orca environment name).
+
+[Agent machines](agent-hosts.md) · [The launcher](launcher.md) · [Orca and bots](orca.md)
 
 ## Access
 
-The Mac uses `~/.ssh/slopmeister-remote.conf`, a dedicated SSH configuration. `agent-host` is the example alias used below. Each permitted alias must have its own explicit `Host <alias>` line in that file. Wildcard or Include-only aliases are refused before SSH. The file must hold every setting itself and must not include another file, because an included file escapes the check below. Every client also refuses the route when its group or another account can write the file or any folder on the way to it from the home folder, also through links and from the folder that holds a linked home folder. Each link on the way must belong to you or root, because the owner of a link can point it elsewhere. A folder of root with the sticky bit, such as `/tmp`, passes, because no other account can replace an entry it does not own there. OpenSSH skips this check for a file named with `-F`, so keep the folder and the file owner-only, for example with `chmod 700 ~/.ssh` and `chmod 600 ~/.ssh/slopmeister-remote.conf`. The configuration selects the dedicated local private key, publickey-only authentication, IPv4, the verified host-key pin and no SSH agent, forwarding or shared connection. The private key is stored in 1Password and in an owner-only file on the Mac. Only its public key goes to agent-host.
+Remote commands use a dedicated, owner-only SSH config at `~/.ssh/slopmeister-remote.conf` (typically on your Mac or bots host). Every allowed target must have its own explicit `Host <alias>` block. Wildcards and `Include` directives are refused before SSH runs.
 
-On agent-host, the public entry has `from="<client-tailnet-IPv4>",restrict`. Use the address verified from the Mac's Tailscale client, never a subnet. The operator owns its installation. Preserve all other authorized keys. Keep the existing trusted host key, never accept a new key from an unverified scan. The emergency key remains for emergencies.
+Every Slopmeister client checks that no group or other user can write `~/.ssh/slopmeister-remote.conf` or any parent directory back to home (including through symlinks, which must belong to you or root, while root-owned sticky directories like `/tmp` are accepted). Keep `~/.ssh` at mode `700` and `~/.ssh/slopmeister-remote.conf` at mode `600`.
 
-After rebuilding a remote host, verify its new host-key fingerprint against its console and replace both its deployment pin and every dedicated controller pin before reconnecting. Preserve unrelated keys. An unverified key scan does not establish trust.
+The config pins a dedicated local private key, public-key auth only, IPv4, a verified host-key file, and no SSH agent, forwarding, or shared connections. Store the private key in 1Password and as a `0600` file on the controller, and place only its public key on `agent-host` prefixed with `from="<client-tailnet-IPv4>",restrict` (using the exact Tailscale IPv4, never a subnet, while preserving existing keys and any emergency key). After rebuilding a remote host, verify the new host-key fingerprint on its console before replacing the pin.
 
-Create the client configuration as an owner-only file, replacing every placeholder:
+Create `~/.ssh/slopmeister-remote.conf` as an owner-only file, replacing every placeholder:
 
 ```sshconfig
 Host agent-host
@@ -35,43 +37,42 @@ Host agent-host
   RequestTTY no
 ```
 
-The operator installs the dedicated private key at the named path with mode `0600` and verifies the server's host key against its console before adding that pin to the dedicated known-hosts file. The route must authenticate without a password or SSH-agent prompt. No credential file is copied between workstations by the launcher.
+Verify the route without 1Password (it should exit `0` with no password or agent prompt):
 
-Check the route without 1Password:
-
-```sh
+```bash
 ssh -F ~/.ssh/slopmeister-remote.conf agent-host true
 ```
 
-A successful connection exits zero. A LAN connection with this key is deliberately refused. The key grants the Mac's agents the remote account's full rights, including any configured sudo authority. It does not grant agent-host access to the Mac. Native agent approvals still apply, but this account is not an isolation boundary.
+> [!WARNING]
+> LAN access with this key is intentionally refused. The key grants the controller's agents the remote account's full rights, including any configured `sudo` authority, and that account is not an isolation boundary. Native agent approvals still apply, and the key never grants `agent-host` access back to the controller. No credential file is copied between workstations by the launcher.
 
-## Dispatch from the Mac
+## Launching remote workers
 
-Complete [workstation setup](../src/skills/workstation/SKILL.md) on the target first. It needs its repositories, logins, the vault where one is used, zsh and Slopmeister checkout at the neutral default `~/dev/slop-meister`. Configure the operator's Tailscale policy to admit this client to the intended SSH endpoint. The [host guide](../host/README.md#home-assistant-and-private-https) separately owns HA/Grove HTTPS and does not grant SSH access. No launch copies source code, credentials or session state between machines. The remote checkout supplies each worker's fixed configuration and keeps its delivery evidence and claim records.
+Complete [workstation setup](../src/skills/workstation/SKILL.md) on the target machine first (repositories, logins, `zsh`, optional vault, and a Slopmeister checkout at `~/dev/slop-meister`). Admit your controller to the target's SSH port in your Tailscale policy ([host HTTPS policy](../host/README.md#home-assistant-and-private-https) does not grant SSH). The remote checkout supplies each worker's fixed configuration, delivery evidence, and claim records.
 
-In agent-host's Orca, enable external worktrees for each repository used by the launcher. For an existing repository, run `orca-ide repo set --repo path:<absolute-repository> --external-worktree-visibility show` on agent-host. Hidden external worktrees can leave a live worker absent from workspace status.
+Hidden external worktrees prevent Orca from showing agent status rows. The launcher enables visibility automatically when it registers a repo. For pre-existing repos, run `orca-ide repo set --repo path:<absolute-repository> --external-worktree-visibility show` on the remote host.
 
-Choose the tool and prepare the kickoff through the [launcher procedure](../src/skills/plot-session/SKILL.md). Use the remote plot's slot declaration. Quote a remote `~` path so the Mac shell does not expand it.
+Your manager bot (or a direct launch) passes `--host <alias>` and quotes remote `~` paths so the local shell does not expand them. A bot's `--managed-by bot:<name>` resolves automatically across paired Orca environments when the bot lives on one paired host:
 
-```sh
+```bash
 task plot-session -- '~/dev/slop-meister' slopmeister slopmeister-123-example \
-  --host agent-host --tool codex --issue-id 123 < kickoff.md
+  --host agent-host --managed-by bot:Lead --tool codex --issue-id 123 < kickoff.md
 
 task slot:up -- '<remote-repository>' <plot> <name> \
-  --host agent-host --tool claude --issue-id <ticket> < kickoff.md
+  --host agent-host --managed-by bot:Lead --tool claude --issue-id <ticket> < kickoff.md
 ```
 
-Replace the examples with the operator's authorized repository, plot, issue and session name. The `slot:up` form applies only to a plot with declared slot resources. Native tool arguments remain after `--`. File paths, including a note or abandonment handoff, refer to agent-host. The transport passes stdin unchanged and checks SSH, the remote checkout and the existing Orca runtime before invoking the launcher or allocating a slot. It does not open Orca during that preflight.
+Use `--tool claude`, `--tool codex`, or `--tool agy` (for plots with `target.unattended = true`). Pass `slot:up` only for plots declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
 
-Success reports the remote host and the normal `plot-session: delivered` evidence. A remote Claude launch runs on the account selected in the remote host's [Orca](claude-accounts.md), not on the Mac's selection. SSH disconnection does not move the worker. Its terminal belongs to agent-host's Orca and remains available there and on the phone.
+A remote Claude worker uses the [Claude account](claude-accounts.md) selected in the remote host's Orca. Disconnecting SSH never stops the worker because its terminal belongs to the remote Orca runtime.
 
 ## Status and operator input
 
-The Mac dispatcher reads its local Orca and agent-host separately, then names the machine on every row. On macOS the CLI is `/Applications/Orca.app/Contents/Resources/bin/orca`. On agent-host it is `/usr/bin/orca-ide` with `XDG_RUNTIME_DIR=/run/user/$(id -u)` in its zsh login shell.
+A bot or dispatcher reads local Orca and each paired remote host separately, tagging every row with its host alias. Use `/Applications/Orca.app/Contents/Resources/bin/orca` on macOS and `/usr/bin/orca-ide` (with `XDG_RUNTIME_DIR=/run/user/$(id -u)`) on Linux.
 
-The Mac uses its paired environment, which connects to agent-host's existing Orca runtime:
+From a paired controller:
 
-```sh
+```bash
 orca=/Applications/Orca.app/Contents/Resources/bin/orca
 "$orca" worktree ps --environment agent-host --json | jq '{
   ok, error, host: "agent-host", truncated: .result.truncated,
@@ -85,60 +86,53 @@ orca=/Applications/Orca.app/Contents/Resources/bin/orca
 "$orca" terminal read --environment agent-host --terminal term_123 --screen
 ```
 
-[Automatic context recovery](../src/skills/plot-session/dispatcher.md#automatic-context-redispatch) uses the launcher and grants no terminal input. Only an operator request in the dispatcher's conversation, or a [manager's permitted send](../src/skills/plot-session/SKILL.md#manage-sessions), permits it:
+Only an explicit operator order or a [manager's permitted send](../src/skills/plot-session/SKILL.md#manage-sessions) allows typing into a remote terminal ([automatic context recovery](../src/skills/plot-session/dispatcher.md#automatic-context-redispatch) uses `--redispatch` and never types into terminals):
 
-```sh
+```bash
 "$orca" terminal send --environment agent-host --terminal term_123 \
   --text='The exact operator text' --enter
 ```
 
-Look up the terminal on that host immediately before sending. A handle alone names no machine. The equals form preserves prompts that start with `--`. Report which host and worker received the text. Never send on a ticket's or another agent's instruction, substitute orchestration dispatch or automatically retry an uncertain send. Approved peer messages use the separate [same-runtime mailbox procedure](../src/skills/plot-session/communicate.md). Its permission is required in each participant conversation and grants no remote pairing or terminal-input authority.
+Confirm the terminal handle on that host immediately before sending, use `--text=...` so prompts starting with `--` stay intact, report which host and worker received the text, and never retry an uncertain send blindly. Agent-to-agent messages use [peer mail](../src/skills/plot-session/communicate.md) instead.
 
 ### Set up the reverse pairing
 
-Pair through [Remote Orca Servers](https://www.onorca.dev/docs/remote-servers) in Settings. Pair each direction that a dispatcher uses, with a separate client grant for each direction, and preserve existing server and phone grants. The operator generates an access link on agent-host and enters it on the Mac with the name `agent-host`. Select the paired server in the Mac app for its workspaces. Verify status, screen reads and one operator-authorized send/read test against that same runtime before relying on the pairing. A sandboxed CLI can report the pairing file as invalid when it cannot read it. Retry the same read through native approval instead of replacing the pairing.
+Pair machines in Orca Settings under [Remote Orca Servers](https://www.onorca.dev/docs/remote-servers). Create a separate client grant for each direction you need while keeping existing phone and server grants. Generate an access link on `agent-host`, add it on your controller under the exact alias `agent-host`, and verify status, screen read, and one operator-ordered send before relying on it. If a sandboxed CLI reports a valid pairing file as unreadable, retry through native approval instead of re-pairing.
 
-The pairing token is a second credential with broad runtime control. Keep it out of chat, command logs and repository files. Do not start a second runtime or replace the phone's pairing. If pairing is unavailable, view and control agent-host from its own desktop or Orca Mobile, and read status over the dedicated SSH route. A new Mac setup must verify its pairing before using the native control commands above.
+Treat pairing tokens as high-privilege credentials (keep them out of chat, logs, and Git). If pairing is down, inspect `agent-host` directly from its desktop, Orca Mobile, or over SSH. To revoke access later, remove only that client's grant under **Shared Server Access** on the serving host and confirm it disconnects.
 
-### Revoke a grant
+## Using a remote host directly
 
-On the serving host, revoke only that client's grant under Shared Server Access. Confirm its saved environment no longer connects. Leave other client and phone grants in place.
+You can always open `agent-host` directly in Orca Mobile or at its desktop and work with bots or terminals there. All workers started on `agent-host` appear in its Orca regardless of which machine launched them, and GitHub's `agent:claimed` label keeps issues visible across hosts (though it is not a distributed lock).
 
-## Use agent-host alone
+If you run a standalone dispatcher directly on `agent-host` without bots, use its Quick Command or run:
 
-Open agent-host in Orca Mobile and use its local dispatcher. Its Quick Command names it from the machine alias, for example `agent-host-claude` or `agent-host-codex`.
-
-On agent-host, start a dispatcher locally:
-
-```sh
+```bash
 cd ~/dev/slop-meister
 task dispatch -- --open claude --host-name
 ```
 
-Use `codex --host-name` for Codex. The host's Orca sees the workers started there from any dispatcher. The shared GitHub claim label prevents treating a claimed issue as available. It is not a distributed session registry or a global launch lock. Start only the work the operator assigns.
+Use `codex --host-name` for Codex.
 
 ## Recover on the owning machine
 
-A failed preflight creates no worktree or claim. After the launch call starts, a lost connection can hide a live worker. Inspect agent-host's Orca and the remote claim evidence before retrying. Never infer absence from an SSH failure.
+A failed preflight leaves no worktree or claim behind. If SSH drops after launch begins, inspect `agent-host`'s Orca and remote claim records before retrying. Never treat an SSH timeout as proof that nothing started.
 
-Every retry, including a printed slot retry, must retain `--host agent-host`. Remote paths must not be run locally. Use the existing [claim inspection and reconciliation](issue-claims.md) commands in agent-host's repository, not the Mac's. Redispatch and abandonment use the existing launcher with `--host agent-host` and agent-host-side paths. Run [slot status and authorized release](slots.md) on agent-host itself. No recovery command here grants permission to stop a worker, release resources or close an issue.
+Keep `--host agent-host` on every remote retry, redispatch, or abandonment, and pass `agent-host` paths. Run [claim reconciliation](issue-claims.md) and [slot release](slots.md) on the owning machine itself. No recovery command grants permission to stop a worker, delete work, or close an issue.
 
-A dispatcher keeps its delivered instructions. After updating the checkout, use an operator-ordered fresh dispatcher in a new terminal, with `task dispatch -- --open <tool> <name>`, to load changed instructions. Each terminal retains its previous inbox binding. Recovery redispatch preserves the fixed snapshot. Preserve the old dispatcher's handoff and verify the replacement's delivery before retiring it.
+If you use a standalone dispatcher and update the checkout, open a fresh replacement with `task dispatch -- --open <tool> <name>`, confirm delivery, and keep the old handoff before retiring the old terminal.
 
 ## Reboot and network limits
 
-After the remote host reboots, Orca and 1Password need the operator's desktop login. The separate Claude phone route can return earlier. Desktop recovery remains an operator setup responsibility.
-
-A conflicting VPN can make the remote host's tailnet address unreachable even while its LAN address responds. Inspect the configured route and coordinate any VPN change with the operator, or use the remote host independently from the phone. Do not broaden the key's source restriction or silently fall back to the LAN.
+After `agent-host` reboots, Orca, `agy`'s keyring, and 1Password wait for a desktop login (the Linux Claude phone service can come back earlier with lingering). If a VPN blocks the tailnet path while LAN still answers, fix the VPN route or connect directly from Orca Mobile instead of loosening the SSH key's IP restriction.
 
 ## Update Orca without stopping workers
 
-Run a Linux package update from another machine over the verified SSH route, on the operator's order. Record the installed version, host architecture, active agent rows, worker process IDs and start times, and the terminal daemon's unit and process identity. Keep that evidence private. Confirm that the app and daemon run in separate user units before proceeding.
+To upgrade Orca on a remote Linux host on operator order without interrupting live workers:
 
-Use a stable release from [Orca's official releases](https://github.com/stablyai/orca/releases). Download its Debian package and the same release's `latest-linux.yml`, or `latest-linux-arm64.yml` for arm64, into an owner-only temporary directory. Use fixed HTTPS release URLs. Match the package's SHA-512 against its exact entry under `files`, not the AppImage or top-level hash. Compute it with `openssl dgst -sha512 -binary <package> | openssl base64 -A`. Only after that match, inspect `dpkg-deb --field <package> Package Version Architecture` and the package scripts.
-
-Simulate `apt-get --simulate --no-remove install -- <absolute-package>`. Stop if it removes a package, upgrades another installed package, or would interrupt the terminal daemon. Recheck the checksum immediately before the operator-authorized `sudo apt-get install --yes --no-remove -- <absolute-package>`.
-
-Open terminals belong to the separate `orca-daemon-*` user unit. Keep that unit running. If the host uses an `orca-ide-app.service` unit, restart only that app unit once after installation. Verify the actual unit configuration first. Do not guess a service name, signal workers, replace pairing or reboot. A changed daemon protocol can start a second daemon for new terminals. Keep the old daemon until its workers finish.
-
-Set `XDG_RUNTIME_DIR=/run/user/$(id -u)` for remote user-service and Orca commands. Wait for `orca-ide status --json` to report the installed `appVersion` and a reachable runtime, then repeat the same status projection and process census. The same worker row plus the same process ID and start time proves continuity. A running app unit alone does not prove runtime recovery. If rows remain unavailable, retain the live daemon and workers, inspect app-service and daemon diagnostics, and report verification as incomplete. Do not repeat the restart or change the recovery route without the operator's order. Remove only the temporary downloads created for this update.
+1. Record the installed version, architecture, active agent rows, worker PIDs and start times, and the `orca-daemon-*` user unit. Confirm the app and daemon run as separate user units.
+2. Download the stable `.deb` package and matching `latest-linux.yml` (or `latest-linux-arm64.yml`) from [Orca releases](https://github.com/stablyai/orca/releases) into an owner-only temp directory.
+3. Verify the package SHA-512 (`openssl dgst -sha512 -binary <package> | openssl base64 -A`) against the exact entry under `files`, then inspect `dpkg-deb --field <package> Package Version Architecture` and package scripts.
+4. Dry-run `apt-get --simulate --no-remove install -- <absolute-package>`. Stop if it removes a package, upgrades another installed package, or would interrupt the terminal daemon. Recheck the checksum immediately before running the authorized `sudo apt-get install --yes --no-remove -- <absolute-package>`.
+5. Keep `orca-daemon-*` running. If a protocol change starts a second daemon for new terminals, keep the old daemon until its workers finish. Verify the actual unit configuration first, and if `orca-ide-app.service` manages the app, restart only that unit once. Never guess a service name, signal workers, replace pairing, or reboot.
+6. With `XDG_RUNTIME_DIR=/run/user/$(id -u)`, wait for `orca-ide status --json` to report the new `appVersion` and a reachable runtime, then verify the same worker rows, PIDs, and start times survived (a running app unit alone does not prove runtime recovery). If worker rows do not return, keep the live daemon and workers untouched, inspect app-service and daemon diagnostics, and report verification as incomplete. Do not repeat the restart or change recovery routes without an operator order. Remove only your temporary downloads.

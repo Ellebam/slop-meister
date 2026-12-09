@@ -13,7 +13,7 @@ from tests.support.repos import git
     [
         (["--model", "-bad"], "--model requires a nonempty value"),
         (["--tool", "codex", "--", "-cproject_root_markers=[]"], "override Slopmeister-owned"),
-        (["--tool", "bogus"], "--tool must be claude, codex or opencode"),
+        (["--tool", "bogus"], "--tool must be claude, codex, opencode or agy"),
         (
             ["--", "--allowedTools", "Bash"],
             "override Slopmeister-owned configuration: --allowedTools",

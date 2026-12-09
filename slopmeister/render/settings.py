@@ -7,6 +7,7 @@ import shlex
 import shutil
 import tomllib
 
+from slopmeister.agy.rules import agy_settings
 from slopmeister.paths import CODEX_BINARY
 from slopmeister.render.check import reject_symlinks
 from slopmeister.render.plots import HOME_RENDERINGS
@@ -120,6 +121,7 @@ def _check_service_read(source: Path, read: dict) -> None:
 
 def _check_commands(source: Path, commands: list) -> None:
     seen = set()
+    token_keys = ("allow_unless", "ask_when", "refuse_without_review")
     for entry in commands:
         prefix, decision = entry.get("prefix"), entry.get("decision")
         if decision not in NATIVE:
@@ -133,12 +135,13 @@ def _check_commands(source: Path, commands: list) -> None:
             raise ValueError(f"{source}: {prefix!r} needs a why")
         if "allow_unless" in entry and "ask_when" in entry:
             raise ValueError(f"{source}: {prefix!r} has both allow_unless and ask_when")
-        tokens = entry.get("allow_unless", entry.get("ask_when"))
-        if tokens is not None and not (
-            decision == "needs_intent"
-            and isinstance(tokens, list)
-            and tokens
-            and all(isinstance(token, str) and TOKEN.fullmatch(token) for token in tokens)
+        lists = (entry[key] for key in token_keys if key in entry)
+        if any(
+            decision != "needs_intent"
+            or not isinstance(tokens, list)
+            or not tokens
+            or any(not isinstance(token, str) or not TOKEN.fullmatch(token) for token in tokens)
+            for tokens in lists
         ):
             raise ValueError(f"{source}: {prefix!r} has an unsupported token list")
 
@@ -148,10 +151,12 @@ def _forms(prefix: str) -> tuple[str, str]:
     return prefix, prefix + " *"
 
 
-def exception_forms(entry: dict) -> list[str]:
-    """Claude ask patterns for the tokens that take a prefix to a question."""
+def exception_forms(entry: dict, tokens: list[str] | None = None) -> list[str]:
+    """Patterns for tokens that need special handling after the command prefix."""
+    if tokens is None:
+        tokens = entry.get("allow_unless", entry.get("ask_when", []))
     forms = []
-    for token in entry.get("allow_unless", entry.get("ask_when", [])):
+    for token in tokens:
         # A flag starts its own word. Any other token can sit inside a path.
         shapes = (" {}*", " * {}*") if token.startswith("-") else (" *{}*",)
         forms.extend(entry["prefix"] + shape.format(token) for shape in shapes)
@@ -169,16 +174,21 @@ def codex_rules(contract: dict) -> str:
 
 
 def _opencode_map(commands: list, actions: list) -> dict:
-    """OpenCode takes the contract as an inline permission map, the last match wins.
+    """Render OpenCode's ordered rules. The last match wins.
 
     OpenCode has no Home Assistant write route, so service writes are refused. An opted-in
-    launch drops the asks, see `slopmeister.opencode.native.permission`.
+    launch drops the asks, see `slopmeister.opencode.native.permission`. GitHub API body
+    options and `refuse_without_review` tokens stay refused in every launch.
     """
     bash = {"*": "allow"}
     for decision in ("allow", "needs_intent", "deny"):
-        for entry in commands:
-            if entry["decision"] == decision:
-                bash.update(dict.fromkeys(_forms(entry["prefix"]), ASKED[decision]))
+        for entry in (row for row in commands if row["decision"] == decision):
+            prefix = entry["prefix"]
+            bash.update(dict.fromkeys(_forms(prefix), ASKED[decision]))
+            tokens = entry.get("refuse_without_review", [])
+            if prefix.startswith("gh api "):
+                tokens = tokens + entry.get("ask_when", [])
+            bash.update(dict.fromkeys(exception_forms(entry, tokens), "deny"))
         if decision == "needs_intent":
             for entry in actions:
                 pattern = f"*/service-actions/{entry['action']}/entry.py"
@@ -259,10 +269,10 @@ def _claude_settings(source: Path, contract: dict) -> dict:
     return settings
 
 
-def render_settings(src: Path, out: Path, manifest: list) -> None:
+def render_settings(src: Path, out: Path, manifest: list) -> tuple[dict, dict] | tuple[None, None]:
     source = src / "claude" / "settings.json"
     if not (source.exists() or source.is_symlink()):
-        return
+        return None, None
     reject_symlinks(source.parent)
     contract = permission_contract(src / "permissions.toml")
     commands = contract.get("command", [])
@@ -270,13 +280,18 @@ def render_settings(src: Path, out: Path, manifest: list) -> None:
     (out / "codex" / "rules" / "permissions.rules").write_text(codex_rules(contract))
     manifest.append(("rules", "permissions.rules", "all"))
     (out / "opencode").mkdir(exist_ok=True)
-    permission = json.dumps(_opencode_map(commands, contract.get("service_action", [])), indent=2)
-    (out / "opencode" / "permission.json").write_text(permission + "\n")
+    opencode = _opencode_map(commands, contract.get("service_action", []))
+    (out / "opencode" / "permission.json").write_text(json.dumps(opencode, indent=2) + "\n")
     manifest.append(("rules", "permission.json", "all"))
+    (out / "agy").mkdir(exist_ok=True)
+    agy = json.dumps(agy_settings(contract), indent=2)
+    (out / "agy" / "settings.json").write_text(agy + "\n")
+    manifest.append(("rules", "agy-settings.json", "all"))
     (out / "claude").mkdir(exist_ok=True)
     claude = _claude_settings(source, contract)
     (out / "claude" / "settings.json").write_text(json.dumps(claude, indent=2) + "\n")
     manifest.append(("settings", "settings.json", "code"))
+    return claude, contract
 
 
 def helper_rules(root: str) -> tuple[list[str], list[str]]:

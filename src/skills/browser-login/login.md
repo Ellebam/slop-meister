@@ -43,3 +43,9 @@ The consumer finds this session's own tab or popup on the first step's exact URL
 After any other result, follow [Recovery](recover.md#credential-results). Never resubmit from an uncertain result, print raw replies or inspect filled controls.
 
 Every `run` command is refused while a password or code field holds a value, or while the page does not answer, because the page tool saves a snapshot after each action. An action can make Chrome reveal a saved password, and then its output is withheld. `fill` still works on that page. If the refusal persists, close the state and report it. Never reveal a hidden password, for example through a "show password" control.
+
+## Submit report
+
+`fill` returns `posts` after a submit. Each item reports an HTTP `status` or a fixed network `error` for a POST from the submitting frame to its own origin. An item can include `path` when the request matches the first form's explicit action as inspected before input. Scripted and later-step destinations can have a status with no path. Each item contains only these fields, and a path ends before the query and fragment.
+
+The helper tracks up to 16 POSTs. It observes requests that start in the two seconds after each click, then waits up to one more second at the end for tracked requests to finish. An empty list means no outcome arrived within those limits. A blocked fill can carry outcomes from a click it already attempted. Use `run <state> snapshot` for visible errors after the helper clears the credential fields.

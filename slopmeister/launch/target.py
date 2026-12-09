@@ -9,15 +9,19 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import subprocess
 import sys
 
+from slopmeister.agy import native as agy_native
 from slopmeister.install.check import state_directory
+from slopmeister.install.payload import gated_git
 from slopmeister.launch import manager_route, terminal
 from slopmeister.launch.model import (
     CLAUDE_PROCESS,
     CODEX_PROCESS,
     REPORT,
     ROOT,
+    SEPARATE_TOOLS,
     Launch,
     die,
     plain,
@@ -26,7 +30,7 @@ from slopmeister.launch.workspace import git, session_root
 from slopmeister.opencode import native
 from slopmeister.paths import plot_declarations
 from slopmeister.plots import load_all, query
-from slopmeister.session import prompt_record, repositories
+from slopmeister.session import launch_identity, prompt_record, repositories
 from slopmeister.threads import occupants
 from slopmeister.workstation.kickoff import MODE_LINES, MODES
 
@@ -64,17 +68,53 @@ def policy(launch: Launch) -> None:
     except (ValueError, OSError) as error:
         raise plain(str(error)) from error
     target = declared.get("target", {})
-    launch.cheap_allowed = target.get("cheap_tier") == "on"
+    launch.light_allowed = target.get("light_tier") == "on"
     launch.unattended = target.get("unattended") is True
     repository = target.get("repository", {})
-    if launch.tool == "opencode" and repository:
-        for permission in ("commit", "shipping"):
-            if repository.get(permission, "deny") != "allow":
-                raise die(
-                    f"OpenCode cannot enforce this plot's Git policy: {permission} permission "
-                    "is deny; use Claude or Codex, see docs/opencode.md"
-                )
     _shape(launch, repository.get("default", ""))
+
+
+def gated_commands(launch: Launch) -> list[str]:
+    """The Git and deliver commands Claude and Codex ask for, as glob rules for OpenCode and agy,
+    which have no approval menu and refuse them. A directory session has none, as for Claude and
+    Codex. A glob path covers every spelling of `git -C <path>` and a relative helper path, and
+    the ` *` form covers the arguments."""
+    if launch.directory:
+        return []
+    declared = load_all(plot_declarations()).get(launch.plot, {})
+    repository = declared.get("target", {}).get("repository", {})
+    commit, shipping = repository.get("commit", "-"), repository.get("shipping", "deny")
+    rules = [" ".join(words).replace("*/", "*") for words in gated_git(commit, shipping, Path("*"))]
+    return [form for rule in rules for form in (rule, rule + " *")]
+
+
+def foreign_names(repo: Path, names: Sequence[str]) -> list[str]:
+    """The worktree gets HEAD, and the checkout's own files sit in its parent folder, which the
+    tool also reads. A staged file is refused too, because a commit puts it in HEAD."""
+    tracked = set(git(repo, "ls-tree", "--name-only", "HEAD").stdout.splitlines())
+    # Without -z, Git quotes a name with special characters, which hides its first folder.
+    listed = git(repo, "ls-files", "-z").stdout.split("\0")
+    tracked |= {path.split("/", 1)[0] for path in listed}
+    return [name for name in names if os.path.lexists(repo / name) or name in tracked]
+
+
+def foreign_found(launch: Launch, names: Sequence[str]) -> tuple[Path, str] | None:
+    """The first foreign name in the main checkout or, on a redispatch, in the saved worktree or a
+    saved companion, because the tool starts in that worktree and reads the companions too."""
+    if launch.repo is None:
+        return None
+    places = [launch.repo]
+    if launch.redispatch:
+        try:
+            rows = repositories.members(launch.repo / ".worktrees" / launch.name)
+        except OSError, ValueError, subprocess.SubprocessError:
+            rows = []  # adopting the workspace refuses a missing worktree or repository list later
+        places += [launch.repo / ".worktrees" / launch.name]
+        places += [Path(row["worktree"]) for row in rows[1:]]
+    for place in places:
+        if found := foreign_names(place, names):
+            return place, found[0]
+    return None
 
 
 def saved_roles(launch: Launch) -> None:
@@ -139,6 +179,34 @@ def declaration(launch: Launch) -> None:
         raise die(f"session name must begin with '{launch.plot}-'")
     if not launch.directory and launch.delivery == "-":
         raise die(f"plot '{launch.plot}' has no repository section and takes no repository path")
+
+
+def saved_tool(launch: Launch) -> None:
+    """A recovery of an agy or OpenCode worker, or with --tool agy or opencode, stops before a
+    claim or closure touches it unless both tools match, because a redispatch without --tool
+    reads such a worker as a Claude worker. The closure stops the workspace's one occupant, so a
+    process of another tool there refuses too."""
+    if not (launch.redispatch or launch.abandon):
+        return
+    saved = launch.tool
+    root = session_root() if launch.directory else launch.repo and launch.repo / ".worktrees"
+    try:
+        if root:
+            record = launch_identity.path(root / launch.name)
+            saved = launch_identity.private_json(record, "launcher identity file").get("tool")
+    except OSError, ValueError:
+        pass
+    if not {launch.tool, saved} & set(SEPARATE_TOOLS):
+        return
+    if launch.tool != saved:
+        raise die(f"the saved worker runs {saved}, so its recovery needs --tool {saved}")
+    try:
+        census = occupants.census(os.path.realpath(root / launch.name), launch.name)
+    except occupants.CensusError as error:
+        raise die(f"cannot check for a live {saved} worker: {error}") from error
+    foreign = sorted({p.kind for p in census if p.inside or p.named} - {saved})
+    if foreign:
+        raise die(f"a {', '.join(foreign)} process occupies the {saved} worker's workspace")
 
 
 def repository(launch: Launch) -> None:
@@ -269,8 +337,15 @@ def binaries(launch: Launch) -> None:
     if launch.tool == "opencode":
         try:
             launch.opencode_bin = native.binary()
-            native.require_provider(os.environ)
+            if not launch.abandon:  # abandon starts no session
+                native.require_provider(os.environ)
         except native.Blocked as blocked:
+            raise die(str(blocked)) from blocked
+        return
+    if launch.tool == "agy":
+        try:
+            launch.agy_bin = agy_native.binary()
+        except agy_native.Blocked as blocked:
             raise die(str(blocked)) from blocked
         return
     if not os.access(launch.codex_bin, os.X_OK):

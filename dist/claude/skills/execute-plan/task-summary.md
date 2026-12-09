@@ -46,6 +46,7 @@ At testing handoff, lead Result with any failed or blocked check and its effect.
 - This work follows <issue link>. <Explain each operator decision that departs from the issue.>
 - I <applied or dropped> <review finding or scenario that did not pass> because <reason>. <Use one bullet per finding, or write "There were no findings.">
 - Independent review: <value and detail of each delivery's line, one bullet per delivery, verbatim as `deliver` step 2 records it>
+- Live check: <for a spine task, PASS, FAIL, OWED or N/A, then the command and the observed result, the exact owed command, or why no live check is possible>
 - The pull request is <link>. Its merge state is <state>.
 - The changed files are listed in <location, normally the pull request>.
 ```

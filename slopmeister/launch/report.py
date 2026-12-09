@@ -6,6 +6,7 @@ import json
 import time
 
 from slopmeister import paths
+from slopmeister.agy import launch as agy
 from slopmeister.launch import account_resume, arguments, command, kickoff, model
 from slopmeister.launch.model import Delivery, Launch, Stop, shq
 from slopmeister.opencode import launch as opencode
@@ -34,9 +35,10 @@ def delivered(launch: Launch, delivery: Delivery) -> None:
     lines += [f"  pid: {delivery.pid}", f"  directory: {launch.wt}"]
     if launch.tool == "claude":
         lines += [f"  session id: {delivery.session}", "  registered: yes (claude agents)"]
-    elif launch.tool == "opencode":
+    elif launch.tool in ("opencode", "agy"):
+        adapter = opencode if launch.tool == "opencode" else agy
         lines += [f"  session id: {delivery.session}"]
-        lines.append(f"  resume: {opencode.resume(launch, delivery.session)}")
+        lines.append(f"  resume: {adapter.resume(launch, delivery.session)}")
     else:
         thread = delivery.session
         lines += [f"  thread id: {thread}", f"  thread name: {_thread_name(launch, thread)}"]
@@ -134,6 +136,8 @@ def observe_model(launch: Launch, delivery: Delivery) -> None:
     for attempt in range(MODEL_CONFIRM_SECONDS + 1):
         if launch.tool == "opencode":
             opencode.refresh(launch, delivery)
+        elif launch.tool == "agy":
+            agy.refresh(launch, delivery)
         found = _observed(
             launch.tool,
             delivery.evidence,

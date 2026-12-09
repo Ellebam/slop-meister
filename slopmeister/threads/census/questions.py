@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 
+from slopmeister import paths
 from slopmeister.threads.census import vault
 from slopmeister.threads.census.question_set import (
     KINDS,
@@ -132,14 +133,21 @@ def _ask(question: str, view: Path, model: str | None) -> tuple[dict, Path | Non
     command += ["--tools", ",".join(TOOLS), "--permission-mode", "dontAsk"]
     command += ["--strict-mcp-config", "--setting-sources", "project"]
     command += ["--model", model] if model else []
+    env = paths.claude_env(view)
     try:
         done = subprocess.run(
-            command, cwd=view, capture_output=True, text=True, timeout=QUESTION_TIMEOUT, check=False
+            command,
+            cwd=view,
+            capture_output=True,
+            text=True,
+            timeout=QUESTION_TIMEOUT,
+            check=False,
+            env=env,
         )
         output = mapping(json.loads(done.stdout))
     except subprocess.TimeoutExpired, json.JSONDecodeError:
         return {}, None
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    config = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     found = sorted((config / "projects").glob(f"*/{output.get('session_id')}.jsonl"))
     return output, found[0] if found else None
 

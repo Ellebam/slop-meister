@@ -15,7 +15,7 @@ import pytest
 from slopmeister.install import check, payload
 from slopmeister.install import reload as installer_reload
 from slopmeister.install.models import InstallContext, InstallRequest
-from slopmeister.install.roles import NIGHT_STANDING, PROOF
+from slopmeister.install.roles import PROOF
 from slopmeister.removal import SCRATCH
 from slopmeister.session.service_actions import runtime
 from tests.integration.install.helpers import profile
@@ -118,7 +118,7 @@ def _task_state(scene: Scene) -> tuple[list, list]:
     """Everything a reload must keep: workspace, branch, index, notes, kickoff, Run and claim."""
     prefix = scene.wt.relative_to(scene.root).as_posix() + "/"
     rules = tuple(prefix + name for name in installer_reload.RELOAD_ROOTS)
-    saved = ("state.json", "repositories.lock", *installer_reload.STATE_FILES)
+    saved = ("state.json", "repositories.lock", "delivered", *installer_reload.STATE_FILES)
 
     def kept(path: str) -> bool:
         parts = path.split("/")
@@ -171,11 +171,10 @@ def test_reload_refuses_rules_not_merged_to_main(tmp_path, change):
 
 
 def test_reload_refuses_another_checkout_and_changed_authority(tmp_path):
-    """Bug: a task branch's entry, a launch flag, a widened plot permission, a dropped unattended
-    choice or a Night grant the launch withheld rewrites a session's rules."""
-    scene = _scene(tmp_path, target_lines='unattended = true\nnight_mode = "off"\n')
+    """Bug: a task branch's entry, a launch flag, a widened plot permission or a dropped
+    unattended choice rewrites a session's rules."""
+    scene = _scene(tmp_path, target_lines="unattended = true\n")
     launched = scene.agreements()
-    assert not any(NIGHT_STANDING in text for text in launched)
     _merged(scene.source)
     other = launch(scene.world, *scene.args, "--reload", ok=False, kickoff="",
                    PLOT_DECLARATIONS=scene.declared)  # fmt: skip
@@ -190,10 +189,9 @@ def test_reload_refuses_another_checkout_and_changed_authority(tmp_path):
     _plot(scene, "unattended = true\n", "")
     assert "unattended choice changed since launch" in scene.reload(ok=False).stderr
     _plot(scene, "[target]\n", "[target]\nunattended = true\n")
-    _plot(scene, 'night_mode = "off"\n', "")
-    assert "Night mode grant changed since launch" in scene.reload(ok=False).stderr
+    _plot(scene, "[slots]", '[hypergrowth]\nacceptance = "live"\n\n[slots]')
+    assert "plot permissions changed since launch" in scene.reload(ok=False).stderr
     assert scene.agreements() == launched
-    _plot(scene, "unattended = true\n", 'unattended = true\nnight_mode = "off"\n')
     _check(scene)
 
 
@@ -230,12 +228,12 @@ def test_reload_refuses_a_hand_edited_copy(tmp_path):
 
 
 def test_reload_keeps_a_proof_session_role(tmp_path):
-    """Bug: a reloaded proof session loses its proof role and gains the standing Night grant."""
+    """Bug: a reloaded proof session loses its proof role."""
     scene = _scene(tmp_path, "worktree", "--proof-for", "owner-1")
     _merged(scene.source)
     scene.reload()
     proof = PROOF.format(name="owner-1")
-    assert all(proof in text and NIGHT_STANDING not in text for text in scene.agreements())
+    assert all(proof in text for text in scene.agreements())
     assert all(RULE in text for text in scene.agreements())
 
 

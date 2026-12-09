@@ -125,6 +125,8 @@ def declare(root: Path, name: str, delivery: str, **values: str) -> Path:
     if delivery != "-":
         permission = values.get("commit", "allow")
         text += f'\n[target.repository]\ncommit = "{permission}"\n\n[slots]\nnone = true\n'
+    if "acceptance" in values:
+        text += f'\n[hypergrowth]\nacceptance = "{values["acceptance"]}"\n'
     path = root / name / "plot.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -188,3 +190,16 @@ def _row(path: Path, root: Path) -> tuple[str, int, str] | None:
     except FileNotFoundError:
         return None
     return (str(path.relative_to(root)), stat.S_IMODE(mode), value)
+
+
+def live_tool(tmp_path: Path, cwd: Path, kind: str) -> subprocess.Popen:
+    """A real process named after its tool in cwd, which the census counts as its occupant."""
+    sleeper = tmp_path / "live" / kind
+    if not sleeper.exists():
+        sleeper.parent.mkdir(exist_ok=True)
+        if sys.platform == "darwin":
+            sleeper.symlink_to("/bin/sleep")  # a copied system binary fails its signature check
+        else:
+            # Linux names a script after its file, and a multi-call sleep refuses another name.
+            executable(sleeper, '#!/bin/sh\nsleep "$1"\n')
+    return subprocess.Popen([str(sleeper), "60"], cwd=cwd, start_new_session=True)

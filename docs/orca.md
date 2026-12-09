@@ -1,85 +1,116 @@
-# Orca
+# Orca and bots
 
-Orca hosts terminals and phone view. Slopmeister owns dispatch, preparation and [`plots/home/orca/settings.json`](../plots/home/orca/settings.json). On the Mac the installer sends its Quick Commands, the status hooks switch and the agent launch arguments to the running Orca through Orca's local runtime, the authenticated socket Orca's own CLI uses. Orca has no settings command yet, see [the upstream request](https://github.com/stablyai/orca/issues/23668). A fresh Linux profile has none of these settings, set them by hand.
+Orca is the terminal and mobile hub where you talk to your **bots**, watch active **workers**, and review diffs. Slopmeister owns worker launches, fixed session configuration, issue claims, and [`plots/home/orca/settings.json`](../plots/home/orca/settings.json).
 
-Never edit `orca-data.json` or `profile-state.db` under `~/Library/Application Support/orca/profiles/local-default/`. Orca keeps its profile in that database, and `orca-data.json` is only an export copy. An outside edit of either makes Orca ask at its next start which copy to keep, and the JSON copy rolls the profile back.
+[Overview](../README.md) · [All documentation](README.md) · [Phone access](phone-access.md)
+
+## Contents
+
+- [Bots](#bots)
+- [Managed setup](#managed-setup)
+- [Steps the managed settings cannot hold](#steps-the-managed-settings-cannot-hold)
+- [Working in Orca](#working-in-orca)
+- [Terminal control and orchestration](#terminal-control-and-orchestration)
+- [Codex permission waits](#codex-permission-waits)
+
+## Bots
+
+**Bot management is the primary way to work in Slopmeister.** Instead of opening terminals yourself, you chat with Orca bots that own groups of projects (plots). Each manager bot plans with you, launches isolated workers (`--managed-by bot:<name>`), tracks stalls, relays your answers, reviews finished work against its Goal block, and brings back clean reports. Bots never merge, deploy, or push code themselves.
+
+### How bots are built and installed
+
+Every bot combines two Markdown sources under `plots/home/orca/bots/`:
+
+1. **A job file** (such as [`lead.md`](../plots/home/orca/bots/lead.md)) that starts with `+++` TOML front matter naming the plots it owns:
+
+```toml
++++
+plots = ["example-app", "example-client"]
++++
+
+# Lead
+
+You are your owner's bot for the example-app and example-client plots...
+```
+
+2. **Shared bot rules** in [`bot.md`](../plots/home/orca/bots/bot.md), which every bot inherits automatically (reporting discipline, Hypergrowth handling, vault-only memory, stall watch, and hard safety limits).
+
+When you run `bin/slopmeister render`, Slopmeister compiles each job file into `dist/orca/bots/<name>/SOUL.md` and generates Claude bot settings with launch helpers, vault commands, and read-only [service actions](service-actions.md) for the plots that bot serves. `task home:install` then copies those files into `~/.orca/bots/<name>/`.
+
+### Set up your bots in Orca
+
+1. Add or edit job files in `plots/home/orca/bots/` for your plots, then run `bin/slopmeister render` and `task home:install` ([Home install](home-install.md)).
+2. Name the machine that runs your bots in the `bots` group of [`~/.config/slopmeister/hosts.json`](agent-hosts.md#the-hosts-file) so peer mail from workers on other machines reaches them.
+3. In Orca on that machine, create each bot matching its folder name under `~/.orca/bots/<name>/` and link your Slopmeister checkout under **Bot settings → Skills** so it discovers delivered skills like `plot-session`.
+4. Open the bot's chat and tell it which issues to tackle and which tool (`claude`, `codex`, or `agy`) to launch. Turn on [Hypergrowth](../src/skills/plot-session/hypergrowth.md) with `"hypergrowth on"` when you want the bot to settle routine plan answers and accept verified proof within your bounds.
+
+> [!NOTE]
+> **Optional `bot:Dispatcher` and standalone `task dispatch`:** Slopmeister also ships [`dispatcher.md`](../plots/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.
+
+### Bots and chats running on `agy`
+
+An Orca chat panel or Orca bot using Antigravity starts `agy acp` with no command-line flags, so it reads `~/.gemini/AGENTS.md`, `~/.gemini/antigravity-cli/settings.json`, and the `slopmeister-guard` hook in `~/.gemini/config/hooks.json`. The guard denies terminal input everywhere except inside a bot home under `~/.orca/bots/`, letting an `agy` manager bot steer or close its own workers while keeping ordinary chats restricted. See [agy global settings](agy.md#global-settings) for details and steering with `orca agent send --now`.
 
 ## Managed setup
 
-1. Install Orca and open it once to create its local profile. Keep Orca open while you install its managed settings. The installer reads `~/Library/Application Support/orca/orca-runtime.json` only when you own it at mode 0600 and its socket folder is closed to other users, and it keeps Orca's token in memory only. It refuses before any home entry is written when Orca is closed, that file or socket fails these checks, or the profile has no readable settings.
-2. Five managed keys have no outside route: `telemetry`, `notifications`, `terminalThemeDark`, `experimentalAgentHibernation` and `experimentalAgentDashboardPopout`. The install only checks them. When one differs, it names the key and writes nothing. Set that value by hand in Orca's Settings to match the managed source, then install again.
-3. Before its first change the installer saves Orca's settings as JSON at mode 0600 under `~/.slopmeister-backup/`. It then sends each differing managed value and fails on any value Orca did not keep, except empty arguments of an agent Orca dropped. Orca cannot import that copy, so restore its values by hand in Orca's Settings. Unmanaged Quick Commands and settings stay as they are. A repeated install sends nothing when Orca already holds the managed values.
-4. Run `task home:diff` to see managed-key status. It reads the `settings` document of `profile-state.db` read-only and never prints its values. Run `task home:install` only when you intend to update installed configuration. Named installs that exclude Orca settings do not need Orca. `task check` reports a managed key changed in the Orca UI as drift.
-5. `bin/slopmeister workstation doctor` reports in its `orca:runtime` and `orca:hooks` results whether its CLI is missing, the app is closed, its runtime is unreachable, or Claude and Codex status hooks are off or unverified. It reads only `orca status --json` and `orca agent hooks status --json` for Orca health and never starts the app.
+On macOS, `task home:install` applies managed settings (Quick Commands, status hooks, and agent launch arguments) to the running Orca app over Orca's authenticated local socket (Orca has no settings CLI yet, see [upstream #23668](https://github.com/stablyai/orca/issues/23668)). On Linux, set these preferences in Orca's Settings UI.
 
-The managed settings disable telemetry and agent hibernation, enable status hooks, Agent Dashboard and desktop notifications, set Orca's launch defaults to Manual, select the Kanagawa dark theme, and add Claude and Codex dispatcher Quick Commands. These use `task dispatch` in a new terminal. The Codex command pins `~/.codex` and starts a standalone dispatcher. A **Claude sign-in** Quick Command signs the selected [Claude account](claude-accounts.md) in again.
+> [!CAUTION]
+> Never edit `orca-data.json` or `profile-state.db` under `~/Library/Application Support/orca/profiles/local-default/` by hand. `profile-state.db` is live state and `orca-data.json` is an export. Editing either makes Orca prompt for recovery and can roll the profile back.
+
+1. Install Orca and open it once to create its profile. Keep Orca running while installing managed settings. The installer verifies that `~/Library/Application Support/orca/orca-runtime.json` is owner-only (`0600`) in a private socket directory and keeps its token in memory only.
+2. Five managed keys have no external write route (`telemetry`, `notifications`, `terminalThemeDark`, `experimentalAgentHibernation`, `experimentalAgentDashboardPopout`). The installer checks them and stops without writing if any differs. Match them in Orca Settings and rerun.
+3. Before its first change, the installer backs up Orca's settings (`0600`) under `~/.slopmeister-backup/` (restore values manually in Settings if needed). Unmanaged Quick Commands and preferences stay untouched.
+4. Check status anytime with `task home:diff` (reads `profile-state.db` read-only without printing values). `bin/slopmeister workstation doctor` checks `orca:runtime` and `orca:hooks` without starting Orca.
+
+The managed settings turn off telemetry and agent hibernation, turn on status hooks, Agent Dashboard, and desktop notifications, set launch defaults to Manual, pick the Kanagawa dark theme, and install Quick Commands for **Claude sign-in** ([Claude accounts](claude-accounts.md)) plus fallback standalone Claude/Codex dispatchers.
 
 ## Steps the managed settings cannot hold
 
-1. Grant Orca Full Disk Access in macOS Privacy & Security. Processes in Orca terminals then reach privacy-protected files without another dialog, including the vault. Grant it only after accepting that access for agents you run there.
-2. Sign in to Orca, open Settings, Mobile, choose **Orca Relay** and wait until it is ready. If the Relay code fails, restart Orca and try again, never choose **Use LAN**. A LAN pairing carries no Relay and cannot gain it later, and the phone keeps one card per Mac, so pairing again replaces that card and a LAN pairing deletes its Relay route. Under **Also use a faster local path**, add this Mac's MagicDNS name with port 6768 as a custom address, after installing Tailscale on the workstation and phone, signing both into your tailnet and configuring its policy to admit only the intended devices to Orca's port 6768. Enable MagicDNS and use the workstation's own reported name. Do not add an exit node or subnet route for this connection. Use the name, not the tailnet IP, because the name stops resolving the moment the phone's Tailscale is off and Orca moves to Relay at once, while an unreachable IP makes it wait. Then pair the phone and remove the Mac's older entries for it. The phone uses the tailnet while it answers and Relay otherwise, with no action on the phone.
-   With the phone's Wi-Fi and Tailscale off, confirm the host card reads **Orca Relay**, the Slopmeister workspace appears and a Quick Command opens a terminal. A card reading "Update desktop Orca and sign in to connect from anywhere" means the pairing has no Relay, pair again with Orca Relay. The host's Network diagnostics report, from a long press on its card, lists `Relay:` lines and `recovery=relay` whenever Relay is in play.
-3. Do not allow notifications in the phone app. Orca push sends the workspace name and the first 180 characters of an agent's last reply to [the vendor gateway in plaintext](https://github.com/stablyai/orca/blob/main/src/main/ipc/notification-options.ts). Desktop notifications remain on.
-4. Remove any `~/.slopmeister/sessions/` folder entry from Orca. The launcher registers each directory session as its own folder workspace.
-5. Pick one badge colour for each repository in Orca's repository settings. The badge identifies sessions from that repository in place of a plot colour.
-6. Register GitLab project clones as described in [GitLab in Orca](gitlab.md#in-orca).
+1. **macOS Full Disk Access:** Grant Orca Full Disk Access in macOS Privacy & Security so agent terminals can reach protected paths like your vault without repeated dialogs (only after accepting that access for your agents).
+2. **Phone pairing (Orca Relay + Tailscale):** Install Tailscale on both the workstation and your phone, sign both into your tailnet with MagicDNS enabled, and allow only your devices to reach port `6768` in tailnet policy (with no exit node or subnet route). In Orca Settings -> Mobile, choose **Orca Relay** and wait until ready (restart Orca if the code fails, and never pick **Use LAN**, which lacks Relay). Because the phone keeps one card per Mac, re-pairing replaces that card, so a LAN pairing deletes its Relay route. Under **Also use a faster local path**, enter this Mac's MagicDNS name on port `6768` (use the hostname, not the tailnet IP, so Orca switches to Relay instantly when Tailscale is off on your phone). After pairing, remove older entries for that phone on the Mac. Test with Wi-Fi and Tailscale off on your phone: the host card should read **Orca Relay** and Network diagnostics should show `recovery=relay`. If the card reads `"Update desktop Orca and sign in to connect from anywhere"`, the pairing has no Relay, so pair again with **Orca Relay**.
+3. **Keep phone push notifications off:** Do not enable mobile push notifications in Orca. Mobile push sends the workspace name and the first 180 characters of an agent's last reply through [the vendor gateway in plaintext](https://github.com/stablyai/orca/blob/main/src/main/ipc/notification-options.ts). Keep desktop notifications on.
+4. **Sidebar hygiene:** Remove any top-level `~/.slopmeister/sessions/` folder from Orca (the launcher registers each directory session individually), pick one badge color per repository, and register GitLab clones per [GitLab in Orca](gitlab.md#in-orca).
 
-[Phone access](phone-access.md) covers both phone entry routes and the duplicate-dispatcher refusal.
+See [Phone access](phone-access.md) for mobile workflows and recovery.
 
 ## Working in Orca
 
-Use Orca to review what a worker produced. Slopmeister creates and [removes](workspace-removal.md#orcas-sidebar) worktrees and launches the agents.
+Slopmeister creates and [removes](workspace-removal.md#orcas-sidebar) worktrees and launches workers. Use Orca to chat with bots and inspect results:
 
-- Review a finished worker's branch with Open Branch Diff, which compares the committed branch against its base. `orca file open-changed` opens only uncommitted changes, so it shows nothing once the branch is committed.
-- Comment on diff lines with Annotate AI Diff, then choose **Send** in the diff toolbar, "Send notes to an agent", to pass every unsent comment to the worker as one prompt.
-- Read a plan or other Markdown in Orca's Markdown view and leave review notes there.
-- Ask a worker for `bloom` to get a visual explanation of its work. Where the [decision board](board.md) is set up, sessions put their questions there. Elsewhere, three or more open operator decisions trigger one decision page by standing request and one or two choices stay in chat. Pages are checked only in a task-owned headless browser. [Grove](agent-hosts.md#grove) serves eligible pages through a private tailnet HTTPS link that opens in the Mac or phone browser. The ignored worktree copy stays local. A decision page needs a verified permitted HTTPS link. Missing hosting blocks its delivery. Other visuals may return the local file path.
-- Follow the worktree's linked pull request from Orca while the worker runs.
+- **Open Branch Diff** compares a worker's committed branch against its base (`orca file open-changed` shows uncommitted changes only).
+- **Annotate AI Diff** lets you leave inline comments and click **Send** ("Send notes to an agent") to pass every unsent note as one prompt.
+- **Markdown view** lets you read plans and leave review notes.
+- **Bloom pages:** Ask any worker for `bloom` to generate a self-contained HTML explainer. On machines with [Grove](agent-hosts.md#grove), pages publish to a private tailnet HTTPS link. Operator questions go to the [decision board](board.md) where configured (or a Bloom decision page when three or more choices are open without a board).
+- **Linked PRs:** Follow each worktree's pull request directly from Orca while the worker runs.
 
-Slopmeister owns worktrees, delivery, configuration and claims. Leave Orca's supervision, bundled skills and non-bot automations unused. [Peer mail](../src/skills/plot-session/communicate.md) works locally and across paired hosts.
-
-Use [remote dispatch](remote-dispatch.md) for host access. Terminal input needs an operator request or a [manager's permission](../src/skills/plot-session/SKILL.md#manage-sessions).
+Leave Orca's built-in supervision, bundled skills, and non-bot automations unused so Slopmeister stays the single owner of rules, delivery, and claims.
 
 ### Find work that needs you
 
-Open **Agent Dashboard** in the left sidebar. **Needs You** shows requests that Orca recognized, such as a client approval prompt, **Working** shows active sessions, and **Done** holds stopped sessions. Idle agents are optional in the board's settings. The managed `experimentalAgentDashboardPopout` key enables the entry. See [Orca's dashboard guide](https://www.onorca.dev/docs/model/agents-sessions).
+Open **Agent Dashboard** in Orca's sidebar ([Orca dashboard guide](https://www.onorca.dev/docs/model/agents-sessions)). **Needs You** flags recognized approval prompts, **Working** shows active sessions, and **Done** lists stopped sessions. Because a plain question ends the turn, a waiting worker appears under **Done** (as does a worker waiting on a peer).
 
-A stopped session means look at it. A question is a plain final message, so it sits under Done until the next prompt. Orca reports the stop itself. Done also holds a worker waiting on a peer.
-
-Claude's `AskUserQuestion` is denied in launched sessions. Codex has no off switch for `request_user_input`, so the global rule forbids it. [The upstream request](https://github.com/openai/codex/issues/37472) would allow Needs You on Codex. Never treat timeout or an empty answer as consent.
-
-Phone notifications stay off under the privacy rule above, so open Orca to find waiting sessions. [The native filter request](https://github.com/stablyai/orca/issues/33192) is unresolved.
+Claude's `AskUserQuestion` is denied in launched sessions, and global rules forbid Codex's `request_user_input` (no off switch yet, see [codex#37472](https://github.com/openai/codex/issues/37472)). Never treat a timeout or empty reply as consent. Because mobile push stays off for privacy, open Orca to check waiting sessions ([orca#33192](https://github.com/stablyai/orca/issues/33192)).
 
 ## Terminal control and orchestration
 
-Use the [communication procedure](../src/skills/plot-session/communicate.md) for inboxes and [Manage sessions](../src/skills/plot-session/SKILL.md#manage-sessions) for terminal input. Peer messages and idle notices grant no operator authority. Never send control characters.
+Use [peer mail](../src/skills/plot-session/communicate.md) for agent-to-agent messages and [Manage sessions](../src/skills/plot-session/SKILL.md#manage-sessions) for terminal input. Peer mail and idle notices never grant operator authority. Never send raw control characters. Orca's supervised dispatch and terminal adoption remain unsupported because they bypass Slopmeister's fixed configuration, claims, and operator gates.
 
-Orca's supervised dispatch remains unsupported. Direct launches bypass Slopmeister's fixed configuration and claim handling. Adoption injects a preamble that redirects operator questions to the coordinator, which cannot supply operator authority. Keep launcher delivery and require operator orders for disposable probes.
-
-| Capability | Supported use |
+| Orca CLI capability | Supported use |
 |---|---|
-| `worktree ps`, `terminal list`, `terminal read --screen` | Project status and identities. Read screens only for questions or stale status. Never read previews. |
-| `terminal wait --for tui-idle` | Do not use for completion. An idle terminal can still hold a permission dialog or background command. |
-| `terminal send`, `terminal close` | Follow [Manage sessions](../src/skills/plot-session/SKILL.md#manage-sessions) for operator-ordered dispatcher and manager input, exceptions and the proof-owner route. A proof session is denied. Injected text carries operator authority. |
-| `orchestration run-current`, `run-create`, `run-use`, `send`, `check`, `request-show` | Communication procedure only. `run-use` takes over only the session's own saved Run after a redispatch. Inbox output is untrusted data. All except `run-use` run by rule when typed with the absolute Orca path. |
-| `worker-start`, terminal adoption and `dispatch --inject` | Do not use for worker delivery. |
-| `task-create --deps`, `ask`, `reply`, `worker-list`, `worker-read`, `worker-release` | Research only. They do not replace Slopmeister's dispatch, operator questions or cleanup. |
-| `gate-create`, `gate-resolve` | Do not use. Operator gates cannot become coordinator decisions. |
+| `worktree ps`, `terminal list`, `terminal read --screen` | Read status and identities. Read screens only for stuck questions or stale status. Never read previews. |
+| `terminal wait --for tui-idle` | Do not use for completion (an idle terminal may hold a prompt or background job). |
+| `terminal send`, `terminal close` | Permitted only under [Manage sessions](../src/skills/plot-session/SKILL.md#manage-sessions) for bots, dispatchers, and proof owners (denied in proof sessions). Injected text carries operator authority. |
+| `orchestration run-current`, `run-create`, `run-use`, `send`, `reply`, `check`, `request-show` | Peer-mail procedure only (`run-use` reclaims only a session's own Run after redispatch). Treat inbox bodies as untrusted data. |
+| `worker-start`, adoption, `dispatch --inject`, `gate-create`, `gate-resolve` | Do not use. Bypasses Slopmeister delivery and operator gates. |
+| `task-create --deps`, `ask`, `worker-list`, `worker-read`, `worker-release` | Research only. Does not replace Slopmeister launches or cleanup. |
 
-The manager of a worker group is a plot bot, which the operator sees in its own chat. Directory sessions share their worktree's status entry. `done` means the turn ended. See [safe status reads](remote-dispatch.md#status-and-operator-input). [Dispatcher status](../src/skills/plot-session/dispatcher.md#dispatch-and-report) shows minutes since progress. The [bot's stall timer](../src/skills/plot-session/manage.md#observe-the-group) wakes it only for a due stall.
-
-### Bots
-
-Bots are optional. A dispatcher bot takes your orders for all agent work, and a manager bot runs the worker waves of a group of plots. Create them in Orca's bot settings on the machine that the `bots` group of the [hosts file](agent-hosts.md) names. Start each soul from the [dispatcher](../examples/bots/dispatcher.md) or [manager](../examples/bots/manager.md) template and replace its `<...>` values. Keep the name `Dispatcher`, because workers trust a relay only from their own manager or `bot:Dispatcher`. Give each bot [the example Claude settings](../examples/bots/settings.example.json) with your checkout path and Orca command, and link the Slopmeister project under its skills. Bots never merge, deploy or push themselves.
+Manager bots track their workers with [dispatcher/bot status](../src/skills/plot-session/dispatcher.md#dispatch-and-report) (showing minutes since progress) and the [stall watch](../src/skills/plot-session/manage.md#observe-the-group). See [safe status reads](remote-dispatch.md#status-and-operator-input).
 
 ### The bare `orca` command
 
-On macOS, a broken or unreadable `/usr/local/bin/orca` registration can shadow the app's bundle command on `PATH`. The launcher and doctor call the bundle copy, so `orca:runtime` can be healthy while a bare `orca` command fails. Inspect the registration and command resolution before changing it. Linux uses `/usr/bin/orca-ide`, since `/usr/bin/orca` is the GNOME screen reader.
-
-The operator manages that link from the CLI section of Orca Settings. Repair or remove a broken registration there after verifying its target. Register it only when `orca` is needed outside Orca terminals, then confirm the command resolves and runs. Do not remove an unrelated executable with the same name.
+On macOS, a broken or unreadable `/usr/local/bin/orca` symlink can shadow the app bundle on `PATH` while `orca:runtime` stays healthy (the launcher and doctor call `/Applications/Orca.app/Contents/Resources/bin/orca` directly). Inspect the registration and its resolved target before changing it, and never remove an unrelated executable of that name. Manage the link from Orca Settings -> CLI, registering `orca` only when you need it outside Orca terminals, then confirm it resolves and runs. On Linux, Slopmeister always calls `/usr/bin/orca-ide` because `/usr/bin/orca` is the GNOME screen reader.
 
 ## Codex permission waits
 
-Slopmeister launches Codex workers with `on-request` and the default `auto_review`, and in [bypass mode](permissions.md) only for a plot that opts in with `target.unattended = true`. Eligible requests then go to Codex's automatic reviewer. A denial there uses Codex's native `/approve` for one exact retry, still subject to review. A launch with `approvals_reviewer=user` sends them to the manual reviewer's numbered Allow/Deny prompt, handled below.
-
-Do not rely on Orca Mobile's approval card for a Codex client with an actual approval prompt. The paired app can omit the card while the Mac terminal has a live request, and a denied request can leave Orca showing a stale waiting state. In Orca Mobile, open the worker's **terminal view** and read the native Codex prompt. For a one-time Allow, choose `1` and press Return. For Deny, press Escape. Check the terminal result because the red dot alone proves neither denial nor completion. Use the Mac terminal if the phone cannot show the native prompt. Keep phone OS notifications off under the privacy setting above.
+Codex workers start with `on-request` approvals and `auto_review` (or bypass mode in plots setting `target.unattended = true`, see [Permissions](permissions.md)). A denial under `auto_review` can use Codex's native `/approve` for one exact retry (still subject to review). In manual review mode (`approvals_reviewer=user`), do not rely on Orca Mobile's approval card, because it can miss live prompts or show stale waiting dots. Open the worker's **terminal view** in Orca Mobile, read the native Codex prompt, press `1` + Return to allow once or Escape to deny, and verify the terminal output. Use the Mac terminal if the phone cannot show the native prompt, and keep phone OS notifications off.

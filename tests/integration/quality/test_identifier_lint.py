@@ -22,6 +22,7 @@ SENTENCE = "Every rule pays for its own words."
 
 def _fixture(tmp_path: Path) -> Path:
     root = scratch_repo(tmp_path / "slopmeister")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     for relative in ("plots/home/global.md", "plots/example-client/target.md"):
         destination = root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)

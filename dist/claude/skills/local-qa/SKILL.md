@@ -16,7 +16,7 @@ For a multi-repository session, compare the saved members with `## Scope` and ru
 
 Run every acceptance command and every test `## Plan` names, and keep the actual output. Reuse valid current-revision evidence when the subject and inputs are unchanged. Another execution must add a distinct claim, changed input or resolution of a failure. Independent testing still executes its required scenarios itself. A planned test is cited by file and line, or reported missing. An acceptance command that is not runnable as written is a setup or guide finding, diagnose and write the command that works within scope.
 
-Run each acceptance check, Done when entries included, by its `Proof route:` line in `## Plan`. A proof that does not run the changed code or read the live system the check names is Weak, never PASS. Examples are expected output copied from the plan or a guide, a fixture that bypasses the change and a test of an unchanged path. A missing route stays missing until its gap closes.
+Run each acceptance check, Done when entries included, by its `Proof route:` line in `## Plan`. A proof that does not run the changed code or read the live system the check names is Weak, never PASS. Examples are expected output copied from the plan or a guide, a fixture that bypasses the change and a test of an unchanged path. A missing route stays missing until its gap closes. The plan's `Live check:` line and any entry routed to it run at the end of `execute-plan`, not here, even when a proof route names the same command.
 
 A probe that always passes is not a probe. Require an observed subject signal before accepting an absence claim. Empty capture without subject activity is missing proof. When setup, capture or fallback could pass without exercising the subject, use a positive control that the check must detect. Require the intended stage and its relevant diagnostic or state for a negative case. A fallback status code needs an assertion on the actual result.
 
@@ -56,9 +56,10 @@ Run each gate `Local gates here` names once after the break-it pass. Earlier che
 
 Before you report this step done, run `ripe` against the task and its acceptance. Say what works for its user and what remains. Missing proof is not done.
 
-Write `## Validation` in the notes file, free-form, with the date, each acceptance check once with PASS, FAIL or Weak, its route and its output, what you drove and saw, the three break-it arms with the `**Security Lens:**` line, and each local gate result. A failed Done when entry is a failed acceptance. Name each Weak proof and missing route under the handoff's Weak line, each with one recommended way to close it. A managed worker merges only after its manager relays the answer to each, also under Night mode. Then continue as `execute-plan` directs.
+Write `## Validation` in the notes file, free-form, with the date, each acceptance check once with PASS, FAIL or Weak, its route and its output, what you drove and saw, the three break-it arms with the `**Security Lens:**` line, and each local gate result. A failed Done when entry is a failed acceptance. Name each Weak proof and missing route under the handoff's Weak line, each with one recommended way to close it. A managed worker merges only after its manager relays the answer to each, also under Hypergrowth. A worker managed by a plot bot also waits for that bot's review of its done result. Then continue as `execute-plan` directs.
 
 ## Rules
 
+- A read-only sweep's subagent call names the cheapest model by default ([swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session)).
 - No remote mutation here. Shipping belongs to `execute-plan`.
 - Source edits here fix only concrete findings from this step, a falsified claim, ineffective proof, uncovered required behavior or a security defect. Apply `prune` to unsupported extras. If a fix would change the plan's approach rather than its code, stop and tell the operator.

@@ -28,6 +28,8 @@ For expected empty output, the guide must check command success and the saved ou
 
 OpenCode checks use a fake `opencode` from `tests/support/opencode_fake.py` and never call a provider. Run `.venv/bin/python -m pytest tests/integration/opencode tests/integration/launch/test_opencode.py tests/unit/threads/test_opencode_occupants.py -q -p no:cacheprovider` for native evidence, the launch line, argument refusal and occupancy. A live OpenCode proof needs the operator's provider reachable and its variable set or referenced in `~/.config/slopmeister/opencode.env`, see [OpenCode](opencode.md#setup).
 
+agy checks use a stand-in binary and a fake store, run `.venv/bin/python -m pytest tests/integration/launch/test_agy.py tests/unit/launch/test_agy_native.py tests/unit/threads/test_agy_occupants.py -q`. A live proof needs a signed-in agy, see [Antigravity CLI](agy.md#setup).
+
 Task notes are ordinary untracked Markdown and can be corrected or selectively updated without a recovery command. Producer results are different. Replay the review's protected task-and-mode result. A candidate-bound result validates the current tree identity before replay and refuses substitution without launching. Shipping keeps no result file, Git and the PR show what shipped, and a rerun of `deliver` never repeats a confirmed write. A permission error or a failed or blocked producer does not authorize another external session, result replacement or alternate state namespace.
 
 ## Run real session QA
@@ -54,8 +56,8 @@ The launcher accepts individual Codex `mcp_servers.<name>.enabled=false` overrid
 
 Selected reads need real sessions, because a scripted model cannot show that a worker reads on the first try. Use a sample plot declaration kept outside the repository that selects `jira-read` and `confluence-read`, with the machine-local sample profile. Run proof sessions with `--proof-for` from a worktree of the pushed branch on each workstation. Each row is one fresh session that runs one `--issue` read and one Confluence page or search read with no human input:
 
-- Codex `gpt-6.2-sol` and `gpt-6.1-terra`, reasoning high.
-- Claude Code `claude-opus-5-5` and `claude-sonnet-5-5`, effort high.
+- Codex, default and light model, reasoning high.
+- Claude Code, default and light model, effort high.
 
 Run all four rows on each workstation. Record the session record and success code only, never provider content. The matrix never runs in `task check` or CI.
 

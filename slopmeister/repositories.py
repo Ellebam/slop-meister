@@ -8,6 +8,7 @@ import shlex
 import subprocess
 
 from slopmeister import removal
+from slopmeister.agy import launch as agy
 from slopmeister.errors import SlopmeisterError
 from slopmeister.install.check import CheckContext, check
 from slopmeister.install.models import InstallRequest
@@ -23,9 +24,13 @@ from slopmeister.install.preflight import git as install_git
 from slopmeister.install.prepare import prepare
 from slopmeister.install.snapshot import source_identity
 from slopmeister.install.workspace import record_push_branch
+from slopmeister.opencode import launch as opencode
 from slopmeister.session import launch_identity
 from slopmeister.session import repositories as saved
 from slopmeister.threads import occupants
+
+# The files each tool reads besides Slopmeister's own configuration.
+FOREIGN = {"agy": agy.FOREIGN, "opencode": opencode.FOREIGN}
 
 
 def validate(repo: Path, name: str, destination: Path) -> Path:
@@ -62,8 +67,8 @@ def preflight(launch) -> None:
     _push_branches(launch)
     if not launch.repositories:
         return
-    if launch.directory or launch.redispatch or launch.abandon or launch.tool == "opencode":
-        raise ValueError("--repository requires a fresh Claude or Codex repository session")
+    if launch.directory or launch.redispatch or launch.abandon:
+        raise ValueError("--repository requires a fresh repository session")
     seen = {str(launch.repo.resolve())}
     names = set()
     primary = launch.repo / ".worktrees" / launch.name
@@ -72,21 +77,51 @@ def preflight(launch) -> None:
         if str(repo) in seen or repo.name in names:
             raise ValueError("duplicate repository or companion name")
         validate(repo, launch.name, primary / saved.DIRECTORY / repo.name)
+        if launch.tool in FOREIGN:
+            # Refused before preparation, the add checks the start commit again.
+            _refuse_foreign(launch.tool, repo, _start(repo))
         prepare(InstallRequest("--preflight", launch.plot, str(repo), None, []))
         seen.add(str(repo))
         names.add(repo.name)
 
 
-def _check_primary(workspace: Path, state: dict) -> None:
+def _check_primary(workspace: Path, state: dict) -> str | None:
+    """The saved tool of a launched primary, None while its first launch prepares it."""
     if not state.get("repository_add") or state.get("session"):
         raise ValueError("add repositories from a prepared primary workspace")
     check(CheckContext(workspace, state["plot"], state["commit"], state["grants"]))
     identity = launch_identity.path(workspace)
-    if (
-        identity.exists()
-        and launch_identity.private_json(identity, "launcher identity").get("tool") == "opencode"
-    ):
-        raise ValueError("OpenCode does not support adding repositories")
+    if not identity.exists():
+        return None
+    return launch_identity.private_json(identity, "launcher identity").get("tool")
+
+
+def _refuse_foreign(tool: str | None, repo: Path, start: str) -> None:
+    """The companion worktree gets exactly this commit, and the session's tool reads it too."""
+    names = FOREIGN.get(tool or "", ())
+    listed = saved.git(repo, "ls-tree", "--name-only", start).splitlines() if start else []
+    # A case variant reaches the tool through the rules path on a case-insensitive filesystem.
+    tracked = {name.casefold() for name in listed}
+    found = [name for name in names if name.casefold() in tracked]
+    if found:
+        raise ValueError(
+            f"{tool} would also load {found[0]} from companion {repo}; "
+            f"use Claude or Codex, see docs/{tool}.md"
+        )
+
+
+def _on_session_branch(workspace: Path, rows: list[dict]) -> None:
+    # Members are saved with the primary's branch, and redispatch requires the session branch.
+    # A first add saves the row read after the live check, so that row is checked as well.
+    branches = {saved.git(workspace, "branch", "--show-current")}
+    if len(rows) == 1:
+        branches.add(rows[0]["branch"])
+    if branches != {workspace.name}:
+        raise ValueError(
+            f"the primary must have its session branch {workspace.name} checked out. "
+            "Record another remote branch with --push-branch instead of switching. "
+            "See plot-session recovery.md, Another branch checked out"
+        )
 
 
 def _refuse_delivery(reason: str, workspace: Path, repo: Path, push: str | None) -> None:
@@ -116,15 +151,12 @@ def _request(workspace: Path, repo: Path, state: dict, push: str | None) -> Inst
     shipping = "deny" if state.get("proof_owner") else policy.get("shipping", "deny")
     # The companion gets the primary's role, so it may hold only the primary's launch authority.
     unattended = target.get("unattended") is True and not state.get("dispatcher")
-    roleless = not (state.get("proof_owner") or state.get("weekly_housekeeping"))
-    standing = unattended and target.get("night_mode") != "off" and roleless
     reason = ""
-    if (policy["commit"], shipping, target.get("service_actions", []), unattended, standing) != (
+    if (policy["commit"], shipping, target.get("service_actions", []), unattended) != (
         state["commit"],
         state["shipping"],
         state.get("service_actions", []),
         state.get("unattended", False),
-        state.get("night_mode", False),
     ):
         reason = "plot permissions changed"
     elif str(root) != state.get("source_root") and state.get("source_identity") != source_identity(
@@ -146,9 +178,12 @@ def _request(workspace: Path, repo: Path, state: dict, push: str | None) -> Inst
     )
 
 
-def _attach(workspace: Path, repo: Path, state: dict, push: str | None) -> dict:
-    _check_primary(workspace, state)
+def _attach(workspace: Path, repo: Path, state: dict, push: str | None, tool: str | None) -> dict:
+    # A launch passes its own tool, because a harvested session's identity can outlive it.
+    saved_tool = _check_primary(workspace, state)
+    tool = tool or saved_tool
     rows = saved.members(workspace)
+    _on_session_branch(workspace, rows)
     for row in rows:
         if row["repository"] != str(repo):
             continue
@@ -176,7 +211,7 @@ def _attach(workspace: Path, repo: Path, state: dict, push: str | None) -> dict:
     state["repositories"] = [*rows, pending]
     path = saved.state_path(workspace)
     saved.save(path, state)
-    member = _create_member(repo, destination, request, state, path)
+    member = _create_member(repo, destination, request, state, tool)
     state["repositories"][-1] = saved.record(destination, member)
     saved.save(path, state)
     return state["repositories"][-1]
@@ -240,16 +275,18 @@ PERMISSION_DEFAULTS = {
     "shipping": None,
     "service_actions": [],
     "unattended": False,
-    "night_mode": False,
 }
 
 
-def _create_member(repo, destination, request, state, path) -> dict:
+def _create_member(repo, destination, request, state, tool) -> dict:
+    # saved.read() bound the state to this workspace.
+    path = saved.state_path(Path(state["worktree"]))
     rows = state["repositories"][:-1]
     branch = rows[0]["branch"]
     start, created = "", False
     try:
         start = _start(repo)
+        _refuse_foreign(tool, repo, start)
         options = (
             ["--no-track", "-b", branch, str(destination), start]
             if start
@@ -292,14 +329,15 @@ def _create_member(repo, destination, request, state, path) -> dict:
         raise
 
 
-def add(workspace: Path, repo: Path, push: str | None = None) -> dict:
+def add(workspace: Path, repo: Path, push: str | None = None, tool: str | None = None) -> dict:
+    """The launch passes its tool, a later add reads the primary's saved tool."""
     reject_git_context()
     workspace = workspace.absolute()
     safe_path(workspace)
     path = saved.state_path(workspace)
     with (path.parent / "repositories.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return _attach(workspace, repo.expanduser().absolute(), saved.read(workspace), push)
+        return _attach(workspace, repo.expanduser().absolute(), saved.read(workspace), push, tool)
 
 
 def main(argv) -> int:

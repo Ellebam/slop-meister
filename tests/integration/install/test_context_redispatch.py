@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from slopmeister.session import launch_identity
+from slopmeister.session import context_meter, launch_identity
 from tests.integration.install.installer_helpers import prepared
 
 SESSION = "00000000-0000-4000-8000-000000000001"
@@ -15,31 +15,26 @@ TOOLS = [(".agents", "codex"), (".claude", "claude")]
 
 
 def _compacted(home: Path, workspace: Path, tool: str, session: str) -> None:
-    """Record a launched session with three native compactions."""
+    """Record a launched session the Context Meter shows with three compactions."""
     launch_identity.write(workspace, (workspace.name, tool, session))
     # Identity has its own home route, independent of the install subprocess environment.
     destination = home / ".local/state/slopmeister/launch" / launch_identity.path(workspace).name
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(launch_identity.path(workspace).read_bytes())
     destination.chmod(0o600)
-    log = (
-        home / ".claude/projects/example" / f"{session}.jsonl"
-        if tool == "claude"
-        else home / ".codex/sessions" / f"rollout-{session}.jsonl"
-    )
-    log.parent.mkdir(parents=True, exist_ok=True)
-    records = (
-        [
-            dict(sessionId=session, cwd=str(workspace), type="system", subtype="compact_boundary")
-            for _ in range(3)
-        ]
-        if tool == "claude"
-        else [
-            {"type": "session_meta", "payload": {"id": session, "cwd": str(workspace)}},
-            *[{"type": "compacted", "payload": {}} for _ in range(3)],
-        ]
-    )
-    log.write_text("".join(json.dumps(r) + "\n" for r in records))
+    # The installed check reads compactions only through the Context Meter's reader.
+    row = {
+        "client": tool,
+        "sessionId": session,
+        "workspace": workspace.name,
+        "model": "example-model",
+        "context": {"current": 1, "peak": 2, "window": 10},
+        "compactions": {"count": 3},
+    }
+    meter = dict(schema=1, available=True, complete=True, live=True, malformed=0, sessions=[row])
+    reader = home / context_meter.FOLDERS[0] / context_meter.PLUGIN / "1.0.0/src/reader.mjs"
+    reader.parent.mkdir(parents=True)
+    reader.write_text(f"console.log({json.dumps(json.dumps(meter))})\n")
 
 
 @pytest.mark.parametrize("native,tool", TOOLS)

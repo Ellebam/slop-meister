@@ -6,25 +6,7 @@
    "path": "dist/claude/CLAUDE.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 2328,
-   "target": 2000,
-   "owner": "maintainer",
-   "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
-  },
-  {
-   "path": "dist/claude/plots/example-app.md",
-   "metric": "loaded_words",
-   "symbol": "__file__",
-   "ceiling": 2302,
-   "target": 2000,
-   "owner": "maintainer",
-   "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
-  },
-  {
-   "path": "dist/claude/plots/example-client.md",
-   "metric": "loaded_words",
-   "symbol": "__file__",
-   "ceiling": 2540,
+   "ceiling": 2253,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
@@ -33,7 +15,7 @@
    "path": "dist/claude/plots/slopmeister.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 3760,
+   "ceiling": 2561,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
@@ -42,25 +24,7 @@
    "path": "dist/codex/AGENTS.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 2326,
-   "target": 2000,
-   "owner": "maintainer",
-   "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
-  },
-  {
-   "path": "dist/codex/plots/example-app.md",
-   "metric": "loaded_words",
-   "symbol": "__file__",
-   "ceiling": 2302,
-   "target": 2000,
-   "owner": "maintainer",
-   "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
-  },
-  {
-   "path": "dist/codex/plots/example-client.md",
-   "metric": "loaded_words",
-   "symbol": "__file__",
-   "ceiling": 2539,
+   "ceiling": 2251,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
@@ -69,7 +33,7 @@
    "path": "dist/codex/plots/slopmeister.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 3760,
+   "ceiling": 2561,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."

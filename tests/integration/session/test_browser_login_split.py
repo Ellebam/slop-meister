@@ -54,7 +54,7 @@ if(fault==='fieldset-box')boxes[1].fieldset=true;
 if(fault==='fieldset-submit')button.fieldset=true;
 global.document={querySelectorAll:s=>s==='*'?[...boxes,button]:s==='#go'?[button]:byId[s]||[],
  elementFromPoint:x=>x>=500?button:boxes[Math.floor(x/20)]};
-const page={url:()=>'https://example.com/mfa',evaluateHandle:async()=>({evaluate:async(fn,step)=>fn(document,step)})};
+const page={on(){},off(){},mainFrame(){return this},url:()=>'https://example.com/mfa',evaluateHandle:async()=>({evaluate:async(fn,step)=>fn(document,step)})};
 operate([page],request).then(result=>{
  const out=JSON.stringify({result,clicks,events,submitted:atClick===request.code,
   left:boxes.filter(b=>b.stored).length});
@@ -102,7 +102,7 @@ def run(monkeypatch, sizes, selectors, fault="none"):
 def test_a_split_code_is_entered_per_box_submitted_and_emptied(monkeypatch, sizes):
     selectors = [f"#d{i}" for i in range(len(sizes))]
     data = run(monkeypatch, sizes, selectors)
-    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED"}
+    assert data["result"] == {"result": "BROWSER_LOGIN_SUBMITTED", "posts": []}
     assert data["clicks"] == 1 and data["submitted"], "every box must hold its share at the click"
     assert data["left"] == 0, "every box must be empty afterwards"
 
@@ -165,7 +165,7 @@ global.location={origin:'https://example.com',pathname:'/mfa'};
 const nodes={'*':[...boxes,button],'#d0':[boxes[0]],'#d1':[boxes[1]],'#go':[button]};
 global.document={querySelectorAll:s=>nodes[s]||[],elementFromPoint:x=>x>=500?button:boxes[Math.floor(x/20)]};
 const cdp={send:async()=>({targetInfo:{targetId:'T1'}}),detach:async()=>{}};
-const page={context:()=>({newCDPSession:async()=>cdp}),url:()=>'https://example.com/mfa',
+const page={on(){},off(){},mainFrame(){return this},context:()=>({newCDPSession:async()=>cdp}),url:()=>'https://example.com/mfa',
  evaluateHandle:async()=>({evaluate:async(fn,step)=>
   step.mode==='submit'?new Promise(()=>{}):fn(document,step)})};
 process.on('exit',()=>fs.writeFileSync(__dirname+'/out.json',JSON.stringify({

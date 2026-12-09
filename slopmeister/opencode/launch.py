@@ -9,12 +9,42 @@ from pathlib import Path
 from slopmeister import paths
 from slopmeister.launch import model
 from slopmeister.launch.model import BROKER_MARK, NOTICE_VARIABLE, Delivery, Launch, Stop, shq
+from slopmeister.launch.target import foreign_found, gated_commands
 from slopmeister.opencode import native
 from slopmeister.opencode.fetch import command as fetch_command
 from slopmeister.removal import SCRATCH
 from slopmeister.threads import occupants
 
 SESSION_POLL = 60
+# OpenCode appends a project's agent permissions after the launch rules, and the last matching
+# rule wins, so a project `"*": "allow"` would lift every launch deny.
+FOREIGN = ("opencode.json", "opencode.jsonc", ".opencode")
+# OpenCode's own agents that run shell commands.
+AGENTS = ("build", "plan", "general", "explore")
+
+
+def quoted_forms(rule: str, literal: tuple[str, ...] = ()) -> list[str]:
+    """OpenCode matches a command with its quotes, so `git 'push'` misses `git push`. Each word
+    also gets a form whose `?` matches a quote. A `*` already matches an opening quote."""
+    forms = [""]
+    for word in rule.split(" "):
+        if word == "*" or word in literal:
+            options = [word]
+        elif word.endswith("*"):
+            options = [word, f"?{word}"] if not word.startswith("*") else [word]
+        else:
+            options = [word, f"{word}?" if word.startswith("*") else f"?{word}?"]
+        forms = [f"{form} {option}".lstrip() for form in forms for option in options]
+    return forms
+
+
+def require(launch: Launch) -> None:
+    """Runs before anything is prepared, so a refusal leaves no workspace behind."""
+    if found := foreign_found(launch, FOREIGN):
+        raise model.die(
+            f"OpenCode would also load {found[1]} from {found[0]}, whose rules can lift "
+            "Slopmeister's denies; use Claude or Codex, see docs/opencode.md"
+        )
 
 
 def environment(launch: Launch) -> str:
@@ -26,9 +56,31 @@ def environment(launch: Launch) -> str:
         **native.permission(launch.unattended),
         "external_directory": {f"{g}/*": "allow" for g in granted},
     }
+    # OpenCode refuses what Claude and Codex ask for in a denied plot. The last matching key
+    # wins, and these follow every allow.
+    bash = rules["bash"]
+    # Keep the GitHub rule order. Only literal method and GET words open an explicit read
+    # exception. Quoting those words would also grow the repeated maps past Linux's exec limit.
+    github = {
+        form: value
+        for rule, value in bash.items()
+        if rule.startswith("gh api ") and rule != "gh api *"
+        for form in quoted_forms(rule, literal=("--method", "-X", "GET"))
+    }
+    gated = dict.fromkeys(
+        (form for rule in gated_commands(launch) for form in quoted_forms(rule)), "deny"
+    )
+    guarded = github | gated
+    rules["bash"] = {k: v for k, v in bash.items() if k not in guarded} | guarded
+    # A configured agent's rules follow the top-level ones, also from the operator's own files,
+    # and the inline configuration merges last, so each agent that runs commands repeats them.
+    agents = {name: {"permission": {"bash": guarded}} for name in AGENTS} if guarded else {}
     # The Claude fallback is off, so the global rules come from the copy home install writes.
     rules_file = str(Path.home() / ".codex/AGENTS.md")
-    config = json.dumps({"permission": rules, "instructions": [rules_file]}, separators=(",", ":"))
+    config = json.dumps(
+        {"permission": rules, "agent": agents, "instructions": [rules_file]},
+        separators=(",", ":"),
+    )
     wt = shq(str(launch.wt))
     # The shell may name another vault than the one this launch granted.
     vault = "".join(shq(value) + " " for value in paths.vault_env(launch.vault))

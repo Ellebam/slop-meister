@@ -2,6 +2,8 @@
 
 The operator decides which review inputs may be sent to which providers. The policy below is an example for recording that decision. It grants no consent until the operator adopts it. For an authorized review, carry the actual inputs, destination and existing consent into its execution justification.
 
+Whenever Antigravity (`agy`) is installed, [council](../src/skills/council/SKILL.md) includes it automatically across every plot (as long as `useG1Credits` stays off), and on-request `agy` reviews also send inputs to Google. Treat Google through `agy` as a covered read-only review destination before installing `agy`. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
+
 [Overview](../README.md) · [Review procedure](../src/skills/cross-tool-review/SKILL.md)
 
 ## Configure the deciding layer
@@ -76,6 +78,6 @@ If the supported configuration cannot produce the required behavior, keep accept
 
 ## Replacement boundary
 
-The generated per-session Claude and Codex rules allow the ordinary `review review` command only through the expanded absolute `bin/slopmeister` in the launcher's saved `source_root`. The executable, not just the subcommand, must match the delivered allow. The reviewed checkout's binary, a relative path and a raw client do not inherit it. Keep the process working directory and `--cwd` at the reviewed checkout. Claude runs without a Bash sandbox, so the command reaches the reviewer and result store directly and still passes through the narrow allow rule. Both clients also allow `review replace` through the same executable. The `cross-tool-review` replacement rule decides when it may run: a fresh result the operator orders, or the first replacement of a task and mode whose result covers an earlier subject. A second replacement needs the operator's consent. Replacement removes one exact result and launches nothing. Direct state writes remain outside routine workspace permissions.
+The generated per-session Claude and Codex rules allow the ordinary `review review` command only through the expanded absolute `bin/slopmeister` in the launcher's saved `source_root`. The executable, not just the subcommand, must match the delivered allow. The reviewed checkout's binary, a relative path and a raw client do not inherit it. Keep the process working directory and `--cwd` at the reviewed checkout. Claude runs without a Bash sandbox, so the command reaches the reviewer and result store directly and still passes through the narrow allow rule. Both clients also allow `review replace` through the same executable. The `cross-tool-review` replacement rule decides when it may run. Replacement removes one exact result and launches nothing. Direct state writes remain outside routine workspace permissions.
 
 Live proof must exercise ordinary prompt-free review, replay and prompt-free exact replacement in fresh Claude and Codex sessions. An unattended caller can prove that path. It cannot prove consumption of an automatic approval policy. Approval-policy consumption and the replacement boundary may be claimed only for the tools and implementations whose probe evidence is retained.

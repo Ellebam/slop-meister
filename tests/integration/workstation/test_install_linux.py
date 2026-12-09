@@ -122,3 +122,23 @@ def test_a_failed_service_step_is_named_and_fails_the_install(tmp_path, failing)
     assert result.returncode != 0
     assert f"NOT set up, this step failed: {failing}" in result.stdout
     assert "systemd unit(s) not set up: claude-remote-control" in result.stderr
+
+
+def test_both_hosts_install_the_bots(tmp_path):
+    """Bug: a bot is installed on the Mac only, so it starts from nothing on the other host."""
+    home, bin_dir = machine(tmp_path)
+    assert linux(home, bin_dir, "install", "--all").returncode == 0
+    (tmp_path / "mac").mkdir()
+    mac_home, mac_bin = machine(tmp_path / "mac")
+    assert workstation(mac_home, mac_bin, "install", "--all").returncode == 0
+    bots = [entry for entry in manifest.COMMON if entry.destination.startswith(".orca/bots/")]
+    rendered = [soul.parent.name for soul in (ROOT / "dist/orca/bots").glob("*/SOUL.md")]
+    assert rendered
+    assert {entry.destination for entry in bots} == {
+        f"{manifest.BOTS}/{name}/{file}"
+        for name in rendered
+        for file in ("SOUL.md", ".claude/settings.json")
+    }
+    for entry in bots:
+        for host in (home, mac_home):
+            assert (host / entry.destination).read_bytes() == entry.expected(host)

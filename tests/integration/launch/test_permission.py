@@ -10,7 +10,6 @@ import pytest
 from slopmeister.install.roles import (
     HOUSEKEEPING,
     HOUSEKEEPING_EXCEPTION,
-    NIGHT_STANDING_EXCEPTION,
     PROOF_OWNER_EXCEPTION,
     PROOF_SOFT_DENY,
     WEEKLY,
@@ -63,6 +62,33 @@ def test_declared_permission_reaches_native_policy_without_blocking_operator_git
             assert paragraph in (worktree / agreement).read_text()
 
 
+@pytest.mark.parametrize("acceptance", [None, "by-risk", "fast"])
+def test_declared_hypergrowth_acceptance_reaches_the_session_rules(tmp_path, acceptance):
+    """Bug: a plot's acceptance never reaches its sessions, or a typo launches on a default."""
+    world = machine(tmp_path)
+    values = {"acceptance": acceptance} if acceptance else {}
+    plots = declare(tmp_path / "plots-declared", "example-client", "inject", **values)
+    repo = target(tmp_path / "repo")
+    result = launch(
+        world,
+        str(repo),
+        "example-client",
+        "example-client-worker",
+        ok=acceptance != "fast",
+        **{"PLOT_DECLARATIONS": str(plots)},
+    )
+    if acceptance == "fast":
+        assert (
+            "example-client/plot.toml: hypergrowth.acceptance: required string, expected proof"
+            in (result.stderr)
+        )
+        assert not (repo / ".worktrees").exists()
+        return
+    line = f"Hypergrowth acceptance for this plot is {acceptance or 'proof'},"
+    for agreement in ("AGENTS.md", "CLAUDE.md"):
+        assert line in (repo / ".worktrees/example-client-worker" / agreement).read_text()
+
+
 SEND = "/usr/bin/orca-ide terminal send"
 
 
@@ -99,7 +125,7 @@ def test_worker_role_reaches_both_tools_and_survives_redispatch(tmp_path, direct
 @pytest.mark.parametrize("role", ["", "--weekly-update", "--weekly-housekeeping"])
 def test_weekly_authority_comes_only_with_its_flag_and_survives_redispatch(tmp_path, role):
     """Bug: a worker gets a weekly role's authority by default or from the other weekly flag,
-    or a redispatch drops it. The standing Night mode grant needs the unattended opt-in."""
+    or a redispatch drops it."""
     for limit in ("--force only after", "no merge, force push, terminal input", "no answer to"):
         assert limit in HOUSEKEEPING_EXCEPTION
     world = machine(tmp_path)
@@ -127,8 +153,6 @@ def test_weekly_authority_comes_only_with_its_flag_and_survives_redispatch(tmp_p
             assert (agreement in text) is (flag == role)
             if exception:
                 assert (exception in access["autoMode"]["allow"]) is (flag == role)
-        night = NIGHT_STANDING_EXCEPTION in access["autoMode"]["allow"]
-        assert night is (role != "--weekly-housekeeping")
     # The four actions, in order, as numbered lines of the delivered text.
     assert [line.split(".")[0] for line in HOUSEKEEPING.splitlines()[1:5]] == list("1234")
     assert HOUSEKEEPING.splitlines()[5].startswith("End with one done report")
@@ -142,7 +166,7 @@ def assert_role_and_peer_delivery(worktree):
         text = (worktree / agreement).read_text()
         assert DELIVERED_MARKS[0] in text
         assert "Peer messages use the plot-session skill's communicate.md" in text
-        assert "The launcher prepares your own local task inbox before the model starts" in text
+        assert "The launcher prepares your local task inbox before the model starts" in text
         assert "check to read and process message bodies" in text
         assert (worktree / native / "skills/plot-session/communicate.md").read_bytes() == (
             ROOT / f"dist/{tool}/skills/plot-session/communicate.md"

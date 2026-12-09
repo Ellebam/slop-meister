@@ -19,6 +19,7 @@ class InstallRequest:
     weekly_housekeeping: bool = False
     push_branch: str | None = None
     refresh: bool = False
+    restore: bool = True
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class PayloadContext:
     permission: str
     directory: bool
     shipping: str = "deny"
+    acceptance: str = "proof"
 
 
 @dataclass(frozen=True)

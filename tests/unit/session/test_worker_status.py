@@ -17,9 +17,16 @@ B = monitor.Worker("linux", "/opt/task-b", "b", 0, NOW - monitor.STALL)
 CHAT = "chat-a"
 
 
+@pytest.fixture(autouse=True)
+def no_meter(monkeypatch):
+    """No test reads this machine's Context Meter or reaches a paired host."""
+    monkeypatch.setattr(monitor.context_meter, "read", lambda host: None)
+
+
 def observation(worker, *, work=None, notes=None, response=None, completed=None):
     return {
         "workspace": worker.workspace,
+        "tool": "claude",
         "live": True,
         "orcaSessionId": worker.session,
         "workAt": work,

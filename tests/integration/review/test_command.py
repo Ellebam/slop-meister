@@ -12,6 +12,7 @@ from slopmeister.review.command import (
     build_review_command,
     cleanup_schema_file,
 )
+from slopmeister.review.process import codex_child_env
 from slopmeister.review.prompt import ReviewTarget
 from slopmeister.review.schema import (
     ReviewDirection,
@@ -127,6 +128,18 @@ def test_codex_reviewer_disables_the_workspace_mcp_servers(tmp_path):
     assert "hunter2" not in " ".join(argv)
 
 
+def test_codex_reviewer_disables_the_mcp_servers_of_its_profile(tmp_path):
+    """Bug: the reviewer ran the selected profile's servers, which a review has no authority for."""
+    (tmp_path / "profile").mkdir()
+    (tmp_path / "profile/config.toml").write_text('[mcp_servers.profile_tool]\ncommand="tool"\n')
+    env = {"CODEX_HOME": str(tmp_path / "profile"), "HOME": str(tmp_path)}
+    argv = build_review_command(
+        ReviewDirection.CLAUDE_TO_CODEX, ReviewTarget("x", str(tmp_path)), config=CONFIG, env=env
+    )
+    Path(argv[argv.index("--output-schema") + 1]).unlink(missing_ok=True)
+    assert 'mcp_servers={"profile_tool"={enabled=false,command="disabled"}}' in argv
+
+
 def test_build_command_uses_allowlisted_argv_and_tester_capabilities():
     target = ReviewTarget(prompt="Review this diff.")
     codex_argv = build_review_command(ReviewDirection.CLAUDE_TO_CODEX, target, config=CONFIG)
@@ -169,8 +182,11 @@ def test_the_codex_reviewer_keeps_approvals_without_bypass_mode():
     assert 'sandbox_mode="danger-full-access"' in settings
 
 
-@pytest.mark.parametrize("direction", list(ReviewDirection))
-def test_read_dirs_reach_only_claude_as_literal_arguments(tmp_path, direction):
+REVIEWERS = {tool: ReviewDirection(f"claude-to-{tool}") for tool in ("claude", "codex", "agy")}
+
+
+@pytest.mark.parametrize("direction", REVIEWERS.values())
+def test_read_dirs_reach_claude_and_agy_only_as_literal_arguments(tmp_path, direction):
     """Extra input paths must not become shell fragments or writable Codex roots."""
     directories = [tmp_path / "with spaces", tmp_path / "$(touch injected);*--tools=Bash"]
     for directory in directories:
@@ -179,17 +195,20 @@ def test_read_dirs_reach_only_claude_as_literal_arguments(tmp_path, direction):
         "Read named files.", str(tmp_path), read_dirs=tuple(str(p) for p in directories)
     )
     argv = build_review_command(direction, target, config=CONFIG)
+    resolved = [str(p.resolve()) for p in directories]
     try:
-        if direction == ReviewDirection.CODEX_TO_CLAUDE:
+        if direction.reviewer == "claude":
             assert argv.count("--add-dir") == 1
-            values = argv[argv.index("--add-dir") + 1 :]
-            assert values == [str(p.resolve()) for p in directories]
+            assert argv[argv.index("--add-dir") + 1 :] == resolved
             assert argv[argv.index("--tools") + 1] == "Bash,Read,Grep,Glob"
             assert argv[argv.index("--permission-mode") + 1] == "auto"
             assert all(
                 flag in argv
                 for flag in ("--restricted", "--strict-mcp-config", "--no-session-persistence")
             )
+        elif direction.reviewer == "agy":
+            assert [argv[i + 1] for i, part in enumerate(argv) if part == "--add-dir"] == resolved
+            assert argv[argv.index("--mode") + 1] == "plan" and "--sandbox" in argv
         else:
             assert "--add-dir" not in argv
             assert 'approval_policy="on-request"' in argv
@@ -197,7 +216,7 @@ def test_read_dirs_reach_only_claude_as_literal_arguments(tmp_path, direction):
         cleanup_schema_file(argv)
 
 
-@pytest.mark.parametrize("direction", list(ReviewDirection))
+@pytest.mark.parametrize("direction", [REVIEWERS["claude"], REVIEWERS["codex"]])
 def test_check_target_reaches_its_guide_and_asks_for_scenarios(tmp_path, direction):
     """Claude's restricted file tools reach only granted roots, the check root holds the guide."""
     root = tmp_path / "run-one"
@@ -207,7 +226,7 @@ def test_check_target_reaches_its_guide_and_asks_for_scenarios(tmp_path, directi
     )
     argv = build_review_command(direction, target, config=CONFIG)
     try:
-        if direction == ReviewDirection.CODEX_TO_CLAUDE:
+        if direction.reviewer == "claude":
             assert argv[argv.index("--add-dir") + 1 :] == [str(root)]
             schema = json.loads(argv[argv.index("--json-schema") + 1])
         else:
@@ -218,3 +237,22 @@ def test_check_target_reaches_its_guide_and_asks_for_scenarios(tmp_path, directi
         assert {"scenarios", "guide_findings"} <= set(schema["required"])
     finally:
         cleanup_schema_file(argv)
+
+
+def test_a_relative_codex_store_reaches_the_reviewer_as_the_profile_it_was_read_from(
+    tmp_path, monkeypatch
+):
+    """Bug: a relative CODEX_HOME disabled the servers of one profile and the reviewer, run in
+    the review folder, loaded another."""
+    for folder, server in (("lead", "lead_tool"), ("review", "review_tool")):
+        (tmp_path / folder / "profile").mkdir(parents=True)
+        (tmp_path / folder / "profile/config.toml").write_text(
+            f'[mcp_servers.{server}]\ncommand="tool"\n'
+        )
+    monkeypatch.chdir(tmp_path / "lead")
+    env = codex_child_env({"CODEX_HOME": "profile", "HOME": str(tmp_path)})
+    assert env["CODEX_HOME"] == str(tmp_path / "lead/profile")
+    target = ReviewTarget("x", str(tmp_path / "review"))
+    argv = build_review_command(ReviewDirection.CLAUDE_TO_CODEX, target, config=CONFIG, env=env)
+    Path(argv[argv.index("--output-schema") + 1]).unlink(missing_ok=True)
+    assert 'mcp_servers={"lead_tool"={enabled=false,command="disabled"}}' in argv

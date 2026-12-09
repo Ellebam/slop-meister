@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from slopmeister.install.roles import BYPASS, NIGHT_STANDING, TERMINAL_INPUT
+from slopmeister.install.roles import BYPASS, TERMINAL_INPUT
 from tests.integration.install.installer_helpers import git_result
 from tests.integration.launch.helpers import (
     ROOT,
@@ -69,7 +69,7 @@ def test_directory_session_prepared(tmp_path, tool):
                 f"Use {vault_command} commit for named vault commits.\n"
                 f"Check a vault note before you edit it with {vault_command.parent}/vaultgit "
                 "status --porcelain --untracked-files=all -- <path>.\n"
-                f"{TERMINAL_INPUT}\n{BYPASS}\n{NIGHT_STANDING}\n"
+                f"{TERMINAL_INPUT}\n{BYPASS}\n"
             ).encode()
         )
     assert not any((session / name).exists() for name in ("CLAUDE.local.md", "AGENTS.override.md"))

@@ -44,12 +44,20 @@ def test_stale_kickoff_pairs_pruned(tmp_path, monkeypatch, capsys):
         quoted = str(workspace).replace("'", "'\\''")
         (launch.state_dir / f"{name}.md").write_text("k\n")
         (launch.state_dir / f"{name}.orca").write_text("term_1\n")
+        (launch.state_dir / f"{name}.agy.jsonl").write_text("{}\n")
+        (launch.state_dir / f"{name}.opencode.jsonl").write_text("{}\n")
         (launch.state_dir / f"{name}.command").write_text(
             f"#!/bin/zsh -l\ncd '{quoted}' && exec tool\n"
         )
     kickoff.prune(launch)
     kept = sorted(path.name for path in launch.state_dir.iterdir())
-    assert kept == ["live.command", "live.md", "live.orca"]
+    assert kept == [
+        "live.agy.jsonl",
+        "live.command",
+        "live.md",
+        "live.opencode.jsonl",
+        "live.orca",
+    ]
     assert not launch_identity.path(tmp_path / "gone").exists()
     assert launch_identity.path(live).read_text() == "live"
     assert "pruned 1 stale kickoff and command file pairs" in capsys.readouterr().out

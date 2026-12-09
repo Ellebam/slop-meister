@@ -10,7 +10,7 @@ The Task interface is `task workspace:remove -- <path> [--force] [--self] [--sto
 
 ## Session endings
 
-Claude Code and Codex use these same paths on macOS and Linux. A slot adds resource release. Companions are removed before the primary. A directory session uses both `--self` entries with its own directory as the path.
+Claude Code, Codex, `agy`, and OpenCode share these paths on macOS and Linux. Slots add resource release, and companions go before the primary. Directory sessions use both `--self` entries with their own path.
 
 | Entry and state | Result |
 |---|---|
@@ -37,9 +37,9 @@ The path must be one direct child of a main repository's `.worktrees/` or of `PL
 
 External removal of a slot workspace is refused with its named `slot:down` command. A calling worker uses the shared `--self` entry, which checks its allocation and any check lease before stopping it. The local allocation file or the selected workspace's saved allocation flag identifies it. A missing file still needs its slot number. Unrelated global slot records do not identify this workspace. An occupying worker or failed process inspection also refuses removal. An active or unreadable surviving Git-metadata issue association refuses removal. A worker-written local receipt cannot release that claim. Harvest or abandon that task first. `--force` overrides none of these checks or a Git worktree lock.
 
-Removal ignores untracked and ignored files. Git checks a registered worktree for uncommitted tracked changes. So does submodule staged work or a commit or stash on no remote branch, also after deinit or in a reflog. Use `--force` only to confirm that loss. A detached HEAD also needs confirmation, as removal can orphan its commits. A registered worktree with a missing or inconsistent Git link refuses as unreadable. For a missing link, run the printed `git -C <repo> worktree repair` and retry. Never prune claim or lock metadata to bypass a refusal. A live foreign Git link is not a forgotten local worktree. Remove nested linked worktrees separately so their records and claims survive. Nested repositories also refuse with uncommitted changes, a stash or an unreadable database, or where their checkout may lie outside or their folder lacks the original tracked files unchanged. Removal refuses a nested repository that names its own Git filter command, and the workspace itself only without `--force`.
+Removal ignores untracked and ignored files. Git checks a registered worktree for uncommitted tracked changes. So does submodule staged work or a commit or stash on no remote branch, also after deinit or in a reflog. Use `--force` only to confirm that loss. A detached HEAD also needs confirmation, as removal can orphan its commits. A registered worktree with a missing or inconsistent Git link refuses as unreadable. For a missing link, run the printed `git -C <repo> worktree repair` and retry. Never prune claim or lock metadata to bypass a refusal. A live foreign Git link is not a forgotten local worktree. Remove nested linked worktrees separately so their records and claims survive. Nested repositories refuse with uncommitted changes, a stash, an unreadable database, a possible outside checkout or missing or edited tracked files. For unreadable databases in a `pyvenv.cfg` virtual environment, the check uses the index and skips refs. Removal refuses a nested repository that names its own Git filter command, and the workspace itself only without `--force`. Claude Code's edit snapshots in `.slopmeister-tmp/claude-<uid>/bash-edit-diff/` go unless they serve a checkout outside.
 
-A refusal preserves the directory and registration, listing up to eight paths and counting the rest. A tracked file hidden by Git's assume-unchanged or skip-worktree flag counts too, except a launcher copy that still matches its launch record and a path that sparse checkout leaves out. Directory sessions skip only the tracked-change check.
+A refusal preserves the directory and registration, listing up to eight paths and counting the rest. A tracked file hidden by Git's assume-unchanged or skip-worktree flag counts too, except a launcher copy or folder matching its launch record and a path that sparse checkout leaves out. Directory sessions skip only the tracked-change check.
 
 Git removes the worktree, then the command deletes the rest. Only directories inside the selected tree gain owner write permission. The [delivered service-action lock](service-actions.md) stays unchanged. If Git refuses and still registers the workspace, recursive deletion does not start. After a Git worktree is gone, the command makes Orca forget it, as [Orca's sidebar](#orcas-sidebar) describes.
 
@@ -51,7 +51,7 @@ The only sweep is the [weekly housekeeping](weekly-sessions.md). Orca trash cont
 
 ## Orca's sidebar
 
-Orca keeps a worktree record after its directory is gone when a tab, saved layout or visit refers to it, so every removed worker would stay in the sidebar with a missing icon. Orca's CLI cannot forget such a record, because `orca worktree rm` looks the worktree up with `worktree show` first, and that lookup fails for a missing path. The runtime fallback that resolves a saved record is reachable only from Orca's own clients.
+Orca keeps a worktree record after its directory is gone when a tab, saved layout or visit refers to it, so every removed worker would stay in the sidebar with a missing icon. Orca's CLI cannot forget such a record, because `orca worktree rm` looks the worktree up with `worktree show` first, and that lookup fails for a missing path.
 
 Slopmeister therefore puts an empty detached checkout back at the removed path with `git worktree add --detach --no-checkout`, waits until Orca sees it and removes it through `orca worktree rm --worktree id:<repo id>::<path> --force`. Git refuses a path that exists or that it still lists, so a live worktree is never touched. A detached checkout has no branch, so Orca deletes no branch. Orca's CLI removal runs no `orca.yaml` archive hook without `--run-hooks`. Orca also drops its saved tabs and layout for that worktree, and it removes a `pr-*` fork remote that Orca itself created once no workspace uses it. It never removes `origin` or `upstream`.
 
@@ -77,7 +77,7 @@ After an operator-ordered harvest concludes that a worktree is unfinished, save 
 HARVEST_REPORT
 ```
 
-Run outside the tool's sandbox. The delivered permission binds the saved executable and the session's own workspace. Claude matches the exact spelling. Codex matches it as a prefix, so the command itself rejects trailing arguments after `--`. This entry covers only the delivered spelling. Stop-only requires `--self` and refuses `--force`.
+Run outside the tool's sandbox. The delivered permission binds the saved executable and the session's own workspace. Claude matches the exact spelling. Codex matches it as a prefix, so the command itself rejects trailing arguments after `--`. Stop-only requires `--self` and refuses `--force`.
 
 The sole calling worker is identified before detachment and checked again by process ID and birth identity before shutdown. A different caller, a nested reviewer, another occupant, a replacement worker or failed inspection refuses the stop. The existing shutdown closes that worker and its recorded descendants. Finished worktree and slot self-cleanup use the same identity check.
 

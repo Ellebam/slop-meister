@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from slopmeister.install.roles import BYPASS, NIGHT_STANDING, TERMINAL_INPUT
+from slopmeister.install.roles import BYPASS, TERMINAL_INPUT
 from tests.integration.launch.helpers import ROOT, executable, launch, machine, target
 from tests.support.repos import GIT_ENV, git
 
@@ -37,7 +37,7 @@ def test_prepared_worktree_is_clean_untracked_and_rooted(tmp_path):
         grants = delivered[len(render) :]
         assert b"commit permission for this plot is allow" in grants
         assert b"shipping permission for this session is allow" in grants
-        assert grants.endswith(vault + f"{TERMINAL_INPUT}\n{BYPASS}\n{NIGHT_STANDING}\n".encode())
+        assert grants.endswith(vault + f"{TERMINAL_INPUT}\n{BYPASS}\n".encode())
     upstream = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "example-app-wt1@{upstream}"],
         capture_output=True,

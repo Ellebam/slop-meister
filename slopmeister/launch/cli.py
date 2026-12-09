@@ -14,6 +14,7 @@ import traceback
 import uuid
 
 from slopmeister import repositories
+from slopmeister.agy import launch as agy
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import (
     account_resume,
@@ -32,6 +33,7 @@ from slopmeister.launch import (
     workspace,
 )
 from slopmeister.launch.model import Delivery, Launch, Stop, die, plain, shq
+from slopmeister.opencode import launch as opencode
 from slopmeister.session import launch_identity
 from slopmeister.threads import occupants
 
@@ -47,6 +49,14 @@ def _validate(argv: Sequence[str], worktree_file: str = "") -> Launch:
     return _reload_target(launch) if launch.reload else _launch_target(launch, argv, worktree_file)
 
 
+def _admit_tool(launch: Launch) -> None:
+    """Local admission runs before the issue claim takes its lock or reads the tracker."""
+    if launch.tool == "agy" and not launch.abandon:
+        agy.require(launch)
+    if launch.tool == "opencode" and not launch.abandon:
+        opencode.require(launch)
+
+
 def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> Launch:
     arguments.check_model(launch)
     target.policy(launch)
@@ -57,8 +67,10 @@ def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> L
     target.owners(launch)
     target.declaration(launch)
     target.repository(launch)
+    target.saved_tool(launch)
     repositories.preflight(launch)
     target.sources(launch)
+    _admit_tool(launch)
     issue.associate(launch)
     issue.claim(launch)
     issue.require_managed_abandon(launch)
@@ -109,11 +121,6 @@ def _stopped(launch: Launch) -> None:
         raise die(f"--resume cannot record the stop: {error}") from error
 
 
-def _spared(launch: Launch) -> None:
-    if not account_resume.spared(closure.census(closure.Closure(launch)), launch.resume or ""):
-        raise die("--resume refused: another agent runs in the workspace, inspect it")
-
-
 def _redispatch(launch: Launch) -> None:
     workspace.adopt(launch, private_scratch=True)
     target.saved_roles(launch)
@@ -122,9 +129,6 @@ def _redispatch(launch: Launch) -> None:
     if os.environ.get("PLOT_SESSION_NO_LAUNCH") != "1":
         # Every preflight runs before closure, so a failed one leaves the predecessor running.
         native_check.check(launch)
-        if launch.resume:
-            # Last before closure, so an agent started during the preflight is seen too.
-            _spared(launch)
         closure.close(launch)
         if target.name_lookup(launch):
             raise die(
@@ -148,7 +152,7 @@ def _prepare(launch: Launch) -> None:
         workspace.prepare_worktree(launch)
         for repo in launch.repositories:
             push = launch.push_branches.get(str(Path(repo).expanduser().resolve()))
-            repositories.add(launch.wt, Path(repo), push)
+            repositories.add(launch.wt, Path(repo), push, launch.tool)
     if launch.wt_file:
         shutil.copyfile(launch.wt_file, launch.wt / launch.wt_file_name)
     kickoff.prune(launch)
@@ -212,6 +216,15 @@ def _finish_delivery(launch: Launch, delivery: Delivery) -> None:
     issue.confirm(launch)
 
 
+def _slot_setup(launch: Launch, prepared: Prepared) -> None:
+    prepared(launch)
+    if launch.tool == "claude":
+        # A slot's stack setup can take minutes, so the worker starts on the account selected
+        # after it, and that store trusts the worktree.
+        workspace.claude_store(launch)
+        workspace.trust_write(launch)
+
+
 def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
     if launch.reload:
         workspace.reload(launch)
@@ -227,7 +240,7 @@ def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
         launch.run_file.unlink(missing_ok=True)
     _prepare(launch)
     if prepared:
-        prepared(launch)
+        _slot_setup(launch, prepared)
     # A resume keeps the confirmed identity, so a failed start leaves the stop visible.
     launch.session_id = launch.resume or str(uuid.uuid4())
     if not launch.resume:

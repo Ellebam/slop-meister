@@ -58,6 +58,8 @@ Use page input only for reading, such as searching or filtering. Do not save a p
 
 After submission, check a known authenticated control or the requested non-secret result with `snapshot`, `find` or a narrow `eval`. A read error is not permission to repeat a submission. Correct a read-only syntax or selector error, or repeat a read up to twice if the page is navigating. Stop if the result remains unknown.
 
+Use the [submit report](login.md#submit-report) to distinguish an HTTP refusal from a connection failure. Use the guarded `snapshot` for visible error text.
+
 ```sh
 python3 <entry> run <state> eval '() => ({path: location.pathname, passwordFieldPresent: !!document.querySelector("input[type=password]")})'
 ```

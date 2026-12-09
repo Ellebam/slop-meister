@@ -243,15 +243,20 @@ def _new_receipt(ctx: github.Repository, operation: Initialization, previous: di
     }
 
 
-def preflight(ctx: github.Repository, operation: Preflight) -> None:
+def preflight(ctx: github.Repository, operation: Preflight) -> bool:
+    """True only for a closed issue's own redispatch, which writes nothing to the tracker."""
     number, workspace = operation.number, operation.workspace
     if other_owners(ctx, number, workspace):
         raise ValueError("issue already has another preserved worker")
     item = github.remote_issue(ctx, number)
+    saved = _saved(ctx, operation)
     if item["state"] != "open":
+        # The worker of a closed issue may still finish its handoff, but no fresh launch may start.
+        if saved is not None:
+            return True
         raise ValueError("issue is closed")
-    if _known_redispatch(ctx, operation, item):
-        return
+    if _known_redispatch(saved, item):
+        return False
     if not operation.redispatch and github.CLAIM in github.labels(item):
         raise ValueError("issue is already claimed")
     row = next(
@@ -263,19 +268,27 @@ def preflight(ctx: github.Repository, operation: Preflight) -> None:
         raise ValueError("issue ownership is unknown; inspect before dispatch")
     if row["blocked"]:
         print("issue is blocked; proceeding with explicitly requested dispatch", file=sys.stderr)
+    return False
 
 
-def _known_redispatch(ctx: github.Repository, operation: Preflight, item: dict) -> bool:
-    workspace, number = operation.workspace, operation.number
+def _saved(ctx: github.Repository, operation: Preflight) -> dict | None:
+    """The redispatched worker's own receipt, which must name this issue."""
+    workspace = operation.workspace
     if (
         not operation.redispatch
         or not workspace.exists()
         or not evidence.receipt_path(workspace).exists()
     ):
-        return False
+        return None
     _, _, saved = evidence.workspace_record(workspace, ctx.plot)
-    if saved["issue"] != number:
+    if saved["issue"] != operation.number:
         raise ValueError("redispatch issue differs from its saved association")
+    return saved
+
+
+def _known_redispatch(saved: dict | None, item: dict) -> bool:
+    if saved is None:
+        return False
     if saved["phase"] == "claimed" and github.CLAIM in github.labels(item):
         return True
     if github.CLAIM in github.labels(item):

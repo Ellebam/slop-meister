@@ -62,8 +62,8 @@ def test_store_follows_orcas_rule(homes, monkeypatch, selection, env, expected):
     assert paths.claude_store(homes) == (homes / name if name else None, switched)
 
 
-def test_no_pointer_variable_keeps_the_old_rule(homes, monkeypatch):
-    """Bug: a launch outside an Orca terminal changes, or a relative store loses its base."""
+def test_no_selection_and_a_relative_store(homes, monkeypatch):
+    """Bug: a start without Orca's selection changes, or a relative store loses its base."""
     monkeypatch.delenv(POINTER)
     assert paths.claude_store(homes) == (None, False)
     monkeypatch.setenv(STORE, "own")
@@ -73,12 +73,39 @@ def test_no_pointer_variable_keeps_the_old_rule(homes, monkeypatch):
         paths.claude_store(homes)
 
 
+def test_a_bot_chat_follows_a_switch_made_after_it_started(homes, monkeypatch):
+    """Bug: a bot chat started on one account launches its workers on that stale account."""
+    monkeypatch.setenv(STORE, str(homes / "first"))
+    monkeypatch.setenv(INJECTED, str(homes / "first"))
+    _select(homes, "{root}/second\n")
+    env = paths.claude_env(homes)
+    assert env[STORE] == env[INJECTED] == str(homes / "second")
+    # Wrong input: a store that differs from Orca's mark is the operator's own and wins.
+    monkeypatch.setenv(STORE, str(homes / "own"))
+    env = paths.claude_env(homes)
+    assert env[STORE] == str(homes / "own") and INJECTED not in env
+
+
+def test_system_default_clears_both_account_keys(homes, monkeypatch):
+    """Bug: a child keeps the previous account's mark and takes it for Orca's choice."""
+    monkeypatch.setenv(STORE, str(homes / "first"))
+    monkeypatch.setenv(INJECTED, str(homes / "first"))
+    _select(homes, "")
+    env = paths.claude_env(homes, {**paths.os.environ, "OTHER": "kept"})
+    assert STORE not in env and INJECTED not in env and env["OTHER"] == "kept"
+
+
 def test_pointer_below_the_home_folder_is_expanded(homes, monkeypatch):
     """Bug: Orca's `~/` pointer spelling reads as a missing file and selects System default."""
     monkeypatch.setenv("HOME", str(homes))
     monkeypatch.setenv(POINTER, "~/selected-host")
     _select(homes, "{root}/first\n")
     assert paths.claude_store(homes) == (homes / "first", True)
+    # Wrong input: the start comes from another HOME than this process's own.
+    (homes / "other").mkdir()
+    (homes / "other/selected-host").write_text(f"{homes}/second\n")
+    env = {"HOME": str(homes / "other"), POINTER: "~/selected-host"}
+    assert paths.claude_store(homes, env=env) == (homes / "second", True)
 
 
 @pytest.mark.parametrize("selection", ["{root}/gone\n", "first\n", "{root}/selected-host\n"])
@@ -106,9 +133,17 @@ def test_a_selection_with_a_control_character_stops_and_is_shown_escaped(
     assert control not in str(stop.value) and f"first{shown}" in str(stop.value)
 
 
-def test_unreadable_pointer_stops(homes):
-    """Bug: a pointer that cannot be read counts as System default."""
-    (homes / "selected-host").mkdir()
+@pytest.mark.timeout(10)
+@pytest.mark.parametrize("kind", ["folder", "pipe", "oversized"])
+def test_unreadable_pointer_stops_without_blocking(homes, kind):
+    """Bug: a pointer that cannot be read counts as System default, or blocks every start."""
+    pointer = homes / "selected-host"
+    if kind == "folder":
+        pointer.mkdir()
+    elif kind == "pipe":
+        paths.os.mkfifo(pointer)
+    else:
+        pointer.write_text(str(homes / "first") + "/" * paths.SELECTION_BYTES)
     with pytest.raises(SlopmeisterError, match="cannot read Orca's Claude account selection"):
         paths.claude_store(homes)
 
@@ -125,17 +160,36 @@ def test_abandon_never_reads_the_selection(homes):
     assert launch.claude_root is None
 
 
-def test_a_resume_outside_an_orca_terminal_reads_orcas_selection_file(homes, monkeypatch):
-    """Bug: a recovery owner outside an Orca terminal reopens the worker on the default store."""
+@pytest.mark.parametrize("system", ["linux", "darwin"])
+@pytest.mark.parametrize("resume", ["", "0b9d7c1e-6a51-4f3c-9d55-2c1e6a3f8b10"])
+def test_a_start_outside_an_orca_terminal_reads_orcas_selection_file(
+    homes, monkeypatch, system, resume
+):
+    """Bug: a fresh launch from a bot or a plain shell starts on the default login."""
     monkeypatch.delenv(POINTER)
+    monkeypatch.setenv(paths.PLATFORM_VARIABLE, system)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(homes / "config"))
-    selection = paths.orca_selection(Path.home())
+    selection = paths.claude_selection(Path.home())
     selection.parent.mkdir(parents=True)
     selection.write_text(f"{homes}/second\n")
     launch = Launch("example-client", "example-client-one", "/repo")
-    launch.claude_wt = homes
+    launch.claude_wt, launch.resume = homes, resume
     workspace.claude_store(launch)
-    assert launch.claude_root is None
-    launch.resume = "0b9d7c1e-6a51-4f3c-9d55-2c1e6a3f8b10"
+    assert (launch.claude_root, launch.claude_switched) == (homes / "second", True)
+
+
+def test_a_launch_keeps_the_override_it_read_as_an_absolute_path(homes, monkeypatch):
+    """Bug: a launch read the override and left it behind, so its worker read another file."""
+    monkeypatch.chdir(homes)
+    monkeypatch.setenv(POINTER, "selected-host")
+    _select(homes, "{root}/first\n")
+    launch = Launch("example-client", "example-client-one", "/repo")
+    launch.claude_wt = homes / "own"
     workspace.claude_store(launch)
-    assert launch.claude_root == homes / "second"
+    assert (launch.claude_root, launch.claude_pointer) == (homes / "first", homes / "selected-host")
+    # Without an override the worker reads the pointer of the terminal Orca opens for it.
+    monkeypatch.delenv(POINTER)
+    plain = Launch("example-client", "example-client-two", "/repo")
+    plain.claude_wt = homes / "own"
+    workspace.claude_store(plain)
+    assert plain.claude_pointer is None

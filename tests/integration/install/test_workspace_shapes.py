@@ -98,6 +98,16 @@ def test_both_tools_receive_only_validated_temporary_write_roots(tmp_path):
     assert "replace" not in rules
 
 
+def test_both_tools_allow_the_read_only_council(tmp_path):
+    """Bug: a session must ask before each council round, or Codex lacks the rule Claude has."""
+    workspace = tmp_path / "sessions/example-notes"
+    install(environment(tmp_path), "--directory", "example-notes", str(workspace))
+    access = json.loads((workspace / ".claude/access-settings.json").read_text())
+    assert f"Bash({ROOT}/bin/slopmeister review council *)" in access["permissions"]["allow"]
+    rules = (workspace / ".codex/rules/review-council.rules").read_text()
+    assert f'"{ROOT}/bin/slopmeister", "review", "council"' in rules and '"allow"' in rules
+
+
 def test_codex_grant_with_toml_syntax_stays_one_literal_root(tmp_path):
     """Bug: a grant path carrying quote, bracket, newline and table syntax escapes the
     writable_roots array and injects configuration into the Codex workspace config."""
@@ -134,12 +144,13 @@ def test_claude_runs_unsandboxed_and_only_the_named_path_vault_commit_skips_a_qu
     # Bug: with no sandbox the secret denies are the only guard on these commands.
     assert {"Bash(gh auth token)", "Bash(gh auth login)"} <= set(access["permissions"]["deny"])
     command = str(Path(env["HOME"]) / ".vault-git/bin/slopmeister-vault")
-    assert f"Bash({command} commit *)" in access["permissions"]["allow"]
     assert "Bash(slopmeister-vault commit *)" not in access["permissions"]["allow"]
-    vault = (workspace / ".codex/rules/vault-commit.rules").read_text()
-    assert json.dumps([command, "commit"]) in vault and 'decision="allow"' in vault
-    for wider in ('["slopmeister-vault"]', "lint", "obsidian"):
-        assert wider not in vault
+    for verb in ("commit", "adopt"):
+        assert f"Bash({command} {verb} *)" in access["permissions"]["allow"]
+        vault = (workspace / f".codex/rules/vault-{verb}.rules").read_text()
+        assert json.dumps([command, verb]) in vault and 'decision="allow"' in vault
+        for wider in ('["slopmeister-vault"]', "lint", "obsidian"):
+            assert wider not in vault
 
 
 def test_inherited_tmpdir_does_not_become_a_shared_grant(tmp_path):
@@ -168,6 +179,9 @@ def test_directory_destination_and_grants_must_be_safe(tmp_path, problem):
         args = ["--directory", "example-notes", str(workspace)]
     result = install(env, *args, ok=False)
     assert "config-install:" in result.stderr
+    if problem == "inside-git":
+        assert "session directory must be outside every Git repository" in result.stderr
+        assert not workspace.exists()
 
 
 def test_allocation_is_ignored_and_saved_with_delivery_state(tmp_path):

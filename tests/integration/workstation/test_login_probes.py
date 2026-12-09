@@ -1,7 +1,10 @@
 """Doctor answers that need no scratch home. Each names the bug that escapes without it."""
 
+from pathlib import Path
+
 import pytest
 
+from slopmeister import paths
 from slopmeister.workstation import doctor, host
 from tests.support.fakes import fake_binary, path_with
 
@@ -34,6 +37,24 @@ def test_claude_login_needs_a_clean_exit_to_be_ok(tmp_path, monkeypatch, code, l
     fake_binary(tmp_path, "claude", f"printf '{{\"loggedIn\": {logged_in}}}\\n'; exit {code}")
     monkeypatch.setenv("PATH", path_with(tmp_path))
     assert doctor.claude_login().status == expected
+
+
+def test_claude_login_checks_the_account_selected_in_orca(tmp_path, monkeypatch):
+    """Bug: outside Orca the doctor checks and signs in the system login, not the selected one."""
+    account = tmp_path / "account"
+    account.mkdir()
+    selection = paths.claude_selection(Path.home())
+    selection.parent.mkdir(parents=True)
+    selection.write_text(f"{account}\n")
+    fake_binary(
+        tmp_path, "claude", 'echo "{\\"loggedIn\\": $([ "$CLAUDE_CONFIG_DIR" ] && echo false)}"'
+    )
+    monkeypatch.setenv("PATH", path_with(tmp_path))
+    found = doctor.claude_login()
+    assert found.status == "problem" and "Claude sign-in Quick Command" in found.fix
+    selection.write_text(f"{tmp_path / 'gone'}\n")
+    found = doctor.claude_login()
+    assert found.status == "problem" and "not an existing directory" in found.evidence
 
 
 def test_missing_login_tool_is_unknown_not_a_second_problem(tmp_path, monkeypatch):

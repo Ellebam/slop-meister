@@ -289,26 +289,6 @@ def test_changed_delivery_prints_quoted_retry_without_creating_member(tmp_path, 
     assert not git(repo, "for-each-ref", f"refs/heads/{primary.name}").strip()
 
 
-def test_a_companion_of_a_housekeeping_session_gets_no_standing_grant(tmp_path, monkeypatch):
-    """Bug: a companion added to a weekly housekeeping session received the standing Night mode
-    grant its primary lacks."""
-    world = machine(tmp_path)
-    declare(tmp_path / "plots", "example-app", "committed", unattended="true")
-    app = target(tmp_path / "app")
-    launch(world, str(app), "example-app", "example-app-attach", "--weekly-housekeeping")
-    for key, value in world.env.items():
-        monkeypatch.setenv(key, value)
-    primary = app / ".worktrees/example-app-attach"
-    assert saved.read(primary)["night_mode"] is False
-    repo = target(tmp_path / "service")
-    repositories.add(primary, repo)
-    companion = primary / saved.DIRECTORY / repo.name
-    member = saved.read(companion)
-    assert member["weekly_housekeeping"] is True and member["night_mode"] is False
-    for agreement in ("AGENTS.md", "CLAUDE.md"):
-        assert "standing Night mode grant" not in (companion / agreement).read_text()
-
-
 def test_an_ask_first_session_refuses_a_companion_after_the_plot_opts_in(
     tmp_path, prepared_primary
 ):
@@ -325,13 +305,70 @@ def test_an_ask_first_session_refuses_a_companion_after_the_plot_opts_in(
 def test_an_ask_first_primary_saved_before_the_opt_in_keys_still_adds_a_companion(
     tmp_path, prepared_primary
 ):
-    """Bug: a primary launched before the opt-in keys existed saved neither key, and adding an
+    """Bug: a primary launched before the opt-in key existed saved none, and adding an
     ask-first companion after the upgrade failed as changed plot permissions."""
     _, primary = prepared_primary
     state = saved.read(primary)
-    del state["unattended"], state["night_mode"]
+    del state["unattended"]
     saved.save(saved.state_path(primary), state)
     repo = target(tmp_path / "service")
     repositories.add(primary, repo)
     member = saved.read(primary / saved.DIRECTORY / repo.name)
-    assert member["unattended"] is False and member["night_mode"] is False
+    assert member["unattended"] is False
+
+
+def test_add_refuses_a_primary_off_its_session_branch(tmp_path, prepared_primary):
+    """Bug: add saved the branch a worker had switched to, so redispatch could never pass."""
+    world, primary = prepared_primary
+    service = target(tmp_path / "service")
+    git(primary, "switch", "-qc", "fix/topic")
+    result = subprocess.run(
+        [str(CLI), "repository", "add", "--workspace", str(primary), "--repo", str(service)],
+        env=world.env, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert result.returncode == 1
+    assert "session branch example-app-attach" in result.stdout and "--push-branch" in result.stdout
+    assert not (primary / saved.DIRECTORY / service.name).exists()
+    assert not git(service, "for-each-ref", "refs/heads/fix/topic")
+
+
+def test_session_saved_on_another_branch_redispatches_after_recovery(
+    tmp_path, prepared_primary, monkeypatch
+):
+    """Bug: once add saved another branch, redispatch refused on either branch."""
+    world, primary = prepared_primary
+    service = target(tmp_path / "service")
+    args = [str(primary.parents[1]), "example-app", "example-app-attach"]
+    git(primary, "switch", "-qc", "fix/topic")
+    monkeypatch.setattr(repositories, "_on_session_branch", lambda *args: None)
+    repositories.add(primary, service)
+    refused = launch(world, *args, "--redispatch", ok=False)
+    assert "must have branch example-app-attach" in refused.stderr
+    assert "recovery.md, Another branch checked out" in refused.stderr
+    old = git(primary, "show-ref", "--verify", "--hash", "refs/heads/example-app-attach").strip()
+    git(primary, "merge-base", "--is-ancestor", old, "HEAD")
+    git(primary, "update-ref", "refs/heads/example-app-attach", "HEAD", old)
+    git(primary, "switch", "-q", "example-app-attach")
+    launch(world, *args, "--redispatch")
+    assert [row["branch"] for row in saved.members(primary)] == ["fix/topic", "fix/topic"]
+    git(primary / saved.DIRECTORY / service.name, "switch", "-qc", "example-app-attach")
+    with pytest.raises(ValueError, match="identity or permission changed"):
+        saved.members(primary)
+
+
+@pytest.mark.parametrize("unprepared", ["repository_add", "session"])
+def test_a_launch_passing_its_tool_still_needs_a_prepared_primary(
+    tmp_path, prepared_primary, unprepared
+):
+    """A launch passes its tool, which must not skip the primary's own checks."""
+    _, primary = prepared_primary
+    path = saved.state_path(primary)
+    state = saved.read(primary)
+    if unprepared == "session":
+        state["session"] = True
+    else:
+        state.pop("repository_add")
+    saved.save(path, state)
+    with pytest.raises(ValueError, match="add repositories from a prepared primary workspace"):
+        repositories.add(primary, target(tmp_path / "service"), tool="agy")
+    assert not (primary / ".slopmeister-repos/service").exists()

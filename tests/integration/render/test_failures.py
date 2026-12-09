@@ -74,3 +74,25 @@ def test_symlinked_plot_fragment_is_refused(tmp_path):
     fragment.symlink_to(outside)
     result = run_render(root)
     assert result.returncode != 0 and "symlink" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "front,expected",
+    [
+        ('plots = ["nope"]\n', "unknown plots ['nope']"),
+        ('plots = ["overlay"]\nhost = "x"\n', "exactly one key"),
+        ("plots = [\n", "invalid TOML"),
+        (None, "expected +++ front matter"),
+    ],
+    ids=["unknown-plot", "unknown-key", "bad-toml", "no-front-matter"],
+)
+def test_bot_job_file_with_bad_front_matter_is_refused(tmp_path, front, expected):
+    """Bug: a bot serves a plot that does not exist, or a typo silently gives it no plot."""
+    root = scaffold(tmp_path, "plot-fixtures")
+    write(root, "plots/home/orca/bots/bot.md", "## Every bot\n")
+    body = "# Rex\n" if front is None else f"+++\n{front}+++\n\n# Rex\n"
+    write(root, "plots/home/orca/bots/rex.md", body)
+    result = run_render(root)
+    assert result.returncode != 0
+    assert "rex.md" in result.stderr and expected in result.stderr, result.stderr[-500:]
+    assert not (root / "dist/orca/bots/rex").exists()

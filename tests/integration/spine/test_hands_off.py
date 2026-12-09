@@ -137,3 +137,25 @@ def test_complete_gate_runs_once_and_candidates_never_fail_a_run():
     execute = (skills / "execute-plan/SKILL.md").read_text()
     assert "single scoped fix pass" in execute
     assert "without a replacement diff check" in execute
+
+
+def test_spine_ends_with_the_planned_live_check_for_both_tools():
+    """Escaping bug: spine workers reported done and went to harvest without a live check."""
+    for tool in ("claude", "codex"):
+        skills = ROOT / "dist" / tool / "skills"
+        sow = (skills / "sow/SKILL.md").read_text()
+        execute = (skills / "execute-plan/SKILL.md").read_text()
+        summary = (skills / "execute-plan/task-summary.md").read_text()
+        template = sow.split("```markdown", 1)[1].split("```", 1)[0]
+        assert re.search(r"(?m)^Live check: .*owed: <exact command>.*none: <why", template)
+        report = execute.split("## Findings and report", 1)[1]
+        run = report.index("run the plan's `Live check:` line")
+        record = report.index("under `## Validation`", run)
+        assert report.index("Then run `deliver`") < run < record < report.index("Run `ripe` before")
+        assert "grants no authority" in report
+        assert "is `OWED` with its exact command" in report
+        assert "a report without the live check result, is an incomplete handoff" in report
+        closing = summary.split("## The closing message", 1)[1]
+        assert re.search(r"(?m)^- Live check: <for a spine task, PASS, FAIL, OWED or N/A", closing)
+        harvest = (skills / "harvest/SKILL.md").read_text().split("## 5. The report", 1)[1]
+        assert "task-summary.md) closing shape" in harvest.split("## 6.", 1)[0]

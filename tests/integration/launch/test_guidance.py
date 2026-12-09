@@ -89,6 +89,27 @@ def test_peer_route_keeps_operator_authority_and_one_command_owner():
     assert [rule for rule in obligations if rule not in companion] == []
 
 
+def test_the_dispatcher_receives_only_mail_it_must_act_on():
+    """Bug: information-only mail wakes the dispatcher bot, which has nothing to do with it."""
+    for tool in ("claude", "codex"):
+        lines = (ROOT / f"dist/{tool}/skills/plot-session/communicate.md").read_text()
+        lines = lines.splitlines()
+        rule = [line for line in lines if line.startswith("Mail `bot:Dispatcher` only what")]
+        assert len(rule) == 1 and "Never mail it progress" in rule[0], tool
+        assert any("to your manager and your recovery owner, and" in line for line in lines), tool
+
+
+def test_no_bot_mails_another_bot_with_a_status_type():
+    """Bug: Orca refuses `--type status` from one bot to another, so a bot's relay or report in
+    that form never arrives. Workers keep it, because Orca accepts it from them."""
+    for soul in sorted((ROOT / "dist/orca/bots").glob("*/SOUL.md")):
+        assert "--type status" not in soul.read_text(), soul.parent.name
+    for tool in ("claude", "codex"):
+        mail = (ROOT / f"dist/{tool}/skills/plot-session/communicate.md").read_text()
+        assert "Orca refuses `--type status` from one bot to another" in mail
+        assert "--to 'bot:Dispatcher' --type handoff" in mail
+
+
 def test_operator_questions_stop_the_session_on_both_tools():
     """A Codex question tool keeps working and a Claude box waits where no manager may answer."""
     rules = (ROOT / "plots/home/global.md").read_text()

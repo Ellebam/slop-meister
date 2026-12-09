@@ -9,13 +9,19 @@ import sys
 
 from slopmeister.errors import SlopmeisterError
 
-KINDS = ("claude", "codex", "opencode")
+KINDS = ("claude", "codex", "opencode", "agy")
 # Freeze the first executable match so a worker's prompt cannot become a second command.
 DAEMON_ARGS = re.compile(
     r"^(?>(?:codex|.*?/codex)\s+)(?:app-server|remote-control|sandbox)(?:\s|$)"
 )
 # A headless OpenCode server holds no conversation, only its TUI or run process is a worker.
 SERVER_ARGS = re.compile(r"(?:^|/)opencode\s+(?:serve|web|acp)(?:\s|$)")
+# agy's servers and its startup update check, which runs agy again in the worker's folder.
+AGY_HELPER_ARGS = re.compile(
+    r"^(?>(?:agy|.*?/agy)\s+)(?:acp|remote-control|mic-serve|--bg-updater|--version)(?:\s|$)"
+)
+# Processes of these kinds that hold no conversation and so occupy nothing.
+HELPERS = {"codex": DAEMON_ARGS, "opencode": SERVER_ARGS, "agy": AGY_HELPER_ARGS}
 COMMAND_TIMEOUT = 15
 # ps cuts its rows at COLUMNS unless told twice to go wide, and a cut row can drop a worker name.
 WIDE = "-ww"
@@ -227,9 +233,7 @@ def _inspect(candidates: dict[int, tuple[str, str]], query: ProcessQuery) -> lis
         if pid not in arguments or pid not in directories:
             raise CensusError("cannot determine identity or cwd of PID " + str(pid))
         text, location = arguments[pid], directories[pid]
-        if kind == "codex" and DAEMON_ARGS.search(text):
-            continue
-        if kind == "opencode" and SERVER_ARGS.search(text):
+        if kind in HELPERS and HELPERS[kind].search(text):
             continue
         named = bool(query.pattern and query.pattern.search(text))
         found.append(

@@ -11,10 +11,10 @@ import subprocess
 from slopmeister.install import check
 from slopmeister.install import snapshot as session_snapshot
 from slopmeister.install.models import InstallContext, InstallRequest, PayloadContext
-from slopmeister.install.payload import payload
+from slopmeister.install.payload import ACCEPTANCE_LINE, payload
 from slopmeister.install.preflight import git, refuse, safe_path
 from slopmeister.install.prepare import _context, _service_actions, _terminal_role
-from slopmeister.install.roles import BYPASS, HOUSEKEEPING, NIGHT_STANDING, WEEKLY
+from slopmeister.install.roles import BYPASS, HOUSEKEEPING, WEEKLY
 from slopmeister.install.workspace import (
     _discard,
     _save_snapshot,
@@ -22,6 +22,7 @@ from slopmeister.install.workspace import (
     remove,
     write_file,
 )
+from slopmeister.plots.declaration import ACCEPTANCE, acceptance
 from slopmeister.removal import SCRATCH
 from slopmeister.session import git_environment
 from slopmeister.session.repositories import save
@@ -74,20 +75,29 @@ def _reload_context(request: InstallRequest) -> tuple[InstallContext, dict[str, 
     saved = {key: state.get(key) for key in ("proof_owner", "session", "manager_run")}
     context = _context(dataclasses.replace(request, **saved))
     launched = (state.get("shipping", "deny"), state.get("service_actions", []))
-    if (context.shipping, context.state["service_actions"]) != launched:
+    if (context.shipping, context.state["service_actions"]) != launched or not _same_acceptance(
+        acceptance(context.data), agreements["AGENTS.md"]
+    ):
         refuse("plot permissions changed since launch, start a fresh session for new rules")
     context.state_dir = check.state_directory(context.repo)[0]
     return context, agreements
+
+
+def _same_acceptance(current: str, agreement: bytes) -> bool:
+    """The launched agreement names the acceptance, and one launched before the setting had
+    the baseline."""
+    if ACCEPTANCE_LINE.encode() not in agreement:
+        return current == ACCEPTANCE[0]
+    return f"{ACCEPTANCE_LINE}{current},".encode() in agreement
 
 
 def _launch_text(context: InstallContext, launched: dict[str, bytes]) -> None:
     """Authority text keeps its launch form, a reload only brings new rules.
     The installed service actions stay fixed, so their command text must match the launch."""
     _terminal_role(context)
-    for role, reason in ((NIGHT_STANDING, "Night mode grant"), (BYPASS, "unattended choice")):
-        text = role.encode()
-        if any((text in context.files[name][0]) != (text in launched[name]) for name in launched):
-            refuse(f"the plot's {reason} changed since launch, start a fresh session")
+    bypass = BYPASS.encode()
+    if any((bypass in context.files[name][0]) != (bypass in launched[name]) for name in launched):
+        refuse("the plot's unattended choice changed since launch, start a fresh session")
     rules = {name: context.files[name][0] for name in launched}
     _service_actions(context)
     for name, text in launched.items():
@@ -158,7 +168,12 @@ def reload(request: InstallRequest) -> None:
     Native settings, permission rules and service actions stay as the session launched."""
     context, launched = _reload_context(request)
     payload_context = PayloadContext(
-        context.root, request.target, context.permission, context.directory, context.shipping
+        context.root,
+        request.target,
+        context.permission,
+        context.directory,
+        context.shipping,
+        acceptance(context.data),
     )
     context.files, context.settings = payload(payload_context)
     _launch_text(context, launched)

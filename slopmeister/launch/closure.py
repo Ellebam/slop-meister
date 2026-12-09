@@ -5,8 +5,8 @@ import os
 import signal
 import time
 
-from slopmeister.launch import terminal
-from slopmeister.launch.model import Launch, plain
+from slopmeister.launch import account_resume, terminal
+from slopmeister.launch.model import SEPARATE_TOOLS, Launch, plain
 from slopmeister.threads import occupants as inventory
 from slopmeister.threads.occupants import Process
 
@@ -53,7 +53,20 @@ def census(closure: Closure) -> list[Process]:
         raise fail(closure, str(failure)) from failure
 
 
-def _select(closure: Closure) -> None:
+def _outside_resumes(closure: Closure, processes: list[Process], session_id: str) -> list[Process]:
+    workspace = closure.launch.claude_wt
+    try:
+        if not account_resume.spared(processes, workspace, session_id):
+            raise fail(closure, "--resume refused: another agent runs in the workspace, inspect it")
+        outside = account_resume.outside_resumes(processes, session_id)
+    except inventory.CensusError as failure:
+        raise fail(closure, str(failure)) from failure
+    if outside and account_resume.resume_workspaces().get(session_id) != {workspace}:
+        raise fail(closure, "the outside resume does not identify this workspace uniquely")
+    return outside
+
+
+def _select(closure: Closure) -> Process | None:
     launch = closure.launch
     processes = census(closure)
     for process in processes:
@@ -61,14 +74,19 @@ def _select(closure: Closure) -> None:
             raise fail(closure, f"named PID {process.pid} belongs to a different workspace")
     occupying = [p for p in processes if p.inside]
     candidates = [p for p in processes if p.named] or occupying
+    if launch.resume:
+        candidates = occupying + _outside_resumes(closure, processes, launch.resume)
     if len(occupying) > 1 or len(candidates) > 1:
-        pids = ", ".join(str(p.pid) for p in occupying)
+        pids = ", ".join(str(p.pid) for p in (candidates if launch.resume else occupying))
         raise fail(closure, f"multiple agents occupy {launch.claude_wt} (PIDs {pids})")
-    closure.old = candidates[0] if candidates else None
+    return candidates[0] if candidates else None
 
 
 def _handle(closure: Closure) -> str | None:
     """Read before anything stops, a replacement would overwrite the only record of the tab."""
+    # The session ID proves which outside process to stop, but does not bind it to a terminal.
+    if closure.old is not None and not closure.old.inside:
+        return None
     saved = closure.launch.orca_file
     if not saved.is_file():
         return None
@@ -96,6 +114,8 @@ def _close_terminal(closure: Closure, handle: str) -> None:
 
 def unchanged(closure: Closure) -> bool:
     old = closure.old
+    if closure.launch.resume:
+        return _select(closure) == old
     processes = census(closure)
     return any(p.pid == old.pid and p.signature == old.signature and p.inside for p in processes)
 
@@ -167,14 +187,18 @@ def _terminate(closure: Closure, process: Owned) -> None:
 
 def close(launch: Launch, *, caller: Process | None = None) -> None:
     closure = Closure(launch, caller=caller)
-    _select(closure)
+    closure.old = _select(closure)
+    # A shutdown matches its caller below, while a recovery names only the tool it expects.
+    tools = {launch.tool, closure.old.kind} if closure.old and caller is None else set()
+    if tools & set(SEPARATE_TOOLS) and len(tools) > 1:
+        raise fail(closure, f"a {closure.old.kind} process occupies the {launch.tool} workspace")
     if caller is not None and (
         closure.old is None
         or (closure.old.pid, closure.old.signature) != (caller.pid, caller.signature)
     ):
         raise fail(closure, "calling worker identity changed before shutdown")
     handle = _handle(closure)
-    if closure.old and not unchanged(closure):
+    if (closure.old or launch.resume) and not unchanged(closure):
         raise fail(closure, "predecessor PID identity changed")
     if closure.old:
         _snapshot(closure)

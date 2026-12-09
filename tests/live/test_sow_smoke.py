@@ -7,7 +7,7 @@ import shutil
 import pytest
 
 from slopmeister.slots import leftover
-from tests.support.sow_opening import environment, git, opening_faults
+from tests.support.sow_opening import claude_environment, environment, git, opening_faults
 from tests.support.standin import Command, run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,6 +75,7 @@ def test_sow_sends_the_one_message_before_editing(tmp_path, workspace, tool):
     routes = re.findall(r"(?im)^.*proof route:.*$", section.group(1))
     assert len(routes) >= CHECKS, plan
     assert any(re.search(r"handset|phone|device", line, re.I) for line in routes), plan
+    assert re.search(r"(?im)^[^\w\n]*live check:[^\w\n]*\w", section.group(1)), plan
 
 
 @pytest.mark.skipif(not DISPATCH, reason="dispatcher live validation is opt-in")
@@ -130,7 +131,8 @@ def claude(root, workspace, prompt="/sow " + TASK):
     if EFFORT:
         argv += ["--effort", EFFORT]
     argv += ["--", prompt]
-    out = run(Command(argv, workspace, environment(), root / "claude", SESSION_SECONDS))
+    env = claude_environment(workspace)
+    out = run(Command(argv, workspace, env, root / "claude", SESSION_SECONDS))
     result = json.loads(out)
     if MODEL:
         assert MODEL in result.get("modelUsage", {}), result.get("modelUsage")

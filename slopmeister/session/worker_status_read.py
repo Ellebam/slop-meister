@@ -12,7 +12,8 @@ import subprocess
 import time
 from typing import Any
 
-from slopmeister.session import remote_ssh, worker_status_activity
+from slopmeister.session import context_meter, remote_ssh, worker_status_activity
+from slopmeister.session.context_agent import agent_tool
 from slopmeister.session.service_actions.process import Run, invoke
 from slopmeister.session.worker_status_activity import now_ms, timestamp
 
@@ -101,7 +102,7 @@ def agent_row(path: str, repo: str, agent: dict, now: int) -> dict:
     return {
         "workspace": path,
         "repo": repo,
-        "tool": text(agent.get("agentType")),
+        "tool": text(agent_tool(agent)),
         "orcaSessionId": text(agent.get("orcaSessionId")),
         "live": agent.get("hasLivePty") is True,
         # Only an explicit false clears a stall nudge, so a missing or odd value blocks it.
@@ -274,7 +275,23 @@ def observe(
         for field in ("notesAt", "workAt"):
             row[field] = timestamp(stamp.get(field), now)
         row["removed"] = stamp.get("removed")
+        row["agy"] = stamp.get("agy")
+        # Orca reports no terminal for agy, so the process table on its host shows it live.
+        if row["tool"] == "agy" and isinstance(row["agy"], dict) and row["agy"].get("live") is True:
+            row["live"] = True
     return rows, scope
+
+
+def compactions(meter: dict | None, row: dict) -> int | None:
+    """The Context Meter's count, or for agy the count its host read from agy's own store."""
+    # Both sources count only the live agent, so an older row of its workspace has no count.
+    if not row["live"]:
+        return None
+    if row["tool"] != "agy":
+        return context_meter.count(meter, row["tool"], row["workspace"])
+    record = row.get("agy")
+    count = record.get("compactions") if isinstance(record, dict) else None
+    return count if type(count) is int and count >= 0 else None
 
 
 def status(binary: str, host: str, checkout: Path | None) -> dict:
@@ -282,8 +299,11 @@ def status(binary: str, host: str, checkout: Path | None) -> dict:
     healthy = [path for path, value in config.items() if value == "healthy"]
     rows, scope = observe(binary, host, None, healthy)
     counts = Counter(row["workspace"] for row in rows)
+    meter = context_meter.read(host) if rows else None
     now = now_ms()
     for row in rows:
+        row["compactions"] = compactions(meter, row)
+        row.pop("agy", None)
         latest = max(row["notesAt"] or 0, row["workAt"] or 0, row["responseAt"] or 0)
         row["progressMinutes"] = minutes(latest, now)
         row.pop("response")

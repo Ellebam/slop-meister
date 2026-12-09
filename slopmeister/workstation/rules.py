@@ -1,4 +1,8 @@
-"""Install central global restrictions without reading client-saved Codex approvals."""
+"""Install central global restrictions without reading client-saved Codex approvals.
+
+agy's global settings also get the rendered allows, because Orca chats and bots start agy
+with no settings flag, see docs/agy.md.
+"""
 
 import hashlib
 import json
@@ -6,6 +10,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from slopmeister.agy.rules import agy_home_denies
 from slopmeister.errors import SlopmeisterError
 from slopmeister.paths import ROOT
 from slopmeister.render.settings import codex_rules, memory_denies, permission_contract
@@ -13,7 +18,15 @@ from slopmeister.session import launch_identity
 
 CLAUDE_LIVE = ".claude/settings.json"
 CODEX_LIVE = ".codex/rules/permissions.rules"
-NAMES = (CLAUDE_LIVE, CODEX_LIVE)
+AGY_LIVE = ".gemini/antigravity-cli/settings.json"
+NAMES = (CLAUDE_LIVE, CODEX_LIVE, AGY_LIVE)
+JSON_NAMES = (CLAUDE_LIVE, AGY_LIVE)
+# agy 1.5 removes these keys from its settings file at start while they hold its default, false. The
+# home install stores them the same way, so the next agy start leaves no drift.
+AGY_OFF_DEFAULTS = ("enableTerminalSandbox", "useG1Credits")
+# Exact agy denies an earlier render shipped and a later one dropped. The install only adds rules,
+# so it removes these texts by name and keeps every other deny. Add a text when a render drops one.
+RETIRED_AGY_DENIES = frozenset(("command(gh api --method GET)", "command(gh api -X GET)"))
 # SHA-256 of every classifier text an earlier render or home template shipped. A home install drops
 # these exact texts and keeps the operator's own rules. Add the old text's hash when one changes.
 RETIRED_SOFT_RULES = frozenset(
@@ -108,14 +121,42 @@ def _claude(original: bytes | None, root: Path) -> bytes:
     return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
 
 
+def _agy(original: bytes | None, root: Path, home: Path) -> bytes:
+    """Sets the rendered keys, removes each retired deny and adds each missing rendered rule. Every
+    other key and rule stays, also an operator's own deny, which still wins over command(*)."""
+    settings = json.loads(original) if original is not None else {}
+    if not isinstance(settings, dict):
+        raise ValueError("invalid settings object")
+    wanted = json.loads((root / "dist/agy/settings.json").read_bytes())
+    rendered = wanted.pop("permissions")
+    rendered["deny"] += agy_home_denies(permission_contract(root / "src/permissions.toml"), home)
+    settings.update(wanted)
+    for key in AGY_OFF_DEFAULTS:
+        if settings.get(key) is False:
+            del settings[key]
+    permissions = settings.setdefault("permissions", {})
+    if not isinstance(permissions, dict):
+        raise ValueError("invalid settings section")
+    for key, value in rendered.items():
+        previous = permissions.get(key, [])
+        if not isinstance(previous, list) or any(not isinstance(rule, str) for rule in previous):
+            raise ValueError("invalid policy list")
+        if key == "deny":
+            previous = [rule for rule in previous if rule not in RETIRED_AGY_DENIES]
+        permissions[key] = [*previous, *(rule for rule in value if rule not in previous)]
+    return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
+
+
 def _classifier_rules(previous: list[str], wanted: list[str]) -> list[str]:
     kept = [r for r in previous if hashlib.sha256(r.encode()).hexdigest() not in RETIRED_SOFT_RULES]
     return [*kept, *(rule for rule in wanted if rule not in kept)]
 
 
-def _expected(name: str, original: bytes | None, root: Path) -> bytes:
+def _expected(name: str, original: bytes | None, root: Path, home: Path) -> bytes:
     if name == CLAUDE_LIVE:
         return _claude(original, root)
+    if name == AGY_LIVE:
+        return _agy(original, root, home)
     contract = permission_contract(root / "src/permissions.toml")
     # Codex keeps the stricter layer and refuses a prompt rule in bypass mode, so a home prompt
     # would refuse what a session's own rules leave to the agent or its role.
@@ -128,10 +169,10 @@ def status(home: Path, name: str, root: Path = ROOT) -> str:
         original = _read(home / name)
         if original is None:
             return "missing"
-        expected = _expected(name, original, root)
+        expected = _expected(name, original, root, home)
         same = (
             json.loads(original) == json.loads(expected)
-            if name == CLAUDE_LIVE
+            if name in JSON_NAMES
             else original == expected
         )
         return "unchanged" if same else "differs"
@@ -146,7 +187,7 @@ def change(home: Path, name: str) -> str:
 def validate(home: Path, names: set[str]) -> None:
     try:
         for name in names:
-            _expected(name, _read(home / name), ROOT)
+            _expected(name, _read(home / name), ROOT, home)
     except OSError, ValueError, TypeError:
         raise SlopmeisterError("Global policy is unreadable or unsafe; nothing written") from None
 
@@ -167,7 +208,7 @@ def install(home: Path, backups: Path, name: str) -> None:
     path = home / name
     try:
         original = _read(path)
-        updated = _expected(name, original, ROOT)
+        updated = _expected(name, original, ROOT, home)
         if original is not None:
             _backup(backups, name, original)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -186,3 +227,27 @@ def install(home: Path, backups: Path, name: str) -> None:
         raise SlopmeisterError(f"Cannot replace {name}; original kept") from None
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def replace_json(
+    home: Path, backups: Path, name: str, original: bytes | None, updated: dict
+) -> None:
+    """Write a merged hooks file with mode 0600 after a backup, unless it changed meanwhile."""
+    destination = home / name
+    if original is not None:
+        _backup(backups, name, original)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=destination.parent)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(updated, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if _read(destination) != original:
+            raise SlopmeisterError(f"{name} changed during install; nothing replaced")
+        os.replace(temporary, destination)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise

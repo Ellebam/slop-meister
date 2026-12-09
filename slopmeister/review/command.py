@@ -60,20 +60,46 @@ def build_review_command(
     settings = options.get("config") or load_config()
     prompt = build_review_prompt(target)
     model, effort = settings.for_direction(direction)
-    if direction == ReviewDirection.CLAUDE_TO_CODEX:
-        return _codex_command((model, effort), prompt, target)
-    if direction == ReviewDirection.CODEX_TO_CLAUDE:
+    if direction.reviewer == "codex":
+        env = options.get("env") or os.environ
+        home = Path(env.get("CODEX_HOME") or Path(env.get("HOME") or Path.home()) / ".codex")
+        return _codex_command((model, effort), prompt, target, home)
+    if direction.reviewer == "claude":
         return _claude_command((model, effort), target)
-    raise CrossToolReviewError(f"unknown review direction: {direction}")
+    schema = review_json_schema(bool(target.check_root))
+    return agy_command((model, effort), schema, prompt, target.read_dirs)
 
 
-def _workspace_mcp_overrides(cwd: str) -> list[str]:
+# agy reads the launch's settings over the user's, so a user-level true could spend credits.
+AGY_SETTINGS = {"useG1Credits": False, "showFeedbackSurvey": False}
+
+
+def agy_command(
+    settings: tuple[str, str], schema: str, prompt: str, directories: Sequence[str] = ()
+) -> list[str]:
+    """agy read-only: plan mode in its sandbox, so it neither writes nor runs a changing command."""
+    model, effort = settings
+    return [
+        "agy", "--model", model, "--effort", effort, "--mode", "plan", "--sandbox",
+        "--disable-slash-commands", "--settings", json.dumps(AGY_SETTINGS),
+        "--output-format", "json", "--json-schema", schema,
+        *(item for path in directories for item in ("--add-dir", path)), "--print", prompt,
+    ]  # fmt: skip
+
+
+def _mcp_overrides(cwd: str, codex_home: Path) -> list[str]:
     """A write adapter refuses every parent but the workspace's interactive client, and a
-    required server that fails ends the session, so the reviewer loads none of them."""
-    config = Path(cwd) / ".codex/config.toml"
-    if not config.is_file():
-        return []
-    servers = tomllib.loads(config.read_text()).get("mcp_servers", {})
+    required server that fails ends the session, so the reviewer loads none of them. The
+    profile's servers are off too, the review has no authority to run them."""
+    return mcp_off(codex_home / "config.toml", Path(cwd) / ".codex/config.toml")
+
+
+def mcp_off(*configs: Path) -> list[str]:
+    """One Codex override that turns off every MCP server the given configuration files name."""
+    servers: dict = {}
+    for config in configs:
+        if config.is_file():
+            servers |= tomllib.loads(config.read_text()).get("mcp_servers", {})
     if not servers:
         return []
     # Codex refuses a server without a transport when it has not loaded an untrusted
@@ -86,7 +112,9 @@ def _workspace_mcp_overrides(cwd: str) -> list[str]:
     return ["--config", f"mcp_servers={{{disabled}}}"]
 
 
-def _codex_command(settings: tuple[str, str], prompt: str, target: ReviewTarget) -> list[str]:
+def _codex_command(
+    settings: tuple[str, str], prompt: str, target: ReviewTarget, codex_home: Path
+) -> list[str]:
     model, effort = settings
     return [
         "codex",
@@ -110,7 +138,7 @@ def _codex_command(settings: tuple[str, str], prompt: str, target: ReviewTarget)
         f"model_reasoning_effort={effort!r}",
         "--config",
         "notify=[]",
-        *_workspace_mcp_overrides(target.cwd),
+        *_mcp_overrides(target.cwd, codex_home),
         "--ephemeral",
         "--output-schema",
         _review_schema_file_path(bool(target.check_root)),
@@ -204,7 +232,7 @@ CODEX_TOKENS = re.compile(r"^tokens used\n([0-9][0-9,]*)$", re.M)
 
 def reviewer_usage(direction: ReviewDirection, stdout: str, stderr: str) -> dict[str, int] | None:
     """The token counts the reviewer CLI reports, by its own names, or None when it reports none."""
-    if direction == ReviewDirection.CLAUDE_TO_CODEX:
+    if direction.reviewer == "codex":
         totals = CODEX_TOKENS.findall(stderr)
         return {"tokens_used": int(totals[-1].replace(",", ""))} if totals else None
     try:
@@ -218,9 +246,28 @@ def reviewer_usage(direction: ReviewDirection, stdout: str, stderr: str) -> dict
 
 
 def normalize_review_stdout(direction: ReviewDirection, stdout: str) -> str:
-    if direction == ReviewDirection.CODEX_TO_CLAUDE:
+    if direction.reviewer == "claude":
         stdout = _claude_envelope(stdout)
+    if direction.reviewer == "agy":
+        stdout = _agy_envelope(stdout)
     return extract_review_json(stdout)
+
+
+def _agy_envelope(stdout: str) -> str:
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError:
+        return stdout
+    if not isinstance(payload, dict) or "findings" in payload:
+        return stdout
+    output = payload.get("structured_output")
+    if isinstance(output, str):
+        return output
+    if isinstance(output, dict):
+        return json.dumps(output)
+    raise CrossToolReviewError(
+        "agy reviewer envelope is missing structured_output", category="INVALID_REVIEWER_JSON"
+    )
 
 
 def _claude_envelope(stdout: str) -> str:

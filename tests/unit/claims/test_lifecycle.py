@@ -1,6 +1,7 @@
 """Claim lifecycle writes remain recoverable and idempotent."""
 
 from contextlib import contextmanager
+import os
 
 import pytest
 
@@ -145,3 +146,48 @@ def test_not_planned_close_still_requires_the_owning_worker(service, monkeypatch
     with pytest.raises(ValueError, match="verified owning worker"):
         lifecycle.close_issue(context, lifecycle.Closure(path, evidence.read(path), "not-planned"))
     assert remote["state"] == "open" and remote["labels"]
+
+
+def _closed_issue(service, monkeypatch, number):
+    """The issue is closed and the worker's receipt names `number`."""
+    context, path, saved, remote, _ = service
+    remote["state"] = "closed"
+    (context.root / ".worktrees" / "worker").mkdir(parents=True)
+    record = (context, path, saved | {"issue": number, "phase": "claimed"})
+    monkeypatch.setattr(github, "context", lambda *args: context)
+    monkeypatch.setattr(evidence, "eligible", lambda *args: True)
+    monkeypatch.setattr(evidence, "receipt_path", lambda workspace: path)
+    monkeypatch.setattr(evidence, "workspace_record", lambda *args: record)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [(True, 7, None), (False, 7, "issue is closed"), (True, 8, "redispatch issue differs")],
+)
+def test_only_a_closed_issue_s_own_redispatch_launches_and_writes_nothing(
+    service, monkeypatch, tmp_path, case
+):
+    """Board 1950: a redispatch on its own closed issue passes, a fresh launch still refuses."""
+    from slopmeister.launch import issue
+    from slopmeister.launch.model import Delivery, Launch
+
+    redispatch, number, refusal = case
+    _closed_issue(service, monkeypatch, number)
+    launch = Launch(
+        "slopmeister", "worker", str(tmp_path), repo=tmp_path, issue_id="7", model_set=True
+    )
+    launch.redispatch = redispatch
+    try:
+        if refusal:
+            with pytest.raises(ValueError, match=refusal):
+                issue.claim(launch)
+        else:
+            issue.claim(launch)
+            issue.initialize(launch)
+            issue.bind(launch, Delivery(123, "/evidence", "session"))
+            issue.confirm(launch)
+            assert not launch.claim_managed
+    finally:
+        if launch.lock_fd is not None:
+            os.close(launch.lock_fd)
+    assert service[4] == [] and service[3]["state"] == "closed"

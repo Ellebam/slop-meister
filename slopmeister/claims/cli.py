@@ -25,7 +25,7 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--workspace", type=Path)
     parser.add_argument("--issue-id", type=github.issue_number)
     parser.add_argument("--kickoff", type=Path)
-    parser.add_argument("--tool", choices=("claude", "codex", "opencode"))
+    parser.add_argument("--tool", choices=("claude", "codex", "opencode", "agy"))
     parser.add_argument("--session")
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--pid", type=int)

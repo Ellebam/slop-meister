@@ -43,10 +43,12 @@ class Result:
     fix: str
 
 
-def run(*argv: str) -> tuple[int | None, str]:
+def run(*argv: str, env: dict[str, str] | None = None) -> tuple[int | None, str]:
     """The exit code and output, or None and the reason when the probe itself cannot answer."""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+        done = subprocess.run(
+            argv, capture_output=True, text=True, timeout=TIMEOUT, check=False, env=env
+        )
     except subprocess.TimeoutExpired:
         return None, f"{argv[0]} timed out after {TIMEOUT}s"
     except OSError as error:

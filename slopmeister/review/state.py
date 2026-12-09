@@ -9,7 +9,7 @@ import stat
 import subprocess
 import tempfile
 
-from slopmeister.review.schema import CrossToolReviewError
+from slopmeister.review.schema import CrossToolReviewError, ReviewDirection
 from slopmeister.session.launch_identity import private_json, state_home
 
 RESULT_KEYS = {"gate", "exit_code"}
@@ -38,7 +38,9 @@ def _git_common(cwd: str) -> Path:
 
 
 def result_path(args: argparse.Namespace, task: str) -> Path:
-    name = f"{task}-{args.mode}.json"
+    direction = getattr(args, "direction", None)
+    agy = direction is not None and ReviewDirection(direction).reviewer == "agy"
+    name = f"{task}-{args.mode}{'-agy' if agy else ''}.json"
     if getattr(args, "subject_manifest", None):
         git = Path.cwd() / ".git"
         if git.exists() or git.is_symlink():

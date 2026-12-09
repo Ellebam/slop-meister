@@ -44,7 +44,13 @@ def _prepared_worktree(git_dir: str) -> int:
     print("=== prepared worktree, delivered configuration against its saved state ===")
     try:
         grants = json.loads(snapshot.read_text())["grants"]
-        argv = ["--check", PLOT, str(ROOT), *(a for g in grants for a in ("--grant", g))]
+        argv = [
+            "--check",
+            "--verify-only",
+            PLOT,
+            str(ROOT),
+            *(a for g in grants for a in ("--grant", g)),
+        ]
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"  invalid Slopmeister configuration state: {error}")
         return 1

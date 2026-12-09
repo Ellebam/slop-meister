@@ -27,6 +27,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--grant", action="append", default=[])
     parser.add_argument("--dispatcher-jira", action="store_true")
     parser.add_argument("--push-branch")
+    parser.add_argument("--verify-only", action="store_true", help="with --check, write nothing")
     return parser
 
 
@@ -34,6 +35,8 @@ def main(argv: Sequence[str]) -> int:
     try:
         reject_git_context()
         args = _parser().parse_args(argv)
+        if args.verify_only and args.action != "--check":
+            raise ValueError("--verify-only applies only to --check")
         request = InstallRequest(
             args.action,
             args.target,
@@ -42,6 +45,7 @@ def main(argv: Sequence[str]) -> int:
             args.grant,
             args.dispatcher_jira,
             push_branch=args.push_branch,
+            restore=not args.verify_only,
         )
         prepare(request)
         return 0

@@ -83,7 +83,6 @@ def test_native_settings_and_remaining_helpers_are_snapshotted(installed):
     assert hooks <= delivered
     # Both tools run the same permission notice hook.
     assert source["hooks"]["PermissionRequest"] == [codex_hooks.GROUP], "prompt reaches no one"
-    # The plot is attended, so it carries no standing Night mode grant.
     owner = [*source["autoMode"]["allow"], PROOF_OWNER_EXCEPTION]
     assert access["autoMode"] == {**source["autoMode"], "allow": owner}
     config = tomllib.loads((workspace / ".codex/config.toml").read_text())

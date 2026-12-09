@@ -8,12 +8,19 @@ from pathlib import Path
 
 import slopmeister.review.cli as review_cli
 from slopmeister.review.config import DEFAULT_CONFIG_PATH, ReviewerConfig
-from slopmeister.review.process import CommandResult
-from slopmeister.review.run import project_child_env
+from slopmeister.review.process import CommandResult, project_child_env
 
 REPO_DIR = Path(__file__).resolve().parents[2]
 DEFAULTS = __import__("tomllib").loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
-CONFIG = ReviewerConfig("codex-model-x", "medium", "claude-model-x", "low")
+CONFIG = ReviewerConfig(
+    {
+        "default": {
+            "codex": ("codex-model-x", "medium"),
+            "claude": ("claude-model-x", "low"),
+            "agy": ("agy-model-x", "high"),
+        }
+    }
+)
 CLEAN_LENS = {
     "finding": None,
     "checks": ["secrets", "trust-boundary inputs"],

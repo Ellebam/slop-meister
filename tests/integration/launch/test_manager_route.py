@@ -27,7 +27,10 @@ elif host not in hosts:
     refuse("environment_not_found")
 elif args[:2] == ["bot", "list"]:
     # This host's list also carries its paired hosts' bots, marked with their server.
-    paired = [{{"name": name, "server": "mac"}} for name in hosts[host].get("paired_bots", [])]
+    paired = [
+        {{"name": name, "server": {{"name": on, "on": on}}}}
+        for on, names in hosts[host].get("paired", {{}}).items() for name in names
+    ]
     rows = [{{"name": name}} for name in hosts[host].get("bots", [])] + hosts[host].get("rows", [])
     done({{"bots": rows + paired}})
 else:
@@ -57,10 +60,20 @@ def replaced_by_lead(tmp_path):
     plots = declare(tmp_path / "plots-declared", "example-app", "committed", commit="allow")
     repo = target(tmp_path / "repo")
     env = orca(tmp_path, plots, local=BOTH)
-    worker = (str(repo), "example-app", "example-app-worker")
-    launch(world, *worker, "--managed-by", "bot:Scout", **env)
+    launch(
+        world, str(repo), "example-app", "example-app-worker", "--managed-by", "bot:Scout", **env
+    )
     # A live saved route is still replaced.
-    replaced = launch(world, *worker, "--redispatch", "--managed-by", "bot:Lead", **env)
+    replaced = launch(
+        world,
+        str(repo),
+        "example-app",
+        "example-app-worker",
+        "--redispatch",
+        "--managed-by",
+        "bot:Lead",
+        **env,
+    )
     assert routed(replaced.stdout, SECOND)
     state = repo / ".git/worktrees/example-app-worker/slopmeister-config/state.json"
     assert json.loads(state.read_text())["manager_run"] == "bot:Lead"
@@ -89,22 +102,31 @@ def test_redispatch_skips_a_removed_bot_and_stops_when_orca_is_silent(tmp_path):
     """Bug: a redispatched worker kept mailing its prompts to a bot that no longer exists, and a
     bot row without its name dropped a live manager's route."""
     world, repo, plots, state = replaced_by_lead(tmp_path)
-    worker = (str(repo), "example-app", "example-app-worker", "--redispatch")
     # The bot is gone: the prompt waits in the worker's terminal, and the route stays saved.
     gone = orca(tmp_path, plots, local={"bots": ["Scout"]})
-    skipped = launch(world, *worker, **gone)
+    skipped = launch(world, str(repo), "example-app", "example-app-worker", "--redispatch", **gone)
     assert "saved manager route bot:Lead is not live" in skipped.stderr
     assert not routed(skipped.stdout, SECOND)
     assert json.loads(state.read_text())["manager_run"] == "bot:Lead"
     # Orca not answering, or a row without its name or no object, proves nothing, so the
     # redispatch stops and keeps the route.
+    worker = (str(repo), "example-app", "example-app-worker", "--redispatch")
     for rows in (None, {"bots": ["Scout", None]}, {"bots": ["Scout"], "rows": [None]}):
         unknown = {"local": rows} if rows else {}
         refused = launch(world, *worker, ok=None, **orca(tmp_path, plots, **unknown))
         assert refused.returncode != 0
         assert "Orca did not show saved manager route bot:Lead" in refused.stderr
         assert json.loads(state.read_text())["manager_run"] == "bot:Lead"
-    taken = launch(world, *worker, "--managed-by", "bot:Scout", **gone)
+    taken = launch(
+        world,
+        str(repo),
+        "example-app",
+        "example-app-worker",
+        "--redispatch",
+        "--managed-by",
+        "bot:Scout",
+        **gone,
+    )
     assert routed(taken.stdout)
 
 
@@ -115,14 +137,22 @@ def test_redispatch_binds_an_unmanaged_worker_to_a_bot(tmp_path):
     plots = declare(tmp_path / "plots-declared", "example-app", "committed", commit="allow")
     repo = target(tmp_path / "repo")
     env = orca(tmp_path, plots, local={"bots": ["Scout"]})
-    worker = (str(repo), "example-app", "example-app-worker")
-    launch(world, *worker, **env)
-    bound = launch(world, *worker, "--redispatch", "--managed-by", "bot:Scout", **env)
+    launch(world, str(repo), "example-app", "example-app-worker", **env)
+    bound = launch(
+        world,
+        str(repo),
+        "example-app",
+        "example-app-worker",
+        "--redispatch",
+        "--managed-by",
+        "bot:Scout",
+        **env,
+    )
     route = "SLOPMEISTER_PROMPT_ROUTE=bot:Scout"
     assert routed(bound.stdout, route)
     state = repo / ".git/worktrees/example-app-worker/slopmeister-config/state.json"
     assert json.loads(state.read_text())["manager_run"] == "bot:Scout"
-    again = launch(world, *worker, "--redispatch", **env)
+    again = launch(world, str(repo), "example-app", "example-app-worker", "--redispatch", **env)
     assert routed(again.stdout, route)
 
 
@@ -156,49 +186,90 @@ def test_codex_hook_waits_for_the_manager_only_where_a_person_answers(tmp_path, 
 
 
 @pytest.mark.parametrize(
-    ("named", "refusal"),
+    ("named", "saved", "refusal"),
     [
-        ("bot:Scout", None),
-        ("mac:bot:Dispatcher", None),
-        ("bot:Nobody", "--managed-by bot:Nobody: no Orca bot named Nobody on this host"),
+        ("bot:Scout", "bot:Scout", None),
+        ("laptop:bot:Dispatcher", "laptop:bot:Dispatcher", None),
+        # Bug: a bot on a paired host could not take its worker by its bare name.
+        ("bot:Dispatcher", "laptop:bot:Dispatcher", None),
         (
-            "bot:Dispatcher",
-            "--managed-by bot:Dispatcher: no Orca bot named Dispatcher on this host",
+            "bot:Nobody",
+            None,
+            "--managed-by bot:Nobody: no Orca bot named Nobody on this host or a paired one",
         ),
+        ("bot:Twin", None, "paired Orcas desktop, laptop each list a bot named Twin"),
+        # The combined list still shows a bot its own host no longer lists.
+        ("bot:Ghost", None, "no Orca bot named Ghost on paired Orca 'laptop'"),
         (
-            "mac:bot:Scout",
-            "--managed-by mac:bot:Scout: no Orca bot named Scout on paired Orca 'mac'",
+            "laptop:bot:Scout",
+            None,
+            "--managed-by laptop:bot:Scout: no Orca bot named Scout on paired Orca 'laptop'",
         ),
-        ("lab:bot:Dispatcher", "environment_not_found"),
-        ("bot:Sel fie", "--managed-by 'bot:Sel fie' must match"),
-        ("local:bot:Scout", "--managed-by 'local:bot:Scout' must match"),
-        ("bot:bot:Scout", "--managed-by 'bot:bot:Scout' must match"),
+        ("lab:bot:Dispatcher", None, "environment_not_found"),
+        ("bot:Sel fie", None, "--managed-by 'bot:Sel fie' must match"),
+        ("local:bot:Scout", None, "--managed-by 'local:bot:Scout' must match"),
+        ("bot:bot:Scout", None, "--managed-by 'bot:bot:Scout' must match"),
         # A session no longer manages a worker, on this host or a paired one.
-        ("mgr-1", "--managed-by 'mgr-1' must match"),
-        ("mac:mgr-1", "--managed-by 'mac:mgr-1' must match"),
+        ("mgr-1", None, "--managed-by 'mgr-1' must match"),
+        ("laptop:mgr-1", None, "--managed-by 'laptop:mgr-1' must match"),
     ],
 )
-def test_worker_takes_a_bot_manager_only_from_its_hosts_bot_list(tmp_path, named, refusal):
+def test_worker_takes_a_bot_manager_only_from_its_hosts_bot_list(tmp_path, named, saved, refusal):
     """A bot runs a wave, so its workers' prompts must reach that bot and no other,
     from this host or a paired one."""
     world = machine(tmp_path)
     plots = declare(tmp_path / "plots-declared", "example-app", "committed", commit="allow")
     repo = target(tmp_path / "repo")
-    local = {"bots": ["Scout"], "paired_bots": ["Dispatcher"]}
-    paired = {"bots": ["Dispatcher"], "paired_bots": ["Scout"]}
-    bots = orca(tmp_path, plots, local=local, mac=paired)
+    local = {
+        "bots": ["Scout"],
+        "paired": {"laptop": ["Dispatcher", "Twin", "Ghost"], "desktop": ["Twin"]},
+    }
+    laptop = {"bots": ["Dispatcher", "Twin"], "paired": {"agent-host": ["Scout"]}}
+    bots = orca(tmp_path, plots, local=local, laptop=laptop, **{"desktop": {"bots": ["Twin"]}})
     # An inherited paired-host selector must not move this host's lookup to another host.
     bots["ORCA_ENVIRONMENT"] = "elsewhere"
-    worker = (str(repo), "example-app", "example-app-worker")
-    result = launch(world, *worker, "--managed-by", named, ok=None, **bots)
+    result = launch(
+        world,
+        str(repo),
+        "example-app",
+        "example-app-worker",
+        "--managed-by",
+        named,
+        ok=None,
+        **bots,
+    )
     if refusal:
         assert result.returncode != 0 and refusal in result.stderr
         assert not (repo / ".worktrees/example-app-worker").exists()
         return
     assert result.returncode == 0, result.stderr
     state = repo / ".git/worktrees/example-app-worker/slopmeister-config/state.json"
-    assert json.loads(state.read_text())["manager_run"] == named
-    route = f"SLOPMEISTER_PROMPT_ROUTE={named}"
+    assert json.loads(state.read_text())["manager_run"] == saved
+    route = f"SLOPMEISTER_PROMPT_ROUTE={saved}"
     assert routed(result.stdout, route)
-    again = launch(world, *worker, "--redispatch", **bots)
+    again = launch(world, str(repo), "example-app", "example-app-worker", "--redispatch", **bots)
     assert routed(again.stdout, route) and "not live" not in again.stderr
+
+
+def test_a_nameless_local_row_never_hands_the_route_to_a_paired_bot(tmp_path):
+    """A row without its name may be the named manager on this host, so a paired bot of that name
+    must not take the route."""
+    world = machine(tmp_path)
+    plots = declare(tmp_path / "plots-declared", "example-app", "committed", commit="allow")
+    repo = target(tmp_path / "repo")
+    local = {"bots": ["Scout"], "rows": [{}], "paired": {"laptop": ["Reviewer"]}}
+    bots = orca(tmp_path, plots, local=local, laptop={"bots": ["Reviewer"]})
+    result = launch(
+        world,
+        str(repo),
+        "example-app",
+        "example-app-worker",
+        "--managed-by",
+        "bot:Reviewer",
+        ok=None,
+        **bots,
+    )
+    assert result.returncode != 0
+    refusal = "--managed-by bot:Reviewer: Orca did not list its bots: unreadable_reply"
+    assert refusal in result.stderr
+    assert not (repo / ".worktrees/example-app-worker").exists()

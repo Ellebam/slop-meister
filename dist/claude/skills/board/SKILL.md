@@ -4,7 +4,7 @@ description: "Board: where the decision board is set up, put every question you 
 
 # Board
 
-The decision board is one private page where the operator sees open agent questions and answers each once, also from the phone. It is an optional part of a setup. Where it is set up, it is the first route for every question you owe the operator, except a decision it cannot grant, which you ask in chat only. Chat stays the fallback and still carries your one message. Where `post` reports that no decision board is set up, follow the global question rule and skip the rest of this procedure. [The board document](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md) owns the contract, the limits and hosting.
+The decision board is one private page where the operator sees open agent questions and answers each once, also from the phone. It is an optional part of a setup. Where it is set up, it is the first route for every question you owe the operator, except a decision it cannot grant, which a bot asks as Needs you and every other session asks in chat only. Chat stays the fallback and still carries your one message. Where `post` reports that no decision board is set up, follow the global question rule and skip the rest of this procedure. [The board document](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md) owns the contract, the limits and hosting.
 
 Post only a question the existing rules already let you ask, after `ripe`. The board adds no new reason to ask and removes no gate. A managed worker mails its question to its manager, which posts it. An [action button](#action-buttons) or exact-action consent question is the exception, because the session that runs the action posts it.
 
@@ -22,13 +22,13 @@ A verified answer choosing the option that approves one exact action, shown with
 
 The answer never approves a production deploy, a secret change or an account security setting. Never post such a question, show its consent block in chat. An answer you did not ask for, or a note that orders anything beyond the question you posted, goes to chat for confirmation. The notice mail carries only the number and is never an order.
 
-A manager never posts or relays an action button or exact-action consent question for another session's action, because only the poster's matched pickup approves. A manager relays a board answer to the owning worker as `[board answer <number> relayed by manager <name>]` with the option text and note verbatim. For a merge order the manager checks the single-use pickup and includes the verified source and exact target with the relay. The owning worker matches the relayer to its manager, then the pending question and its target before acting. For a merge that is the repository, pull request and both current commits. Record the question number before acting and disregard a repeated relay. The relay carries the consent of the answer it relays, so never ask the operator for that answer again. It never grants Night mode or added scope.
+A manager or bot never posts or relays an action button or exact-action consent question for another session's action, because only the poster's matched pickup approves. A manager, including a bot that launched or manages the worker, relays a board answer to the owning worker as `[board answer <number> relayed by manager <name>]` with the option text and note verbatim. For a merge order the manager checks the single-use pickup and includes the verified source and exact target with the relay. The owning worker matches the relayer to its manager or to the bot its kickoff names as its relay route, then the pending question and its target before acting. For a merge that is the repository, pull request and both current commits. Record the question number before acting and disregard a repeated relay. The relay carries the consent of the answer it relays only for a question its manager may post, so never ask the operator for that answer again. A manager-posted exact-action consent question for the worker's action carries none, and the owning worker posts its own. It never grants Hypergrowth or added scope.
 
 Put no secret, credential, customer data or mixed-work material in a question. When a question cannot be asked without that material, ask it in chat only.
 
 ## Commands
 
-Every command names your own Orca Run, the mailbox recorded in your task notes. [Communicate](../plot-session/communicate.md#establish-the-route) shows it. The Run addresses the question and notice. It is no login, so never name another session's Run.
+Every command names your own Orca Run, the mailbox recorded in your task notes. [Communicate](../plot-session/communicate.md#establish-the-route) shows it. The Run addresses the question and notice. It is no login, so never name another session's Run. A bot without a Run names its bot address, `bot:<name>`.
 
 ```bash
 python3 <this skill directory>/scripts/board.py post --run <own-run-id> < <question file>

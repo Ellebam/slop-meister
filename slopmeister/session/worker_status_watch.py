@@ -168,16 +168,31 @@ RECORD = tuple(field.name for field in fields(Progress))
 
 
 def record(stall: Progress) -> list:
-    """The whole stall state, observed work and a verified wait included."""
-    return [getattr(stall, name) for name in RECORD]
+    """The whole stall state, observed work and a verified wait included. A turn is kept as its
+    JSON list, so an unchanged record equals the saved one and is not written again."""
+    return [
+        list(value) if isinstance(value, tuple) else value
+        for value in (getattr(stall, name) for name in RECORD)
+    ]
+
+
+TURNS = ("turn", "offered")
 
 
 def carried(directory: Path) -> dict[tuple[str, str, str], Progress]:
     """A restarted timer continues each stall from its saved record."""
-    return {
-        key: Progress(**dict(zip(RECORD, saved_record, strict=True)))
-        for key, saved_record in stalls(directory).items()
-    }
+    found = {}
+    for key, saved_record in stalls(directory).items():
+        # A record saved before the redispatch offer has no turn fields, so both start empty.
+        if len(saved_record) == len(RECORD) - len(TURNS):
+            saved_record = [*saved_record, *(None for _ in TURNS)]
+        stall = Progress(**dict(zip(RECORD, saved_record, strict=True)))
+        # JSON keeps a turn as a list, and only a tuple equals the turn read from Orca.
+        stall.turn, stall.offered = (
+            tuple(turn) if turn else None for turn in (stall.turn, stall.offered)
+        )
+        found[key] = stall
+    return found
 
 
 def roster(previous: dict, owner: Owner, workers: list[Worker]) -> dict:
@@ -257,7 +272,11 @@ def _deliver(binary: str, owner: Owner, due: list[dict], directory: Path, progre
         return
     for item in due:
         key = item["host"], item["workspace"], item["orcaSessionId"]
-        progress[key].record_notice(status.now_ms(), item["review"])
+        # An offer counts only once its reminder is out, so a failed one is offered again.
+        if item["review"] == "redispatch":
+            progress[key].offered = progress[key].turn
+        else:
+            progress[key].record_notice(status.now_ms(), item["review"])
 
 
 def send_current(

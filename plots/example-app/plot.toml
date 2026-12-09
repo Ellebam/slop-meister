@@ -3,7 +3,7 @@ base = "code"
 
 [target]
 tasks = "manual"
-cheap_tier = "on"
+light_tier = "on"
 
 [target.repository]
 commit = "allow"

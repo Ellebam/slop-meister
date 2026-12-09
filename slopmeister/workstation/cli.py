@@ -9,6 +9,8 @@ from pathlib import Path
 
 from slopmeister.errors import EXIT_USAGE
 from slopmeister.workstation import (
+    agy_hooks,
+    bot_reads,
     clean,
     codex_config,
     codex_hooks,
@@ -23,13 +25,17 @@ from slopmeister.workstation import (
     state,
 )
 
+# A Claude settings file may hold a key in its env section.
+WITHHELD = {f"{manifest.BOTS}/{name}/.claude/settings.json" for name in manifest.BOT_NAMES}
+
 
 def _change(item: state.Item, home: Path) -> str:
-    if item.name in rules.NAMES:
-        return rules.change(home, item.name)
+    if item.name in rules.NAMES or item.name in bot_reads.names():
+        return (rules if item.name in rules.NAMES else bot_reads).change(home, item.name)
     merged = {
         manifest.CODEX_CONFIG: codex_config.change,
         codex_hooks.NAME: codex_hooks.change,
+        agy_hooks.NAME: agy_hooks.change,
         orca.NAME: orca.change,
     }
     if item.name in merged:
@@ -40,8 +46,14 @@ def _change(item: state.Item, home: Path) -> str:
     if live.is_file():
         expected = item.entry.expected(home).decode(errors="replace").splitlines(keepends=True)
         current = live.read_text(errors="replace").splitlines(keepends=True)
-        lines = difflib.unified_diff(current, expected, f"~/{item.name}", item.entry.source)
-        body = "".join(lines).rstrip("\n")
+        if item.name in WITHHELD:
+            body = (
+                f"  differs: {len(current)} live lines, {len(expected)} in {item.entry.source}, "
+                "live lines withheld because the file may hold a key"
+            )
+        else:
+            lines = difflib.unified_diff(current, expected, f"~/{item.name}", item.entry.source)
+            body = "".join(lines).rstrip("\n") or "  differs: the execute bit is missing"
         output = f"--- {item.name} ---\n" + body
     else:
         output = f"--- {item.name} ---\n  (new file)"

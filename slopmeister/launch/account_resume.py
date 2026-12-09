@@ -6,6 +6,9 @@ the launch line's settings, servers, instructions, name and session marker. The 
 project settings still load, so their resume hook runs `stop`. It records the stop, mails the
 recovery owner and ends the stripped process. The owner relaunches it with
 `plot-session --redispatch --resume <id>`.
+
+The status read also lists launcher Codex workers as healthy, because Orca restarts only Claude
+panes, so the worker status read can show a Codex worker whose Orca pane is lost.
 """
 
 from collections.abc import Sequence
@@ -26,22 +29,29 @@ from slopmeister.threads import occupants
 USAGE = "usage: slopmeister account-resume status --json | stop\n"
 # The kickoff follows this separator, so text a worker was given can never fake the settings.
 KICKOFF_SEPARATOR = " -- "
+SETTINGS = re.compile(r"(?:^|\s)--settings\s+(/.+?)/\.claude/access-settings\.json(?:\s|$)")
 HOOK_INPUT_LIMIT = 64 * 1024
 # Claude runs a hook directly, a shell between them would be the second step.
 ANCESTORS = 4
 TERM_SECONDS = 5
 POLL_SECONDS = 0.2
+# The start of the Codex launch line and of its printed resume line, which a preflight
+# `app-server` in the workspace lacks. The atomic group keeps a quoted command in a later
+# argument from passing as the executable.
+CODEX_LAUNCH = re.compile(r"^(?>(?:codex|.*?/codex)\s+)(?:resume \S+\s+)?--no-daemon(?:\s|$)")
+PLAIN_RESUME = re.compile(r"(?:\S*/)?claude\s+--resume(?:\s+|=)(\S+)")
 # The dispatcher owns recovery of an unmanaged worker and of one whose manager is not on the Mac.
 DISPATCHER = "bot:Dispatcher"
 SUBJECT = "Account resume stopped"
+TOOLS = ("claude", "codex")
 NEEDS = "needs-redispatch"
 
 
 def configured(arguments: str, workspace: Path) -> bool:
     """The launch line passes the workspace's own access settings before the kickoff."""
     options = arguments.split(KICKOFF_SEPARATOR, 1)[0]
-    settings = re.escape(str(workspace / ".claude/access-settings.json"))
-    return re.search(rf"(?:^|\s)--settings\s+{settings}(?:\s|$)", options) is not None
+    settings = SETTINGS.search(options)
+    return settings is not None and Path(settings[1]).resolve() == workspace.resolve()
 
 
 def resumed(arguments: str, session_id: str) -> bool:
@@ -68,13 +78,38 @@ def _arguments(process: occupants.Process) -> str | None:
     return text
 
 
-def _launched(directory: str) -> Path | None:
+def _launched(directory: str, tool: str = "claude") -> Path | None:
     workspace = Path(directory)
     try:
-        launch_identity.read(workspace, "claude")
+        launch_identity.read(workspace, tool, own=False)
     except OSError, ValueError, KeyError:
         return None
     return workspace.resolve()
+
+
+def _plain_resume(arguments: str) -> str | None:
+    # A review prompt can quote --resume. Only the complete restart command proves ownership.
+    found = PLAIN_RESUME.fullmatch(arguments)
+    return found[1] if found else None
+
+
+def resume_workspaces() -> dict[str, set[Path]]:
+    """Existing confirmed Claude identities, grouped to retain ambiguous session IDs."""
+    found: dict[str, set[Path]] = {}
+    directory = launch_identity.state_home() / "slopmeister/launch"
+    for record in directory.glob("*.json"):
+        try:
+            saved = launch_identity.private_json(record, "launcher identity file")
+            if saved.get("tool") != "claude":
+                continue
+            workspace = Path(saved["workspace"])
+            if not workspace.is_dir() or record != launch_identity.path(workspace):
+                continue
+            identity = launch_identity.read(workspace, "claude")
+        except OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError:
+            continue
+        found.setdefault(identity["session_id"], set()).add(workspace.resolve())
+    return found
 
 
 def _stopped_rows(live: set[str]) -> list[dict[str, str]]:
@@ -83,7 +118,7 @@ def _stopped_rows(live: set[str]) -> list[dict[str, str]]:
     for record in sorted((launch_identity.state_home() / "slopmeister/launch").glob("*.stopped")):
         try:
             saved = launch_identity.private_json(record, "account resume stop record")
-            workspace = Path(saved["workspace"])
+            workspace = Path(saved["workspace"]).resolve()
             identity = launch_identity.read(workspace, "claude")
         except OSError, ValueError, KeyError, TypeError:
             continue
@@ -95,34 +130,61 @@ def _stopped_rows(live: set[str]) -> list[dict[str, str]]:
 
 def sessions() -> list[dict[str, str]]:
     rows = []
+    resumes = None
     for process in occupants.processes("/", None):
-        workspace = _launched(process.cwd) if process.kind == "claude" else None
-        if workspace is None:
+        if process.kind not in TOOLS:
+            continue
+        workspace = _launched(process.cwd, process.kind)
+        if workspace is None and process.kind != "claude":
             continue
         arguments = _arguments(process)
         if arguments is None:
             continue
-        healthy = configured(arguments, workspace)
+        session_id = _plain_resume(arguments) if process.kind == "claude" else None
+        if session_id:
+            if resumes is None:
+                resumes = resume_workspaces()
+            matches = resumes.get(session_id, ())
+            if len(matches) == 1:
+                workspace = next(iter(matches))
+        if workspace is None or (process.kind == "codex" and not CODEX_LAUNCH.match(arguments)):
+            continue
+        healthy = process.kind == "codex" or configured(arguments, workspace)
         state = "healthy" if healthy else NEEDS
         rows.append({"workspace": str(workspace), "launchConfiguration": state})
     return rows + _stopped_rows({row["workspace"] for row in rows})
 
 
-def spared(found: list[occupants.Process], session_id: str) -> bool:
+def outside_resumes(found: list[occupants.Process], session_id: str) -> list[occupants.Process]:
+    return [
+        process
+        for process in found
+        if not process.inside
+        and process.kind == "claude"
+        and _plain_resume(_arguments(process) or "") == session_id
+    ]
+
+
+def spared(found: list[occupants.Process], workspace: Path, session_id: str) -> bool:
     """Closure signals the agent inside the workspace or named for it, so a recovery admits only
     the stopped conversation there and never one the operator opened, in any folder or tool."""
     for process in found:
         if not (process.inside or process.named):
             continue
         arguments = _arguments(process) if process.kind == "claude" else None
-        if arguments is None or not resumed(arguments, session_id):
+        if (
+            arguments is None
+            or configured(arguments, workspace)
+            or not resumed(arguments, session_id)
+        ):
             return False
     return True
 
 
 def state(workspace: Path) -> str:
     """`healthy` wins over a stop, so a duplicate notice can never replace a live worker."""
-    found = {row["launchConfiguration"] for row in sessions() if row["workspace"] == str(workspace)}
+    resolved = str(workspace.resolve())
+    found = {row["launchConfiguration"] for row in sessions() if row["workspace"] == resolved}
     return "healthy" if "healthy" in found else NEEDS if found else "absent"
 
 
@@ -239,7 +301,7 @@ def _terminate(pid: int, identity: str) -> None:
 def write_stop(workspace: Path, identity: dict) -> dict:
     record = {
         "version": 1,
-        "workspace": str(workspace),
+        "workspace": str(workspace.resolve()),
         "task": identity["task"],
         "session_id": identity["session_id"],
         "stopped": int(time.time()),

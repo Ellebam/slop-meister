@@ -103,7 +103,7 @@ def test_manual_reviewer_resume_keeps_manual_choice(monkeypatch, tmp_path, capsy
     )
 
 
-@pytest.mark.parametrize("tool", ["codex", "opencode"])
+@pytest.mark.parametrize("tool", ["codex", "opencode", "agy"])
 @pytest.mark.parametrize("granted", [True, False])
 def test_resume_keeps_the_vault_this_launch_granted(monkeypatch, tmp_path, capsys, granted, tool):
     """Bug: a resumed worker takes its vault or OpenCode settings from the resuming shell, follows

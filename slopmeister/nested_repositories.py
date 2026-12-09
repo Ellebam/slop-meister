@@ -5,12 +5,15 @@ from pathlib import Path
 import stat
 
 from slopmeister.errors import SlopmeisterError
+from slopmeister.nested_outside import configured, first_outside, refuse_outside
 from slopmeister.removal import (
     GITLINK,
     databases,
+    edit_snapshot,
     git,
     git_index,
     hidden_changes,
+    in_venv,
     listed,
     local_only,
     named_refs,
@@ -41,7 +44,7 @@ def nested(
     linked = link.startswith("gitdir: ")
     metadata = (path / link.removeprefix("gitdir: ")).resolve() if linked else None
     if metadata:
-        _refuse_outside(metadata, path, whole=True)
+        refuse_outside(metadata, path, whole=True)
     # --force confirms the loss of tracked edits in the workspace's own submodules.
     own = force and linked
     gitlinks = _gitlinks(path) if own else frozenset()
@@ -54,13 +57,13 @@ def nested(
         if ".git" in names and here != path:
             # The walk skips a nested .git folder, whose databases may serve a checkout outside
             # like those in the workspace's own metadata.
-            _refuse_outside(here / ".git", path, whole=True)
+            refuse_outside(here / ".git", path, whole=True)
             inner = (here / ".git").resolve()
             separate += [found for found in _metadata_checkouts(inner, here) if found != inner]
         # A bare repository keeps its database under any folder name, the workspace's own too,
         # and its worktree registrations count also where it lost its HEAD file.
         if "objects" in names and ("HEAD" in files or "worktrees" in names):
-            _refuse_outside(here, path)
+            refuse_outside(here, path)
         separate += _separate(here, names, files, path, owned)
         names[:] = [name for name in names if name != ".git" and here / name not in checked]
         if here != path and here not in pruned and ".git" in files:
@@ -103,7 +106,7 @@ def _linked(link: Path, path: Path, registered: bool, deleted: tuple[Path, ...])
     metadata = (link.parent / value.removeprefix("gitdir: ")).resolve()
     pointer = metadata / "gitdir"
     linked = pointer.is_file() and (metadata / pointer.read_text().strip()).resolve() == link
-    outside = None if linked else _outside(metadata, path)
+    outside = None if linked else first_outside(metadata, path)
     if linked or outside:
         raise SlopmeisterError(
             f"nested linked worktree {outside or link.parent}, remove it separately"
@@ -204,11 +207,21 @@ def _separate(
         # submodule, and a registered submodule of the workspace had this check before --force.
         if bare is False and here not in gitlinks:
             _keep_set_aside(here, _set_aside(database) + _embedded(here, database, path))
-    if "objects" in names and ({"HEAD", "index", "packed-refs"} & set(files) or "refs" in names):
+    # Claude Code's edit snapshot database serves no checkout and its index holds Claude's own copy
+    # of the files, so only the outside and linked checks above and below it apply.
+    if (
+        "objects" in names
+        and ({"HEAD", "index", "packed-refs"} & set(files) or "refs" in names)
+        and not edit_snapshot(here, path)
+    ):
         bare = _bare(here)
         # Without a readable HEAD, a Git index or a ref, such as a stash, can still hold the only
-        # copy of work.
-        if bare is None and (("index" in files and git_index(here / "index")) or named_refs(here)):
+        # copy of work. A virtual environment can contain packages such as GitPython with a
+        # refs directory of their own, so refs alone do not trigger this refusal there.
+        if bare is None and (
+            ("index" in files and git_index(here / "index"))
+            or (not in_venv(here, path) and named_refs(here))
+        ):
             raise SlopmeisterError(
                 f"nested Git database {here} is unreadable, repair or remove it separately"
             )
@@ -303,7 +316,7 @@ def _metadata_checkouts(metadata: Path | None, path: Path) -> list[Path]:
     own = _declared(metadata, _submodules(path / ".gitmodules"))
     found = []
     for here in databases(metadata, whole=True):
-        if here.resolve() in own or _configured(here):
+        if here.resolve() in own or configured(here):
             continue
         # An independent bare database, such as a backup mirror, goes with the metadata and
         # serves no checkout, but its stash can be the only copy.
@@ -345,44 +358,3 @@ def _submodules(source: Path) -> list[tuple[str, str]]:
         return []
     entries = (entry.split("\n", 1) for entry in listing.split("\0") if "\n" in entry)
     return [(key.removeprefix("submodule.").removesuffix(".path"), at) for key, at in entries]
-
-
-def _configured(common: Path) -> list[Path]:
-    """The checkouts that core.worktree names in a database's config files. The setting may sit in
-    config.worktree, so both files count whether or not Git reads it."""
-    found = []
-    for name in ("config", "config.worktree"):
-        if not (common / name).is_file():
-            continue
-        get = ("--file", str(common / name), "--includes", "--default", "", "--get")
-        # Git outside the database, whose own setup would enter a missing configured checkout.
-        if configured := git(Path("/"), "config", *get, "core.worktree").strip():
-            found.append((common / configured).resolve())
-    return found
-
-
-def _refuse_outside(root: Path, path: Path, *, whole: bool = False) -> None:
-    # The root is checked even without a full database, a partial copy can still register one.
-    for database in dict.fromkeys([root, *databases(root, whole=whole)]):
-        if outside := _outside(database, path):
-            raise SlopmeisterError(f"nested linked worktree {outside}, remove it separately")
-
-
-def _outside(common: Path, path: Path) -> Path | None:
-    """The first worktree a nested repository registers outside the removed workspace."""
-    # A database also serves the one checkout its core.worktree names, which may lie outside.
-    for checkout in _configured(common):
-        if not checkout.is_relative_to(path):
-            return checkout
-    registrations = common / "worktrees"
-    # Reads raise on an unreadable registration, so an unseen outside worktree refuses removal.
-    for entry in registrations.iterdir() if registrations.exists() else ():
-        registration = entry / "gitdir"
-        if not stat.S_ISREG(registration.lstat().st_mode):
-            raise SlopmeisterError(
-                f"nested Git registration {registration} is not a file, remove it separately"
-            )
-        pointer = (entry / registration.read_text().strip()).resolve()
-        if not pointer.is_relative_to(path):
-            return pointer.parent
-    return None

@@ -42,15 +42,25 @@ def pin_runtime_python(home: Path, python: str = sys.executable) -> None:
     entry.write_text(source.replace(fixed, f"for python in {shlex.quote(python)}; do"))
 
 
-@pytest.fixture
-def repository(tmp_path: Path) -> tuple[dict[str, str], Path]:
-    home, binaries = machine(tmp_path)
+def vault_host(
+    root: Path, alias: str | None = None, linked: Path | None = None
+) -> tuple[dict[str, str], Path]:
+    """One installed machine. A linked vault lives in a Drive folder, as on a Mac."""
+    root.mkdir(parents=True, exist_ok=True)
+    home, binaries = machine(root)
     assert workstation(home, binaries, "install", "--all").returncode == 0
     pin_runtime_python(home)
     vault = home / ".slopmeister/vault"
     git_dir = home / ".vault-git/obsidian.git"
-    (vault / "_system").mkdir(parents=True)
-    (vault / "_system/start.md").write_text("# Fixture\n")
+    if linked is None:
+        (vault / "_system").mkdir(parents=True)
+        (vault / "_system/start.md").write_text("# Fixture\n")
+    else:
+        vault.parent.mkdir(parents=True, exist_ok=True)
+        vault.symlink_to(linked, target_is_directory=True)
+    if alias is not None:
+        (home / ".config/slopmeister").mkdir(parents=True, exist_ok=True)
+        (home / ".config/slopmeister/host").write_text(f"{alias}\n")
     env = subprocess_env() | {
         **GIT_ENV,
         "HOME": str(home),
@@ -62,3 +72,8 @@ def repository(tmp_path: Path) -> tuple[dict[str, str], Path]:
     assert result.returncode == 0, result.stderr
     env["VAULTGIT"] = str(home / ".vault-git/bin/vaultgit")
     return env, vault
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    return vault_host(tmp_path)

@@ -27,7 +27,7 @@ from slopmeister.install.preflight import (
 )
 from slopmeister.removal import SCRATCH
 from slopmeister.session.repositories import save
-from slopmeister.session.verify import snapshot
+from slopmeister.session.verify import keep_copies, snapshot
 
 
 def remove(path: Path) -> None:
@@ -207,6 +207,8 @@ def _save_snapshot(repo: Path, state_dir: Path, roots: list[str]) -> None:
     }
     state["files"] = {**kept, **snapshot(repo, roots)}
     save(state_dir / "state.json", state)
+    if not state.get("directory"):
+        keep_copies(repo, state_dir, state["files"])
 
 
 def _move_service_actions(source: Path, destination: Path) -> None:

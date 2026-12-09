@@ -130,7 +130,7 @@ def _guide(path: str) -> tuple[str, tuple[str, ...]]:
     return text, scenario_ids(text)
 
 
-def _snapshot(workspace: Path) -> str:
+def snapshot(workspace: Path) -> str:
     # Plain status respects the launcher's skip-worktree entries, a rebuilt index does not.
     if _git(workspace, "status", "--porcelain", "--untracked-files=all"):
         raise _failure(
@@ -145,7 +145,7 @@ def committed_group(workspace: Path):
     if len(roots) == 1:
         return None
     for root in roots:
-        _snapshot(root)
+        snapshot(root)
     return repository_candidate.freeze(workspace, workspace.name)
 
 
@@ -158,7 +158,7 @@ def _new(args: argparse.Namespace, frozen) -> Check:
     elif frozen:
         tested = f"candidate tree {frozen.identity} on base {frozen.base}"
     else:
-        commit = _snapshot(workspace)
+        commit = snapshot(workspace)
         tested = f"commit {commit}"
     root = Path(tempfile.mkdtemp(prefix="run-", dir=_home(workspace)))
     check = Check(root, workspace, scenarios, tested, owner=runs.claim(root, workspace))
@@ -189,6 +189,27 @@ def _checkout(check: Check, frozen) -> None:
          "+refs/remotes/*:refs/remotes/*")  # fmt: skip
     _git(check.checkout, "checkout", "-q", "--detach", commit)
     check.base, check.tree = commit, _git(check.checkout, "rev-parse", f"{commit}^{{tree}}")
+
+
+@contextmanager
+def read_only(args: argparse.Namespace, frozen):
+    """Yield the folder a reviewer without a check reads: the worktree, or a frozen candidate
+    materialized apart from it. SIGTERM or SIGHUP stops the owned reviewer group, then exits
+    with that signal's status."""
+    previous = _handle(dict.fromkeys(SIGNALS, _interrupt))
+    root = None
+    try:
+        if frozen:
+            root = Path(tempfile.mkdtemp(prefix="read-", dir=_home(Path(args.cwd).resolve())))
+            yield str(repository_candidate.materialize(frozen, root / "checkout"))
+        else:
+            yield args.cwd
+    except _Interrupted as stop:
+        raise SystemExit(128 + stop.number) from None
+    finally:
+        _handle(previous)
+        if root is not None:
+            remove_tree(root)
 
 
 @contextmanager

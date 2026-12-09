@@ -277,6 +277,55 @@ def test_check_api_reads_reach_the_classifier_and_gitlab_credentials_ask():
     assert "whatever the order" in reads and "runs that form by rule" not in reads
 
 
+def test_every_bot_takes_a_managers_rules_as_permissions_it_can_use():
+    """Bug: a bot asks for a launch or vault commit a manager runs by rule, loses a deny rule,
+    runs hooks for a launcher session it is not, or sends terminal input or a prompt answer by
+    rule, which skips the home auto mode check of the operator's order. Claude ignores auto mode
+    in a bot's project settings, so a manager's other exceptions arrive as permission rules."""
+    base = json.loads((DIST / "claude/settings.json").read_text())
+    bot = json.loads((DIST / "claude/bots/bot-settings.json.tmpl").read_text())
+    allow = bot["permissions"]["allow"]
+    assert (
+        bot["permissions"]["deny"][: len(base["permissions"]["deny"])]
+        == base["permissions"]["deny"]
+    )
+    assert allow[: len(base["permissions"]["allow"])] == base["permissions"]["allow"]
+    # Bug: a bypass-mode bot shows a native menu for an ask rule.
+    assert "ask" not in bot["permissions"]
+    root = "$HOME/dev/slop-meister"
+    unchecked = ("terminal send", "terminal close", "slopmeister-prompt answer")
+    assert not [rule for rule in allow if any(form in rule for form in unchecked)]
+    for rule in (
+        f"Bash(task --dir {root} plot-session -- *)",
+        f"Bash(task --dir {root} slot:up -- *)",
+        "Bash($HOME/.vault-git/bin/slopmeister-vault commit *)",
+        "Bash($HOME/.vault-git/bin/slopmeister-vault adopt *)",
+        "Bash($HOME/.vault-git/bin/vaultgit status --porcelain --untracked-files=all -- *)",
+    ):
+        assert rule in allow, rule
+    assert "autoMode" not in bot
+    hooks = [h["command"] for e in bot["hooks"]["SessionStart"] for h in e["hooks"]]
+    assert list(bot["hooks"]) == ["SessionStart"]
+    assert hooks == ["~/.claude/notes-after-compaction.sh"]
+
+
+def test_every_rendered_bot_soul_carries_the_shared_part_and_its_hard_limits():
+    """Bug: a new bot starts from nothing and repeats the managers' habits or drops a limit."""
+    shared = (ROOT / "plots/home/orca/bots/bot.md").read_text()
+    souls = sorted((DIST / "orca/bots").glob("*/SOUL.md"))
+    assert [soul.parent.name for soul in souls] == ["dispatcher", "lead"]
+    for soul in souls:
+        # Bug: the job file's front matter, which names the bot's plots, reaches its SOUL.md.
+        assert soul.read_text().startswith("# ") and soul.read_text().endswith("\n" + shared)
+    for limit in ("Handle no client data", "Deploy nothing to production", "`orca bot memory"):
+        assert limit in shared
+    assert (
+        "such as a production deploy, an account security setting or a Hypergrowth grant" in shared
+    )
+    # Bug: a renamed dispatcher bot loses the relay trust that workers give `bot:Dispatcher`.
+    assert "Your address is `bot:Dispatcher`" in (souls[0]).read_text()
+
+
 def test_check_render_is_current():
     result = subprocess.run(
         ["bin/slopmeister", "render", "--check"], cwd=ROOT, capture_output=True, text=True

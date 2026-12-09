@@ -22,12 +22,15 @@ def test_service_actions_require_an_explicit_unique_declaration(actions):
     assert result["target"]["service_actions"] == actions
 
 
-def test_cheap_tier_is_on_or_absent():
-    """Bug: a typo such as off or yes reads as an allowance for the cheap model tier."""
-    assert validate(change("target.cheap_tier", "on"), PATH)["target"]["cheap_tier"] == "on"
+def test_light_tier_is_on_or_absent():
+    """Bug: a typo such as off or yes reads as an allowance for the light model tier, or a plot
+    that still names the former key loses its tier without a word."""
+    assert validate(change("target.light_tier", "on"), PATH)["target"]["light_tier"] == "on"
     for bad in ("off", "yes", True):
-        with pytest.raises(ValueError, match=r"target\.cheap_tier"):
-            validate(change("target.cheap_tier", bad), PATH)
+        with pytest.raises(ValueError, match=r"target\.light_tier"):
+            validate(change("target.light_tier", bad), PATH)
+    with pytest.raises(ValueError, match=r"target\.cheap_tier: renamed, use target\.light_tier"):
+        validate(change("target.cheap_tier", "on"), PATH)
 
 
 @pytest.mark.parametrize(
@@ -172,6 +175,37 @@ def test_shipping_is_explicit_and_independent_of_commit(permission):
 def test_invalid_shipping_permission_never_grants_remote_authority(value):
     with pytest.raises(ValueError, match="target.repository.shipping"):
         validate(change("target.repository.shipping", value), PATH)
+
+
+@pytest.mark.parametrize("value", ["proof", "live", "by-risk", "operator"])
+def test_hypergrowth_acceptance_takes_each_declared_value(value):
+    data = {**deepcopy(VALID), "hypergrowth": {"acceptance": value}}
+    assert validate(data, PATH)["hypergrowth"]["acceptance"] == value
+
+
+@pytest.mark.parametrize(
+    ("table", "key"),
+    [
+        ({"acceptance": "fast"}, "hypergrowth.acceptance"),
+        ({"acceptance": ""}, "hypergrowth.acceptance"),
+        ({"acceptance": True}, "hypergrowth.acceptance"),
+        ({}, "hypergrowth.acceptance"),
+        ({"acceptance": "proof", "merge": "auto"}, "hypergrowth.merge"),
+        ("proof", "hypergrowth"),
+    ],
+)
+def test_invalid_hypergrowth_acceptance_never_launches_on_a_default(table, key):
+    """Bug: a typo such as fast silently falls back to a value the operator did not choose."""
+    with pytest.raises(ValueError, match=key.replace(".", r"\.") + ": "):
+        validate({**deepcopy(VALID), "hypergrowth": table}, PATH)
+
+
+def test_hypergrowth_on_a_plot_without_target_refuses():
+    """Bug: a middle plot's acceptance never reaches the plots built on it, so they launch on the
+    proof baseline while the declaration looks valid."""
+    data = {"plot": {"base": "freeform"}, "hypergrowth": {"acceptance": "operator"}}
+    with pytest.raises(ValueError, match=r"hypergrowth: requires target"):
+        validate(data, PATH)
 
 
 SIMULATOR = {"ios-simulator": {"command": "npx", "args": ["-y", "ios-simulator-mcp@2.1.0"]}}

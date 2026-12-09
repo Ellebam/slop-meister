@@ -8,6 +8,7 @@ import tempfile
 
 import pytest
 
+from slopmeister.install.preflight import directory_parent
 from slopmeister.removal import remove_tree
 
 LAYERS = ("unit", "integration", "native", "live")
@@ -27,11 +28,25 @@ exit {REACHED_STATUS}
 """
 
 
+def _refuses_sessions(root: Path) -> bool:
+    try:
+        directory_parent(root / "session")
+    except ValueError:
+        return True
+    return False
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """A launched worktree's TMPDIR is in its Git checkout, where sessions are refused."""
+    fallback = Path("/tmp").resolve()
+    # Pytest resolves the root before it creates fixtures, so the check uses the same path.
+    if _refuses_sessions(Path(tempfile.gettempdir()).resolve()) and not _refuses_sessions(fallback):
+        os.environ["TMPDIR"] = str(fallback)
+        tempfile.tempdir = None
+
+
 @pytest.fixture
 def tmp_path(tmp_path, request):
-    """Directory launches also inspect ancestor instructions, so a Git ceiling is insufficient."""
-    if request.node.path.parent == Path(__file__).parent / "integration/launch":
-        tmp_path = Path(tempfile.mkdtemp(prefix="slopmeister-launch-", dir=Path("/tmp").resolve()))
     try:
         yield tmp_path
     finally:

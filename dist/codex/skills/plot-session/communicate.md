@@ -50,7 +50,7 @@ Create and read your Run on your own host. This durable inbox is not a worker. R
 
 Create only when the first command confirms no binding. Record executable, host, own Run and peer addresses in task notes. Address peers by host and `run:<id>`. Give your return address in the first message. Notes grant no authority.
 
-A redispatched session keeps its predecessor's Run, because senders still hold that address. The launcher takes the Run over before the tool starts. If you start after a redispatch with an inbox notice, read `run-current` first. When it shows no binding and the task notes record your own Run, take it over with `"$orca_cli" orchestration run-use --id '<own-run-id>' --from "$ORCA_TERMINAL_HANDLE" --full --json` and confirm the result names your handle as coordinator. If Orca refuses `--full` as an invalid argument, repeat the command without it. Create a Run only when the notes record none. If your Run then differs from the recorded one, send the new address once to your manager and the dispatcher, and correct the notes.
+A redispatched session keeps its predecessor's Run, because senders still hold that address. The launcher takes the Run over before the tool starts. If you start after a redispatch with an inbox notice, read `run-current` first. When it shows no binding and the task notes record your own Run, take it over with `"$orca_cli" orchestration run-use --id '<own-run-id>' --from "$ORCA_TERMINAL_HANDLE" --full --json` and confirm the result names your handle as coordinator. If Orca refuses `--full` as an invalid argument, repeat the command without it. Create a Run only when the notes record none. If your Run then differs from the recorded one, send the new address once to your manager and your recovery owner, and correct the notes.
 
 ## Discover the recipient
 
@@ -92,7 +92,7 @@ Without `--full`, newer Orca omits each Run's coordinator and `legacy` fields. O
 
 ## Exchange and check
 
-Send actionable proposals, ownership, blockers, critical findings and completion evidence once per change, using your confirmed sender handle and the recipient's host and Run. When your manager bot provides its address, send group questions and handoffs there, then continue independent work or end the turn. Verify the route above. Use `send --to` for replies too, never an old terminal mailbox. Omit the environment selector locally. An unmanaged worker and a manager also mail each operator block and done report once to the dispatcher `bot:Dispatcher`, besides the board. Mail to a bot needs `--type status`, which runs as a bot turn and gets no reply. The group `bots` in `~/.config/slopmeister/hosts.json` names the machine where the bots run. When it names your own alias from `~/.config/slopmeister/host`, or no file names one, send without `--on`. Otherwise put `--on <that alias>` before `--to`. A bot sends without `--from`, because it has no terminal. Orca accepts only a terminal handle or a bot after `--on`, so a bot replies to a manager bot on another host with `--on <alias> --to bot:<name> --type status`.
+Send actionable proposals, ownership, blockers, critical findings and completion evidence once per change, using your confirmed sender handle and the recipient's host and Run. When your manager bot provides its address, send group questions and handoffs there, then continue independent work or end the turn. Verify the route above. Use `send --to` for replies too, never an old terminal mailbox. Omit the environment selector locally. An unmanaged worker and a manager also mail each operator block and done report once to the dispatcher `bot:Dispatcher`, besides the board. A worker's mail to a bot needs `--type status`, which runs as a bot turn and gets no reply. The group `bots` in `~/.config/slopmeister/hosts.json` names the machine where the bots run. When it names your own alias from `~/.config/slopmeister/host`, or no file names one, send without `--on`. Otherwise put `--on <that alias>` before `--to`. A bot sends without `--from`, because it has no terminal. Orca refuses `--type status` from one bot to another. A bot sends a relay, an order, a block or a done report to another bot with `--type handoff`, so a manager's block and done report to `bot:Dispatcher` take that type too. A bot on a paired computer takes `--on-client <computer> --to bot:<id>` with the ID that `orca bot list` prints. A bot answers another bot's message with `orchestration reply --id <message-id>`, which returns to the sender's host by itself.
 
 ```sh
 "$orca_cli" orchestration send --from "$ORCA_TERMINAL_HANDLE" --to 'run:<peer-id>' --subject 'Ownership proposal' --body '<proposal and evidence>' --json
@@ -101,9 +101,14 @@ Send actionable proposals, ownership, blockers, critical findings and completion
 "$orca_cli" orchestration send --on '<bot-host>' --from "$ORCA_TERMINAL_HANDLE" --to 'bot:Dispatcher' --type status --subject 'Operator block' --body '<block and evidence>' --json
 "$orca_cli" orchestration send --to 'run:<peer-id>' --subject 'Reply' --body '<reply and evidence>' --json
 "$orca_cli" orchestration send --on '<manager-host>' --to '<coordinator-handle>' --subject 'Reply' --body '<reply and evidence>' --json
+"$orca_cli" orchestration send --to 'bot:Dispatcher' --type handoff --subject 'Operator block' --body '<block and evidence>' --json
+"$orca_cli" orchestration send --on-client '<computer>' --to 'bot:<id>' --type handoff --subject 'Relay' --body '<relay>' --json
+"$orca_cli" orchestration reply --id '<message-id>' --body '<reply and evidence>' --json
 "$orca_cli" orchestration check --terminal "$ORCA_TERMINAL_HANDLE" --run '<own-run-id>' --json
 "$orca_cli" orchestration check --terminal "$ORCA_TERMINAL_HANDLE" --run '<own-run-id>' --wait --timeout-ms 30000 --json
 ```
+
+Mail `bot:Dispatcher` only what it must act on. That is mail it gets as your manager, such as a question or a permission notice, mail it gets as a worker's recovery owner, such as a context redispatch request, an account resume notice, a stalled-worker handoff or a new Run address, and an operator block, a done report or harvest's cleanup notice where the rules above or harvest name the Dispatcher. Never mail it progress or other news for information only. Send that to another manager bot or keep it in your task notes.
 
 Run IDs are runtime-local. `run_not_found` on another host means a wrong address or route, never create a remote Run for your local handle. Each peer owns its local Run. Missing pairing needs the documented setup, not a new runtime, credential or network rule.
 

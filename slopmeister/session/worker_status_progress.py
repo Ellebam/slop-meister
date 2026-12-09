@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from slopmeister.session import context_meter
 from slopmeister.session import worker_status_read as status
 
 MINUTE = 60_000
@@ -44,6 +45,9 @@ class Progress:
     # The read set of changes without a time: removed and executable files, the staged index and
     # the file names a rename changes. A change is work, dated when this watcher sees it.
     removed: str | None = None
+    # The ended turn in the batch being sent, and the last one an owner was offered.
+    turn: tuple[str, int] | None = None
+    offered: tuple[str, int] | None = None
 
     def record_notice(self, now: int, action: str) -> None:
         # An escalation is the stall's last wake, also the first one of a re-armed watcher.
@@ -148,6 +152,44 @@ def read_workers(binary: str, workers: list[Worker]) -> dict[tuple[str, str, str
     return available
 
 
+def ended_turn(row: dict | None, observed: Progress) -> tuple[str, int] | None:
+    """A turn ended with no wait and not yet offered, the only time an owner may redispatch."""
+    if not row or row["state"] != "done" or row["wait"] is not None or not row["responseAt"]:
+        return None
+    turn = row["orcaSessionId"], row["responseAt"]
+    return None if turn == observed.offered else turn
+
+
+def past_limit(workers: list[Worker], rows: dict, turns: dict) -> set[tuple[str, str, str]]:
+    """Read the Context Meter once per host, and only for workers whose turn just ended."""
+    meters: dict[str, dict | None] = {}
+    found = set()
+    for worker in (item for item in workers if item.key in turns):
+        if worker.host not in meters:
+            meters[worker.host] = context_meter.read(worker.host)
+        row = rows[worker.key]
+        count = status.compactions(meters[worker.host], row)
+        if count is not None and count >= context_meter.COMPACTIONS:
+            found.add(worker.key)
+    return found
+
+
+def redispatches(workers: list[Worker], rows: dict, progress: dict) -> list[dict]:
+    """One offer per ended turn past the limit, recorded as offered once its reminder is out."""
+    turns = {
+        worker.key: turn
+        for worker in workers
+        if (turn := ended_turn(rows.get(worker.key), progress[worker.key]))
+    }
+    limited = past_limit(workers, rows, turns)
+    due = []
+    for worker in (item for item in workers if item.key in limited):
+        progress[worker.key].turn = turns[worker.key]
+        item = {"host": worker.host, "workspace": worker.workspace}
+        due.append(item | {"orcaSessionId": worker.session, "review": "redispatch"})
+    return due
+
+
 def sample(binary: str, workers: list[Worker], progress: dict) -> tuple[list[dict], int]:
     next_check = status.now_ms() + INTERVAL
     rows = read_workers(binary, workers)
@@ -158,12 +200,13 @@ def sample(binary: str, workers: list[Worker], progress: dict) -> tuple[list[dic
             # A removal ends the stall, so a return starts a fresh window.
             observed.eligible = False
             observed.unread = False
-    due = []
     for worker in workers:
         observed = progress.get(worker.key)
         if observed is None or observed.since != worker.since:
-            observed = progress[worker.key] = Progress(since=worker.since)
-        found = observed.next_notice(worker, rows.get(worker.key))
+            progress[worker.key] = Progress(since=worker.since)
+    due = redispatches(workers, rows, progress)
+    for worker in workers:
+        found = progress[worker.key].next_notice(worker, rows.get(worker.key))
         if found is None:
             continue
         deadline, action = found

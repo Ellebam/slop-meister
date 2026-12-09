@@ -11,7 +11,7 @@ import os
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import terminal
 from slopmeister.launch.model import die
-from slopmeister.session import prompt_record
+from slopmeister.session import prompt_record, remote_ssh
 
 
 def resolve(managed_by: str) -> str:
@@ -31,30 +31,66 @@ def _where(environment: str | None) -> tuple[tuple[str, ...], dict[str, str] | N
     return (), {k: v for k, v in os.environ.items() if k not in terminal.REMOTE_SELECTORS}
 
 
-def _bots(environment: str | None) -> list:
+def _listing(environment: str | None) -> dict:
     where, env = _where(environment)
-    bots = prompt_record.local_bots(
-        terminal.orca("bot", "list", *where, env=env, checked=True) or {}
-    )
-    names = [bot.get("name") for bot in bots or []]
+    listing = terminal.orca("bot", "list", *where, env=env, checked=True) or {}
+    if not isinstance(listing, dict) or prompt_record.local_bots(listing) is None:
+        raise SlopmeisterError("unreadable_reply")
+    return listing
+
+
+def _bots(environment: str | None) -> list:
+    return _names(_listing(environment))
+
+
+def _names(listing: dict) -> list:
+    names = [bot.get("name") for bot in prompt_record.local_bots(listing)]
     # A row without its name may be the manager, so it leaves the manager's absence unknown.
-    if bots is None or not all(isinstance(name, str) and name for name in names):
+    if not all(isinstance(name, str) and name for name in names):
         raise SlopmeisterError("unreadable_reply")
     return names
 
 
+def _paired(listing: dict, name: str) -> list[str]:
+    """The paired Orca environments whose bot list entry in this host's list carries this name.
+    A server that is not a valid environment name is never taken as one."""
+    servers = [
+        bot["server"].get("on")
+        for bot in listing.get("bots") or []
+        if isinstance(bot, dict) and bot.get("name") == name and isinstance(bot.get("server"), dict)
+    ]
+    return sorted({
+        host for host in servers
+        if isinstance(host, str) and remote_ssh.ALIAS.fullmatch(host)
+        and host not in ("local", "bot")
+    })  # fmt: skip
+
+
 def _bot(address: str, environment: str | None = None) -> str:
-    """A bot manager must be one of that host's Orca bots, so a prompt never mails a stranger."""
+    """A bot manager must be one of that host's Orca bots, so a prompt never mails a stranger.
+    A bare name this host lacks takes the one paired host that lists it, so a bot can manage
+    the worker it launches on another host."""
     name = address.removeprefix("bot:")
     shown = f"{environment}:{address}" if environment else address
     try:
-        names = _bots(environment)
+        listing = _listing(environment)
+        names = _names(listing)
     except SlopmeisterError as error:
         raise die(f"--managed-by {shown}: Orca did not list its bots: {error}") from None
-    if name not in names:
-        host = f"paired Orca '{environment}'" if environment else "this host"
-        raise die(f"--managed-by {shown}: no Orca bot named {name} on {host}")
-    return address
+    if name in names:
+        return address
+    if environment:
+        raise die(f"--managed-by {shown}: no Orca bot named {name} on paired Orca '{environment}'")
+    hosts = _paired(listing, name)
+    if len(hosts) > 1:
+        raise die(
+            f"--managed-by {shown}: paired Orcas {', '.join(hosts)} each list a bot named "
+            f"{name}, name one as <environment>:{address}"
+        )
+    if not hosts:
+        raise die(f"--managed-by {shown}: no Orca bot named {name} on this host or a paired one")
+    # The paired host's own list confirms the bot, as an explicit route is confirmed.
+    return f"{hosts[0]}:{_bot(address, hosts[0])}"
 
 
 def live(route: str) -> bool:

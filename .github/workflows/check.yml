@@ -154,7 +154,20 @@ jobs:
           node-version-file: host/.node-version
       - run: task tools
       - id: tests_check
+        env:
+          PYTEST_ADDOPTS: -rpfE
         run: task test:portable -- --report ci-evidence/tests.json
+      - name: Show jq integration proof
+        run: |
+          for test in \
+            'test_the_real_name_filter_fails_on_a_list_that_reached_the_limit[299-True]' \
+            'test_the_real_name_filter_fails_on_a_list_that_reached_the_limit[300-False]'; do
+            grep -Fx "PASSED tests/integration/render/test_merge_gate.py::$test" \
+              ci-evidence/tests.logs/pytest-integration.log || {
+                printf 'Missing pytest pass for %s\n' "$test" >&2
+                exit 1
+              }
+          done
       - name: Upload failed check evidence
         if: ${{ failure() && steps.tests_check.outcome == 'failure' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

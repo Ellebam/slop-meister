@@ -10,7 +10,8 @@ from pathlib import Path
 
 from slopmeister import paths
 from slopmeister.paths import ROOT
-from slopmeister.workstation import codex_hooks, orca, rules
+from slopmeister.render.bots import NAMES as BOT_NAMES
+from slopmeister.workstation import agy_hooks, bot_reads, codex_hooks, orca, rules
 
 EXEC = "exec"
 # A service is reloaded on install, a launchd job on the Mac and a systemd user unit on Linux.
@@ -78,9 +79,20 @@ def _unit(name: str, flag: str = "") -> Entry:
     return Entry(f"plots/home/systemd/{name}", f".config/systemd/user/{name}", flag)
 
 
+BOTS = ".orca/bots"
+BOT_SETTINGS = "dist/claude/bots/bot-settings.json.tmpl"
+
+
+def _bot_settings(name: str) -> str:
+    own = f"dist/claude/bots/{name}/settings.json.tmpl"
+    return own if (ROOT / own).is_file() else BOT_SETTINGS
+
+
 COMMON = (
     Entry("dist/claude/CLAUDE.md", ".claude/CLAUDE.md"),
     Entry("dist/codex/AGENTS.md", ".codex/AGENTS.md"),
+    # agy reads the same global rules from its own home folder, see docs/agy.md.
+    Entry("dist/codex/AGENTS.md", ".gemini/AGENTS.md"),
     Entry("plots/home/claude/skill-tracker-hook.sh", ".claude/skill-tracker-hook.sh", EXEC),
     Entry(
         "plots/home/claude/skill-tracker-tool-hook.sh", ".claude/skill-tracker-tool-hook.sh", EXEC
@@ -119,6 +131,7 @@ COMMON = (
         "slopmeister/session/memory_guard.py",
         f"{OP_LIBRARY}/slopmeister/session/memory_guard.py",
     ),
+    Entry("slopmeister/session/agy_guard.py", f"{OP_LIBRARY}/slopmeister/session/agy_guard.py"),
     Entry(
         "slopmeister/session/secret_metadata.py",
         f"{OP_LIBRARY}/slopmeister/session/secret_metadata.py",
@@ -152,6 +165,10 @@ COMMON = (
     Entry("slopmeister/vault/runtime/obsidian.py", ".vault-git/lib/slopmeister_vault/obsidian.py"),
     Entry("slopmeister/vault/runtime/exclude", ".vault-git/lib/slopmeister_vault/exclude"),
     Entry("slopmeister/vault/runtime/exclude", f"{VAULT_REPOSITORY}/info/exclude"),
+    # The Orca bots. Orca writes a SOUL.md only when missing, see docs/orca.md#bots.
+    *(Entry(f"dist/orca/bots/{name}/SOUL.md", f"{BOTS}/{name}/SOUL.md") for name in BOT_NAMES),
+    # A bot with read service actions has its own settings that allow them, docs/service-actions.md.
+    *(Entry(_bot_settings(name), f"{BOTS}/{name}/.claude/settings.json") for name in BOT_NAMES),
 )
 # The Mac runs the vault job through launchd and an applet, and Google's client does its sync.
 SERVICES = {
@@ -190,6 +207,8 @@ def names() -> tuple[str, ...]:
         *(entry.destination for entry in entries()),
         CODEX_CONFIG,
         codex_hooks.NAME,
+        agy_hooks.NAME,
         *rules.NAMES,
+        *bot_reads.names(),
         *mac_only(),
     )

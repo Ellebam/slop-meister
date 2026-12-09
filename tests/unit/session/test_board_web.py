@@ -245,6 +245,16 @@ def test_send_with_nothing_chosen_tells_the_operator_what_is_missing(config):
     assert answer(config, number) is None
 
 
+def test_malformed_form_explains_why_the_answer_was_not_saved(config):
+    number = ask(config)
+    body = b"choice"
+    headers = {**LOGIN, "Origin": ORIGIN, "Content-Type": FORM, "Content-Length": len(body)}
+    reply = page(config, "POST", f"/answer/{number}", headers, body)
+    assert reply.status == 400 and "Location" not in reply.headers
+    assert "The board could not read this form." in reply.text
+    assert answer(config, number) is None
+
+
 def test_submit_without_an_origin_header_is_refused(config):
     number = ask(config)
     body = urlencode({"token": token(Path(config["store"]), number), "choice": "1"}).encode()

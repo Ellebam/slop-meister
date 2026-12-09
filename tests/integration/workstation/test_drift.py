@@ -7,6 +7,7 @@ import pytest
 from slopmeister.errors import SlopmeisterError
 from slopmeister.workstation import drift, manifest, orca, rules
 from tests.integration.install.installer_helpers import prepared, state
+from tests.integration.launch.helpers import snapshot
 from tests.support.orca_runtime import profile
 from tests.support.repos import git, scratch_repo
 from tests.support.workstation import ORCA_STORE, machine, workstation
@@ -84,16 +85,17 @@ def test_linked_home_drift_is_a_notice_but_doctor_stays_strict(tmp_path, monkeyp
     assert doctor._home_install(home, doctor.host.home_setup(home)[2]).status == "problem"
 
 
-@pytest.mark.parametrize("name", rules.NAMES)
-@pytest.mark.parametrize("breakage", ["missing", "rule_absent", "decision_differs"])
-def test_template_rules_fail_in_main_and_notice_in_linked(
-    tmp_path, monkeypatch, capsys, name, breakage
-):
-    home = _installed_home(tmp_path, monkeypatch)
-    checkout = scratch_repo(tmp_path / "checkout")
-    workspace = tmp_path / "workspace"
-    git(checkout, "worktree", "add", "-q", "-b", "task", str(workspace))
-    path = home / name
+def _agy_break(path, breakage):
+    data = json.loads(path.read_text())
+    if breakage == "rule_absent":
+        data["permissions"]["deny"].remove("command(gh auth token)")
+    else:
+        data["toolPermission"] = "request-review"
+        data["permissions"]["allow"].append("command(private-approval)")
+    path.write_text(json.dumps(data))
+
+
+def _break(path, name, breakage):
     if breakage == "missing":
         path.unlink()
     elif name == rules.CLAUDE_LIVE:
@@ -103,6 +105,8 @@ def test_template_rules_fail_in_main_and_notice_in_linked(
             [denied, "Bash(private-approval *)"] if breakage == "decision_differs" else []
         )
         path.write_text(json.dumps(data))
+    elif name == rules.AGY_LIVE:
+        _agy_break(path, breakage)
     else:
         lines = path.read_text().splitlines(keepends=True)
         index = next(i for i, line in enumerate(lines) if 'decision="forbidden"' in line)
@@ -110,6 +114,18 @@ def test_template_rules_fail_in_main_and_notice_in_linked(
             "" if breakage == "rule_absent" else lines[index].replace('"forbidden"', '"allow"')
         )
         path.write_text("".join(lines))
+
+
+@pytest.mark.parametrize("name", rules.NAMES)
+@pytest.mark.parametrize("breakage", ["missing", "rule_absent", "decision_differs"])
+def test_template_rules_fail_in_main_and_notice_in_linked(
+    tmp_path, monkeypatch, capsys, name, breakage
+):
+    home = _installed_home(tmp_path, monkeypatch)
+    checkout = scratch_repo(tmp_path / "checkout")
+    workspace = tmp_path / "workspace"
+    git(checkout, "worktree", "add", "-q", "-b", "task", str(workspace))
+    _break(home / name, name, breakage)
     monkeypatch.setattr(drift, "ROOT", workspace)
     assert drift.drift(home) == 0
     linked = capsys.readouterr().out
@@ -182,3 +198,32 @@ def test_prepared_worktree_with_a_directory_for_state_fails(tmp_path, monkeypatc
     path.mkdir()
     assert drift.drift(tmp_path) == 1
     assert "invalid Slopmeister configuration state" in capsys.readouterr().out
+
+
+def test_prepared_worktree_with_a_git_written_link_fails_and_stays_unrepaired(
+    tmp_path, monkeypatch, capsys
+):
+    """Bug: the read-only drift report put the delivered copy back over a Git-written link."""
+    installed = _prepared(tmp_path, monkeypatch)
+    relative = ".agents/skills/sow/SKILL.md"
+    (installed.repo / "shared").mkdir()
+    (installed.repo / "shared/sow.md").write_text("repository sow\n")
+    (installed.repo / relative).parent.mkdir(parents=True)
+    (installed.repo / relative).symlink_to("../../../shared/sow.md")
+    git(installed.repo, "add", "-f", ".")
+    git(installed.repo, "commit", "-qm", "Track a skill link")
+    git(
+        installed.workspace,
+        "merge",
+        "-q",
+        "--no-edit",
+        git(installed.repo, "branch", "--show-current").strip(),
+    )
+    assert (installed.workspace / relative).is_symlink()
+    before = snapshot(tmp_path), git(installed.workspace, "ls-files", "-v", "--", relative)
+    assert drift.drift(tmp_path) == 1
+    assert "symlinked configuration path" in capsys.readouterr().err
+    assert (
+        snapshot(tmp_path),
+        git(installed.workspace, "ls-files", "-v", "--", relative),
+    ) == before

@@ -103,7 +103,10 @@ def test_review_replays_final_result_and_bounds_replacement():
     assert "launcher-confirmed task identity" in review
     assert "review replace --mode <plan|diff>" in review
     assert "Never replace a result from review findings alone" in review
-    assert "A second one needs the operator's consent" in review
+    assert "A third or later review of the same task and mode is a review loop" in review
+    assert "Before each such review, stop and send" in review
+    assert "never lifts this limit" in review
+    assert "Each operator answer orders one review" in review
 
 
 def _summary_links(caller: Path) -> list[str]:

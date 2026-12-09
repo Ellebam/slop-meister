@@ -18,6 +18,8 @@ MIN_PORT = 1024
 MAX_PORT = 65535
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 SLOT_KEYS = {"none", "max", "compose", "ports", "setup"}
+# The first value is the baseline a plot without [hypergrowth] gets.
+ACCEPTANCE = ("proof", "live", "by-risk", "operator")
 
 
 SERVERS = "target.mcp_servers"
@@ -117,6 +119,7 @@ def _validate_target(data: dict, plot: dict, path: Path) -> dict:
             "mcp_servers",
             "night_mode",
             "cheap_tier",
+            "light_tier",
             "unattended",
         },
         (path, "target"),
@@ -125,9 +128,13 @@ def _validate_target(data: dict, plot: dict, path: Path) -> dict:
         fail(path, *error)
     enum(target.get("tasks"), ("github", "vault", "manual"), (path, "target.tasks"))
     if "night_mode" in target:
-        enum(target["night_mode"], ("off",), (path, "target.night_mode"))
+        fail(
+            path, "target.night_mode", "retired, Hypergrowth on a bot is the only unattended grant"
+        )
     if "cheap_tier" in target:
-        enum(target["cheap_tier"], ("on",), (path, "target.cheap_tier"))
+        fail(path, "target.cheap_tier", "renamed, use target.light_tier")
+    if "light_tier" in target:
+        enum(target["light_tier"], ("on",), (path, "target.light_tier"))
     # Sessions ask before commands by default, the plot opts in to bypass mode and the grant.
     if "unattended" in target and target["unattended"] is not True:
         fail(path, "target.unattended", "must be boolean true when set")
@@ -225,11 +232,16 @@ def _validate_slots(data: dict, path: Path) -> None:
 
 
 def validate(data: Any, path: Path) -> dict:
-    data = table(data, {"plot", "target", "slots"}, (path, "<document>"))
+    data = table(data, {"plot", "target", "slots", "hypergrowth"}, (path, "<document>"))
     plot, base = _validate_plot(data, path)
+    if "hypergrowth" in data:
+        hypergrowth = table(data["hypergrowth"], {"acceptance"}, (path, "hypergrowth"))
+        enum(hypergrowth.get("acceptance"), ACCEPTANCE, (path, "hypergrowth.acceptance"))
     if "target" not in data:
         if "slots" in data:
             fail(path, "slots", "requires target.repository")
+        if "hypergrowth" in data:
+            fail(path, "hypergrowth", "requires target")
         return data
     target = _validate_target(data, plot, path)
     repository = _validate_repository(target, base, path)
@@ -239,6 +251,10 @@ def validate(data: Any, path: Path) -> dict:
         return data
     _validate_slots(data, path)
     return data
+
+
+def acceptance(data: dict) -> str:
+    return data.get("hypergrowth", {}).get("acceptance", ACCEPTANCE[0])
 
 
 def load_file(path: Path) -> dict:

@@ -200,10 +200,23 @@ def test_missing_page_tool_meter_and_tokens_are_optional(tmp_path, monkeypatch):
     ):
         assert (found.status, found.fix) == ("ok", "none")
         assert found.evidence.endswith(prerequisites.NOT_SET_UP)
-    reader = tmp_path / prerequisites.METER / "1.0.0/src/reader.mjs"
-    reader.parent.mkdir(parents=True)
-    reader.touch()
-    assert prerequisites.context_meter(tmp_path).status == "ok"
+    # Orca on Linux keeps plugins under ~/.config, where the reader must be found too.
+    for folder in ("Library/Application Support/orca/plugins", ".config/orca/plugins"):
+        reader = tmp_path / folder / prerequisites.meter.PLUGIN / "1.0.0/src/reader.mjs"
+        reader.parent.mkdir(parents=True)
+        reader.touch()
+        assert prerequisites.context_meter(tmp_path).status == "ok"
+        assert prerequisites.meter.reader(tmp_path) == reader
+        reader.unlink()
+
+
+def test_linux_reports_the_meter_without_the_mac_power_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(prerequisites.paths, "platform", lambda: "linux")
+    ok = prerequisites.Result("stub", "ok", "", "none")
+    for name in ("git_identity", "git_signing", "op_tokens", "page_tool"):
+        monkeypatch.setattr(prerequisites, name, lambda *_: ok)
+    found = [row.name for row in prerequisites.rows(tmp_path)]
+    assert "context-meter" in found and "power:sleep" not in found
 
 
 CUSTOM = "Battery Power:\n sleep                1\nAC Power:\n sleep                {}\n womp 1\n"

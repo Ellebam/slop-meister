@@ -16,7 +16,7 @@ PYTHON_FLOOR = (3, 14)
 COMMANDS: dict[str, tuple[str, str]] = {
     "account-resume": (
         "slopmeister.launch.account_resume",
-        "launch configuration of resumed Claude sessions",
+        "launch configuration of launcher workers and resumed Claude sessions",
     ),
     "candidate": ("slopmeister.spine.candidate_cli", "freeze or inspect repository state"),
     "check": ("slopmeister.check.cli", "the deterministic gate, every check once with its layer"),

@@ -3,10 +3,12 @@
 import hashlib
 import os
 from pathlib import Path
+import sqlite3
 import stat
 import subprocess
 import time
 
+from slopmeister.session import context_meter, launch_identity, process_tree
 from slopmeister.session.launch_identity import regular_file
 from slopmeister.session.repositories import DIRECTORY
 from slopmeister.session.service_actions.process import Run, invoke
@@ -207,6 +209,19 @@ def stamps(folder: Path, now: int) -> tuple[int, list[bytes], list[Path]]:
     return max(head_stamp(folder, now) or 0, files or 0), undated, nested
 
 
+def agy(workspace: Path) -> dict | None:
+    """An agy worker's count from its own store, and its liveness from the process table,
+    because Orca reports no live terminal for agy. Read on the worker's host. A second agy
+    process in the folder, such as an Orca agent, leaves the worker not live."""
+    try:
+        session = launch_identity.read(workspace, "agy", own=False)["session_id"]
+        count = context_meter.agy_count(Path.home() / context_meter.AGY_STORE, workspace, session)
+        live = process_tree.agents("agy", str(workspace)) == 1
+    except OSError, ValueError, KeyError, sqlite3.Error:
+        return None
+    return {"session": session, "compactions": count, "live": live}
+
+
 def activity(workspace: Path, now: int) -> dict | None:
     """None when the workspace could not be read. A missing or foreign folder is unread too, and
     so is a companion repository's or a submodule's."""
@@ -229,4 +244,6 @@ def activity(workspace: Path, now: int) -> dict | None:
         return None
     # A removal, a rename, a mode change or staged work leaves no time to read, so the watcher dates
     # a change of this set when it sees it.
-    return {"notesAt": notes, "workAt": work or None, "removed": removed.hexdigest()}
+    found = {"notesAt": notes, "workAt": work or None, "removed": removed.hexdigest()}
+    # Only an agy worker's launch identity gives a count, so other workspaces keep their record.
+    return found | ({"agy": count} if (count := agy(workspace)) else {})

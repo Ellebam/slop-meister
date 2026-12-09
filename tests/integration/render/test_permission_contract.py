@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from slopmeister.agy.rules import agy_path_denies, agy_token_denies
 from slopmeister.render.settings import permission_contract
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -54,6 +55,58 @@ def test_credential_shared_state_cleanup_and_terminal_commands_require_intent(pr
     bash = json.loads((ROOT / "dist/opencode/permission.json").read_text())["bash"]
     # An ask-first OpenCode session asks, an opted-in launch drops the asks at launch.
     assert bash[prefix] == bash[prefix + " *"] == "ask"
+
+
+def test_every_contract_entry_has_its_agy_rendering():
+    """Bug: an entry or a new kind in src/permissions.toml reaches Claude, Codex and OpenCode
+    but not agy, which runs without menus, so the command or write runs unchecked."""
+    contract = permission_contract(ROOT / "src/permissions.toml")
+    agy = json.loads((ROOT / "dist/agy/settings.json").read_text())["permissions"]
+    allow, deny = set(agy["allow"]), set(agy["deny"])
+    tokens = 0
+    for entry in contract["command"]:
+        rule = f"command({entry['prefix']})"
+        refused = (
+            entry["decision"] == "deny"
+            or entry["prefix"] in contract["exact"]
+            or entry.get("terminal_input")
+            or entry["prefix"].startswith("glab api")
+        )
+        assert rule in (deny if refused else allow) and rule not in (allow if refused else deny)
+        get_prefixes = (
+            ("gh api --method GET", "gh api -X GET") if entry["prefix"] == "gh api" else ()
+        )
+        token_denies = [] if refused else agy_token_denies(entry, get_prefixes)
+        assert set(token_denies) <= deny
+        tokens += len(token_denies)
+    # GitHub GET reads run with their method tokens refused, GitLab stays refused like Codex.
+    assert {"command(gh api --method GET)", "command(gh api -X GET)"} <= allow
+    assert {"command(glab api --method GET)", "command(glab api -X GET)"} <= deny
+    for entry in contract["service_action"]:
+        assert f"command(regex:.*/service-actions/{entry['action']}/entry\\.py)" in deny
+    for entry in contract["self_release"]:
+        words = ["regex:.*/bin/slopmeister", *entry["prefix"].split()]
+        rule = f"command({' '.join(words)})"
+        assert rule in (deny if entry["decision"] == "deny" else allow)
+    assert "command(apply_patch)" in deny
+    assert agy["allow"][:2] == ["command(*)", "read_url(*)"]
+    kinds = ("command", "service_action", "self_release")
+    assert len(allow) + len(deny) == 3 + tokens + sum(len(contract[kind]) for kind in kinds)
+
+
+def test_agy_launch_refuses_writes_to_private_memory_and_protected_folders(tmp_path):
+    """Bug: an agy worker edits another tool's private memory, the launcher state or a fixed
+    entry procedure, which Claude refuses through Edit denies."""
+    contract = permission_contract(ROOT / "src/permissions.toml")
+    home, workspace = tmp_path / "home", tmp_path / "wt"
+    denies = agy_path_denies(contract, home, workspace)
+    for path in contract["private_memory"]["paths"]:
+        fixed = path.removeprefix("~/").split("/*")[0]
+        assert f"write_file({home / fixed})" in denies
+    assert f"write_file({home / '.local/state/slopmeister'})" in denies
+    for native in (".agents", ".claude"):
+        for name in ("ci-rerun", "deliver"):
+            assert f"write_file({workspace / native / 'skills' / name})" in denies
 
 
 def test_permission_contract_accepts_an_absolute_executable_path(tmp_path):

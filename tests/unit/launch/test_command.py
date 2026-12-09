@@ -36,7 +36,8 @@ def test_claude_launch_line_golden(tmp_path, monkeypatch):
     launch = _launch(tmp_path, "claude", monkeypatch)
     kickoff = f"'{tmp_path}/example-client-wt1.md'"
     assert command.line(launch) == (
-        f"cd '{WT}' && env -u CLAUDE_CONFIG_DIR SLOPMEISTER_SECRET_BROKER=1 "
+        f"cd '{WT}' && env -u CLAUDE_CONFIG_DIR -u ORCA_CLAUDE_INJECTED_CONFIG_DIR "
+        "SLOPMEISTER_SECRET_BROKER=1 "
         f"SLOPMEISTER_SESSION_WORKSPACE='{WT}' TMPDIR='{WT}/.slopmeister-tmp' "
         "SLOPMEISTER_PROMPT_ROUTE='' '/bin/claude' "
         "--remote-control=example-client-wt1 -n example-client-wt1 "
@@ -45,6 +46,17 @@ def test_claude_launch_line_golden(tmp_path, monkeypatch):
         "--model 'o'\\''k' '--betas' 'x(git *)' --dangerously-skip-permissions "
         f'-- "$(cat {kickoff})${{inbox_notice}}"'
     )
+
+
+def test_claude_launch_line_carries_the_override_that_chose_its_store(tmp_path, monkeypatch):
+    """Bug: the line dropped the override, so a start inside the worker read Orca's own pointer."""
+    launch = _launch(tmp_path, "claude", monkeypatch)
+    launch.claude_root, launch.claude_switched = Path("/acct"), True
+    launch.claude_pointer = Path("/o v/selected-host")
+    assert (
+        "env CLAUDE_CONFIG_DIR='/acct' ORCA_CLAUDE_INJECTED_CONFIG_DIR='/acct' "
+        "ORCA_CLAUDE_PROFILE_POINTER='/o v/selected-host' SLOPMEISTER_SECRET_BROKER=1 "
+    ) in command.line(launch)
 
 
 def test_codex_launch_line_golden(tmp_path, monkeypatch):
