@@ -16,7 +16,7 @@ USAGE = (
     "[--redispatch [--resume <session-id>] | --reload | --abandon --handoff <path>] [--directory] "
     "[--weekly-update | --weekly-housekeeping] "
     "[--proof-for <name>] [--managed-by [<env>:]bot:<name>] "
-    "[--tool claude|codex|opencode] "
+    "[--tool claude|codex|opencode|agy] "
     "[--host <alias>] [--model <model> | [--kind <kind>] [--tier default|light <reason>]] "
     "[--repository <path>] "
     "[--push-branch <main-checkout> <branch>] "
@@ -220,10 +220,13 @@ def _codex_refused(token: str, config: str) -> bool:
 
 
 def check_tool_arguments(launch: Launch) -> None:
-    if launch.tool == "opencode" and launch.extra:
-        # OpenCode flags such as --auto, --session or --prompt replace owned session identity.
+    if launch.tool in ("opencode", "agy") and launch.extra:
+        # Flags such as --auto, --session, --settings or -i replace owned session identity.
+        pointer = ", see docs/agy.md" if launch.tool == "agy" else ""
         raise plain(
-            "tool argument would override Slopmeister-owned configuration: " + launch.extra[0]
+            "tool argument would override Slopmeister-owned configuration: "
+            + launch.extra[0]
+            + pointer
         )
     for index, token in enumerate(launch.extra):
         refused = token.split("=", 1)[0] in SOURCES
@@ -282,13 +285,10 @@ def check_basics(launch: Launch) -> None:
             f"session name '{launch.name}' must match {SESSION_NAME.pattern}, "
             "it becomes the branch, the worktree or the directory, and the process identity"
         )
-    if launch.tool not in ("claude", "codex", "opencode"):
-        raise die(f"--tool must be claude, codex or opencode, got '{launch.tool}'")
-    if launch.tool == "opencode" and (launch.redispatch or launch.abandon):
-        raise die(
-            "--redispatch and --abandon are not supported for OpenCode yet, see docs/opencode.md; "
-            "close the worker's tab yourself and start a new session name"
-        )
+    if launch.tool not in ("claude", "codex", "opencode", "agy"):
+        raise die(f"--tool must be claude, codex, opencode or agy, got '{launch.tool}'")
+    if launch.tool == "agy" and (launch.weekly_update or launch.weekly_housekeeping):
+        raise die("weekly sessions need Claude or Codex, not agy, see docs/agy.md")
 
 
 def _uuid(text: str) -> bool:
@@ -377,3 +377,5 @@ def check_proof(launch: Launch) -> None:
         raise die(f"--proof-for '{launch.proof_for}' must match {SESSION_NAME.pattern}")
     if launch.tool == "opencode":
         raise die("a proof session needs Claude or Codex native approval, not OpenCode")
+    if launch.tool == "agy":
+        raise die("a proof session needs Claude or Codex native approval, not agy, see docs/agy.md")

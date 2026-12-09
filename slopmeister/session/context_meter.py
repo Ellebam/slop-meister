@@ -1,6 +1,7 @@
 """Read compaction counts through the Context Meter plugin, the one count every side uses, and
 for agy, which writes no log the plugin reads, from agy's own conversation store."""
 
+from collections.abc import Generator
 from contextlib import closing
 import json
 import os
@@ -22,6 +23,7 @@ AGY_STORE = ".gemini/antigravity-cli"
 # The id names a folder under the store, so only agy's own UUID form is read.
 CONVERSATION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TRANSCRIPT = ".system_generated/logs/transcript.jsonl"
+FULL_TRANSCRIPT = ".system_generated/logs/transcript_full.jsonl"
 # agy opens the conversation it continues after a compaction with this system checkpoint.
 COMPACTION = "# Resuming from a compaction"
 
@@ -131,21 +133,20 @@ def agy_bound(root: Path, workspace: str) -> list[str]:
     return found
 
 
-def agy_rows(root: Path, conversation: str) -> list[dict]:
-    path = root / "brain" / conversation / TRANSCRIPT
+def agy_rows(root: Path, conversation: str, *, full: bool = False) -> Generator[dict]:
+    path = root / "brain" / conversation / (FULL_TRANSCRIPT if full else TRANSCRIPT)
     try:
-        text = path.read_text(errors="replace")
+        stream = path.open(errors="replace")
     except FileNotFoundError:
-        return []
-    rows = []
-    for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
+        return
+    with stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                yield row
 
 
 def agy_count(root: Path, workspace: Path, session: str) -> int | None:

@@ -12,6 +12,7 @@ from slopmeister.review.schema import CrossToolReviewError, ReviewDirection, Rev
 DEFAULT_CONFIG_PATH = Path(__file__).with_name("defaults.toml")
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 1800
 TOOLS = ("claude", "codex")
+COUNCIL = ("claude", "codex", "agy")
 TERMS = ("default", "advanced", "light")
 TIERS = ("default", "light")
 STRONG_EFFORTS = ("high", "xhigh", "max")
@@ -37,8 +38,7 @@ class ReviewerConfig:
         return "cheapest" if model in self.cheapest.values() else "other"
 
     def for_direction(self, direction: ReviewDirection) -> tuple[str, str]:
-        tool = "claude" if direction == ReviewDirection.CODEX_TO_CLAUDE else "codex"
-        return self.tier(tool, "default")
+        return self.tier(direction.reviewer, "default")
 
 
 def _refusal(message: str) -> CrossToolReviewError:
@@ -57,9 +57,14 @@ def _pair(payload: dict, name: str, source: Path) -> tuple[str, str]:
 
 
 def _terms(payload: dict, source: Path) -> dict[str, dict[str, tuple[str, str]]]:
-    """Every tool has a default, an advanced and a light model."""
+    """Every tool has a default and an advanced model. agy has no light model."""
     return {
-        term: {tool: _pair(payload, f"{term}.{tool}", source) for tool in TOOLS} for term in TERMS
+        term: {
+            tool: _pair(payload, f"{term}.{tool}", source)
+            for tool in COUNCIL
+            if term != "light" or tool != "agy"
+        }
+        for term in TERMS
     }
 
 

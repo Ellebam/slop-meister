@@ -321,19 +321,31 @@ SHIP_ALLOW = (
 )
 
 
+def deliver_helpers(repo: Path) -> list[list[str]]:
+    return [["python3", str(repo / tree / SHIP_ENTRY)] for tree in (".agents", ".claude")]
+
+
+def gated_git(permission: str, shipping: str, repo: Path) -> list[list[str]]:
+    """The Git and deliver commands of a repository session that need the operator's order.
+    Claude and Codex ask for them, OpenCode and agy refuse them."""
+    allowed = permission == "allow" and shipping == "allow"
+    commands = list(GIT_HISTORY_COMMANDS) if permission == "deny" else []
+    # With commit and shipping allowed, the agent judges a raw push, the force push included.
+    commands += [] if allowed else ["push"]
+    patterns = [
+        pattern
+        for command in commands
+        for pattern in (["git", command], ["git", "-C", str(repo), command])
+    ]
+    return patterns + ([] if allowed else deliver_helpers(repo))
+
+
 def _add_git_approval(context: InstallContext) -> None:
     if context.directory:
         return
     allowed = context.permission == "allow" and context.shipping == "allow"
-    commands = list(GIT_HISTORY_COMMANDS) if context.permission == "deny" else []
-    # With commit and shipping allowed, the agent judges a raw push, the force push included.
-    commands += [] if allowed else ["push"]
-    patterns = []
-    for command in commands:
-        patterns.extend((["git", command], ["git", "-C", str(context.repo), command]))
-    ship = [["python3", str(context.repo / tree / SHIP_ENTRY)] for tree in (".agents", ".claude")]
-    if not allowed:
-        patterns.extend(ship)
+    patterns = gated_git(context.permission, context.shipping, context.repo)
+    ship = deliver_helpers(context.repo)
     contract = permission_contract(context.root / "src/permissions.toml")
     why = json.dumps(
         f"Explicit operator intent required. {contract['order']} {contract['board_action']}"

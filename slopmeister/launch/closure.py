@@ -6,7 +6,7 @@ import signal
 import time
 
 from slopmeister.launch import account_resume, terminal
-from slopmeister.launch.model import Launch, plain
+from slopmeister.launch.model import SEPARATE_TOOLS, Launch, plain
 from slopmeister.threads import occupants as inventory
 from slopmeister.threads.occupants import Process
 
@@ -188,6 +188,10 @@ def _terminate(closure: Closure, process: Owned) -> None:
 def close(launch: Launch, *, caller: Process | None = None) -> None:
     closure = Closure(launch, caller=caller)
     closure.old = _select(closure)
+    # A shutdown matches its caller below, while a recovery names only the tool it expects.
+    tools = {launch.tool, closure.old.kind} if closure.old and caller is None else set()
+    if tools & set(SEPARATE_TOOLS) and len(tools) > 1:
+        raise fail(closure, f"a {closure.old.kind} process occupies the {launch.tool} workspace")
     if caller is not None and (
         closure.old is None
         or (closure.old.pid, closure.old.signature) != (caller.pid, caller.signature)

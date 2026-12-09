@@ -14,6 +14,7 @@ import traceback
 import uuid
 
 from slopmeister import repositories
+from slopmeister.agy import launch as agy
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import (
     account_resume,
@@ -32,6 +33,7 @@ from slopmeister.launch import (
     workspace,
 )
 from slopmeister.launch.model import Delivery, Launch, Stop, die, plain, shq
+from slopmeister.opencode import launch as opencode
 from slopmeister.session import launch_identity
 from slopmeister.threads import occupants
 
@@ -47,6 +49,14 @@ def _validate(argv: Sequence[str], worktree_file: str = "") -> Launch:
     return _reload_target(launch) if launch.reload else _launch_target(launch, argv, worktree_file)
 
 
+def _admit_tool(launch: Launch) -> None:
+    """Local admission runs before the issue claim takes its lock or reads the tracker."""
+    if launch.tool == "agy" and not launch.abandon:
+        agy.require(launch)
+    if launch.tool == "opencode" and not launch.abandon:
+        opencode.require(launch)
+
+
 def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> Launch:
     arguments.check_model(launch)
     target.policy(launch)
@@ -57,8 +67,10 @@ def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> L
     target.owners(launch)
     target.declaration(launch)
     target.repository(launch)
+    target.saved_tool(launch)
     repositories.preflight(launch)
     target.sources(launch)
+    _admit_tool(launch)
     issue.associate(launch)
     issue.claim(launch)
     issue.require_managed_abandon(launch)
@@ -140,7 +152,7 @@ def _prepare(launch: Launch) -> None:
         workspace.prepare_worktree(launch)
         for repo in launch.repositories:
             push = launch.push_branches.get(str(Path(repo).expanduser().resolve()))
-            repositories.add(launch.wt, Path(repo), push)
+            repositories.add(launch.wt, Path(repo), push, launch.tool)
     if launch.wt_file:
         shutil.copyfile(launch.wt_file, launch.wt / launch.wt_file_name)
     kickoff.prune(launch)

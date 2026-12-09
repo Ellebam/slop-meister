@@ -12,6 +12,7 @@ import sys
 import tomllib
 
 from slopmeister import paths
+from slopmeister.agy import launch as agy
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import arguments, terminal
 from slopmeister.launch.model import BROKER_MARK, INBOX_NOTICE, NOTICE_VARIABLE, Launch, shq
@@ -137,22 +138,41 @@ def mailbox_line(workspace: Path, saved: Path | None = None, adopt: bool = False
     return f'{NOTICE_VARIABLE}="$({run})"'
 
 
-def _saved_tail(launch: Launch) -> list[str]:
-    """The tokens of the replaced worker's saved line before its kickoff separator."""
+def _saved_tokens(launch: Launch) -> list[str] | None:
+    """The tokens of the replaced worker's saved line, None without a saved file."""
     # workspace.adopt refuses an unusable state path or a non-regular file before anything is
     # touched, and a nonblocking open keeps a FIFO from hanging the launch before that.
     try:
         descriptor = os.open(launch.command_file, os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError, NotADirectoryError:
-        return []
+        return None
     with os.fdopen(descriptor) as stream:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            return []
+            return None
         lines = stream.read().splitlines()
-    tokens = shlex.split(lines[-1]) if lines else []
+    return shlex.split(lines[-1]) if lines else []
+
+
+def _saved_tail(launch: Launch) -> list[str]:
+    """The tokens of the replaced worker's saved line before its kickoff separator."""
+    tokens = _saved_tokens(launch)
+    if tokens is None:
+        return []
     if "--" not in tokens:
         raise ValueError(f"saved command has no kickoff separator: {launch.command_file}")
     return tokens[: len(tokens) - 1 - tokens[::-1].index("--")]
+
+
+# The model option and the kickoff option that follows it in each tool's saved line.
+SAVED_MODEL = {"agy": ("--model", "-i"), "opencode": ("-m", "--prompt")}
+
+
+def _saved_model(launch: Launch) -> str | None:
+    """The model before the kickoff option of the replaced agy or OpenCode worker's saved line."""
+    option, kickoff = SAVED_MODEL[launch.tool]
+    tokens = _saved_tokens(launch) or []
+    head = tokens[: tokens.index(kickoff)] if kickoff in tokens else []
+    return head[head.index(option) + 1] if option in head[:-1] else None
 
 
 def native(tool: str, setting: str, value: str) -> list[str]:
@@ -164,7 +184,15 @@ def native(tool: str, setting: str, value: str) -> list[str]:
 def select(launch: Launch) -> None:
     """An omitted model or effort keeps a redispatched worker's saved choice, otherwise it takes
     the shared default that reviews also use. Runs before anything is prepared or closed."""
-    if launch.tool == "opencode":
+    native_model = arguments.selector(launch.tool, launch.extra, "model")
+    if launch.tool in SAVED_MODEL and not (launch.model_set or native_model):
+        saved = _saved_model(launch) if launch.redispatch else None
+        if saved:
+            launch.model, launch.model_set = saved, True
+        elif launch.tool == "agy":
+            # The model name carries the effort, so the default model is the whole selection.
+            launch.model, launch.model_set = load_config().tier("agy", "default")[0], True
+    if launch.tool in ("opencode", "agy"):
         return
     missing = [
         setting
@@ -286,6 +314,8 @@ def line(launch: Launch) -> str:
     marker = session_marker(launch)
     if launch.tool == "opencode":
         return opencode.line(launch)
+    if launch.tool == "agy":
+        return agy.line(launch)
     if launch.tool == "claude":
         mcp = _claude_mcp(launch)
         env = f"env -u CLAUDE_CONFIG_DIR -u {paths.CLAUDE_INJECTED}"

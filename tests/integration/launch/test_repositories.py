@@ -354,3 +354,21 @@ def test_session_saved_on_another_branch_redispatches_after_recovery(
     git(primary / saved.DIRECTORY / service.name, "switch", "-qc", "example-app-attach")
     with pytest.raises(ValueError, match="identity or permission changed"):
         saved.members(primary)
+
+
+@pytest.mark.parametrize("unprepared", ["repository_add", "session"])
+def test_a_launch_passing_its_tool_still_needs_a_prepared_primary(
+    tmp_path, prepared_primary, unprepared
+):
+    """A launch passes its tool, which must not skip the primary's own checks."""
+    _, primary = prepared_primary
+    path = saved.state_path(primary)
+    state = saved.read(primary)
+    if unprepared == "session":
+        state["session"] = True
+    else:
+        state.pop("repository_add")
+    saved.save(path, state)
+    with pytest.raises(ValueError, match="add repositories from a prepared primary workspace"):
+        repositories.add(primary, target(tmp_path / "service"), tool="agy")
+    assert not (primary / ".slopmeister-repos/service").exists()

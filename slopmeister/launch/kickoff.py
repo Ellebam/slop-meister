@@ -110,6 +110,8 @@ def prune(launch: Launch) -> None:
             account_resume.clear(Path(workspace))
             command.with_suffix(".md").unlink(missing_ok=True)
             command.with_suffix(".orca").unlink(missing_ok=True)
+            for receipt in (".agy.jsonl", ".opencode.jsonl"):
+                command.with_suffix(receipt).unlink(missing_ok=True)
             command.unlink()
             pruned += 1
     except (OSError, ValueError) as error:

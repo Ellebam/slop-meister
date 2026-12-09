@@ -35,6 +35,7 @@ home	AGENTS.md	home
 home	config.toml	home
 rules	permissions.rules	all
 rules	permission.json	all
+rules	agy-settings.json	all
 settings	settings.json	code
 bot	dispatcher/SOUL.md	home
 bot	lead/SOUL.md	home

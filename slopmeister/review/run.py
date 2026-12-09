@@ -17,6 +17,7 @@ from slopmeister.review.process import (
     claude_child_env,
     codex_child_env,
     group_members,
+    project_child_env,
     stderr_tail,
     subprocess_runner,
 )
@@ -38,7 +39,7 @@ type CommandRunner = Callable[..., CommandResult]
 
 def owned_reviewer_runner(argv: Sequence[str], **options) -> CommandResult:
     """Own the review process group so a timed-out reviewer is not left running."""
-    if Path(argv[0]).name not in {"claude", "codex"}:
+    if Path(argv[0]).name not in {"claude", "codex", "agy"}:
         return subprocess_runner(argv, **options)
     # Files, not pipes: a service the checker leaves behind would hold a pipe open, and the wait
     # would last as long as that service instead of ending at the reviewer's exit.
@@ -204,14 +205,18 @@ def _run_repository_review(
     # A check runs in its own copy, so the guard watches the worker's live workspace.
     guarded = str(check.workspace) if check else target.cwd
     before, dirty = _worktree(guarded)
+    # A frozen review reads a copy, so its live workspace is watched as well.
+    live = options.get("guard")
+    live_before = live and _worktree(live)[0]
     argv = build_review_command(direction, target, config=settings, env=child_env)
     try:
         mutation = partial(_mutation, guarded, before)
         review = _execute_review(direction, target, (runner, child_env, argv, mutation))
         after, _ = _worktree(guarded)
+        live_after = live and _worktree(live)[0]
     finally:
         cleanup_schema_file(argv)
-    if before != after:
+    if before != after or live_before != live_after:
         raise CrossToolReviewError("reviewer changed the worktree; refusing clean verdict")
     if check:
         check.verify()
@@ -255,8 +260,10 @@ def _run_directory_review(direction, target, options) -> ReviewResult:
 
 
 def _child_env(direction: ReviewDirection, cwd, env) -> dict[str, str]:
-    if direction == ReviewDirection.CODEX_TO_CLAUDE:
+    if direction.reviewer == "claude":
         return claude_child_env(cwd, env)
+    if direction.reviewer == "agy":
+        return project_child_env(env)
     return codex_child_env(env)
 
 
@@ -264,7 +271,7 @@ def _execute_review(
     direction: ReviewDirection, target: ReviewTarget, context: tuple
 ) -> CommandResult:
     runner, env, argv, mutation = context
-    stdin = build_review_prompt(target) if direction == ReviewDirection.CODEX_TO_CLAUDE else None
+    stdin = build_review_prompt(target) if direction.reviewer == "claude" else None
     try:
         return _run(runner, argv, (target, env, stdin))
     except CrossToolReviewError as error:

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from slopmeister.agy import launch as agy
 from slopmeister.launch import model
 from slopmeister.launch.model import NC, RED, Delivery, Launch, Stop
 from slopmeister.opencode import launch as opencode
@@ -60,6 +61,8 @@ def _pids(launch: Launch) -> list[int]:
         return _pgrep(model.CLAUDE_PROCESS.format(name=launch.name))
     if launch.tool == "opencode":
         return opencode.pids(launch)
+    if launch.tool == "agy":
+        return agy.pids(launch)
     found = []
     for pid in _pgrep(model.CODEX_PROCESS):
         if pid in launch.codex_baseline:
@@ -75,8 +78,8 @@ def _pids(launch: Launch) -> list[int]:
 def _hint(launch: Launch) -> str:
     if launch.tool == "claude":
         return f"pgrep -f 'remote-control={launch.name}'"
-    if launch.tool == "opencode":
-        return "pgrep -lx opencode"
+    if launch.tool in ("opencode", "agy"):
+        return f"pgrep -lx {launch.tool}"
     return f"pgrep -f '{model.CODEX_PROCESS}'"
 
 
@@ -234,6 +237,8 @@ def deliver(launch: Launch, marker: float) -> Delivery:
         claude(launch, delivery)
     elif launch.tool == "opencode":
         opencode.confirm(launch, delivery, marker)
+    elif launch.tool == "agy":
+        agy.confirm(launch, delivery, marker)
     else:
         codex(launch, delivery, marker)
     return delivery

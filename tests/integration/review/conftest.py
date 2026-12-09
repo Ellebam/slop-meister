@@ -21,7 +21,7 @@ def isolated_state_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     popen = subprocess.Popen
 
     def isolated(argv, *args, **kwargs):
-        if isinstance(argv, (list, tuple)) and Path(argv[0]).name in {"claude", "codex"}:
+        if isinstance(argv, (list, tuple)) and Path(argv[0]).name in {"claude", "codex", "agy"}:
             executable = Path(argv[0])
             assert executable.is_absolute() and executable.is_relative_to(tmp_path)
         return popen(argv, *args, **kwargs)

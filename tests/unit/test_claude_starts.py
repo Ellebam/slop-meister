@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ("slopmeister", "tests/live", "src", "plots")
 # Calls and attributes that carry the account the resolver in slopmeister/paths.py chose.
 RESOLVED = {"claude_env", "claude_store", "claude_root", "claude_child_env", "claude_environment"}
-TOOLS = {"claude", "codex", "opencode"}
+TOOLS = {"claude", "codex", "opencode", "agy"}
 # A command word or option, unlike a file name such as CLAUDE.md beside the tool name.
 ARGUMENT = re.compile(r"-.*|[a-z][a-z-]*")
 # Functions that start Claude without resolving the account, each with the function that runs

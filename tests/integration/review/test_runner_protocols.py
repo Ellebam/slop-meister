@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -96,6 +97,10 @@ def test_codex_reviewer_runs_on_the_store_its_session_carries():
     assert fake.envs == [expected | {"CODEX_HOME": "/Users/tester/codex-store"}]
 
 
+# macOS reads the selection only from Application Support.
+MAC_SKIP = pytest.mark.skipif(sys.platform == "darwin", reason="macOS ignores XDG_CONFIG_HOME")
+
+
 def _own_selection(home, parent, source, other):
     """A selection file the parent reads instead of the default, which names `other`."""
     default = paths.claude_selection(home, parent)
@@ -113,7 +118,7 @@ def _own_selection(home, parent, source, other):
     return selection
 
 
-@pytest.mark.parametrize("source", ["pointer", "relative", "xdg"])
+@pytest.mark.parametrize("source", ["pointer", "relative", pytest.param("xdg", marks=MAC_SKIP)])
 def test_a_start_inside_the_claude_reviewer_reads_the_parents_selection(
     tmp_path, monkeypatch, source
 ):

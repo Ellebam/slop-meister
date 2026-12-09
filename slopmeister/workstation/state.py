@@ -4,7 +4,15 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 
-from slopmeister.workstation import bot_reads, codex_config, codex_hooks, manifest, orca, rules
+from slopmeister.workstation import (
+    agy_hooks,
+    bot_reads,
+    codex_config,
+    codex_hooks,
+    manifest,
+    orca,
+    rules,
+)
 from slopmeister.workstation.manifest import APPLET, CODEX_CONFIG, VAULT_REPOSITORY, Entry
 
 UNCHANGED = "unchanged"
@@ -74,6 +82,9 @@ def items(home: Path) -> list[Item]:
             codex_hooks.NAME,
             UNSAFE if link_in(home, codex_hooks.NAME) else codex_hooks.status(home),
         )
+    )
+    found.append(
+        Item(agy_hooks.NAME, UNSAFE if link_in(home, agy_hooks.NAME) else agy_hooks.status(home))
     )
     found.append(
         Item(CODEX_CONFIG, UNSAFE if link_in(home, CODEX_CONFIG) else codex_config.status(home))

@@ -11,6 +11,7 @@ import pytest
 from slopmeister import paths
 from slopmeister.launch import arguments, command, target, tier
 from slopmeister.launch.model import Launch, Stop
+from slopmeister.review.config import load_config
 
 CLAUDE = {"default": "claude-opus-5-5", "light": "claude-sonnet-5-5"}
 CODEX = {"default": "gpt-6.2-sol", "light": "gpt-6.1-terra"}
@@ -82,6 +83,7 @@ def test_override_wins_over_the_kind_and_keeps_its_reason(monkeypatch, tmp_path)
         ["--kind", "routine", "--", "--effort", "low"],
         ["--tool", "codex", "--kind", "routine", "--", "-c", 'model_reasoning_effort="low"'],
         ["--tool", "opencode", "--kind", "routine"],
+        ["--tool", "agy", "--tier", "light", "save tokens"],
         ["--kind", "review", "--tier", "light", "save tokens"],
         ["--kind", "testing", "--tier", "light", "save tokens"],
         ["--proof-for", "owner", "--tier", "light", "save tokens"],
@@ -215,3 +217,41 @@ def test_launch_without_a_tier_writes_no_record(monkeypatch, tmp_path):
     tier.apply(launch)
     tier.save(launch)
     assert not launch.tier_file.exists()
+
+
+def test_agy_launch_without_a_model_starts_on_the_default_agy_model(monkeypatch, tmp_path):
+    """Bug: an agy worker starts on whatever model agy has configured instead of the default
+    model that defaults.toml names, or an explicit or redispatched choice is replaced. A
+    redispatch dropped the saved model, so the replacement ran on agy's own default."""
+    expected = load_config().tier("agy", "default")[0]
+    plain = _launch(monkeypatch, tmp_path, "--tool", "agy")
+    command.select(plain)
+    assert (plain.model, plain.model_set) == (expected, True)
+    named = _launch(monkeypatch, tmp_path, "--tool", "agy", "--model", "gemini-4-carbon-high")
+    command.select(named)
+    assert named.model == "gemini-4-carbon-high"
+    again = _launch(monkeypatch, tmp_path, "--tool", "agy", "--redispatch")
+    command.select(again)
+    assert (again.model, again.model_set) == (expected, True)
+    again.command_file.write_text(
+        "#!/bin/zsh\ncd /w && env agy --settings '{\"a\":1}' --model gemini-4-carbon-high "
+        '-i "$(cat /k)"\n'
+    )
+    saved = _launch(monkeypatch, tmp_path, "--tool", "agy", "--redispatch")
+    command.select(saved)
+    assert (saved.model, saved.model_set) == ("gemini-4-carbon-high", True)
+    chosen = _launch(monkeypatch, tmp_path, "--tool", "agy", "--redispatch", "--model", "m")
+    command.select(chosen)
+    assert chosen.model == "m"
+
+
+@pytest.mark.parametrize(("kind", "notice"), [("planning", False), ("routine", True)])
+def test_agy_kind_starts_on_the_default_agy_model(monkeypatch, tmp_path, capsys, kind, notice):
+    """Bug: a bot's --kind line refused agy, or a light kind asked for a light agy model that
+    does not exist instead of starting on the default one with a notice."""
+    launch = _launch(monkeypatch, tmp_path, "--tool", "agy", "--kind", kind)
+    tier.apply(launch)
+    command.select(launch)
+    assert (launch.model, launch.tier) == (load_config().tier("agy", "default")[0], "default")
+    shown = "agy has no light model, kind routine starts on the default tier"
+    assert (shown in capsys.readouterr().out) is notice

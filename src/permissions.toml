@@ -1,25 +1,18 @@
-# Tool-neutral permission contract. One source, rendered by bin/slopmeister render into
-# Claude settings, Codex rules and the OpenCode permission map. Every entry carries a why,
-# so an agent reading the rendered rule learns what to do instead of only what it may not.
+# Tool-neutral permission contract, rendered by bin/slopmeister render for Claude, Codex,
+# OpenCode and agy (docs/agy.md). Every entry carries a why, so an agent learns what to do.
 #
-# Decisions:
-#   allow         runs with no check
-#   needs_intent  runs only on the operator's `order`. Claude gets a soft_deny rule, Codex a
-#                 prompt rule with `order` after the why, OpenCode an ask, see docs/opencode.md.
-#                 The `exact` secret routes keep their why only.
-#   deny          matching direct commands do not run. Wrappers depend on client matching.
-#
-# One entry may name several commands in `prefixes` when they share a decision and a why.
-# `allow_unless` on a needs_intent entry lists tokens. Claude matches a token anywhere in a
-# command, so there the prefix runs by rule and a listed token asks the operator. Codex and
-# OpenCode match a prefix only, so there the whole prefix keeps needs_intent.
-# `ask_when` works the same, except that Claude has no allow for the prefix, so a command
-# without a listed token goes to classifier review.
-# A proof session denies every `remote_write` and `terminal_input` entry. A dispatcher session
-# allows the `terminal_input` entries.
-#
-# Absence is not refusal. An unlisted command falls back to the tool's own judgment.
-# Selected service writes bind needs_intent to native tool calls, because a wrapper can hide a write.
+# `allow` runs without review. `deny` refuses a matching direct command.
+# `needs_intent` follows the operator's order. Claude uses its classifier, Codex a prompt rule
+# and OpenCode an ask (docs/opencode.md). An unattended plot allows the prefix in OpenCode and
+# agy unless a native deny applies, and agy runs only there. agy denies `exact` secret routes.
+# `prefixes` shares a decision and reason among several commands.
+# Claude allows `allow_unless` prefixes and asks about the listed tokens. Codex and OpenCode
+# match a prefix only, so there the whole prefix keeps needs_intent. With `ask_when`, unlisted
+# tokens go to classifier review. agy denies both lists and every `glab api` prefix. For GitHub,
+# agy and OpenCode deny `refuse_without_review` flags, and a leading explicit GET uses its own
+# list, including its `ask_when` flags.
+# Proof sessions deny `remote_write` and `terminal_input`. Dispatchers allow `terminal_input`.
+# An unlisted command falls back to the tool's judgment. Service writes bind intent to native calls.
 order = "A later direct operator message that orders this action is that intent, whether it names the action, approves the exact action the session showed in its preceding message, or invokes an operator-ordered procedure such as harvest or merge that prescribes it for the current task."
 # The generated `git push` and history-write prompt rules add this to `order`.
 board_action = "Under the board skill, a verified phone or Mac press of a board action button supplies intent only for the exact command that button shows, or for each command an Approve all press shows, once each, after `board pickup --once --expect` approves it against a fresh read of its target."
@@ -341,7 +334,13 @@ decision = "needs_intent"
 why = "Changes shared state on a GitLab host that belongs to the operator or a customer"
 
 [[command]]
-prefixes = ["gh api", "glab api"]
+prefix = "gh api"
+decision = "needs_intent"
+refuse_without_review = ["--method", "-X", "-iX", "-F", "-iF", "--field", "--input", "-f", "-if", "--raw-field"]
+why = "The method decides whether this reads or writes, and no prefix can tell them apart"
+
+[[command]]
+prefix = "glab api"
 decision = "needs_intent"
 why = "The method decides whether this reads or writes, and no prefix can tell them apart"
 
@@ -349,6 +348,7 @@ why = "The method decides whether this reads or writes, and no prefix can tell t
 prefixes = ["gh api --method GET", "gh api -X GET"]
 decision = "needs_intent"
 ask_when = ["--method", "-X", "-iX", "--input"]
+refuse_without_review = ["-F", "-iF", "--field"]
 why = "An explicit GET first reads, on any host, and a raw field only adds a URL query. GitHub returns no secret value to a read. A second method, also combined as -iX, and a body ask the operator. A typed field and GraphQL go to classifier review, because their tokens also match read-only pipes such as grep -F."
 
 [[command]]

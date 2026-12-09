@@ -22,7 +22,10 @@ def _refusal(launch: Launch, config: ReviewerConfig) -> str:
     )
     reason = launch.tier_reason.strip()
     checks = (
-        (launch.tool == "opencode", "--kind and --tier need Claude Code or Codex"),
+        (
+            launch.tool == "opencode",
+            "--kind and --tier need Claude Code, Codex or agy, see docs/opencode.md",
+        ),
         (
             bool(launch.kind) and launch.kind not in config.kinds,
             f"--kind must be one of {', '.join(config.kinds)}, got '{launch.kind}'",
@@ -62,6 +65,7 @@ def _default_only(launch: Launch) -> str:
             "a weekly session runs on the default tier",
         ),
         (launch.redispatch, "a redispatch never moves a worker down"),
+        (launch.tool == "agy", "agy has no light model"),
         (not launch.light_allowed, f"plot {launch.plot} does not allow the light tier"),
     )
     return next((message for failed, message in checks if failed), "")

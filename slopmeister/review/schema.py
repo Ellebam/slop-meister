@@ -41,8 +41,25 @@ class CrossToolReviewError(RuntimeError):
 
 
 class ReviewDirection(StrEnum):
+    """A worker tool and the tool that reviews its work, written `<worker>-to-<reviewer>`."""
+
     CLAUDE_TO_CODEX = "claude-to-codex"
     CODEX_TO_CLAUDE = "codex-to-claude"
+    AGY_TO_CODEX = "agy-to-codex"
+    AGY_TO_CLAUDE = "agy-to-claude"
+    CLAUDE_TO_AGY = "claude-to-agy"
+    CODEX_TO_AGY = "codex-to-agy"
+    CLAUDE_TO_CLAUDE = "claude-to-claude"
+    CODEX_TO_CODEX = "codex-to-codex"
+    AGY_TO_AGY = "agy-to-agy"
+
+    @property
+    def worker(self) -> str:
+        return self.value.split("-to-")[0]
+
+    @property
+    def reviewer(self) -> str:
+        return self.value.split("-to-")[1]
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from pathlib import Path
 from slopmeister import paths
 from slopmeister.paths import ROOT
 from slopmeister.render.bots import NAMES as BOT_NAMES
-from slopmeister.workstation import bot_reads, codex_hooks, orca, rules
+from slopmeister.workstation import agy_hooks, bot_reads, codex_hooks, orca, rules
 
 EXEC = "exec"
 # A service is reloaded on install, a launchd job on the Mac and a systemd user unit on Linux.
@@ -91,6 +91,8 @@ def _bot_settings(name: str) -> str:
 COMMON = (
     Entry("dist/claude/CLAUDE.md", ".claude/CLAUDE.md"),
     Entry("dist/codex/AGENTS.md", ".codex/AGENTS.md"),
+    # agy reads the same global rules from its own home folder, see docs/agy.md.
+    Entry("dist/codex/AGENTS.md", ".gemini/AGENTS.md"),
     Entry("plots/home/claude/skill-tracker-hook.sh", ".claude/skill-tracker-hook.sh", EXEC),
     Entry(
         "plots/home/claude/skill-tracker-tool-hook.sh", ".claude/skill-tracker-tool-hook.sh", EXEC
@@ -129,6 +131,7 @@ COMMON = (
         "slopmeister/session/memory_guard.py",
         f"{OP_LIBRARY}/slopmeister/session/memory_guard.py",
     ),
+    Entry("slopmeister/session/agy_guard.py", f"{OP_LIBRARY}/slopmeister/session/agy_guard.py"),
     Entry(
         "slopmeister/session/secret_metadata.py",
         f"{OP_LIBRARY}/slopmeister/session/secret_metadata.py",
@@ -204,6 +207,7 @@ def names() -> tuple[str, ...]:
         *(entry.destination for entry in entries()),
         CODEX_CONFIG,
         codex_hooks.NAME,
+        agy_hooks.NAME,
         *rules.NAMES,
         *bot_reads.names(),
         *mac_only(),

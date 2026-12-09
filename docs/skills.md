@@ -9,7 +9,7 @@ Every session gets the same shared skills, rendered from [src/skills/](../src/sk
 | Skill | What it does | When | Who |
 |---|---|---|---|
 | [sow](../src/skills/sow/SKILL.md) | Reads the ticket and the code, sets the scope, drafts the plan and sends you one message. | Spine steps 1 and 2 | Agent |
-| [cross-tool-review](../src/skills/cross-tool-review/SKILL.md) | Has the other tool review the plan or the diff once, then verifies, prunes and applies the findings. | Spine steps 3 and 6, and before a freeform delivery's push | Agent |
+| [cross-tool-review](../src/skills/cross-tool-review/SKILL.md) | Has another tool, Claude, Codex or agy, review the plan or the diff once, then verifies, prunes and applies the findings. | Spine steps 3 and 6, and before a freeform delivery's push | Agent |
 | [execute-plan](../src/skills/execute-plan/SKILL.md) | Runs the plan through implement, proof, the diff check, its fix pass and `deliver`. | After the plan review | Agent |
 | [implement](../src/skills/implement/SKILL.md) | Builds the plan test-first, or applies the fixes you approved. | Spine steps 4 and 7 | Agent |
 | [local-qa](../src/skills/local-qa/SKILL.md) | Runs the acceptance, drives the change as its user and tries to break it. | Spine step 5 | Agent |

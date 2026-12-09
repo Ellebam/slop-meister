@@ -40,7 +40,7 @@ A valid Hypergrowth grant follows the delivered `plot-session` rule. It supplies
 
 The operator's acceptance of a delivery also orders its merge and harvest, unless the operator says to hold. This acceptance never covers a production deploy.
 
-A weekly update session's delivered weekly text, which only the weekly timer's launch adds, is the operator's standing order for exactly the actions it lists, including the merge and deploys of its own batch.
+A weekly update session's delivered weekly text, which only the weekly timer's launch adds, is the operator's standing order for exactly the actions it lists, including the merge and deploys of its batch.
 
 Native approval, saved permissions and operator-only actions stay in force. Signal only PIDs this session recorded for processes it started. Remove only containers and volumes this session created, by name.
 
@@ -76,7 +76,7 @@ Before editing a vault note, run `~/.vault-git/bin/vaultgit status --porcelain -
 
 For multi-factor authentication (MFA) within an authorized sign-in, use the existing 1Password item's generated one-time code through the session's `op` route, or approve a matching push or number request through the authorized account's access context. Confirm the account, service and request belong to this task's sign-in. Keep codes and seeds out of chat, logs, evidence and Git. Do not approve another account or change account-security settings.
 
-A repository-created second factor for a seeded test account in this task's own local environment, against a loopback-only auth server, is development fixture data, not account MFA. When the task needs that login, use the repository route to mint and enter each code inside one local process without printing it. Any fixture enrollment or re-enrollment must stay within that task-owned environment and account.
+A repository-created second factor for a seeded test account in this task's local environment, against a loopback-only auth server, is development fixture data, not account MFA. For that login, use the repository route to mint and enter each code inside one local process without printing it. Keep any fixture enrollment within that task-owned environment and account.
 
 On either host, request secrets through `op run --env-file=<file> -- <command>`. Launched sessions use Slopmeister's `op`. Tier-one references resolve at once with masked output. When your task needs a tier-two reference, run `op tier-two --reason "<one line>" -- <command>` with a ten-minute tool timeout and say what the command does and why. The operator's Home Assistant approval is the only check, and it shows the command and reason. This includes a sign-in through `browser-login`. Stop if a vault has no tier or Home Assistant did not take the question. Read no secret outside `op`, including the token files under `~/.config/slopmeister/op`. Slopmeister's `docs/1password-access.md` owns the contract, the desktop route and the service-action route.
 

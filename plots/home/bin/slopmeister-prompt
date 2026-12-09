@@ -1,7 +1,9 @@
 #!/bin/bash
 # The notice only signals a pending dialog, and `state` reports Claude's wait to the local board
-# without answering the prompt. The guard must fail closed.
+# without answering the prompt. The guard must fail closed. `agy-guard` is agy's PreToolUse hook
+# that refuses a denied shell command, and it answers deny when it fails.
 set -u
+AGY_DENY='{"decision": "deny", "reason": "The Slopmeister guard failed, the command is refused."}'
 for python in /opt/homebrew/bin/python3.14 /usr/local/bin/python3.14 /usr/bin/python3.14; do
     [ -x "$python" ] || continue
     export PYTHONDONTWRITEBYTECODE=1
@@ -17,6 +19,12 @@ for python in /opt/homebrew/bin/python3.14 /usr/local/bin/python3.14 /usr/bin/py
         echo "slopmeister-prompt: the memory guard failed, the write is refused" >&2
         exit 2
     fi
+    if [ "${1-}" = agy-guard ]; then
+        # agy blocks a call on a deny answer, so a failed guard answers deny.
+        "$python" -P -s -m slopmeister.session.agy_guard && exit 0
+        printf '%s\n' "$AGY_DENY"
+        exit 0
+    fi
     if [ "${1-}" = state ]; then
         exec "$python" -P -s -m slopmeister.session.prompt_signal >/dev/null 2>&1
     fi
@@ -24,6 +32,6 @@ for python in /opt/homebrew/bin/python3.14 /usr/local/bin/python3.14 /usr/bin/py
     # shellcheck disable=SC2093
     exec "$python" -P -s -m slopmeister.session.prompt_record "$@"
 done
-case ${1-} in notice|state) exit 0 ;; esac
+case ${1-} in notice|state) exit 0 ;; agy-guard) printf '%s\n' "$AGY_DENY"; exit 0 ;; esac
 echo "slopmeister-prompt: Python 3.14 is required at a fixed system path" >&2
 exit 2

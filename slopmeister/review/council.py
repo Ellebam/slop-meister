@@ -13,8 +13,9 @@ import sys
 import tempfile
 import time
 
-from slopmeister.review.command import mcp_off
-from slopmeister.review.config import TOOLS, command_timeout_seconds, load_config
+from slopmeister.agy import native
+from slopmeister.review.command import agy_command, mcp_off
+from slopmeister.review.config import COUNCIL, command_timeout_seconds, load_config
 from slopmeister.review.process import (
     claude_child_env,
     codex_child_env,
@@ -50,6 +51,24 @@ Subject:
 """
 
 
+def _credit_risk(home: Path) -> str | None:
+    user = native.store(home) / "settings.json"
+    try:
+        credits = json.loads(user.read_text()).get("useG1Credits") if user.exists() else None
+    except (OSError, ValueError, AttributeError) as error:
+        return f"cannot read useG1Credits from {user}: {error}"
+    return (
+        f"{user} sets useG1Credits, remove that key first" if credits not in (None, False) else None
+    )
+
+
+def agy_refusal(home: Path) -> dict | None:
+    """Why agy stays out, or None. agy joins in every plot but never spends paid AI credits."""
+    if reason := _credit_risk(home):
+        return {"status": "unavailable", "reason": reason}
+    return None
+
+
 def member_command(tool: str, settings: tuple[str, str], prompt: str, files: dict) -> list[str]:
     model, effort = settings
     schema = json.dumps(SCHEMA)
@@ -61,14 +80,16 @@ def member_command(tool: str, settings: tuple[str, str], prompt: str, files: dic
             "--strict-mcp-config", "--no-session-persistence",
             "--output-format", "json", "--json-schema", schema, prompt,
         ]  # fmt: skip
-    return [
-        "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-        # A user hook or plugin refresh would run outside the member and outlive it.
-        "--disable", "plugins", "--disable", "hooks",
-        "--model", model, "--config", f"model_reasoning_effort={effort!r}",
-        "--config", "notify=[]", *_mcp_off(files),
-        "--output-schema", files["schema"], "--output-last-message", files["last"], prompt,
-    ]  # fmt: skip
+    if tool == "codex":
+        return [
+            "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+            # A user hook or plugin refresh would run outside the member and outlive it.
+            "--disable", "plugins", "--disable", "hooks",
+            "--model", model, "--config", f"model_reasoning_effort={effort!r}",
+            "--config", "notify=[]", *_mcp_off(files),
+            "--output-schema", files["schema"], "--output-last-message", files["last"], prompt,
+        ]  # fmt: skip
+    return agy_command(settings, schema, prompt)
 
 
 def _mcp_off(files: dict) -> list[str]:
@@ -169,6 +190,16 @@ def _save(round_dir: Path, tool: str, settings: tuple[str, str], result: dict) -
         stream.write(json.dumps(record, indent=2) + "\n")
 
 
+def _absent(options: dict, env: dict) -> dict[str, dict]:
+    absent = {
+        tool: {"status": "left out", "reason": "skipped by the lead"} for tool in options["skip"]
+    }
+    if "agy" not in absent:
+        refusal = agy_refusal(Path(env.get("HOME") or Path.home()))
+        absent |= {"agy": refusal} if refusal else {}
+    return absent
+
+
 def convene(subject: str, cwd: Path, out: Path, options: dict) -> None:
     """Start every member at once and save each result as soon as that member ends."""
     term = "advanced" if options.get("advanced") else "default"
@@ -178,9 +209,8 @@ def convene(subject: str, cwd: Path, out: Path, options: dict) -> None:
     if round_dir.is_symlink():
         raise ValueError(f"{round_dir} is a link, choose a plain results folder")
     env = project_child_env(options.get("env"))
-    skipped = {"status": "left out", "reason": "skipped by the lead"}
-    absent = {tool: skipped for tool in options["skip"]}
-    envs = {tool: env for tool in TOOLS} | {"codex": codex_child_env(options.get("env"))}
+    absent = _absent(options, env)
+    envs = {tool: env for tool in COUNCIL} | {"codex": codex_child_env(options.get("env"))}
     if "claude" not in absent:
         try:
             envs["claude"] = claude_child_env(cwd, options.get("env"))
@@ -188,7 +218,7 @@ def convene(subject: str, cwd: Path, out: Path, options: dict) -> None:
             absent["claude"] = {"status": "unavailable", "reason": str(error)}
     deadline = time.monotonic() + command_timeout_seconds()
     with tempfile.TemporaryDirectory(prefix="slopmeister-council-") as scratch:
-        members = [Member(tool, config.tier(tool, term), Path(scratch)) for tool in TOOLS]
+        members = [Member(tool, config.tier(tool, term), Path(scratch)) for tool in COUNCIL]
         try:
             started = [
                 m
@@ -241,7 +271,7 @@ def table(out: Path) -> str:
     found = (ROUND_DIR.fullmatch(path.name) for path in out.iterdir() if path.is_dir())
     for number in sorted(int(match[1]) for match in found if match):
         round_dir = out / f"round-{number}"
-        for tool in TOOLS:
+        for tool in COUNCIL:
             path = round_dir / f"{tool}.json"
             if not path.exists():
                 continue

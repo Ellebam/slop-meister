@@ -9,6 +9,7 @@ The product runs from the checkout through one entry script, `bin/slopmeister <c
 | Location | Owns | Entry |
 |---|---|---|
 | `host/` | Optional Linux service roles, plain HA configuration and synthetic host checks | `task host:*` through `taskfiles/host.yml` |
+| `slopmeister/agy/` | agy worker launch and native evidence | Library used by `plot-session` |
 | `slopmeister/claims/` | GitHub issue ownership backed by workspace evidence | `claims` |
 | `slopmeister/check/` | Check catalogue, bounded runner and run ownership | `check` |
 | `slopmeister/dispatch/` | Standing dispatcher launch | `dispatch` |
@@ -40,9 +41,11 @@ These are the native global inputs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` can rel
 
 | Global input | Writer | Check or ownership boundary |
 |---|---|---|
-| `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` | Home install from rendered global source | Drift compares bytes |
+| `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md` | Home install from rendered global source | Drift compares bytes |
 | `~/.claude/settings.json` | Home install owns `autoMemoryEnabled = false` and missing central Bash denials and `autoMode.soft_deny` entries | Drift checks these values. Other settings, existing denials, allows and soft-deny entries stay intact |
 | `~/.codex/rules/permissions.rules` | Home install from the central contract, excluding allows | Drift compares the complete owned file |
+| `~/.gemini/antigravity-cli/settings.json` | Home install merges `dist/agy/settings.json` and the home `write_file` denies | Drift checks them. Retired denies go, others stay, see [agy](agy.md#global-settings) |
+| `~/.gemini/config/hooks.json` | Orca, and the home install for `slopmeister-guard` | Drift checks it. Other hooks stay |
 | `~/.codex/rules/default.rules`, other `rules/*.rules` | Codex saves approvals, or operator | Native client loads them. Slopmeister leaves private saved commands unread and unchanged |
 | `~/.codex/config.toml` | Home install owns the values of `plots/home/codex/config.toml.tmpl` and its hooks' trust hashes | Drift checks them. Other keys remain operator-owned |
 | `~/.codex/hooks.json` | Orca and the home install. The home install merges the permission prompt, memory guard and compaction notes groups | Drift checks all three groups. Codex runs only hooks trusted by hash. `/hooks` reviews them |
@@ -56,7 +59,7 @@ After a compaction, both clients run a `SessionStart` hook with source `compact`
 
 Existing denials and soft-deny strings are kept, including superseded central ones. Drift checks current strings are present and does not identify older retained versions. Removing retained strings requires a separate operator order.
 
-`src/permissions.toml` remains the command-policy source. Global installation copies restrictions only, preserving session-only allow scope. Repair both policy entries with `task home:install -- .claude/settings.json .codex/rules/permissions.rules` on the operator's order. It keeps private backups and leaves saved approvals intact. Start a new client to load newly installed rules. [Workstation](../src/skills/workstation/SKILL.md#read-both-machines) owns the existing peer route and unknown results.
+`src/permissions.toml` remains the command-policy source. Global installation copies restrictions only, preserving session-only allow scope, except agy's allows, because chats start agy without a settings flag. Repair both policy entries with `task home:install -- .claude/settings.json .codex/rules/permissions.rules` on the operator's order. It keeps private backups and leaves saved approvals intact. Start a new client to load newly installed rules. [Workstation](../src/skills/workstation/SKILL.md#read-both-machines) owns the existing peer route and unknown results.
 
 ## Delivered code
 

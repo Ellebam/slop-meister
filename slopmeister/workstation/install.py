@@ -11,6 +11,7 @@ from slopmeister import paths
 from slopmeister.errors import SlopmeisterError, UsageError
 from slopmeister.session.launch_identity import replace_bytes
 from slopmeister.workstation import (
+    agy_hooks,
     bot_reads,
     codex_config,
     codex_hooks,
@@ -125,6 +126,7 @@ def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
     merged = {
         CODEX_CONFIG: codex_config.install,
         codex_hooks.NAME: codex_hooks.install,
+        agy_hooks.NAME: agy_hooks.install,
         orca.NAME: orca.install,
     }
     if item.name in rules.NAMES or item.name in bot_reads.names() or item.name in merged:
@@ -170,12 +172,10 @@ def _install_items(items: list[state.Item], home: Path, backups: Path) -> tuple[
     return len(installed), stopped
 
 
-def install(home: Path, chosen: set[str]) -> int:
-    """Install the chosen pending entries. Returns the number written."""
-    available = state.items(home)
-    items = [item for item in available if item.name in chosen]
-    backups = backup_dir(home)
-    _preflight(home, items, backups)
+def _validate(
+    home: Path, items: list[state.Item], available: list[state.Item], chosen: set[str]
+) -> None:
+    """Refuse a pending entry whose existing file or runtime would break, before any write."""
     if any(item.name == orca.NAME and item.pending for item in items):
         orca.validate(home)
     rules.validate(home, {item.name for item in items if item.name in rules.NAMES and item.pending})
@@ -190,6 +190,17 @@ def install(home: Path, chosen: set[str]) -> int:
         ]
         if missing:
             raise UsageError("also select the Codex hook runtime: " + " ".join(missing))
+    if any(item.name == agy_hooks.NAME and item.pending for item in items):
+        agy_hooks.validate(home)
+
+
+def install(home: Path, chosen: set[str]) -> int:
+    """Install the chosen pending entries. Returns the number written."""
+    available = state.items(home)
+    items = [item for item in available if item.name in chosen]
+    backups = backup_dir(home)
+    _preflight(home, items, backups)
+    _validate(home, items, available, chosen)
     written, stopped = _install_items(items, home, backups)
     print()
     if written:

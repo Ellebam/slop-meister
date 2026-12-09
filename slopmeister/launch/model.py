@@ -16,6 +16,8 @@ NC = "\033[0m"
 CLI = ROOT / "bin/slopmeister"
 CODEX_PROCESS = "codex --no-daemon"
 CLAUDE_PROCESS = "remote-control={name}($| )"
+# The census names these workers by their own kind, and no other tool may take over theirs.
+SEPARATE_TOOLS = ("opencode", "agy")
 pause: Callable[[float], None] = time.sleep
 
 
@@ -110,6 +112,7 @@ class Launch:
     wt_file_name: str = ""
     claude_bin: str = ""
     opencode_bin: str = ""
+    agy_bin: str = ""
     codex_baseline: set[int] = field(default_factory=set)
     claude_root: Path | None = None
     claude_switched: bool = False

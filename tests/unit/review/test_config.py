@@ -10,7 +10,7 @@ from slopmeister.review.command import (
     build_review_command,
 )
 import slopmeister.review.config as config_module
-from slopmeister.review.config import TOOLS, ReviewerConfig, load_config
+from slopmeister.review.config import COUNCIL, ReviewerConfig, load_config
 from slopmeister.review.prompt import ReviewTarget
 from slopmeister.review.schema import (
     CrossToolReviewError,
@@ -22,7 +22,8 @@ from tests.support.review_helpers import (
     canned_cli,
 )
 
-TABLES = [f"{term}.{tool}" for term in ("default", "advanced", "light") for tool in TOOLS]
+TABLES = [f"{term}.{tool}" for term in ("default", "advanced", "light") for tool in COUNCIL]
+TABLES.remove("light.agy")
 
 
 def terms_toml(*, skip: str = "", **models: str) -> str:
@@ -61,7 +62,8 @@ def test_committed_config_carries_every_term_of_every_tool():
         for term in ("default", "advanced", "light")
     }
     assert config == ReviewerConfig(expected, DEFAULTS["kinds"], DEFAULTS["cheapest"])
-    assert all(set(config.terms[term]) == set(TOOLS) for term in ("default", "advanced", "light"))
+    assert set(config.terms["default"]) == set(config.terms["advanced"]) == set(COUNCIL)
+    assert set(config.terms["light"]) == {"claude", "codex"}
 
 
 def test_committed_config_sorts_models_into_terms():
@@ -95,7 +97,7 @@ def test_cheapest_tier_reaches_both_tools():
     "toml_text, match",
     [
         ("", r"lacks \[default\.claude\]\.model"),
-        (terms_toml(skip="advanced.claude"), r"lacks \[advanced\.claude\]\.model"),
+        (terms_toml(skip="advanced.agy"), r"lacks \[advanced\.agy\]\.model"),
         (terms_toml(skip="light.codex"), r"lacks \[light\.codex\]\.model"),
         (terms_toml(default_codex=""), r"lacks \[default\.codex\]\.model"),
         ('[default.claude]\nmodel = 3\neffort = "high"\n', r"lacks \[default\.claude\]\.model"),

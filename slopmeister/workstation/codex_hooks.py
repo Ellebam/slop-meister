@@ -8,10 +8,8 @@ config install writes from `trust`, so no person has to approve it in `/hooks` o
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import shlex
-import tempfile
 
 from slopmeister.errors import SlopmeisterError
 from slopmeister.paths import ROOT
@@ -148,22 +146,4 @@ def validate(home: Path) -> None:
 
 
 def install(home: Path, backups: Path) -> None:
-    destination = home / NAME
-    original, updated = _parsed(home)
-    if original is not None:
-        rules._backup(backups, NAME, original)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(dir=destination.parent)
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w") as stream:
-            json.dump(updated, stream, indent=2, ensure_ascii=False)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        if rules._read(destination) != original:
-            raise SlopmeisterError(f"{NAME} changed during install; nothing replaced")
-        os.replace(temporary, destination)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    rules.replace_json(home, backups, NAME, *_parsed(home))

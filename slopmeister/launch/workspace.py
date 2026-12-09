@@ -75,8 +75,8 @@ def _store(launch: Launch) -> tuple[Path, str]:
 
 
 def _trust(launch: Launch, mode: str, failure: str) -> None:
-    if launch.tool == "opencode":
-        return  # OpenCode keeps no folder trust store.
+    if launch.tool in ("opencode", "agy"):
+        return  # OpenCode keeps no folder trust store, and agy's is no launch condition.
     store, label = _store(launch)
     request = TrustRequest(mode, store, _trust_key(launch) if mode == "write" else str(launch.wt))
     named = launch.claude_wt if launch.tool == "claude" else launch.wt

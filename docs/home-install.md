@@ -10,7 +10,7 @@ Install the common entries together so the Codex hooks have their command and Py
 
 ```bash
 task home:install -- \
-  .claude/CLAUDE.md .codex/AGENTS.md .codex/config.toml \
+  .claude/CLAUDE.md .codex/AGENTS.md .gemini/AGENTS.md .codex/config.toml \
   .claude/skill-tracker-hook.sh .claude/skill-tracker-tool-hook.sh \
   .claude/statusline-command.sh .claude/notes-after-compaction.sh \
   .vault-git/bin/vaultgit .vault-git/bin/vault-lock.py \
@@ -19,6 +19,7 @@ task home:install -- \
   .local/lib/slopmeister-op/slopmeister/session/prompt_record.py \
   .local/lib/slopmeister-op/slopmeister/session/prompt_signal.py \
   .local/lib/slopmeister-op/slopmeister/session/memory_guard.py \
+  .local/lib/slopmeister-op/slopmeister/session/agy_guard.py \
   .local/lib/slopmeister-op/slopmeister/__init__.py \
   .local/lib/slopmeister-op/slopmeister/session/__init__.py \
   .local/lib/slopmeister-op/slopmeister/session/secret_run.py \

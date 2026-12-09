@@ -12,7 +12,7 @@ Swarm mode is the default way every plot bot runs its crew. The bot plans, decid
 
 Planning, hard implementation, independent reviews and tests of results are the kinds `planning`, `hard`, `review` and `testing`, which start on the default tier. Mechanical edits, routine changes and data retrieval are the kinds `mechanical`, `routine` and `retrieval`, which start on the light tier.
 
-A bot adds `--kind <kind>` before the `--` separator and names no model. `--tier default|light '<reason>'` overrides that default for this one launch. The reason is one printable line of at most 200 characters. The launch report prints the tier and the reason, and the launcher keeps both. Neither option goes with `--model`, a native model or effort option or OpenCode. A launch with neither option starts on the default model.
+A bot adds `--kind <kind>` before the `--` separator and names no model. `--tier default|light '<reason>'` overrides that default for this one launch. The reason is one printable line of at most 200 characters. The launch report prints the tier and the reason, and the launcher keeps both. Neither option goes with `--model`, a native model or effort option, or OpenCode. agy has no light model, so a light kind starts agy on the default tier with a notice and `--tier light` is refused. A launch with neither option starts on the default model, also an agy launch without `--model`.
 
 ## Limits
 

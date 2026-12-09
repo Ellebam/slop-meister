@@ -137,8 +137,8 @@ def digest(path: Path | str, kickoff: bool = False) -> str:
     return hashlib.sha256(data.rstrip(b"\n") if kickoff else data).hexdigest()
 
 
-# The OpenCode launcher writes its reduced receipt as Claude-shaped rows.
-CLAUDE_SHAPED = ("claude", "opencode")
+# The OpenCode and agy launchers write their reduced receipts as Claude-shaped rows.
+CLAUDE_SHAPED = ("claude", "opencode", "agy")
 
 
 @dataclass

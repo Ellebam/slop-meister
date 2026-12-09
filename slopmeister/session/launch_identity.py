@@ -11,7 +11,7 @@ import tempfile
 import uuid
 
 TASK = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-TOOLS = {"claude", "codex", "opencode"}
+TOOLS = {"claude", "codex", "opencode", "agy"}
 
 
 def open_nofollow(

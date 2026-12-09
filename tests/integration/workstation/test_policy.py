@@ -295,3 +295,81 @@ def test_changed_central_soft_rule_replaces_its_earlier_text_and_keeps_custom_ru
     assert result.returncode == 0, result.stderr
     current = json.loads(settings.read_text())["autoMode"]["soft_deny"]
     assert current == [central[0], "private-soft-rule", lookalike, *central[1:]]
+
+
+def test_agy_global_settings_keep_operator_rules_and_repeat_without_writing(tmp_path):
+    """Orca chats and bots start agy with no settings flag, so its global file carries the rules.
+    An operator's own keys and rules stay, also a deny the rendered command(*) would allow."""
+    from slopmeister.agy.rules import agy_home_denies, agy_path_denies
+
+    home, bin_dir = machine(tmp_path)
+    settings = home / ".gemini/antigravity-cli/settings.json"
+    settings.parent.mkdir(parents=True)
+    original = {
+        "trustedWorkspaces": ["/operator/folder"],
+        "toolPermission": "request-review",
+        "enableTerminalSandbox": True,
+        "useG1Credits": True,
+        "permissions": {"allow": ["read_file(/operator)"], "deny": ["command(curl)"]},
+    }
+    settings.write_text(json.dumps(original))
+    name = ".gemini/antigravity-cli/settings.json"
+    assert workstation(home, bin_dir, "install", name).returncode == 0
+    current = json.loads(settings.read_text())
+    rendered = json.loads((ROOT / "dist/agy/settings.json").read_text())
+    # agy drops its off defaults at start, so the install stores them as absent, which is off.
+    off = {"enableTerminalSandbox", "useG1Credits"}
+    assert (
+        current["trustedWorkspaces"] == original["trustedWorkspaces"]
+        and not off & set(current)
+        and all(rendered[key] is False for key in off)
+    ) and {key: current[key] for key in rendered if key not in off | {"permissions"}} == {
+        key: value for key, value in rendered.items() if key not in off | {"permissions"}
+    }
+    allow, deny = current["permissions"]["allow"], current["permissions"]["deny"]
+    assert (allow[0], deny[0]) == ("read_file(/operator)", "command(curl)")
+    assert set(allow[1:]) == set(rendered["permissions"]["allow"]) and (
+        "command(gh pr merge --admin*)" in deny and "command(gh pr merge)" not in deny
+    )
+    # Every managed deny lands exactly once, and a launched worker passes them all with
+    # --settings, so precedence cannot loosen it.
+    contract = permission_contract(ROOT / "src/permissions.toml")
+    managed = rendered["permissions"]["deny"] + agy_home_denies(contract, home)
+    launched = rendered["permissions"]["deny"] + agy_path_denies(contract, home, tmp_path)
+    assert sorted(deny) == sorted(["command(curl)", *managed]) and set(managed) <= set(launched)
+    # agy saves the file in its own layout and without its off defaults, which is no difference.
+    settings.write_text(json.dumps(current, separators=(",", ":")))
+    before = settings.stat().st_mtime_ns
+    repeat = workstation(home, bin_dir, "install", name)
+    assert repeat.returncode == 0 and f"unchanged: {name}" in repeat.stdout
+    assert settings.stat().st_mtime_ns == before
+
+
+def test_agy_install_retires_dropped_get_denies(tmp_path):
+    """Bug: the install only added rules, so the GitHub GET denies an earlier render shipped stayed
+    beside the new allows on every host, and the guard still refused each explicit GET read."""
+    from slopmeister.session import agy_guard
+
+    home, bin_dir = machine(tmp_path)
+    settings = home / ".gemini/antigravity-cli/settings.json"
+    settings.parent.mkdir(parents=True)
+    retired = ["command(gh api --method GET)", "command(gh api -X GET)"]
+    # An operator deny that only starts with a retired text is the operator's own.
+    lookalike = "command(gh api --method GET repos/private)"
+    deny = ["command(curl)", *retired, lookalike]
+    settings.write_text(json.dumps({"permissions": {"deny": deny}}))
+    name = ".gemini/antigravity-cli/settings.json"
+    assert workstation(home, bin_dir, "install", name).returncode == 0
+    permissions = json.loads(settings.read_text())["permissions"]
+    assert permissions["deny"][:2] == ["command(curl)", lookalike]
+    assert not set(retired) & set(permissions["deny"])
+    assert set(retired) <= set(permissions["allow"])
+
+    def decide(line):
+        return agy_guard.decision({"toolCall": {"args": {"CommandLine": line}}}, str(home))
+
+    assert decide("gh api --method GET repos/o/r --jq .full_name") == {"decision": "allow"}
+    assert decide("gh api --method GET repos/o/r --method POST") == {
+        "decision": "deny",
+        "reason": agy_guard.REASON.format("command(gh api --method GET * --method*)"),
+    }
