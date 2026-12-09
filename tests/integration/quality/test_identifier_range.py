@@ -5,16 +5,23 @@ import os
 from pathlib import Path
 import re
 import resource
+import shutil
 import subprocess
 import sys
 
 import pytest
 
+from slopmeister.quality import identifiers
 from tests.support.repos import git, scratch_repo
 
 ROOT = Path(__file__).resolve().parents[3]
 PROBE = "sample-customer"
 MIB = 1024**2
+# Shell stand-ins for `git cat-file --batch` that stop early yet exit zero.
+BROKEN_BATCH = {
+    "empty": "cat >/dev/null; exit 0",
+    "truncated": '"$REAL" "$@" | head -c 60; exit 0',
+}
 ADDRESS_LIMIT = pytest.mark.skipif(sys.platform != "linux", reason="only Linux enforces RLIMIT_AS")
 
 
@@ -37,9 +44,14 @@ def _commit(root: Path, name: str, text: str, *extra: str) -> str:
 
 
 def _quality(
-    root: Path, *args: str, patterns: bool = True, limit: Callable[[], None] | None = None
+    root: Path,
+    *args: str,
+    patterns: bool = True,
+    limit: Callable[[], None] | None = None,
+    extra: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if key != "SLOPMEISTER_PRIVATE_PATTERNS"}
+    env |= extra or {}
     env["HOME"] = str(root.parent)
     if patterns:
         env["SLOPMEISTER_PRIVATE_PATTERNS"] = str(root.parent / "private-patterns")
@@ -71,12 +83,7 @@ def test_range_names_the_commit_that_carries_a_term(tmp_path, where):
 
 def test_range_reads_a_removed_note_git_shows_as_binary(tmp_path):
     root = _fixture(tmp_path)
-    # A BOM-marked UTF-16 note, which Git prints as a binary file without its text.
-    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
-    git(root, "add", "notes.md")
-    git(root, "commit", "-q", "-m", "Add notes")
-    short = git(root, "rev-parse", "--short", "HEAD").strip()
-    _commit(root, "notes.md", "public\n", "-m", "Clean the notes")
+    short = _removed_binary_note(root)
     result = _quality(root)
     assert result.returncode != 0
     assert result.stdout.splitlines() == [f"commit:{short}: field identifier"]
@@ -105,6 +112,76 @@ def test_range_names_the_merge_that_first_adds_a_binary_blob(tmp_path, kept):
     assert f"commit:{merge}: field identifier" in result.stdout.splitlines(), result.stderr
     assert "Traceback" not in result.stderr
     assert PROBE not in result.stdout + result.stderr
+
+
+def _removed_binary_note(root: Path) -> str:
+    """A BOM-marked UTF-16 note with the term that the branch adds and cleans. Git prints it as
+    binary without its text, so only its blob has the term."""
+    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
+    git(root, "add", "notes.md")
+    git(root, "commit", "-q", "-m", "Add notes")
+    short = git(root, "rev-parse", "--short", "HEAD").strip()
+    _commit(root, "notes.md", "public\n", "-m", "Clean the notes")
+    return short
+
+
+def test_git_diagnostics_never_print_the_term(tmp_path):
+    """Bug: the object reader let Git's own errors through, and one quotes a path with the term."""
+    root = _fixture(tmp_path)
+    _removed_binary_note(root)
+    (root / ".git/objects/info/alternates").write_text(f"{tmp_path / PROBE / 'objects'}\n")
+    result = _quality(root)
+    assert PROBE not in result.stdout + result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("mode", sorted(BROKEN_BATCH))
+def test_an_incomplete_object_batch_refuses(tmp_path, mode):
+    """Bug: Git that stopped before or partway through its replies exited zero and the range
+    passed with the term unread."""
+    root = _fixture(tmp_path)
+    _removed_binary_note(root)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "git").write_text(
+        f"#!/bin/sh\nREAL={shutil.which('git')}\n"
+        f'case " $* " in *" cat-file --batch "*) {BROKEN_BATCH[mode]};; esac\n'
+        'exec "$REAL" "$@"\n'
+    )
+    (shim / "git").chmod(0o755)
+    result = _quality(root, extra={"PATH": f"{shim}:{os.environ['PATH']}"})
+    assert result.returncode != 0
+    assert "git cat-file failed" in result.stderr
+    assert PROBE not in result.stdout + result.stderr
+
+
+def test_range_names_the_adding_commit_before_an_earlier_dated_deletion(tmp_path, monkeypatch):
+    """Bug: a merged side that removes the note, dated before the commit that adds it, was named
+    as the adding commit."""
+    root = _fixture(tmp_path)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-02T00:00:00")
+    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
+    git(root, "add", "notes.md")
+    git(root, "commit", "-q", "-m", "Add notes")
+    adds = git(root, "rev-parse", "--short", "HEAD").strip()
+    git(root, "checkout", "-q", "-b", "side")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00")
+    git(root, "rm", "-q", "notes.md")
+    git(root, "commit", "-q", "-m", "Remove the notes")
+    git(root, "checkout", "-q", "task")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-03T00:00:00")
+    _commit(root, "task.md", "task\n", "-m", "Work on the task")
+    git(root, "merge", "-q", "--no-edit", "side")
+    result = _quality(root)
+    assert result.returncode != 0
+    assert result.stdout.splitlines() == [f"commit:{adds}: field identifier"], result.stderr
+
+
+def test_feed_ignores_git_that_closed_its_input_before_the_flush():
+    """Bug: the write stayed buffered, so the broken pipe was raised on close outside the
+    suppression and the feeder thread printed a traceback."""
+    read, write = os.pipe()
+    os.close(read)
+    identifiers._feed(os.fdopen(write, "wb"), b"objects\n")
 
 
 def _limited(megabytes: int):

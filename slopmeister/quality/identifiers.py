@@ -107,11 +107,14 @@ def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
     """The commit that adds each binary-shown blob of the range, read as the tree check reads."""
     objects = _git(root, "rev-list", "--objects", "--no-object-names", f"{base}..HEAD")
     argv = ["git", "-C", str(root), "cat-file", "--batch"]
-    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
+    # Git diagnostics can quote a path that holds a term, so they never reach the output.
+    with subprocess.Popen(
+        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ) as batch:
         feed = threading.Thread(target=_feed, args=(batch.stdin, objects.encode()))
         feed.start()
         try:
-            names = list(_matching(batch.stdout, pattern))
+            names = list(_matching(batch.stdout, pattern, len(objects.split())))
         except MemoryError:
             raise SlopmeisterError(MEMORY_REFUSAL) from None
         feed.join()
@@ -121,16 +124,18 @@ def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
     return list(dict.fromkeys(hits))
 
 
-def _matching(stream: IO[bytes], pattern: re.Pattern[str]) -> Iterator[str]:
+def _matching(stream: IO[bytes], pattern: re.Pattern[str], count: int) -> Iterator[str]:
     """Each blob Git shows as binary that holds a term, read one at a time, so one large file
-    never shares memory with the next."""
-    while header := stream.readline():
+    never shares memory with the next. A missing or short reply refuses, never passes."""
+    for _ in range(count):
+        header = stream.readline()
         parts = header.split()
         if len(parts) != 3:
             raise SlopmeisterError(BATCH_REFUSAL)
         name, kind, size = parts
         data = stream.read(int(size))
-        stream.read(1)
+        if len(data) != int(size) or stream.read(1) != b"\n":
+            raise SlopmeisterError(BATCH_REFUSAL)
         binary = kind == b"blob" and b"\0" in data[:GIT_BINARY_PROBE]
         if binary and any(pattern.search(line) for line in _decode(data)):
             yield name.decode()
@@ -139,14 +144,22 @@ def _matching(stream: IO[bytes], pattern: re.Pattern[str]) -> Iterator[str]:
 
 def _feed(stream: IO[bytes], data: bytes) -> None:
     # Git that stopped early reports itself through its exit status.
-    with stream, contextlib.suppress(BrokenPipeError):
+    with contextlib.suppress(BrokenPipeError), stream:
         stream.write(data)
 
 
 def _adding_commit(root: Path, base: str, name: str) -> str:
-    """-m shows each parent's diff of a merge, so a blob first made by a merge is found too."""
+    """-m shows each parent's diff of a merge, so a blob first made by a merge is found too, and
+    --topo-order lists the adding commit before a descendant that has an earlier date."""
     log = _git(
-        root, "log", "-m", "--reverse", "--format=%h", f"--find-object={name}", f"{base}..HEAD"
+        root,
+        "log",
+        "-m",
+        "--topo-order",
+        "--reverse",
+        "--format=%h",
+        f"--find-object={name}",
+        f"{base}..HEAD",
     )
     if not log.split():
         raise SlopmeisterError("range check found a private term in an object no commit adds")
