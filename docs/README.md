@@ -57,8 +57,10 @@ New to Slopmeister? Start with the [Getting started guide](../README.md#get-star
 | Pass a secret to a command on another host over SSH | [Remote secret consumers](1password-remote.md) |
 | Sign a worker into a website in an isolated Chrome profile | [Browser login](browser-login.md) and [Browser runtime](browser-runtime.md) |
 | Find a 1Password item title without reading its value | [Item metadata search](1password-access.md#item-metadata) |
-| Deploy Home Assistant approvals, Grove, or the decision board on Linux | [Host services](../host/README.md) |
+| Deploy Home Assistant approvals, Grove, the decision board or Ikarus on Linux | [Host services](../host/README.md) |
 | Answer agent questions on one private page | [Decision board](board.md) and [Board action buttons](board-actions.md) |
+| Learn what a board answer orders, or build a page that reads the board | [Board answers](board-answers.md) and [Board data routes](board-data.md) |
+| Watch your agent sessions live and answer board questions in Decisions | [Ikarus](../host/ikarus/README.md) |
 
 ### Projects, vault, and contributing
 

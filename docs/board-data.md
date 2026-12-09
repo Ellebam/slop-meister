@@ -1,0 +1,35 @@
+# Board data routes
+
+This page owns the JSON routes on the [decision board](board.md)'s address that the Ikarus Decisions page and the local answer page use, and the origins they accept. An origin is the scheme, name and port of a web page, such as `https://viewer.example.ts.net:8444`.
+
+## Reading questions
+
+`GET /api/questions` returns `{"device", "questions"}`. `device` is `mac`, `phone`, `local` or `none`, the source an answer from this request would record. Each open question, newest first, carries `number`, `token`, `run`, `environment`, `plot`, `title`, `context`, `recommendation`, `options`, `input`, `table`, `actions`, `approve_all` and `posted` in Unix seconds. `input` is `{"type": "single"}` when the question sets none, and `table` and `actions` are null when absent. Otherwise `input` and `table` are the stored shapes the [board skill's formats](../src/skills/board/SKILL.md#formats) define, such as `{"type": "range", "min": 0, "max": 24}` and `{"headers": [...], "rows": [[...]]}`.
+
+A non-null `actions` list makes an action question. Show one button per action and Approve all when `approve_all` is true, and ignore `options` and `input`. Each action carries `kind`, `target`, `text` and the fixed `command` a press approves, as [board action buttons](board-actions.md) describes. This question offers a push, a merge and Approve all, with the token and commits shortened.
+
+```json
+{"number": 1, "token": "2AEV…", "run": "run_aaaaaa01", "environment": "mac", "plot": "code",
+ "title": "Push and merge the task branch?", "context": "One push, then the merge of pull request 7.",
+ "recommendation": "Approve all.", "options": [], "input": {"type": "single"}, "table": null,
+ "actions": [
+  {"kind": "push", "text": "",
+   "target": {"branch": "task-1", "directory": "/work/repo", "head": "aaaa…", "remote": "git@github.com:owner/repo.git"},
+   "command": "python3 /work/repo/.claude/skills/deliver/scripts/deliver.py --push-only --cwd /work/repo"},
+  {"kind": "merge", "text": "",
+   "target": {"base": "bbbb…", "branch": "main", "forge": "github", "head": "aaaa…", "pull_request": 7, "repository": "github.com/owner/repo"},
+   "command": "gh pr merge 7 --repo github.com/owner/repo --merge --match-head-commit aaaa…"}],
+ "approve_all": true, "posted": 1796331770}
+```
+
+## Answering and removing
+
+`POST /api/answer/<number>` and `POST /api/remove/<number>` take form fields as `application/x-www-form-urlencoded`. Positions count from 1. Send `token` once and an optional `note`. A single choice sends `choice`. A multiple choice sends one `value` per ticked option. A rank sends one `value` per rank in rank order, with every option once. A number sends one `value` and a range sends the lower and then the upper `value`, each with `use=yes`, because without it the slider counts as unset. An action question sends `action=<position>`, or `action=all` when `approve_all` is true. A removal sends `token` alone.
+
+The reply is `{"number", "outcome"}`, or status 400 with `{"number", "error"}`, for example for a stale token or an empty answer. `stored` means this answer or removal was the first and is kept. `taken` means the question already had an answer, `removed` that the operator already removed it, and `gone` that it no longer exists because its session withdrew it or picked up its answer.
+
+## Allowed origins
+
+The data routes check the operator, the token and the device source of each request. In remote mode, they also accept only a request whose `Origin` is listed in the setting `ikarus_origins`, one string of space-separated HTTPS origins, which the deploy writes from `decision_board_ikarus_origin`. Every other origin, `null` and a missing `Origin` get status 403 without `Access-Control-Allow-Origin`. An allowed reply names its origin in that header with `Vary: Origin`. A browser sends no `Origin` with a same-origin read, so Ikarus reads the board cross-origin. The board answers no preflight, so Ikarus sends only a plain GET and a form-encoded POST without custom headers. The tailnet connection carries the identity, so no credentials mode is needed.
+
+In local mode, the board's own origin is `http://127.0.0.1:<port>`, and `ikarus_origins` in `board.json` may add more, such as an Ikarus viewer on this machine. Every request needs exactly one `Host` header equal to `127.0.0.1:<port>`, so `localhost`, another name or a second header gets 403. A read without `Origin` gets its reply without `Access-Control-Allow-Origin`. A read with `Origin`, and every answer or removal, needs exactly one allowed `Origin`, else 403 without that header. `GET /` serves the built-in answer page. It uses these routes, runs only its own script, which its Content Security Policy allows by its hash, and sets every value as text.

@@ -1,6 +1,6 @@
 # Ikarus
 
-Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action it takes flies across the page as a short beam, and the agents that need you glow and tremble until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
+Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
 Ikarus only watches. It never sends a message, approves a prompt or starts work. The page needs a browser with WebGL 2, and the server needs only Node.
 
@@ -14,7 +14,7 @@ Ikarus has three parts:
 
 With one machine, the collector and the viewer run side by side and nothing crosses the network. With two machines, the Linux host runs the viewer and the Mac runs a collector that sends to it. The Mac collector is the only remote sender, because a launchd template starts it at login.
 
-The Ansible role in `host/ansible/roles/ikarus/` installs the collector and the viewer on the Linux host. [The host guide](../README.md) has the deploy, doctor and Mac install tasks, and [agent hosts](../../docs/agent-hosts.md) shows where Ikarus goes in `hosts.json` for one machine and for two.
+The Ansible role in `host/ansible/roles/ikarus/` installs the collector and the viewer on the Linux host. [The host guide](../README.md#ikarus) has the deploy, doctor and Mac install tasks, and [agent hosts](../../docs/agent-hosts.md) shows where Ikarus goes in `hosts.json` for one machine and for two.
 
 ## The page
 
@@ -61,7 +61,7 @@ A fact that the feed does not carry reads `unknown`, never an invented value.
 
 The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the Ikarus server. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
 
-Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the Ikarus addresses it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` keeps its own page, so Decisions is only for a remote board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
+Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the Ikarus addresses it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only an Ikarus on the same machine that its `ikarus_origins` lists, because a hosted Ikarus needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
 
 ## Settings
 
@@ -109,7 +109,7 @@ The browser side only serves GET routes, checks the Host and Origin headers, ser
 
 Fixed limits keep one busy machine from starving another. A snapshot holds at most 1,000 events in 512 KiB, the viewer keeps three minutes of events per machine and allows 20 connections, and it cuts a stream that blocks for two seconds.
 
-A paused collector loses nothing, because it keeps its place in each session file and sends the backlog later. A failed send tries the same snapshot again. When something is lost anyway, such as a replaced file, the page marks the gap.
+A paused collector keeps its place in each session file and sends the backlog later. A failed send tries the same snapshot again. When something is lost anyway, such as a replaced file, the page marks the gap.
 
 The goal is that 95 percent of actions fly within five seconds. To measure it on a desktop, run `node host/ikarus/measure.mjs --local-feed --headed` from the repository root. It prints the median, the 95th percentile and the worst delay.
 

@@ -1,6 +1,6 @@
-# Linux approval, page and board services
+# Linux host services
 
-This directory owns Home Assistant approvals, Grove hosting and the optional decision board. These services need Linux. Grove's pinned Caddy artifact supports x86-64. Slopmeister's two-tier `op` runs on macOS and Linux. It reaches the approval route over private HTTPS. Grove uses the [dedicated SSH route](../docs/remote-dispatch.md). No secret broker is installed.
+This directory owns Home Assistant approvals, Grove hosting, the optional decision board and Ikarus. These services need Linux. Grove's pinned Caddy artifact supports x86-64. Slopmeister's two-tier `op` runs on macOS and Linux. It reaches the approval route over private HTTPS. Grove uses the [dedicated SSH route](../docs/remote-dispatch.md). No secret broker is installed.
 
 ## Check without deployment
 
@@ -18,7 +18,7 @@ task host:ha:check
 
 On a disposable Linux test machine or image, `cd host && npx playwright install-deps chromium` installs Chromium's system libraries. It needs administrator authority. Keep executable fixture tests in an isolated container when the host runs other workers or services. Give that container CPU and memory limits, no published ports, no host networking, no Docker socket and no account mounts.
 
-`host:lint` uses the production Ansible profile. `host:syntax` checks every playbook against the [synthetic inventory](ansible/inventory/synthetic.yml), without executing tasks. `host:test` evaluates role and route configuration with synthetic state, drives the actual approval handlers with synthetic requests and events, exercises the Docker-control task with a stand-in, and drives the actual approval panel in Chromium. The panel's temporary loopback server stays inside the test container. No test creates or imitates a login or needs a real account or token. Handler tests use stand-ins for Home Assistant's interfaces. They do not establish its live HTTP authentication boundary.
+`host:lint` uses the production Ansible profile. `host:syntax` checks every playbook against the [synthetic inventory](ansible/inventory/synthetic.yml), without executing tasks. `host:test` evaluates role and route configuration with synthetic state, drives the actual approval handlers with synthetic events, exercises the Docker-control task with a stand-in, drives the actual approval panel in Chromium, and runs the Ikarus tests. The panel's temporary loopback server stays inside the test container. No test creates or imitates a login or needs a real account or token. Handler tests use stand-ins for Home Assistant's interfaces. They do not establish its live HTTP authentication boundary.
 
 `host:ha:check` is the separate Docker-control command. Run it from the machine that owns Docker. It streams authored configuration and synthetic route settings into the [pinned Home Assistant image](home-assistant/compose.yaml), with no mounts, no published ports and networking disabled. It bounds CPU, memory, process count and runtime, prints the created container ID, and removes only that container. It rejects a nonzero checker result, `Incorrect config` output or `ERROR:` logs even when HA returns zero. The checker also refuses warnings, including ignored packages, through `--fail-on-warnings`. Bash, GNU `timeout`, Docker and tar are required. An unavailable image must be pulled before an offline run.
 
@@ -69,23 +69,33 @@ A checksum mismatch or conflicting Serve route stops deployment. Resolve its cau
 
 ## Decision board
 
-[The board contract](../docs/board.md) owns what the board does, who may answer and what a session's machine needs. The board is optional. It installs on the one machine of the inventory group `board`, which the [hosts file](../docs/agent-hosts.md#the-hosts-file) names.
+[The board contract](../docs/board.md) owns what the board does and who may answer. A local board needs no host. A remote board installs on the one machine of the inventory group `board` in the [hosts file](../docs/agent-hosts.md#the-hosts-file).
 
-Set `decision_board_operator` to the operator's Tailscale login, `decision_board_agent` to the account whose sessions ask, and `decision_board_orca_workspace` to a folder of that account that Orca knows as a workspace. `decision_board_operator_device_id` and `decision_board_operator_phone_device_id` are optional. Each names one device by the `Node.StableID` that `tailscale whois --json <device address>` prints on the board's machine. `decision_board_python` defaults to `/usr/bin/python3.14` and `decision_board_orca` to `/usr/bin/orca-ide`.
+Set `decision_board_operator` to the operator's Tailscale login, `decision_board_agent` to the account whose sessions ask, `decision_board_orca_workspace` to a folder of that account that Orca knows as a workspace, and `decision_board_ikarus_origin` to the HTTPS address of [Ikarus](#ikarus). The optional `decision_board_operator_device_id` and `decision_board_operator_phone_device_id` each name one device by the `Node.StableID` that `tailscale whois --json <device address>` prints there. The role's `defaults/main.yml` lists the other settings.
 
 ```bash
 task host:board:deploy HOST_INVENTORY="$HOME/.config/slopmeister/hosts.json" HOST_SETTINGS=/absolute/settings.yml HOST_REVISION=<reviewed-commit>
 ```
 
-The deployment reads the hosts file as a session does. It refuses a file that another account can write, a damaged file and a `board` group without exactly one machine, because the play becomes root. It also refuses another writer of the settings, of `host_vars` and `group_vars` there or of a folder above them. Ansible then reads the bytes the reader checked and targets only the machine the reader found, also where the file adds machines to `board` elsewhere or names a machine `board`. It verifies the archive digest on the controller, installs the snapshot, the entry, the settings and both units, and adds only `tailscale serve --bg --https=8445 unix:/run/decision-board/web.sock`. It refuses root or the board's own account as the agent, a tailnet name outside `ts.net`, a conflicting listener, another handler on its port and any public Funnel.
+`host/deploy.sh` runs this deploy and the Ikarus deploy. It refuses a hosts file or settings that another account can write, and a group without exactly one machine, because the play becomes root. It verifies the archive digest and adds only `tailscale serve --bg --https=8445 unix:/run/decision-board/web.sock`. It refuses root or the board's own account as the agent, a tailnet name outside `ts.net`, a conflicting listener, another handler on its port and any public Funnel.
 
-On the board's machine, run `task host:board:doctor HOST_REVISION=<reviewed-commit>`. It compares the installed entry and snapshot bytes with that revision, checks both units and then asks the agent socket for its pending notices. It runs the installed entry only after those bytes match. The entry's interpreter line must name `BOARD_PYTHON`, which defaults to `/usr/bin/python3.14` as `decision_board_python` does. `BOARD_ENTRY` supports a custom entry path. Then post one question as the [workstation skill](../src/skills/workstation/SKILL.md#decision-board) describes and answer it on the page. Static tests cannot establish the sign-in through the tailnet or the notice through Orca.
+`task host:board:doctor HOST_REVISION=<reviewed-commit>` on that machine compares the installed entry and snapshot with that revision, checks both units and asks the agent socket for its pending notices. To roll back, deploy the earlier reviewed revision. To undo a first installation, run as administrator `systemctl disable --now decision-board-notify.service decision-board.service` and turn off the port that `tailscale serve status` shows for the board. The store under `/var/lib/decision-board` stays.
 
-To roll back, deploy the preceding reviewed revision with the same settings. To undo a first installation, as administrator on the board's machine run `systemctl disable --now decision-board-notify.service decision-board.service`. If `tailscale serve status` shows the `web_socket` of `/etc/slopmeister/decision-board.json` on a port, run `tailscale serve --https=<port> off`. The store under `/var/lib/decision-board` stays.
+## Ikarus
+
+[Ikarus](ikarus/README.md) is the live page of your agent sessions, and its Decisions view answers the remote board's questions. It installs on the one machine of the group `ikarus`, which may also run the board. [Agent hosts](../docs/agent-hosts.md#ikarus-on-one-machine-or-two) shows one machine and two, and how a Mac sends its own sessions.
+
+`host/ansible/vars.example.yml` shows the settings. Set `ikarus_root` and `ikarus_state` to absolute folders for releases and snapshots, name the account whose sessions it shows, and set `ikarus_board_origin` to the board's HTTPS address.
+
+```bash
+task host:ikarus:deploy HOST_INVENTORY="$HOME/.config/slopmeister/hosts.json" HOST_SETTINGS=/absolute/settings.yml HOST_REVISION=<reviewed-commit>
+```
+
+The deploy installs the reviewed release and its pinned Node, starts the viewer and the collector, and adds HTTPS on port 8444 with the board's refusals. To roll back, deploy the earlier reviewed revision. On that machine, `task host:ikarus:doctor HOST_REVISION=<reviewed-commit>` checks both units and that the viewer serves that release unchanged.
 
 ## Public host boundaries
 
-The host layer provides the approval, page and board services only. Keep these deployment boundaries when maintaining it:
+The host layer provides the approval, page, board and Ikarus services only. Keep these deployment boundaries when maintaining it:
 
 | Files | Public behavior |
 |---|---|

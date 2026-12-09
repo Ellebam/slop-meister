@@ -1,5 +1,23 @@
 # Releases
 
+## Upgrading to 0.12.0
+
+This release adds Ikarus, a live page of your agent sessions, and moves the answering of remote board questions into it. It also adds a local decision board that needs no other machine.
+
+[Ikarus](https://github.com/Ellebam/slop-meister/blob/v0.12.0/host/ikarus/README.md) shows each agent as a light in a small space scene. Its Decisions view lists the remote board's open questions, and you answer them there on your computer or phone. Ikarus runs on Linux. A second machine can send its sessions to it only when that machine is a Mac, see [agent hosts](https://github.com/Ellebam/slop-meister/blob/v0.12.0/docs/agent-hosts.md#ikarus-on-one-machine-or-two).
+
+The local board runs on `127.0.0.1` with its own page. Start it with `task board:start`. Sessions use it when `~/.config/slopmeister/board.json` sets `"mode": "local"`, or when the hosts file names no `board` machine, see [decision board](https://github.com/Ellebam/slop-meister/blob/v0.12.0/docs/board.md#modes).
+
+The remote board no longer serves an answer page. Its address shows only a pointer to Ikarus, and the form routes `/answer/<number>` and `/remove/<number>` are gone. Ikarus uses the [board data routes](https://github.com/Ellebam/slop-meister/blob/v0.12.0/docs/board-data.md), which accept only the Ikarus addresses the board's settings list. [Board answers](https://github.com/Ellebam/slop-meister/blob/v0.12.0/docs/board-answers.md) explains what a verified answer orders.
+
+If you run a remote board from 0.11.0, upgrade in this order.
+
+1. Add the group `ikarus` to the hosts file, add port 8444 to your tailnet policy as `host/tailnet-policy.example.json` shows, and deploy Ikarus as the [host guide](https://github.com/Ellebam/slop-meister/blob/v0.12.0/host/README.md#ikarus) describes.
+2. Set `decision_board_ikarus_origin` to the HTTPS address of Ikarus and run `task host:board:deploy` again. Open questions and stored answers stay.
+3. Run `task home:diff`, then the common install command of the [home install guide](https://github.com/Ellebam/slop-meister/blob/v0.12.0/docs/home-install.md), and start fresh workers.
+
+Tests cover the local and remote board, the data routes, the Ikarus deploy refusals and the Ikarus page in Chromium, where one test answers a question against the real board.
+
 ## Upgrading to 0.11.0
 
 This release adds Hypergrowth, Swarm mode, the council and the Antigravity CLI (agy) as an optional third tool, and renders the Orca bot homes.
@@ -38,31 +56,9 @@ Run `task home:install -- .claude/CLAUDE.md .codex/AGENTS.md`, which writes the 
 
 Tests cover launches with and without a vault. `task test:live`, the smoke with two real sessions, was not run.
 
-## Upgrading to 0.8.0
-
-The [decision board](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/board.md) is a new optional part. It is one private page where you answer agent questions once, also from the phone. Where it is set up, sessions post each operator question there first and pick up the answer by its number. Without it, sessions ask as before.
-
-To set it up, tell an agent in the checkout to onboard the decision board, or follow the Decision board section of the [workstation skill](https://github.com/Ellebam/slop-meister/blob/v0.8.0/src/skills/workstation/SKILL.md#decision-board). The new [hosts file](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/agent-hosts.md#the-hosts-file) names the machine that runs it, and `task host:board:deploy` installs it there. The board is served on port 8445 of that machine's tailnet name through Tailscale Serve, as Grove uses 8443, and not as a Tailscale Service. Merge the port into your tailnet policy as the example shows.
-
-Remote dispatch, Bloom and the board now share one check of the [SSH route](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/remote-dispatch.md). It refuses the route when another account can write `~/.ssh/slopmeister-remote.conf` or a folder on the way to it, also through links. If a remote launch now stops with "unsafe SSH route", the message names the file or folder that another account can write. Check the owner of that path and remove the write permission of the group and others, for example with `chmod go-w <path>`. For the route itself that is `chmod 700 ~/.ssh` and `chmod 600 ~/.ssh/slopmeister-remote.conf`. The route file must now hold every setting itself. If the message says it must not include another file, copy the settings of the included file into it and remove the `Include` line.
-
-The Home Assistant, Grove and board deployments now refuse any untracked file under `host/ansible`, also one Git ignores, because Ansible would load it. Keep host settings in the file that `HOST_SETTINGS` names.
-
-Run `task home:install` for the changed global instructions and start fresh workers for the changed fixed instructions and the new `board` skill.
-
-The automated checks drive the board, its page in headless Chrome, the deployment role and its doctor with synthetic state. The sign-in through a real tailnet, the device check with real node IDs and the notice through a paired Orca environment were not checked on real accounts. Check them with the test question at the end of onboarding. `task test:live`, the smoke with two real sessions, was not run for this release.
-
-## Upgrading to 0.7.0
-
-Follow one shop search task from setup to testing acceptance in the illustrated quick start and walkthrough.
-
-Workers have their own Chrome profiles. The independent review checks the tested change before shipping. Managers receive notices about waiting permission dialogs, and memory guards protect the shared vault workflow. Optional weekly sessions recap work or prepare a dependency update.
-
-Start a fresh worker to receive the fixed executable for preselected Jira and Confluence reads. Read the browser setup before your first sign-in. Run `task home:diff` to see which settings changed, install the common runtime entries together as described in the home-install guide and start a fresh worker. The optional schedules require macOS and your own configuration.
-
 ## Older releases
 
-The upgrade notes for 0.6.0 and earlier are in [docs/releases.md at v0.6.0](https://github.com/Ellebam/slop-meister/blob/v0.6.0/docs/releases.md).
+The upgrade notes for 0.8.0, 0.7.0 and earlier are in [docs/releases.md at v0.8.0](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/releases.md).
 
 ## Publishing
 
