@@ -60,6 +60,20 @@ def test_range_names_the_commit_that_carries_a_term(tmp_path, where):
     assert PROBE not in result.stdout + result.stderr
 
 
+def test_range_reads_a_removed_note_git_shows_as_binary(tmp_path):
+    root = _fixture(tmp_path)
+    # A BOM-marked UTF-16 note, which Git prints as a binary file without its text.
+    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
+    git(root, "add", "notes.md")
+    git(root, "commit", "-q", "-m", "Add notes")
+    short = git(root, "rev-parse", "--short", "HEAD").strip()
+    _commit(root, "notes.md", "public\n", "-m", "Clean the notes")
+    result = _quality(root)
+    assert result.returncode != 0
+    assert result.stdout.splitlines() == [f"commit:{short}: field identifier"]
+    assert PROBE not in result.stdout + result.stderr
+
+
 def test_term_the_branch_removes_from_main_is_no_finding(tmp_path):
     root = _fixture(tmp_path)
     git(root, "checkout", "-q", "main")
@@ -90,14 +104,18 @@ def test_range_fails_closed_without_origin_main(tmp_path):
     assert "Traceback" not in result.stderr
 
 
-@pytest.mark.parametrize("kind", ("missing", "directory", "no patterns"))
+@pytest.mark.parametrize("kind", ("missing", "directory", "no patterns", "unreadable"))
 def test_unusable_pull_request_text_fails_closed(tmp_path, kind):
+    if kind == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root reads a file without read permission")
     root = _fixture(tmp_path)
     body = tmp_path / "body.md"
     if kind == "directory":
         body.mkdir()
-    elif kind == "no patterns":
+    elif kind in ("no patterns", "unreadable"):
         body.write_text(f"{PROBE}\n")
+    if kind == "unreadable":
+        body.chmod(0o000)
     result = _quality(root, "--pr-text", str(body), patterns=kind != "no patterns")
     assert result.returncode != 0 and "pull request text" in result.stderr
     assert PROBE not in result.stdout + result.stderr

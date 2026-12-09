@@ -58,7 +58,7 @@ Orca's chat panel and `agy`-backed Orca bots run `agy acp` with no flags, so the
 Each launched `agy` worker also receives:
 
 1. **Workspace-only trust and grants:** `trustedWorkspaces` holds only the worktree (skipping the trust prompt without saving global trust). Granted roots (the vault, and Slopmeister's checkout for Slopmeister tasks) become `read_file`/`write_file` allow rules, never `--add-dir`, because `agy` loads rules and skills from every added folder.
-2. **Scoped denies:** `write_file` denies cover other tools' private memory folders, launcher state, and the worktree's `ci-rerun`/`deliver` skill folders. In repository plots where `commit` or `shipping` is not `allow`, the launcher passes Git and deliver denies in `--settings` and `SLOPMEISTER_AGY_DENY` (first probing the hook and refusing with `run task home:install` if stale). Directory sessions get no Git denies. Ordered commits or pushes in denied plots run in Claude Code, Codex, or via the manager.
+2. **Scoped denies:** `write_file` denies cover other tools' private memory folders, launcher state, and the worktree's `ci-rerun`/`deliver` skill folders. In repository plots where `commit` or `shipping` is not `allow`, the launcher passes Git and deliver denies in `--settings` and `SLOPMEISTER_AGY_DENY`. Directory sessions get no Git denies. Ordered commits or pushes in denied plots run in Claude Code, Codex, or via the manager.
 
 ## Launching an `agy` worker
 
@@ -76,6 +76,7 @@ The launcher refuses before creating a worktree if:
 - The plot declares **`service_actions`** (excluded from the size check and unsupported in `agy`).
 - The target repo or a companion contains `GEMINI.md`, `.agent`, `_agents`, or `_agent` (which `agy` would also load).
 - Extra tool arguments follow `--` (which could override `--settings`, `--add-dir`, or `--conversation`).
+- The `slopmeister-guard` hook is missing or does not refuse a session deny (run `task home:install`), because only the guard refuses a denied command in `agy`.
 
 **Delivery proof and occupancy:** The launcher verifies the new conversation bound to the worktree under `~/.gemini/antigravity-cli` whose first prompt matches the kickoff, writes a reduced receipt to `<state>/<name>.agy.jsonl`, and prints a `resume:` command preserving `--settings` and environment variables. The occupant census counts live `agy` worker processes in the workspace and ignores `acp`, `remote-control`, `mic-serve`, `--bg-updater`, and `--version` helpers.
 

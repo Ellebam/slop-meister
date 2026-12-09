@@ -14,6 +14,9 @@ PATTERN_VARIABLE = "SLOPMEISTER_PRIVATE_PATTERNS"
 RANGE_BASE = "origin/main"
 # NUL cannot occur in a commit header or a text patch, so it splits the log unambiguously.
 LOG_FORMAT = "--format=%x00%h%n%an %ae%n%cn %ce%n%B%x00"
+# Git shows a file with NUL in its first 8000 bytes as binary and omits its text from a patch.
+GIT_BINARY_PROBE = 8000
+PR_TEXT_REFUSAL = "pull request text needs a pattern file and a readable file"
 
 
 def _pattern(root: Path) -> re.Pattern[str] | None:
@@ -45,7 +48,10 @@ def _pattern(root: Path) -> re.Pattern[str] | None:
 def _lines(path: Path) -> list[str]:
     if path.is_symlink():
         return [str(path.readlink())]
-    data = path.read_bytes()
+    return _decode(path.read_bytes())
+
+
+def _decode(data: bytes) -> list[str]:
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
     return data.decode(encoding, errors="replace").splitlines()
 
@@ -62,7 +68,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 def _range(root: Path, pattern: re.Pattern[str]) -> list[str]:
-    """Each commit since `origin/main` whose header or added lines match.
+    """Each commit since `origin/main` whose header, added lines or added binary blob match.
 
     Removed lines are skipped, because the base already published them.
     """
@@ -85,16 +91,43 @@ def _range(root: Path, pattern: re.Pattern[str]) -> list[str]:
         added = [line for line in patch.splitlines() if not line.startswith("-")]
         if any(pattern.search(line) for line in (text, *added)):
             found.append(f"commit:{short}: field identifier")
+    found += [hit for hit in _binary_blobs(root, base, pattern) if hit not in found]
     if pattern.search(_git(root, "branch", "--show-current")):
         found.append("branch: field identifier")
+    return found
+
+
+def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
+    """The commit that adds each binary-shown blob of the range, read as the tree check reads."""
+    names = _git(root, "rev-list", "--objects", "--no-object-names", f"{base}..HEAD")
+    batch = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "--batch"], input=names.encode(), capture_output=True
+    )
+    if batch.returncode:
+        raise SlopmeisterError("git cat-file failed")
+    out, at, found = batch.stdout, 0, []
+    while at < len(out):
+        end = out.index(b"\n", at)
+        name, kind, size = out[at:end].split()
+        data = out[end + 1 : end + 1 + int(size)]
+        at = end + 2 + int(size)
+        if kind != b"blob" or b"\0" not in data[:GIT_BINARY_PROBE]:
+            continue
+        if any(pattern.search(line) for line in _decode(data)):
+            adds = f"--find-object={name.decode()}"
+            short = _git(root, "log", "--reverse", "--format=%h", adds, f"{base}..HEAD").split()[0]
+            found.append(f"commit:{short}: field identifier")
     return found
 
 
 def _pr_text(path: Path, pattern: re.Pattern[str] | None) -> list[str]:
     path = path.resolve()
     if pattern is None or not path.is_file():
-        raise SlopmeisterError("pull request text needs a pattern file and a readable file")
-    lines = _lines(path)
+        raise SlopmeisterError(PR_TEXT_REFUSAL)
+    try:
+        lines = _lines(path)
+    except OSError:
+        raise SlopmeisterError(PR_TEXT_REFUSAL) from None
     return [
         f"pr-text:{n}: field identifier" for n, line in enumerate(lines, 1) if pattern.search(line)
     ]

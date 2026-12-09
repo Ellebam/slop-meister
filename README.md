@@ -58,7 +58,7 @@ Slopmeister treats **Claude Code**, **Codex**, and **Antigravity (`agy`)** as su
 | Tool | Worker | Reviewer | Council | Notes and limits |
 |---|---|---|---|---|
 | **Claude Code** | All plots | Plan & diff (with test guide) | Yes | Required base tool. Supports ask-first and unattended plots, proof sessions, weekly sessions, and service actions. |
-| **Codex** | All plots | Plan & diff (with test guide) | Yes | Required base tool. Supports ask-first and unattended plots, proof sessions, weekly sessions, and service actions. |
+| **Codex** | All plots | Plan & diff (with test guide) | Yes | Required base tool. Supports ask-first and unattended plots, proof sessions, and service actions. |
 | **Antigravity (`agy`)** | Unattended plots (`target.unattended = true`) | Plan & diff (read-only, on request) | Yes (all plots) | Optional in preflight. Uses Google's Gemini models on plan quota (never paid credits). Refuses service-action plots, agreements over 24 KB, proof/weekly sessions, and running a step-6 test guide. See [Antigravity CLI](docs/agy.md). |
 
 [OpenCode](docs/opencode.md) is also available as an experimental worker option.

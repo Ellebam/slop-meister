@@ -273,7 +273,7 @@ def test_user_level_credits_refuse_before_preparation(tmp_path, settings):
     result = launch(world, str(repo), CLIENT, AGY, "--tool", "agy", ok=False)
     assert "useG1Credits" in result.stderr and "docs/agy.md" in result.stderr
     assert not (repo / ".worktrees").exists()
-    user.write_text('{"useG1Credits": false}')
+    user.write_text('{"useG1Credits": false, "permissions": {"deny": []}}')
     assert not launch(world, str(repo), CLIENT, AGY, "--tool", "agy").stderr.count("useG1")
 
 
@@ -322,7 +322,7 @@ def test_missing_binary_refuses(tmp_path):
 @pytest.mark.parametrize(
     ("option", "message"),
     [
-        (("--weekly-update",), "weekly sessions need Claude or Codex, not agy"),
+        (("--weekly-update",), "weekly sessions need Claude, not agy"),
         (("--proof-for", "owner-1"), "a proof session needs Claude or Codex native approval"),
     ],
     ids=["weekly", "proof"],

@@ -105,6 +105,18 @@ def test_stale_guard_refuses_a_denied_plot_before_preparation(tmp_path, stale, a
     assert not (repo / ".worktrees").exists()
 
 
+def test_missing_guard_refuses_a_plot_without_git_denies(tmp_path):
+    """Bug: a plot that allows commit and shipping started agy without its guard, so nothing
+    refused the global deny list."""
+    world, repo = world_with_agy(tmp_path)
+    (tmp_path / "home/.gemini/config/hooks.json").unlink()
+    result = launch(
+        world, str(repo), "example-client", "example-client-agy", "--tool", "agy", ok=False
+    )
+    assert "run task home:install" in result.stderr
+    assert not (repo / ".worktrees").exists()
+
+
 @pytest.mark.parametrize(
     ("options", "notice"),
     [(("--kind", "routine"), True), (("--tier", "default", "needs judgment"), False)],

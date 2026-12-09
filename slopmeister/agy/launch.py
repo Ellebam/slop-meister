@@ -122,12 +122,12 @@ def _guard_refuses_session_denies(cwd: Path) -> bool:
 
 
 def _require_guard(launch: Launch) -> None:
-    """A guard installed before session denies existed would let every Git deny through."""
-    if git_denies(launch) and not _guard_refuses_session_denies(launch.repo or Path.cwd()):
+    """agy refuses the global and the plot's Git denies only through the installed guard, and
+    a guard from before session denies existed would let every Git deny through."""
+    if not _guard_refuses_session_denies(launch.repo or Path.cwd()):
         raise model.die(
-            f"plot '{launch.plot}' denies Git commands that agy can refuse only through the "
-            f"installed guard, which does not refuse session denies yet; run task home:install, "
-            f"{DOCS}"
+            f"agy refuses denied commands only through the installed guard, which is missing or "
+            f"does not refuse session denies yet; run task home:install, {DOCS}"
         )
 
 

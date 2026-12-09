@@ -288,7 +288,7 @@ def check_basics(launch: Launch) -> None:
     if launch.tool not in ("claude", "codex", "opencode", "agy"):
         raise die(f"--tool must be claude, codex, opencode or agy, got '{launch.tool}'")
     if launch.tool == "agy" and (launch.weekly_update or launch.weekly_housekeeping):
-        raise die("weekly sessions need Claude or Codex, not agy, see docs/agy.md")
+        raise die("weekly sessions need Claude, not agy, see docs/agy.md")
 
 
 def _uuid(text: str) -> bool:
