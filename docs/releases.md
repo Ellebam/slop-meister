@@ -18,6 +18,8 @@ If you run a remote board from 0.11.0, upgrade in this order.
 
 Tests cover the local and remote board, the data routes, the Ikarus deploy refusals and the Ikarus page in Chromium, where one test answers a question against the real board.
 
+A question was answered in Ikarus against a local board on one Linux machine, also while a Mac sent its sessions to that Ikarus over SSH. The Ikarus deploy to a real host and the Mac start at login were not checked. In `task test:live`, the smoke with two real sessions, the Claude session passed. The Codex session failed some runs on 0.11.0 and on this release alike, each time on a different part of the opening message format.
+
 ## Upgrading to 0.11.0
 
 This release adds Hypergrowth, Swarm mode, the council and the Antigravity CLI (agy) as an optional third tool, and renders the Orca bot homes.
