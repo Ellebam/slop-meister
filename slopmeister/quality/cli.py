@@ -55,10 +55,11 @@ def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="slopmeister quality")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--inventory", action="store_true", help="print the inventory summary")
+    parser.add_argument("--pr-text", type=Path, help="also check this pull request text")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     # Other checks print paths and symbols. Refuse private content before they can echo it.
-    private = identifiers.findings(root)
+    private = identifiers.findings(root, args.pr_text)
     if private:
         for finding in private:
             print(finding)
