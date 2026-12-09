@@ -16,6 +16,7 @@ NESTING_NODES = (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.Match)
 # installer's role text after its plot, so a plot is counted with it.
 TOOLS = ("claude", "codex")
 GLOBAL_RENDERS = ("CLAUDE.md", "AGENTS.md")
+BOTS = "dist/orca/bots"
 ROLE_WORDS = len((TERMINAL_INPUT + "\n" + BYPASS).split())
 
 
@@ -112,7 +113,8 @@ def _renders(root: Path) -> list[tuple[str, Path, int]]:
         home, plots = f"dist/{tool}", f"dist/{tool}/plots"
         found += [(home, path, 0) for path in _entries(root, home) if path.name in GLOBAL_RENDERS]
         found += [(plots, md, ROLE_WORDS) for md in _entries(root, plots) if md.suffix == ".md"]
-    return found
+    _entries(root, "dist/orca")
+    return found + [(BOTS, job / "SOUL.md", 0) for job in _entries(root, BOTS)]
 
 
 def loaded_violations(root: Path) -> list[Violation]:

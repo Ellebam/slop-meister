@@ -11,6 +11,7 @@ from slopmeister import paths
 from slopmeister.errors import SlopmeisterError, UsageError
 from slopmeister.session.launch_identity import replace_bytes
 from slopmeister.workstation import (
+    bot_reads,
     codex_config,
     codex_hooks,
     manifest,
@@ -126,9 +127,11 @@ def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
         codex_hooks.NAME: codex_hooks.install,
         orca.NAME: orca.install,
     }
-    if item.name in rules.NAMES or item.name in merged:
+    if item.name in rules.NAMES or item.name in bot_reads.names() or item.name in merged:
         if item.name in rules.NAMES:
             rules.install(home, backups, item.name)
+        elif item.name in bot_reads.names():
+            bot_reads.install(home, backups, item.name)
         else:
             merged[item.name](home, backups)
         print(f"  installed: {item.name}")

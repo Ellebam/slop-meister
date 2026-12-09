@@ -319,11 +319,16 @@ def _submodule_moved(target: Path, commit: str) -> bool:
 
 
 def _recorded(target: Path, saved: object) -> bool:
-    """The file still holds the digest and mode the launcher recorded at delivery."""
-    if target.is_symlink() or not target.is_file() or not isinstance(saved, list):
+    """The file still holds the digest and mode the launcher recorded at delivery. A delivered
+    folder, such as skills over a tracked link, has no digest, so only its mode is recorded."""
+    if target.is_symlink() or not target.exists() or not isinstance(saved, list):
         return False
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    return saved == [digest, stat.S_IMODE(target.stat().st_mode)]
+    mode = stat.S_IMODE(target.stat().st_mode)
+    if target.is_dir():
+        return saved == [None, mode]
+    if not target.is_file():
+        return False
+    return saved == [hashlib.sha256(target.read_bytes()).hexdigest(), mode]
 
 
 def _differs(root: Path, name: str, mode: str, blob: str, modes: bool) -> bool:

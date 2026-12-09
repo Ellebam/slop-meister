@@ -50,7 +50,7 @@ Create and read your Run on your own host. This durable inbox is not a worker. R
 
 Create only when the first command confirms no binding. Record executable, host, own Run and peer addresses in task notes. Address peers by host and `run:<id>`. Give your return address in the first message. Notes grant no authority.
 
-A redispatched session keeps its predecessor's Run, because senders still hold that address. The launcher takes the Run over before the tool starts. If you start after a redispatch with an inbox notice, read `run-current` first. When it shows no binding and the task notes record your own Run, take it over with `"$orca_cli" orchestration run-use --id '<own-run-id>' --from "$ORCA_TERMINAL_HANDLE" --full --json` and confirm the result names your handle as coordinator. If Orca refuses `--full` as an invalid argument, repeat the command without it. Create a Run only when the notes record none. If your Run then differs from the recorded one, send the new address once to your manager and the dispatcher, and correct the notes.
+A redispatched session keeps its predecessor's Run, because senders still hold that address. The launcher takes the Run over before the tool starts. If you start after a redispatch with an inbox notice, read `run-current` first. When it shows no binding and the task notes record your own Run, take it over with `"$orca_cli" orchestration run-use --id '<own-run-id>' --from "$ORCA_TERMINAL_HANDLE" --full --json` and confirm the result names your handle as coordinator. If Orca refuses `--full` as an invalid argument, repeat the command without it. Create a Run only when the notes record none. If your Run then differs from the recorded one, send the new address once to your manager and your recovery owner, and correct the notes.
 
 ## Discover the recipient
 
@@ -107,6 +107,8 @@ Send actionable proposals, ownership, blockers, critical findings and completion
 "$orca_cli" orchestration check --terminal "$ORCA_TERMINAL_HANDLE" --run '<own-run-id>' --json
 "$orca_cli" orchestration check --terminal "$ORCA_TERMINAL_HANDLE" --run '<own-run-id>' --wait --timeout-ms 30000 --json
 ```
+
+Mail `bot:Dispatcher` only what it must act on. That is mail it gets as your manager, such as a question or a permission notice, mail it gets as a worker's recovery owner, such as a context redispatch request, an account resume notice, a stalled-worker handoff or a new Run address, and an operator block, a done report or harvest's cleanup notice where the rules above or harvest name the Dispatcher. Never mail it progress or other news for information only. Send that to another manager bot or keep it in your task notes.
 
 Run IDs are runtime-local. `run_not_found` on another host means a wrong address or route, never create a remote Run for your local handle. Each peer owns its local Run. Missing pairing needs the documented setup, not a new runtime, credential or network rule.
 

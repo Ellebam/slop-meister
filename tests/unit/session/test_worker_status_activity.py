@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import os
+import sqlite3
 
 import pytest
 
@@ -120,3 +121,27 @@ def test_a_partial_paired_host_record_leaves_the_nudged_worker_unread(monkeypatc
     monkeypatch.setattr(status, "activity", lambda _host, _paths: {A.workspace: record})
     nudged = monitor.Worker(A.host, A.workspace, A.session, CLOCK - monitor.ESCALATE, A.since)
     assert [item["review"] for item in monitor.sample("orca", [nudged], {})[0]] == []
+
+
+@pytest.mark.parametrize(("agents", "live"), [(1, True), (0, False), (2, False)])
+def test_an_agy_worker_is_live_only_as_the_one_agy_process_in_its_folder(
+    monkeypatch, tmp_path, agents, live
+):
+    """agy has no live terminal in Orca, so its own process is the only liveness evidence."""
+    seen = []
+    monkeypatch.setattr(activity.launch_identity, "read", lambda *_a, **_k: {"session_id": "s"})
+    monkeypatch.setattr(activity.context_meter, "agy_count", lambda *_a: 4)
+    monkeypatch.setattr(
+        activity.process_tree, "agents", lambda tool, folder: seen.append((tool, folder)) or agents
+    )
+    assert activity.agy(tmp_path) == {"session": "s", "compactions": 4, "live": live}
+    assert seen == [("agy", str(tmp_path))]
+
+
+def test_an_unreadable_agy_store_gives_no_record(monkeypatch, tmp_path):
+    def unreadable(*_args):
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(activity.launch_identity, "read", lambda *_a, **_k: {"session_id": "s"})
+    monkeypatch.setattr(activity.context_meter, "agy_count", unreadable)
+    assert activity.agy(tmp_path) is None

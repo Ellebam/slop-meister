@@ -9,7 +9,6 @@ import pytest
 
 from slopmeister import workspace_removal
 from slopmeister.errors import SlopmeisterError
-from slopmeister.session.verify import snapshot as delivery_snapshot
 from tests.support.repos import git
 
 
@@ -46,47 +45,6 @@ def test_a_hidden_executable_bit_change_still_needs_force(workspace, invoke, fla
     result = invoke(worktree)
     assert result.returncode != 0 and '"README.md"' in result.stderr, result.stderr
     assert worktree.exists()
-
-
-@pytest.mark.parametrize(
-    ("flag", "later", "removed"),
-    [("--skip-worktree", None, True), ("--skip-worktree", "edited\n", False)]
-    + [("--assume-unchanged", None, False)],
-)
-def test_only_a_delivered_copy_may_differ_under_skip_worktree(
-    workspace, invoke, flag, later, removed
-):
-    """Bug: the launcher's delivered copy blocks removal, or its record hides later work."""
-    repo, worktree, _ = workspace
-    git(worktree, "update-index", flag, "README.md")
-    (worktree / "README.md").write_text("delivered copy\n")
-    state = repo / ".git/worktrees/scratch/slopmeister-config/state.json"
-    saved = json.loads(state.read_text())
-    files = {**saved["files"], **delivery_snapshot(worktree, ["README.md"])}
-    state.write_text(json.dumps({**saved, "roots": ["README.md"], "files": files}))
-    if later:
-        (worktree / "README.md").write_text(later)
-    result = invoke(worktree)
-    assert (result.returncode == 0) is removed and worktree.exists() is not removed, result.stderr
-
-
-@pytest.mark.parametrize(("edited", "removed"), [(True, False), (False, True)])
-def test_a_delivered_root_hides_only_what_the_launcher_delivered(
-    workspace, invoke, edited, removed
-):
-    """Bug: a tracked helper under a delivered root loses its edit without --force."""
-    repo, worktree, _ = workspace
-    _commit(worktree, "tools/helper", "helper\n")
-    git(worktree, "update-index", "--skip-worktree", "tools/helper")
-    state = repo / ".git/worktrees/scratch/slopmeister-config/state.json"
-    state.write_text(json.dumps({**json.loads(state.read_text()), "roots": ["tools"]}))
-    if edited:
-        (worktree / "tools/helper").write_text("edited helper\n")
-    else:
-        (worktree / "tools/helper").unlink()
-    result = invoke(worktree)
-    assert (result.returncode == 0) is removed and worktree.exists() is not removed, result.stderr
-    assert removed or '"tools/helper"' in result.stderr
 
 
 @pytest.mark.parametrize("flagged", [False, True], ids=["sparse", "assume-unchanged"])

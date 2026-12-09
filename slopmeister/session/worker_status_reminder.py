@@ -19,8 +19,10 @@ CHAT = "ORCA_AGENT_SESSION_ID"
 DROPPED = ("ORCA_TERMINAL_HANDLE", "ORCA_BOT_TOOLS_TOKEN")
 REMINDER = "Worker stall check"
 PROMPT = (
-    "A worker you watch may be stalled. Read .slopmeister-tmp/worker-watch/due.json in your "
-    "folder and verify each worker in it as plot-session's Manage sessions says before you act."
+    "A worker you watch may be stalled or past the compaction limit. Read "
+    ".slopmeister-tmp/worker-watch/due.json in your folder and verify each worker in it as "
+    "plot-session's Manage sessions says before you act. For an item with review redispatch, "
+    "run the context helper's verify as Automatic context redispatch says."
 )
 
 

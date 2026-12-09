@@ -86,13 +86,22 @@ def test_three_compactions_request_once_after_safe_handoff():
 def test_a_bot_runs_the_redispatch_of_its_own_worker_from_the_cli(monkeypatch, capsys):
     """Bug: a managed worker's request needs a second hop through the Mac dispatcher, or a bot
     that receives a request for another owner's worker still acts on it."""
-    monkeypatch.setattr(context, "observe", lambda host: readings())
+    monkeypatch.setattr(context, "observe", lambda host, request: readings())
     argv = ["verify", "--workspace", WORKSPACE, "--tool", "codex", "--session-id", SESSION]
     argv += ["--questions-clear", "--windows-clear", "--handoff-checked", "--owner-run", "bot:Lead"]
     assert context.main([*argv, "--self-run", "bot:Lead"]) == 0
     assert json.loads(capsys.readouterr().out) == {"action": "redispatch"}
     assert context.main([*argv, "--self-run", "bot:Dispatcher"]) == 1
     assert json.loads(capsys.readouterr().out) == {"action": "wrong-recovery-owner"}
+
+
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+@pytest.mark.parametrize("session", [None, ""])
+def test_verify_without_a_session_id_names_no_session(tool, session):
+    """Bug: the shared meter match read a missing session as any session, so verify without
+    --session-id redispatched the one session in the workspace."""
+    meter = readings()[0] if tool == "codex" else {"session": "", "compactions": 3, "live": True}
+    assert verify(meter, tool=tool, session_id=session) == "unknown-session"
 
 
 def test_only_the_recovery_owner_can_launch_its_current_session():
@@ -208,97 +217,38 @@ def test_real_observation_refusal_boundaries(mutation, reason):
     assert verify(meter, status) == reason
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex"])
-def test_native_metadata_counts_only_this_main_session(tmp_path, tool):
-    identity = dict(tool=tool, session_id=SESSION, workspace=WORKSPACE)
-    if tool == "codex":
-        records = [
-            {"type": "session_meta", "payload": {"id": SESSION, "cwd": WORKSPACE}},
-            *[{"type": "compacted", "payload": {}} for _ in range(3)],
-        ]
-    else:
-        records = [
-            {
-                "sessionId": SESSION,
-                "cwd": WORKSPACE,
-                "type": "system",
-                "subtype": "compact_boundary",
-            }
-            for _ in range(3)
-        ]
-        records.append({"isSidechain": True, "type": "system", "subtype": "compact_boundary"})
-    path = tmp_path / "session.jsonl"
-    path.write_text("".join(json.dumps(r) + "\n" for r in records))
-    assert context.compactions(path, identity) == 3
-    path.write_text(path.read_text() + "{unfinished")
-    with pytest.raises(ValueError, match="unknown native record"):
-        context.compactions(path, identity)
-
-
-def test_native_identity_and_symlink_cannot_select_another_log(tmp_path):
-    path = tmp_path / "session.jsonl"
-    path.write_text(
-        json.dumps({"type": "session_meta", "payload": {"id": SESSION, "cwd": "/other"}})
-    )
-    identity = dict(tool="codex", session_id=SESSION, workspace=WORKSPACE)
-    with pytest.raises(ValueError, match="native identity mismatch"):
-        context.compactions(path, identity)
-    link = tmp_path / "link.jsonl"
-    link.symlink_to(path)
-    with pytest.raises(OSError):
-        context.compactions(link, identity)
-
-
-@pytest.mark.parametrize("tool", ["claude", "codex"])
-def test_large_native_logs_keep_large_compaction_records(tmp_path, tool):
-    """Real sessions exceed 64 MiB before recovery, including multi-MiB records."""
-    identity = dict(tool=tool, session_id=SESSION, workspace=WORKSPACE)
-    if tool == "codex":
-        header = {"type": "session_meta", "payload": {"id": SESSION, "cwd": WORKSPACE}}
-        compact = {"type": "compacted", "payload": {}}
-    else:
-        header = dict(sessionId=SESSION, cwd=WORKSPACE, type="user")
-        compact = dict(sessionId=SESSION, cwd=WORKSPACE, type="system", subtype="compact_boundary")
-    padding = "x" * (5 * 1024 * 1024)
-    output = json.dumps({"type": "tool-output", "content": padding}) + "\n"
-    path = tmp_path / "large.jsonl"
-    with path.open("w") as stream:
-        stream.write(json.dumps(header) + "\n")
-        for _ in range(14):
-            stream.write(output)
-        stream.write(json.dumps({**compact, "content": padding}) + "\n")
-        for _ in range(2):
-            stream.write(json.dumps(compact) + "\n")
-    assert path.stat().st_size > 64 * 1024 * 1024
-    assert context.compactions(path, identity) == 3
-
-
-def test_native_read_budget_and_record_limit_refuse_with_a_safe_cause(tmp_path, monkeypatch):
-    path = tmp_path / "session.jsonl"
-    identity = dict(tool="codex", session_id=SESSION, workspace=WORKSPACE)
-    path.write_text(
-        json.dumps({"type": "session_meta", "payload": {"id": SESSION, "cwd": WORKSPACE}})
-    )
-    clock = iter((0, context.TIMEOUT + 1))
-    with monkeypatch.context() as patch:
-        patch.setattr(context.time, "monotonic", lambda: next(clock))
-        with pytest.raises(ValueError, match="native log read timed out"):
-            context.compactions(path, identity)
-    path.write_text(json.dumps({"type": "compacted", "payload": {"message": "x" * 1024}}))
-    monkeypatch.setattr(context, "MAX_LINE_BYTES", 256)
-    with pytest.raises(ValueError, match="native record exceeds size limit"):
-        context.compactions(path, identity)
+def test_inspect_counts_through_the_owner_meter_and_keeps_identity_when_unknown(
+    tmp_path, monkeypatch
+):
+    """Bug: the worker counted its own native log while its owner read the Context Meter, so
+    the two sides could disagree, and an unknown count lost the identity recovery reads."""
+    workspace = tmp_path / "example-worker"
+    workspace.mkdir()
+    identity = dict(task="example-worker", tool="codex", session_id=SESSION)
+    monkeypatch.setattr(context.launch_identity, "read", lambda _path: identity)
+    meter, _status = readings()
+    monkeypatch.setattr(context.context_meter, "read", lambda host: meter)
+    found = context.inspect(workspace, questions_clear=True, windows_clear=True)
+    assert found == {**identity, "compactions": 3, "action": "request"}
+    meter["sessions"][0]["sessionId"] = SESSION[:-1] + "2"
+    found = context.inspect(workspace, questions_clear=True, windows_clear=True)
+    assert found == {
+        **identity,
+        "compactions": None,
+        "reason": "unknown-session",
+        "action": "unknown",
+    }
 
 
 def test_context_failure_reports_only_static_causes(tmp_path, monkeypatch, capsys):
     def fail(*args, **kwargs):
-        raise context.ObservationError("native log read timed out")
+        raise context.ObservationError("unknown task notes")
 
     monkeypatch.setattr(context, "inspect", fail)
     assert context.main(["inspect", "--workspace", str(tmp_path)]) == 1
     assert json.loads(capsys.readouterr().out) == {
         "action": "unknown",
-        "reason": "native log read timed out",
+        "reason": "unknown task notes",
     }
 
     def external_failure(*args, **kwargs):
@@ -320,7 +270,7 @@ def test_local_verify_uses_resolved_workspace(tmp_path, monkeypatch, capsys, spe
     monkeypatch.chdir(tmp_path)
     meter, status = readings()
     status["result"]["worktrees"][0]["path"] = str(real)
-    monkeypatch.setattr(context, "observe", lambda host: (meter, status))
+    monkeypatch.setattr(context, "observe", lambda host, request: (meter, status))
     code = context.main(
         [
             "verify",
@@ -343,3 +293,46 @@ def test_local_verify_uses_resolved_workspace(tmp_path, monkeypatch, capsys, spe
     assert json.loads(capsys.readouterr().out)["action"] == (
         "unknown-session" if spelling == "different" else "redispatch"
     )
+
+
+def test_the_status_read_resolves_orca_through_the_shared_resolver(monkeypatch):
+    """Bug: the read named a removed constant, so every live verify and stall was unknown."""
+    seen = []
+    monkeypatch.setattr(context.prompt_record, "orca", lambda: "/example/orca")
+    monkeypatch.setattr(
+        context.process_tree, "capture", lambda argv: seen.append(argv) or b'{"ok": true}'
+    )
+    assert context._status("agent-host") == {"ok": True}
+    assert seen == [
+        ["/example/orca", "worktree", "ps", "--json", "--agent-wait", "--environment", "agent-host"]
+    ]
+    monkeypatch.setattr(context.prompt_record, "orca", lambda: None)
+    with pytest.raises(context.ObservationError, match="Orca CLI unavailable"):
+        context._status(None)
+
+
+def test_agy_counts_from_its_host_store_and_lives_by_its_process_table(tmp_path, monkeypatch):
+    """Bug: agy writes no log the Context Meter reads and Orca names it antigravity with no live
+    terminal, so no agy worker could be counted or verified for recovery."""
+    _meter, status = readings()
+    agent = status["result"]["worktrees"][0]["agents"][0]
+    agent.update(agentType="antigravity", hasLivePty=None)
+    record = {"session": SESSION, "compactions": 3, "live": True}
+    assert verify(record, status, tool="agy") == "redispatch"
+    assert verify(dict(record, live=False), status, tool="agy") == "unknown-agent"
+    assert verify(dict(record, compactions=2), status, tool="agy") == "below-threshold"
+    assert verify(dict(record, compactions=None), status, tool="agy") == "unknown-figures"
+    assert verify(dict(record, session=SESSION[:-1] + "2"), status, tool="agy") == (
+        "unknown-session"
+    )
+    assert verify({}, status, tool="agy") == "unknown-session"
+    # A dead agy row beside the live one leaves two possible senders.
+    status["result"]["worktrees"][0]["agents"].append(dict(agent))
+    assert verify(record, status, tool="agy") == "unknown-agent"
+    workspace = tmp_path / "example-worker"
+    workspace.mkdir()
+    identity = dict(task="example-worker", tool="agy", session_id=SESSION)
+    monkeypatch.setattr(context.launch_identity, "read", lambda _path: identity)
+    monkeypatch.setattr(context.worker_status_activity, "agy", lambda _path: record)
+    found = context.inspect(workspace, questions_clear=True, windows_clear=True)
+    assert found == {**identity, "compactions": 3, "action": "request"}

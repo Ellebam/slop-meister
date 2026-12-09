@@ -45,20 +45,14 @@ These are the native global inputs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` can rel
 | `~/.codex/rules/permissions.rules` | Home install from the central contract, excluding allows | Drift compares the complete owned file |
 | `~/.codex/rules/default.rules`, other `rules/*.rules` | Codex saves approvals, or operator | Native client loads them. Slopmeister leaves private saved commands unread and unchanged |
 | `~/.codex/config.toml` | Home install owns the values of `plots/home/codex/config.toml.tmpl` and its hooks' trust hashes | Drift checks them. Other keys remain operator-owned |
-| `~/.codex/hooks.json` | Orca, the home install and the operator. The home install merges the permission prompt and memory guard groups. The operator appends the notes-after-compaction group once, as described below | Drift checks both groups. Codex runs only hooks trusted by hash. `/hooks` reviews them |
+| `~/.codex/hooks.json` | Orca and the home install. The home install merges the permission prompt, memory guard and compaction notes groups | Drift checks all three groups. Codex runs only hooks trusted by hash. `/hooks` reviews them |
 | `~/.codex/AGENTS.override.md`, `~/.claude/rules/**/*.md` | Operator | Native instruction discovery. No managed source to compare |
 | `~/.claude/{skills,commands,agents,plugins}/**`, `~/.agents/skills/**`, `~/.codex/{skills,plugins}/**` | Client, plugin installer or operator | Native discovery. User extensions have no Slopmeister baseline |
 | `~/.claude.json`, `~/.claude/.credentials.json`, `~/.codex/auth.json`, native credential stores | Client. Launches and the home install add folder trust entries, see [service actions](service-actions.md) | Native login checks only. Credentials and account state are not configuration payloads to print or replace |
 | `~/.claude/projects/*/memory/`, `~/.codex/{memories,memories_v2}/`, `memories_1.sqlite` and its WAL/SHM files | Forbidden private memory. Claude and Codex refuse file-tool writes, see [permissions](permissions.md) | Doctor flags populated stores using metadata, including active relocated roots. Unreadable stores are unknown. General session databases remain untouched |
 | `/etc/claude-code/*`, `/Library/Application Support/ClaudeCode/*`, `/etc/codex/*.toml`, managed device policy | Administrator or native management | Native precedence and diagnostics. Home install has no authority over system policy |
 
-After a compaction, both clients run a `SessionStart` hook with source `compact` and add its output to the model's context. The home install copies `plots/home/claude/notes-after-compaction.sh` to `~/.claude/`. It prints the start of the workspace's root `*-NOTES.md`, marked as the session's own possibly stale notes. Launched Claude sessions receive the registration from `src/claude/settings.json`. Codex runs only hooks the user trusted, so its registration lives in the user layer. Once per machine, append this group to the `hooks.SessionStart` list in `~/.codex/hooks.json`, after Orca's entry, then trust it with `/hooks` in Codex.
-
-```json
-{"matcher": "compact", "hooks": [{"type": "command", "command": "~/.claude/notes-after-compaction.sh", "additionalContextLimit": 4000}]}
-```
-
-Without `additionalContextLimit`, Codex cuts hook output at about 2,500 tokens and passes a preview.
+After a compaction, both clients run a `SessionStart` hook with source `compact` and add its output to the model's context. The home install copies `plots/home/claude/notes-after-compaction.sh` to `~/.claude/`. It prints a reminder to run the worker context check at that turn's end, then the start of the workspace's root `*-NOTES.md`, marked as the session's own possibly stale notes. Launched Claude sessions receive the registration from `src/claude/settings.json`. Codex runs only hooks the user trusted, so its registration lives in the user layer. The home install adds the group to the `hooks.SessionStart` list in `~/.codex/hooks.json` after Orca's entry and trusts it, as it does for its other groups. The group sets `additionalContextLimit` to 4,000 tokens, because without it Codex cuts hook output at about 2,500 tokens and passes a preview.
 
 Existing denials and soft-deny strings are kept, including superseded central ones. Drift checks current strings are present and does not identify older retained versions. Removing retained strings requires a separate operator order.
 

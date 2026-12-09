@@ -9,14 +9,18 @@ import re
 import subprocess
 import sys
 import time
-from typing import Any
 
-from slopmeister.session import launch_identity, process_tree
-from slopmeister.session.context_agent import live_agent, text
+from slopmeister.session import (
+    context_bot,
+    context_meter,
+    launch_identity,
+    process_tree,
+    prompt_record,
+    worker_status_activity,
+    worker_status_read,
+)
+from slopmeister.session.context_agent import agent_tool, live_agent, text
 
-COMPACTIONS = 3
-MAX_LINE_BYTES = 64 * 1024 * 1024
-TIMEOUT = 30
 # A worker mails its request from inside its turn, so the owner waits for that turn to end.
 TURN_WAIT = 300
 TURN_POLL = 5
@@ -32,75 +36,11 @@ class ObservationError(ValueError):
 def worker_action(count: int | None, sent: bool, questions: bool, windows: bool) -> str:
     if count is None:
         return "unknown"
-    if count < COMPACTIONS:
+    if count < context_meter.COMPACTIONS:
         return "continue"
     if sent:
         return "already-requested"
     return "request" if windows and questions else "protected"
-
-
-def _native_record(record: dict, identity: dict) -> tuple[bool, bool]:
-    if identity["tool"] == "codex":
-        payload = record.get("payload", {})
-        named = record.get("type") == "session_meta"
-        valid = (
-            payload.get("id") == identity["session_id"]
-            and payload.get("cwd") == identity["workspace"]
-        )
-        if named and not valid:
-            raise ObservationError("native identity mismatch")
-        return named, record.get("type") == "compacted"
-    if record.get("isSidechain"):
-        return False, False
-    named = (
-        record.get("sessionId") == identity["session_id"]
-        and record.get("cwd") == identity["workspace"]
-    )
-    if record.get("sessionId", identity["session_id"]) != identity["session_id"]:
-        raise ObservationError("native identity mismatch")
-    return named, record.get("type") == "system" and record.get("subtype") == "compact_boundary"
-
-
-def compactions(path: Path, identity: dict) -> int:
-    count, named = 0, False
-    deadline = time.monotonic() + TIMEOUT
-    with os.fdopen(launch_identity.open_nofollow(path), "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not launch_identity.regular_file(info, owned=True):
-            raise ObservationError("native log is not an owned regular file")
-        # Native logs grow across compactions, so bound time and each read, not total size.
-        while line := stream.readline(MAX_LINE_BYTES + 1):
-            if time.monotonic() > deadline:
-                raise ObservationError("native log read timed out")
-            if len(line) > MAX_LINE_BYTES:
-                raise ObservationError("native record exceeds size limit")
-            try:
-                record = json.loads(line)
-            except ValueError as error:
-                raise ObservationError("unknown native record") from error
-            if not isinstance(record, dict):
-                raise ObservationError("unknown native record")
-            seen, compacted = _native_record(record, identity)
-            named = named or seen
-            count += int(compacted)
-    if not named:
-        raise ObservationError("native identity mismatch")
-    return count
-
-
-def _log(identity: dict) -> Path:
-    session = identity["session_id"]
-    if identity["tool"] == "codex":
-        root = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
-        matches = list((root / "sessions").rglob(f"*{session}.jsonl"))
-    elif identity["tool"] == "claude":
-        root = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
-        matches = list((root / "projects").glob(f"*/{session}.jsonl"))
-    else:
-        raise ObservationError("unsupported native tool")
-    if len(matches) != 1:
-        raise ObservationError("unknown native log")
-    return matches[0]
 
 
 def _sent(workspace: Path, session: str) -> bool:
@@ -114,15 +54,31 @@ def _sent(workspace: Path, session: str) -> bool:
         return (MARKER + session).encode() in stream.read(8192)
 
 
+def _agy(record: object, session: str) -> int | str:
+    """The count agy's host read from its own store, for this conversation only."""
+    if not isinstance(record, dict) or record.get("session") != session:
+        return "unknown-session"
+    count = record.get("compactions")
+    return count if type(count) is int and count >= 0 else "unknown-figures"
+
+
 def inspect(workspace: Path, *, questions_clear: bool, windows_clear: bool) -> dict:
     identity = launch_identity.read(workspace)
-    count = compactions(_log(identity), identity)
+    if identity["tool"] == "agy":
+        found = _agy(worker_status_activity.agy(workspace), identity["session_id"])
+    else:
+        found = context_meter.match(
+            context_meter.read(None), identity["tool"], str(workspace), identity["session_id"]
+        )
+    count = found if isinstance(found, int) else None
     sent = _sent(workspace, identity["session_id"])
+    # An unknown count keeps the identity, which recovery reads even without a count.
     return {
         "task": identity["task"],
         "tool": identity["tool"],
         "session_id": identity["session_id"],
         "compactions": count,
+        **({} if count is not None else {"reason": found}),
         "action": worker_action(count, sent, questions_clear, windows_clear),
     }
 
@@ -140,55 +96,29 @@ class Request:
     orca_session: str = ""
 
 
-def _integer(value: Any) -> bool:
-    return type(value) is int and value >= 0
-
-
 def _meter(meter: dict, request: Request) -> str | None:
-    known = (
-        _integer(meter.get("schema"))
-        and meter.get("schema") == 1
-        and meter.get("available") is True
-        and meter.get("complete") is True
-        and meter.get("live") is True
-        and _integer(meter.get("malformed"))
-        and meter.get("malformed") == 0
-    )
-    if not known or not isinstance(meter.get("sessions"), list):
-        return "unavailable-meter"
-    rows = [
-        s
-        for s in meter["sessions"]
-        if isinstance(s, dict)
-        and s.get("sessionId") == request.session_id
-        and s.get("client") == request.tool
-        and s.get("workspace") == Path(request.workspace).name
-    ]
-    if len(rows) != 1:
+    """For agy, `meter` is the record its host read from agy's own store."""
+    # The shared match reads a missing session as any session, so verify names one.
+    if not isinstance(request.session_id, str) or not request.session_id:
         return "unknown-session"
-    row = rows[0]
-    figures = row.get("context", {})
-    compaction = row.get("compactions", {})
-    count = compaction.get("count") if isinstance(compaction, dict) else None
-    valid = (
-        isinstance(figures, dict)
-        and all(_integer(figures.get(k)) for k in ("current", "peak", "window"))
-        and figures.get("window", 0) > 0
-        and figures["peak"] >= figures["current"]
-        and _integer(count)
-        and isinstance(row.get("model"), str)
-        and bool(row["model"].strip())
-    )
-    if not valid:
-        return "unknown-figures"
-    return "below-threshold" if count < COMPACTIONS else None
+    if request.tool == "agy":
+        found = _agy(meter, request.session_id)
+    else:
+        found = context_meter.match(meter, request.tool, request.workspace, request.session_id)
+    if isinstance(found, str):
+        return found
+    return "below-threshold" if found < context_meter.COMPACTIONS else None
 
 
-def _wait(status: dict, request: Request) -> str | None:
-    agent = live_agent(status, request.workspace, request.tool, request.orca_session)
+def _census(meter: dict, request: Request) -> bool:
+    return request.tool == "agy" and isinstance(meter, dict) and meter.get("live") is True
+
+
+def _wait(status: dict, request: Request, census: bool = False) -> str | None:
+    agent = live_agent(status, request.workspace, request.tool, request.orca_session, census)
     if isinstance(agent, str):
         return agent
-    if agent.get("agentType") != request.tool or agent.get("state") != "done":
+    if agent_tool(agent) != request.tool or agent.get("state") != "done":
         return "turn-not-ended"
     return "wait-not-clear" if "agentWait" not in agent or agent["agentWait"] is not None else None
 
@@ -209,7 +139,11 @@ def _authority(request: Request) -> str | None:
 
 
 def verify(meter: dict, status: dict, request: Request) -> str:
-    failure = _authority(request) or _meter(meter, request) or _wait(status, request)
+    failure = (
+        _authority(request)
+        or _meter(meter, request)
+        or _wait(status, request, _census(meter, request))
+    )
     return failure or "redispatch"
 
 
@@ -221,7 +155,13 @@ def settle(meter: dict, status: dict, read_status, request: Request) -> str:
             break
         # Rereads must show the agent whose turn runs now, so another one never lends its turn.
         if not request.orca_session:
-            agent = live_agent(status, request.workspace, request.tool, request.orca_session)
+            agent = live_agent(
+                status,
+                request.workspace,
+                request.tool,
+                request.orca_session,
+                _census(meter, request),
+            )
             if not isinstance(agent, dict) or not text(agent.get("orcaSessionId")):
                 return "unknown-agent"
             request = replace(request, orca_session=agent["orcaSessionId"])
@@ -259,10 +199,12 @@ def _json_command(argv: list[str]) -> dict:
 
 
 def _status(host: str | None) -> dict:
-    orca = "/Applications/Orca.app/Contents/Resources/bin/orca"
+    binary = prompt_record.orca()
+    if binary is None:
+        raise ObservationError("Orca CLI unavailable")
     return _json_command(
         [
-            orca,
+            binary,
             "worktree",
             "ps",
             "--json",
@@ -272,25 +214,25 @@ def _status(host: str | None) -> dict:
     )
 
 
-def observe(host: str | None) -> tuple[dict, dict]:
+def observe(host: str | None, request: Request) -> tuple[dict, dict]:
     if sys.platform != "darwin":
         raise ObservationError("Context Meter verification runs on the Mac")
     if host is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", host):
         raise ObservationError("unknown host")
-    plugins = Path.home() / "Library/Application Support/orca/plugins/ellebam.context-meter"
-    readers = list(plugins.glob("*/src/reader.mjs"))
-    if not readers:
+    if request.tool == "agy":
+        # agy's count and liveness are read on its host, through the status activity read.
+        found = worker_status_read.activity(host or "local", [Path(request.workspace)])
+        record = found.get(request.workspace)
+        return (record.get("agy") if isinstance(record, dict) else None) or {}, _status(host)
+    meter = context_meter.read(host)
+    if meter is None:
         raise ObservationError("Context Meter unavailable")
-    reader = max(readers, key=lambda p: p.stat().st_mtime)
-    meter = _json_command(
-        ["node", str(reader), "--json", "--live", *(["--host", host] if host else [])]
-    )
     return meter, _status(host)
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("inspect", "verify", "stall"))
+    parser.add_argument("mode", choices=("inspect", "verify", "stall", "bot"))
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     parser.add_argument("--questions-clear", action="store_true")
     parser.add_argument("--windows-clear", action="store_true")
@@ -307,6 +249,8 @@ def _decide(args: argparse.Namespace) -> dict:
             questions_clear=args.questions_clear,
             windows_clear=args.windows_clear,
         )
+    if args.mode == "bot":
+        return context_bot.decide(args.workspace.resolve(), args.questions_clear)
     request = Request(
         str(args.workspace if args.host else args.workspace.resolve()),
         args.tool,
@@ -319,7 +263,7 @@ def _decide(args: argparse.Namespace) -> dict:
         args.orca_session or "",
     )
     if args.mode == "verify":
-        meter, status = observe(args.host)
+        meter, status = observe(args.host, request)
         return {"action": settle(meter, status, lambda: _status(args.host), request)}
     if args.host:
         # The process tree is read on this host, so a paired-host worker is unknown here.
@@ -332,14 +276,23 @@ def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     try:
         output = _decide(args)
-    except ObservationError as error:
+    except (ObservationError, context_bot.Unknown) as error:
         output = {"action": "unknown", "reason": str(error)}
     except OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired:
         output = {"action": "unknown", "reason": "context observation unavailable"}
     print(json.dumps(output))
     return (
         0
-        if output["action"] in ("continue", "request", "already-requested", "redispatch", "restart")
+        if output["action"]
+        in (
+            "continue",
+            "request",
+            "already-requested",
+            "redispatch",
+            "restart",
+            "reset",
+            "already-reset",
+        )
         else 1
     )
 

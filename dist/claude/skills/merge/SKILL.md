@@ -20,7 +20,7 @@ The input is an optional PR number, else the current branch's PR.
 
 If no open PR is found, run `gh pr list --head <branch> --state merged --json number,url,state,title,mergeable,baseRefName,headRefName,headRefOid,isCrossRepository` before the no-PR response below. Select the unique matching merged PR whose `headRefOid` equals the current `git rev-parse HEAD`. If none or more than one match that head, stop and name the PRs.
 
-Confirm `baseRefName` is the repository's default branch and `headRefName` is the current branch. If `isCrossRepository` is true, stop, a fork PR can share the branch name and its CI never runs. Save `headRefOid` now, the exact code whose checks may authorize the merge, and never replace it with a later head.
+Confirm `baseRefName` is the repository's default branch and `headRefName` is the current branch. If `isCrossRepository` is true, stop, a fork PR can share the branch name and its CI never runs. Save `headRefOid` now, the exact code whose checks may authorize the merge, and never replace it with a later head. Under Hypergrowth, a managed worker stops without a merge when it differs from the head its bot's clean review names.
 
 On the default branch, "This is the default branch. There is nothing to merge.". No PR, "Run the deliver step first". Already merged, resume step 4 without another merge. CONFLICTING stops and names the conflict. UNKNOWN uses step 3's bounded reads before any merge.
 

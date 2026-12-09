@@ -10,6 +10,7 @@ import tempfile
 from slopmeister.errors import SlopmeisterError
 from slopmeister.paths import DIST, ROOT
 from slopmeister.plots import load_all
+from slopmeister.render.bots import render_bots
 from slopmeister.render.check import trees_differ
 from slopmeister.render.plots import render_plot, render_target_skills
 from slopmeister.render.settings import render_home, render_settings
@@ -51,7 +52,8 @@ def build(out: Path, root: Path = ROOT) -> None:
     _render_skills(src, out, manifest)
     _render_plots((out, src, plots, declarations), manifest)
     render_home(plots, out, manifest)
-    render_settings(src, out, manifest)
+    claude, contract = render_settings(src, out, manifest)
+    render_bots(plots, out, manifest, (claude, contract, declarations))
     _write_manifest(out, manifest)
 
 

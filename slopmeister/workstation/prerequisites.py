@@ -6,6 +6,7 @@ import stat
 
 from slopmeister import paths
 from slopmeister.session import browser_runtime, launch_identity, secret_approval, secret_tier
+from slopmeister.session import context_meter as meter
 from slopmeister.workstation import host
 from slopmeister.workstation.host import Result
 
@@ -20,8 +21,6 @@ OP_FIX = (
 # An optional part nobody set up is no fault, as the doctor's vault row says.
 NOT_SET_UP = "not set up, optional"
 OP_FILES = (*(f"{tier}.token" for tier in secret_tier.TIERS), secret_tier.LISTS)
-# The same folder context_redispatch.observe reads the Context Meter from.
-METER = "Library/Application Support/orca/plugins/ellebam.context-meter"
 POWER_FIX = "ask the operator to run sudo pmset -c sleep 0, see docs/phone-access.md"
 
 
@@ -150,9 +149,10 @@ def page_tool() -> Result:
 
 
 def context_meter(home: Path) -> Result:
-    if next((home / METER).glob("*/src/reader.mjs"), None):
-        return Result("context-meter", "ok", f"reader under ~/{METER}", "none")
-    return Result("context-meter", "ok", f"no reader under ~/{METER}, {NOT_SET_UP}", "none")
+    if found := meter.reader(home):
+        folder = found.parents[2].relative_to(home)
+        return Result("context-meter", "ok", f"reader under ~/{folder}", "none")
+    return Result("context-meter", "ok", f"no {meter.PLUGIN} reader, {NOT_SET_UP}", "none")
 
 
 def power_sleep() -> Result:
@@ -173,7 +173,7 @@ def power_sleep() -> Result:
 
 
 def rows(home: Path) -> list[Result]:
-    found = [git_identity(), git_signing(home), op_tokens(home), page_tool()]
+    found = [git_identity(), git_signing(home), op_tokens(home), page_tool(), context_meter(home)]
     if paths.platform() == "darwin":
-        found += [context_meter(home), power_sleep()]
+        found.append(power_sleep())
     return found

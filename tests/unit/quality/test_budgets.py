@@ -94,7 +94,9 @@ def test_code_has_one_400_line_limit(tmp_path, language):
     assert measure(tmp_path, name, language) == ["file_lines"]
 
 
-@pytest.mark.parametrize("path", ("dist/claude/CLAUDE.md", "dist/codex/AGENTS.md"))
+@pytest.mark.parametrize(
+    "path", ("dist/claude/CLAUDE.md", "dist/codex/AGENTS.md", "dist/orca/bots/x/SOUL.md")
+)
 def test_always_loaded_render_has_the_document_word_cap(tmp_path: Path, path: str) -> None:
     write(tmp_path, path, "word " * 2000)
     assert budgets.loaded_violations(tmp_path) == []
@@ -118,6 +120,7 @@ def test_plot_render_counts_the_role_text_every_session_receives(tmp_path: Path)
         ("dist/claude/CLAUDE.md", "outside/x.md", "dist/claude: holds a symlinked"),
         ("dist/codex/plots", "outside", "dist/codex: holds a symlinked"),
         ("dist", "outside", "dist: always-loaded render directory is a link"),
+        ("dist/orca/bots/x", "missing", "dist/orca/bots: holds a symlinked"),
     ),
 )
 def test_linked_render_stops_the_gate_without_naming_what_it_reaches(
@@ -130,3 +133,10 @@ def test_linked_render_stops_the_gate_without_naming_what_it_reaches(
     with pytest.raises(SlopmeisterError, match=named) as stop:
         budgets.loaded_violations(tmp_path)
     assert "x.md" not in str(stop.value)
+
+
+def test_bot_entry_without_a_regular_render_stops_the_gate(tmp_path: Path) -> None:
+    """Otherwise replacing a bot directory with a file drops its text from the count unseen."""
+    write(tmp_path, "dist/orca/bots/x", "word\n")
+    with pytest.raises(SlopmeisterError, match="dist/orca/bots: holds a render that is not"):
+        budgets.loaded_violations(tmp_path)

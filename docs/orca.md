@@ -70,7 +70,7 @@ The manager of a worker group is a plot bot, which the operator sees in its own 
 
 ### Bots
 
-Bots are optional. A dispatcher bot takes your orders for all agent work, and a manager bot runs the worker waves of a group of plots. Create them in Orca's bot settings on the machine that the `bots` group of the [hosts file](agent-hosts.md) names. Start each soul from the [dispatcher](../examples/bots/dispatcher.md) or [manager](../examples/bots/manager.md) template and replace its `<...>` values. Keep the name `Dispatcher`, because workers trust a relay only from their own manager or `bot:Dispatcher`. Give each bot [the example Claude settings](../examples/bots/settings.example.json) with your checkout path and Orca command, and link the Slopmeister project under its skills. Bots never merge, deploy or push themselves.
+Bots are optional. A dispatcher bot takes your orders for all work, and a manager bot runs a plot group's worker waves. Each bot is a job file in `plots/home/orca/bots/` whose front matter names its plots, plus the shared `bot.md`. Render writes its `SOUL.md` and settings, which the home install copies into `~/.orca/bots/<name>/` with the read [service actions](service-actions.md). Adapt the examples `dispatcher.md` and `lead.md`, then create those bots in Orca on the `bots` host of the [hosts file](agent-hosts.md). Keep the name `Dispatcher`, as workers trust relays only from their manager or `bot:Dispatcher`. Link Slopmeister under each bot's skills. Bots never merge, deploy or push.
 
 ### The bare `orca` command
 

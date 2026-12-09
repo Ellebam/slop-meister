@@ -112,8 +112,12 @@ def test_hypergrowth_is_the_only_unattended_grant_and_keeps_its_limits():
         "every Codex or paired-host worker, escalates as usual",
         "stop these waits in the same turn",
         "Hypergrowth adds no other dispatch authority",
+        "A managed worker first waits for its bot's review of its done result",
+        "its review passed for the exact head, and the worker merges only that head",
     ):
         assert obligation in rule, obligation
+    bots = (ROOT / "plots/home/orca/bots/bot.md").read_text()
+    assert "follow plot-session's `hypergrowth.md`" in bots
     assert "[Hypergrowth](hypergrowth.md#bot-waits)" in source
     sow = (ROOT / "src/skills/sow/SKILL.md").read_text()
     assert "[Hypergrowth](../plot-session/SKILL.md#hypergrowth)" in sow
@@ -261,6 +265,7 @@ def test_merge_checks_identity_and_ci_before_the_guarded_pinned_merge():
     source = (ROOT / "src/skills/merge/SKILL.md").read_text()
     fork_stop = source.index("`isCrossRepository` is true")
     capture = source.index("Save `headRefOid` now")
+    assert "stops without a merge when it differs from the head its bot's clean review" in source
     checks = source.index("`gh pr checks <number>`")
     all_skipped = source.index("Every check skipped")
     compare = source.index("compare/$merge_base...$merge_head")

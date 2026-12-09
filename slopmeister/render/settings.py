@@ -259,10 +259,10 @@ def _claude_settings(source: Path, contract: dict) -> dict:
     return settings
 
 
-def render_settings(src: Path, out: Path, manifest: list) -> None:
+def render_settings(src: Path, out: Path, manifest: list) -> tuple[dict, dict] | tuple[None, None]:
     source = src / "claude" / "settings.json"
     if not (source.exists() or source.is_symlink()):
-        return
+        return None, None
     reject_symlinks(source.parent)
     contract = permission_contract(src / "permissions.toml")
     commands = contract.get("command", [])
@@ -277,6 +277,7 @@ def render_settings(src: Path, out: Path, manifest: list) -> None:
     claude = _claude_settings(source, contract)
     (out / "claude" / "settings.json").write_text(json.dumps(claude, indent=2) + "\n")
     manifest.append(("settings", "settings.json", "code"))
+    return claude, contract
 
 
 def helper_rules(root: str) -> tuple[list[str], list[str]]:

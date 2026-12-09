@@ -46,8 +46,10 @@ def claim(launch: Launch) -> None:
     launch.lock_fd = os.open(locks.lock_path(ctx, number), os.O_RDWR | os.O_NOFOLLOW)
     run = lifecycle.Run(ctx, None, None, number, False)
     with lifecycle.locked(run, workspace, launch.lock_fd):
-        if not launch.abandon:
-            lifecycle.preflight(ctx, lifecycle.Preflight(number, workspace, launch.redispatch))
+        operation = lifecycle.Preflight(number, workspace, launch.redispatch)
+        if not launch.abandon and lifecycle.preflight(ctx, operation):
+            # A closed issue's own redispatch writes nothing to the tracker.
+            launch.claim_managed = False
     if not launch.model_set:
         launch.claim_model = arguments.claim_model(launch)
 

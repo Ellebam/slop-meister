@@ -95,7 +95,9 @@ def test_a_request_from_a_busy_turn_waits_for_that_turn_within_a_bound(
 
 
 def test_the_verify_command_waits_for_a_busy_turn(sleeps, monkeypatch, capsys):
-    monkeypatch.setattr(context, "observe", lambda host: (readings()[0], _turn("working")))
+    monkeypatch.setattr(
+        context, "observe", lambda host, _request: (readings()[0], _turn("working"))
+    )
     monkeypatch.setattr(context, "_status", lambda host: _turn("done"))
     argv = ["verify", "--workspace", WORKSPACE, "--tool", "codex", "--session-id", SESSION]
     argv += ["--questions-clear", "--windows-clear", "--handoff-checked", "--owner-run", ROUTE]

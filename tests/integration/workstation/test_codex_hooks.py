@@ -1,7 +1,7 @@
-"""The home install adds the prompt record and memory guard hooks to Codex's hooks file and keeps
-every other hook.
+"""The home install adds the prompt record, memory guard and compaction hooks to Codex's hooks
+file and keeps every other hook.
 
-It also trusts both in Codex's config, so no person approves them in `/hooks` on each machine.
+It also trusts them in Codex's config, so no person approves them in `/hooks` on each machine.
 """
 
 import json
@@ -34,6 +34,24 @@ OLD_GUARD = {
     "matcher": "^(apply_patch|Bash)$",
     "hooks": [{"type": "command", "command": "~/.local/bin/slopmeister-prompt guard ~/old"}],
 }
+COMPACT = {
+    "matcher": "compact",
+    "hooks": [
+        {
+            "type": "command",
+            "command": "~/.claude/notes-after-compaction.sh",
+            "timeout": 600,
+            "additionalContextLimit": 4000,
+        }
+    ],
+}
+# The registration the README asked for by hand, before the install owned it.
+HAND_COMPACT = {
+    "matcher": "compact",
+    "hooks": [{"type": "command", "command": "~/.claude/notes-after-compaction.sh"}],
+}
+# A user's own start-up group that runs the same script is not ours to replace.
+STARTUP = {**HAND_COMPACT, "matcher": "startup"}
 RETIRED = {"hooks": [{"type": "command", "command": "~/.claude/prompt-notice.sh", "timeout": 10}]}
 
 
@@ -45,13 +63,16 @@ def hooks_file(home, document):
 
 
 def test_retired_group_is_replaced_in_place_and_orca_groups_stay(tmp_path):
-    """Bug: the migration dropped Orca's hooks or left the retired script registered."""
+    """Bug: the migration dropped Orca's hooks, left the retired script registered or kept a
+    hand-registered compaction group beside the owned one, or removed a user's start-up group
+    that runs the notes script."""
     home, bin_dir = machine(tmp_path)
     original = {
         "hooks": {
             "Stop": [ORCA_GROUP],
             "PermissionRequest": [ORCA_GROUP, RETIRED, {"matcher": "x", **ORCA_GROUP}],
             "PreToolUse": [ORCA_GROUP, OLD_GUARD],
+            "SessionStart": [ORCA_GROUP, STARTUP, HAND_COMPACT, {"matcher": "x", **ORCA_GROUP}],
         }
     }
     path = hooks_file(home, original)
@@ -70,6 +91,7 @@ def test_retired_group_is_replaced_in_place_and_orca_groups_stay(tmp_path):
             "Stop": [ORCA_GROUP],
             "PermissionRequest": [ORCA_GROUP, OURS, {"matcher": "x", **ORCA_GROUP}],
             "PreToolUse": [ORCA_GROUP, GUARD],
+            "SessionStart": [ORCA_GROUP, STARTUP, COMPACT, {"matcher": "x", **ORCA_GROUP}],
         }
     }
     backups = list((home / ".slopmeister-backup").glob("*/.codex/hooks.json"))
@@ -93,6 +115,8 @@ def test_hook_install_requires_its_executable_and_modules_before_any_write(tmp_p
 
 
 def test_missing_file_gets_only_our_groups(tmp_path):
+    """Bug: Codex workers had no compaction hook, so they never saw their notes or the context
+    check reminder after a compaction."""
     home, bin_dir = machine(tmp_path)
     assert (
         workstation(
@@ -101,7 +125,9 @@ def test_missing_file_gets_only_our_groups(tmp_path):
         == 0
     )
     path = home / ".codex/hooks.json"
-    expected = {"hooks": {"PermissionRequest": [OURS], "PreToolUse": [GUARD]}}
+    expected = {
+        "hooks": {"PermissionRequest": [OURS], "PreToolUse": [GUARD], "SessionStart": [COMPACT]}
+    }
     assert json.loads(path.read_text()) == expected
     assert path.stat().st_mode & 0o777 == 0o600
 
@@ -145,6 +171,11 @@ def test_trust_hash_is_the_one_codex_computes(monkeypatch):
     )
     # The guard's matcher is part of its identity, the native memory test proves Codex agrees.
     assert codex_hooks.trust(Path("/h"))[1][0] == "/h/.codex/hooks.json:pre_tool_use:0:0"
+    # Codex 0.172's own hook list gave this hash for the group, with its default 600 s timeout.
+    assert codex_hooks.trust(Path("/h"))[2] == (
+        "/h/.codex/hooks.json:session_start:0:0",
+        "sha256:76ba3b70955f23e40768184533b0018bd2c2203fee3b06ae479e52a697c3686f",
+    )
 
 
 ORCA_TRUST = (
@@ -174,12 +205,13 @@ def test_stale_trust_is_replaced_in_its_own_table_with_one_backup(tmp_path, enab
     assert ("disabled in /hooks: a Slopmeister hook" in preview) is bool(enabled)
     assert workstation(home, bin_dir, "install", ".codex/config.toml").returncode == 0
     after = tomllib.loads(config.read_text())
-    (key, digest), (guard, guard_digest) = codex_hooks.trust(home)
+    (key, digest), (guard, guard_digest), (compact, compact_digest) = codex_hooks.trust(home)
     assert key.endswith(":permission_request:1:0")
     assert after["hooks"]["state"][key] == before["hooks"]["state"][key] | {"trusted_hash": digest}
     entries = before["hooks"]["state"] | {
         key: after["hooks"]["state"][key],
         guard: {"trusted_hash": guard_digest},
+        compact: {"trusted_hash": compact_digest},
     }
     assert after["hooks"]["state"] == entries
     assert len(list((home / ".slopmeister-backup").glob("*/.codex/config.toml"))) == 1

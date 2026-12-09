@@ -36,3 +36,7 @@ home	config.toml	home
 rules	permissions.rules	all
 rules	permission.json	all
 settings	settings.json	code
+bot	dispatcher/SOUL.md	home
+bot	lead/SOUL.md	home
+settings	bot-settings.json.tmpl	home
+settings	lead/settings.json.tmpl	home

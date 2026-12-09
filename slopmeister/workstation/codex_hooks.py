@@ -1,4 +1,5 @@
-"""Add Slopmeister's prompt and memory guard hooks to Codex's hooks file, others unchanged.
+"""Add Slopmeister's prompt, memory guard and compaction hooks to Codex's hooks file, others
+unchanged.
 
 Orca writes its own groups to the same file, so the install merges one group per event and never
 rewrites the rest. Codex runs a changed hook only when its trust entry matches, which the Codex
@@ -41,10 +42,33 @@ GUARD = {
         }
     ],
 }
-# Each owned event, its group, the native event name in the trust key and the commands it replaces.
+# Codex runs no session's own hook registration, so the compaction notes hook lives here. Without
+# the limit, Codex cuts hook output at about 2,500 tokens and passes a preview. Codex hashes its
+# default timeout of 600 seconds, so the group names it to match the trust hash.
+COMPACT_EVENT = "SessionStart"
+COMPACT_COMMAND = "~/.claude/notes-after-compaction.sh"
+COMPACT = {
+    "matcher": "compact",
+    "hooks": [
+        {
+            "type": "command",
+            "command": COMPACT_COMMAND,
+            "timeout": 600,
+            "additionalContextLimit": 4000,
+        }
+    ],
+}
+# Each owned event, its group, the native event name in the trust key and the groups it replaces,
+# by command and matcher. A user's other group that runs the notes script stays.
 OWNED = (
-    (EVENT, GROUP, "permission_request", lambda command: command in (COMMAND, RETIRED)),
-    (GUARD_EVENT, GUARD, "pre_tool_use", lambda command: command.startswith(GUARD_PREFIX)),
+    (EVENT, GROUP, "permission_request", lambda command, _: command in (COMMAND, RETIRED)),
+    (GUARD_EVENT, GUARD, "pre_tool_use", lambda command, _: command.startswith(GUARD_PREFIX)),
+    (
+        COMPACT_EVENT,
+        COMPACT,
+        "session_start",
+        lambda command, matcher: command == COMPACT_COMMAND and matcher == "compact",
+    ),
 )
 
 
@@ -57,7 +81,9 @@ def _commands(group: dict) -> list:
 
 def _owned(group: dict, replaces) -> bool:
     commands = _commands(group)
-    return len(commands) == 1 and isinstance(commands[0], str) and replaces(commands[0])
+    if len(commands) != 1 or not isinstance(commands[0], str):
+        return False
+    return replaces(commands[0], group.get("matcher"))
 
 
 def _updated(original: bytes | None) -> dict:
@@ -112,7 +138,8 @@ def change(home: Path) -> str:
         _parsed(home)
     except SlopmeisterError:
         return f"  unreadable: {NAME}, compared nothing"
-    return f"  {status(home)}: {NAME} {EVENT} group `{COMMAND}`, {GUARD_EVENT} memory guard"
+    groups = f"{GUARD_EVENT} memory guard, {COMPACT_EVENT} compaction notes"
+    return f"  {status(home)}: {NAME} {EVENT} group `{COMMAND}`, {groups}"
 
 
 def validate(home: Path) -> None:

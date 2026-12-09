@@ -63,16 +63,25 @@ def _directories(pids: list[int]) -> dict[int, str]:
     return found
 
 
+def _agents(table: dict[int, tuple[int, str]], tool: str, workspace: str) -> list[int]:
+    named = [pid for pid, (_, program) in table.items() if program == tool]
+    directories = _directories(named) if named else {}
+    workspace = os.path.realpath(workspace)
+    return [pid for pid in named if directories.get(pid) == workspace]
+
+
+def agents(tool: str, workspace: str) -> int:
+    """How many processes of a tool run in a workspace, from names only."""
+    return len(_agents(_table(), tool, workspace))
+
+
 def commands(tool: str, workspace: str) -> str | None:
     """Find a command running under the one agent of a tool in a workspace, from names only."""
     helpers = IDLE_HELPERS.get(tool)
     if helpers is None:
         return "unsupported-tool"
     table = _table()
-    named = [pid for pid, (_, program) in table.items() if program == tool]
-    directories = _directories(named) if named else {}
-    workspace = os.path.realpath(workspace)
-    agents = [pid for pid in named if directories.get(pid) == workspace]
+    agents = _agents(table, tool, workspace)
     if len(agents) != 1:
         return "unknown-agent"
     children: dict[int, list[int]] = {}
