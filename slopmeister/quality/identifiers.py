@@ -1,10 +1,14 @@
 """Field identifiers in the tree, branch range and pull request text. Never allowlisted."""
 
+from collections.abc import Iterator
+import contextlib
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
+import threading
+from typing import IO
 
 from slopmeister.errors import SlopmeisterError
 from slopmeister.quality import inventory
@@ -17,6 +21,8 @@ LOG_FORMAT = "--format=%x00%h%n%an %ae%n%cn %ce%n%B%x00"
 # Git shows a file with NUL in its first 8000 bytes as binary and omits its text from a patch.
 GIT_BINARY_PROBE = 8000
 PR_TEXT_REFUSAL = "pull request text needs a pattern file and a readable file"
+BATCH_REFUSAL = "git cat-file failed"
+MEMORY_REFUSAL = "range check cannot read one Git object in the available memory"
 
 
 def _pattern(root: Path) -> re.Pattern[str] | None:
@@ -100,24 +106,54 @@ def _range(root: Path, pattern: re.Pattern[str]) -> list[str]:
 def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
     """The commit that adds each binary-shown blob of the range, read as the tree check reads."""
     names = _git(root, "rev-list", "--objects", "--no-object-names", f"{base}..HEAD")
-    batch = subprocess.run(
-        ["git", "-C", str(root), "cat-file", "--batch"], input=names.encode(), capture_output=True
-    )
+    argv = ["git", "-C", str(root), "cat-file", "--batch"]
+    found: list[str] = []
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
+        feed = threading.Thread(target=_feed, args=(batch.stdin, names.encode()))
+        feed.start()
+        try:
+            for name, data in _binary(batch.stdout):
+                if any(pattern.search(line) for line in _decode(data)):
+                    hit = f"commit:{_adding_commit(root, base, name)}: field identifier"
+                    found += [hit] if hit not in found else []
+                del data
+        except MemoryError:
+            raise SlopmeisterError(MEMORY_REFUSAL) from None
+        feed.join()
     if batch.returncode:
-        raise SlopmeisterError("git cat-file failed")
-    out, at, found = batch.stdout, 0, []
-    while at < len(out):
-        end = out.index(b"\n", at)
-        name, kind, size = out[at:end].split()
-        data = out[end + 1 : end + 1 + int(size)]
-        at = end + 2 + int(size)
-        if kind != b"blob" or b"\0" not in data[:GIT_BINARY_PROBE]:
-            continue
-        if any(pattern.search(line) for line in _decode(data)):
-            adds = f"--find-object={name.decode()}"
-            short = _git(root, "log", "--reverse", "--format=%h", adds, f"{base}..HEAD").split()[0]
-            found.append(f"commit:{short}: field identifier")
+        raise SlopmeisterError(BATCH_REFUSAL)
     return found
+
+
+def _binary(stream: IO[bytes]) -> Iterator[tuple[str, bytes]]:
+    """Each blob Git shows as binary, read one at a time, so one large file never shares memory
+    with the next."""
+    while header := stream.readline():
+        parts = header.split()
+        if len(parts) != 3:
+            raise SlopmeisterError(BATCH_REFUSAL)
+        name, kind, size = parts
+        data = stream.read(int(size))
+        stream.read(1)
+        if kind == b"blob" and b"\0" in data[:GIT_BINARY_PROBE]:
+            yield name.decode(), data
+        del data
+
+
+def _feed(stream: IO[bytes], data: bytes) -> None:
+    # Git that stopped early reports itself through its exit status.
+    with stream, contextlib.suppress(BrokenPipeError):
+        stream.write(data)
+
+
+def _adding_commit(root: Path, base: str, name: str) -> str:
+    """-m shows each parent's diff of a merge, so a blob first made by a merge is found too."""
+    log = _git(
+        root, "log", "-m", "--reverse", "--format=%h", f"--find-object={name}", f"{base}..HEAD"
+    )
+    if not log.split():
+        raise SlopmeisterError("range check found a private term in an object no commit adds")
+    return log.split()[0]
 
 
 def _pr_text(path: Path, pattern: re.Pattern[str] | None) -> list[str]:
