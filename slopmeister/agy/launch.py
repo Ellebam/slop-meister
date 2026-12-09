@@ -22,6 +22,8 @@ from slopmeister.removal import SCRATCH
 from slopmeister.render.settings import permission_contract
 from slopmeister.threads import occupants
 from slopmeister.workstation import agy_hooks
+from slopmeister.workstation.rules import AGY_LIVE
+from slopmeister.workstation.rules import status as policy_status
 
 SETTINGS = DIST / "agy/settings.json"
 SESSION_POLL = 60
@@ -123,7 +125,13 @@ def _guard_refuses_session_denies(cwd: Path) -> bool:
 
 def _require_guard(launch: Launch) -> None:
     """agy refuses the global and the plot's Git denies only through the installed guard, and
-    a guard from before session denies existed would let every Git deny through."""
+    a guard from before session denies existed would let every Git deny through. The guard reads
+    the global denies from the installed agy settings, so stale settings would let them through."""
+    if policy_status(Path.home(), AGY_LIVE) != "unchanged":
+        raise model.die(
+            f"the agy guard reads the global denies from {AGY_LIVE}, which is missing or "
+            f"out of date; run task home:install, {DOCS}"
+        )
     if not _guard_refuses_session_denies(launch.repo or Path.cwd()):
         raise model.die(
             f"agy refuses denied commands only through the installed guard, which is missing or "

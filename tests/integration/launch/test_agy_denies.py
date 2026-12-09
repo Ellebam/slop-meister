@@ -117,6 +117,30 @@ def test_missing_guard_refuses_a_plot_without_git_denies(tmp_path):
     assert not (repo / ".worktrees").exists()
 
 
+@pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize("policy", ['{"permissions": {"deny": []}}', None])
+def test_stale_global_policy_refuses_before_preparation(tmp_path, directory, policy):
+    """Bug: a current guard with stale or missing agy settings passed the probe, so the guard
+    allowed a command the global deny list denies."""
+    world, repo = world_with_agy(tmp_path)
+    settings = tmp_path / "home/.gemini/antigravity-cli/settings.json"
+    if policy is None:
+        settings.unlink()
+    else:
+        settings.write_text(policy)
+    if directory:
+        notes = tmp_path / "plots/example-notes/plot.toml"
+        notes.write_text(notes.read_text().replace("[target]\n", "[target]\nunattended = true\n"))
+        args = ("example-notes", "example-notes-agy", "--directory")
+    else:
+        args = (str(repo), "example-client", "example-client-agy")
+    result = launch(world, *args, "--tool", "agy", ok=False)
+    assert "antigravity-cli/settings.json" in result.stderr
+    assert "run task home:install" in result.stderr
+    assert not (repo / ".worktrees").exists()
+    assert not (world.sessions / "example-notes-agy").exists()
+
+
 @pytest.mark.parametrize(
     ("options", "notice"),
     [(("--kind", "routine"), True), (("--tier", "default", "needs judgment"), False)],

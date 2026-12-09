@@ -16,6 +16,7 @@ from slopmeister.agy import launch as agy
 from slopmeister.agy.rules import GUARD, HOOK
 from slopmeister.launch import closure
 from slopmeister.launch.model import INBOX_NOTICE, Launch, Stop
+from slopmeister.workstation import rules
 from tests.integration.launch.helpers import (
     ROOT,
     executable,
@@ -50,9 +51,7 @@ def install_guard(home: Path) -> None:
     python = f"{shlex.quote(sys.executable)} -P -m slopmeister.session.agy_guard"
     program = f"#!/bin/sh\nPYTHONPATH={shlex.quote(str(ROOT))} exec {python}\n"
     executable(home / ".local/bin/slopmeister-prompt", program)
-    settings = home / ".gemini/antigravity-cli/settings.json"
-    settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text('{"permissions": {"deny": []}}')
+    rules.install(home, home / "backups", rules.AGY_LIVE)
 
 
 def world_with_agy(tmp_path: Path, plot: str = PLOT):
@@ -273,7 +272,8 @@ def test_user_level_credits_refuse_before_preparation(tmp_path, settings):
     result = launch(world, str(repo), CLIENT, AGY, "--tool", "agy", ok=False)
     assert "useG1Credits" in result.stderr and "docs/agy.md" in result.stderr
     assert not (repo / ".worktrees").exists()
-    user.write_text('{"useG1Credits": false, "permissions": {"deny": []}}')
+    user.unlink()
+    rules.install(tmp_path / "home", tmp_path / "backups", rules.AGY_LIVE)
     assert not launch(world, str(repo), CLIENT, AGY, "--tool", "agy").stderr.count("useG1")
 
 

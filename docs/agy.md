@@ -77,6 +77,7 @@ The launcher refuses before creating a worktree if:
 - The target repo or a companion contains `GEMINI.md`, `.agent`, `_agents`, or `_agent` (which `agy` would also load).
 - Extra tool arguments follow `--` (which could override `--settings`, `--add-dir`, or `--conversation`).
 - The `slopmeister-guard` hook is missing or does not refuse a session deny (run `task home:install`), because only the guard refuses a denied command in `agy`.
+- The installed `agy` settings are missing or out of date (run `task home:install`), because the guard reads the global denies from them.
 
 **Delivery proof and occupancy:** The launcher verifies the new conversation bound to the worktree under `~/.gemini/antigravity-cli` whose first prompt matches the kickoff, writes a reduced receipt to `<state>/<name>.agy.jsonl`, and prints a `resume:` command preserving `--settings` and environment variables. The occupant census counts live `agy` worker processes in the workspace and ignores `acp`, `remote-control`, `mic-serve`, `--bg-updater`, and `--version` helpers.
 
