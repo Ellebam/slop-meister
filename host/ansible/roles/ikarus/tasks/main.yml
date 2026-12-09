@@ -1,0 +1,319 @@
+---
+# The paths reach systemd lines and the forced command of each sender, so they stay plain absolute paths.
+# Each other setting is one single-quoted systemd word, so a quote, backslash, percent sign or control
+# character could change it. The services check the values themselves.
+- name: Require a reviewed release, plain paths and names, and distinct senders that never repeat this machine
+  ansible.builtin.assert:
+    that:
+      - ikarus_archive | length > 0
+      - ikarus_archive_sha256 is match('^[a-f0-9]{64}\Z')
+      - ikarus_revision is match('^[a-f0-9]{40}\Z')
+      - ikarus_root is match('^(/[A-Za-z0-9_.-]+)+\Z')
+      - ikarus_state is match('^(/[A-Za-z0-9_.-]+)+\Z')
+      - (ikarus_root ~ ikarus_state ~ ikarus_home).split('/') | select('in', ['.', '..']) | list | length == 0
+      - ikarus_publisher is match('^[a-z_][a-z0-9_-]{0,31}\Z') and ikarus_publisher != 'root'
+      - ikarus_home is match('^(/[A-Za-z0-9_.-]+)+\Z')
+      - ikarus_slopmeister_path is match('^[A-Za-z0-9_][A-Za-z0-9_./-]*\Z') and '..' not in ikarus_slopmeister_path
+      - ikarus_host is match('^[a-z][a-z0-9-]{0,30}\Z') and ikarus_host != 'cursor'
+      - ikarus_board_origin == '' or ikarus_board_origin is match('^https://[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?\Z')
+      - ikarus_port | string == ikarus_port | int | string and ikarus_port | int in range(1024, 65536)
+      - ikarus_https_port | string == ikarus_https_port | int | string and ikarus_https_port | int in range(1, 65536)
+      - ikarus_senders is sequence and ikarus_senders is not string and ikarus_senders is not mapping
+      - ikarus_host not in ikarus_senders | map(attribute='name') | list
+      - ikarus_senders | map(attribute='name') | unique | length == ikarus_senders | length
+      - ikarus_senders | map(attribute='key') | unique | length == ikarus_senders | length
+      - ikarus_senders | map(attribute='address') | unique | length == ikarus_senders | length
+      - >-
+        [ikarus_labels, ikarus_colours, ikarus_oversees, ikarus_dispatcher] | to_json(ensure_ascii=False)
+        is not search('[\x00-\x1f\x7f%\'\\\\]')
+    fail_msg: >-
+      Supply the reviewed archive, plain absolute ikarus_root, ikarus_state and ikarus_home, the publisher,
+      the Slopmeister path, this machine's name, plain settings, and one sender per other machine
+      with its own name, key and address.
+
+- name: Require each sender's name, public key and tailnet address
+  ansible.builtin.assert:
+    that:
+      - item is mapping and item.keys() | sort == ['address', 'key', 'name']
+      # The name ends the forced command and names the state file, so it is the receiver's host name rule.
+      - item.name is match('^[a-z][a-z0-9-]{0,30}\Z') and item.name != 'cursor'
+      - item.key is match('^ssh-ed25519 [A-Za-z0-9+/]{68}\Z')
+      - item.address is match('^100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\Z')
+      - item.address.split('.') | map('int') | max <= 255
+      - (item.address.split('.')[1] | int) >= 64
+      - (item.address.split('.')[1] | int) <= 127
+    fail_msg: Supply each sender's name, its own sender public key and its tailnet address.
+  loop: "{{ ikarus_senders }}"
+  loop_control:
+    label: "{{ item.name | default('unnamed') }}"
+
+- name: Verify the release archive before root extraction
+  ansible.builtin.stat:
+    path: "{{ ikarus_archive }}"
+    checksum_algorithm: sha256
+  register: ikarus_release_archive
+  delegate_to: localhost
+  become: false
+
+- name: Refuse changed release bytes
+  ansible.builtin.assert:
+    that:
+      - ikarus_release_archive.stat.isreg
+      - ikarus_release_archive.stat.checksum == ikarus_archive_sha256
+
+- name: Inspect the existing authorization file before any change
+  ansible.builtin.stat:
+    path: "{{ ikarus_home }}/.ssh/authorized_keys"
+    follow: false
+    get_checksum: false
+  register: ikarus_key_stat
+
+- name: Require an existing bounded regular authorization file
+  ansible.builtin.assert:
+    that:
+      - ikarus_key_stat.stat.isreg | default(false)
+      - not (ikarus_key_stat.stat.islnk | default(false))
+      - ikarus_key_stat.stat.size <= 65536
+    fail_msg: Inspect the authorization file before adding Ikarus access.
+  # A machine without senders admits no key, so it needs no authorization file, but an existing one is still read.
+  when: ikarus_senders | length > 0 or ikarus_key_stat.stat.exists
+
+- name: Read existing public authorizations without logging their contents
+  ansible.builtin.slurp:
+    src: "{{ ikarus_home }}/.ssh/authorized_keys"
+  register: ikarus_existing_keys
+  no_log: true
+  when: ikarus_senders | length > 0 or ikarus_key_stat.stat.exists
+
+# Without senders no receiver line may stay, so a sender removed from the list cannot keep writing snapshots.
+- name: Refuse a receiver line on a machine without senders
+  ansible.builtin.assert:
+    that:
+      - ikarus_existing_keys.content | b64decode is not search('receive[.]mjs')
+    fail_msg: Remove the Ikarus receiver lines from the authorization file before running without senders.
+    quiet: true
+  when: ikarus_senders | length == 0 and ikarus_key_stat.stat.exists
+
+# A key is found by its blob alone, so another separator or option cannot hide an unrestricted copy.
+# A receiver line names its sender by its last argument, and a line without a name must hold a listed key.
+# Only the form this role writes is read, because quotes, blanks or reordered options would hide the name
+# from this check but not from sshd.
+# A configured name bound to another key is refused, so a replaced key never keeps writing that sender's snapshot.
+- name: Refuse unsafe bytes, duplicate keys, an unrestricted copy, a receiver line of another form or a name bound to another key
+  vars:
+    ikarus_authorizations: "{{ ikarus_existing_keys.content | b64decode }}"
+    ikarus_key_lines: >-
+      {{ ikarus_authorizations.splitlines() | select('search', item.key.split(' ')[1] | regex_escape) | list }}
+    ikarus_receiver_lines: "{{ ikarus_authorizations.splitlines() | select('search', 'receive[.]mjs') | list }}"
+    ikarus_receiver_form: >-
+      ^from="[^"\n]+",restrict,command="[A-Za-z0-9_./-]+ [A-Za-z0-9_./-]+/receive\.mjs [A-Za-z0-9_./-]+(?: ([a-z][a-z0-9-]{0,30}))?"
+      ssh-ed25519 ([A-Za-z0-9+/]+=*)$
+  ansible.builtin.assert:
+    that:
+      - ikarus_authorizations is not search('[\x00-\x08\x0b-\x1f\x7f]')
+      - (ikarus_key_lines | length) <= 1
+      - >-
+        (ikarus_key_lines | length) == 0 or
+        ikarus_key_lines[0] is match('^from="[^"]+",restrict,command="[^"]+" '
+        + (item.key | regex_escape) + '$')
+      - ikarus_receiver_lines | reject('match', ikarus_receiver_form) | list | length == 0
+      - >-
+        item.name not in (ikarus_receiver_lines | join('\n') | regex_findall('(?m)' + ikarus_receiver_form)
+        | rejectattr('1', 'equalto', item.key.split(' ')[1]) | map('first') | list)
+      - >-
+        ikarus_receiver_lines | join('\n') | regex_findall('(?m)' + ikarus_receiver_form) | selectattr('0', 'equalto', '')
+        | map(attribute='1') | reject('in', ikarus_senders | map(attribute='key') | map('split', ' ') | map('last') | list)
+        | list | length == 0
+    fail_msg: Resolve unsafe or conflicting sender authorizations before installation.
+    quiet: true
+  loop: "{{ ikarus_senders }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read the publisher account and its runtime directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ ikarus_publisher }}"
+
+- name: Refuse a publisher with the rights of root
+  ansible.builtin.assert:
+    that: ansible_facts.getent_passwd[ikarus_publisher][1] | int != 0
+
+- name: Inspect the release selector without following it
+  ansible.builtin.stat:
+    path: "{{ ikarus_root }}/current"
+    follow: false
+  register: ikarus_current
+
+- name: Refuse an unrelated release selector
+  ansible.builtin.assert:
+    that:
+      - not ikarus_current.stat.exists or (ikarus_current.stat.islnk | default(false))
+      - >-
+        not ikarus_current.stat.exists or
+        ikarus_current.stat.lnk_source is match('^' + (ikarus_root | regex_escape) + '/releases/[a-f0-9]{40}$')
+    fail_msg: Inspect the existing release selector before installing a release.
+
+- name: Read the local tailnet state without logging other devices
+  ansible.builtin.command: tailscale status --json
+  changed_when: false
+  no_log: true
+  register: ikarus_tailnet_status
+
+- name: Select this machine's certificate name
+  ansible.builtin.set_fact:
+    ikarus_tailnet_name: >-
+      {{ (ikarus_tailnet_status.stdout | from_json).Self.DNSName | regex_replace('\.$', '') }}
+
+- name: Refuse a non-tailnet certificate origin
+  ansible.builtin.assert:
+    that: ikarus_tailnet_name is match('^[a-z0-9][a-z0-9.-]*[.]ts[.]net$')
+
+- name: Check the tailnet HTTPS routing
+  ansible.builtin.import_tasks: https.yml
+
+- name: Create the isolated viewer group
+  ansible.builtin.group:
+    name: ikarus
+    system: true
+
+- name: Create the isolated viewer identity without a login
+  ansible.builtin.user:
+    name: ikarus
+    group: ikarus
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: Create root-owned release directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ ikarus_root }}"
+    - "{{ ikarus_root }}/releases"
+    - "{{ ikarus_root }}/releases/{{ ikarus_revision }}"
+
+- name: Download the pinned Node runtime with its upstream checksum
+  ansible.builtin.get_url:
+    url: "https://nodejs.org/dist/v{{ ikarus_node_version }}/node-v{{ ikarus_node_version }}-linux-x64.tar.xz"
+    dest: "{{ ikarus_root }}/node-v{{ ikarus_node_version }}-linux-x64.tar.xz"
+    checksum: "sha256:{{ ikarus_node_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Extract the verified Node runtime under the release root
+  ansible.builtin.unarchive:
+    src: "{{ ikarus_root }}/node-v{{ ikarus_node_version }}-linux-x64.tar.xz"
+    dest: "{{ ikarus_root }}"
+    remote_src: true
+    owner: root
+    group: root
+
+# The archive holds host/ikarus, so its two leading folders go.
+- name: Install the reviewed release
+  ansible.builtin.unarchive:
+    src: "{{ ikarus_archive }}"
+    dest: "{{ ikarus_root }}/releases/{{ ikarus_revision }}"
+    extra_opts: [--strip-components=2]
+    owner: root
+    group: root
+    mode: "go-w"
+
+- name: Record the full Git revision
+  ansible.builtin.copy:
+    content: "{{ ikarus_revision }}\n"
+    dest: "{{ ikarus_root }}/releases/{{ ikarus_revision }}/REVISION"
+    owner: root
+    group: root
+    mode: "0644"
+
+# The viewer reports a changed file by these checksums. Node may only read the release while it counts them.
+- name: Count the checksums of the installed runtime files
+  ansible.builtin.command:
+    argv:
+      - "{{ ikarus_node }}"
+      - --permission
+      - "--allow-fs-read={{ ikarus_root }}/releases/{{ ikarus_revision }}"
+      - "{{ ikarus_root }}/releases/{{ ikarus_revision }}/release.mjs"
+      - "{{ ikarus_revision }}"
+  changed_when: false
+  register: ikarus_manifest
+
+- name: Record the runtime file checksums
+  ansible.builtin.copy:
+    content: "{{ ikarus_manifest.stdout }}\n"
+    dest: "{{ ikarus_root }}/releases/{{ ikarus_revision }}/MANIFEST.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create a publisher-owned snapshot directory that the viewer can only read
+  ansible.builtin.file:
+    path: "{{ ikarus_state }}"
+    state: directory
+    owner: "{{ ikarus_publisher }}"
+    group: ikarus
+    mode: "2750"
+
+- name: Install the viewer and collector units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    backup: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [ikarus.service, ikarus-collector.service]
+
+# Every line names its sender, so a sender's key writes only its own snapshot.
+- name: Preserve every existing key and add only each listed forced-command sender
+  ansible.builtin.lineinfile:
+    path: "{{ ikarus_home }}/.ssh/authorized_keys"
+    regexp: '^from="[^"]+",restrict,command="[^"]+" {{ item.key | regex_escape }}$'
+    line: >-
+      from="{{ item.address }}",restrict,command="{{ ikarus_node }}
+      {{ ikarus_root }}/current/receive.mjs
+      {{ ikarus_state }} {{ item.name }}" {{ item.key }}
+    state: present
+    create: false
+    backup: true
+  loop: "{{ ikarus_senders }}"
+  loop_control:
+    label: "{{ item.name }}"
+  diff: false
+
+# The link is replaced in one step, so a sender never meets a half-switched release.
+- name: Select the new release
+  ansible.builtin.file:
+    path: "{{ ikarus_root }}/current"
+    src: "{{ ikarus_root }}/releases/{{ ikarus_revision }}"
+    state: link
+    force: true
+    owner: root
+    group: root
+
+# Always a restart, so a retry after an interrupted deploy never leaves a running viewer on an older release.
+- name: Load and start the collector, then the viewer
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    daemon_reload: true
+    enabled: true
+    state: restarted
+  loop: [ikarus-collector.service, ikarus.service]
+
+- name: Serve Ikarus privately through the existing Tailscale daemon
+  ansible.builtin.command:
+    argv:
+      - tailscale
+      - serve
+      - --bg
+      - "--https={{ ikarus_https_port }}"
+      - "http://127.0.0.1:{{ ikarus_port }}"
+  changed_when: true
+  when: not ikarus_https_ready

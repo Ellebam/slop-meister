@@ -1,0 +1,31 @@
+---
+# The settings file names these. Each is required and has no default here.
+# ikarus_root holds the releases and Node, ikarus_state the snapshots.
+ikarus_root: ""
+ikarus_state: ""
+# The name the page shows for this machine, the account that collects its sessions, that account's home
+# and its Slopmeister command, relative to that home.
+ikarus_host: ""
+ikarus_publisher: ""
+ikarus_home: ""
+ikarus_slopmeister_path: ""
+ikarus_slopmeister: "{{ ikarus_home }}/{{ ikarus_slopmeister_path }}"
+# The address of the decision board whose questions the page shows. Empty shows no Decisions.
+ikarus_board_origin: ""
+# One entry per other machine that sends its sessions here, as {name, key, address}. Empty runs one machine alone.
+ikarus_senders: []
+# What the page shows: a label per machine name, the dispatcher bot, a colour slot per lowercase bot name
+# and the projects a bot holds together. Empty shows none.
+ikarus_labels: {}
+ikarus_dispatcher: ""
+ikarus_colours: {}
+ikarus_oversees: {}
+# The version and its checksum are one upstream pair. host/.node-version names the same version.
+ikarus_node_version: 26.13.1
+ikarus_node_sha256: 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
+ikarus_node: "{{ ikarus_root }}/node-v{{ ikarus_node_version }}-linux-x64/bin/node"
+ikarus_port: 8790
+ikarus_https_port: 8444
+ikarus_archive: ""
+ikarus_archive_sha256: ""
+ikarus_revision: ""

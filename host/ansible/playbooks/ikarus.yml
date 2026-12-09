@@ -1,0 +1,9 @@
+---
+- name: Install and start Ikarus
+  # The deploy task names the machine its clients read, also where the file names a machine `ikarus`.
+  hosts: "{{ ikarus_target | default('ikarus') }}"
+  become: true
+  # Even fact gathering stages files on the host before the input checks can refuse.
+  gather_facts: false
+  roles:
+    - ikarus
