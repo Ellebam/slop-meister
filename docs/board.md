@@ -54,7 +54,7 @@ The service runs under its own locked account, which alone owns the SQLite store
 
 A question belongs to its Run and its asking machine's alias together. A session reads, picks up, lists or withdraws only the questions of its own Run on its own machine, so two bots of one name on two machines keep their questions apart. This is addressing, not a login. Every session on one machine runs under the same account, so any of them can name another Run and reach that Run's question. A secret per Run would give little protection because the same account could read it.
 
-Ikarus Decisions sends each answer or removal with that question's token, and the board accepts it only from the operator and an allowed origin, see [board data routes](board-data.md). A login removes from the pinned phone when `operator_phone_device_id` is set, and from any device without that pin. The pinned computer removes without a login. The old form routes `/answer/<number>` and `/remove/<number>` are gone and store nothing.
+Ikarus Decisions sends each answer or removal with that question's token, and the board accepts it only from the operator and an allowed origin, see [board data routes](board-data.md). A login removes from the pinned phone when `operator_phone_device_id` is set, and from any device without that pin. The pinned computer removes without a login.
 
 In local mode, the board answers only a request with exactly one `Host` header equal to its own `127.0.0.1:<port>`, and records every answer with the source `local`. It never asks Tailscale. Its agent socket admits the user alone, and only that socket accepts the `stop` call.
 
