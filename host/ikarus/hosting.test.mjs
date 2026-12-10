@@ -58,6 +58,7 @@ test('hosting permits tagged devices while retaining host and browser-origin che
   assert.ok(allowed({...req,headers:{...headers,'tailscale-user-login':'visitor@example.test'}},config));
   assert.ok(allowed({...req,headers:{host:'127.0.0.1:8790'}},config));
   assert.ok(!allowed({...req,headers:{host:'attacker.test'}},config));
+  assert.ok(!allowed({...req,headers:{...headers,'tailscale-funnel-request':'?1'}},config));
   assert.ok(!allowed({...req,headers:{...headers,origin:'https://attacker.test'}},config));
   assert.ok(!allowed({...req,headers:{...headers,'sec-fetch-site':'cross-site'}},config));
 });

@@ -44,9 +44,10 @@ export function configuration(env = process.env) {
   // IKARUS_BOARD_ORIGIN names the decision board. Without it the page has no Decisions, so a prior release still starts after a rollback.
   return {...site(env.IKARUS_ORIGIN || `http://127.0.0.1:${port}`, hosted), port, aliases, board: env.IKARUS_BOARD_ORIGIN ? site(env.IKARUS_BOARD_ORIGIN, hosted).origin : '', ...botTables(env)};
 }
+// Funnel can be switched on after the deploy checked for it, so every request refuses its marker too.
 export function allowed(req, config = configuration({})) {
   const sites = [config, ...(config.aliases ?? [])], port = config.port ?? PORT;
-  return [...sites.map(entry => entry.host), `127.0.0.1:${port}`].includes(req.headers.host) &&
+  return !req.headers['tailscale-funnel-request'] && [...sites.map(entry => entry.host), `127.0.0.1:${port}`].includes(req.headers.host) &&
     (!req.headers.origin || sites.some(entry => entry.origin === req.headers.origin)) &&
     (!['cross-site','same-site'].includes(req.headers['sec-fetch-site']) ||
       req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document' && req.url.split('?')[0] === '/');
