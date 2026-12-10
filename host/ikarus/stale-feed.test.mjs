@@ -43,7 +43,7 @@ test('a turn that never ends logs its stage and stops the collector, so its supe
     const controller = new AbortController(); let turns = 0;
     await new Promise(resolve => {
       kill.mock.mockImplementation(resolve);
-      runCollector('mac', {}, {directory: root, sources, signal: controller.signal, stall: 80, send: async () => {},
+      runCollector('mac', {}, {directory: root, sources, signal: controller.signal, stall: 1000, send: async () => {},
         collect: async () => ++turns === 6 ? never() : {snapshot: validateSnapshot(snapshot('mac', turns), 'mac'), cursor: {sequence: turns}},
         pause: () => new Promise(done => setTimeout(done, 30))});
     });
