@@ -119,12 +119,13 @@ Follow [Onboard a project](docs/context-layer.md#onboard-a-project) to add your 
 
 - **Two-tier secrets:** On macOS and Ubuntu, 1Password secrets run through Slopmeister's masked `op` wrapper. Tier one resolves immediately using a local service account. Tier two requires your explicit approval tap in Home Assistant for the exact command. You can also order the 1Password desktop app route for any single command ([Secret requests](docs/1password-access.md)).
 - **Browser login:** Workers can sign into authorized websites inside dedicated, isolated Chrome profiles under the same secret-tier rules ([Browser login](docs/browser-login.md)).
-- **Decision board:** An optional private Linux web page where you answer agent questions once from your computer or phone. Agents post questions there first and pick up answers by number. Without a board, they ask in chat ([Decision board](docs/board.md)). An Ikarus app for answering questions comes in a later release.
+- **Decision board:** An optional place where you answer each agent question once. Agents post questions there first and pick up answers by number. A local board runs on your computer with its own page. A remote board runs on a Linux machine, and you answer it from your computer or phone in Ikarus. Without a board, agents ask in chat ([Decision board](docs/board.md)).
+- **Ikarus:** An optional live page that shows your agent sessions as a small space scene and holds the board's Decisions view. It runs on Linux, and a Mac can send its own sessions to it ([Ikarus](host/ikarus/README.md)).
 
-[![The decision board lists two open agent questions and shows the newest with its recommendation and options.](assets/decision-board.png)](assets/decision-board.png)
+[![Ikarus shows agent sessions as lights grouped by plot, with the Decisions panel open on a board question, its recommendation and its options.](assets/decision-board.png)](assets/decision-board.png)
 
 - **Phone access and monitoring:** Talk to your bots and inspect workers from **Orca Mobile** (over Tailscale with Orca Relay fallback) or start a direct Claude session via the Claude app ([Phone access](docs/phone-access.md)). Install [Context Meter](https://github.com/Ellebam/orca-context-meter) (`orca plugin install Ellebam/orca-context-meter`) to see how full each agent's context window is.
-- **Linux host services:** Home Assistant approvals, Grove (private HTTPS hosting for HTML explainers), and the decision board run on Linux. Grove's pinned binary targets x86-64 ([Host setup](host/README.md)).
+- **Linux host services:** Home Assistant approvals, Grove (private HTTPS hosting for HTML explainers), the remote decision board and Ikarus run on Linux. Grove's pinned binary targets x86-64 ([Host setup](host/README.md)).
 
 ## Updates and limits
 

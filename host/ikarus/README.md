@@ -1,0 +1,124 @@
+# Ikarus
+
+Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
+
+Ikarus only watches. It never sends a message, approves a prompt or starts work. The page needs a browser with WebGL 2, and the server needs only Node.
+
+## How it fits together
+
+Ikarus has three parts:
+
+- A **collector** on each machine that runs agents. It reads the local Orca terminal list, the coordination runs, the bot list, the inbox and the native session files of Claude Code and Codex, then writes one small snapshot with only the facts that may leave the machine.
+- A **receiver** on the viewer's machine. A second machine sends its snapshots there over SSH with a key that can do nothing else.
+- A **viewer**, the web server that turns the snapshots into a live feed for the page. It listens on loopback, and Tailscale HTTPS (the private address that only your own devices can reach) puts it on port 8444.
+
+With one machine, the collector and the viewer run side by side and nothing crosses the network. With two machines, the Linux host runs the viewer and the Mac runs a collector that sends to it. The Mac collector is the only remote sender, because a launchd template starts it at login.
+
+The Ansible role in `host/ansible/roles/ikarus/` installs the collector and the viewer on the Linux host. [The host guide](../README.md#ikarus) has the deploy, doctor and Mac install tasks, and [agent hosts](../../docs/agent-hosts.md) shows where Ikarus goes in `hosts.json` for one machine and for two.
+
+## The page
+
+Drag to turn the scene, Shift-drag to move it and use the wheel or a pinch to zoom. A click or a tap on an object opens its card, and Escape or **Show all** takes you back. With **Auto** on, the camera frames the whole fleet and then rests until the scene changes.
+
+**Group** chooses how the scene is arranged:
+
+- **Plot** puts each agent on its own orbit around its plot. The orbit comes from the session id, so an agent keeps its place after a reload. A bot that manages workers sits with them in their plot. A bot without workers, and the dispatcher, stay in the bot corner.
+- **Machine** groups the agents by the machine they run on.
+- **Boss** draws the reporting chain as a tree, with you on top, the dispatcher below you, the manager bots in one row and the workers of each bot in a column under it. A worker without a manager reports to you.
+
+**Agents** lists every agent as text, with its state, its progress bar and its expected finish, the agents that need you first. It ends with **Done today**, the tasks finished since your local midnight. On a phone the panels open as bottom sheets you can drag up. The counters at the top show the agents that need you, the share of known work done, the agents working now and the open Decisions.
+
+A bot shows its own image in a frame of its own colour, and every other agent shows the glyph of its tool. With reduced motion turned on in your system, nothing flies.
+
+### Live and Demo
+
+**Live** is the default. The badge next to the title reads Live, turns amber with **Reconnecting** when the feed drops, and the line under it shows how many machines send and how many actions arrive per minute. An event that arrives more than a minute late counts as history and does not fly.
+
+**Demo** loads an invented fleet, so you can try the controls without any agents. Demo opens no feed and the page marks its data as invented.
+
+### What each state means
+
+Each agent shows one state. Only a permission prompt, or a question from an agent that no manager in view looks after, calls you.
+
+| Card word | What you see | What it means |
+|---|---|---|
+| `working` | Bright light, bolts and outward rings | An action or message in the last 45 seconds. A bot works for two minutes after its last chat |
+| `turn open` | Dimmer light, inward rings | An open turn with no recent action, such as a long command |
+| `quiet` | Faint light | An open turn with nothing new for five minutes |
+| `turn ended` | Faint light | The turn ended without a question |
+| `needs you · question`, `plan answer` or `acceptance` | Tremble, need colour, beacon | The turn asks you something, and no manager in view answers for it |
+| `needs you · approval` | Tremble, red, beacon | A Claude Code permission prompt waits for you |
+| `waits for manager` | Faint light | A worker asks its manager, and the manager answers |
+| `task done` | Steady green ring | The turn ended in the acceptance stage |
+| `harvest` | Pulsing green ring | The session is closing its task |
+| `disconnected`, `orphaned` | Faint light | The terminal is gone or left behind, and the agent leaves the counts |
+| `stale · <last state>` | Its last picture | The machine sent nothing fresh, so the state is unknown |
+| `idle` | Faint light | No turn fact is known |
+
+A fact that the feed does not carry reads `unknown`, never an invented value.
+
+## Decisions
+
+The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the Ikarus server. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
+
+Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the Ikarus addresses it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only an Ikarus on the same machine that its `ikarus_origins` lists, because a hosted Ikarus needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
+
+## Settings
+
+The code names no machine, account or bot. Each process reads its names from the environment and stops at start when a value is missing or wrong. The Ansible role writes them from your host settings file, and the Mac install task writes the Mac collector's own.
+
+| Setting | What it holds |
+|---|---|
+| `IKARUS_HOST` | This machine's name, a lowercase letter followed by up to 30 lowercase letters, digits or hyphens. Every process needs it |
+| `IKARUS_SENDERS` | The machines that send to this viewer, separated by commas. Empty means this machine alone |
+| `IKARUS_LABELS` | A JSON object from machine name to the label the page shows, such as `{"mac":"Mac"}` |
+| `IKARUS_SEND_TARGET`, `IKARUS_SEND_HOST_KEY_ALIAS` | `user@host` and the known-hosts alias that make a collector send to a viewer. Without them the collector writes its snapshot on its own machine |
+| `IKARUS_ORIGIN` | The viewer's own HTTPS address |
+| `IKARUS_BOARD_ORIGIN` | The remote decision board's HTTPS address, for Decisions |
+| `IKARUS_DISPATCHER` | The name of your dispatcher bot, if you have one |
+| `IKARUS_COLOURS`, `IKARUS_OVERSEES` | Optional JSON objects, from bot name to colour index and from bot name to the plots it looks after |
+| `IKARUS_SLOPMEISTER` | The path to the `slopmeister` program, for the progress bars and Done today |
+
+The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
+
+## Where the facts come from
+
+**Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. A tool that fits no kind reads `tool`, and its name stays on the machine.
+
+**Turn state** comes from the same file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
+
+**Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
+
+**Progress** and **Done today** come from `slopmeister spine-timing`, at most once a minute. A session without a tracked ticket shows no bar, never an invented one, and a private task name reads `private session`.
+
+Whatever the collector cannot see stays unknown, such as the effect of a shell command or the target of an SSH command.
+
+## What leaves a machine
+
+Only fixed activity words, the state words and counts above, times, source references, reported outcomes and chosen session metadata leave a machine. A bot's image is the one picture that does.
+
+Message bodies and subjects, terminal output, command arguments, file contents, diffs, private note names and web queries never leave. A vault read shows as a native event reference, never as a note path.
+
+Every device that can reach the Ikarus address can see this metadata. No extra account is needed, so keep the address on your own tailnet. Ikarus refuses Tailscale Funnel, the public kind of address.
+
+## Safety and limits
+
+The collectors run outside the web server, as the agent account. The Mac sends with its own SSH key, limited by `authorized_keys` to one forced command and one source address, and never falls back to another key or the SSH agent. The receiver cannot pick a destination or run its input. The viewer runs as its own unprivileged account with a read-only snapshot folder and a filesystem sandbox. Node's permission flags add a second fence, but the operating-system account and folder rights are the real boundary.
+
+The browser side only serves GET routes, checks the Host and Origin headers, serves files from a fixed list, shows every name as text and sends a content security policy that allows connections only to the viewer and the board. Question text is shown as text or as Markdown with HTML escaped and links to http and https only.
+
+Fixed limits keep one busy machine from starving another. A snapshot holds at most 1,000 events in 512 KiB, the viewer keeps three minutes of events per machine and allows 20 connections, and it cuts a stream that blocks for two seconds.
+
+A paused collector keeps its place in each session file and sends the backlog later. A failed send tries the same snapshot again. When something is lost anyway, such as a replaced file, the page marks the gap.
+
+The goal is that 95 percent of actions fly within five seconds. To measure it on a desktop, run `node host/ikarus/measure.mjs --local-feed --headed` from the repository root. It prints the median, the 95th percentile and the worst delay.
+
+## Checks
+
+```sh
+task host:test
+```
+
+This checks every Ikarus file's syntax and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+
+The tests prove the code, not a deployment. After a deploy, `task host:ikarus:doctor` checks the installed host.

@@ -5,8 +5,10 @@ carries defaults, so it is never an alias.
 """
 
 import errno
+import grp
 import os
 from pathlib import Path
+import pwd
 import re
 import stat
 
@@ -38,6 +40,19 @@ OPTIONS = (
 )
 
 
+def _private_group(gid: int) -> bool:
+    """Tell whether only this account is in the group, as a user private group under umask 002."""
+    try:
+        me = pwd.getpwuid(os.getuid())
+        members = set(grp.getgrgid(gid).gr_mem)
+        others = [
+            user for user in pwd.getpwall() if user.pw_gid == gid and user.pw_uid != me.pw_uid
+        ]
+    except KeyError:
+        return False
+    return gid == me.pw_gid and members <= {me.pw_name} and not others
+
+
 def shq(value: str) -> str:
     """Single-quote a value for the remote login shell, the idiom the launch receipts pin."""
     return "'" + value.replace("'", "'\\''") + "'"
@@ -51,7 +66,14 @@ def _owned(path: Path, what: str) -> None:
     info = path.stat()
     # In a sticky folder of root, as /tmp, another account cannot rename or remove this entry.
     shared = info.st_uid == 0 and stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX
-    if info.st_uid not in (os.getuid(), 0) or (info.st_mode & 0o022 and not shared):
+    # Debian's OpenSSH also accepts an own folder that only its owner's private group can write.
+    own_group = (
+        info.st_mode & 0o022 == 0o020
+        and stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.getuid()
+        and _private_group(info.st_gid)
+    )
+    if info.st_uid not in (os.getuid(), 0) or (info.st_mode & 0o022 and not (shared or own_group)):
         raise ValueError(f"unsafe {what}, another account can write {path}")
 
 

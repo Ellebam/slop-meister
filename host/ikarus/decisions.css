@@ -1,0 +1,336 @@
+/* Decisions, the open questions of the decision board inside Ikarus. The page loads style.css first.
+   Every rule here starts from an idiom of that file: the glass panel, the Agents row, the Group switch, the toggle, the round close button.
+   The rules up to the mark "product only" are the approved reference docs/design/board/nebula.html, unchanged.
+   Motion is short and soft: a panel and a question fade in, a fill changes in 160 ms, and nothing moves with prefers-reduced-motion.
+   Inside Decisions no text is smaller than 12 px, and no control is smaller than 36 px with a mouse or 44 px with a finger. */
+
+/* the fourth glance chip: no alert colour; its pressed Fleet-Heart glow lives in style.css */
+#g-dz{position:relative}
+body.touch #g-dz::after{content:"";position:absolute;inset:-3px 0} /* the finger gets 44 px, the chip keeps the height of its Ikarus neighbours */
+
+/* Decisions is one panel. Its width is a share of the window that the grip at its edge sets, or the whole screen with the Full screen toggle. */
+/* One colour for the whole panel: the Ikarus glass, denser because long text is read on it. One corner radius, --r, for every control and box in it. */
+#dz{--r:10px;left:16px;top:var(--th);bottom:var(--bh);width:var(--w,calc(50vw - 24px));display:flex;flex-direction:column;container-type:inline-size;--fo:24px;--fot:24px;--ff:40px;--ft:40px;--glow:var(--pglow);--glow-need:radial-gradient(60% 62% at 50% 56%,color-mix(in srgb,var(--c-need) 42%,transparent) 0%,color-mix(in srgb,var(--c-need) 14%,transparent) 42%,transparent 76%)}
+#dz{animation:dz-in .2s ease-out}
+#dz[hidden]{display:flex!important;visibility:hidden;opacity:0;pointer-events:none;animation:none;transition:opacity .14s ease-in,visibility 0s .14s}
+#dz[data-full="1"]{animation-name:dz-full}
+@keyframes dz-in{from{opacity:0;transform:translateY(6px)}}
+@keyframes dz-full{from{opacity:0;transform:scale(.985)}}
+#dz>header{gap:4px;border-bottom:0}
+#dz-title{min-width:0}
+#dz-full i{font-style:normal}
+#dz-close{flex:none}
+.navs{display:flex;align-items:center;gap:0;flex:none}
+.navs .pos{min-width:6.5ch;text-align:center;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* a small control is borderless text with a soft ambient starlight glow when pressed */
+.pill,#dz .srt button{min-height:36px;padding:0 12px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--mute);font-size:13px;white-space:nowrap;flex:none}
+:is(.pill,#dz .srt button,#dz-full,.step):hover:not(:disabled):not([aria-pressed=true]){color:var(--ink);text-shadow:0 0 10px color-mix(in srgb,var(--accent) 70%,transparent)}
+:is(.pill,#dz .srt button)[aria-pressed=true]{background:var(--glow);color:#fff;text-shadow:0 0 12px color-mix(in srgb,var(--accent) 85%,transparent)}
+.pill:disabled{opacity:.35;cursor:default}
+.pill.nv{width:36px;padding:0;font-size:20px;line-height:1;color:var(--ink)}
+/* every plain fill and colour in Decisions changes softly. A light is a gradient and switches at once. */
+#dz :is(button,.opt,textarea,.row),.opt::before,.opt.rk i{transition:background-color .16s,border-color .16s,color .16s,box-shadow .16s,opacity .16s,transform .16s}
+#dz-main{display:flex;min-height:0;flex:1 1 auto}
+#dz-list,#dq{flex-direction:column;min-width:0;min-height:0;flex:1 1 0}
+/* Beside the question the queue has a width of its own. In a narrower panel that width is 0, so the queue slides in and out at the dock width
+   and the question follows it, with no jump. Its content keeps its width and is cut at the edge while it slides. */
+#dz-list{display:flex;flex:0 0 0px;overflow:hidden;visibility:hidden;transition:flex-basis .22s ease-out,visibility 0s .22s}
+#dz-list>*{min-width:min(300px,100cqw)}
+#dq{display:flex}
+#dz[data-view=list] #dz-list{flex:1 1 0;visibility:visible;transition:none}
+#dz[data-view=list] #dq{display:none}
+#dz-body{overflow:auto;min-height:0;flex:1 1 auto;padding:4px 8px 10px;overscroll-behavior:contain}
+#dz-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 8px 0}
+/* the sort switch: two words, and the pressed one has the soft light */
+#dz-tools .srt{display:flex;gap:2px;margin-left:auto;border-radius:var(--r)}
+#dz .grp h3 .gm{font-size:12px}
+/* a queue row is a row of the Agents list: one line of 40 px with the dot, the plot mark, the title, and at the right the number and the wait */
+.qrow{grid-template-columns:10px 14px 1fr auto;border-radius:var(--r)}
+.qrow .n{min-width:0}
+.qrow .s{font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+.qrow .no{color:var(--mute)}
+/* the row of the wait order names its agent above the number, as the group head does in the agent order */
+.qrow .who{display:block;max-width:16ch;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute)}
+.qrow .pm{grid-column:2}
+/* the question in the pane: a light that fades to the right, with no bar and no box */
+.qrow[data-state=gone]{opacity:1} /* a removed question stays readable in the list */
+.qrow[data-state=gone] .n{color:var(--mute);text-decoration:line-through}
+.qrow[aria-current=true]{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 24%,transparent),color-mix(in srgb,var(--accent) 3%,transparent))}
+.qrow[aria-current=true] .no{color:var(--ink)}
+div.qrow:hover{background:none}
+#dz .none{padding:6px;color:var(--mute);font-size:13px}
+
+/* the grip: a bar at the right edge of the panel with a subtle hover seam. Drag it, or use the arrow keys, to set the width. */
+#dz-grip{position:absolute;top:0;bottom:0;right:-24px;width:36px;cursor:col-resize;touch-action:none;outline:none}
+#dz-grip::before{content:"";position:absolute;left:11.5px;top:16px;bottom:16px;width:1px;background:linear-gradient(transparent,color-mix(in srgb,var(--accent) 34%,transparent) 20%,color-mix(in srgb,var(--accent) 34%,transparent) 80%,transparent);opacity:0;transition:opacity .18s}
+#dz-grip::after{content:"";position:absolute;left:10px;top:calc(50% - 26px);width:4px;height:52px;border-radius:2px;background:rgba(190,210,255,.42)}
+#dz-grip:hover::before,#dz-grip:focus-visible::before,body.dz-drag #dz-grip::before{opacity:1}
+#dz-grip:hover::after,#dz-grip:focus-visible::after,body.dz-drag #dz-grip::after{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+#dz[data-full="1"] #dz-grip{display:none}
+body.dz-drag{cursor:col-resize;user-select:none;-webkit-user-select:none}
+
+/* a plot is the small star cluster of the scene in the colour of the plot. A bot is its picture in the light of its frame. */
+.plot{display:inline-flex;align-items:center;gap:5px;color:var(--ink);white-space:nowrap;min-width:0}
+.plot.np{color:var(--mute)}
+.pm{width:14px;height:14px;flex:none;fill:currentColor;filter:drop-shadow(0 0 3px currentColor)}
+.bot{display:inline-flex;align-items:center;gap:7px;font-weight:500;line-height:1.35;color:var(--ink);white-space:nowrap}
+.bot img{width:24px;height:24px;border-radius:50%;object-fit:cover;margin:0;flex:none;box-shadow:0 0 0 1px var(--line)}
+
+/* the question: who asks, the title, the text that scrolls, and the actions that stay at the lower edge */
+#dq-scroll{overflow-y:auto;overflow-x:hidden;min-height:0;flex:1 1 auto;overscroll-behavior:contain;padding:12px 16px 16px;display:grid;gap:12px;grid-auto-rows:max-content;align-content:start;font-size:15px;line-height:1.5;overflow-wrap:break-word}
+#dq-scroll>*{min-width:0}
+/* no line divides the text from the header and the actions: the text thins out at both ends of its area, inside its own padding */
+/* The lower fade is inside the padding at the end of the text. While more text is below, it is as high as two lines, so no line reads as cut. */
+@property --mb{syntax:"<length>";inherits:false;initial-value:16px}
+#dq-scroll{-webkit-mask:linear-gradient(transparent,#000 10px,#000 calc(100% - var(--mb)),transparent);mask:linear-gradient(transparent,#000 10px,#000 calc(100% - var(--mb)),transparent);transition:--mb .16s}
+#dq-scroll.more{--mb:44px}
+#dz-body{-webkit-mask:linear-gradient(#000 calc(100% - 12px),transparent);mask:linear-gradient(#000 calc(100% - 12px),transparent)}
+#dq-foot{padding:10px 16px 12px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+/* one line above the actions says why a button is off, or what the two buttons under it answer */
+.why{font-size:13px;line-height:1.35;color:var(--ink)}
+.why.on{color:var(--c-ok)}
+.tgt{font-size:13px;line-height:1.35;color:var(--mute);overflow-wrap:anywhere}
+#dq-foot:empty{display:none}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.acts .da{flex:1 1 170px;min-width:0}
+.keys{font-size:12px;color:var(--mute);text-align:center}
+/* the bar under the header: the last answer in one place that no view and no scroll hides. It names the question and holds Undo while the answer is held. */
+#dz-bar:empty{display:none}
+.rcpt{position:relative;display:flex;gap:10px;align-items:center;margin:0 8px;padding:6px 6px 6px 12px;border-radius:var(--r);background:linear-gradient(90deg,color-mix(in srgb,var(--c-ok) 12%,transparent),transparent 70%);font-size:13px;line-height:1.35;color:var(--mute)}
+.rcpt b{color:var(--c-ok);flex:none}
+.rcpt strong{color:var(--ink);font-weight:600}
+.rcpt span{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.rcpt small{flex:none;font-size:12px;white-space:nowrap}
+/* the line under a held answer runs out in the 5 s in which Undo works. --el is the time that has passed already, so a new render does not start it again. */
+.rcpt.held::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:2px;border-radius:1px;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 75%,transparent),color-mix(in srgb,var(--accent) 12%,transparent));transform-origin:left;animation:held 5s linear var(--el,0s) both}
+@keyframes held{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+/* a fade never hides text: a new receipt and a new question start readable and only settle into place */
+.rcpt.in{animation:r-in .18s ease-out}
+@keyframes r-in{from{opacity:.7;transform:translateY(-3px)}}
+/* Undo and Show are borderless text controls */
+.rcpt .pill{background:none;color:var(--ink);text-shadow:0 0 10px color-mix(in srgb,var(--accent) 60%,transparent)}
+#dz-bar .rcpt .pill:hover:not(:disabled){color:#fff;text-shadow:0 0 14px var(--accent)}
+.from{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.from .ag{color:var(--ink)}
+.from .qm{margin-left:auto;white-space:nowrap}
+.from .h{display:none}
+#dq h3,#cq h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);font-weight:600}
+#dq .sub,#cq .sub{color:var(--mute);font-size:13px}
+#dq .qt{font-size:19px;font-weight:600;line-height:1.3;outline:none;overflow-wrap:anywhere}
+#dq .st{font-weight:700}
+#dq .st.ok{color:var(--c-ok)}
+#dq .ans{white-space:pre-wrap;overflow-wrap:anywhere}
+#dq .src{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.blk{display:grid;gap:8px;min-width:0}
+.blk>*{min-width:0}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 20px}
+#dq .kv{font-size:14px}
+#dq .kv .k{display:block;color:var(--mute);font-size:13px}
+#dq .kv .v{overflow-wrap:anywhere}
+#dq .cmd{padding:8px 12px;border-radius:var(--r);background:rgba(0,0,0,.34);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+#dq textarea{display:block;width:100%;min-height:40px;padding:8px 12px;border:1px solid transparent;border-radius:var(--r);background:rgba(255,255,255,.06);color:inherit;font:inherit;resize:none;overflow-wrap:anywhere}
+#dq textarea[data-text]{min-height:112px}
+#dq textarea::placeholder{color:var(--mute)}
+#dq textarea:hover{background:rgba(255,255,255,.09)}
+#dq textarea:focus{outline:none;background:rgba(255,255,255,.1);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 60%,transparent),0 0 16px color-mix(in srgb,var(--accent) 55%,transparent)}
+/* keyboard focus on buttons uses the borderless feathered glow with zero outline or box-shadow */
+#dz button:focus-visible{outline:none;box-shadow:none;background:var(--glow);color:#fff;text-shadow:0 0 14px color-mix(in srgb,var(--accent) 85%,transparent)}
+#dq input[type=range]:focus-visible,#dq :is(pre,.tw):focus-visible,.opt:has(input:focus-visible){outline:2px solid color-mix(in srgb,var(--accent) 70%,transparent);outline-offset:1px;box-shadow:0 0 16px color-mix(in srgb,var(--accent) 55%,transparent)}
+.cnt{font-size:12px;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.cnt.warn{color:var(--c-need)}
+/* the card of an agent that asks: a short lead to its question */
+#cq{padding:10px 14px 12px;background:linear-gradient(color-mix(in srgb,var(--c-need) 10%,transparent),transparent);font-size:13px;display:grid;gap:8px}
+
+/* text that an agent wrote: Markdown as text, lists, tables and code. Long words and paths wrap. Code and wide tables scroll sideways inside their own box. */
+.md{display:grid;gap:9px;min-width:0}
+.md>*{min-width:0;margin:0}
+.md h4{font-size:14px;font-weight:700;letter-spacing:.02em;margin-top:4px}
+.md :is(ul,ol){padding-left:22px;display:grid;gap:4px}
+.md li::marker{color:var(--mute)}
+.md blockquote{padding-left:11px;border-left:2px solid var(--line);color:var(--mute)}
+#dq a{color:var(--accent);text-decoration:underline;text-underline-offset:2px;pointer-events:auto;touch-action:manipulation;cursor:pointer}
+#dq code{font:.9em/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.1);overflow-wrap:anywhere;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+/* a glow at an edge of a code block says that more text is on that side. The two covers move with the text and hide the glow at its ends. */
+#dq pre{padding:10px 12px;border-radius:var(--r);background:linear-gradient(90deg,#0a0814 40%,rgba(10,8,20,0)) 0 0/36px 100% no-repeat local,linear-gradient(270deg,#0a0814 40%,rgba(10,8,20,0)) 100% 0/36px 100% no-repeat local,linear-gradient(90deg,color-mix(in srgb,var(--accent) 50%,transparent),transparent) 0 0/12px 100% no-repeat scroll,linear-gradient(270deg,color-mix(in srgb,var(--accent) 50%,transparent),transparent) 100% 0/12px 100% no-repeat scroll,#0a0814;scrollbar-width:thin;scrollbar-color:rgba(190,210,255,.42) transparent;overflow-x:auto;font-size:13px;line-height:1.55;tab-size:2}
+#dq pre code{padding:0;background:none;font-size:inherit;line-height:inherit;white-space:pre;overflow-wrap:normal}
+.tw{overflow-x:auto;border-radius:var(--r)}
+#dq table{width:100%;border-collapse:collapse;font-size:14px}
+#dq th{font-weight:600;font-size:12.5px;color:var(--mute);text-align:left;padding:0 12px 4px 0;white-space:nowrap}
+#dq td{padding:6px 12px 6px 0;vertical-align:top}
+#dq :is(th,td):last-child{padding-right:0}
+
+/* answers: a flat row per option, as a row of the Agents list. The mark at its left says what a press does: a ring chooses one, a square adds one,
+   a disc takes the next rank. A chosen row gets a soft fill and a lit mark. */
+.opts{display:grid;gap:2px}
+.opt{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:42px;padding:6px 10px;border:0;border-radius:var(--r);background:none;text-align:left;font-size:15px;line-height:1.35;cursor:pointer}
+.opt:hover{background:rgba(255,255,255,.06)}
+.opt input{position:absolute;opacity:0;pointer-events:none}
+.opt:not(.rk)::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--mute);display:grid;place-items:center;font-size:12px;font-weight:700;line-height:1;color:#0c091a}
+.opt:has(input[type=checkbox])::before{border-radius:4px}
+.opt:hover::before{border-color:var(--ink)}
+.opt:has(input:checked)::before{content:"✓";border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px color-mix(in srgb,var(--accent) 70%,transparent)}
+.opt span{flex:1;min-width:0}
+.opt em,.ends em{font-style:normal;font-size:12px;color:var(--c-model);white-space:nowrap}
+.opt kbd{flex:none;min-width:14px;font:12px/1.4 var(--font);color:var(--mute);text-align:center}
+.opt i{display:none;flex:none;font-style:normal}
+.opt.rk i{display:grid;place-items:center;width:22px;height:22px;margin:0 -2px;border-radius:50%;border:1.5px solid var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.opt.rk.on i{border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px color-mix(in srgb,var(--accent) 70%,transparent);color:#0c091a;font-weight:700}
+:is(.opt:has(input:checked),.opt.rk.on){background:color-mix(in srgb,var(--accent) 15%,transparent);color:#fff}
+
+/* a number: the glance number, round steps, a bar with a thumb that a finger can take */
+.num{display:grid;gap:6px}
+.read{display:flex;align-items:center;gap:8px}
+.read .cap{flex:1;color:var(--mute);font-size:13px}
+.read b{min-width:2.4ch;text-align:center;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.read b.unset{min-width:0;font-size:13px;font-weight:400;color:var(--mute)}
+.step{width:36px;height:36px;border:0;border-radius:0;background:none;box-shadow:none;font-size:18px;line-height:1;color:var(--ink)}
+.step:hover{color:#fff;text-shadow:0 0 12px var(--accent)}
+.ends{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+/* --thumb is the disc that shows and --hit is the part that takes the pointer. The fill of the track ends at the middle of the disc. */
+input[type=range],.dual{--thumb:22px;--hit:var(--thumb)}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:36px;margin:0;background:none;cursor:pointer;--disc:radial-gradient(circle,#0c091a calc(var(--thumb)/2 - 2px),var(--ring,var(--accent)) calc(var(--thumb)/2 - 1.5px) calc(var(--thumb)/2),transparent calc(var(--thumb)/2 + .5px))}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent) calc(var(--hit)/2 + (100% - var(--hit))*var(--p,0)/100),rgba(255,255,255,.16) 0)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent) calc(var(--hit)/2 + (100% - var(--hit))*var(--p,0)/100),rgba(255,255,255,.16) 0)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:var(--hit);height:var(--hit);margin-top:calc(2px - var(--hit)/2);border:0;border-radius:50%;background:var(--disc)}
+input[type=range]::-moz-range-thumb{width:var(--hit);height:var(--hit);border:0;border-radius:50%;background:var(--disc)}
+input[type=range].unset{--ring:var(--mute)}
+.dual{position:relative;height:36px}
+.dual::before{content:"";position:absolute;left:0;right:0;top:16px;height:4px;border-radius:2px;background:linear-gradient(90deg,rgba(255,255,255,.16) calc(var(--hit)/2 + (100% - var(--hit))*var(--a)/100),var(--accent) 0 calc(var(--hit)/2 + (100% - var(--hit))*var(--b)/100),rgba(255,255,255,.16) 0)}
+.dual input{position:absolute;inset:0;pointer-events:none}
+.dual input::-webkit-slider-runnable-track{background:none}
+.dual input::-moz-range-track{background:none}
+.dual input::-webkit-slider-thumb{pointer-events:auto}
+.dual input::-moz-range-thumb{pointer-events:auto}
+
+/* actions. Only the button that sends has the accent fill and a soft light. The approval takes the amber of the "need you" chip.
+   A button that waits a moment after the last send, or that waits for the owner on a new question, keeps its look and is dim. */
+.da{width:100%;min-height:44px;padding:8px 16px;border:0;border-radius:0;background:none;box-shadow:none;font-size:15px;line-height:1.3;overflow-wrap:anywhere;text-wrap:balance} /* a long label wraps: the owner reads the whole answer on the button that sends it */
+.da .v{font-weight:400;opacity:.78}
+.da:hover:not(:disabled){color:#fff;text-shadow:0 0 12px color-mix(in srgb,var(--accent) 75%,transparent)}
+/* Send is a feathered starlight glow with zero border or box edge. A locked Send has no light, so on and off differ at a glance. */
+.da.go:is(:not(:disabled),[data-hold]){background:var(--glow);color:#fff;font-weight:600;text-shadow:0 0 14px color-mix(in srgb,var(--accent) 85%,transparent)}
+.da.go:hover:not(:disabled):not([aria-disabled]){background:var(--glow);filter:brightness(1.25)}
+.da.go[data-lock]{background:none;text-shadow:none}
+.da.need{background:var(--glow-need);color:var(--ink);font-weight:600;text-shadow:0 0 14px color-mix(in srgb,var(--c-need) 85%,transparent)}
+.da.need:hover:not(:disabled):not([aria-disabled]){background:var(--glow-need);filter:brightness(1.25)}
+.da:active:not(:disabled):not([aria-disabled]){transform:scale(.985)}
+.da:disabled{color:var(--mute);cursor:default}
+.da:is([data-hold],[data-lock]){opacity:.5;cursor:default}
+/* the moment Send switches on, its light comes up once */
+.da.lit{animation:lit .5s ease-out}
+@keyframes lit{from{background-color:color-mix(in srgb,var(--accent) 60%,transparent)}}
+/* a new question settles into place. It is readable from its first frame. */
+#dq-scroll.in>*{animation:q-in .2s ease-out}
+@keyframes q-in{from{opacity:.7;transform:translateY(4px)}}
+@media (prefers-reduced-motion:reduce){
+ #dz,#dz *,#dz *::before,#dz *::after{animation:none!important;transition:none!important}
+ .rcpt.held::after{display:none}
+}
+
+/* the keys show only where a keyboard is likely */
+body.touch :is(.keys,.opt kbd){display:none}
+
+/* a narrow panel keeps a compact Decisions title visible while shortening Full screen to Full */
+@container (max-width:479px){
+ #dz-title{font-size:13.5px}
+ #dz-title .dz-cnt{display:none}
+ .navs .pos{min-width:4.8ch;font-size:12px}
+ #dz-full i{display:none}
+}
+/* The queue stands beside the question only where the question keeps its width: the queue takes 300 px and the question keeps 540 px or more.
+   A narrower panel has the question alone, and the Queue button shows the queue in its place. */
+@container (min-width:840px){
+ #dz[data-view] #dz-list{flex:0 0 300px;visibility:visible;transition:flex-basis .22s ease-out}
+ /* A shade and no line divides the queue from the question. It thins out to the right and at both ends. */
+ #dz[data-view] #dq{display:flex;background:radial-gradient(ellipse 34px 46% at 0 50%,rgba(150,170,255,.11),transparent)}
+ #dz-queue{display:none}
+}
+@container (min-width:1100px){
+ #dz[data-view] #dz-list{flex-basis:340px}
+ #dq-scroll,#dq-foot{padding-left:max(16px,calc(50% - 400px));padding-right:max(16px,calc(50% - 400px))}
+}
+#dz[data-full="1"] #dq-scroll{font-size:16px}
+#dz[data-full="1"] #dq .qt{font-size:22px}
+#dz[data-full="1"] #dq .sub{font-size:14px}
+#dz[data-full="1"] .opt{font-size:16px;min-height:44px}
+/* a finger: larger controls, on a phone and on a tablet */
+body.touch #dq a{padding:2px 0}
+body.touch :is(#dz .srt button,.pill){min-height:44px;font-size:14px}
+body.touch .qrow{min-height:48px}
+body.touch #dq textarea{min-height:48px}
+body.touch .pill.nv{width:44px}
+body.touch :is(#dz-full,.step){min-height:44px}
+body.touch .step{width:44px;height:44px}
+body.touch #dz-close{width:44px;height:44px}
+body.touch .opt{min-height:48px}
+body.touch .da{min-height:48px}
+/* a finger on the track scrolls the pane and sets nothing: only the disc takes it, with 44 px */
+body.touch :is(input[type=range],.dual){--thumb:28px;--hit:44px}
+body.touch input[type=range]{height:44px;touch-action:pan-y;pointer-events:none}
+body.touch input[type=range]::-webkit-slider-thumb{pointer-events:auto}
+body.touch input[type=range]::-moz-range-thumb{pointer-events:auto}
+body.touch .dual{height:44px}
+body.touch .dual::before{top:20px}
+body.touch #dz-grip{right:-30px;width:44px}
+body.touch #dz-grip::after{left:12px}
+@media (max-width:719px){
+ #glance button{padding:4px 2px;gap:4px}
+ /* half: a sheet over the lower part, also over the Ikarus controls, with the scene above it. Full: the whole screen. */
+ #dz{left:calc(var(--sal) + 8px);right:calc(var(--sar) + 8px);width:auto;top:auto;bottom:calc(var(--sab) + 8px);height:var(--sh,calc(56dvh - 8px));--fo:8px;--fot:22px;--ff:14px;--ft:38px}
+ /* the sheet lies over the Ikarus legend and controls: they are out of reach there, so they are not drawn through it */
+ body.dz-half #bottom{visibility:hidden}
+ #dz[data-full="1"]{padding:var(--sat) var(--sar) var(--sab) var(--sal)}
+ #dz>header{padding:4px 6px 6px 10px;gap:4px}
+ #dz-grip{display:none}
+ #dz .srt button,.pill{min-height:44px;font-size:14px}
+ .pill.nv{width:44px}
+ #dz-full{min-height:44px;font-size:14px}
+ #dz-close{width:44px;height:44px}
+ .qrow{min-height:48px}
+ .qrow .n{font-size:14px}
+ .qrow .s{font-size:13px}
+ #dq-scroll{font-size:16px;padding:10px 14px 14px;gap:10px}
+ #dq .qt{font-size:19px}
+ #dq .sub,#dq table,#dq .kv,.rcpt,.from,.why{font-size:14px}
+ .rcpt{padding:4px 6px 4px 12px}
+ .rcpt.held span{-webkit-line-clamp:3}
+ .rcpt small{font-size:13px}
+ #dq th,.opt em,.ends em,.cnt,#dq h3{font-size:13px}
+ #dz[data-full="1"] #dq-scroll{font-size:17px}
+ #dq-foot{padding:8px 14px 10px}
+ .keys,.opt kbd,.from .w{display:none}
+ .from .h{display:inline}
+ .opt{min-height:48px;font-size:16px}
+ .da{min-height:48px;font-size:16px}
+ .step{width:44px;height:44px}
+ input[type=range],.dual{--thumb:28px}
+ input[type=range]{height:44px}
+ .dual{height:44px}
+ .dual::before{top:20px}
+ #dq textarea{font-size:16px;min-height:48px}
+ /* the half sheet is short: the recommendation comes first, then the context, and the answer follows them. So the owner reads before the options.
+    The send button stays in view at the lower edge, and it is off on a new question until the owner acts. */
+ #dz:not([data-full="1"]) .b-rec{order:1}
+ #dz:not([data-full="1"]) .b-ctx{order:2}
+ #dz:not([data-full="1"]) .b-tab{order:3}
+ #dz:not([data-full="1"]) .b-ans{order:4}
+ #dz:not([data-full="1"]) .src{order:5}
+ #dz:not([data-full="1"]) .facts{grid-template-columns:1fr 1fr;gap:2px 14px}
+}
+
+/* ---- product only: what the reference does not show */
+/* A queue title takes two lines on the phone and in the dock. The operator decided this with the approval. */
+@container (min-width:840px){.qrow .n{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
+@media (max-width:719px){.qrow .n{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
+/* a question can carry up to three actions, each with its own target, command and text */
+.act{display:grid;gap:8px}
+.act+.act{margin-top:14px}
+.act .txt{white-space:pre-wrap;overflow-wrap:anywhere}
+/* an answer that the board did not store */
+#dq .st.fail,.rcpt.fail b{color:var(--c-need)}
+.rcpt.fail{background:linear-gradient(90deg,color-mix(in srgb,var(--c-need) 12%,transparent),transparent 70%)}
+/* long unbroken text breaks inside the question and options instead of pushing #dq-scroll wide */
+#dq-scroll,.blk,.md,.md :is(ul,ol),.opts,.act{grid-template-columns:minmax(0,1fr);min-width:0}
+.md li,.opt{min-width:0}
+#dq-scroll,.opt span{overflow-wrap:anywhere}
+.da.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-wrap:nowrap}

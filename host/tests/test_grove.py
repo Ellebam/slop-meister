@@ -99,23 +99,23 @@ def test_tailnet_policy_admits_only_selected_sources_and_refuses_backends():
         {
             "action": "accept",
             "src": ["operator@example.invalid", "tag:workstation"],
-            "dst": ["tag:agent-host:443,8443,8445"],
+            "dst": ["tag:agent-host:443,8443,8444,8445"],
         }
     ]
     refused = next(case for case in policy["tests"] if case["src"] == "other@example.invalid")
     assert set(refused["deny"]) == {
-        f"tag:agent-host:{port}" for port in (443, 8443, 8445, 8123, 8769)
+        f"tag:agent-host:{port}" for port in (443, 8443, 8444, 8445, 8123, 8769, 8790)
     }
     for case in policy["tests"]:
-        assert {"tag:agent-host:8123", "tag:agent-host:8769"} <= set(case["deny"])
+        backends = {"tag:agent-host:8123", "tag:agent-host:8769", "tag:agent-host:8790"}
+        assert backends <= set(case["deny"])
 
 
 @pytest.mark.parametrize(
     "paths,module",
     [
         ("GROVE_ARCHIVE_PATHS", "bloom"),
-        ("BOARD_ARCHIVE_PATHS", "board"),
-        ("BOARD_ARCHIVE_PATHS", "board_service"),
+        ("BOARD_ARCHIVE_PATHS", "decision_board.cli"),
     ],
 )
 def test_each_runtime_archive_holds_every_module_its_entry_imports(tmp_path, paths, module):

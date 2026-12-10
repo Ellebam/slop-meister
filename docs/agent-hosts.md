@@ -69,11 +69,21 @@ Each workstation keeps its tier-one and tier-two tokens and Home Assistant route
 
 - `bots`: the single machine hosting your [Orca bots](orca.md#bots), so peer mail from any machine reaches them.
 - `board`: the single Linux machine hosting the optional [decision board](board.md).
+- `ikarus`: the single Linux machine hosting [Ikarus](../host/ikarus/README.md), the live page of your agent sessions.
 - `agent_hosts`: machines targeted by Home Assistant and Grove deployments.
 
 Declare each optional part group under `all` or at the top level (not both), with at most one machine per part group. Omitting a group (or having no hosts file) simply marks that optional part as not set up. On a single machine, point groups at that machine with `"ansible_connection": "local"`.
 
 Keep `~/.config/slopmeister/hosts.json` and `~/.config/slopmeister/host` at mode `600` in an owner-only folder. A client refuses a hosts file (or an alias file once the hosts file names a machine for the part) that another account can write or replace through any folder or symlink from home, a damaged or non-regular file, a broken link, a part group with more than one machine, or a nested group. `task host:board:deploy` uses the same reader and also refuses when another account can write or replace its settings file, the `host_vars` and `group_vars` folders beside the hosts file, or any link or folder above them. Never silently treat an unsafe file as "not set up". Keep real hostnames and logins out of Git.
+
+## Ikarus on one machine or two
+
+Ikarus has a collector on each machine that runs agents and one viewer that serves the page. Put the Linux machine that serves the page in the group `ikarus`.
+
+- **One machine.** The same Linux machine runs agents, the collector and the viewer, and nothing crosses the network. `task host:ikarus:deploy` installs both, and `ikarus_senders` stays empty.
+- **Two machines.** The Linux machine runs the viewer, and a Mac runs its own collector that sends to it over SSH. Make a key on the Mac with `ssh-keygen -t ed25519 -f ~/.ssh/ikarus-sender -N ''`. List the Mac in `ikarus_senders` with a short lowercase name, that public key and the Mac's tailnet address, set `ikarus_send_target` to the viewer machine's login and put its SSH host key in the `ikarus_known_hosts` file beside the settings. Deploy again, then run `task host:ikarus:mac:install HOST_SETTINGS=/absolute/settings.yml` on the Mac. The viewer machine accepts that key only from that address and only to hand over a snapshot. To stop a Mac sending, remove it from `ikarus_senders` and its line from `~/.ssh/authorized_keys` on the viewer machine, because the deploy refuses a receiver line whose key is no longer listed.
+
+A Linux machine that only runs agents cannot send to a viewer on another machine yet. Only a Mac can be the second machine.
 
 ## Grove
 

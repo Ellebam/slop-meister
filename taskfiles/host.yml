@@ -8,11 +8,13 @@ vars:
     slopmeister/session/hosts.py slopmeister/session/launch_identity.py
   BOARD_ARCHIVE_PATHS: >-
     slopmeister/__init__.py slopmeister/session/__init__.py
-    slopmeister/session/board.py slopmeister/session/board_actions.py
-    slopmeister/session/board_service.py slopmeister/session/board_store.py
-    slopmeister/session/board_style.py slopmeister/session/board_web.py
-    slopmeister/session/hosts.py slopmeister/session/launch_identity.py
-    slopmeister/session/remote_ssh.py
+    slopmeister/session/decision_board/__init__.py
+    slopmeister/session/decision_board/action_commands.py
+    slopmeister/session/decision_board/actions.py slopmeister/session/decision_board/answers.py
+    slopmeister/session/decision_board/cli.py slopmeister/session/decision_board/local.py
+    slopmeister/session/decision_board/local_page.py slopmeister/session/decision_board/notice.py
+    slopmeister/session/decision_board/service.py slopmeister/session/decision_board/store.py
+    slopmeister/session/decision_board/validation.py slopmeister/session/decision_board/web.py
 
 env:
   GROVE_ARCHIVE_PATHS: '{{.GROVE_ARCHIVE_PATHS}}'
@@ -45,6 +47,9 @@ tasks:
         unset PYTEST_ADDOPTS
         uv run --locked --group host pytest -q host/tests
       - npm --prefix host test
+      - for file in host/ikarus/*.mjs; do node --check "$file"; done
+      # The real-board test starts the decision board from this checkout.
+      - CI=true IKARUS_BOARD_SOURCE="$PWD" node --test host/ikarus/*.test.mjs
 
   ha:check:
     desc: Validate authored configuration in the pinned isolated Home Assistant image
@@ -243,135 +248,14 @@ tasks:
   board:deploy:
     desc: Install a reviewed decision board runtime, its notifier and its private HTTPS route
     cmds:
-      - |
-        bash -eu <<'DEPLOY'
-        : "${HOST_INVENTORY:?Set HOST_INVENTORY to your hosts file}"
-        : "${HOST_SETTINGS:?Set HOST_SETTINGS to your non-secret settings file}"
-        unset TAR_OPTIONS
-        revision=$(git rev-parse --verify --end-of-options "$HOST_REVISION^{commit}")
-        set -- host taskfiles Taskfile.yml pyproject.toml uv.lock uv.toml .python-version
-        git diff --quiet --no-ext-diff "$revision" -- "$@" &&
-          git diff --cached --quiet --no-ext-diff "$revision" -- "$@" || {
-            echo 'Host deployment inputs must match HOST_REVISION' >&2; exit 1;
-          }
-        # Ansible also loads variable files that Git ignores, beside the playbooks and in the roles.
-        untracked=$(git ls-files --others --exclude-standard -- "$@"
-          git ls-files --others -- host/ansible)
-        test -z "$untracked" || {
-          echo 'Host deployment inputs must match HOST_REVISION; untracked input found' >&2; exit 1;
-        }
-        mkdir -p host/.scratch
-        scratch=$(mktemp -d "$PWD/host/.scratch/board.XXXXXXXX")
-        trap 'rm -rf "$scratch"' EXIT
-        read -r -a archive_paths <<< "$BOARD_ARCHIVE_PATHS"
-        git archive --format=tar "$revision" -- "${archive_paths[@]}" > "$scratch/runtime.tar"
-        checksum=$(sha256sum "$scratch/runtime.tar" | cut -d ' ' -f 1)
-        # The play escalates as root, so the client's own reader picks its one machine and Ansible
-        # targets only that machine, from the bytes the reader checked.
-        tar -xf "$scratch/runtime.tar" -C "$scratch" slopmeister/session/hosts.py
-        # Ansible reads host_vars and group_vars beside its inventory, so the checked copy stays there.
-        # Another account that could change or replace the settings, the hosts file, those variables
-        # or a folder above them could choose the machine of the root play.
-        checked=$(python3 - "$HOST_INVENTORY" "$HOST_SETTINGS" "$scratch/settings.yml" \
-          "$scratch/slopmeister/session/hosts.py" <<'PYTHON'
-        import grp, os, pwd, runpy, stat, sys, tempfile
-        inventory, settings, copy, reader = sys.argv[1:5]
-        # Ansible looks beside the folder the kernel opens, so a link followed by .. is resolved first.
-        folder = os.path.realpath(os.path.dirname(os.path.join(os.getcwd(), inventory)))
-        me = pwd.getpwuid(os.getuid()).pw_name
+      - >-
+        bash host/deploy.sh board host/ansible/playbooks/decision-board.yml
+        decision_board decision_board_host {{.BOARD_ARCHIVE_PATHS}}
 
-        def others(gid):
-            # Group write is safe in a user's private group, which holds no other account.
-            try:
-                members = set(grp.getgrgid(gid).gr_mem)
-            except KeyError:
-                return True
-            members |= {user.pw_name for user in pwd.getpwall() if user.pw_gid == gid}
-            return bool(members - {me})
-
-        def verify(path, last):
-            info = os.lstat(path)
-            shared = info.st_mode & 0o002 or info.st_mode & 0o020 and others(info.st_gid)
-            # Others cannot rename what they do not own in a sticky folder above an input.
-            if stat.S_ISLNK(info.st_mode) or not last and info.st_mode & stat.S_ISVTX:
-                shared = False
-            if info.st_uid not in (os.getuid(), 0) or shared:
-                sys.exit(f"board:deploy: FAIL another account can write {path}, see docs/agent-hosts.md")
-            return info
-
-        def check(item):
-            # Resolve the path as the kernel does, so each folder and link on the way is checked.
-            pending = os.path.join(os.getcwd(), item).split("/")
-            current, hops = "/", 0
-            verify(current, False)
-            while pending:
-                part = pending.pop(0)
-                if part in ("", "."):
-                    continue
-                if part == "..":
-                    current = os.path.dirname(current)
-                    continue
-                path = os.path.join(current, part)
-                if not stat.S_ISLNK(verify(path, not any(p not in ("", ".") for p in pending)).st_mode):
-                    current = path
-                    continue
-                hops += 1
-                if hops > 40:
-                    raise OSError(f"too many links in {item}")
-                target = os.readlink(path)
-                pending = target.split("/") + pending
-                if target.startswith("/"):
-                    current = "/"
-
-        try:
-            for item in (inventory, settings, folder):
-                check(item)
-            def fail(error):
-                raise error
-
-            for part in ("host_vars", "group_vars"):
-                variables = os.path.join(folder, part)
-                # A link without a target is checked too, since another account may create its target.
-                if not os.path.lexists(variables):
-                    continue
-                check(variables)
-                for top, _, files in os.walk(variables, onerror=fail, followlinks=True):
-                    for item in (top, *(os.path.join(top, name) for name in files)):
-                        check(item)
-            # Ansible folds .. before it follows a link, so it reads a private copy of the checked bytes.
-            # The reviewed reader opens only a regular file, since a named pipe would hold the deploy.
-            with runpy.run_path(reader)["regular"](settings) as source, open(copy, "xb") as target:
-                target.write(source.read())
-            handle, path = tempfile.mkstemp(".json", ".decision-board-hosts.", folder)
-        except (OSError, ValueError) as error:
-            sys.exit(f"board:deploy: FAIL {error}")
-        os.close(handle)
-        print(path)
-        PYTHON
-        )
-        trap 'rm -rf "$scratch" "$checked"' EXIT
-        alias=$(python3 - "$scratch/slopmeister/session/hosts.py" "$HOST_INVENTORY" "$checked" <<'PYTHON'
-        import runpy, sys
-        from pathlib import Path
-        try:
-            found = runpy.run_path(sys.argv[1])["named"](Path(sys.argv[2]), "board", Path(sys.argv[3]))
-        except (OSError, ValueError) as error:
-            sys.exit(f"board:deploy: FAIL {error}")
-        if found is None:
-            sys.exit("board:deploy: FAIL the hosts file names no machine for the board")
-        print(found)
-        PYTHON
-        )
-        # JSON keeps a checkout path with spaces in one value, where key=value would split it.
-        payload=$(python3 -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' \
-          decision_board_archive "$scratch/runtime.tar" decision_board_archive_sha256 "$checksum" \
-          decision_board_host "$alias")
-        # Where Ansible reads the file differently from the reader, it selects no machine and fails.
-        # A file it cannot parse would otherwise leave only its implicit localhost.
-        ANSIBLE_HOST_PATTERN_MISMATCH=error ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=true \
-          uv run --locked --group host ansible-playbook -i "$checked" \
-            -e "@$scratch/settings.yml" -e "$payload" host/ansible/playbooks/decision-board.yml
-        DEPLOY
+  ikarus:deploy:
+    desc: Install and start a reviewed Ikarus release, its collector and its private HTTPS route
+    cmds:
+      - bash host/deploy.sh ikarus host/ansible/playbooks/ikarus.yml ikarus ikarus_target host/ikarus
 
   board:doctor:
     desc: Check reviewed decision board snapshot bytes, both units and the agent socket on its Linux host
@@ -443,3 +327,102 @@ tasks:
         printf '%s\n' "$reply" | grep -Eq '^\{"pending": \[.*\]\}$' || refuse 'the agent socket did not answer'
         printf 'board:doctor: snapshot %s matches HOST_REVISION; units and agent socket checks passed\n' "$checksum"
         DOCTOR
+
+  ikarus:doctor:
+    desc: Check that the running Ikarus viewer serves the reviewed release with unchanged files, on its Linux host
+    env:
+      IKARUS_NODE: '{{.IKARUS_NODE | default "node"}}'
+    cmds:
+      - |
+        bash -eu <<'DOCTOR'
+        refuse() { printf 'ikarus:doctor: FAIL %s\n' "$1" >&2; exit 1; }
+        [ "$(uname -s)" = Linux ] || refuse 'prerequisite: run on the Ikarus Linux host'
+        for unit in ikarus.service ikarus-collector.service; do
+          [ "$(systemctl show "$unit" -p LoadState --value)" = loaded ] ||
+            refuse "prerequisite: $unit is not installed"
+          systemctl is-active --quiet "$unit" || refuse "$unit is inactive"
+        done
+        revision=$(git rev-parse --verify --end-of-options "$HOST_REVISION^{commit}")
+        # The viewer's files are compared with this checkout's, so the checkout must hold the reviewed release.
+        git diff --quiet --no-ext-diff "$revision" -- host/ikarus || refuse 'host/ikarus differs from HOST_REVISION'
+        "$IKARUS_NODE" host/ikarus/manage.mjs doctor "$revision" ||
+          refuse 'the viewer does not serve HOST_REVISION with unchanged files'
+        DOCTOR
+
+  ikarus:mac:install:
+    desc: Install and start the Ikarus sender on this Mac from the reviewed checkout
+    preconditions:
+      - sh: test "$(uname -s)" = Darwin
+        msg: Install the Ikarus sender on the Mac.
+      - sh: '! launchctl print "gui/$(id -u)/local.ikarus" >/dev/null 2>&1'
+        msg: Inspect and unload the existing Ikarus sender before replacement.
+      - sh: test -z "$(git status --porcelain --untracked-files=all -- host/ikarus)"
+        msg: Commit the reviewed sender before installing it on the Mac.
+    cmds:
+      - |
+        : "${HOST_SETTINGS:?Set HOST_SETTINGS to your non-secret settings file}"
+        uv run --locked --group host python - "$HOST_SETTINGS" <<'INSTALL'
+        import json
+        import os
+        from pathlib import Path
+        import plistlib
+        import re
+        import shutil
+        import stat
+        import subprocess
+        import sys
+
+        import yaml
+
+        os.umask(0o077)
+        # The settings the play installs on the viewer machine also name this Mac's sender and its target.
+        settings_path = Path(sys.argv[1])
+        settings = yaml.safe_load(settings_path.read_text())
+        source = Path('host/ikarus')
+        key = Path.home() / '.ssh/ikarus-sender'
+        info = key.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise SystemExit('Sender key must be a private regular file owned by this user')
+        public_path = key.with_suffix('.pub')
+        public_info = public_path.lstat()
+        if not stat.S_ISREG(public_info.st_mode) or public_info.st_uid != os.getuid() or public_info.st_size > 8192:
+            raise SystemExit('Sender public key must be an owned regular file')
+        public = ' '.join(public_path.read_text().split()[:2])
+        derived = subprocess.check_output(
+            ['/usr/bin/ssh-keygen', '-y', '-P', '', '-f', str(key)], timeout=5, stdin=subprocess.DEVNULL, text=True
+        )
+        if public != ' '.join(derived.split()[:2]):
+            raise SystemExit('Sender public and private identities differ')
+        # The viewer machine admits only listed keys, each under its own name, so the name comes from the list.
+        names = [item['name'] for item in settings.get('ikarus_senders') or [] if item.get('key') == public]
+        if len(names) != 1 or not re.fullmatch(r'[a-z][a-z0-9-]{0,30}', names[0]):
+            raise SystemExit('List this Mac in ikarus_senders with its sender public key and a short lowercase name')
+        known_hosts = settings_path.parent / settings['ikarus_known_hosts']
+        if not stat.S_ISREG(known_hosts.lstat().st_mode):
+            raise SystemExit('ikarus_known_hosts must name a regular file beside the settings')
+        root = Path.home() / 'Library/Application Support/Ikarus'
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for path in source.glob('*.mjs'):
+            if not path.name.endswith('.test.mjs'):
+                shutil.copyfile(path, root / path.name)
+        shutil.copyfile(source / 'sender.sh', root / 'sender.sh')
+        shutil.copyfile(known_hosts, root / 'known_hosts')
+        (root / 'sender.pub').write_text(public + '\n')
+        (root / 'REVISION').write_text(subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True))
+        job = plistlib.loads((source / 'local.ikarus.plist').read_bytes())
+        job['ProgramArguments'][1] = str(root / 'sender.sh')
+        for name in ('StandardOutPath', 'StandardErrorPath'):
+            job[name] = job[name].replace('REPLACE_HOME', str(Path.home()))
+        job['EnvironmentVariables'] |= {
+            'IKARUS_HOST': names[0],
+            'IKARUS_SLOPMEISTER': str(Path.home() / settings['ikarus_slopmeister_path']),
+            'IKARUS_SEND_TARGET': settings['ikarus_send_target'],
+            'IKARUS_SEND_HOST_KEY_ALIAS': settings.get('ikarus_send_host_key_alias', ''),
+            'IKARUS_DISPATCHER': settings.get('ikarus_dispatcher', ''),
+            'IKARUS_LABELS': json.dumps(settings.get('ikarus_labels', {}), separators=(',', ':')),
+        }
+        target = Path.home() / 'Library/LaunchAgents/local.ikarus.plist'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(plistlib.dumps(job))
+        INSTALL
+        launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.ikarus.plist"

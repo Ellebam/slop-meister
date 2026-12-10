@@ -1,46 +1,62 @@
 # Decision board
 
-The decision board is one private page where the operator sees open agent questions and answers each once, also from the phone. It is an optional part of a setup, and an Ikarus app for answering questions comes in a later release. Where it is set up, it is the first route for every question a session owes the operator, in every plot. Chat stays the route for a decision the board cannot grant and when a board command fails. Where no board is set up, the global question rule applies. The [board skill](../src/skills/board/SKILL.md) owns what a session does with the board and its commands. The [host guide](../host/README.md#decision-board) owns the deployment commands. This page owns the contract between them.
+The decision board is a small store of open agent questions, which the operator answers once each. Where a board runs, it is the first route for every question a session owes the operator, in every plot. Chat stays the route for a decision the board cannot grant and for the moment no board takes a question. The [board skill](../src/skills/board/SKILL.md) owns what a session does with the board and its commands. The [host guide](../host/README.md#decision-board) owns the deployment of a remote board. This page owns the contract between them.
+
+## Modes
+
+The board runs in one of two modes, with the same code and the same SQLite store layout.
+
+- `local` is a board on this machine for its one user, with no Tailscale and no sudo, on macOS and Linux. It listens on `127.0.0.1` only and serves its own answer page at `http://127.0.0.1:8447/` by default. It has no notifier, so a session picks up an answer by its number on its own. This is the default on a machine without a remote board.
+- `remote` is the board on one Linux machine of your [hosts file](agent-hosts.md#the-hosts-file). The operator answers in Ikarus Decisions on the phone or the computer over Tailscale. [Ikarus](../host/ikarus/README.md) is the optional live page of your agent sessions, and Decisions is its view of the open board questions. The board's own address answers with one line that points to Ikarus Decisions.
+
+The setting `~/.config/slopmeister/board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
+
+```json
+{"mode": "local", "port": 8447, "actions": false, "ikarus_origins": "http://127.0.0.1:8790"}
+```
+
+Without the file or its `mode`, the mode is `remote` when the hosts file names a machine in its group `board`, and `local` otherwise. `port` moves the local board. `actions` turns on [action buttons](board-actions.md) for the local board, and it stays off by default. The local board's Host and Origin checks stop other web pages, not local programs. Any process of this user, an agent session included, can send a forged Origin and press its own button, and pickup then reports that press as `local`. Turn `actions` on only where no agent session runs as this user. `ikarus_origins` lists more addresses that may answer, see [board data routes](board-data.md).
+
+`task board:start`, `task board:status` and `task board:stop` start, show and stop the local board. It keeps its store and its agent socket in `${XDG_STATE_HOME:-~/.local/state}/slopmeister/board/`, which only the user can open. Every local account can reach `127.0.0.1`, so use local mode on a machine with one user.
+
+## Fallback order
+
+A question goes to the remote board first, then to the local board, then to chat. Only `post` moves on, and only when it cannot reach the remote board. Over SSH it first sends a `list`, which stores nothing, because SSH reports a dropped connection after a stored post the same way as an unreachable machine. A post that drops after a reached `list` is tried once more and never moves, and the board returns the stored number for the same question of the same Run. After two drops, `post` fails and says to run it again with `--board remote`. A refusal stays a refusal.
+
+`post` prints `"board": "remote"` or `"board": "local"` with the number. Record that board next to each question number in the task notes. Each board issues its own numbers, so `pickup` and `withdraw` need `--board remote` or `--board local`, the board that issued the number. `list` takes the same flag and reads the configured mode without it. The two boards are never synced. When no board takes the question, `post` fails and the session asks in chat.
 
 ## How a question travels
 
-1. A Claude Code, Codex, or `agy` session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session plot. It gets a number and belongs to the asking Orca Run, the task's mailbox. A number is never issued twice.
-2. The operator opens the board address. The page lists open questions, newest first, with the name of each plot and one of 24 colours derived from that name. A post from a checkout without a session plot has a neutral card. The first submit stores the answer and returns to the board at `/?saved=<number>`, which shows "Answer to 7 saved" above the next open question. A later submit changes nothing and gets an "already answered" page.
-3. The notifier mails the question number through Orca. On the board's machine it addresses the asking Run directly. For a question from another machine it looks up the Run's current coordinator in that machine's paired Orca environment before sending. The mail never carries the answer. If the mail fails, the board tries again after five minutes, and the answer stays available meanwhile.
+1. A Claude Code, Codex or `agy` session posts one question with the same command. A question has a title, context, a recommendation and up to six options. The delivered command supplies its session plot. It gets a number and belongs to the asking Orca Run, the task's mailbox, on the asking machine. A number is never issued twice.
+2. The operator opens Ikarus Decisions, or the local board's page in local mode. It shows the open questions, newest first, with each plot, through the [board data routes](board-data.md). The first answer is stored. A later answer changes nothing and gets the outcome `taken`.
+3. In remote mode, the notifier mails the question number through Orca. On the board's machine it addresses the asking Run directly. For a question from another machine it looks up the Run's current coordinator in that machine's paired Orca environment before sending. The mail never carries the answer. If the mail fails, the board tries again after five minutes, and the answer stays available meanwhile.
 4. The asking session picks up the answer by its number. Ordinary pickup prints the answer first and removes the question and the answer afterwards, so a lost reply can be repeated. The board keeps no history.
 5. A session withdraws a question the operator answered in chat or that no longer applies. The board refuses to withdraw a question that already has an answer, so an answer given while the session decides is never lost. The session picks that question up instead. No command edits a question, so a question cannot change while the operator reads it. To change one, the session withdraws it and posts a new one.
+6. The operator can remove an open question in Ikarus Decisions or on the local page, see [who can do what](#who-can-do-what). The question no longer counts as open, and the notifier mails the asking Run as it does for an answer. The Run's next `pickup` prints that the operator removed the question, exits with status 1 and deletes it, and `list` shows it as `removed`. A removal carries no answer, so the session drops the question and posts a new one only if it still needs an answer. An answer after a removal gets the outcome `removed`, and a removal after an answer changes nothing.
 
 ## Question and answer formats
 
 Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the plot. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../src/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
 
-## What an answer means
-
-For a question about an exact action, show the action, its target, what it loses or replaces, and the complete outgoing text in the context. For a proposed merge, include the repository, pull request, head commit and base commit. If either commit changes, the question describes an older merge.
-
-An answer is verified when it comes from a device the settings name. The setting `operator_device_id` names the operator's computer, and pickup then includes `source: "mac"`, whatever system that computer runs. The setting `operator_phone_device_id` names the phone, and pickup includes `source: "phone"` when both the operator login and that device match. Each value is the device's stable Tailscale node ID, and the two must differ. With equal values no answer is verified. Other answers omit the field.
-
-When losing a reply is preferable to delivering it twice, `pickup --once` removes the answered question in the same database transaction that reads it. Concurrent single-use pickups return the answer to at most one caller. An unanswered question stays open. A single-use pickup counts deliveries by that command. It cannot tell whether a reader acted on an answer.
-
-In every plot, a verified answer that accepts the displayed delivery or orders its merge orders the merge of that pull request. The session checks the single-use pickup against its pending question and both commits against the live pull request. It honors a refusal, hold or condition in any answer. A manager can relay the verified order, its target and the verbatim answer to the owning worker. Answers without a verified source settle routine choices only.
-
-A verified press of an [action button](#action-buttons) is the operator's exact-action consent for the one action it shows, once. An Approve all press is that consent for each action it shows, once each. So is a verified answer choosing the option that approves one other exact action shown with its target and text. The session that runs it posts and picks it up itself, and a relay is only a notice. A board answer never approves a production deploy, a secret change, an account security setting, a native approval or a Hypergrowth grant. Notice mail carries no order.
-
-Root on the board's machine could forge a merge order, an exact-action answer or an action button press, and an agent process on the operator's computer could submit any of them through the web form. Set the board up only where the operator accepts both.
-
 ## Action buttons
 
 [Board action buttons](board-actions.md) owns questions whose press approves one exact commit, push, merge, pull request update or pull request comment, or each shown action at once.
 
+## What an answer means
+
+[What a board answer means](board-answers.md) owns what a verified answer orders, its recorded source and single-use pickup.
+
 ## Who can do what
 
-The operator opens the same HTTPS address from the phone or the computer. Tailscale Serve sets the login of a signed-in device and the connecting peer address, and forwards the request over a root-only Unix socket. A device that the tailnet policy tags has no login. For such a request the board asks the local Tailscale daemon on every read and submit, and admits only the node that `operator_device_id` names. Every process on that computer has the same access. Other devices receive a refusal, and so does a request that arrived through Funnel. Without a matching device ID, the operator login still permits routine answers.
+In remote mode, Ikarus Decisions reaches the board's HTTPS address from the operator's phone or computer. Tailscale Serve, the part of Tailscale that puts a local service on a private HTTPS address, sets the login of a signed-in device and the connecting peer address, and forwards the request over a root-only Unix socket. A device that the tailnet policy tags has no login. For such a request the board asks the local Tailscale daemon on every read and submit, and admits only the node that `operator_device_id` names. Every process on that computer has the same access. Other devices receive a refusal, and so does a request that arrived through Funnel, Tailscale's public route. Without a matching device ID, the operator login still permits routine answers.
 
-The service runs under its own locked account, which alone owns the SQLite store. It has no network. Sessions reach it through a second Unix socket that admits the agent account alone and offers post, read, take, withdraw, remove, list and the notifier's two calls. It has no call that stores an answer. A session can list its own Run's questions and their state, never an answer. The deployment refuses an agent account with the user ID of root or of the board's account, and a web socket outside `/run/decision-board` or named `agent.sock`.
+The service runs under its own locked account, which alone owns the SQLite store. It has no network. Sessions reach it through a second Unix socket that admits the agent account alone and offers post, read, take, withdraw, remove, list and the notifier's two calls. It has no call that stores an answer or removes a question for the operator.
 
-The Run and the asking machine's alias name where a question and its notice go, so two bots of one name on two machines keep their questions apart. They are addressing, not a login. Every session on the machine runs under the same account, so any of them can name another Run and read, pick up or withdraw that Run's question. A secret per Run would give little protection because the same account could read it.
+A question belongs to its Run and its asking machine's alias together. A session reads, picks up, lists or withdraws only the questions of its own Run on its own machine, so two bots of one name on two machines keep their questions apart. This is addressing, not a login. Every session on one machine runs under the same account, so any of them can name another Run and reach that Run's question. A secret per Run would give little protection because the same account could read it.
 
-The page admits one fixed script and one fixed style by their content hashes, and sets no inline style. Both live in `slopmeister/session/board_style.py`. A browser without scripts still works through the redirect above. With the script, a submit goes out in place, so the reading position, focus and other drafts stay. A refused answer shows the real fault beside that card's button and keeps the draft. The script reads the page about every three minutes and shows new questions without moving the card being typed in. Agent text, including table cells, appears escaped. Contrast stays at WCAG AA in the light and the dark scheme, and touch targets are at least 44 px. `tests/native/board` proves this in headless Chrome. Each form carries a token of its own question, and the service accepts a submit only when the browser's `Origin` equals the board's HTTPS origin.
+Ikarus Decisions sends each answer or removal with that question's token, and the board accepts it only from the operator and an allowed origin, see [board data routes](board-data.md). A login removes from the pinned phone when `operator_phone_device_id` is set, and from any device without that pin. The pinned computer removes without a login.
+
+In local mode, the board answers only a request with exactly one `Host` header equal to its own `127.0.0.1:<port>`, and records every answer with the source `local`. It never asks Tailscale. Its agent socket admits the user alone, and only that socket accepts the `stop` call.
 
 Keep secrets, credentials, customer data and mixed-work material off the board. Use the existing approved routes for that material.
 
@@ -53,20 +69,22 @@ Keep secrets, credentials, customer data and mixed-work material off the board. 
 | Recommendation | 1000 characters |
 | Options | six, each 300 characters |
 | Written answer | 4000 characters |
-| Open questions | 50, then a post is refused until one is withdrawn or answered. An answered question waits for its Run's pickup and does not count |
-| One request or form | 16 KiB |
+| Open questions | 50, then a post is refused until one is withdrawn, answered or removed. An answered or removed question waits for its Run's pickup and does not count |
+| One request | 16 KiB |
 | One connection | 10 seconds |
 
-A dead session leaves its question on the board until someone withdraws it, or picks it up once answered, with that Run. An answered question that its Run never picks up stays stored. No question expires.
+A dead session leaves its question on the board until the operator removes it, or someone withdraws it, or picks it up once answered, with that Run and machine. An answered question that its Run never picks up stays stored. A removed one stays stored too, but Ikarus no longer shows it. No question expires.
 
 ## Setup
 
-The [hosts file](agent-hosts.md#the-hosts-file) names the one machine that runs the board in its group `board`. `task host:board:deploy` installs the board there, as the [host guide](../host/README.md#decision-board) describes. That machine needs Linux with systemd, Python 3.14, Tailscale with HTTPS certificates, and Orca for the account whose sessions ask.
+A local board needs nothing but `task board:start`.
 
-The deploy installs the root-owned settings `/etc/slopmeister/decision-board.json`, the fixed entry `/usr/local/bin/decision-board` and a snapshot of exactly the files that `BOARD_ARCHIVE_PATHS` in `taskfiles/host.yml` names. A test compares that list with what the board imports, so a change that adds or removes an import also changes the list.
+For a remote board, the [hosts file](agent-hosts.md#the-hosts-file) names the one machine that runs it in its group `board`. `task host:board:deploy` installs the board there, as the [host guide](../host/README.md#decision-board) describes. That machine needs Linux with systemd, Python 3.14, Tailscale with HTTPS certificates, and Orca for the account whose sessions ask. Deploy [Ikarus](../host/README.md#ikarus) too, so the operator has a page to answer on, and set the board's `decision_board_ikarus_origin` to the Ikarus address.
 
-The board is served on port 8445 of the machine's own tailnet name, as Grove uses port 8443. A Tailscale Service would need a service definition, a tagged host and an approval in the admin console, so the board does not use one. The tailnet policy must admit the operator's devices to that port, as `host/tailnet-policy.example.json` shows.
+The deploy installs the root-owned settings `/etc/slopmeister/decision-board.json`, the fixed entry `/usr/local/bin/decision-board` and a snapshot of exactly the files that `BOARD_ARCHIVE_PATHS` in `taskfiles/host.yml` names. The package `slopmeister/session/decision_board/` imports only the Python standard library and its own modules, and a test compares that list with what the board imports, so a change that adds or removes an import also changes the list.
+
+The board is served on port 8445 of the machine's own tailnet name, as Grove uses port 8443 and Ikarus port 8444. The tailnet policy must admit the operator's devices to that port, as `host/tailnet-policy.example.json` shows.
 
 A session on the board's machine uses the local socket. A session on another machine reads the board's alias from its own hosts file and runs the fixed entry there over the pinned SSH route in `~/.ssh/slopmeister-remote.conf`, with the request on stdin. [Remote dispatch](remote-dispatch.md) owns that route. The remote command runs in `zsh`, so the board's machine needs it for questions from other machines. Such a question names the asking machine's [alias](agent-hosts.md#the-hosts-file) as the Orca environment. Pair that machine in Orca on the board's machine under the same alias, so the notice reaches the asking Run. `--environment` overrides the name, so give it to every call for that question.
 
-A machine without a hosts file, or whose hosts file names no board, has no board. `post` then fails with one line that says so, and the session follows the global question rule. A failed board command blocks the board only. The session reports it once and asks in chat.
+A failed `pickup`, `withdraw` or `list` blocks that board only. The session reports it once and asks in chat.

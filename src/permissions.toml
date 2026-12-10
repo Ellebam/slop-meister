@@ -15,7 +15,7 @@
 # An unlisted command falls back to the tool's judgment. Service writes bind intent to native calls.
 order = "A later direct operator message that orders this action is that intent, whether it names the action, approves the exact action the session showed in its preceding message, or invokes an operator-ordered procedure such as harvest or merge that prescribes it for the current task."
 # The generated `git push` and history-write prompt rules add this to `order`.
-board_action = "Under the board skill, a verified phone or Mac press of a board action button supplies intent only for the exact command that button shows, or for each command an Approve all press shows, once each, after `board pickup --once --expect` approves it against a fresh read of its target."
+board_action = "Under the board skill, a verified press of a board action button, from the phone or the Mac, or on a local board whose `actions` setting is on for any button but a merge, supplies intent only for the exact command that button shows, or for each command an Approve all press shows, once each, after `board pickup --once --expect` approves it against a fresh read of its target."
 exact = ["op desktop"]
 self_release = { prefixes = ["workspace-remove --self --", "workspace-remove --self --stop-only --"], decision = "allow", why = "Only the sole calling worker may stop itself in this bound workspace. Stop-only preserves the workspace, slot and claim. Removal also checks claims and tracked changes. The option terminator prevents enabling force." }
 ci_rerun = { decision = "allow", why = "The fixed CI helper retries initially failed jobs once, only for its saved task branch or exact own merge, and refuses other runs and pipeline operations" }

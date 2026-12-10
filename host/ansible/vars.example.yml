@@ -6,3 +6,17 @@ home_assistant_time_zone: Etc/UTC
 decision_board_operator: operator@example.invalid
 decision_board_agent: operator
 decision_board_orca_workspace: /home/operator/slop-meister
+# Ikarus, only for `task host:ikarus:deploy` and `task host:ikarus:mac:install`. See host/ikarus/README.md.
+ikarus_root: /usr/local/lib/ikarus
+ikarus_state: /var/lib/ikarus
+ikarus_host: viewer
+ikarus_publisher: operator
+ikarus_home: /home/operator
+ikarus_slopmeister_path: slop-meister/bin/slopmeister
+# Empty, or the HTTPS address of a remote decision board, which then shows its questions in Decisions.
+ikarus_board_origin: ""
+# One entry per Mac that sends its sessions: {name: mac, key: "ssh-ed25519 ...", address: 100.64.0.2}.
+ikarus_senders: []
+# The Mac sender reads these. The known hosts file sits beside this settings file.
+ikarus_send_target: operator@viewer.example.invalid
+ikarus_known_hosts: ikarus_known_hosts

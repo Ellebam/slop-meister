@@ -20,6 +20,8 @@ def accepted(role, state):
         "grove_backend_port": 8769,
         "decision_board_https_port": 8445,
         "decision_board_web_socket": "/run/decision-board/web.sock",
+        "ikarus_https_port": 8444,
+        "ikarus_port": 8790,
     }
     results = []
     for task in tasks:
@@ -41,6 +43,7 @@ def accepted(role, state):
         ("home_assistant", 443, "http://127.0.0.1:8123"),
         ("grove", 8443, "http://127.0.0.1:8769"),
         ("decision_board", 8445, "unix:/run/decision-board/web.sock"),
+        ("ikarus", 8444, "http://127.0.0.1:8790"),
     ],
 )
 def test_existing_routes_survive_and_conflicts_refuse(role, port, proxy):

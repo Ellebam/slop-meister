@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ikarus</title>
+<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./decisions.css">
+<script type="module" src="./app.mjs"></script>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<canvas id="ov" tabindex="0" role="img" aria-label="Live scene of the agent fleet. Drag to turn. Right-drag, Shift-drag or two fingers move. Pinch or scroll to zoom. Tap an object for details, tap beside it to return to the full view. Arrow keys turn, Shift and arrow keys move, plus and minus zoom, Home shows all. The Agents panel lists every agent as text."></canvas>
+<header id="top">
+  <div id="brand"><div class="brand-row"><h1>IKARUS</h1><span id="world">Live</span><button type="button" id="b-demo" class="mode-btn" aria-pressed="false" title="Show an invented fleet in place of the live one. Press again for the live fleet.">Demo</button></div><small id="tag">connecting</small></div>
+  <nav id="glance" aria-label="Fleet at a glance">
+    <button type="button" id="g-need" class="glass" title="Agents that wait for you. Press to visit them one by one."><b>0</b><span>need you</span></button>
+    <button type="button" id="g-dz" class="glass" hidden aria-pressed="false" title="Questions that wait for your decision. Press for Decisions."><b>0</b><span>decisions</span></button>
+    <button type="button" id="g-done" class="glass" title="How far the open work is. Press for Agents."><b>0%</b><span>done</span><i class="fbar" aria-hidden="true"></i></button>
+    <button type="button" id="g-work" class="glass" title="Working: an action in the last 45 s, an open turn, or bot chat activity in the last 2 min. Press for Agents."><b>0</b><span>working</span></button>
+  </nav>
+</header>
+<aside id="board" class="panel" hidden aria-labelledby="board-title">
+  <div class="sgrip" id="board-grip" role="separator" aria-orientation="horizontal" aria-label="Height of Agents" aria-valuemin="24" aria-valuemax="88" tabindex="0" title="Drag to set the height of Agents. Arrow keys work too. A double press resets the height."></div>
+  <header><h2 id="board-title">Agents</h2><button type="button" class="pill sfull" id="board-full" aria-pressed="false" aria-label="Full screen" title="Show Agents on the whole screen. Press again for a sheet."><span>Full<i> screen</i></span></button><button type="button" class="x" id="board-close" aria-label="Close Agents">×</button></header>
+  <div id="board-tools"><span class="srt" role="group" aria-label="Sort Agents"><button type="button" data-sort="group">Groups</button><button type="button" data-sort="state">Need first</button><button type="button" data-sort="name">Name</button></span></div>
+  <div id="board-body"></div>
+</aside>
+<aside id="dz" class="panel" hidden aria-labelledby="dz-title">
+  <div class="sgrip" id="dz-sheet-grip" role="separator" aria-orientation="horizontal" aria-label="Height of Decisions" aria-valuemin="24" aria-valuemax="88" tabindex="0" title="Drag to set the height of Decisions. Arrow keys work too. A double press resets the height."></div>
+  <header><h2 id="dz-title">Decisions</h2><span class="navs" id="dz-navs"><button type="button" class="pill nv" data-nav="-1" aria-label="Previous question">‹</button><span class="pos" id="dz-pos"></span><button type="button" class="pill nv" data-nav="1" aria-label="Next question">›</button></span><button type="button" class="pill" id="dz-queue" data-list aria-pressed="false">Queue</button><button type="button" class="pill" id="dz-full" aria-pressed="false" aria-label="Full screen" title="Show Decisions on the whole screen. Press again for a part of the screen."><span>Full<i> screen</i></span></button><button type="button" class="x" id="dz-close" aria-label="Close Decisions">×</button></header>
+  <div id="dz-bar"></div>
+  <div id="dz-main"><div id="dz-list"><div id="dz-tools"><span class="srt" role="group" aria-label="Sort Decisions"><button type="button" data-sort="wait">Longest wait</button><button type="button" data-sort="agent">Agents</button></span></div><div id="dz-body"></div></div><section id="dq" aria-label="Question"><div id="dq-scroll"></div><div id="dq-foot"></div></section></div>
+  <div id="dz-grip" role="separator" aria-orientation="vertical" aria-label="Width of Decisions" aria-valuemin="0" aria-valuemax="100" tabindex="0" title="Drag to set the width of Decisions. Arrow keys work too. A double press gives half the window."></div>
+</aside>
+<aside id="card" class="panel" hidden aria-labelledby="card-title">
+  <div class="sgrip" id="card-grip" role="separator" aria-orientation="horizontal" aria-label="Height of details" aria-valuemin="24" aria-valuemax="88" tabindex="0" title="Drag to set the height of details. Arrow keys work too. A double press resets the height."></div>
+  <header><h2 id="card-title"></h2><button type="button" class="pill sfull" id="card-full" aria-pressed="false" aria-label="Full screen" title="Show details on the whole screen. Press again for a sheet."><span>Full<i> screen</i></span></button><button type="button" class="x" id="card-close" aria-label="Close details">×</button></header>
+  <section id="cq" hidden></section>
+  <div id="card-body"></div>
+</aside>
+<footer id="bottom">
+  <div id="legend" aria-label="Colour of a light says the kind of action"></div>
+  <div id="controls">
+    <div class="seg glass" role="group" aria-label="Group by"><span class="lab">Group</span><button type="button" data-mode="project" aria-pressed="true">Plot</button><button type="button" data-mode="machine" aria-pressed="false">Machine</button><button type="button" data-mode="boss" aria-pressed="false">Boss</button></div>
+    <button type="button" class="tog act glass" id="b-home" title="Return to the full default view. The Home key does the same.">Show all</button>
+    <button type="button" class="tog glass" id="b-auto" aria-pressed="true">Auto: on</button>
+    <button type="button" class="tog glass" id="b-board" aria-pressed="false">Agents</button>
+    <button type="button" class="tog glass" id="b-labels" aria-pressed="true">Labels</button>
+  </div>
+</footer>
+<div id="nogl" hidden><p>Ikarus needs WebGL 2. Please open it in a current browser.</p></div>
+</body>
+</html>

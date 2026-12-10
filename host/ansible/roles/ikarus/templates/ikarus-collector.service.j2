@@ -1,0 +1,30 @@
+[Unit]
+Description=Ikarus local observation snapshot
+
+[Service]
+Type=simple
+User={{ ikarus_publisher }}
+Group=ikarus
+SupplementaryGroups={{ ikarus_publisher }}
+Environment=HOME={{ ikarus_home }} XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[ikarus_publisher][1] }} IKARUS_PUBLISH_DIR={{ ikarus_state }} IKARUS_SLOPMEISTER={{ ikarus_slopmeister }}
+Environment='IKARUS_HOST={{ ikarus_host }}' 'IKARUS_DISPATCHER={{ ikarus_dispatcher }}' 'IKARUS_LABELS={{ ikarus_labels | to_json(ensure_ascii=False, separators=(',', ':')) }}'
+# The progress reading looks up the name orca. On the system path that name is the GNOME screen reader, so the directory of the Orca command comes first.
+Environment=PATH={{ ikarus_home }}/.config/orca/linux-orca-cli-shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart={{ ikarus_node }} {{ ikarus_root }}/current/collect.mjs --continuous
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths={{ ikarus_state }}
+MemoryMax=384M
+LimitCORE=0
+CPUWeight=10
+IOWeight=10
+TasksMax=32
+TimeoutStopSec=5
+KillMode=control-group
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

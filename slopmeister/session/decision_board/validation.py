@@ -1,0 +1,142 @@
+"""Question payload validation for the decision board store."""
+
+from contextlib import closing
+import json
+from pathlib import Path
+import re
+import sqlite3
+
+from . import actions
+from .actions import Refused, field_text
+
+# A bot has no Run with a terminal coordinator, so Orca mail reaches it by its bot address.
+RUN = re.compile(r"run_[0-9a-f]{6,40}|bot:[A-Za-z][A-Za-z0-9_-]{0,63}")
+ENVIRONMENT = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,31})?")
+PLOT_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+MAX_OPTIONS = 6
+MAX_OPTION = 300
+BUSY_SECONDS = 5
+# Characters per question field. The request byte limit of the sockets bounds the total.
+FIELDS = {"title": 200, "context": 4000, "recommendation": 1000}
+ALLOWED_KEYS = {*FIELDS, "options", "input", "table", "actions", "approve_all"}
+# AUTOINCREMENT keeps a removed question's number from being issued again.
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS question (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    run TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    title TEXT NOT NULL,
+    context TEXT NOT NULL,
+    recommendation TEXT NOT NULL,
+    options TEXT NOT NULL,
+    token TEXT NOT NULL,
+    posted INTEGER NOT NULL,
+    answer TEXT,
+    details TEXT NOT NULL DEFAULT '{}',
+    notified INTEGER NOT NULL DEFAULT 0
+)
+"""
+
+
+def open_store(path: Path) -> sqlite3.Connection:
+    store = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)
+    store.row_factory = sqlite3.Row
+    store.execute(SCHEMA)
+    has_details = store.execute(
+        "SELECT 1 FROM pragma_table_info('question') WHERE name='details'"
+    ).fetchone()
+    if not has_details:
+        with store, closing(store.cursor()) as cursor:
+            cursor.execute("BEGIN IMMEDIATE")
+            names = {row["name"] for row in cursor.execute("PRAGMA table_info(question)")}
+            if "details" not in names:
+                cursor.execute("ALTER TABLE question ADD COLUMN details TEXT NOT NULL DEFAULT '{}'")
+            cursor.execute("COMMIT")
+    return store
+
+
+def address(run: object, environment: object = "") -> tuple[str, str]:
+    """The asking Run and the Orca environment that reaches it from the board's host."""
+    if not isinstance(run, str) or not RUN.fullmatch(run):
+        raise Refused("name the asking Orca Run as run_<id>, or a bot as bot:<name>")
+    if not isinstance(environment, str) or not ENVIRONMENT.fullmatch(environment):
+        raise Refused("the Orca environment must be a short lower-case alias")
+    return run, environment
+
+
+def _input_spec(value: object, count: int) -> dict:
+    if not isinstance(value, dict):
+        raise Refused("input must describe one answer type")
+    kind = value.get("type")
+    if kind in ("multiple", "rank"):
+        if set(value) != {"type"} or count < 2:
+            raise Refused("multiple and rank need at least two options and only an input type")
+        return value
+    if kind not in ("number", "range"):
+        raise Refused("unknown input type")
+    if set(value) != {"type", "min", "max"} or count:
+        raise Refused("sliders need min and max and take no options")
+    low, high = value["min"], value["max"]
+    if type(low) is not int or type(high) is not int:
+        raise Refused("slider limits must be whole numbers")
+    if not (-1_000_000 <= low < high <= 1_000_000 and high - low <= 100):
+        raise Refused("slider limits must be within one million and at most 100 units apart")
+    return value
+
+
+def _table(value: object) -> dict:
+    if not isinstance(value, dict) or set(value) != {"headers", "rows"}:
+        raise Refused("a table needs headers and rows")
+    headers, rows = value["headers"], value["rows"]
+    if not isinstance(headers, list) or not 1 <= len(headers) <= 4:
+        raise Refused("a table needs one to four columns")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 6:
+        raise Refused("a table needs one to six rows")
+    if any(not isinstance(row, list) or len(row) != len(headers) for row in rows):
+        raise Refused("each row must match the headers")
+    return {
+        "headers": [field_text(cell, ("column", 200)) for cell in headers],
+        "rows": [[field_text(cell, ("cell", 200), required=False) for cell in row] for row in rows],
+    }
+
+
+def _approve_all(flag: object, listed: list[dict]) -> bool:
+    if flag is not True or len(listed) < 2:
+        raise Refused("approve_all is true and needs two or three actions")
+    # One press approves each shown action once, so equal actions would run one command twice.
+    if len({json.dumps(action, sort_keys=True) for action in listed}) < len(listed):
+        raise Refused("approve_all needs distinct actions")
+    return True
+
+
+def _base_question(value: object) -> dict:
+    if not isinstance(value, dict) or set(value) - ALLOWED_KEYS:
+        raise Refused("unknown question field or invalid question object")
+    options = value.get("options", [])
+    if not isinstance(options, list) or len(options) > MAX_OPTIONS:
+        raise Refused(f"options must be a list of at most {MAX_OPTIONS} texts")
+    question = {
+        name: field_text(value.get(name, ""), (name, limit), required=name == "title")
+        for name, limit in FIELDS.items()
+    }
+    question["options"] = [field_text(option, ("an option", MAX_OPTION)) for option in options]
+    return question
+
+
+def validate_post(value: object, plot: str = "") -> tuple[dict, dict]:
+    """Validate one question payload and return normalized base fields and details."""
+    question = _base_question(value)
+    if not isinstance(plot, str) or (plot and not PLOT_NAME.fullmatch(plot)):
+        raise Refused("plot must be a declared plot name")
+    details: dict = {"plot": plot} if plot else {}
+    if "input" in value:
+        details["input"] = _input_spec(value["input"], len(question["options"]))
+    if "table" in value:
+        details["table"] = _table(value["table"])
+    if "actions" in value:
+        if "input" in value:
+            raise Refused("a question has either an input type or actions")
+        details["actions"] = actions.actions(value["actions"], bool(question["options"]))
+    if "approve_all" in value:
+        details["approve_all"] = _approve_all(value["approve_all"], details.get("actions", []))
+    return question, details

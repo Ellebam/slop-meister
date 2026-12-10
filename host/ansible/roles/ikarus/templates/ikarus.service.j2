@@ -1,0 +1,40 @@
+[Unit]
+Description=Private read-only Ikarus viewer
+After=network.target
+
+[Service]
+Type=simple
+User=ikarus
+Group=ikarus
+ExecStart={{ ikarus_node }} --permission --allow-net --allow-fs-read={{ ikarus_root }} --allow-fs-read={{ ikarus_state }} {{ ikarus_root }}/current/server.mjs
+# One quoted word per setting, because a JSON value has spaces. The role refuses quotes, backslashes and percent signs in the values.
+Environment='IKARUS_STATE_DIR={{ ikarus_state }}' 'IKARUS_PORT={{ ikarus_port }}' 'IKARUS_ORIGIN=https://{{ ikarus_tailnet_name }}{{ '' if ikarus_https_port | int == 443 else ':' ~ ikarus_https_port }}' 'IKARUS_BOARD_ORIGIN={{ ikarus_board_origin }}'
+Environment='IKARUS_HOST={{ ikarus_host }}' 'IKARUS_SENDERS={{ ikarus_senders | map(attribute='name') | join(',') }}'
+Environment='IKARUS_LABELS={{ ikarus_labels | to_json(ensure_ascii=False, separators=(',', ':')) }}' 'IKARUS_COLOURS={{ ikarus_colours | to_json(ensure_ascii=False, separators=(',', ':')) }}' 'IKARUS_OVERSEES={{ ikarus_oversees | to_json(ensure_ascii=False, separators=(',', ':')) }}'
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths={{ ikarus_node | dirname | dirname }} {{ ikarus_state }} {{ ikarus_root }}
+ReadOnlyPaths={{ ikarus_state }}
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitCORE=0
+MemoryMax=192M
+CPUWeight=10
+IOWeight=10
+TasksMax=32
+LimitNOFILE=256
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

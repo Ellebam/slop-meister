@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 from tests.support.repos import git, scratch_repo
 
@@ -26,17 +27,11 @@ PAYLOADS = (
     "slopmeister/session/git_environment.py",
     "slopmeister/session/remote_ssh.py",
     "slopmeister/session/launch_identity.py",
+    "host/ikarus/server.mjs",
 )
 HOSTS_READER = "slopmeister/session/hosts.py"
-BOARD_PAYLOADS = (
-    "slopmeister/session/board.py",
-    "slopmeister/session/board_actions.py",
-    "slopmeister/session/board_service.py",
-    "slopmeister/session/board_store.py",
-    "slopmeister/session/board_style.py",
-    "slopmeister/session/board_web.py",
-    "slopmeister/session/hosts.py",
-)
+TASKS = yaml.safe_load((ROOT / "taskfiles/host.yml").read_text())
+BOARD_PAYLOADS = tuple(TASKS["vars"]["BOARD_ARCHIVE_PATHS"].split())
 UV = """#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys, time
 args = sys.argv[1:]
@@ -59,12 +54,12 @@ else:
             "mode": root.parent.parent.stat().st_mode & 0o777,
         }
         pathlib.Path(os.environ["DEPLOY_LOG"] + ".payload").write_text(json.dumps(record))
-    if args[-1].endswith("decision-board.yml"):
+    if args[-1].endswith(("decision-board.yml", "ikarus.yml")):
         inventory = pathlib.Path(args[args.index("-i") + 1])
         pathlib.Path(os.environ["DEPLOY_LOG"] + ".inventory").write_bytes(inventory.read_bytes())
         payload = next(json.loads(a) for a in args if a.startswith("{"))
-        alias = payload["decision_board_host"]
-        archive = pathlib.Path(payload["decision_board_archive"])
+        alias = payload.get("decision_board_host") or payload["ikarus_target"]
+        archive = pathlib.Path(payload.get("decision_board_archive") or payload["ikarus_archive"])
         # The real loader of -e @file shows which settings Ansible reads.
         from ansible.parsing.dataloader import DataLoader
         settings = DataLoader().load_from_file(next(a[1:] for a in args if a.startswith("@")))
@@ -96,14 +91,13 @@ def deployment(tmp_path, monkeypatch):
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("reviewed fixture\n")
-    # The board deployment runs the reviewed hosts reader on its inventory.
-    shutil.copy2(ROOT / HOSTS_READER, repo / HOSTS_READER)
     hosts_file(tmp_path, {"agent-host": {}})
     (tmp_path / "settings.yml").write_text("{}\n")
     (tmp_path / "settings.yml").chmod(0o600)
     (repo / "taskfiles").mkdir()
-    shutil.copy2(ROOT / "taskfiles/host.yml", repo / "taskfiles/host.yml")
-    shutil.copy2(ROOT / "host/.gitignore", repo / "host/.gitignore")
+    # The board and Ikarus deployments run the reviewed hosts reader on their inventory.
+    for name in (HOSTS_READER, "taskfiles/host.yml", "host/deploy.sh", "host/.gitignore"):
+        shutil.copy2(ROOT / name, repo / name)
     (repo / "Taskfile.yml").write_text("version: '3'\nincludes:\n  host: taskfiles/host.yml\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Review deployment inputs")
@@ -119,7 +113,8 @@ def deployment(tmp_path, monkeypatch):
 
 def hosts_file(directory, board, mode=0o600):
     path = directory / "hosts.json"
-    path.write_text(json.dumps({"all": {"children": {"board": {"hosts": board}}}}))
+    groups = {"board": {"hosts": board}, "ikarus": {"hosts": board}}
+    path.write_text(json.dumps({"all": {"children": groups}}))
     path.chmod(mode)
 
 
@@ -142,7 +137,7 @@ def deploy(subject, target, inventory=None, settings=None):
     )
 
 
-@pytest.mark.parametrize("target", ["ha", "grove", "board"])
+@pytest.mark.parametrize("target", ["ha", "grove", "board", "ikarus"])
 def test_reviewed_deployment_reaches_only_the_stand_in(deployment, target):
     result = deploy(deployment, target)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -151,7 +146,7 @@ def test_reviewed_deployment_reaches_only_the_stand_in(deployment, target):
     assert sum("ansible-playbook" in call for call in calls) == 1
 
 
-@pytest.mark.parametrize("target", ["ha", "grove", "board"])
+@pytest.mark.parametrize("target", ["ha", "grove", "board", "ikarus"])
 @pytest.mark.parametrize(
     ("path", "change"),
     [
@@ -199,7 +194,7 @@ def test_unreviewed_inputs_refuse_before_any_runner(deployment, target, path, ch
     [
         pytest.param({"agent-host": {}, "second": {}}, 0o600, "must name one machine", id="two"),
         pytest.param({"agent-host": {}}, 0o660, "another account can write it", id="writable"),
-        pytest.param({}, 0o600, "names no machine for the board", id="none"),
+        pytest.param({}, 0o600, "names no machine for board", id="none"),
     ],
 )
 def test_board_refuses_a_hosts_file_its_clients_would_refuse_before_any_runner(
@@ -211,10 +206,10 @@ def test_board_refuses_a_hosts_file_its_clients_would_refuse_before_any_runner(
     assert result.returncode != 0 and reason in result.stderr, result.stdout + result.stderr
     assert not deployment[2].exists()
     assert not list((deployment[0] / "host/.scratch").glob("board.*"))
-    assert not list(deployment[0].parent.glob(".decision-board-hosts.*"))
+    assert not list(deployment[0].parent.glob(".board-hosts.*"))
 
 
-@pytest.mark.parametrize("target", ["ha", "grove", "board"])
+@pytest.mark.parametrize("target", ["ha", "grove", "board", "ikarus"])
 @pytest.mark.parametrize("folder", ["playbooks/group_vars/all", "roles/decision_board/vars/main"])
 def test_ignored_variable_file_ansible_loads_blocks(deployment, target, folder):
     """Bug: Ansible loaded a variable file Git ignores, outside the reviewed revision."""
@@ -260,7 +255,7 @@ def test_board_play_targets_the_machine_its_clients_read_from_the_checked_bytes(
     assert call[call.index("-i") + 1] != str(deployment[0].parent / "hosts.json")
     assert Path(str(deployment[2]) + ".inventory").read_bytes() == checked
     assert not list((deployment[0] / "host/.scratch").glob("board.*"))
-    assert not list(deployment[0].parent.glob(".decision-board-hosts.*"))
+    assert not list(deployment[0].parent.glob(".board-hosts.*"))
 
 
 def test_board_play_keeps_the_machine_address_beside_the_hosts_file(deployment):
@@ -304,9 +299,9 @@ def test_board_refuses_machine_variables_another_account_can_write(deployment, w
     unsafe.chmod(unsafe.stat().st_mode | 0o002)
     result = deploy(deployment, "board")
     assert result.returncode != 0, result.stdout + result.stderr
-    assert f"another account can write {unsafe}" in result.stderr
+    assert f"board:deploy: FAIL another account can write {unsafe}" in result.stderr
     assert not deployment[2].exists()
-    assert not list(folder.glob(".decision-board-hosts.*"))
+    assert not list(folder.glob(".board-hosts.*"))
 
 
 def test_board_refuses_a_variables_link_whose_missing_target_another_account_controls(deployment):
@@ -352,7 +347,7 @@ def test_board_copies_no_settings_from_a_named_pipe(deployment):
     assert not deployment[2].exists()
 
 
-@pytest.mark.parametrize("target", ["ha", "grove", "board"])
+@pytest.mark.parametrize("target", ["ha", "grove", "board", "ikarus"])
 def test_ignored_scratch_and_unrelated_changes_do_not_block(deployment, target):
     repo = deployment[0]
     scratch = repo / "host/.scratch/private.txt"
@@ -385,12 +380,11 @@ def test_ha_uses_reviewed_bytes_and_removes_its_archive_after_runner_exit(
     assert payload["files"] == {"config/www/secret-approval.js": "reviewed fixture\n"}
     assert payload["mode"] == 0o700
     assert not Path(payload["root"]).exists()
-    assert (
-        ignored.read_bytes() == b"unreviewed bytecode" and extra.read_text() == "unreviewed payload"
-    )
+    assert ignored.read_bytes() == b"unreviewed bytecode"
+    assert extra.read_text() == "unreviewed payload"
 
 
-@pytest.mark.parametrize("target", ["ha", "board"])
+@pytest.mark.parametrize("target", ["ha", "board", "ikarus"])
 def test_archives_ignore_ambient_tar_options(deployment, monkeypatch, target):
     monkeypatch.setenv("TAR_OPTIONS", "--strip-components=1 --exclude=*")
     result = deploy(deployment, target)

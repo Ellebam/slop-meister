@@ -22,6 +22,7 @@ VALUES = {
     "decision_board_agent": "agent",
     "decision_board_orca_workspace": "/home/agent/slop-meister",
     "decision_board_web_socket": "/run/decision-board/web.sock",
+    "decision_board_ikarus_origin": "",
 }
 
 
@@ -66,6 +67,12 @@ def unit(name):
         ({"decision_board_web_socket": "/run/decision-board/"}, False),
         ({"decision_board_web_socket": "/run/decision-board/."}, False),
         ({"decision_board_web_socket": "/run/decision-board/.."}, False),
+        # The answer page's address reaches the settings file the board trusts.
+        ({"decision_board_ikarus_origin": "https://viewer.example.ts.net:8444"}, True),
+        ({"decision_board_ikarus_origin": "http://viewer.example.ts.net"}, False),
+        ({"decision_board_ikarus_origin": "https://viewer.example.ts.net/"}, False),
+        ({"decision_board_ikarus_origin": "https://viewer.example.ts.net\n"}, False),
+        ({"decision_board_ikarus_origin": "https://a.example https://b.example"}, False),
     ],
 )
 def test_archive_operator_and_a_separate_agent_account_are_required(change, accepted):

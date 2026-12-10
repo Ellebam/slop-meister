@@ -8,3 +8,6 @@ all:
     board:
       hosts:
         syntax_only:
+    ikarus:
+      hosts:
+        syntax_only:

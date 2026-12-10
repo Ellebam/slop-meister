@@ -53,3 +53,18 @@ tasks:
     desc: Decide whether a dispatcher-composed kickoff adheres to docs/contracts.md, task kickoff:check -- <file>, or -- - for stdin
     cmds:
       - bin/slopmeister kickoff {{.CLI_ARGS}}
+
+  board:start:
+    desc: Start the local decision board on 127.0.0.1, see docs/board.md
+    cmds:
+      - python3 src/skills/board/scripts/board.py start
+
+  board:stop:
+    desc: Stop the local decision board
+    cmds:
+      - python3 src/skills/board/scripts/board.py stop
+
+  board:status:
+    desc: Show whether the local decision board runs and its address
+    cmds:
+      - python3 src/skills/board/scripts/board.py status

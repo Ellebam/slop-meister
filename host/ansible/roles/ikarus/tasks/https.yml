@@ -1,0 +1,39 @@
+---
+- name: Read the current private HTTPS routing
+  ansible.builtin.command: tailscale serve status --json
+  changed_when: false
+  register: ikarus_serve_status
+
+- name: Decode the existing routing without replacing another service
+  ansible.builtin.set_fact:
+    ikarus_serve: "{{ ikarus_serve_status.stdout | from_json }}"
+    ikarus_https_ready: false
+
+# A foreground `tailscale funnel` session keeps its own AllowFunnel under Foreground.
+- name: Refuse public Funnel or a conflicting listener
+  ansible.builtin.assert:
+    that:
+      - >-
+        ([ikarus_serve] + (ikarus_serve.get('Foreground', {}).values() | list))
+        | map(attribute='AllowFunnel', default={}) | map('dictsort') | sum(start=[]) | map('last')
+        | select('equalto', true) | list | length == 0
+      - "ikarus_serve.get('TCP', {}).get(ikarus_https_port | string, {}) in [{}, {'HTTPS': true}]"
+      - >-
+        ikarus_serve.get('Foreground', {}).values() | map(attribute='TCP', default={})
+        | map('list') | sum(start=[]) | select('equalto', ikarus_https_port | string) | list | length == 0
+
+- name: Refuse another handler on the Ikarus port
+  ansible.builtin.assert:
+    that:
+      - "item.value.get('Handlers', {}) in [{}, {'/': {'Proxy': 'http://127.0.0.1:' ~ ikarus_port}}]"
+  loop: "{{ ikarus_serve.get('Web', {}) | dict2items }}"
+  when: item.key is search(':' ~ ikarus_https_port ~ '$')
+
+# A route kept under an earlier host name would not answer under the current certificate name.
+- name: Recognize the already-installed Ikarus route
+  ansible.builtin.set_fact:
+    ikarus_https_ready: true
+  loop: "{{ ikarus_serve.get('Web', {}) | dict2items }}"
+  when:
+    - item.key == ikarus_tailnet_name ~ ':' ~ ikarus_https_port
+    - "item.value.get('Handlers', {}).get('/', {}) == {'Proxy': 'http://127.0.0.1:' ~ ikarus_port}"

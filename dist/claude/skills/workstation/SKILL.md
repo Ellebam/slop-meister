@@ -71,15 +71,20 @@ Grove is optional Linux hosting for Bloom pages. Follow `host/README.md` and the
 
 ## Decision board
 
-The decision board is optional. Ask whether the operator wants one page for agent questions, also on the phone, and which Linux machine runs it. Skip this section otherwise. Read `docs/board.md` for what the board does and what its machine needs.
+The decision board is optional. It holds the questions agents owe the operator, who answers each one once. Ask whether the operator wants it, and whether answers on this computer are enough or the phone must work too. Skip this section otherwise. `docs/board.md` explains both modes.
 
-1. On every machine that runs sessions, write its alias on one line to `~/.config/slopmeister/host`. Copy `examples/hosts.json` to `~/.config/slopmeister/hosts.json`, replace the example names, put the board's machine in the group `board`, run `chmod 600` on both files, `chmod 700` on their folder and `chmod go-w ~/.config`. `docs/agent-hosts.md` owns both files.
-2. Follow the Decision board section of `host/README.md` for the settings, kept at mode 600 in a folder only you can write, the reviewed `task host:board:deploy` and the tailnet policy grant for port 8445. The deployment needs administrator rights on the board's machine and the operator's order.
-3. On the board's machine, run `task host:board:doctor HOST_REVISION=<reviewed-commit>` and explain each failure with its line.
-4. For each other machine, follow `docs/remote-dispatch.md` for its SSH route to the board's machine, and pair it in Orca on the board's machine under its alias.
-5. Finish with one test question from each machine. Write `{"title": "Board test from <alias>", "options": ["It works", "It does not work"]}` to a file in your scratch directory and post it with the `board` skill's `post` command and your own Orca Run. Give the operator the printed link and wait for the notice. `pickup` must then print the operator's answer. For each device the settings name, answer one more test question from that device, and `pickup` must show its `answer.source`. A machine without a hosts file must instead print that no decision board is set up.
+For answers on this computer only, set up the local board on `127.0.0.1`.
 
-Report the sign-in from the phone and the notice mail as checked only after this test question passed on that machine.
+1. Run `task board:start`, then `task board:status`, which prints its address.
+2. Write `{"title": "Board test", "options": ["It works", "It does not work"]}` to a scratch file and post it with the `board` skill's `post` command and your own Orca Run. Give the operator the printed link. After the answer, `pickup --board local` must print it.
+
+For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
+
+1. Write each session machine's alias to `~/.config/slopmeister/host` and copy `examples/hosts.json` to `~/.config/slopmeister/hosts.json` with the board's machine in group `board` and the Ikarus machine in group `ikarus`, as `docs/agent-hosts.md` describes.
+2. Follow the Decision board and Ikarus sections of `host/README.md`, including the tailnet policy grants and `task host:ikarus:mac:install` on each Mac. Each deployment needs administrator rights and the operator's order.
+3. Run `task host:board:doctor` and `task host:ikarus:doctor` with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
+4. Give each other machine its SSH route to the board's machine with `docs/remote-dispatch.md`, and pair it in Orca there under its alias.
+5. Post one test question from each machine as above, without `--board local`. The operator answers it in Ikarus Decisions on each named device, and `pickup --board remote` must show the answer with its `answer.source`.
 
 ## Phone access and dispatch
 
