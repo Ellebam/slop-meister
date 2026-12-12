@@ -98,9 +98,9 @@ Open Orca and add `~/dev/slop-meister` as a repository through its UI. Do not re
 task dispatch -- claude slopmeister-dispatcher
 ```
 
-Use `codex` instead of `claude` for a Codex dispatcher. From another terminal or the Claude phone session, use `task dispatch -- --open claude slopmeister-dispatcher`. Confirm the dispatcher starts in the intended Orca workspace and answers a read-only request. `docs/session-walkthrough.md` explains the subsequent worker, testing and harvest steps. To add a real plot from the neutral examples, follow Onboard a project in `docs/context-layer.md`.
+Use `codex` instead of `claude` for a Codex dispatcher. From another terminal or the Claude phone session, use `task dispatch -- --open claude slopmeister-dispatcher`. Confirm the dispatcher starts in the intended Orca workspace and answers a read-only request. `docs/session-walkthrough.md` explains the subsequent worker, testing and harvest steps.
 
-Orca bots are optional. Ask whether the operator wants a dispatcher bot and manager bots. If so, follow Bots in `docs/orca.md` on the machine that the `bots` group names, and confirm each bot answers a read-only request in its chat.
+Follow [Plots and bots](plots-and-bots.md) on the chosen machine. Set up the user's plots first, then offer bots and their shared permission choice. For **Undo full permission**, go straight to the reversal in that guide.
 
 ## Check and repair
 

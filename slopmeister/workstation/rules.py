@@ -116,6 +116,15 @@ def _claude(original: bytes | None, root: Path) -> bytes:
             # Keep the operator's own deny rules, install cannot tell them from retired ones.
             value = [*previous, *(rule for rule in value if rule not in previous)]
         else:
+            # A full opt-in omits the built-ins at home. Keep an existing marker until the
+            # user explicitly removes it, and repair an incomplete opt-in like any other drift.
+            if (
+                key == "soft_deny"
+                and settings["permissions"].get("defaultMode") == "bypassPermissions"
+                and settings.get("skipDangerousModePermissionPrompt") is True
+                and previous
+            ):
+                value = [rule for rule in value if rule != "$defaults"]
             value = _classifier_rules(previous, value)
         current[key] = value
     return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()

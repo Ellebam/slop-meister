@@ -32,6 +32,7 @@ New to Slopmeister? Start with the [Getting started guide](../README.md#get-star
 | Run OpenCode as an experimental worker | [OpenCode](opencode.md) |
 | Add a second workstation or check machine prerequisites | [Agent machines](agent-hosts.md) |
 | Name your machines and assign optional host services | [The hosts file](agent-hosts.md#the-hosts-file) |
+| Review a changed Codex plugin hook | [Plugin hook warnings](codex-plugin-hooks.md) |
 | Manage multiple Claude accounts or sign in from the phone | [Claude accounts](claude-accounts.md) |
 | Talk to bots or inspect workers from your phone | [Phone access on macOS and Ubuntu](phone-access.md) |
 

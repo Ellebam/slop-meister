@@ -2,7 +2,9 @@
 
 import json
 
-from slopmeister.workstation import orca
+import pytest
+
+from slopmeister.workstation import install, orca
 from tests.support.fakes import fake_binary
 from tests.support.orca_runtime import TOKEN, Runtime, profile
 from tests.support.workstation import ORCA_STORE, ROOT, machine, workstation
@@ -53,6 +55,45 @@ def test_orca_install_sends_managed_commands_to_the_running_orca(tmp_path):
         assert workstation(home, bin_dir, "install", ORCA_STORE).returncode == 0
         assert not [m for m in runtime.methods() if m.startswith("settings.update")]
         assert len(list((home / ".slopmeister-backup").glob(f"*/{ORCA_STORE}.settings.json"))) == 1
+
+
+def test_another_theme_and_a_hand_set_key_let_the_install_finish(tmp_path):
+    """Bug: a fresh Orca with its default theme or telemetry on stopped the whole install."""
+    home, bin_dir = machine(tmp_path)
+    live = {**live_settings(), "terminalThemeDark": "Other", "telemetry": {"optedIn": True}}
+    profile(home, live)
+    with Runtime(home, live):
+        result = workstation(home, bin_dir, "install", "--all")
+    assert result.returncode == 0, result.stderr
+    assert (home / ".claude/CLAUDE.md").is_file() and "  built: " in result.stdout
+    diff = workstation(home, bin_dir, "diff").stdout
+    for output in (result.stdout, diff):
+        assert 'set by hand in Orca\'s Settings: telemetry = {"optedIn": false}' in output
+        assert "Theme" not in output
+
+
+BY_HAND = {
+    "telemetry": ({"optedIn": True}, '{"optedIn": false}'),
+    "notifications": ({"enabled": False}, '{"enabled": true, "agentTaskComplete": true}'),
+    "experimentalAgentHibernation": (True, "false"),
+}
+
+
+@pytest.mark.parametrize("key", BY_HAND)
+def test_key_without_a_route_is_named_and_never_claimed(tmp_path, monkeypatch, capsys, key):
+    """Bug: one of these keys stopped a first install, or the install claimed that it set one."""
+    monkeypatch.setenv("SLOPMEISTER_PLATFORM", "darwin")
+    home, (other, managed) = tmp_path / "home", BY_HAND[key]
+    live = {**orca._wanted(), key: other}
+    profile(home, live)
+    line = f"  set by hand in Orca's Settings: {key} = {managed}"
+    with Runtime(home, live) as runtime:
+        assert install.install(home, {orca.NAME, ".claude/CLAUDE.md"}) == 1
+        assert capsys.readouterr().out.splitlines()[:2] == ["  installed: .claude/CLAUDE.md", line]
+        assert install.install(home, {orca.NAME}) == 0
+        assert capsys.readouterr().out.splitlines() == [line, "", "Nothing installed."]
+        assert not [method for method in runtime.methods() if "update" in method]
+    assert orca.change(home).splitlines()[1:] == [line]
 
 
 def test_orca_diff_never_prints_live_state(tmp_path):
