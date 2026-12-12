@@ -72,35 +72,37 @@ def _default_only(launch: Launch) -> str:
 
 
 def apply(launch: Launch) -> None:
-    """Turn --kind and --tier into the model of this launch. Runs after the plot policy and the
-    proof check, and before the issue claim, so the result is claimed, observed and saved like a
-    named model. The default selection adds the tier's effort, which keeps the native arguments
-    the caller's own until then."""
+    """Turn --kind and --tier into the tier of this launch. Runs after the plot policy and the
+    proof check. The selection turns the tier into the model and the effort with one read of the
+    overrides, so an entry that ends meanwhile cannot split the report from the command."""
     if not (launch.kind or launch.tier):
         return
     config = load_config()
     if refusal := _refusal(launch, config):
         raise die(refusal)
-    override = launch.tier
+    asked = launch.tier
     launch.tier_reason = redact(launch.tier_reason.strip())
-    wanted = override or config.kinds[launch.kind]
+    wanted = asked or config.kinds[launch.kind]
     if wanted == "light" and (blocked := _default_only(launch)):
-        if override:
+        if asked:
             raise die(f"--tier light is refused, {blocked}")
         print(f"plot-session: {blocked}, kind {launch.kind} starts on the default tier")
         wanted = "default"
     launch.tier = wanted
-    launch.model = config.tier(launch.tool, wanted)[0]
-    launch.model_set = True
 
 
-def _saved(path: Path) -> dict:
+def record(launch: Launch) -> dict:
+    """The tier record of the replaced worker, empty without a readable one."""
+    if not launch.redispatch:
+        return {}
     try:
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as handle:
-            record = json.loads(handle.read())
+        with os.fdopen(
+            os.open(launch.tier_file, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8"
+        ) as handle:
+            saved = json.loads(handle.read())
     except OSError, ValueError:
         return {}
-    return record if isinstance(record, dict) else {}
+    return saved if isinstance(saved, dict) else {}
 
 
 def _branches(launch: Launch) -> list[str]:
@@ -117,9 +119,9 @@ def save(launch: Launch) -> None:
     worker up keeps the kind and the branches of the first launch."""
     if not launch.tier:
         return
-    earlier = _saved(launch.tier_file) if launch.redispatch else {}
+    earlier = record(launch)
     kept = earlier.get("branches")
-    record = {
+    entry = {
         "tier": launch.tier,
         "kind": launch.kind or str(earlier.get("kind", "")),
         "reason": launch.tier_reason,
@@ -129,10 +131,10 @@ def save(launch: Launch) -> None:
     # A new private file replaces the record, so a link planted at its path is never written to.
     descriptor, fresh = tempfile.mkstemp(dir=launch.tier_file.parent, prefix=launch.tier_file.name)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+        handle.write(json.dumps(entry) + "\n")
     os.replace(fresh, launch.tier_file)
     # JSON encoding keeps the free-text reason from injecting terminal controls into the report.
-    kind = f" (kind {record['kind']})" if record["kind"] else ""
+    kind = f" (kind {entry['kind']})" if entry["kind"] else ""
     print(f"  tier: {launch.tier}{kind}")
     if launch.tier_reason:
         print("  tier reason: " + json.dumps(launch.tier_reason))

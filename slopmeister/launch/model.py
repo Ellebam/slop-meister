@@ -105,6 +105,7 @@ class Launch:
     tasks: str = ""
     repo: Path | None = None
     claim_managed: bool = False
+    claim_closed: bool = False
     claim_target: str = ""
     claim_model: str = ""
     lock_fd: int | None = None

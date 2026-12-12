@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from slopmeister.errors import SlopmeisterError, UsageError
-from slopmeister.launch import arguments, remote, target
+from slopmeister.launch import arguments, override, remote, target
 from slopmeister.launch import cli as launch_cli
 from slopmeister.launch.model import Stop
 from slopmeister.slots import allocation, rollback, setup
@@ -179,6 +179,7 @@ def _handoff(request: Request, root: Path, claim: allocation.Claim) -> tuple[int
 def _check_arguments(request: Request) -> None:
     try:
         launch = arguments.parse([request.repo, request.target, request.name, *request.launcher])
+        override.admit(launch)
         target.policy(launch)
         arguments.check_tool_arguments(launch)
     except Stop as error:

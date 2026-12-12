@@ -61,7 +61,7 @@ def test_failed_bind_signature_preserves_worker_guidance(monkeypatch):
         raise occupants.CensusError("ps inspection timed out")
 
     monkeypatch.setattr(occupants, "signature", failed)
-    run = SimpleNamespace(saved={})
+    run = SimpleNamespace(receipt=lambda: (Path("/receipt"), {}))
     monkeypatch.setattr(lifecycle, "resolve", lambda _: run)
     monkeypatch.setattr(lifecycle, "locked", lambda *args: nullcontext(run))
     launch = Launch("fixture", "worker", "/repo", claim_managed=True)

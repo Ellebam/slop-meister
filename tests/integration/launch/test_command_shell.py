@@ -175,3 +175,19 @@ def _assert_supported_models(world, repo, record, native):
             *after,
         ]
         assert "model_context_window" not in supported
+
+
+def test_redispatch_on_the_other_tool_runs_the_model_it_reports(tmp_path):
+    """Bug: the launcher could not tell from its own saved line which tool the worker ran on, or
+    the new worker got another model than the report names."""
+    world = machine(tmp_path)
+    for _tool, binary, *_rest in CASES:
+        executable(tmp_path / binary, RECORDER)
+    args = [str(target(tmp_path / "repo")), "example-client", "example-client-other-tool"]
+    launch(world, *args, "--tool", "claude")
+    steps = [("codex", "gpt-6.2-sol", "claude"), ("claude", "claude-opus-5-5", "codex")]
+    for tool, model, earlier in steps:
+        output = launch(world, *args, "--redispatch", "--tool", tool).stdout
+        assert f'to "{model}", the replaced worker ran on {earlier}' in output
+        recorded = _recorded(world, output)
+        assert recorded[recorded.index("--model") + 1] == model

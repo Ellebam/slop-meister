@@ -184,3 +184,19 @@ def test_symlink_to_the_actual_repository_root_remains_supported(tmp_path):
     link.symlink_to(repo, target_is_directory=True)
     result = launch(world, str(link), "example-client", "example-client-linked")
     assert result.returncode == 0 and (repo / ".worktrees/example-client-linked").is_dir()
+
+
+def test_paused_tool_creates_nothing(tmp_path):
+    """Bug: a launch on a paused tool left a branch, a worktree or state before its refusal."""
+    world = machine(tmp_path)
+    repo = target(tmp_path / "repo")
+    file = Path(world.env["HOME"]) / ".config/slopmeister/models.toml"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text('[pause.codex]\nreason = "weekly limit"\nuntil = 2999-01-01T00:00:00Z\n')
+    before = snapshot(repo), snapshot(world.claude)
+    result = launch(
+        world, str(repo), "example-client", "example-client-paused", "--tool", "codex", ok=False
+    )
+    assert 'codex is paused until 2999-01-01T00:00:00+00:00, reason "weekly limit"' in result.stderr
+    assert (snapshot(repo), snapshot(world.claude)) == before
+    assert not world.state.exists()
