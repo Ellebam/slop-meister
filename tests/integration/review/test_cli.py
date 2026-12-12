@@ -99,13 +99,26 @@ def test_effort_override_changes_only_the_reviewer(monkeypatch, tmp_path):
         ["--effort", "medium"],
     ],
 )
-def test_review_refuses_any_reviewer_but_the_default_model(monkeypatch, tmp_path, capsys, tail):
+def test_review_refuses_any_reviewer_but_the_reviewer_model(monkeypatch, tmp_path, capsys, tail):
     """Bug: an independent review runs on the advanced or light model, an unlisted one or a low
-    effort, although reviews always use the tool's default model."""
+    effort, although reviews always use the tool's one reviewer model."""
     workspace = _ready(monkeypatch, tmp_path)
     monkeypatch.setattr(cli, "run_review", lambda *args, **kwargs: pytest.fail("review started"))
     assert cli.main(_args(workspace, *tail)) != 0
-    assert "a review runs on the default model" in capsys.readouterr().out
+    assert "a review runs on the reviewer model" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode", ["plan", "diff"])
+@pytest.mark.parametrize("tier", ["default", "advanced", "light"])
+def test_codex_review_refuses_every_tier_model(monkeypatch, tmp_path, capsys, mode, tier):
+    """Bug: the reviewer entry adds a second allowed Codex model instead of replacing the first."""
+    workspace = _ready(monkeypatch, tmp_path, "claude")
+    monkeypatch.setattr(cli, "run_review", lambda *args, **kwargs: pytest.fail("review started"))
+    tail = ["--direction", "claude-to-codex", "--mode", mode]
+    guide = ["--guide", "/guide.md"] if mode == "diff" else []
+    model = DEFAULTS[tier]["codex"]["model"]
+    assert cli.main(_args(workspace, *tail, *guide, "--model", model)) != 0
+    assert "use gpt-6.3-astra from defaults.toml" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -233,7 +246,7 @@ def test_invalid_path_keeps_rejected_evidence_without_saving_a_verdict(
 ):
     workspace = _ready(monkeypatch, tmp_path)
     valid = finding("README.md", 1, "MUST-FIX")
-    invalid = finding("../outside.md", 1, "SHOULD-FIX")
+    invalid = finding("outside|md", 1, "SHOULD-FIX")
     valid["title"] = "Useful finding retained"
     valid["failure"] = 'config has "password": "nested-fixture" and password="a b c-fixture"'
     invalid["title"] = "Rejected location retained"
@@ -245,7 +258,7 @@ def test_invalid_path_keeps_rejected_evidence_without_saving_a_verdict(
 
     assert cli.main(_args(workspace)) == 1
     printed = capsys.readouterr()
-    assert "finding.file must not contain dot segments" in printed.out
+    assert "finding.file contains gate-breaking characters" in printed.out
     assert "**Status:** BLOCKED" in printed.out
     assert not (workspace / ".git/slopmeister-config/reviews/cli-task-plan.json").exists()
     assert "Useful finding retained" in printed.err
@@ -291,10 +304,7 @@ def test_finding_without_a_verified_quote_is_withheld_with_its_location(
     gate = capsys.readouterr().out
     assert "**Status:** MUST_FIX" in gate and gate.count("| MUST-FIX |") == 1
     assert "Invented teardown leak" not in gate
-    assert (
-        "**Withheld:** 1 finding without a verified quote: "
-        "README.md:1 (quote is absent from README.md)"
-    ) in gate
+    assert "**Withheld:** 1 finding: README.md:1 (quote is absent from README.md)" in gate
 
 
 def test_secret_shapes_quoted_as_evidence_are_masked_in_gate_and_saved_result(
@@ -312,7 +322,8 @@ def test_secret_shapes_quoted_as_evidence_are_masked_in_gate_and_saved_result(
     token = jwt('{"alg":"HS256"}', "{}")
     (workspace / "leak.txt").write_text(f"{block}\nAUTH {token}\n")
     leaked = finding("leak.txt", 1, "MUST-FIX", block)
-    leaked["evidence"].append({"path": "leak.txt", "quote": f"AUTH {token}"})
+    quotes = (block, f"AUTH {token}")
+    leaked["evidence"] = [{"path": "leak.txt", "quote": quote} for quote in quotes]
     leaked["title"] = "Committed key material"
     payload = json.dumps({"findings": [leaked], "security_lens": CLEAN_LENS})
     monkeypatch.setattr(cli, "owned_reviewer_runner", lambda *a, **k: CommandResult(0, payload))

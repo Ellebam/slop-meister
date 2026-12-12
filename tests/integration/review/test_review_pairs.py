@@ -74,7 +74,7 @@ def _review(workspace: Path, direction: str, mode: str = "plan", *tail: str) -> 
 
 @pytest.mark.parametrize("worker", TOOLS)
 @pytest.mark.parametrize("reviewer", TOOLS)
-def test_pair_starts_the_reviewer_on_its_default_model(
+def test_pair_starts_the_reviewer_on_its_reviewer_model(
     monkeypatch, tmp_path, capsys, worker, reviewer
 ):
     workspace = _worker(monkeypatch, tmp_path, worker)
@@ -82,7 +82,7 @@ def test_pair_starts_the_reviewer_on_its_default_model(
     monkeypatch.setattr(cli, "owned_reviewer_runner", stand_in)
     assert _review(workspace, f"{worker}-to-{reviewer}") == 1
     [argv] = stand_in.argv
-    model, effort = load_config().tier(reviewer, "default")
+    model, effort = load_config().for_direction(ReviewDirection(f"{worker}-to-{reviewer}"))
     assert argv[0] == reviewer and argv[argv.index("--model") + 1] == model
     gate = capsys.readouterr().out
     assert "**Status:** MUST_FIX" in gate and "scratch" in gate and "Withheld" not in gate

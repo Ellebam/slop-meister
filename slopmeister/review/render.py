@@ -61,7 +61,7 @@ def render_hard_gate(result: ReviewResult | CrossToolReviewError) -> str:
         count = len(result.withheld)
         lines += [""] if result.findings else []
         lines.append(
-            f"**Withheld:** {count} finding{'s' * (count != 1)} without a verified quote: "
+            f"**Withheld:** {count} finding{'s' * (count != 1)}: "
             + sanitize_text("; ".join(result.withheld))
         )
     return "\n".join(lines + _scenario_lines(result))
@@ -152,3 +152,65 @@ def _blocked_options(error: CrossToolReviewError) -> list[str]:
         "| Stop and re-plan | Return to the orchestrator because the review boundary "
         "is not trustworthy. |",
     ]
+
+
+STATUS_LINE = re.compile(r"^\*\*Status:\*\* (\S+)", re.M)
+SCENARIOS_LINE = re.compile(r"^\*\*Scenarios:\*\* (.+)$", re.M)
+FINDINGS_HEADER = "| Severity | Location | Finding | Failure | Suggested action |"
+
+
+def _finding_counts(gate: str) -> tuple[int, int]:
+    lines = gate.splitlines()
+    try:
+        start = lines.index(FINDINGS_HEADER) + 2
+    except ValueError:
+        return 0, 0
+    must_fix = should_fix = 0
+    for line in lines[start:]:
+        if not line.startswith("| "):
+            break
+        severity = line.split("|", 2)[1].strip()
+        must_fix += severity == "MUST-FIX"
+        should_fix += severity == "SHOULD-FIX"
+    return must_fix, should_fix
+
+
+def summarize_gate(gate: str, exit_code: int) -> str:
+    """Return verdict and severity counts only, never finding titles, paths or quotes."""
+    if gate.startswith("Independent review: N/A"):
+        return "N/A (0 MUST-FIX, 0 SHOULD-FIX)"
+    match = STATUS_LINE.search(gate)
+    verdict = match[1] if match else ("PASS" if exit_code == 0 else "BLOCKED")
+    must_fix, should_fix = _finding_counts(gate)
+    detail = f"{must_fix} MUST-FIX, {should_fix} SHOULD-FIX"
+    if scenarios := SCENARIOS_LINE.search(gate):
+        detail += f", scenarios: {scenarios[1].strip()}"
+    return f"{verdict} ({detail})"
+
+
+def render_round_refusal(
+    subject: str, next_round: int, rounds: list[dict], reason: str = ""
+) -> str:
+    header = (
+        f"review replace refused: {reason}"
+        if reason
+        else f"review replace refused: round {next_round} of {subject} needs an operator decision "
+        "on the board."
+    )
+    lines = [header, "", "Earlier rounds:"]
+    for number, record in enumerate(rounds, 1):
+        lines.append(f"- Round {number}: {summarize_gate(record['gate'], record['exit_code'])}")
+    lines.extend(
+        [
+            "",
+            "Question for the operator (name what still fails and what abandoning loses):",
+            "1. One more review round",
+            "2. Abandon this attempt and restart the task",
+            "",
+            "Mail this refusal to your manager to post on the board, or post it yourself without "
+            "a manager. No manager, bot or Hypergrowth grant may open round 3 alone.",
+            "After the operator approves another round, run review replace with "
+            "--board-answer <number>.",
+        ]
+    )
+    return "\n".join(lines)

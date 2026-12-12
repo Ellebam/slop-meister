@@ -61,7 +61,8 @@ def test_committed_config_carries_every_term_of_every_tool():
         term: {tool: tuple(DEFAULTS[term][tool].values()) for tool in DEFAULTS[term]}
         for term in ("default", "advanced", "light")
     }
-    assert config == ReviewerConfig(expected, DEFAULTS["kinds"], DEFAULTS["cheapest"])
+    reviewers = {"codex": ("gpt-6.3-astra", "high")}
+    assert config == ReviewerConfig(expected, DEFAULTS["kinds"], DEFAULTS["cheapest"], reviewers)
     assert set(config.terms["default"]) == set(config.terms["advanced"]) == set(COUNCIL)
     assert set(config.terms["light"]) == {"claude", "codex"}
 
@@ -81,16 +82,30 @@ def test_committed_config_sorts_models_into_terms():
     ]  # fmt: skip
 
 
-def test_cheapest_tier_reaches_both_tools():
-    """Bug: a bumped or swapped entry or a lost rule line leaves workers a wrong model name."""
+def test_reviewer_entry_moves_codex_reviews_and_no_launch():
+    """Bug: Codex reviews stay on the launch default, or the reviewer model leaks into launches or
+    into a tool without an entry."""
+    config = load_config()
+    assert config.for_direction(ReviewDirection.CLAUDE_TO_CODEX) == ("gpt-6.3-astra", "high")
+    assert config.for_direction(ReviewDirection.CODEX_TO_CODEX) == ("gpt-6.3-astra", "high")
+    assert config.tier("codex", "default") == ("gpt-6.2-sol", "high")
+    assert config.for_direction(ReviewDirection.CODEX_TO_CLAUDE) == config.tier("claude", "default")
+
+
+def test_cheapest_tier_reaches_every_tool():
+    """Bug: a bumped or swapped entry or a lost rule line leaves workers a wrong model name, or
+    lets a sweep send client data to another provider's model. agy reads the Codex rendering."""
     cheapest = DEFAULTS["cheapest"]
-    assert set(cheapest) == {"claude", "codex"}
+    assert set(cheapest) == {"claude", "codex", "agy"}
     for tool in ("claude", "codex"):
         rule = (REPO_DIR / "dist" / tool / "skills/plot-session/swarm-mode.md").read_text(
             encoding="utf-8"
         )
         assert f"Haiku in Claude Code (`{cheapest['claude']}`" in rule
         assert f"Luna in Codex (`{cheapest['codex']}`" in rule
+        assert f"Flash-Lite in agy (`{cheapest['agy']}`" in rule
+        assert "`TypeName` `research` with `Model` `flash_lite` in `invoke_subagent`" in rule
+        assert "or on another provider's model, it gets no client data." in rule
 
 
 @pytest.mark.parametrize(
@@ -101,6 +116,7 @@ def test_cheapest_tier_reaches_both_tools():
         (terms_toml(skip="light.codex"), r"lacks \[light\.codex\]\.model"),
         (terms_toml(default_codex=""), r"lacks \[default\.codex\]\.model"),
         ('[default.claude]\nmodel = 3\neffort = "high"\n', r"lacks \[default\.claude\]\.model"),
+        (terms_toml() + '[reviewer.codex]\nmodel = "m"\n', r"lacks \[reviewer\.codex\]\.effort"),
         ("not toml [", "not valid TOML"),
         (terms_toml() + '[kinds]\nroutine = "cheapest"\n', "default or light tier"),
         (terms_toml() + '[kinds]\nplanning = "advanced"\n', "default or light tier"),

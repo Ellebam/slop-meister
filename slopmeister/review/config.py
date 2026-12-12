@@ -20,12 +20,14 @@ STRONG_EFFORTS = ("high", "xhigh", "max")
 
 @dataclass(frozen=True)
 class ReviewerConfig:
-    """The model and effort of each term per tool, the launch tier of each task kind, and the
-    cheapest model per tool, which the weekly count names but no launch uses."""
+    """The model and effort of each term per tool, the launch tier of each task kind, the
+    cheapest model per tool, which the weekly count names but no launch uses, and the model and
+    effort of each tool that reviews on another model than its default."""
 
     terms: dict[str, dict[str, tuple[str, str]]]
     kinds: dict[str, str] = field(default_factory=dict)
     cheapest: dict[str, str] = field(default_factory=dict)
+    reviewers: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     def tier(self, tool: str, term: str) -> tuple[str, str]:
         """The model and effort of one tool for one term."""
@@ -38,7 +40,8 @@ class ReviewerConfig:
         return "cheapest" if model in self.cheapest.values() else "other"
 
     def for_direction(self, direction: ReviewDirection) -> tuple[str, str]:
-        return self.tier(direction.reviewer, "default")
+        tool = direction.reviewer
+        return self.reviewers.get(tool) or self.tier(tool, "default")
 
 
 def _refusal(message: str) -> CrossToolReviewError:
@@ -49,10 +52,12 @@ def _pair(payload: dict, name: str, source: Path) -> tuple[str, str]:
     table: object = payload
     for part in name.split("."):
         table = table.get(part) if isinstance(table, dict) else None
-    values = [table.get(key) if isinstance(table, dict) else None for key in ("model", "effort")]
-    for key, value in zip(("model", "effort"), values, strict=True):
+    values: list[str] = []
+    for key in ("model", "effort"):
+        value = table.get(key) if isinstance(table, dict) else None
         if not isinstance(value, str) or not value.strip():
             raise _refusal(f"reviewer config {source} lacks [{name}].{key}")
+        values.append(value)
     return values[0], values[1]
 
 
@@ -79,7 +84,13 @@ def load_config(path: Path | None = None) -> ReviewerConfig:
     kinds = payload.get("kinds", {})
     if not isinstance(kinds, dict) or any(tier not in TIERS for tier in kinds.values()):
         raise _refusal(f"reviewer config {source} lacks a default or light tier per [kinds] entry")
-    return ReviewerConfig(_terms(payload, source), dict(kinds), dict(payload.get("cheapest", {})))
+    reviewers = {
+        tool: _pair(payload, f"reviewer.{tool}", source)
+        for tool in COUNCIL
+        if tool in payload.get("reviewer", {})
+    }
+    cheapest = dict(payload.get("cheapest", {}))
+    return ReviewerConfig(_terms(payload, source), dict(kinds), cheapest, reviewers)
 
 
 def command_timeout_seconds() -> int:

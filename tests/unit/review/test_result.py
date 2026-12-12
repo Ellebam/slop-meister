@@ -1,15 +1,21 @@
 """Reviewer failure classification without any process."""
 
+import os
+from pathlib import Path
+
+from hypothesis import example, given
+from hypothesis import strategies as st
 import pytest
 
 from slopmeister.review.process import CommandResult
 from slopmeister.review.prompt import ReviewTarget
-from slopmeister.review.result import check_returncode, withhold_unverified
+from slopmeister.review.result import _inside, check_returncode, withhold_unverified
 from slopmeister.review.schema import (
     CrossToolReviewError,
     ReviewFinding,
     ReviewResult,
     SecurityLens,
+    _file,
 )
 
 
@@ -22,6 +28,7 @@ def test_failure_detail_names_a_cause_reported_only_on_stdout():
     )
     with pytest.raises(CrossToolReviewError) as raised:
         check_returncode(review)
+    assert raised.value.stderr_tail is not None
     assert "Selected model is at capacity" in raised.value.stderr_tail[-1]
 
 
@@ -34,6 +41,7 @@ def test_failure_detail_masks_secrets_from_both_channels():
     )
     with pytest.raises(CrossToolReviewError) as raised:
         check_returncode(review)
+    assert raised.value.stderr_tail is not None
     shown = str(raised.value) + "\n".join(raised.value.stderr_tail)
     assert "OPENAI_API_KEY" in shown and "GITHUB_TOKEN" in shown
     assert "private-stdout-value" not in shown and "private-stderr-value" not in shown
@@ -88,6 +96,81 @@ def test_the_security_lens_finding_is_never_withheld_and_keeps_its_index(review)
     assert result.findings == findings[1:]
     assert result.security_lens.finding == 1
     assert result.withheld == ("x.py:1 (quote is absent from a.py)",)
+
+
+SEGMENT = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=10)
+
+
+@st.composite
+def _dot_segment_inside_path(draw: st.DrawFn) -> str:
+    parts = draw(st.lists(SEGMENT, min_size=1, max_size=4))
+    decorated: list[str] = []
+    if draw(st.booleans()):
+        decorated.append(".")
+    for segment in parts:
+        if draw(st.booleans()):
+            detour = draw(SEGMENT)
+            decorated.extend((detour, ".."))
+        decorated.append(segment)
+        if draw(st.booleans()):
+            decorated.append(".")
+    return "/".join(decorated)
+
+
+@given(rel=_dot_segment_inside_path())
+@example(rel="./a.py")
+@example(rel="b/../a.py")
+def test_finding_locations_inside_root_normalize_across_dot_segments(rel: str) -> None:
+    """Escaping bug: dot-segment finding locations refused the whole round."""
+    base = Path("/tmp/review-root")
+    assert _file(rel) == rel
+    normalized = _inside(rel, base)
+    assert normalized is not None
+    assert not normalized.startswith("/")
+    assert all(part not in {"", ".", ".."} for part in normalized.split("/"))
+    assert Path(os.path.normpath(base / rel)) == base / normalized
+
+
+@given(
+    depth=st.integers(min_value=0, max_value=3),
+    extra_up=st.integers(min_value=1, max_value=4),
+    tail=st.lists(SEGMENT, min_size=1, max_size=3),
+)
+@example(depth=0, extra_up=1, tail=["a.py"])
+def test_finding_locations_escaping_root_return_none(
+    depth: int, extra_up: int, tail: list[str]
+) -> None:
+    """Any lexical traversal past the review root must be rejected by _inside."""
+    base = Path("/tmp/review-root")
+    prefix = ["d"] * depth + [".."] * (depth + extra_up)
+    escaping = "/".join([*prefix, *tail])
+    assert _inside(escaping, base) is None
+    assert _inside("/etc/hosts", base) is None
+    assert _inside("a.py/..", base) is None
+
+
+def test_withhold_unverified_normalizes_inside_and_withholds_outside(review) -> None:
+    """End-to-end check: inside locations normalize to relative paths, outside are withheld."""
+    root, _, _ = review
+    inside = ("./a.py", "b/../a.py", str(root.resolve() / "a.py"))
+    outside = ("../a.py", "/etc/hosts", "a.py/..")
+    findings = tuple(_finding(file, "a.py") for file in inside + outside)
+    target = ReviewTarget("Review.", str(root))
+    result = withhold_unverified(ReviewResult(findings, SecurityLens(None, ("x",), "e")), target)
+    assert [finding.file for finding in result.findings] == ["a.py"] * 3
+    assert result.withheld == tuple(
+        f"{file}:1 (file is outside the review root)" for file in outside
+    )
+
+
+def test_a_security_lens_finding_outside_the_root_fails_the_round(review):
+    """The Security Lens finding is never set aside, so its outside location refuses the result."""
+    root, _, _ = review
+    findings = (_finding("a.py", "a.py"), _finding("../a.py", "a.py"))
+    target = ReviewTarget("Review.", str(root))
+    with pytest.raises(CrossToolReviewError, match="inside the review root") as raised:
+        withhold_unverified(ReviewResult(findings, SecurityLens(2, ("x",), "e")), target)
+    assert raised.value.category == "INVALID_REVIEWER_JSON"
 
 
 def test_a_symlinked_evidence_directory_verifies_nothing(review, tmp_path):

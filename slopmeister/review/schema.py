@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 import json
-from pathlib import PurePosixPath
 
 VALID_SEVERITIES = {"MUST-FIX", "SHOULD-FIX"}
 FINDING_KEYS = {"severity", "file", "line", "title", "failure", "evidence", "suggested_action"}
@@ -119,11 +118,6 @@ def _file(value: object) -> str:
         raise _invalid("finding.file contains control characters")
     if "\n" in value or "\r" in value or "|" in value:
         raise _invalid("finding.file contains gate-breaking characters")
-    path = PurePosixPath(value)
-    if path.is_absolute():
-        raise _invalid("finding.file must be repo-relative")
-    if any(part in {"", ".", ".."} for part in path.parts):
-        raise _invalid("finding.file must not contain dot segments")
     return value
 
 
