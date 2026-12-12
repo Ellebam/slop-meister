@@ -5,7 +5,13 @@ from pathlib import Path
 import stat
 
 from slopmeister import paths
-from slopmeister.session import browser_runtime, launch_identity, secret_approval, secret_tier
+from slopmeister.session import (
+    browser_runtime,
+    browser_state,
+    launch_identity,
+    secret_approval,
+    secret_tier,
+)
 from slopmeister.session import context_meter as meter
 from slopmeister.workstation import host
 from slopmeister.workstation.host import Result
@@ -21,6 +27,9 @@ OP_FIX = (
 # An optional part nobody set up is no fault, as the doctor's vault row says.
 NOT_SET_UP = "not set up, optional"
 OP_FILES = (*(f"{tier}.token" for tier in secret_tier.TIERS), secret_tier.LISTS)
+CHROME_FIX = "install Google Chrome, see docs/agent-hosts.md#browser-prerequisites"
+PAGE_TOOL_FIX = "run task browser:install"
+PROFILE_FIX = "open the first one, see docs/agent-hosts.md#open-the-first-agent-browser"
 POWER_FIX = "ask the operator to run sudo pmset -c sleep 0, see docs/phone-access.md"
 
 
@@ -120,6 +129,14 @@ def _private(path: Path) -> bool:
     )
 
 
+def _owner_only(info: os.stat_result) -> bool:
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.getuid()
+        and stat.S_IMODE(info.st_mode) == 0o700
+    )
+
+
 def op_tokens(home: Path) -> Result:
     folder = home / secret_tier.DIRECTORY
     try:
@@ -127,11 +144,7 @@ def op_tokens(home: Path) -> Result:
     except FileNotFoundError:
         evidence = f"no folder ~/{secret_tier.DIRECTORY}, {NOT_SET_UP}"
         return Result("op:tokens", "ok", evidence, "none")
-    if not (
-        stat.S_ISDIR(info.st_mode)
-        and info.st_uid == os.getuid()
-        and stat.S_IMODE(info.st_mode) == 0o700
-    ):
+    if not _owner_only(info):
         evidence = f"~/{secret_tier.DIRECTORY} is not a private folder with mode 700"
         return Result("op:tokens", "problem", evidence, OP_FIX)
     bad = [name for name in (*OP_FILES, secret_approval.SETTINGS) if not _private(folder / name)]
@@ -141,11 +154,52 @@ def op_tokens(home: Path) -> Result:
     return Result("op:tokens", "ok", "every token and setting file is private", "none")
 
 
-def page_tool() -> Result:
-    if browser_runtime.PAGE_ENTRY.is_file():
-        return Result("page-tool", "ok", str(browser_runtime.PAGE_ENTRY), "none")
-    evidence = f"not found at {browser_runtime.PAGE_ENTRY}, {NOT_SET_UP}"
-    return Result("page-tool", "ok", evidence, "none")
+def _profile_folders(profiles: Path) -> list[Path]:
+    """Only names `start` accepts, so a renamed backup or a stray file is no profile."""
+    named = browser_state.PROFILE_NAME.fullmatch
+    return [
+        folder for folder in sorted(profiles.glob("*")) if folder.is_dir() and named(folder.name)
+    ]
+
+
+def _profile_gap(profiles: Path) -> tuple[str, str] | None:
+    """What keeps agents from every profile, with the fix, or None when one profile is ready."""
+    folders = _profile_folders(profiles)
+    if profiles.is_dir() and not _owner_only(profiles.lstat()):
+        exposed = [profiles]
+    else:
+        # A failed start leaves the folder behind, Chrome itself writes `Local State`.
+        exposed = [folder for folder in folders if not _owner_only(folder.lstat())]
+        if any((folder / "Local State").is_file() for folder in folders if folder not in exposed):
+            return None
+    if exposed:
+        # `start` refuses such a folder, so opening a browser would not repair it.
+        folder = exposed[0]
+        repair = "replace it if it is a link, and run chmod 700 on it"
+        return (
+            f"{folder} is not an owner-only folder",
+            f"ask the operator to check {folder}, {repair}",
+        )
+    return f"no profile that Chrome has opened in {profiles}", PROFILE_FIX
+
+
+def agent_browser() -> Result:
+    chrome, profiles = browser_state.CHROME[paths.platform()], browser_state.PROFILES
+    entry = browser_runtime.PAGE_ENTRY
+    if not entry.is_file() and not _profile_folders(profiles):
+        evidence = f"no page tool and no agent profile, {NOT_SET_UP}"
+        return Result("agent-browser", "ok", evidence, "none")
+    gaps = []
+    if not chrome.is_file():
+        gaps.append((f"no Google Chrome at {chrome}", CHROME_FIX))
+    if not entry.is_file():
+        gaps.append((f"no page tool at {entry}", PAGE_TOOL_FIX))
+    if gap := _profile_gap(profiles):
+        gaps.append(gap)
+    if gaps:
+        evidence, fix = ("; ".join(part) for part in zip(*gaps, strict=True))
+        return Result("agent-browser", "problem", evidence, fix)
+    return Result("agent-browser", "ok", "Chrome, the page tool and a profile are ready", "none")
 
 
 def context_meter(home: Path) -> Result:
@@ -173,7 +227,8 @@ def power_sleep() -> Result:
 
 
 def rows(home: Path) -> list[Result]:
-    found = [git_identity(), git_signing(home), op_tokens(home), page_tool(), context_meter(home)]
+    found = [git_identity(), git_signing(home), op_tokens(home), agent_browser()]
+    found.append(context_meter(home))
     if paths.platform() == "darwin":
         found.append(power_sleep())
     return found

@@ -43,7 +43,7 @@ You perform every account sign-in and credential install. Because the two local 
 
 ## Vault storage and history
 
-The vault is optional. Without one, `workstation doctor` reports `vault` as ok (not set up), just like optional commit signing, `op` tokens, Playwright browser tools, Grove, and Context Meter. A plain local folder works on its own. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before agents edit notes.
+The vault is optional. Without one, `workstation doctor` reports `vault` as ok (not set up), just like optional commit signing, `op` tokens, the agent browser, Grove, and Context Meter. A plain local folder works on its own. Initialize [vault history](vault-version-control.md#enable-history-before-editing) before agents edit notes.
 
 For multi-machine notes, Google Drive sync is optional and encouraged: use Google Drive for desktop (mirroring My Drive, since shared drives stay streamed) on macOS, and `rclone bisync` on Linux with its credentials in a protected file ([Drive sync on Linux](drive-access.md#sync-on-linux)). Both expose the vault at `~/.slopmeister/vault`.
 
@@ -62,6 +62,22 @@ Each workstation keeps its tier-one and tier-two tokens and Home Assistant route
 ## Browser prerequisites
 
 [Browser login](browser-login.md#route-and-setup) requires Google Chrome, Node, and the pinned Playwright CLI from `task browser:install` (plus `systemd-run` and `xvfb-run` on headless Linux). Workers use isolated Chrome profiles and never touch your personal Chrome. Client certificates are never imported without your explicit order.
+
+### Open the first agent browser
+
+Do this step during onboarding, so agents can use a browser before a task needs one. It needs no secret route, signs in to nothing and reads no credential. You install Google Chrome. The agent then runs these commands from the checkout root:
+
+```bash
+task browser:install
+python3 src/skills/browser-login/scripts/browser.py start --profile slopmeister https://example.com/
+python3 src/skills/browser-login/scripts/browser.py close <state>
+```
+
+`start` prints the `state` that `close` takes. On a Linux desktop with no monitor, add `--private-display` before the address. Agents need no Chrome extension for this route, so install none for them.
+
+The doctor's `agent-browser` result is then `ok`. It also reads `ok` (not set up, optional) while the page tool and every agent profile are missing. Once one of them exists, each missing part is a `problem` with its fix.
+
+`start` and the doctor refuse a browser folder that other users can read, and a link in its place. Check the folder named in the result, replace a link with the real folder, run `chmod 700 <folder>` yourself and repeat the step.
 
 ## The hosts file
 

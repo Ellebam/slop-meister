@@ -62,7 +62,7 @@ def test_machine_reports_every_requirement_and_missing_grove_setup(tmp_path):
         "git:identity",
         "git:signing",
         "op:tokens",
-        "page-tool",
+        "agent-browser",
         "context-meter",
         "power:sleep",
     }

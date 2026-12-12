@@ -1,6 +1,7 @@
 """Per-machine prerequisites a fresh Mac misses. Each names the bug that escapes without it."""
 
 from pathlib import Path
+import shutil
 
 import pytest
 
@@ -190,11 +191,97 @@ def test_a_token_the_broker_refuses_is_a_problem(tmp_path, breakage):
     assert found.evidence.endswith(expected)
 
 
-def test_missing_page_tool_meter_and_tokens_are_optional(tmp_path, monkeypatch):
+@pytest.fixture
+def browser(tmp_path, monkeypatch):
+    """Chrome, the page tool and one agent profile that Chrome has opened."""
+    chrome, entry, profile = tmp_path / "chrome", tmp_path / "cli.js", tmp_path / "browsers/plot"
+    for folder in (profile.parent, profile):
+        folder.mkdir(mode=0o700)
+    for file in (chrome, entry, profile / "Local State"):
+        file.touch()
+    state = prerequisites.browser_state
+    monkeypatch.setattr(state, "CHROME", {prerequisites.paths.platform(): chrome})
+    monkeypatch.setattr(state, "PROFILES", profile.parent)
+    monkeypatch.setattr(prerequisites.browser_runtime, "PAGE_ENTRY", entry)
+    return tmp_path
+
+
+def test_a_ready_agent_browser_is_ok(browser):
+    ready = "Chrome, the page tool and a profile are ready"
+    result = prerequisites.Result("agent-browser", "ok", ready, "none")
+    assert prerequisites.agent_browser() == result
+    # One ready profile is enough, whatever state another one is in.
+    (browser / "browsers/another").mkdir(mode=0o755)
+    assert prerequisites.agent_browser() == result
+
+
+def test_a_failed_start_without_the_page_tool_names_both_fixes(browser):
+    """Bug: a profile folder Chrome never opened reads as an optional part nobody chose."""
+    (browser / "cli.js").unlink()
+    (browser / "browsers/plot/Local State").unlink()
+    found = prerequisites.agent_browser()
+    assert (found.name, found.status) == ("agent-browser", "problem")
+    assert found.evidence == (
+        f"no page tool at {browser}/cli.js; no profile that Chrome has opened in {browser}/browsers"
+    )
+    assert found.fix == f"{prerequisites.PAGE_TOOL_FIX}; {prerequisites.PROFILE_FIX}"
+
+
+@pytest.mark.parametrize(
+    ("breakage", "fix"),
+    [
+        (lambda root: (root / "chrome").unlink(), "install Google Chrome"),
+        (lambda root: (root / "cli.js").unlink(), "run task browser:install"),
+        (lambda root: shutil.rmtree(root / "browsers"), "open the first"),
+        # `start` makes the folder before Chrome opens, so a failed start leaves one behind.
+        (lambda root: (root / "browsers/plot/Local State").unlink(), "open the first"),
+        # `start` refuses this name, so the backup helps no agent.
+        (
+            lambda root: (root / "browsers/plot").rename(root / "browsers/plot.bak"),
+            "open the first",
+        ),
+    ],
+    ids=["chrome", "page-tool", "profile", "never-opened", "backup"],
+)
+def test_agent_browser_names_only_the_fix_of_the_missing_part(browser, breakage, fix):
+    breakage(browser)
+    found = prerequisites.agent_browser()
+    assert found.status == "problem"
+    assert found.fix.startswith(fix) and ";" not in found.fix + found.evidence
+
+
+@pytest.mark.parametrize(("folder", "mode"), [("browsers/plot", 0o755), ("browsers", 0o750)])
+def test_a_browser_folder_open_to_others_names_the_repair_that_works(browser, folder, mode):
+    """Bug: the doctor says to open a browser, and `start` then refuses the same folder."""
+    exposed = browser / folder
+    exposed.chmod(mode)
+    with pytest.raises(ValueError, match="BROWSER_PROFILE_REFUSED"):
+        prerequisites.browser_state.private(exposed)
+    found = prerequisites.agent_browser()
+    assert found.status == "problem" and ";" not in found.fix + found.evidence
+    assert found.fix.endswith(
+        f"check {exposed}, replace it if it is a link, and run chmod 700 on it"
+    )
+    exposed.chmod(0o700)
+    assert prerequisites.agent_browser().status == "ok"
+
+
+def test_a_linked_profile_is_a_problem_that_names_the_link(browser):
+    """Bug: chmod alone changes the target, and `start` still refuses the link."""
+    profile = browser / "browsers/plot"
+    profile.rename(browser / "real")
+    profile.symlink_to(browser / "real")
+    found = prerequisites.agent_browser()
+    assert found.status == "problem" and f"check {profile}, replace it if it is a link" in found.fix
+
+
+def test_missing_browser_meter_and_tokens_are_optional(browser, tmp_path):
     """Bug: a fresh machine reported optional parts nobody chose as problems."""
-    monkeypatch.setattr(prerequisites.browser_runtime, "PAGE_ENTRY", tmp_path / "missing.js")
+    (browser / "cli.js").unlink()
+    shutil.rmtree(browser / "browsers/plot")
+    (browser / "browsers/.DS_Store").touch()
     for found in (
-        prerequisites.page_tool(),
+        prerequisites.agent_browser(),
         prerequisites.context_meter(tmp_path),
         prerequisites.op_tokens(tmp_path),
     ):
@@ -213,7 +300,7 @@ def test_missing_page_tool_meter_and_tokens_are_optional(tmp_path, monkeypatch):
 def test_linux_reports_the_meter_without_the_mac_power_row(tmp_path, monkeypatch):
     monkeypatch.setattr(prerequisites.paths, "platform", lambda: "linux")
     ok = prerequisites.Result("stub", "ok", "", "none")
-    for name in ("git_identity", "git_signing", "op_tokens", "page_tool"):
+    for name in ("git_identity", "git_signing", "op_tokens", "agent_browser"):
         monkeypatch.setattr(prerequisites, name, lambda *_: ok)
     found = [row.name for row in prerequisites.rows(tmp_path)]
     assert "context-meter" in found and "power:sleep" not in found
@@ -232,8 +319,9 @@ def test_sleep_on_ac_power_is_read_from_its_own_section(machine, answer, status)
     assert prerequisites.power_sleep().status == status
 
 
-def test_the_token_fix_names_a_setup_section_the_repository_has():
+@pytest.mark.parametrize("fix", ["OP_FIX", "CHROME_FIX", "PROFILE_FIX"])
+def test_a_fix_names_a_setup_section_the_repository_has(fix):
     """Bug: the doctor sent a fresh machine to a setup page the repository does not have."""
-    page, anchor = prerequisites.OP_FIX.rsplit("see ", 1)[1].split("#")
+    page, anchor = getattr(prerequisites, fix).rsplit("see ", 1)[1].split("#")
     text = (Path(__file__).resolve().parents[3] / page).read_text()
-    assert f"\n## {anchor.replace('-', ' ').capitalize()}\n" in text
+    assert f"# {anchor.replace('-', ' ').capitalize()}\n" in text

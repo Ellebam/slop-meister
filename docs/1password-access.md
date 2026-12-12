@@ -8,7 +8,7 @@ Selected [service actions](service-actions.md) use service-account access, witho
 
 For HTTPS logins, [browser-login](browser-login.md) keeps credentials out of child environments and model output. The tier rules apply.
 
-For HTTPS logins, use the [browser-login procedure](browser-login.md). New credential requests keep the existing tier and approval rules. The Chrome extension route can reuse an existing signed-in service. The operator configures its connection token and tier. Login authority does not authorize service changes.
+For HTTPS logins, use the [browser-login procedure](browser-login.md). New credential requests keep the existing tier and approval rules. Login authority does not authorize service changes.
 
 ## Tiers
 
