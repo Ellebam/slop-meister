@@ -228,7 +228,7 @@ def test_diff_shows_a_changed_file_as_a_unified_diff(tmp_path, monkeypatch):
     # The scratch Orca profile already holds the managed settings.
     assert "unchanged: " + ORCA_STORE in output
     # Every bot folder still waits for its Claude trust, also with no access profile.
-    pending = len(manifest.names()) - 2
+    pending = len(set(manifest.names()) - manifest.METER_ENTRIES) - 2
     assert f"{pending} file(s) differ. Nothing written." in output
 
 
@@ -264,3 +264,27 @@ def test_link_refusal_preserves_all_preceding_files(tmp_path, matching):
     assert result.returncode == 1 and "symlink" in result.stderr
     assert not (home / ".claude/CLAUDE.md").exists()
     assert live.is_symlink() and target.exists() == matching
+
+
+def test_mac_meter_is_an_optional_named_job(tmp_path):
+    """Only a named install may load the recovery job, including after a user removes it."""
+    home, bin_dir = machine(tmp_path)
+    name = f"Library/LaunchAgents/{manifest.HOST_METER_LABEL}.plist"
+    job = home / name
+    assert workstation(home, bin_dir, "install", "--all").returncode == 0
+    assert not job.exists()
+    assert workstation(home, bin_dir, "install", name).returncode == 0
+    original = job.read_bytes()
+    assert plistlib.loads(original)["ProgramArguments"] == [
+        str(ROOT / "bin/slopmeister"),
+        "host-meter",
+        "run",
+    ]
+    job.write_bytes(b"old")
+    assert workstation(home, bin_dir, "install", "--all").returncode == 0
+    assert job.read_bytes() == b"old"
+    assert workstation(home, bin_dir, "install", name).returncode == 0
+    assert job.read_bytes() == original
+    job.unlink()
+    assert workstation(home, bin_dir, "install", "--all").returncode == 0
+    assert not job.exists()

@@ -1,7 +1,8 @@
 # The models of each tool. An explicit model or effort option wins when the tool can use it.
 # A launch also reads the short-term overrides in `~/.config/slopmeister/models.toml`, see
 # `src/skills/plot-session/swarm-mode.md`.
-# `default` runs reviews, independent testers, council mode and every launch without a model.
+# `default` runs independent testers, council mode and launches without a model.
+# Reviews use the default unless the tool has a reviewer entry.
 # `advanced` runs only on the operator's explicit order. `light` runs very small, tightly scoped
 # tasks and small freeform fixes, where a plot allows it. agy has no light model.
 
@@ -37,10 +38,16 @@ effort = "high"
 model = "gpt-6.1-terra"
 effort = "high"
 
+# Optional per tool. Only `slopmeister review` reads it, and it replaces the default model there.
+[reviewer.codex]
+model = "gpt-6.3-astra"
+effort = "high"
+
 # The cheapest model per tool, for read-only subagent sweeps inside a session. Never a launch tier.
 [cheapest]
 claude = "claude-haiku-5-5"
 codex = "gpt-6-luna"
+agy = "gemini-3.5-flash-lite"
 
 # The tier a launch starts on per task kind.
 [kinds]

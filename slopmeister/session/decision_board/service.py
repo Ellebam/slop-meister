@@ -17,6 +17,8 @@ from . import store
 from .web import Page
 
 MAX_REQUEST = 16 * 1024
+# Room for four 1 MiB screenshots as base64. Text keeps the MAX_REQUEST bound.
+MAX_POST = 6 * 1024 * 1024
 MAX_REPLY = 1024 * 1024
 DEADLINE_SECONDS = 10
 CLIENT_SECONDS = 15
@@ -100,7 +102,12 @@ class PeerServer(socketserver.ThreadingUnixStreamServer):
         finally:
             os.umask(previous)
 
-    def verify_request(self, request: socket.socket, client_address: object) -> bool:
+    def verify_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
+    ) -> bool:
+        # A stream server only receives sockets, the pair type belongs to datagram servers.
+        if not isinstance(request, socket.socket):
+            return False
         peer = request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
         return struct.unpack("3i", peer)[1] == self.uid
 
@@ -108,12 +115,22 @@ class PeerServer(socketserver.ThreadingUnixStreamServer):
         print(f"decision-board: request failed: {sys.exception()!r}", file=sys.stderr)
 
 
+def _text_bytes(request: dict) -> int:
+    """The request's size without a post's screenshots."""
+    question = request.get("question")
+    if request.get("op") == "post" and isinstance(question, dict):
+        request = {**request, "question": {k: v for k, v in question.items() if k != "images"}}
+    return len(json.dumps(request, ensure_ascii=False).encode()) + 1
+
+
 def reply_to(settings: dict, line: bytes) -> dict:
-    if len(line) > MAX_REQUEST or not line.endswith(b"\n"):
+    if len(line) > MAX_POST or not line.endswith(b"\n"):
         raise store.Refused("the request is oversized or incomplete")
     request = json.loads(line)
     if not isinstance(request, dict):
         raise store.Refused("the request must be one JSON object")
+    if _text_bytes(request) > MAX_REQUEST:
+        raise store.Refused("the request is oversized or incomplete")
     path = Path(settings["store"])
     operation = request.get("op")
     if operation in NOTIFIER:
@@ -127,11 +144,11 @@ def reply_to(settings: dict, line: bytes) -> dict:
 
 class AgentHandler(Bounded):
     def reply(self, line: bytes) -> dict:
-        return reply_to(self.server.settings, line)
+        return reply_to(vars(self.server)["settings"], line)
 
     def handle(self) -> None:
         try:
-            reply = self.reply(self.rfile.readline(MAX_REQUEST + 1))
+            reply = self.reply(self.rfile.readline(MAX_POST + 1))
         except store.Refused as error:
             reply = {"error": str(error)}
         except (OSError, ValueError, sqlite3.Error) as error:
@@ -160,8 +177,8 @@ def serve(settings: dict) -> None:
 def call(settings: dict, request: dict) -> dict:
     """Send one request to the agent socket and return its reply."""
     payload = json.dumps(request, ensure_ascii=False).encode() + b"\n"
-    if len(payload) > MAX_REQUEST:
-        raise ValueError(f"the request exceeds {MAX_REQUEST} bytes")
+    if len(payload) > MAX_POST:
+        raise ValueError(f"the request exceeds {MAX_POST} bytes")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(CLIENT_SECONDS)
         try:

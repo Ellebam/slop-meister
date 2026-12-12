@@ -1,10 +1,13 @@
 """Question payload validation for the decision board store."""
 
+import base64
+import binascii
 from contextlib import closing
 import json
 from pathlib import Path
 import re
 import sqlite3
+import zlib
 
 from . import actions
 from .actions import Refused, field_text
@@ -18,7 +21,12 @@ MAX_OPTION = 300
 BUSY_SECONDS = 5
 # Characters per question field. The request byte limit of the sockets bounds the total.
 FIELDS = {"title": 200, "context": 4000, "recommendation": 1000}
-ALLOWED_KEYS = {*FIELDS, "options", "input", "table", "actions", "approve_all"}
+ALLOWED_KEYS = {*FIELDS, "options", "input", "table", "actions", "approve_all", "images"}
+MAX_IMAGES = 4
+MAX_IMAGE_BYTES = 1024 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Start-of-frame markers of baseline, extended and progressive JPEG, which browsers decode.
+JPEG_FRAMES = {0xC0, 0xC1, 0xC2}
 # AUTOINCREMENT keeps a removed question's number from being issued again.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS question (
@@ -36,6 +44,21 @@ CREATE TABLE IF NOT EXISTS question (
     notified INTEGER NOT NULL DEFAULT 0
 )
 """
+# The triggers live in the store file, so a rolled-back older board also drops a closed
+# question's screenshots in the same statement.
+IMAGE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS image (
+    number INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (number, position)
+);
+CREATE TRIGGER IF NOT EXISTS image_removed AFTER DELETE ON question
+BEGIN DELETE FROM image WHERE number = OLD.number; END;
+CREATE TRIGGER IF NOT EXISTS image_closed AFTER UPDATE OF answer ON question
+WHEN NEW.answer IS NOT NULL BEGIN DELETE FROM image WHERE number = NEW.number; END;
+"""
 
 
 def open_store(path: Path) -> sqlite3.Connection:
@@ -52,7 +75,61 @@ def open_store(path: Path) -> sqlite3.Connection:
             if "details" not in names:
                 cursor.execute("ALTER TABLE question ADD COLUMN details TEXT NOT NULL DEFAULT '{}'")
             cursor.execute("COMMIT")
+    store.executescript(IMAGE_SCHEMA)
     return store
+
+
+def _png(data: bytes) -> bool:
+    """Whole chunks with their checksums, the header first, pixel data and the end chunk last."""
+    at, kinds = len(PNG_SIGNATURE), []
+    while at + 12 <= len(data):
+        end = at + 12 + int.from_bytes(data[at : at + 4])
+        if end > len(data) or zlib.crc32(data[at + 4 : end - 4]).to_bytes(4) != data[end - 4 : end]:
+            return False
+        kinds.append(data[at + 4 : at + 8])
+        at = end
+    return (
+        at == len(data) and kinds[:1] == [b"IHDR"] and kinds[-1:] == [b"IEND"] and b"IDAT" in kinds
+    )
+
+
+def _jpeg(data: bytes) -> bool:
+    """Whole marker segments up to the scan, a frame header before it, scan data and the end."""
+    at, frame = 2, False
+    while at + 4 <= len(data) and data[at] == 0xFF:
+        marker, end = data[at + 1], at + 2 + int.from_bytes(data[at + 2 : at + 4])
+        if marker == 0xDA:
+            return frame and end + 2 < len(data) and data.endswith(b"\xff\xd9")
+        frame = frame or marker in JPEG_FRAMES
+        at = end
+    return False
+
+
+def image_type(data: bytes) -> str:
+    """Name a complete PNG or JPEG. Other types, such as SVG with script, never reach a page."""
+    if data.startswith(PNG_SIGNATURE) and _png(data):
+        return "image/png"
+    if data.startswith(b"\xff\xd8") and _jpeg(data):
+        return "image/jpeg"
+    raise Refused("each image must be a complete PNG or JPEG file")
+
+
+def images(value: object) -> list[tuple[str, bytes]]:
+    """Decode a question's screenshots as (type, bytes), in their posted order."""
+    if not isinstance(value, list) or len(value) > MAX_IMAGES:
+        raise Refused(f"images must be a list of at most {MAX_IMAGES} base64 files")
+    shown = []
+    for item in value:
+        if not isinstance(item, str) or len(item) > 4 * -(-MAX_IMAGE_BYTES // 3):
+            raise Refused("each image must be base64 text of at most 1 MiB")
+        try:
+            data = base64.b64decode(item, validate=True)
+        except binascii.Error:
+            raise Refused("each image must be base64 text of at most 1 MiB") from None
+        if len(data) > MAX_IMAGE_BYTES:
+            raise Refused("each image must be base64 text of at most 1 MiB")
+        shown.append((image_type(data), data))
+    return shown
 
 
 def address(run: object, environment: object = "") -> tuple[str, str]:
@@ -109,13 +186,11 @@ def _approve_all(flag: object, listed: list[dict]) -> bool:
     return True
 
 
-def _base_question(value: object) -> dict:
-    if not isinstance(value, dict) or set(value) - ALLOWED_KEYS:
-        raise Refused("unknown question field or invalid question object")
+def _base_question(value: dict) -> dict:
     options = value.get("options", [])
     if not isinstance(options, list) or len(options) > MAX_OPTIONS:
         raise Refused(f"options must be a list of at most {MAX_OPTIONS} texts")
-    question = {
+    question: dict[str, object] = {
         name: field_text(value.get(name, ""), (name, limit), required=name == "title")
         for name, limit in FIELDS.items()
     }
@@ -125,6 +200,8 @@ def _base_question(value: object) -> dict:
 
 def validate_post(value: object, plot: str = "") -> tuple[dict, dict]:
     """Validate one question payload and return normalized base fields and details."""
+    if not isinstance(value, dict) or set(value) - ALLOWED_KEYS:
+        raise Refused("unknown question field or invalid question object")
     question = _base_question(value)
     if not isinstance(plot, str) or (plot and not PLOT_NAME.fullmatch(plot)):
         raise Refused("plot must be a declared plot name")

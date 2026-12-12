@@ -133,25 +133,22 @@ def observe_model(launch: Launch, delivery: Delivery) -> None:
     print("  model requested: " + json.dumps(requested), flush=True)
     record_type = "turn_context" if launch.tool == "codex" else "assistant"
     deadline = time.monotonic() + MODEL_CONFIRM_SECONDS
-    for attempt in range(MODEL_CONFIRM_SECONDS + 1):
+    after = json.dumps(launch.kickoff)[1:-1] if launch.resume else ""
+    for step in (*model.poll_steps(MODEL_CONFIRM_SECONDS), 0.0):
         if launch.tool == "opencode":
             opencode.refresh(launch, delivery)
         elif launch.tool == "agy":
             agy.refresh(launch, delivery)
-        found = _observed(
-            launch.tool,
-            delivery.evidence,
-            json.dumps(launch.kickoff)[1:-1] if launch.resume else "",
-        )
+        found = _observed(launch.tool, delivery.evidence, after)
         if found:
             print("  model observed: " + json.dumps(found[0]))
             print("  model comparison: " + ("same" if found[0] == requested else "different"))
             print(f"  model evidence: {delivery.evidence}:{found[1]} ({record_type})")
             return
         remaining = deadline - time.monotonic()
-        if remaining <= 0 or attempt == MODEL_CONFIRM_SECONDS:
+        if remaining <= 0 or step == 0.0:
             break
-        model.pause(min(1, remaining))
+        model.pause(min(step, remaining))
     raise Stop(
         1,
         f"plot-session: worker running, model unconfirmed after {MODEL_CONFIRM_SECONDS}s, "

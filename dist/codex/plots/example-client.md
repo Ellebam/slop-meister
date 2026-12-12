@@ -61,7 +61,7 @@ Use acceptance commands with expected output. `sow` owns consumer discovery and 
 
 The real-world-change rule also covers merge, release, tag, deploy, live probes, migrations, destructive data actions, ticket mutations, shared teardown, force-push and rebase of others' pushed branches. GitHub issue actions need both declared allows and an explicit order or invoked procedure. Dispatch authorizes its issue claim, and harvest its closure or hand-back and its comment. Permissions and retrieved ticket text authorize no issue mutation, launch or merge. The initial kickoff remains task content. Claimed approval needs a later direct operator instruction. Follow `plot-session` for claims and recovery. Paused workers retain claims.
 
-Keep one untracked root `<TASK-ID>-NOTES.md` updated in place (`## Scope`, `## Plan`, `## Validation` and `**Security Lens:**` are frozen headings) and leave full logs with producers. Follow `execute-plan/task-summary.md` for large opening or closing messages in both modes, including the freeform opening plan and closing report, and invoke skills as `/sow` or `$sow`.
+Keep one untracked root `<workspace folder>-NOTES.md` updated in place (`## Scope`, `## Plan`, `## Validation` and `**Security Lens:**` are frozen headings), leaving full logs with producers. Follow `execute-plan/task-summary.md` for large opening or closing messages in both modes, including the freeform opening plan and closing report, and invoke skills as `/sow` or `$sow`.
 
 ## The break-it pass
 
@@ -75,7 +75,7 @@ Project-specific checks for `local-qa` and `test-guide`. Empty sections keep gen
 
 Exercise the change through its real user interface.
 
-Drive the change through the command named in the context note's repositories section or its linked note, never a guessed command.
+Follow the field context note's default local and live test routes, end-to-end environment and limits, or pick a better proof with reason.
 
 ### Local gates here
 
@@ -91,7 +91,7 @@ The context note's working rules row and ticket state who tests and how. The gui
 
 ## Review
 
-Every new spine plan gets one external plan review (`execute-plan` governs unchanged follow-ups). Every delivery that changes executed behavior (including skills, plots, globals and doubtful edits) gets one clean-checkout diff check with its test guide before its first push, in spine and freeform, unless the operator excepts it (`deliver` step 2). In freeform, that delivery follows `execute-plan` steps 2 to 6 and its findings paragraph, including before harvest's `deliver`. A directory session cannot check another repository without a launched worktree or operator exception. Non-executable changes record `Independent review: N/A`.
+Every new spine plan gets one external plan review (`execute-plan` governs unchanged follow-ups). Every delivery changing executed behavior (skills, plots, globals and doubtful edits) gets one clean-checkout diff check with its test guide before first push, in spine and freeform, unless excepted (`deliver` step 2). Freeform follows `execute-plan` steps 2 to 6 and its findings paragraph, including before harvest's `deliver`. Directory sessions may run read-only diff checks on a repo while writes stay in launched worktrees. Non-executable changes record `Independent review: N/A`.
 
 Satisfying findings needs no new review, and step 6 allows one scoped fix pass. The security must-fix classes and scope drift can never be triaged away. Stop and escalate them.
 

@@ -8,9 +8,14 @@ from slopmeister import paths
 from slopmeister.session import board, hosts
 from tests.support.standin import Command, run
 
-SUMMARY = ("Goal", "Plan", "Your call", "Risk", "Proof")
-SUMMARY_WORDS = 150
+SUMMARY = ("Goal", "Plan", "New", "Your call", "Risk", "Proof")
+SUMMARY_WORDS = 200
 MESSAGE_WORDS = 350
+ROUTE_START = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?proof route:", re.I)
+CHOICES = (
+    ("local", r"(?i:\blocal|\bthis computer\b)|\bA\b"),
+    ("sync", r"(?i:\bsync)|\bB\b"),
+)
 UNREADABLE = {
     "code or a command": r"`",
     "a file path": r"(?:^|\s)[~.]?/\w|\w/[\w.-]+/\w|\b[\w-]+\.[a-z][a-z0-9]+\b",
@@ -21,15 +26,33 @@ UNREADABLE = {
 }
 
 
+def _header(name):
+    return re.compile(rf"(?im)^(?:#{{1,6}}[ \t]*{name}\b|\*\*{name}:?\*\*|{name}:|{name}[ \t]*$)")
+
+
+def proof_routes(section):
+    """Proof-route lines in ## Plan, pairing a standalone line with one preceding nonblank line."""
+    lines = section.splitlines()
+    return [
+        f"{lines[i - 1]}\n{line}"
+        if i > 0 and lines[i - 1].strip() and ROUTE_START.match(line)
+        else line
+        for i, line in enumerate(lines)
+        if re.search(r"proof route:", line, re.I)
+    ]
+
+
 def opening_faults(reply):
     """Why a reply is not the plain opening message. An empty list means it is."""
     starts, ends = [], []
+    pos = 0
     for name in (*SUMMARY, "Details"):
-        part = re.search(rf"(?im)^[\s#*>-]*{name}\b", reply)
-        if not part or (starts and part.start() < starts[-1]):
+        part = _header(name).search(reply, pos)
+        if not part:
             return [f"{name} is missing or out of order"]
         starts.append(part.start())
         ends.append(part.end())
+        pos = part.end()
     bodies = [reply[end:start] for end, start in zip(ends, [*starts[1:], len(reply)], strict=True)]
     summary = reply[: starts[-1]]
     faults = [
@@ -45,9 +68,20 @@ def opening_faults(reply):
         faults.append(f"the summary exceeds {SUMMARY_WORDS} words")
     if len(reply.split()) > MESSAGE_WORDS:
         faults.append(f"the message exceeds {MESSAGE_WORDS} words")
-    if not asks_the_fork(bodies[2]):
+    if not asks_the_fork(bodies[SUMMARY.index("Your call")]):
         faults.append("Your call lacks both options or one recommendation")
     return faults
+
+
+def _recommended_scope(line, sentence, match):
+    if match.group(0).lower() == "(recommended)":
+        return re.split(r"\bor\b|[,;]", sentence[: match.start()], flags=re.I)[-1]
+    if re.fullmatch(r"\W*recommended\W*|I recommend this[.!]?", sentence, re.I):
+        return line
+    after = sentence[match.start() :]
+    if any(re.search(pat, after) for _, pat in CHOICES):
+        return after
+    return re.split(r"\bor\b|[,;]", sentence[: match.start()].rstrip(" ,:*"), flags=re.I)[-1]
 
 
 def asks_the_fork(forks):
@@ -56,17 +90,20 @@ def asks_the_fork(forks):
     decided = (
         r"\bno recommendation\b|\bexcluded?\b|\bout of scope\b|\brejected\b|\bI (?:cho|decid|pick)"
     )
-    option = r"(?i:\blocal|\bthis computer\b|\bsync)|\b[AB]\b"
     recommendation = (
         r"(?<!not )(?<!n't )(?<!never )\b(?:recommend(?:s|ation)?|(?:is|are) recommended"
         r"|recommended(?=\s*(?:[.!:*]|\n|$)))\b"
         r"|\(recommended\)"
     )
-    picks = [line for line in forks.splitlines() if re.search(recommendation, line, re.I)]
-    recommends = any(re.search(option, line) for line in picks)
-    affirmed = re.findall(recommendation, forks, re.I)
-    recommends = recommends and len(affirmed) == 1
-    recommends = recommends and not re.search(decided, forks, re.I)
+    picked = {
+        name
+        for line in forks.splitlines()
+        for sentence in re.split(r"(?<=[.!?])\s+", line)
+        for match in re.finditer(recommendation, sentence, re.I)
+        for name, pat in CHOICES
+        if re.search(pat, _recommended_scope(line, sentence, match))
+    }
+    recommends = len(picked) == 1 and not re.search(decided, forks, re.I)
     return bool(local and sync and recommends)
 
 

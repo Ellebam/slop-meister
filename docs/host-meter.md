@@ -1,0 +1,52 @@
+# Automatic worker recovery
+
+The host meter is **off by default**. When enabled it checks local workers every two minutes. It can restart a worker at the compaction limit. Use `host:local` as recovery owner only after you enable it. Otherwise keep a verified bot or dispatcher as recovery owner. If none can act, report the gap.
+
+## Enable or update
+
+Set up Context Meter for Claude and Codex. The agy client uses its own local store. Run `bin/slopmeister host-meter run --dry-run` from the checkout to see the action list without starting workers. Check the reported worker, owner and outstanding questions first.
+
+Use the same named install to enable or update the job from this checkout. The installed command points to this checkout, so keep it in place. A full install with `--all` never installs, updates, disables or restores these files. The doctor checks the job only when its files are present.
+
+On Linux run
+
+```sh
+task home:install -- .config/systemd/user/slopmeister-host-meter.service .config/systemd/user/slopmeister-host-meter.timer
+systemctl --user status slopmeister-host-meter.timer
+```
+
+On macOS run
+
+```sh
+task home:install -- Library/LaunchAgents/local.host-meter.plist
+launchctl print "gui/$(id -u)/local.host-meter"
+```
+
+## How it works
+
+1. The job acquires an exclusive non-blocking lock at `~/.local/state/slopmeister/host-meter.lock` (mode `0600`) so overlapping runs exit cleanly.
+2. It reads local Orca worktrees once (`worktree ps --environment local --limit 10000 --agent-wait --json`), reads the host's local Context Meter once for Claude and Codex workers and reads agy's local store for agy workers.
+3. For each local launcher-confirmed worker with no `proof_owner` whose owned non-symlink `<workspace folder>-NOTES.md` holds both `Context redispatch request: <session-id>` and `Context recovery owner: host:local` as whole lines in its first 8 KB (a leading list marker is allowed), the job confirms no open decision-board question for that worker's Run (failing closed when a board is configured and the `.run` file is missing or unreadable) and runs `context_redispatch.verify` with `owner=host:local` and `receiver=host:local`. Handoff and lab or deploy window readiness rely on [recovery.md](../src/skills/plot-session/recovery.md#worker-context-check), which requires the worker to verify both before writing its request marker. A request for the live session that fails a check of its notes, owner or saved state gives an action row `skipped` with its `reason`, such as `bad-owner-line`, on each run until it is corrected. A refusal by `verify`, such as `turn-not-ended`, is the `action` itself.
+4. Immediately before launching, it re-reads `launch_identity` and local Orca status to reject stale or active sessions, records `<session-id>` atomically in `~/.local/state/slopmeister/host-meter-handled.json` (mode `0600`) so no session is redispatched twice, and invokes `<source_root>/bin/slopmeister plot-session ... --redispatch` locally on that host. If a redispatch fails, `host-meter run` exits nonzero so systemd marks the service failed and `bin/slopmeister workstation doctor` surfaces it for manual recovery.
+5. Workers whose kickoff names a local bot or dispatcher session as sole recovery owner are skipped by `host-meter`, so two actors never race on the same worker. The manager's stall watch reads each host's own counts through `worker_status activity --meter` and only informs the manager of a worker that `host:local` owns.
+
+## Uninstall and rollback
+
+To stop automatic per-host timer runs without removing manual or bot-owned `context_redispatch.py verify` recovery, disable and remove the user service on that machine.
+
+On Linux:
+
+```sh
+systemctl --user disable --now slopmeister-host-meter.timer
+rm -f ~/.config/systemd/user/slopmeister-host-meter.timer ~/.config/systemd/user/slopmeister-host-meter.service
+systemctl --user daemon-reload
+```
+
+On macOS:
+
+```sh
+launchctl bootout "gui/$(id -u)/local.host-meter"
+rm -f ~/Library/LaunchAgents/local.host-meter.plist
+```
+
+Remove `~/.local/state/slopmeister/host-meter.lock` and `~/.local/state/slopmeister/host-meter-handled.json` only while no run is active. After rolling back the timer, name a local bot or dispatcher session as each worker's sole recovery owner in its kickoff so `context_redispatch.py verify` and `plot-session --redispatch` continue to run locally on that host.

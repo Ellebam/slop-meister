@@ -1,10 +1,7 @@
 """The agent commands reach the board's fixed entry and remove a question only after its answer."""
 
-import io
 import json
-from pathlib import Path
 import subprocess
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +9,8 @@ import pytest
 from slopmeister.session import board, hosts, remote_ssh
 from slopmeister.session.decision_board import cli
 from slopmeister.session.decision_board import service as board_service
-from tests.support.board import ORIGIN, QUESTION, RUN, place, rows
+from tests.support.board import ORIGIN, QUESTION, RUN, place, rows, stdin
+from tests.support.board import mac as mac
 
 LISTED = {"questions": []}
 ANSWERED = {
@@ -20,29 +18,6 @@ ANSWERED = {
     "state": "answered",
     "answer": {"choice": 1, "option": "Hello", "note": ""},
 }
-
-
-@pytest.fixture
-def mac(monkeypatch, tmp_path):
-    """A workstation whose hosts file names another machine, every ssh call recorded, none run."""
-    monkeypatch.setattr(board, "HOST_CONFIG", tmp_path / "absent.json")
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    remote_ssh.config_path(tmp_path).parent.mkdir(mode=0o700)
-    remote_ssh.config_path(tmp_path).write_text("Host agent-host\n  HostName 192.0.2.1\n")
-    remote_ssh.config_path(tmp_path).chmod(0o600)
-    place(tmp_path, "agent-host", "workstation")
-    calls, replies = [], []
-
-    def run(command, **options):
-        calls.append((command, json.loads(options["input"]), options["timeout"]))
-        return SimpleNamespace(returncode=0, stdout=json.dumps(replies.pop(0)).encode())
-
-    monkeypatch.setattr(board.subprocess, "run", run)
-    return SimpleNamespace(home=tmp_path, calls=calls, replies=replies)
-
-
-def stdin(monkeypatch, value):
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(value).encode())))
 
 
 def test_mac_post_runs_the_fixed_entry_over_the_pinned_alias_with_the_question_on_stdin(

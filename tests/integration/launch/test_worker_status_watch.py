@@ -9,6 +9,7 @@ import time
 
 from slopmeister.session import worker_status_progress as monitor
 from slopmeister.session import worker_status_read as status
+from slopmeister.session import worker_status_reminder as reminder
 from tests.integration.install.installer_helpers import prepared
 
 HANDLE = "term_fixture"
@@ -201,7 +202,9 @@ def test_one_stalled_worker_wakes_its_bot_twice_until_it_moves(tmp_path, monkeyp
         if unclear:
             agent["agents"][0].pop("agentWait")
         (tmp_path / "workers.json").write_text(json.dumps({"local": [agent]}))
-        due, _ = monitor.sample(str(fake), workers, progress)
+        found, _ = monitor.sample(str(fake), workers, progress)
+        # This home has no Context Meter, and a missing count is no stall.
+        due = [item for item in found if item["review"] in reminder.STALLS]
         for item in due:
             progress[workers[0].key].record_notice(clock[0], item["review"])
         return [item["review"] for item in due]

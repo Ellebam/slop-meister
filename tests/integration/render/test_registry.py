@@ -44,6 +44,7 @@ def _normalize(raw: bytes) -> bytes:
 def _rules(path: Path) -> dict[tuple[str, ...], tuple[str, str]]:
     found = {}
     for node in ast.parse(path.read_text()).body:
+        assert isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
         fields = {field.arg: ast.literal_eval(field.value) for field in node.value.keywords}
         found[tuple(fields["pattern"])] = (fields["decision"], fields.get("justification", ""))
     return found
@@ -82,7 +83,7 @@ def test_check_claude_asks_only_for_token_exceptions():
     listed = ("allow_unless", "ask_when")
     excepted = tuple(f"Bash({e['prefix']} " for e in _contract() if set(listed) & set(e))
     assert "Bash(gh api --method GET * --input*)" in claude["ask"]
-    assert "Bash(glab api -X GET *triggers*)" in claude["ask"]
+    assert "Bash(glab api -X GET * -F*)" in claude["ask"]
     assert [rule for rule in claude["ask"] if not rule.startswith(excepted)] == []
 
 
@@ -265,9 +266,9 @@ def test_check_api_reads_reach_the_classifier_and_gitlab_credentials_ask():
     assert not [
         rule for rule in claude["ask"] if rule.startswith("Bash(gh api") and "secret" in rule
     ]
+    assert "Bash(glab api *variables*)" in claude["deny"]
+    assert "Bash(glab api *%5*)" in claude["deny"]
     for form in ("--method GET", "-X GET"):
-        assert f"Bash(glab api {form} *variables*)" in claude["ask"]
-        assert f"Bash(glab api {form} *%5*)" in claude["ask"]
         assert f"Bash(glab api {form} * -F*)" in claude["ask"]
         assert f"Bash(gh api {form} * --input*)" in claude["ask"]
         assert f"Bash(gh api {form} * -iX*)" in claude["ask"]
@@ -305,8 +306,15 @@ def test_every_bot_takes_a_managers_rules_as_permissions_it_can_use():
         assert rule in allow, rule
     assert "autoMode" not in bot
     hooks = [h["command"] for e in bot["hooks"]["SessionStart"] for h in e["hooks"]]
-    assert list(bot["hooks"]) == ["SessionStart"]
-    assert hooks == ["~/.claude/notes-after-compaction.sh"]
+    assert list(bot["hooks"]) == ["SessionStart", "UserPromptSubmit"]
+    assert hooks == [
+        "~/.claude/notes-after-compaction.sh",
+        "~/.claude/bot-housekeeping-hook.sh compact",
+    ]
+    assert (
+        bot["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        == "~/.claude/bot-housekeeping-hook.sh watch"
+    )
 
 
 def test_every_rendered_bot_soul_carries_the_shared_part_and_its_hard_limits():
@@ -319,11 +327,13 @@ def test_every_rendered_bot_soul_carries_the_shared_part_and_its_hard_limits():
     for soul in souls:
         # Bug: the job file's front matter, which names the bot's plots, reaches its SOUL.md.
         assert soul.read_text().startswith("# ") and soul.read_text().endswith("\n" + shared)
-    for limit in ("Handle no client data", "Deploy nothing to production", "`orca bot memory"):
+    for limit in (
+        "Handle client data only",
+        "Hard limits, unless your owner orders it with `plow:`",
+        "`orca bot memory",
+    ):
         assert limit in shared
-    assert (
-        "such as a production deploy, an account security setting or a Hypergrowth grant" in shared
-    )
+    assert "such as an account security setting or a Hypergrowth grant" in shared
     # Bug: a renamed dispatcher bot loses the relay trust that workers give `bot:Dispatcher`.
     assert "Your address is `bot:Dispatcher`" in (souls[0]).read_text()
 
@@ -343,5 +353,5 @@ def test_check_claude_asks_only_for_allow_unless_exceptions():
         f"Bash({e['prefix']} " for e in _contract() if "allow_unless" in e or "ask_when" in e
     )
     assert "Bash(gh api --method GET * --input*)" in claude["ask"]
-    assert "Bash(glab api -X GET *triggers*)" in claude["ask"]
+    assert "Bash(glab api -X GET * -F*)" in claude["ask"]
     assert [rule for rule in claude["ask"] if not rule.startswith(excepted)] == []

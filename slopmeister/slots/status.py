@@ -47,6 +47,37 @@ def _compose_state(project: str, declared: bool) -> tuple[str, tuple[allocation.
     return ("compose up" if resources else "compose down"), resources
 
 
+def _command(pid: int, names: dict[int, str]) -> str:
+    if name := names.get(pid):
+        return occupants.printable(name)
+    result = allocation.run(["ps", "-p", str(pid), "-o", "comm="], capture=True, ok=False)
+    name = "" if result.returncode else result.stdout.strip()
+    return occupants.printable(Path(name).name) if name else "unknown"
+
+
+def _parse_directories(stdout: str) -> tuple[dict[int, Path], dict[int, str]]:
+    found: dict[int, Path] = {}
+    names: dict[int, str] = {}
+    unreadable: set[int] = set()
+    pid: int | None = None
+    for line in stdout.splitlines():
+        tag, value = line[:1], line[1:]
+        if tag == "p":
+            pid = int(value)
+            continue
+        if pid is None:
+            continue
+        if tag == "t" and value == "unknown":
+            unreadable.add(pid)
+            continue
+        if tag == "c":
+            names[pid] = value
+            continue
+        if tag == "n" and value and pid not in unreadable:
+            found[pid] = Path(value).resolve()
+    return found, names
+
+
 def _working_directories(pids: list[int]) -> dict[int, Path]:
     if not pids:
         return {}
@@ -54,18 +85,20 @@ def _working_directories(pids: list[int]) -> dict[int, Path]:
     if not executable:
         return {}
     result = allocation.run(
-        [executable, "-a", "-p", ",".join(map(str, pids)), "-d", "cwd", "-Fpn"],
+        [executable, "-a", "-p", ",".join(map(str, pids)), "-d", "cwd", "-Fpctn"],
         capture=True,
         ok=False,
     )
-    if result.returncode:
+    if result.returncode not in (0, 1):
         raise SlopmeisterError("cannot inspect listener working directories")
-    found, pid = {}, None
-    for line in result.stdout.splitlines():
-        if line.startswith("p"):
-            pid = int(line[1:])
-        elif line.startswith("n") and pid is not None:
-            found[pid] = Path(line[1:]).resolve()
+    found, names = _parse_directories(result.stdout)
+    missing = [item for item in dict.fromkeys(pids) if item not in found]
+    unreadable = [item for item in missing if not occupants.gone(item)]
+    if unreadable:
+        detail = ", ".join(f"pid {item} {_command(item, names)}" for item in unreadable)
+        raise SlopmeisterError(f"cannot inspect listener working directories: {detail}")
+    if result.returncode and not missing:
+        raise SlopmeisterError("cannot inspect listener working directories")
     return found
 
 

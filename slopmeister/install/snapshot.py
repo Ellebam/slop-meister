@@ -15,6 +15,7 @@ SESSION = "slopmeister/session"
 FILE_MODE = 0o644
 DIRECTORY_MODE = 0o755
 SKILL_PROGRAMS = {
+    ("plot-session", "comm.py"): "slopmeister.session.comm",
     ("plot-session", "context_redispatch.py"): "slopmeister.session.context_redispatch",
     ("plot-session", "worker_status.py"): "slopmeister.session.worker_status",
     ("browser-login", "browser.py"): "slopmeister.session.browser_login",

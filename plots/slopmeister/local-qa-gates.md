@@ -1,4 +1,4 @@
-`task check` is the one local gate here. Skip it only when the diff changes nothing a program or session executes (still running affected doc and render checks). Changes to skills, plots, globals, permissions, commands, workflow, required output or doubtful edits are behavioral and run the full gate (portable CI layers plus native install, dispatch, slot, vault and `bin/slopmeister workstation drift`, where home-install drift is a notice in linked worktrees and fails in main).
+`task check` is the one local gate here (`task check:all` adds changed-lines mutation testing). Skip it only when the diff executes nothing (still running doc and render checks). Changes to skills, plots, globals, permissions, commands, workflow, output or doubtful edits are behavioral and run the full gate.
 
 Run focused deterministic checks while editing, then `task check` once after the break-it pass and restoration (using `--report <scratch-path>` for retained evidence and `bin/slopmeister check --list` for the catalogue). Keep the ancestor guard and other sessions' files. `docs/testing.md` owns test selection, runner behavior and evidence.
 

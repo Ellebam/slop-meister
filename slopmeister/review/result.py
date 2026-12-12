@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 
 from slopmeister.review.command import normalize_review_stdout, reviewer_usage
@@ -72,10 +73,18 @@ def parse_result(
         raise
 
 
+def _inside(file: str, base: Path) -> str | None:
+    """The finding's location relative to the review root, or None when it names no file there.
+    Lexical, because the location is only a label and its quotes are what the check reads."""
+    path = Path(os.path.normpath(base / file))
+    return path.relative_to(base).as_posix() if path != base and path.is_relative_to(base) else None
+
+
 def withhold_unverified(result: ReviewResult, target: ReviewTarget) -> ReviewResult:
-    """Keep a finding only when every quote is in its cited file, so no invented claim reaches
-    the worker. The Security Lens finding stays regardless, because a security defect is never
-    set aside. A relative evidence/ path names the check's saved output, as in a scenario."""
+    """Keep a finding only when its location is inside the review root and every quote is in its
+    cited file, so no invented claim reaches the worker. The Security Lens finding is never set
+    aside, so its location outside the root fails the round. A relative evidence/ path names the
+    check's saved output, as in a scenario."""
     base = Path(target.cwd).resolve()
     check = Path(target.check_root) if target.check_root else None
     saved = (check / "evidence",) if check and not (check / "evidence").is_symlink() else ()
@@ -89,6 +98,16 @@ def withhold_unverified(result: ReviewResult, target: ReviewTarget) -> ReviewRes
     lens = result.security_lens
     kept, withheld, index = [], [], None
     for number, finding in enumerate(result.findings, 1):
+        file = _inside(finding.file, base)
+        if file is None and number == lens.finding:
+            raise CrossToolReviewError(
+                "security_lens finding file must be inside the review root",
+                category=ReviewErrorCategory.INVALID_REVIEWER_JSON,
+            )
+        if file is None:
+            withheld.append(f"{finding.file}:{finding.line} (file is outside the review root)")
+            continue
+        finding = replace(finding, file=file)
         problems = [p for item in finding.evidence if (p := problem(item))]
         if problems and number != lens.finding:
             withheld.append(f"{finding.file}:{finding.line} ({'; '.join(problems)})")

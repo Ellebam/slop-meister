@@ -22,12 +22,16 @@ from slopmeister.review.config import (
 from slopmeister.review.process import stderr_tail_log
 from slopmeister.review.prompt import ReviewTarget
 from slopmeister.review.redact import sanitize_text
-from slopmeister.review.render import BLOCKING, render_hard_gate, status
+from slopmeister.review.render import BLOCKING, render_hard_gate, render_round_refusal, status
 from slopmeister.review.run import owned_reviewer_runner, run_review
 from slopmeister.review.schema import CrossToolReviewError, ReviewDirection, ReviewErrorCategory
 from slopmeister.review.state import (
+    MAX_ROUNDS,
+    archive_result,
+    delivery_rounds,
     read_result,
     result_path,
+    review_head,
     save_result,
 )
 from slopmeister.session import launch_identity
@@ -58,17 +62,17 @@ def _prompt(args: argparse.Namespace) -> str:
 
 def _config(args: argparse.Namespace, direction: ReviewDirection) -> ReviewerConfig:
     config = load_config()
-    tool = direction.reviewer
-    default, default_effort = config.tier(tool, "default")
-    model, effort = args.model or default, args.effort or default_effort
-    # An independent review always runs on the tool's default model, judged by the defaults file.
-    if model != default or effort not in STRONG_EFFORTS:
+    reviewer, reviewer_effort = config.for_direction(direction)
+    model, effort = args.model or reviewer, args.effort or reviewer_effort
+    # An independent review always runs on the tool's one reviewer model from the defaults file.
+    if model != reviewer or effort not in STRONG_EFFORTS:
         raise _refuse(
-            f"a review runs on the default model, got model '{model}' and effort '{effort}'; "
-            f"use {default} from {DEFAULT_CONFIG_PATH.name} and effort " + ", ".join(STRONG_EFFORTS)
+            f"a review runs on the reviewer model, got model '{model}' and effort '{effort}'; "
+            f"use {reviewer} from {DEFAULT_CONFIG_PATH.name} and effort "
+            + ", ".join(STRONG_EFFORTS)
         )
-    terms = {**config.terms, "default": {**config.terms["default"], tool: (model, effort)}}
-    return dataclasses.replace(config, terms=terms)
+    reviewers = {**config.reviewers, direction.reviewer: (model, effort)}
+    return dataclasses.replace(config, reviewers=reviewers)
 
 
 def _refuse(message: str) -> CrossToolReviewError:
@@ -124,6 +128,13 @@ def _reviewed(args: argparse.Namespace) -> str:
     return check.snapshot(Path(args.cwd).resolve())
 
 
+def _workspace(args: argparse.Namespace) -> Path | None:
+    if args.subject_manifest:
+        return None
+    target = Path(args.cwd).resolve()
+    return target if (target / ".git").exists() else None
+
+
 def _existing(args, path: Path, bound: str | None) -> int | None:
     if path.exists():
         gate, code, saved = read_result(path)
@@ -137,7 +148,8 @@ def _existing(args, path: Path, bound: str | None) -> int | None:
     if not args.exempt_reason.strip():
         raise _refuse("review exemption needs a nonempty reason")
     gate = "Independent review: N/A - " + sanitize_text(args.exempt_reason)
-    save_result(path, gate, (0, bound))
+    head = review_head(_workspace(args), args.mode, args.candidate)
+    save_result(path, gate, (0, bound), {"head": head} if head else None)
     _feedback(f"result artifact: {path}")
     print(gate)
     return 0
@@ -156,9 +168,13 @@ def _execute(args, direction: ReviewDirection, target_state) -> int:
     started = _monotonic()
     _feedback("reviewer launch")
     prompt = _prompt(args) + (repository_candidate.reading_guide(frozen) if frozen else "")
+    head = review_head(_workspace(args), args.mode, args.candidate)
+    round_number = len(delivery_rounds(path, _workspace(args))[1]) + 1
     if args.mode == "plan" or _read_only(args):
-        result = _read_review(args, direction, prompt, (config, started, frozen, bound))
-        return _complete(result, (path, started, bound), "")
+        result = _read_review(
+            args, direction, prompt, (config, started, frozen, bound, round_number)
+        )
+        return _complete(result, (path, started, bound, head), "")
     prepared = None
     try:
         with check.prepared(args, frozen) as prepared:
@@ -169,6 +185,7 @@ def _execute(args, direction: ReviewDirection, target_state) -> int:
                 args.subject_manifest,
                 check_root=str(prepared.root),
                 scenarios=prepared.scenarios,
+                round_number=round_number,
             )
             options = {"runner": prepared.runner, "check": prepared}
             result = _run(direction, target, (config, started), options)
@@ -179,14 +196,16 @@ def _execute(args, direction: ReviewDirection, target_state) -> int:
         raise CrossToolReviewError(
             f"check cleanup failed; slot was not returned: {prepared.cleanup_error}"
         )
-    return _complete(result, (path, started, bound), "\n\n" + prepared.footer())
+    return _complete(result, (path, started, bound, head), "\n\n" + prepared.footer())
 
 
 def _read_review(args, direction: ReviewDirection, prompt: str, context: tuple):
-    config, started, frozen, bound = context
+    config, started, frozen, bound, round_number = context
     guard = {"guard": str(Path(args.cwd).resolve())} if frozen else {}
     with check.read_only(args, frozen) as cwd:
-        target = ReviewTarget(prompt, cwd, args.read_dirs, args.subject_manifest)
+        target = ReviewTarget(
+            prompt, cwd, args.read_dirs, args.subject_manifest, round_number=round_number
+        )
         result = _run(direction, target, (config, started), guard)
     # An in-place review read whatever the worktree held, so it must still be the bound head.
     if _read_only(args) and frozen is None and _reviewed(args) != bound:
@@ -213,8 +232,8 @@ def _run(direction: ReviewDirection, target: ReviewTarget, context: tuple, optio
         raise
 
 
-def _complete(result, context: tuple[Path, float, str | None], footer: str) -> int:
-    path, started, candidate = context
+def _complete(result, context: tuple[Path, float, str | None, str | None], footer: str) -> int:
+    path, started, candidate, head = context
     if candidate:
         # A materialized candidate always differs from its base; that is not a dirty worktree.
         result = dataclasses.replace(result, preexisting_dirty=False)
@@ -222,14 +241,37 @@ def _complete(result, context: tuple[Path, float, str | None], footer: str) -> i
     code = 1 if status(result) in BLOCKING else 0
     elapsed = round(_monotonic() - started, 3)
     _feedback(f"completed elapsed={elapsed:.3f}s")
-    save_result(path, gate, (code, candidate), {"elapsed_seconds": elapsed, "usage": result.usage})
+    extra = {"elapsed_seconds": elapsed, "usage": result.usage}
+    if head:
+        extra["head"] = head
+    save_result(path, gate, (code, candidate), extra)
     _feedback(f"result artifact: {path}")
     print(gate)
     return code
 
 
+def _board_answer(text: str) -> int:
+    if not text.isascii() or not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError("board answer must be a positive integer")
+    return int(text)
+
+
+def _replace_refusal(args: argparse.Namespace, task: str, rounds: list[dict]) -> str | None:
+    next_round = len(rounds) + 1
+    agy = args.direction is not None and ReviewDirection(args.direction).reviewer == "agy"
+    subject = f"{task} ({args.mode}{' / agy' if agy else ''})"
+    # Only already-archived rounds spent an answer; active may carry one from an interrupted retry.
+    used = {r.get("board_answer") for r in rounds[:-1] if r.get("board_answer") is not None}
+    if args.board_answer is not None and args.board_answer in used:
+        reason = f"board answer {args.board_answer} already opened a round for {subject}."
+        return render_round_refusal(subject, next_round, rounds, reason)
+    if next_round > MAX_ROUNDS and args.board_answer is None:
+        return render_round_refusal(subject, next_round, rounds)
+    return None
+
+
 def _replace(args: argparse.Namespace) -> int:
-    # A launched session runs replace by rule, so it may remove only its own workspace's result.
+    # A launched session runs replace by rule, so it may archive only its own workspace's result.
     # Without the launcher's variable, as in the operator's own terminal, nothing changes.
     session = os.environ.get("SLOPMEISTER_SESSION_WORKSPACE")
     if session and Path(session).resolve() != Path.cwd().resolve():
@@ -237,13 +279,36 @@ def _replace(args: argparse.Namespace) -> int:
         return 1
     identity = launch_identity.read(Path.cwd())
     path = result_path(args, identity["task"])
-    if path.exists():
-        read_result(path)
-        path.unlink()
-        print(f"review result removed: {path}")
-    else:
+    if not path.exists() and not path.is_symlink():
         print(f"review result already absent: {path}")
+        return 0
+    numbers, rounds = delivery_rounds(path, _workspace(args), include_active=True)
+    if refusal := _replace_refusal(args, identity["task"], rounds):
+        print(refusal)
+        return 1
+    archive = archive_result(path, max(numbers, default=0) + 1, args.board_answer)
+    note = f" (board answer {args.board_answer})" if args.board_answer else ""
+    print(f"review result archived: {archive}{note}")
     return 0
+
+
+def _add_replace_and_council(sub) -> None:
+    replace = sub.add_parser("replace")
+    _target(replace)
+    # An agy reviewer keeps its own result, so the Neon round never replays the diff check.
+    replace.add_argument("--direction", choices=[item.value for item in ReviewDirection])
+    replace.add_argument(
+        "--board-answer",
+        type=_board_answer,
+        help="Decision board answer number authorizing round 3 or later.",
+    )
+    grade = sub.add_parser("council", help="Grade one subject with each tool's default model.")
+    grade.add_argument("--prompt-file", required=True)
+    grade.add_argument("--cwd", default=".")
+    grade.add_argument("--dir", required=True, help="Folder for the round results.")
+    grade.add_argument("--round", type=int, default=1)
+    grade.add_argument("--skip", action="append", default=[], choices=COUNCIL)
+    grade.add_argument("--advanced", action="store_true", help="Only on the operator's order.")
 
 
 def _target(parser: argparse.ArgumentParser) -> None:
@@ -271,17 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--exempt-reason")
     review.add_argument("--guide", help="Absolute test guide the diff check runs.")
     review.add_argument("--slot-target", help="Reserve this plot's ports for the check.")
-    replace = sub.add_parser("replace")
-    _target(replace)
-    # An agy reviewer keeps its own result, so the Neon round never replays the diff check.
-    replace.add_argument("--direction", choices=[item.value for item in ReviewDirection])
-    grade = sub.add_parser("council", help="Grade one subject with each tool's default model.")
-    grade.add_argument("--prompt-file", required=True)
-    grade.add_argument("--cwd", default=".")
-    grade.add_argument("--dir", required=True, help="Folder for the round results.")
-    grade.add_argument("--round", type=int, default=1)
-    grade.add_argument("--skip", action="append", default=[], choices=COUNCIL)
-    grade.add_argument("--advanced", action="store_true", help="Only on the operator's order.")
+    _add_replace_and_council(sub)
     return parser
 
 

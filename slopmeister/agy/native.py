@@ -31,9 +31,9 @@ def store(home: Path) -> Path:
     return home / context_meter.AGY_STORE
 
 
-def _bound(root: Path, workspace: str) -> list[str]:
+def _bound(root: Path, workspace: str, *, since: float = 0, only: str = "") -> list[str]:
     try:
-        return context_meter.agy_bound(root, workspace)
+        return context_meter.agy_bound(root, workspace, since=since, only=only)
     except sqlite3.Error as error:
         raise Blocked(f"agy store {root} is unreadable: {error}") from error
 
@@ -58,7 +58,7 @@ def find(root: Path, workspace: Path, kickoff: str, since: float, only: str = ""
     just that confirmed conversation is read again."""
     real = os.path.realpath(workspace)
     matches = []
-    for conversation in _bound(root, real):
+    for conversation in _bound(root, real, since=since, only=only):
         if only and conversation != only:
             continue
         # agy's compact transcript can truncate the kickoff before it reaches the launcher.

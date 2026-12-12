@@ -3,28 +3,10 @@
  "rule": "An exception records its delivered size as the ceiling, forbids growth and targets at most 400 lines or 2000 words.",
  "exceptions": [
   {
-   "path": "dist/claude/CLAUDE.md",
-   "metric": "loaded_words",
-   "symbol": "__file__",
-   "ceiling": 2253,
-   "target": 2000,
-   "owner": "maintainer",
-   "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
-  },
-  {
    "path": "dist/claude/plots/slopmeister.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 2561,
-   "target": 2000,
-   "owner": "maintainer",
-   "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
-  },
-  {
-   "path": "dist/codex/AGENTS.md",
-   "metric": "loaded_words",
-   "symbol": "__file__",
-   "ceiling": 2251,
+   "ceiling": 2533,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
@@ -33,7 +15,7 @@
    "path": "dist/codex/plots/slopmeister.md",
    "metric": "loaded_words",
    "symbol": "__file__",
-   "ceiling": 2561,
+   "ceiling": 2533,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Always-loaded text above the word cap. No growth is permitted, and only the operator raises the ceiling."
@@ -42,7 +24,7 @@
    "path": "docs/service-actions.md",
    "metric": "document_words",
    "symbol": "__file__",
-   "ceiling": 3076,
+   "ceiling": 3066,
    "target": 2000,
    "owner": "maintainer",
    "rationale": "Existing reference retained while introducing the word budget. No growth is permitted."

@@ -102,11 +102,10 @@ def test_review_replays_final_result_and_bounds_replacement():
     review = (ROOT / "src/skills/cross-tool-review/SKILL.md").read_text()
     assert "launcher-confirmed task identity" in review
     assert "review replace --mode <plan|diff>" in review
-    assert "Never replace a result from review findings alone" in review
-    assert "A third or later review of the same task and mode is a review loop" in review
-    assert "Before each such review, stop and send" in review
-    assert "never lifts this limit" in review
-    assert "Each operator answer orders one review" in review
+    assert "never from findings alone or to recheck a fix pass" in review
+    assert "refuses round 3 without `--board-answer <number>`" in review
+    assert "No manager, bot or Hypergrowth grant may open round 3 alone" in review
+    assert "Each board answer opens one round" in review
 
 
 def _summary_links(caller: Path) -> list[str]:

@@ -1,5 +1,6 @@
 """The real service carries a question to the operator and back. Each socket admits one account."""
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import http.client
@@ -34,6 +35,7 @@ from tests.support.board import (
     fake_orca,
     listed,
     notified,
+    png,
     proxy,
     sent,
     service,
@@ -169,6 +171,29 @@ def test_question_in_another_script_within_the_limits_is_posted(folder):
         assert shown["context"] == question["context"] and reply["number"]
 
 
+def test_four_full_size_screenshots_reach_the_operator_until_the_answer(folder):
+    """The largest post the board admits goes through both real sockets in one piece."""
+    names = []
+    for shade in range(4):
+        names.append(str(folder / f"{shade}.png"))
+        Path(names[-1]).write_bytes(png(shade, total=1024 * 1024))
+    with service(folder) as config:
+        flags = [flag for name in names for flag in ("--image", name)]
+        posted = command(config, "post", "--run", RUN, *flags, stdin=json.dumps(QUESTION))
+        assert posted.returncode == 0, posted.stderr
+        number = json.loads(posted.stdout)["number"]
+        [shown] = listed(config)
+        assert [item["bytes"] for item in shown["images"]] == [1024 * 1024] * 4
+        headers = {"Origin": ORIGIN, **LOGIN}
+        reply = proxy(config, "GET", f"/api/image/{number}/4", headers)
+        assert reply.status == 200
+        assert base64.b64decode(json.loads(reply.text)["data"]) == Path(names[3]).read_bytes()
+        assert answered(config, number, choice="1") == "stored"
+        assert proxy(config, "GET", f"/api/image/{number}/4", headers).status == 404
+        with closing(sqlite3.connect(config["store"])) as store:
+            assert store.execute("SELECT count(*) FROM image").fetchone()[0] == 0
+
+
 def test_refused_request_bytes_stay_out_of_the_service_journal(folder, capfd):
     """Bug: the logged decoding error carried the question text into the journal."""
     with service(folder) as config:
@@ -202,7 +227,7 @@ def test_agent_socket_has_no_call_that_stores_an_answer_and_survives_bad_request
             assert raw(config, json.dumps({"op": operation} | forged).encode() + b"\n") == {
                 "error": "unknown board request"
             }
-        unbounded = raw(config, b"x" * (board_service.MAX_REQUEST + 1))
+        unbounded = raw(config, b"x" * (board_service.MAX_POST + 1))
         unfinished = raw(config, b'{"op": "list", "run": "' + RUN.encode(), finish=True)
         assert unbounded == unfinished == {"error": "the request is oversized or incomplete"}
         assert "error" in raw(config, b"[]\n") and "error" in raw(config, b"not json\n")

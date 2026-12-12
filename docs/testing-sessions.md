@@ -38,7 +38,7 @@ Use the cheapest layer that observes behavior. Registry tests check required ent
 
 `task test:live` requires consent. One `sow` session per tool must send its opening before edits, include both choices under Your call, a Proof line and meet both length limits. Each has 300 seconds, without retries or model grading. The [plot](../plots/slopmeister/local-qa-gates.md) owns triggers.
 
-Set `SLOPMEISTER_LIVE_MODEL` and `SLOPMEISTER_LIVE_EFFORT` to select a model and effort. Set `SLOPMEISTER_LIVE_DISPATCH=1` to include the dispatcher dry run, and use pytest `-k claude` or `-k codex` to select the matching tool. The default smoke remains one session per tool.
+`SLOPMEISTER_LIVE_MODEL` and `SLOPMEISTER_LIVE_EFFORT` select a model and effort. `SLOPMEISTER_LIVE_DISPATCH=1` adds the dispatcher dry run, and pytest `-k claude` or `-k codex` selects a tool. `SLOPMEISTER_LIVE_GROOM=1` adds the groom target matrix. The default smoke remains one session per tool.
 
 The smoke uses installed login, home and globals and retains native history there. Login or rate-limit failures block it. Read pytest's logs.
 
@@ -63,7 +63,7 @@ Run all four rows on each workstation. Record the session record and success cod
 
 ## Evidence and diagnosis
 
-The console shows each job's result and duration, then the complete gate result. Interactive failures retain a private report and logs at the printed path. Non-terminal failures also print the last 100 lines of each failed check, capped at 32 KiB, with every displayed line neutralized against GitHub workflow-command parsing. The unchanged complete log remains authoritative.
+Passing runs print one compact line. Failing runs lead with redacted, workflow-neutralized diagnostics (location, target, diff, regression status, `fix:` hint and log path) in both terminals and pipes; CI also emits `::error` annotations and `GITHUB_STEP_SUMMARY` (see [Testing Slopmeister](testing.md)). The complete log stays authoritative.
 
 Successful default runs remove their temporary logs. Failed runs retain their report and logs. The CI gate writes `ci-evidence/check.json` and its logs. When that step fails, it uploads both as `failed-check-<part>` for seven days. Setup failures do not attempt an evidence upload. Repository tests prove the declared workflow configuration, not GitHub's provider-side execution. A real failed run is required for that proof. For task evidence, select a unique report path in the Git-ignored scratch directory in the task worktree:
 

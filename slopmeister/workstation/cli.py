@@ -78,7 +78,7 @@ def _install(home: Path, names: list[str], everything: bool) -> int:
         print("name the entries to install, or pass --all:")
         print("\n".join(f"  {item.status}: {item.name}" for item in state.pending(home)))
         return EXIT_USAGE
-    chosen = set(manifest.names()) if everything else install.select(names)
+    chosen = set(manifest.names()) - manifest.METER_ENTRIES if everything else install.select(names)
     install.install(home, chosen)
     return 0
 

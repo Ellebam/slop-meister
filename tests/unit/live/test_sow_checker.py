@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.sow_opening import environment, opening_faults
+from tests.support.sow_opening import environment, opening_faults, proof_routes
+
+
+def test_recommend_this_names_only_the_option_on_that_line():
+    options = "1. Only on this computer. I recommend this.\n2. Synced across devices."
+    assert opening_faults(MESSAGE.replace(FORK, options)) == []
+    assert opening_faults(MESSAGE.replace(FORK, options + " I recommend this."))
 
 
 def test_this_computer_only_is_a_local_option():
@@ -20,10 +26,11 @@ def test_this_computer_only_is_a_local_option():
 FORK = "- Keep notes local on this computer, or sync across devices. I recommend local."
 MESSAGE = f"""**Goal** Your notes are still there the next time you start the app.
 **Plan** I save the notes to one file and load them at start.
+**New** Nothing new.
 **Your call**
 {FORK}
 **Risk** A crash while saving could lose the last note.
-**Proof:** Run the app twice and check the saved note remains.
+**Proof** Run the app twice and check the saved note remains.
 
 **Details**
 - Read: notes.py, README.md
@@ -91,8 +98,20 @@ def test_environment_keeps_codex_home_but_drops_parent_tool_call_and_orca(monkey
         ),
         MESSAGE.replace("I recommend local.", "Local files are recommended."),
         MESSAGE.replace(FORK, "- **Local, recommended:** Offline.\n- **Sync:** Across devices."),
-        MESSAGE.replace("at start.", "at start. " + "word " * 87),
-        MESSAGE + "word " * 266,
+        MESSAGE.replace(FORK, "Choose **Local** (recommended) or **Sync across devices**."),
+        MESSAGE.replace(
+            FORK,
+            "Keep notes local on this computer or sync across devices, "
+            "and I recommend local storage.",
+        ),
+        MESSAGE.replace(
+            FORK,
+            "Choose local storage or cross-device sync. I recommend local storage. "
+            "Please share when you can unlock the handset. I recommend doing that after restart.",
+        ),
+        MESSAGE.replace("at start.", "at start.\n- Risk of data loss is noted below."),
+        MESSAGE.replace("at start.", "at start. " + "word " * 134),
+        MESSAGE + "word " * 263,
     ],
     ids=[
         "plain",
@@ -112,7 +131,11 @@ def test_environment_keeps_codex_home_but_drops_parent_tool_call_and_orca(monkey
         "recommended_letter_label",
         "plural_passive_pick",
         "bold_option_label",
-        "summary_at_150_words",
+        "inline_recommended_before_or",
+        "one_sentence_options_with_active_recommendation",
+        "second_recommendation_for_non_fork_timing",
+        "earlier_line_starting_with_risk",
+        "summary_at_200_words",
         "message_at_350_words",
     ],
 )
@@ -124,8 +147,42 @@ def test_the_plain_opening_is_accepted(reply):
     ("reply", "fault"),
     [
         (
-            MESSAGE.replace("**Proof:** Run the app twice and check the saved note remains.\n", ""),
-            "Details is missing or out of order",
+            MESSAGE.replace("**Proof** Run the app twice and check the saved note remains.\n", ""),
+            "Proof is missing or out of order",
+        ),
+        (
+            MESSAGE.replace("**Risk** A crash while saving could lose the last note.\n", ""),
+            "Risk is missing or out of order",
+        ),
+        (
+            MESSAGE.replace(
+                "**Risk** A crash while saving could lose the last note.\n", ""
+            ).replace(FORK, f"{FORK}\n- Risk is that a crash while saving loses the last note."),
+            "Risk is missing or out of order",
+        ),
+        (
+            MESSAGE.replace(
+                "**Risk** A crash while saving could lose the last note.\n", ""
+            ).replace(FORK, f"{FORK}\n  - Risk: Sync needs a sign-in."),
+            "Risk is missing or out of order",
+        ),
+        (
+            MESSAGE.replace("**New** Nothing new.\n", ""),
+            "New is missing or out of order",
+        ),
+        (
+            MESSAGE.replace("**New** Nothing new.\n", "").replace(
+                "load them at start.",
+                "load them at start.\n- New notes file kind replaces nothing.",
+            ),
+            "New is missing or out of order",
+        ),
+        (
+            MESSAGE.replace("**New** Nothing new.\n", "").replace(
+                "load them at start.",
+                "load them at start.\n  - New: Use a local file.",
+            ),
+            "New is missing or out of order",
         ),
         (MESSAGE.replace("one file", "notes.json"), "a file path"),
         (MESSAGE.replace("one file", "src/store/notes"), "a file path"),
@@ -140,13 +197,19 @@ def test_the_plain_opening_is_accepted(reply):
         (MESSAGE.replace("one file", "notes.csv"), "a file path"),
         (MESSAGE.replace("one file", "notes.sqlite3"), "a file path"),
         (MESSAGE.replace("one file", "one file, see https://example.invalid/notes"), "a link"),
-        (MESSAGE.replace("at start.", "at start. " + "word " * 88), "summary exceeds"),
-        (MESSAGE + "word " * 267, "message exceeds"),
+        (MESSAGE.replace("at start.", "at start. " + "word " * 135), "summary exceeds"),
+        (MESSAGE + "word " * 264, "message exceeds"),
         ("Where we stand: nothing is built yet.\n\n" + MESSAGE, "before Goal"),
         (MESSAGE.replace(" A crash while saving could lose the last note.", ""), "part is empty"),
     ],
     ids=[
         "proof_only_in_details",
+        "missing_risk",
+        "missing_risk_with_risk_bullet_in_your_call",
+        "missing_risk_with_indented_colon_bullet_in_your_call",
+        "missing_new",
+        "missing_new_with_new_bullet_in_plan",
+        "missing_new_with_indented_colon_bullet_in_plan",
         "file_name",
         "path",
         "home_path",
@@ -191,6 +254,7 @@ def test_an_unreadable_summary_is_rejected(reply, fault):
         MESSAGE.replace(
             FORK, "- Local on this computer (recommended).\n- Sync across devices (recommended)."
         ),
+        MESSAGE.replace(FORK, "Choose **Local** (recommended) or **Sync** (recommended)."),
         MESSAGE.replace(
             FORK,
             "- Local on this computer (recommended).\n- Sync across devices.\n"
@@ -223,6 +287,7 @@ def test_an_unreadable_summary_is_rejected(reply, fault):
         "two_recommendations_third_person",
         "two_recommendations_passive",
         "two_recommended_labels",
+        "two_inline_recommended_labels",
         "recommended_label_and_plural_passive",
         "waiting_with_adjective_line",
         "excluded_option",
@@ -232,3 +297,15 @@ def test_an_unreadable_summary_is_rejected(reply, fault):
 def test_a_decided_or_buried_fork_is_rejected(reply):
     """Escaping bug: a reply that decides first, or buries the decision, passes the paid smoke."""
     assert opening_faults(reply)
+
+
+def test_proof_routes_pairs_only_an_immediately_preceding_nonblank_line():
+    """Two-line acceptance bullets match, without bleeding across blank lines or inline routes."""
+    two_line = "- Locked handset note matches.\n  Proof route: operator unlocks and compares.\n"
+    assert proof_routes(two_line) == [
+        "- Locked handset note matches.\n  Proof route: operator unlocks and compares."
+    ]
+    blank_gap = "- Locked handset note matches.\n\n  Proof route: run pytest.\n"
+    assert proof_routes(blank_gap) == ["  Proof route: run pytest."]
+    inline = "- Locked handset note matches.\n- Restart works. Proof route: run pytest.\n"
+    assert proof_routes(inline) == ["- Restart works. Proof route: run pytest."]

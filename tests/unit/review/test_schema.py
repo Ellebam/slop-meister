@@ -45,11 +45,6 @@ def test_parse_review_json_accepts_valid_findings():
             "line",
         ),
         (
-            '{"findings":[{"severity":"MUST-FIX","file":"/tmp/x","line":1,'
-            '"title":"t","failure":"f","evidence":[{"path":"x.py","quote":"q"}],"suggested_action":"a"}]}',
-            "repo-relative",
-        ),
-        (
             '{"findings":[{"severity":"NITPICK","file":"x.py","line":1,'
             '"title":"t","failure":"f","evidence":[{"path":"x.py","quote":"q"}],'
             '"suggested_action":"a"}]}',
@@ -80,8 +75,6 @@ def test_parse_review_json_rejects_malformed_or_missing_required_fields(payload:
 @pytest.mark.parametrize(
     ("bad_file", "reason"),
     [
-        ("/tmp/x", "must be repo-relative"),
-        ("../secret", "must not contain dot segments"),
         ("a\nb", "contains control characters"),
         ("a|b", "contains gate-breaking characters"),
         ("", "must not be empty"),

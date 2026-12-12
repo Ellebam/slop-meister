@@ -23,8 +23,10 @@ LIST_LIMIT = "1000"
 # Orca saw a new checkout after 1 s in a measured run.
 SHOW_WAIT = 10
 SHOW_POLL = 0.25
-# Orca hands its start environment to every terminal it opens, never an agent's session.
-START_ENV = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG")
+# Orca hands its start environment to every terminal it opens, never an agent's session. Omit
+# TMPDIR so macOS supplies DARWIN_USER_TEMP_DIR rather than a long worktree scratch that overflows
+# Orca Computer Use's 104-byte Unix socket path limit or vanishes when the worktree is removed.
+START_ENV = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG")
 # A Linux desktop app opens no window without its session's display and bus.
 LINUX_SESSION_ENV = (
     "DISPLAY",

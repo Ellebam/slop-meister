@@ -45,6 +45,8 @@ def _pattern(root: Path) -> re.Pattern[str] | None:
             )
         patterns = [line.strip() for line in path.read_text().splitlines()]
         patterns = [line for line in patterns if line and not line.startswith("#")]
+        if selected and not patterns:
+            raise SlopmeisterError("private identifier patterns file is empty")
         source = "|".join(f"(?:{line})" for line in patterns)
         return re.compile(source, re.IGNORECASE) if source else None
     except OSError, UnicodeError, re.error:
@@ -111,6 +113,7 @@ def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
     with subprocess.Popen(
         argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as batch:
+        assert batch.stdout is not None
         feed = threading.Thread(target=_feed, args=(batch.stdin, objects.encode()))
         feed.start()
         try:
@@ -179,7 +182,9 @@ def _pr_text(path: Path, pattern: re.Pattern[str] | None) -> list[str]:
     ]
 
 
-def findings(root: Path, pr_text: Path | None = None) -> list[str]:
+def findings(
+    root: Path, pr_text: Path | None = None, *, paths: list[str] | None = None
+) -> list[str]:
     """`path:line` for every hit, never the matched text, which would itself leak.
 
     The branch range, the branch name and the pull request text follow the tree.
@@ -192,7 +197,7 @@ def findings(root: Path, pr_text: Path | None = None) -> list[str]:
     if pattern is None:
         return []
     found = []
-    for position, relative in enumerate(inventory.committable(root), 1):
+    for position, relative in enumerate(inventory.committable(root) if paths is None else paths, 1):
         where = relative
         if pattern.search(relative):
             where = f"committable path #{position}"

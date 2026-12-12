@@ -7,7 +7,7 @@ The [skill](SKILL.md) owns the procedure. This file says what a failure means an
 | Result | Meaning | Next |
 |---|---|---|
 | `BROWSER_NO_MONITOR` | The profile's Chrome is not running and the Linux desktop has no monitor, for example while no remote desktop client is connected. A Chrome started there opens no window, so `start` refused before it launched one | Run `start --profile <name> --private-display <url>`. It runs the profile's Chrome in a private display that accepts no network connection and has an owner-only auth file. Close the state as soon as the work is done. The last close of the profile stops that Chrome, and the display stops by itself after 30 minutes. Other sessions of the profile use the same display until then |
-| `BROWSER_DISPLAY_FAILED` | The private display did not start in time, and `start` stopped it | Report it. The start limit applies |
+| `BROWSER_DISPLAY_FAILED` | The private display did not start. The result names the `systemd-run` or display error and says whether the state is closed | Close a retained state. The start limit applies |
 | `BROWSER_PROFILE_REFUSED` | The profile name is not lowercase letters, digits and dashes, or its folder is not an owner-only folder of this user | Correct the name. Report a refused folder, and never change its permissions yourself |
 | `BROWSER_TAB_LOST` | This session's own tab is gone, for example because the page closed itself | Close the state and report the result, the address and the time. The start limit applies |
 | `BROWSER_PAGE_NOT_REACHED` | `start` opened a tab, but no page arrived at the end. The reason follows the result | Close the state. Start once more only if the reason names a passing fault such as a network error |

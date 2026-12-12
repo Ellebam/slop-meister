@@ -80,14 +80,19 @@ def declaration(plot: str) -> dict:
     return values[plot]["target"]
 
 
-def context(root: Path, plot: str) -> Repository:
-    top = Path(git(root, "rev-parse", "--show-toplevel")).resolve()
+def context_from(top: Path, common: Path, plot: str) -> Repository:
     remote = git(top, "remote", "get-url", "--all", "origin")
     push = git(top, "remote", "get-url", "--push", "--all", "origin")
     if remote != push:
         raise ValueError("origin fetch and push destinations disagree")
-    common = Path(git(top, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     return Repository(top, common, repository_name(remote), remote, plot)
+
+
+def context(root: Path, plot: str) -> Repository:
+    top_text, common_text = git(
+        root, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"
+    ).splitlines()
+    return context_from(Path(top_text).resolve(), Path(common_text), plot)
 
 
 def request(ctx: Repository, call: Request) -> object | None:

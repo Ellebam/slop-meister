@@ -12,12 +12,24 @@ import sys
 import tempfile
 import time
 
-from slopmeister.check import catalogue, ownership, results
+from slopmeister.check import catalogue, diagnostics, ownership, regression, results
 from slopmeister.check.scheduler import Settings, run_checks
 from slopmeister.errors import UsageError
 from slopmeister.paths import ROOT
 
 INTERRUPTS = (signal.SIGINT, signal.SIGTERM)
+
+
+def parse_shard(raw: str | None) -> tuple[int, int] | None:
+    if raw is None:
+        return None
+    parts = raw.split("/")
+    if len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts):
+        raise UsageError(f"--shard must be K/N with positive integers, got {raw!r}")
+    index, total = int(parts[0]), int(parts[1])
+    if index < 1 or total < 1 or index > total:
+        raise UsageError(f"--shard must be K/N with 1 <= K <= N, got {raw!r}")
+    return index, total
 
 
 def parse(argv: Sequence[str]) -> argparse.Namespace:
@@ -27,7 +39,14 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument(
         "--skip", action="append", default=[], metavar="ID", help="leave out a check"
     )
+    parser.add_argument("--shard", metavar="K/N", help="run shard K of N for pytest-integration")
     parser.add_argument("--ci", action="store_true", help="the same as --layer portable")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="include_mutate",
+        help="run every check including changed-lines mutation testing",
+    )
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--list", action="store_true", help="print the selected commands")
@@ -35,8 +54,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.jobs < 1:
         raise UsageError("--jobs must be positive")
-    if args.clean and args.skip:
-        raise UsageError("--clean runs no check, so it takes no --skip")
+    if args.clean and (args.skip or args.shard):
+        raise UsageError("--clean runs no check, so it takes no --skip or --shard")
+    args.shard = parse_shard(args.shard)
     if args.ci:
         args.layer = "portable"
     return args
@@ -89,7 +109,7 @@ def main(argv: Sequence[str]) -> int:
     lock = Path.home() / ".local/state/slopmeister/check.lock"
     lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock.open("a") as stream:
-        print(f"check: waiting for {lock}", flush=True)
+        print(f"check: waiting for {lock}", file=sys.stderr, flush=True)
         fcntl.flock(stream, fcntl.LOCK_EX)
         return execute(args)
 
@@ -99,7 +119,13 @@ def execute(args: argparse.Namespace) -> int:
     if args.clean:
         return 0 if clean_leftovers(sys.stdout) else 1
     child_umask = os.umask(0o077)
-    selection = catalogue.Selection(args.layer, args.kind, frozenset(args.skip))
+    selection = catalogue.Selection(
+        args.layer,
+        args.kind,
+        frozenset(args.skip),
+        include_mutate=args.include_mutate,
+        shard=args.shard,
+    )
     checks = catalogue.catalogue(selection)
     if args.list:
         for check, line in zip(checks, catalogue.describe(checks), strict=True):
@@ -109,13 +135,24 @@ def execute(args: argparse.Namespace) -> int:
     report, logs = evidence_paths(args.report)
     result = run_with_interrupts(checks, Settings(args.jobs, ROOT, logs, child_umask))
     result.update(elapsed_seconds=time.monotonic() - started)
+    failures = (
+        []
+        if result["passed"]
+        else regression.classify_failures(
+            diagnostics.extract_failures(result, ROOT), ROOT, os.environ
+        )
+    )
+    if failures:
+        result["failures"] = [item.to_dict() for item in failures]
     keep = args.report is not None or not result["passed"]
     verdict = results.finish(result, (report, logs), keep)
     if not keep:
         logs.parent.rmdir()  # the temporary folder that held the discarded logs
-    console = "\n".join(results.console_lines(result, terminal=sys.stdout.isatty()))
+    console = "\n".join(
+        results.console_lines(result, terminal=sys.stdout.isatty(), failures=failures, root=ROOT)
+    )
     encoding = sys.stdout.encoding or "utf-8"
     print(console.encode(encoding, errors="replace").decode(encoding))
-    print("slowest:\n" + "\n".join(results.slowest(result)))
+    results.emit_ci_outputs(result, failures, os.environ, sys.stdout)
     print(verdict)
     return 0 if result["passed"] else 1

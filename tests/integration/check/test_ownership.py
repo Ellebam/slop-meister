@@ -101,7 +101,7 @@ def test_job_end_stops_detached_sigterm_ignoring_helper(
     tmp_path, run_root, monkeypatch, outcome, expected
 ):
     """Escaping bug: a helper in its own session that ignores SIGTERM outlived its job."""
-    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "3")
+    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "1")
     unrelated = sleeper(tmp_path, "unrelated")
     pid_file = tmp_path / f"{outcome}.pid"
     try:
@@ -213,7 +213,7 @@ def test_cleanup_failure_does_not_hide_the_original_result(
 
 def test_timeout_explanation_precedes_child_shutdown_output(tmp_path, run_root, monkeypatch):
     """A shutdown traceback must not appear to be the cause of a timed-out check."""
-    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "2")
+    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "1")
     code = """
 import signal, sys, time
 def stopped(*_):
@@ -227,7 +227,7 @@ time.sleep(60)
     row = result["results"][0]
     log = Path(row["log"]).read_text()
     assert row["returncode"] == jobs.EXIT_TIMEOUT
-    assert log.index("Check exceeded its 2-second execution limit.") < log.index(
+    assert log.index("Check exceeded its 1-second execution limit.") < log.index(
         "CHILD RECEIVED SIGTERM"
     )
 

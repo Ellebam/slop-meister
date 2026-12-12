@@ -60,3 +60,10 @@ def test_a_process_collected_during_its_inspection_is_no_occupant(monkeypatch):
     monkeypatch.setattr(occupants, "run", run)
     monkeypatch.setattr(occupants.os, "kill", kill)
     assert occupants.processes("/work", None) == []
+
+
+def test_identity_reused_from_none_to_agent_raises_identity_changed():
+    """PID reuse from absent/None before inspection to a live agent must fail closed."""
+    with pytest.raises(occupants.IdentityChanged, match="PID 101"):
+        occupants._identity_kept(PID, None, "Mon Jan 1 00:00:05 2027 claude")
+    assert occupants._identity_kept(PID, None, "Mon Jan 1 00:00:05 2027 zsh") is None

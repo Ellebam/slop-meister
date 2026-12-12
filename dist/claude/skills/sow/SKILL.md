@@ -5,7 +5,7 @@ effort: high
 
 # Sow
 
-Steps 1 and 2 of the spine. For a follow-up, check the reuse rule in `execute-plan` before asking for another plan answer. Writes only to `<TASK-ID>-NOTES.md` and creates the branch if none exists, except Bloom artifacts under the operator's explicit request. No source changes.
+Steps 1 and 2 of the spine. For a follow-up, check the reuse rule in `execute-plan` before asking for another plan answer. Writes only to `<workspace folder>-NOTES.md` and creates the branch if none exists, except Bloom artifacts under the operator's explicit request. No source changes.
 
 ## Read
 
@@ -41,14 +41,14 @@ Live check: <the exact command or action, the real system it runs against and th
 
 When the kickoff carries a Goal block, as `docs/contracts.md` describes it, its `Goal:` line is the notes' goal and each of its Done when entries is an acceptance check of the plan.
 
-Give every acceptance check, Done when entries included, one `Proof route:` line. A route runs the changed code or reads the live system the check names. When you cannot reach such a route, write what is missing and one recommended way to close the gap, such as a fixture, a test account, a simulator, a staging read or a read action. A managed worker mails each missing route with its recommendation to its manager at plan time, in the one message when it sends one, and keeps working.
+Under `## Plan`, give every acceptance check, Done when entries included, one `Proof route:` line. A route runs the changed code or reads the live system the check names. When you cannot reach such a route, write what is missing and one recommended way to close the gap, such as a fixture, a test account, a simulator, a staging read or a read action. A managed worker mails each missing route with its recommendation to its manager at plan time, in the one message when it sends one, and keeps working.
 
-Give every plan one `Live check:` line, which `execute-plan` runs as the last step of the spine. It drives the change where it lives, the way its user meets it, not a test suite. A Done when entry that only a merge, install or deploy can prove names this line as its proof route.
+End `## Plan` with one `Live check:` line, which `execute-plan` runs as the last step of the spine. It drives the change where it lives, the way its user meets it, not a test suite. A Done when entry that only a merge, install or deploy can prove names this line as its proof route.
 
 
 `## Scope` and `## Plan` are frozen headings. Tests under a listed area are in scope. Every code claim carries a file and line. A project gate that needs registration, a lint budget, a baseline file, an allowlist, gets its own step.
 
-Select permanent tests by the shared [test-purpose rule](../implement/SKILL.md#test-purpose). Name the caller or input, observable consequence and existing coverage gap in the plan. Name each paid live check, its exact command and cost in sessions, plus access or operator-only install prerequisites before work starts. For an attended check, name the action only the operator can take, who needs to be available, what work can proceed meanwhile and the first step that needs their result. Arrange that action in the opening plan question. Use the existing authorized sign-in route for checks the worker can perform. Keep its secret and account approvals.
+Select permanent tests by the shared [test-purpose rule](../implement/SKILL.md#test-purpose). Name the caller or input, observable consequence, coverage gap and ladder rung (`_system/guidelines/code-and-repos.md`) for each new check in the plan. Name each paid live check, its exact command and cost in sessions, plus access or operator-only install prerequisites before work starts. For an attended check, name the action only the operator can take, who needs to be available, what work can proceed meanwhile and the first step that needs their result. Arrange that action in the opening plan question. Use the existing authorized sign-in route for checks the worker can perform. Keep its secret and account approvals.
 
 Read the session's repository list through `repository status` in the invoking Slopmeister. Name every touched repository in `## Scope`. A missing repository follows the same operator question as a file outside scope. After the operator agrees, use the plot-session add command and read the member's agreement before editing. Keep the session's plot and approval rules. A different plot or policy is a scope halt, not a reason to design a permission system for ordinary work.
 

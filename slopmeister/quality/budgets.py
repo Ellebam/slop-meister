@@ -12,6 +12,21 @@ HARD_MAX_LINES = 400
 DOCUMENT_WORDS = 2000
 NESTING_DEPTH = 3
 NESTING_NODES = (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.Match)
+SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+BODY_NODES = (
+    ast.Module,
+    ast.Interactive,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.With,
+    ast.AsyncWith,
+    ast.ExceptHandler,
+    ast.match_case,
+)
+BRANCH_NODES = (ast.If, ast.For, ast.AsyncFor, ast.While)
+TRY_NODES = (ast.Try, ast.TryStar)
+PASSTHROUGH_NODES = (ast.AsyncFor, ast.AsyncWith, ast.TryStar, ast.ExceptHandler, ast.match_case)
 # Every session and bot loads these renders on every turn. A launched session also receives the
 # installer's role text after its plot, so a plot is counted with it.
 TOOLS = ("claude", "codex")
@@ -33,34 +48,64 @@ class Violation:
         return f"{self.path}:{self.line}: {self.metric} {self.symbol} {self.value} > {self.limit}"
 
 
+def block_children(node: ast.AST) -> list[ast.AST]:
+    """Direct statement-block children of a compound AST node, skipping pure expressions."""
+    if isinstance(node, BODY_NODES):
+        return list(node.body)
+    if isinstance(node, BRANCH_NODES):
+        return [*node.body, *node.orelse]
+    if isinstance(node, TRY_NODES):
+        return [*node.body, *node.handlers, *node.orelse, *node.finalbody]
+    return list(node.cases) if isinstance(node, ast.Match) else []
+
+
 def depth_of(node: ast.AST, current: int = 0) -> int:
     deepest = current
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+    for child in block_children(node):
+        if isinstance(child, SCOPE_NODES):
             continue
         step = 1 if isinstance(child, NESTING_NODES) else 0
-        deepest = max(deepest, depth_of(child, current + step))
+        if step or isinstance(child, PASSTHROUGH_NODES):
+            deepest = max(deepest, depth_of(child, current + step))
     return deepest
 
 
-def python_violations(source: Source, relative: str) -> list[Violation]:
-    try:
-        tree = ast.parse(source.path.read_text())
-    except SyntaxError as error:
-        return [Violation(relative, error.lineno or 1, "syntax", error.msg, 1, 0)]
+def _functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    stack = list(reversed(block_children(tree)))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            found.append(node)
+        children = block_children(node)
+        if children:
+            stack.extend(reversed(children))
+    return found
+
+
+def python_violations(
+    source: Source,
+    relative: str,
+    *,
+    text: str | None = None,
+    tree: ast.Module | None = None,
+) -> list[Violation]:
+    content = source.path.read_text() if text is None else text
+    if tree is None:
+        try:
+            tree = ast.parse(content)
+        except SyntaxError as error:
+            return [Violation(relative, error.lineno or 1, "syntax", error.msg, 1, 0)]
     found = []
-    lines = len(source.path.read_text().splitlines())
+    lines = len(content.splitlines())
     if lines > HARD_MAX_LINES:
         found.append(Violation(relative, 1, "file_lines", "__file__", lines, HARD_MAX_LINES))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            depth = depth_of(node)
-            if depth > NESTING_DEPTH:
-                found.append(
-                    Violation(
-                        relative, node.lineno, "nesting_depth", node.name, depth, NESTING_DEPTH
-                    )
-                )
+    for node in _functions(tree):
+        depth = depth_of(node)
+        if depth > NESTING_DEPTH:
+            found.append(
+                Violation(relative, node.lineno, "nesting_depth", node.name, depth, NESTING_DEPTH)
+            )
     return found
 
 

@@ -121,14 +121,26 @@ def _render_souls(bots: Path, out: Path, manifest: list) -> None:
 def _shared(claude: dict, contract: dict) -> dict:
     """Every bot's settings, a declared manager's rules.
 
-    Claude ignores auto mode in project settings, which these become, so a bot gets a manager's
-    exceptions as permission rules. Terminal input and prompt answers stay out, so the home auto
-    mode rules check the operator's order for them. Only the compaction hook stays, because the
-    others record launcher sessions, which a bot is not. The installer fills in $HOME.
+    Bots keep their home permission mode. Bot settings omit ask menus and the rendered
+    contract denies (including GitLab secret-route tokens) apply. Terminal input and prompt
+    answers stay out of the explicit allow list and are governed by the agreement and bot rules.
+    Keep the compaction and housekeeping hooks. The other hooks track launcher sessions.
     """
     bot = {key: value for key, value in claude.items() if key not in ("hooks", "autoMode")}
-    compact = [e for e in claude["hooks"].get("SessionStart", []) if e.get("matcher") == "compact"]
-    bot["hooks"] = {"SessionStart": compact}
+    compact = [
+        {
+            "matcher": entry["matcher"],
+            "hooks": [
+                *entry["hooks"],
+                {"type": "command", "command": "~/.claude/bot-housekeeping-hook.sh compact"},
+            ],
+        }
+        for entry in claude["hooks"].get("SessionStart", [])
+        if entry.get("matcher") == "compact"
+    ]
+    watch_cmd = "~/.claude/bot-housekeeping-hook.sh watch"
+    watch = [{"hooks": [{"type": "command", "command": watch_cmd}]}]
+    bot["hooks"] = {"SessionStart": compact, "UserPromptSubmit": watch}
     permissions = {key: list(value) for key, value in claude["permissions"].items()}
     permissions["additionalDirectories"] = list(DIRECTORIES)
     helpers, _ = helper_rules(DIRECTORIES[1])

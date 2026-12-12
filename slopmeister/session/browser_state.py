@@ -1,6 +1,6 @@
 """Private ownership records, profile folders and their runtime folders for the browser entry."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 import fcntl
 import json
@@ -47,6 +47,16 @@ ADDRESS_TAIL = re.compile(r"[?#]")
 WORKSPACE = "SLOPMEISTER_SESSION_WORKSPACE"
 # A program started from the checkout has no skill entry beside it.
 CHECKOUT_HELPER = Path(__file__).resolve().parents[2] / "src/skills/browser-login/scripts/input.cjs"
+# Files the page tool creates inside the state, all removed at close.
+OWNED = ("playwright",)
+# Every reply lists all tabs of the profile, and another session's titles and addresses stay out.
+OPEN_TABS = re.compile(r"^### Open tabs\n(?:- .*\n?)*", re.MULTILINE)
+FAILURE_LIMIT = 240
+# A navigation failure names Chrome's network error with no error type before it.
+DIRECT_ERROR = re.compile(r"\w*Error: |net::ERR_")
+CHROME_ERROR = re.compile(r"^\s*-\s*\[pid=\d+\]\[err\]\s*\[[^\]]*:ERROR:[^\]]*\]\s*(.+)$")
+BRACKET_ERROR = re.compile(r"^\[(\w*Error\d*: .+)$")
+DAEMON_EXIT = re.compile(r"^(Daemon pid=\d+: .+)$")
 
 
 def workspace() -> Path:
@@ -316,7 +326,7 @@ def hide(text: str) -> str:
 
 
 @contextmanager
-def locked(runtime: Path) -> Iterator[None]:
+def locked(runtime: Path) -> Generator[None]:
     """One start or close of a profile at a time, so a keeper is never closed under a new state."""
     descriptor = os.open(runtime / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
@@ -334,3 +344,31 @@ def configuration(config: Path, data: dict) -> None:
             raise ValueError("BROWSER_PAGE_CONFIG_REFUSED")
         stream.truncate(0)
         stream.write(json.dumps(data))
+
+
+def runtime_of(root: Path) -> Path:
+    name = metadata(root).get("profile")
+    if not isinstance(name, str):
+        raise ValueError("BROWSER_STATE_REFUSED")
+    return runtime(name)
+
+
+def socket(root: Path) -> str:
+    found = list((runtime_of(root) / "sockets/browser").glob("*.sock"))
+    if len(found) != 1:
+        raise ValueError("BROWSER_CONNECTION_LOST: close the state and start again")
+    return str(found[0])
+
+
+def failure(done: subprocess.CompletedProcess) -> str:
+    """The page tool's own error line, with no address tail and no other session's tab."""
+    text = hide(OPEN_TABS.sub("", f"{done.stdout}\n{done.stderr}"))
+    lines = text.splitlines()
+    for line in lines:
+        if DIRECT_ERROR.match(line):
+            return line[:FAILURE_LIMIT]
+    for pattern in (CHROME_ERROR, BRACKET_ERROR, DAEMON_EXIT):
+        for line in lines:
+            if match := pattern.match(line):
+                return match.group(1).strip()[:FAILURE_LIMIT]
+    return "the page tool gave no error"

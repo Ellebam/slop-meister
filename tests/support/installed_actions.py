@@ -1,8 +1,11 @@
+import atexit
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
+import shutil
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,6 +14,21 @@ from tests.support.repos import git, scratch_repo
 
 CODEX = Path.home() / ".local/bin/codex"
 SAFE_ENV = ("PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
+
+_WORKTREE_TEMPLATE: Path | None = None
+
+
+def _worktree_template() -> Path:
+    global _WORKTREE_TEMPLATE
+    if _WORKTREE_TEMPLATE is not None:
+        return _WORKTREE_TEMPLATE
+    base = Path(tempfile.mkdtemp(prefix="slopmeister-actions-wt-"))
+    atexit.register(shutil.rmtree, base, True)
+    repo = scratch_repo(base / "repo")
+    workspace = repo / ".worktrees/subject"
+    git(repo, "worktree", "add", "-q", "-b", "subject", str(workspace))
+    _WORKTREE_TEMPLATE = base
+    return base
 
 
 def _fixture(tmp_path, shape, selected="jira-read", unattended=False):
@@ -40,9 +58,12 @@ def _fixture(tmp_path, shape, selected="jira-read", unattended=False):
     }
     if shape == "directory":
         return tmp_path / "workspace", "--directory", env
-    repo = scratch_repo(tmp_path / "repo")
+    repo = tmp_path / "repo"
+    shutil.copytree(_worktree_template() / "repo", repo)
     workspace = repo / ".worktrees/subject"
-    git(repo, "worktree", "add", "-q", "-b", "subject", str(workspace))
+    gitdir = repo / ".git/worktrees/subject"
+    (gitdir / "gitdir").write_text(f"{workspace / '.git'}\n")
+    (workspace / ".git").write_text(f"gitdir: {gitdir}\n")
     return workspace, "--prepare", env
 
 

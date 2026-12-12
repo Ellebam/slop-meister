@@ -16,7 +16,13 @@ def test_publisher_is_gated_and_has_the_only_write_token() -> None:
     blocks = jobs()
     assert "release" in blocks, "No automatic release after passing checks"
     release = blocks["release"]
-    assert "needs: [lint, quality, tests, host]" in release
+    assert "needs: [lint, quality, required_tests, host]" in release
+    # Branch protection requires the exact check name even when the matrix fails.
+    required = blocks["required_tests"]
+    assert "    name: tests\n" in required
+    assert "    needs: tests\n" in required
+    assert "    if: always()\n" in required
+    assert 'run: test "${{ needs.tests.result }}" = success' in required
     assert "github.ref == 'refs/heads/main'" in release
     assert "github.event_name == 'push' || github.event_name == 'workflow_dispatch'" in release
     assert "contents: write" in release

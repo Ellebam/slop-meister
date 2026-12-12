@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from slopmeister.agy import launch as agy
@@ -85,14 +88,16 @@ def _hint(launch: Launch) -> str:
 
 def _one_pid(launch: Launch) -> int:
     polls = PROCESS_POLL
-    for _ in range(polls):
+    steps = [0.0, *model.poll_steps(polls)]
+    for wait in steps:
+        if wait:
+            model.pause(wait)
         pids = _pids(launch)
         if len(pids) > 1:
             message = f"more than one new {launch.tool} process sits in {launch.wt}"
             raise inspect(message + ", refusing to confirm either", _hint(launch))
         if pids:
             return pids[0]
-        model.pause(1)
     message = f"no {launch.tool} process for {launch.name} appeared within {polls}s"
     raise fallback(launch, message + ", the launch did not take")
 
@@ -171,11 +176,24 @@ def _claude_record(path: Path, kickoff: str) -> bool:
     )
 
 
+def _claude_transcript(launch: Launch) -> Path | None:
+    if not launch.claude_projects.is_dir():
+        return None
+    filename = f"{launch.session_id}.jsonl"
+    for candidate in dict.fromkeys((str(launch.wt), os.path.realpath(launch.wt))):
+        slug = re.sub(r"[^A-Za-z0-9-]", "-", candidate)
+        direct = launch.claude_projects / slug / filename
+        if direct.is_file():
+            return direct
+    return next(launch.claude_projects.rglob(filename), None)
+
+
 def claude(launch: Launch, delivery: Delivery) -> None:
-    for _ in range(REGISTRATION_POLL):
+    for wait in (0.0, *model.poll_steps(REGISTRATION_POLL * 2)):
+        if wait:
+            model.pause(wait)
         if _registered(launch, delivery.pid):
             break
-        model.pause(2)
     else:
         raise Stop(
             1,
@@ -184,23 +202,20 @@ def claude(launch: Launch, delivery: Delivery) -> None:
             "tab shows a folder trust prompt, the launcher's pre-trust entry did not take, so "
             "inspect it there. Never relaunch over the live process.",
         )
-    for _ in range(TRANSCRIPT_POLL):
-        found = (
-            next(launch.claude_projects.rglob(f"{launch.session_id}.jsonl"), None)
-            if launch.claude_projects.is_dir()
-            else None
-        )
+    for wait in (0.0, *model.poll_steps(TRANSCRIPT_POLL)):
+        if wait:
+            model.pause(wait)
+        found = _claude_transcript(launch)
         if found and _claude_record(found, launch.kickoff):
             delivery.evidence, delivery.session = str(found), launch.session_id
             return
-        model.pause(1)
     record = f"the transcript {launch.claude_projects}/*/{launch.session_id}.jsonl"
     raise undelivered(launch, record, TRANSCRIPT_POLL)
 
 
 def _codex_record(path: Path, launch: Launch) -> bool:
     records = list(_records(path))
-    meta = records[:1] and records[0]
+    meta = records[0] if records else None
     if not meta or meta.get("type") != "session_meta":
         return False
     cwd = (meta.get("payload") or {}).get("cwd")
@@ -215,16 +230,53 @@ def _codex_record(path: Path, launch: Launch) -> bool:
     )
 
 
+def _recent_rollouts(paths, marker: float) -> list[Path]:
+    found: list[tuple[float, Path]] = []
+    for path in paths:
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if mtime > marker:
+            found.append((mtime, path))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [path for _, path in found]
+
+
+def _codex_candidates(sessions: Path, marker: float) -> Iterator[Path]:
+    """Yield date-folder rollouts first (newest first), then any other recent rollouts."""
+    if not sessions.is_dir():
+        return
+    anchor = datetime.fromtimestamp(marker, tz=UTC)
+    now = datetime.now(tz=UTC)
+    dates = {(anchor + timedelta(days=offset)).strftime("%Y/%m/%d") for offset in (-1, 0, 1)} | {
+        now.strftime("%Y/%m/%d")
+    }
+    day_paths = [
+        path
+        for day in sorted(dates, reverse=True)
+        if (folder := sessions / day).is_dir()
+        for path in folder.glob("rollout-*.jsonl")
+    ]
+    preferred = _recent_rollouts(day_paths, marker)
+    yield from preferred
+    seen = set(preferred)
+    for path in _recent_rollouts(sessions.rglob("rollout-*.jsonl"), marker):
+        if path not in seen:
+            yield path
+
+
 def codex(launch: Launch, delivery: Delivery, marker: float) -> None:
     """The rollout is tied to this launch by its cwd and its age, never by record order."""
     sessions = launch.codex_home / "sessions"
-    for _ in range(ROLLOUT_POLL // 2):
-        for path in sessions.rglob("rollout-*.jsonl") if sessions.is_dir() else ():
-            if path.stat().st_mtime > marker and _codex_record(path, launch):
+    for wait in (0.0, *model.poll_steps(ROLLOUT_POLL)):
+        if wait:
+            model.pause(wait)
+        for path in _codex_candidates(sessions, marker):
+            if _codex_record(path, launch):
                 delivery.evidence = str(path)
                 delivery.session = path.stem.removeprefix("rollout-")[20:]
                 return
-        model.pause(2)
     raise undelivered(
         launch, f"a rollout under ~/.codex/sessions/ for cwd {launch.wt}", ROLLOUT_POLL
     )

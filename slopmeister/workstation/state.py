@@ -163,10 +163,12 @@ def _bot_reads(home: Path, name: str) -> str:
     return UNCHANGED if same and trusted else DIFFERS
 
 
-def items(home: Path) -> list[Item]:
+def items(home: Path, *, include_meter: bool = False) -> list[Item]:
+    meter = include_meter or manifest.meter_configured(home)
     found = [
         Item(entry.destination, _skip(home, entry.destination) or _status(entry, home), entry)
         for entry in manifest.entries()
+        if meter or entry.destination not in manifest.METER_ENTRIES
     ]
     found.append(
         Item(

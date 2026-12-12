@@ -1,6 +1,7 @@
 """A stored question, board settings, the board's web handler in process and the real service."""
 
-from collections.abc import Iterator
+import base64
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 import http.client
 import io
@@ -11,14 +12,20 @@ import pwd
 import re
 import shlex
 import socket
+import socketserver
 import sqlite3
+import struct
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
+from typing import cast
 from urllib.parse import urlencode
+import zlib
 
-from slopmeister.session import hosts
+import pytest
+
+from slopmeister.session import board, hosts, remote_ssh
 from slopmeister.session.decision_board import service as board_service
 from slopmeister.session.decision_board import store as board_store
 from slopmeister.session.decision_board import web as board_web
@@ -44,6 +51,44 @@ QUESTION = {
     "options": ["Hello", "Good morning", "No greeting"],
 }
 FORM = "application/x-www-form-urlencoded"
+# A real 2x2 baseline JPEG from cjpeg, so a browser decodes it and the structure check passes.
+CJPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERX"
+    "RTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2Nj"
+    "Y2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAA"
+    "AAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABf/EABQRAQAAAAAAAAAAAAAAAAAA"
+    "AAD/2gAMAwEAAhEDEQA/AJIBQc//2Q=="
+)
+# With a comment segment over 255 bytes, as the long tables of a real screenshot are.
+JPEG = CJPEG[:2] + b"\xff\xfe" + (2 + 300).to_bytes(2) + bytes(300) + CJPEG[2:]
+
+
+def png(shade: int = 0, size: int = 8, total: int = 0) -> bytes:
+    """A real PNG of one colour, so a browser can show it and the board's structure check passes.
+
+    A total pads the file to that many bytes with an ancillary chunk, which browsers skip.
+    """
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        crc = struct.pack(">I", zlib.crc32(kind + data))
+        return struct.pack(">I", len(data)) + kind + data + crc
+
+    pixels = b"".join(b"\x00" + bytes([shade, 96, 160]) * size for _ in range(size))
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    body = chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels))
+    pad = total - 8 - len(body) - 24
+    if total:
+        body += chunk(b"paDd", bytes(pad))
+    return b"\x89PNG\r\n\x1a\n" + body + chunk(b"IEND", b"")
+
+
+def images(store: Path) -> list[tuple]:
+    with closing(board_store.open_store(store)) as connection:
+        return [
+            tuple(row) for row in connection.execute("SELECT number, position, type FROM image")
+        ]
+
+
 _LOGIN = {board_web.LOGIN_HEADER: OPERATOR}
 
 
@@ -103,7 +148,9 @@ def page(
     if not any(line.lower().startswith("host:") for line in lines):
         lines.insert(1, "Host: localhost")
     wire = _Wire("\r\n".join(lines).encode() + b"\r\n\r\n" + body)
-    board_web.Page(wire, ("", 0), SimpleNamespace(settings=config))
+    # The handler only reads streams from its connection and settings from its server.
+    server = cast(socketserver.BaseServer, SimpleNamespace(settings=config))
+    board_web.Page(cast(socket.socket, wire), ("", 0), server)
     head, _, text = wire.reply.getvalue().decode().partition("\r\n\r\n")
     status, *rows = head.split("\r\n")
     fields = dict(re.split(r":\s*", row, maxsplit=1) for row in rows)
@@ -151,7 +198,7 @@ def sent(config: dict, route: str, number: int, fields: dict | list) -> dict:
 
 
 @contextmanager
-def service(folder: Path, **changes: str) -> Iterator[dict]:
+def service(folder: Path, **changes: str) -> Generator[dict]:
     """Run the real board service from the skill entry until both sockets accept connections."""
     account = pwd.getpwuid(os.getuid()).pw_name
     config = settings(
@@ -230,3 +277,26 @@ def notified(config: dict, record: Path) -> str:
         notifier.terminate()
         notifier.wait(timeout=START_SECONDS)
     return record.read_text()
+
+
+@pytest.fixture
+def mac(monkeypatch, tmp_path):
+    """A workstation with a remote board, every ssh call recorded and none run."""
+    monkeypatch.setattr(board, "HOST_CONFIG", tmp_path / "absent.json")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    remote_ssh.config_path(tmp_path).parent.mkdir(mode=0o700)
+    remote_ssh.config_path(tmp_path).write_text("Host agent-host\n  HostName 192.0.2.1\n")
+    remote_ssh.config_path(tmp_path).chmod(0o600)
+    place(tmp_path, "agent-host", "workstation")
+    calls, replies = [], []
+
+    def run(command, **options):
+        calls.append((command, json.loads(options["input"]), options["timeout"]))
+        return SimpleNamespace(returncode=0, stdout=json.dumps(replies.pop(0)).encode())
+
+    monkeypatch.setattr(board.subprocess, "run", run)
+    return SimpleNamespace(home=tmp_path, calls=calls, replies=replies)
+
+
+def stdin(monkeypatch, value):
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(value).encode())))

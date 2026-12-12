@@ -1,5 +1,6 @@
 """Spine timing books session time to stages and waits without carrying log text."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 import json
 import os
@@ -76,7 +77,7 @@ def claude_log(home: Path, name: str, records: list[dict]) -> None:
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
 
 
-def codex_log(home: Path, meta: dict, records: list[tuple[float, dict]]) -> Path:
+def codex_log(home: Path, meta: dict, records: Sequence[tuple[float, dict]]) -> Path:
     lines = [{"type": "session_meta", "payload": {"originator": "codex-tui", "cwd": CWD, **meta}}]
     lines += [
         {"timestamp": stamp(at), "type": "event_msg", "payload": body} for at, body in records
@@ -131,7 +132,8 @@ def test_output_carries_no_message_or_command_text(tmp_path):
     events += [(20, item("CommandExecution", command=["zsh", "-lc", "pytest customer-command"]))]
     events += [(30, item("FileChange", changes={"/work/customer-file.py": {"diff": "x"}}))]
     events += [(60, item("AgentMessage", content=[{"text": "CUSTOMER-ANSWER"}]))]
-    codex_log(tmp_path, {"id": "w1"}, [*events, (61, {"type": "task_complete"})])
+    meta = {"id": "w1", "cwd": CWD + "-codex"}
+    codex_log(tmp_path, meta, [*events, (61, {"type": "task_complete"})])
     measured = rows(tmp_path)
     assert {r["tool"] for r in measured} == {"claude", "codex"}
     assert all(r["counts"]["source_files"] == 1 for r in measured)
@@ -168,9 +170,9 @@ def test_codex_approval_reviews_are_counted_from_the_guardian_thread(tmp_path):
 
 def test_since_keeps_crossing_sessions_and_their_earlier_approvals(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    claude_log(tmp_path, "crossing", [said(0, KICKOFF), *ended(100, 100)])
-    claude_log(tmp_path, "boundary", [said(0, KICKOFF), *ended(60, 60)])
-    claude_log(tmp_path, "ended-before", [said(0, KICKOFF), *ended(59, 59)])
+    claude_log(tmp_path, "crossing", [said(0, KICKOFF, CWD + "-a"), *ended(100, 100)])
+    claude_log(tmp_path, "boundary", [said(0, KICKOFF, CWD + "-b"), *ended(60, 60)])
+    claude_log(tmp_path, "ended-before", [said(0, KICKOFF, CWD + "-c"), *ended(59, 59)])
     kickoff = item("UserMessage", content=[{"type": "text", "text": KICKOFF}])
     worker = [(0, kickoff), (100, {"type": "task_complete", "duration_ms": 100_000})]
     codex_log(tmp_path, {"id": "worker"}, worker)
@@ -314,9 +316,8 @@ def test_saved_tester_run_is_counted_in_one_session_of_a_shared_worktree(tmp_pat
     claude_log(tmp_path, "late", [said(1000, KICKOFF), *ended(3000, 2000)])
     saved_run(tmp_path, 1500, "claude", "pass")
     saved_run(tmp_path, 1600, "codex", "fail")
-    early, late = rows(tmp_path)
-    assert early["tester_runs"] == []
-    assert late["tester_runs"] == ["pass"]
+    [task] = rows(tmp_path)
+    assert task["tester_runs"] == ["pass"]
 
 
 def test_a_mention_of_the_gate_is_not_a_gate_run(tmp_path):

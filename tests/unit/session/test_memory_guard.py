@@ -25,6 +25,10 @@ def home(tmp_path):
     return tmp_path / "home"
 
 
+def _denied(ev, folders, home):
+    return memory_guard._reason(ev, folders, home) is not None
+
+
 @pytest.mark.parametrize(
     ("text", "cwd"),
     [
@@ -41,7 +45,11 @@ def test_a_patch_into_a_memory_folder_is_denied(home, text, cwd):
     """Bug: a path form the guard did not resolve wrote into a memory folder unrefused."""
     (home.parent / "work/link").symlink_to(home / ".codex/memories")
     text = text.replace("/HOME", str(home))
-    assert memory_guard._denied(event(text, home.parent / cwd), FOLDERS, str(home))
+    assert _denied(event(text, home.parent / cwd), FOLDERS, str(home))
+
+
+def _denied(ev, folders, home):
+    return memory_guard._reason(ev, folders, home) is not None
 
 
 @pytest.mark.parametrize(
@@ -54,28 +62,40 @@ def test_a_patch_into_a_memory_folder_is_denied(home, text, cwd):
     ids=["mention", "sibling", "missing-project"],
 )
 def test_an_ordinary_patch_is_allowed(home, text):
-    assert not memory_guard._denied(event(text, home.parent / "work"), FOLDERS, str(home))
+    assert not _denied(event(text, home.parent / "work"), FOLDERS, str(home))
+
+
+def _denied(ev, folders, home):
+    return memory_guard._reason(ev, folders, home) is not None
 
 
 @pytest.mark.parametrize("program", ["apply_patch", "applypatch"])
 def test_a_patch_inside_a_shell_command_is_denied(home, program):
     """Bug: Codex applied a heredoc patch from its shell tool, which reaches the hook as Bash."""
     text = program + " <<'EOF'\n" + patch("*** Add File: ../home/.codex/memories/a.md") + "EOF\n"
-    assert memory_guard._denied(event(text, home.parent / "work", "Bash"), FOLDERS, str(home))
+    assert _denied(event(text, home.parent / "work", "Bash"), FOLDERS, str(home))
 
 
 # Shows patch text without applying it, so the header starts a line but no patch program runs.
 SHOWN = "cat <<'EOF'\n*** Add File: ../home/.codex/memories/a.md\nEOF\n"
 
 
+def _denied(ev, folders, home):
+    return memory_guard._reason(ev, folders, home) is not None
+
+
 @pytest.mark.parametrize("text", ["echo hi > notes.md", "cat ~/.codex/memories/a.md", SHOWN])
 def test_a_shell_command_without_a_patch_is_allowed(home, text):
-    assert not memory_guard._denied(event(text, home.parent / "work", "Bash"), FOLDERS, str(home))
+    assert not _denied(event(text, home.parent / "work", "Bash"), FOLDERS, str(home))
 
 
 def test_a_folder_itself_is_not_a_write_inside_it(home):
     text = patch("*** Add File: ../home/.codex/memories", "+x")
-    assert not memory_guard._denied(event(text, home.parent / "work"), FOLDERS, str(home))
+    assert not _denied(event(text, home.parent / "work"), FOLDERS, str(home))
+
+
+def _denied(ev, folders, home):
+    return memory_guard._reason(ev, folders, home) is not None
 
 
 @pytest.mark.parametrize(
@@ -112,13 +132,13 @@ def test_a_linked_store_is_guarded_by_its_real_path(tmp_path):
     home.mkdir()
     (home / ".codex").symlink_to(store)
     text = patch(f"*** Add File: {store}/memories/a.md", "+x")
-    assert memory_guard._denied(event(text, tmp_path), FOLDERS, str(home))
+    assert _denied(event(text, tmp_path), FOLDERS, str(home))
 
 
 def test_a_differently_cased_folder_is_denied(home):
     """Bug: on a case-insensitive macOS volume ~/.codex/Memories is the memory folder itself."""
     text = patch("*** Add File: ../home/.Codex/Memories/a.md", "+x")
-    assert memory_guard._denied(event(text, home.parent / "work"), FOLDERS, str(home))
+    assert _denied(event(text, home.parent / "work"), FOLDERS, str(home))
 
 
 def test_a_linked_memory_folder_is_guarded_where_it_points(tmp_path):
@@ -128,4 +148,73 @@ def test_a_linked_memory_folder_is_guarded_where_it_points(tmp_path):
     (home / ".claude/projects/p").mkdir(parents=True)
     (home / ".claude/projects/p/memory").symlink_to(real)
     text = patch(f"*** Add File: {real}/a.md", "+x")
-    assert memory_guard._denied(event(text, tmp_path), FOLDERS, str(home))
+    assert _denied(event(text, tmp_path), FOLDERS, str(home))
+
+
+def _denied(ev, folders, home):
+    return memory_guard._reason(ev, folders, home) is not None
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "glab api --method GET projects/1/pipelines",
+        "glab api -X GET --hostname git.example projects/1/merge_requests/1/discussions",
+        "glab api -X GET projects/1/pipelines | jq 'keys'",
+        "glab api -X GET projects/1/jobs | grep -F failed",
+        "glab ci get -p 123",
+        "glab ci get --branch main --output json",
+    ],
+)
+def test_safe_gitlab_api_reads_are_allowed(home, cmd):
+    """Bug: Codex blanket-denied routine GitLab API or pipeline reads or piped jq 'keys'."""
+    assert not _denied(event(cmd, home, "Bash"), FOLDERS, str(home))
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "glab api projects/1/variables",
+        "glab api -X GET projects/1/variables",
+        "glab api --hostname git.example -X GET projects/1/variables",
+        "glab api --method GET projects/1/access_tokens",
+        "glab api -X GET projects/1/%76ariables",
+        "glab api graphql -f query='{ currentUser { id } }'",
+        "sh -c 'glab api projects/1/variables'",
+        "GITLAB_HOST=git.example glab api projects/1/triggers",
+        "glab 'api' 'projects/1/secure_files'",
+        "glab ci get --with-variables",
+        "glab ci get -p 123 --with-variables",
+        "glab pipe get --with-variables",
+        "glab pipeline get --with-variables",
+        "glab 'ci' get --with-variables",
+        "sh -c 'glab ci get -b main --with-variables'",
+    ],
+)
+def test_gitlab_api_secret_routes_are_denied(home, monkeypatch, capsys, cmd):
+    """Bug: relaxing blanket glab api denials in Codex let GitLab credential endpoints through."""
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event(cmd, home, "Bash"))))
+    memory_guard.main(FOLDERS)
+    decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "GitLab API" in decision["permissionDecisionReason"]
+
+
+def test_gitlab_secret_tokens_and_memory_paths_match_permission_contract():
+    """Bug: memory_guard's token or memory-folder list drifted from src/permissions.toml."""
+    from slopmeister.paths import ROOT
+    from slopmeister.render.settings import permission_contract
+
+    contract = permission_contract(ROOT / "src/permissions.toml")
+    glab = next(entry for entry in contract["command"] if entry["prefix"] == "glab api")
+    ci_entries = [
+        entry
+        for entry in contract["command"]
+        if entry["prefix"] in memory_guard.GITLAB_CI_GET_PREFIXES
+    ]
+    assert set(memory_guard.GITLAB_SECRET_TOKENS) == set(glab["deny_tokens"])
+    assert {entry["prefix"] for entry in ci_entries} == set(memory_guard.GITLAB_CI_GET_PREFIXES)
+    for entry in ci_entries:
+        assert set(memory_guard.GITLAB_CI_GET_TOKENS) == set(entry["deny_tokens"])
+    assert tuple(contract["private_memory"]["paths"]) == memory_guard.PRIVATE_MEMORY_PATHS

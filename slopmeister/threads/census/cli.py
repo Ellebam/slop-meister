@@ -18,13 +18,16 @@ questions are outside it.
 
 import argparse
 from collections.abc import Iterator, Sequence
+from contextlib import closing
 from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 
 from slopmeister.paths import plot_declarations
+from slopmeister.session import context_meter
 from slopmeister.threads.census import after_compaction, policy, readers, report, vault
 from slopmeister.threads.census.records import Interval, Session, mapping, number, total
 
@@ -114,6 +117,9 @@ def _scan(home: Path) -> tuple[list[Session], dict]:
             sessions.append((readers.claude if client == "claude" else readers.codex)(path))
         except OSError:
             unreadable += 1
+    roots["agy"], agy_sessions, agy_unreadable = _agy(home / context_meter.AGY_STORE)
+    sessions.extend(agy_sessions)
+    unreadable += agy_unreadable
     coverage = {
         "source_roots": roots,
         "unreadable_files": unreadable,
@@ -124,6 +130,42 @@ def _scan(home: Path) -> tuple[list[Session], dict]:
         "unsupported_usage_records": sum(s.unsupported for s in sessions),
     }
     return sessions, coverage
+
+
+def _agy(root: Path) -> tuple[str, list[Session], int]:
+    """Only agy's subagent conversations, the read-only sweeps. Its main sessions stay unread."""
+    try:
+        root = root.resolve()
+        database = root / "conversation_summaries.db"
+        database.stat()
+        workspaces = context_meter.agy_workspaces(root)
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            children = {
+                row[0]
+                for row in db.execute(
+                    "select conversation_id from conversation_summaries"
+                    " where parent_conversation_id != ''"
+                )
+            }
+    except FileNotFoundError:
+        return "missing", [], 0
+    except OSError, sqlite3.Error:
+        return "unreadable", [], 0
+    sessions, unreadable = [], 0
+    for conversation in sorted(children & workspaces.keys()):
+        path = root / "brain" / conversation / context_meter.FULL_TRANSCRIPT
+        try:
+            # A link at any level below the store could lead out of it.
+            if path.resolve() != path:
+                unreadable += 1
+                continue
+            first = workspaces[conversation][0] if workspaces[conversation] else None
+            sessions.append(readers.agy(path, first))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            unreadable += 1
+    return "present", sessions, unreadable
 
 
 def _notes(roots: list[Path]) -> dict | None:
@@ -166,7 +208,8 @@ def _result(sessions: list[Session], args: argparse.Namespace, thresholds: dict)
         "after_compaction": after_compaction.summarize(sessions, interval),
         "messages": report.messages(sessions, interval),
         "stops": report.stops(sessions, interval, plots),
-        "tasks": report.tasks(sessions, interval, plots),
+        # Without agy's main sessions, an agy sweep alone is no delivery.
+        "tasks": report.tasks([s for s in sessions if s.client != "agy"], interval, plots),
         "vault": vault.summarize(
             sessions,
             interval,

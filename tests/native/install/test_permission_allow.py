@@ -173,13 +173,22 @@ def test_api_read_exceptions_ask_and_do_not_run(tmp_path, unattended):
         "gh api --method GET --method DELETE repos/owner/repository",
         "glab api --method GET projects/1/triggers",
         "glab api -X GET projects/1/variables",
+        "glab api projects/1/variables",
+        "glab api --hostname other.invalid -X GET projects/1/variables",
         "glab api --method GET projects/1/pipeline_schedules/2",
         "glab api -X GET projects/1/terraform/state/main",
         "glab api --method GET projects/1/%76ariables",
         "glab api --method GET projects/1/pipeline%5fschedules/2",
+        "glab ci get --with-variables",
+        "glab ci get -p 123 --with-variables",
+        "glab pipeline get --with-variables",
     ]
-    # GitLab can return a secret value to a read, so its asked reads are refused in bypass mode.
-    expected = {c: "denied" if unattended and c[:8] == "glab api" else "asked" for c in commands}
+    # Typed fields need approval. Credential routes stay denied in both modes.
+    denied = ("graphql", "triggers", "variables", "pipeline_schedules", "terraform", "%76", "%5f")
+    expected = {
+        cmd: "denied" if cmd.startswith("glab ") and any(key in cmd for key in denied) else "asked"
+        for cmd in commands
+    }
     assert _verdicts(tmp_path, commands, unattended=unattended) == expected
 
 
@@ -237,6 +246,7 @@ def test_state_reads_run_by_rule(tmp_path):
         "gh pr diff 1",
         "gh pr checks 1",
         "gh run watch 123 --exit-status",
+        "glab ci get -p 123",
         *(ORCA + read for read in ORCA_READS),
     ]
     assert _verdicts(tmp_path, commands) == dict.fromkeys(commands, "ran")
@@ -248,7 +258,10 @@ def test_codex_rules_match_the_same_state_reads(tmp_path):
     home = f"{tmp_path}/install/home"
     rules = ["--rules", str(ROOT / "dist/codex/rules/permissions.rules")]
     rules += ["--rules", str(workspace / ".codex/rules/vault-status.rules")]
-    cases = [(f"{home}{STATUS} fields/note.md", "allow"), ("gh run watch 123", "allow")]
+    cases: list[tuple[str, str | None]] = [
+        (f"{home}{STATUS} fields/note.md", "allow"),
+        ("gh run watch 123", "allow"),
+    ]
     cases += [(orca + read, "allow") for orca in ORCA_PATHS for read in ORCA_READS]
     cases += [
         (f"{tool}/.vault-git/bin/vaultgit {rest}", None)

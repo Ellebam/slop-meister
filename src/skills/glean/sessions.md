@@ -48,13 +48,13 @@ bin/slopmeister spine-timing --since '<W1 start Sunday>T18:00:00Z' |
     | map(select(.start >= $w1 and .start < $w1 + 1209600 and .entered.accept != null)
           | {week: (if .start < $w1 + 604800 then "W1" else "W2" end),
              plot, seconds: (.stages.accept.wait_operator // 0),
-             complete: (.entered.finalize != null)})
+             complete: (.entered.finalize != null or .accept_open == true)})
     | group_by(.week, .plot)
     | map({week: .[0].week, plot: .[0].plot, sessions: length,
            seconds: (map(.seconds) | add), incomplete: (map(select(.complete == false)) | length)})'
 ```
 
-Group native spine sessions by the week they started. Include a session once it reaches acceptance, even if its wait continues into the next week. For each plot and week, sum both hosts' seconds and divide by their combined session count and by 3600. Show hours per session, the count, and how many sessions lack a recorded end to acceptance. A completed session with zero wait counts. An incomplete cohort gives an observed average so far. Compare the two weeks only when both have sessions and complete coverage. Show N/A for a plot with spine sessions if none reached acceptance. Report a null plot as unknown and a missing host as not read. Either gap prevents an all-plots claim. Use the exposure dates to say which cohorts used the change.
+Group spine tasks by the week they started. A redispatch joins its task, so each task is one session here. Include a session once it reaches acceptance, even if its wait continues into the next week. A wait still open when the command runs counts up to that time and counts as complete. For each plot and week, sum both hosts' seconds and divide by their combined session count and by 3600. Show hours per session, the count, and how many sessions lack a recorded end to acceptance. A completed session with zero wait counts. An incomplete cohort gives an observed average so far. Compare the two weeks only when both have sessions and complete coverage. Show N/A for a plot with spine sessions if none reached acceptance. Report a null plot as unknown and a missing host as not read. Either gap prevents an all-plots claim. Use the exposure dates to say which cohorts used the change.
 
 ## Vault
 

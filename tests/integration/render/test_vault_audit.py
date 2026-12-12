@@ -1,4 +1,4 @@
-"""The rendered vault-optimize audit scans only the selected scope and refuses unusable ones."""
+"""The rendered groom audit scans only the selected scope and refuses unusable ones."""
 
 import os
 from pathlib import Path
@@ -11,14 +11,14 @@ ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.mark.parametrize("tool", ("claude", "codex"))
 def test_rendered_vault_commands_use_the_bounded_obsidian_boundary(tool: str) -> None:
-    skill = (ROOT / "dist" / tool / "skills/vault-optimize/SKILL.md").read_text()
+    skill = (ROOT / "dist" / tool / "skills/groom/SKILL.md").read_text()
     assert skill.count("slopmeister-vault obsidian -- vault=obsidian") == 4
     assert "2 refuses a non-read-only operation" in skill and "</dev/null>" not in skill
 
 
 @pytest.fixture(params=("claude", "codex"))
 def audit_command(request):
-    skill = (ROOT / "dist" / request.param / "skills/vault-optimize/SKILL.md").read_text()
+    skill = (ROOT / "dist" / request.param / "skills/groom/SKILL.md").read_text()
     return skill.split("```bash\n")[-1].split("\n```", 1)[0]
 
 

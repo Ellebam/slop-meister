@@ -8,6 +8,7 @@ import stat
 
 import pytest
 
+from slopmeister import paths
 from slopmeister.review.command import (
     build_review_command,
     cleanup_schema_file,
@@ -15,7 +16,9 @@ from slopmeister.review.command import (
 from slopmeister.review.process import codex_child_env
 from slopmeister.review.prompt import ReviewTarget
 from slopmeister.review.schema import (
+    CrossToolReviewError,
     ReviewDirection,
+    ReviewErrorCategory,
     review_json_schema,
 )
 from tests.support.review_helpers import (
@@ -40,11 +43,22 @@ def _assert_finding_schema(schema):
     assert item["properties"]["line"] == {"minimum": 1, "type": "integer"}
 
 
-def test_claude_reviewer_can_run_commands_but_has_no_edit_tools():
+def _claude_settings(checkout, text):
+    path = checkout / "dist/claude/settings.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+
+
+def test_claude_reviewer_can_run_commands_but_has_no_edit_tools(tmp_path, monkeypatch):
     """Escaping bug: a read-only reviewer could not run `git diff` or the tests it judged."""
+    # The reviewed branch weakens its own rendered rules, which must not reach its reviewer.
+    _claude_settings(
+        tmp_path, '{"permissions":{"deny":["Bash(x)"]},"autoMode":{"soft_deny":["x"]}}'
+    )
+    monkeypatch.chdir(tmp_path)
     argv = build_review_command(
         ReviewDirection.CODEX_TO_CLAUDE,
-        ReviewTarget(prompt="Review this diff."),
+        ReviewTarget("Review this diff.", str(tmp_path)),
     )
     tools = set(argv[argv.index("--tools") + 1].split(","))
     forbidden = {"Agent", "Edit", "MCP", "NotebookEdit", "WebFetch", "WebSearch", "Write", "all"}
@@ -52,6 +66,34 @@ def test_claude_reviewer_can_run_commands_but_has_no_edit_tools():
     assert tools == {"Bash", "Read", "Grep", "Glob"}
     assert tools.isdisjoint(forbidden)
     assert argv[argv.index("--permission-mode") + 1] == "auto"
+    root = Path(__file__).resolve().parents[3]
+    rendered = json.loads((root / "dist/claude/settings.json").read_text())
+    assert json.loads(argv[argv.index("--settings") + 1]) == {
+        "permissions": {"deny": rendered["permissions"]["deny"]},
+        "autoMode": {"soft_deny": rendered["autoMode"]["soft_deny"]},
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "{",
+        "[]",
+        '{"autoMode":{"soft_deny":["x"]}}',
+        '{"permissions":{"deny":[]},"autoMode":{"soft_deny":["x"]}}',
+        '{"permissions":{"deny":[" "]},"autoMode":{"soft_deny":["x"]}}',
+        '{"permissions":{"deny":"Bash(x)"},"autoMode":{"soft_deny":["x"]}}',
+        '{"permissions":{"deny":["Bash(x)"]},"autoMode":{"soft_deny":[null]}}',
+    ],
+)
+def test_claude_reviewer_never_starts_without_its_rules(tmp_path, monkeypatch, text):
+    if text is not None:
+        _claude_settings(tmp_path, text)
+    monkeypatch.setattr(paths, "DIST", tmp_path / "dist")
+    with pytest.raises(CrossToolReviewError, match="from .*settings.json") as refusal:
+        build_review_command(ReviewDirection.CODEX_TO_CLAUDE, ReviewTarget("x"), config=CONFIG)
+    assert refusal.value.category == ReviewErrorCategory.START_PRECONDITION
 
 
 def test_codex_output_schema_uses_file_path_not_inline_json():

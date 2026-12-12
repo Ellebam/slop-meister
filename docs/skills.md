@@ -34,7 +34,7 @@ Every launched session receives the same shared skills, rendered from [`src/skil
 | [desktop](../src/skills/desktop/SKILL.md) | Takes a screenshot of the task's app window on macOS and clicks or types via Orca computer use, keeping screenshots out of notes and Git. | Tasks needing GUI control no CLI, API, or browser reaches | Agent |
 | [glean](../src/skills/glean/SKILL.md) | Compares two complete weeks of sessions and writes a verified recap in your private vault. | On request or on the [optional macOS schedule](home-install.md#optional-weekly-sessions) | Agent, on your word |
 | [workstation](../src/skills/workstation/SKILL.md) | Sets up macOS or Ubuntu, diagnoses failed launches or tools, and updates installed tools. | When you say "onboard me", or when something breaks | Agent or operator |
-| [vault-optimize](../src/skills/vault-optimize/SKILL.md) | Audits a vault scope for broken links, orphans, and drift, and applies approved cleanup. | When you ask | Agent, on your word |
+| [Whole-vault audit with groom](../src/skills/groom/SKILL.md) | Audits a vault scope for broken links, orphans, and drift, and applies approved cleanup. | When you ask | Agent, on your word |
 | [vault-todos](../src/skills/vault-todos/SKILL.md) | Rolls, cleans up, and adds tasks in your vault's To-Do files. | When you ask | Agent, on your word |
 
 A plot can also ship its own skills under `plots/<plot>/skills/` (for example [`example-check`](../plots/example-app/skills/example-check/SKILL.md)). See [Plot procedure trees](plot-shape.md#plot-procedure-trees) for how plot skills extend or override shared skills.

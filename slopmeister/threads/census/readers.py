@@ -170,7 +170,8 @@ def _codex_prompt(record: dict, session: Session) -> str | None:
     payload = mapping(record.get("payload"))
     if payload.get("type") != "message" or payload.get("role") != "user":
         return None
-    parts = payload.get("content") if isinstance(payload.get("content"), list) else []
+    content = payload.get("content")
+    parts = content if isinstance(content, list) else []
     text = " ".join(str(mapping(part).get("text", "")) for part in parts)
     if not text.strip() or PASTED.sub("", text).startswith(("# AGENTS.md", "<")):
         return None
@@ -283,7 +284,7 @@ def _codex_usage(record: dict, session: Session, state: CodexState) -> None:
     timestamp = stamp(record.get("timestamp"))
     limits = mapping(payload.get("rate_limits"))
     percentages = [mapping(limits.get(key)).get("used_percent") for key in ("primary", "secondary")]
-    if any(type(value) in (int, float) and value >= 100 for value in percentages):
+    if any(isinstance(value, int | float) and value >= 100 for value in percentages):
         session.limit_hits.append(timestamp)
     info = mapping(payload.get("info"))
     if payload.get("info") is not None and not isinstance(payload.get("info"), dict):
@@ -346,4 +347,25 @@ def codex(path: Path) -> Session:
             state.trigger = _codex_prompt(record, session) or state.trigger
             session.edited = session.edited or payload.get("name") == CODEX_EDIT
             vault.codex(record, calls)
+    return session
+
+
+def agy(path: Path, workspace: str | None) -> Session:
+    """One agy subagent conversation. agy writes no cwd into the transcript, so its store
+    supplies the workspace, and a missing cache field counts as zero as in timing/agy.py."""
+    session = Session("agy", cwd=workspace, role="subagent")
+    for record in records(path, session, ('"PLANNER_RESPONSE"',)):
+        if record.get("type") != "PLANNER_RESPONSE":
+            continue
+        fresh = number(record.get("input_tokens"))
+        cached = number(record.get("cache_read_tokens", 0))
+        context = fresh + cached if fresh is not None and cached is not None else None
+        session.requests.append(
+            Request(
+                stamp(record.get("created_at")),
+                context,
+                number(record.get("output_tokens")),
+                label(record.get("model")),
+            )
+        )
     return session

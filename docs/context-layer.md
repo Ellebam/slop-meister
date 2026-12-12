@@ -46,7 +46,7 @@ Use the [example vault](../examples/vault/) as a starting point, or an existing 
 |---|---|
 | Opening paragraph | What the project is. |
 | Routing table | Six rows in order, listed below. Each names an exact note or retrieval query and says what it answers. Write `none` when nothing applies. |
-| Repositories | Location, machine access, how to run and how to test each repository. Give the canonical command or an exact note section. Say when there is no repository. |
+| Repositories | Location, machine access, how to run and how to test each repository: short default local and live test routes (or pointers to their owners), known limits and last-worked date (`YYYY-MM-DD`). Say when there is no repository. |
 | Closing reminder | This is an index. Facts owned by other notes stay in those notes. |
 
 The routing rows are:

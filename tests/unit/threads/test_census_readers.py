@@ -8,6 +8,12 @@ from slopmeister.threads.census import readers, report
 from slopmeister.threads.census.records import Interval, stamp
 
 
+def window(end="2026-11-08T00:00:00Z"):
+    start, stop = stamp("2026-10-03T00:00:00Z"), stamp(end)
+    assert start and stop
+    return Interval(start, stop)
+
+
 def log(tmp_path, rows):
     path = tmp_path / "rollout-example.jsonl"
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
@@ -89,7 +95,7 @@ def test_cell_names_the_tier_of_its_model(tmp_path):
         token(10, 30),
     ]
     session = readers.codex(log(tmp_path, rows))
-    interval = Interval(stamp("2026-10-03T00:00:00Z"), stamp("2026-11-08T00:00:00Z"))
+    interval = window()
     cells = report.cells([session], interval, "local", set())
     assert {cell["model"]: cell["tier"] for cell in cells} == {
         "gpt-6.1-terra": "light",
@@ -101,11 +107,13 @@ def test_cell_names_the_tier_of_its_model(tmp_path):
 def test_event_only_weeks_and_limit_timestamps_are_clipped(tmp_path):
     hit = token(10, 10, "2026-09-30T00:00:00Z")
     hit["payload"]["rate_limits"] = {"primary": {"used_percent": 100}}
+    edge = token(5, 35)
+    edge["payload"]["rate_limits"] = {"secondary": {"used_percent": 100}}
     boundary = {"type": "compacted", "timestamp": "2026-10-11T00:00:00Z"}
-    session = readers.codex(log(tmp_path, [hit, token(20, 30), boundary]))
-    interval = Interval(stamp("2026-10-03T00:00:00Z"), stamp("2026-11-08T00:00:00Z"))
+    session = readers.codex(log(tmp_path, [hit, token(20, 30), edge, boundary]))
+    interval = window()
     cells = report.cells([session], interval, "local", set())
-    assert sum(cell["limit_hits"] for cell in cells) == 0
+    assert sum(cell["limit_hits"] for cell in cells) == 1
     event_cell = next(cell for cell in cells if cell["week"] == "W2")
     assert event_cell["compactions"] == 1
     assert event_cell["mean_context"] is None
@@ -165,7 +173,12 @@ def test_unreadable_source_roots_are_not_reported_as_missing(tmp_path, monkeypat
     monkeypatch.setattr(cli.os, "walk", denied)
     sessions, coverage = cli._scan(tmp_path)
     assert sessions == []
-    assert coverage["source_roots"] == {"claude": "unreadable", "codex": "unreadable"}
+    assert coverage["source_roots"] == {
+        "claude": "unreadable",
+        "codex": "unreadable",
+        "agy": "missing",
+    }
+    assert coverage["unreadable_files"] == 0
     assert coverage["unreadable_roots"] == 2
     assert "PRIVATE_PATH_SENTINEL" not in repr(coverage)
 
@@ -237,12 +250,12 @@ def test_codex_review_prompts_are_not_operator_messages(tmp_path):
         said("Is this action allowed?", "2026-10-05T00:00:03Z"),
         token(10, 20),
     ]
+    empty = {"type": "message", "role": "user", "content": None}
+    rows.append({"type": "response_item", "timestamp": "2026-10-05T00:00:04Z", "payload": empty})
     session = readers.codex(log(tmp_path, rows))
     assert [kind for _, kind in session.messages] == ["autoreview"] * 3
     assert [q.trigger for q in session.requests] == ["autoreview"] * 2
-    weeks = report.messages(
-        [session], Interval(stamp("2026-10-03T00:00:00Z"), stamp("2026-10-17T00:00:00Z"))
-    )
+    weeks = report.messages([session], window("2026-10-17T00:00:00Z"))
     assert weeks == {
         "W1": {
             "messages": {"autoreview": 3},
@@ -305,7 +318,7 @@ def test_task_route_needs_a_goal_kickoff_or_a_light_edit_helper(tmp_path):
     ]
     for session in sessions:
         session.role = report.classification(session, {"slopmeister", "example-app", "client"})[1]
-    interval = Interval(stamp("2026-10-03T00:00:00Z"), stamp("2026-11-08T00:00:00Z"))
+    interval = window()
     assert report.tasks(sessions, interval, {"slopmeister", "client"}) == [
         row
         for row in report.tasks(sessions, interval, {"slopmeister", "example-app", "client"})
@@ -318,3 +331,17 @@ def test_task_route_needs_a_goal_kickoff_or_a_light_edit_helper(tmp_path):
         "slopmeister-9-plain": "plain",
     }
     assert not any("client" in row["name"] for row in rows)
+
+
+def test_inaccessible_agy_store_is_unreadable_not_missing(tmp_path):
+    """Bug: an agy store the census cannot search passes as absent, so glean trusts its figures."""
+    from slopmeister.threads.census import cli
+
+    root = tmp_path / "agy"
+    root.mkdir()
+    (root / "conversation_summaries.db").write_bytes(b"")
+    root.chmod(0)
+    try:
+        assert cli._agy(root) == ("unreadable", [], 0)
+    finally:
+        root.chmod(0o700)

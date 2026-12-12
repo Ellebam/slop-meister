@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from slopmeister import paths
-from slopmeister.threads.timing import claude, codex
+from slopmeister.threads.timing import agy, claude, codex
 from slopmeister.threads.timing.events import Session
 from slopmeister.threads.timing.records import records
 
@@ -33,16 +33,22 @@ def merge(sessions: list[Session]) -> Session:
         "edits",
         "tokens",
         "activity",
+        "approvals",
+        "tester_runs",
     ):
         setattr(result, name, [item for session in ordered for item in getattr(session, name)])
+    result.sources = set().union(*(session.sources for session in ordered))
+    for name in ("compactions", "cost_usd", "lines"):
+        setattr(result, name, sum(getattr(session, name) for session in ordered))
     result.resumed = all(session.resumed for session in ordered)
     # A redispatch kickoff need not repeat the manager line of the first kickoff.
     result.manager = next((s.manager for s in reversed(ordered) if s.manager), None)
     return result
 
 
-def _spine_cwd(path: Path, tool: str, deadline: float) -> str:
-    reader = codex._Reader(Session(tool)) if tool == "codex" else claude._Reader(Session(tool))
+def _spine_cwd(path: Path, tool: str, deadline: float, workspace: str) -> str:
+    readers = {"codex": codex._Reader, "claude": claude._Reader, "agy": agy._Reader}
+    reader = readers[tool](Session(tool, cwd=workspace))
     for index, record in enumerate(records(str(path), strict=True, deadline=deadline)):
         if index >= 128:
             break
@@ -58,21 +64,25 @@ def _spine_cwd(path: Path, tool: str, deadline: float) -> str:
     return ""
 
 
-def _candidates(home: Path, plots: set[str], now: float) -> list[tuple[Path, str]]:
-    """Newest first, so a read that the bound stops keeps the most recent records."""
-    found = [(path, "codex") for path in paths.codex_home().glob("sessions/**/*.jsonl")]
+def _candidates(home: Path, plots: set[str], now: float) -> list[tuple[Path, str, str]]:
+    """Newest first, so a read that the bound stops keeps the most recent records. Each has the
+    workspace its log does not record itself, or nothing."""
+    found = [(path, "codex", "") for path in paths.codex_home().glob("sessions/**/*.jsonl")]
     for directory in (home / ".claude/projects").glob("*"):
         if any(directory.name == p or f"-{p}-" in directory.name for p in plots):
-            found += [(path, "claude") for path in directory.glob("*.jsonl")]
+            found += [(path, "claude", "") for path in directory.glob("*.jsonl")]
+    for path, workspace in agy.conversations(home, now - LOOKBACK_SECONDS):
+        if plot_for(workspace, plots):
+            found.append((Path(path), "agy", workspace))
     dated = []
-    for path, tool in found:
+    for path, tool, workspace in found:
         try:
             modified = path.stat().st_mtime
         except OSError:
             continue
         if modified >= now - LOOKBACK_SECONDS:
-            dated.append((modified, path, tool))
-    return [(path, tool) for _, path, tool in sorted(dated, reverse=True)]
+            dated.append((modified, path, tool, workspace))
+    return [(path, tool, workspace) for _, path, tool, workspace in sorted(dated, reverse=True)]
 
 
 def scan(
@@ -82,11 +92,11 @@ def scan(
     deadline = time.monotonic() + HISTORY_SECONDS
     selected = {name: name in plots for name in declared or plots}
     count = 0
-    for path, tool in _candidates(home, plots, now):
+    for path, tool, workspace in _candidates(home, plots, now):
         if time.monotonic() > deadline:
             return [merge(group) for group in found.values()], False
         try:
-            session = _candidate(path, tool, selected, now, deadline)
+            session = _candidate(path, (tool, workspace), selected, now, deadline)
         except OSError, ValueError, TypeError, KeyError, AttributeError:
             continue
         if session:
@@ -98,14 +108,18 @@ def scan(
 
 
 def _candidate(
-    path: Path, tool: str, selected: dict[str, bool], now: float, deadline: float
+    path: Path, source: tuple[str, str], selected: dict[str, bool], now: float, deadline: float
 ) -> Session | None:
+    tool, workspace = source
     if path.stat().st_mtime < now - LOOKBACK_SECONDS:
         return None
-    plot = plot_for(_spine_cwd(path, tool, deadline), set(selected))
+    plot = plot_for(_spine_cwd(path, tool, deadline, workspace), set(selected))
     if not selected.get(plot):
         return None
-    if tool == "codex":
+    worker = True
+    if tool == "agy":
+        session = agy.read(str(path), workspace, strict=True, deadline=deadline)
+    elif tool == "codex":
         session, meta = codex.read(str(path), strict=True, deadline=deadline)
         worker = (
             meta.get("thread_source") != "guardian_review"
@@ -113,7 +127,6 @@ def _candidate(
         )
     else:
         session = claude.read(str(path), strict=True, deadline=deadline)
-        worker = True
     session.plot = plot
     eligible = (
         worker and session.activity and max(session.activity) <= now and session.mode == "spine"

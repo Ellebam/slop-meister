@@ -1,6 +1,7 @@
 """Post a question to the operator's decision board and pick up its answer, see docs/board.md."""
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import sys
 
 from slopmeister.session import hosts, launch_identity, remote_ssh
 from slopmeister.session.decision_board import actions as board_actions
-from slopmeister.session.decision_board import local, service
+from slopmeister.session.decision_board import local, service, validation
 
 HOST_COMMAND = ("/usr/local/bin/decision-board", "request")
 HOST_CONFIG = Path("/etc/slopmeister/decision-board.json")
@@ -48,7 +49,7 @@ def _settings(path: Path) -> dict:
 def _remote(settings: dict, request: dict) -> dict:
     """Run the board's fixed entry on its host over the pinned SSH route, the request on stdin."""
     command = remote_ssh.argv(
-        Path.home(), settings.get("host"), " ".join(remote_ssh.shq(p) for p in HOST_COMMAND)
+        Path.home(), settings.get("host", ""), " ".join(remote_ssh.shq(p) for p in HOST_COMMAND)
     )
     try:
         result = subprocess.run(
@@ -147,14 +148,42 @@ def _plot() -> dict:
     return {"plot": state["plot"]}
 
 
+def _images(names: list[str]) -> list[str]:
+    """Each screenshot as base64, checked before any request, so a bad file sends nothing."""
+    shots = []
+    for name in names:
+        # A named pipe would block the open, and an oversized file is refused before it is read.
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > validation.MAX_IMAGE_BYTES:
+                raise ValueError(f"{name} is not a file of at most 1 MiB")
+            shot = base64.b64encode(stream.read(validation.MAX_IMAGE_BYTES)).decode()
+        try:
+            validation.images([shot])
+        except ValueError as error:
+            raise ValueError(f"{name}: {error}") from None
+        shots.append(shot)
+    # Checks the count.
+    validation.images(shots)
+    return shots
+
+
 def _post(args: argparse.Namespace) -> dict:
+    shots = _images(args.image)
     question = json.loads(sys.stdin.buffer.read(service.MAX_REQUEST + 1))
     actions = question.get("actions") if isinstance(question, dict) else None
     if isinstance(actions, list) and len(actions) >= 2:
         # Offers Approve all. An older board refuses the field, so no press is ever lost.
         question = {**question, "approve_all": True}
-    request = {"op": "post", "question": question}
-    request |= _plot()
+    if shots:
+        question = {**question, "images": shots}
+    reply = _send_post(args, {"op": "post", "question": question} | _plot())
+    if shots and reply["board"] == "local":
+        print("board: the local board page shows no screenshots, only Ikarus does", file=sys.stderr)
+    return reply
+
+
+def _send_post(args: argparse.Namespace, request: dict) -> dict:
     if args.board:
         return {**_ask(args, request, args.board), "board": args.board}
     if _mode(args) == "remote":
@@ -310,6 +339,10 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--run", required=True)
         # Two boards can issue the same number, so a numbered command names its board.
         command.add_argument("--board", choices=BOARDS, required=name not in ("list", "post"))
+        if name == "post":
+            command.add_argument(
+                "--image", action="append", default=[], help="a PNG or JPEG of at most 1 MiB"
+            )
         if name in ("pickup", "withdraw"):
             command.add_argument("--number", required=True, type=int)
         if name == "pickup":

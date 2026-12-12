@@ -20,7 +20,7 @@ CHAT = "chat-a"
 @pytest.fixture(autouse=True)
 def no_meter(monkeypatch):
     """No test reads this machine's Context Meter or reaches a paired host."""
-    monkeypatch.setattr(monitor.context_meter, "read", lambda host: None)
+    monkeypatch.setattr(monitor.context_meter, "read", lambda *_a, **_k: None)
 
 
 def observation(worker, *, work=None, notes=None, response=None, completed=None):
@@ -36,6 +36,8 @@ def observation(worker, *, work=None, notes=None, response=None, completed=None)
         "state": "working",
         "wait": None,
         "activityRead": True,
+        "owner": "bot:Lead",
+        "hostMeter": {"claude": 0},
     }
 
 
@@ -264,8 +266,11 @@ def test_worker_without_an_orca_agent_shows_and_stalls_on_local_activity(monkeyp
     dropped it and the watch, keyed on its Orca ID, could not cover it."""
     clock = NOW - monitor.MINUTE
     path = "/opt/task-o"
-    worktrees = [{"path": path, "agents": []}] if listed else []
-    payload = {"ok": True, "result": {"truncated": False, "worktrees": worktrees}}
+    result: dict[str, object] = {
+        "truncated": False,
+        "worktrees": [{"path": path, "agents": []}] if listed else [],
+    }
+    payload = {"ok": True, "result": result}
     monkeypatch.setattr(status, "now_ms", lambda: clock)
     monkeypatch.setattr(status, "read_json", lambda _command: payload)
     found = {"notesAt": None, "workAt": NOW - monitor.STALL, "removed": "0" * 64}
@@ -273,7 +278,7 @@ def test_worker_without_an_orca_agent_shows_and_stalls_on_local_activity(monkeyp
     monkeypatch.setattr(
         status,
         "activity",
-        lambda _host, paths: {str(p): found if p.name != "gone" else None for p in paths},
+        lambda _host, paths, **_kw: {str(p): found if p.name != "gone" else None for p in paths},
     )
     monkeypatch.setattr(
         status, "account_status", lambda *_: {path: "healthy", "/opt/gone": "healthy"}
@@ -287,9 +292,9 @@ def test_worker_without_an_orca_agent_shows_and_stalls_on_local_activity(monkeyp
         {"omittedHostIds": ["local"]},
         {"omittedHostSelectors": [{"selector": "--environment local"}]},
     ):
-        payload["result"]["hostScope"] = scope
+        result["hostScope"] = scope
         assert status.status("orca", "local", None)["workers"] == []
-    del payload["result"]["hostScope"]
+    del result["hostScope"]
 
     orphan = watch.member(["local", path, "none", "0"], NOW - monitor.STALL)
     identified = monitor.Worker("local", path, A.session, 0, NOW - monitor.STALL)
@@ -316,3 +321,44 @@ def test_a_lookup_that_hangs_after_closing_its_output_is_a_read_error(monkeypatc
     monkeypatch.setattr(status, "invoke", hang)
     with pytest.raises(status.ReadError):
         status.read_json(["orca", "terminal", "list"])
+
+
+@pytest.mark.parametrize("truncated", [False, True], ids=["whole-list", "cut-off-list"])
+def test_a_host_with_more_than_a_hundred_workspaces_is_read_whole_or_not_at_all(
+    monkeypatch, truncated
+):
+    """Bug: a host with 105 workspaces made every status read fail, because the read asked Orca
+    for only 100 rows and refused the cut-off list. A list Orca still cuts off stays refused."""
+    worktrees = [{"path": f"/opt/task-{n}", "agents": [{"state": "working"}]} for n in range(105)]
+    payload = {"ok": True, "result": {"truncated": truncated, "worktrees": worktrees}}
+    commands, sent = [], []
+    monkeypatch.setattr(status, "read_json", lambda command: commands.append(command) or payload)
+    found = {"notesAt": None, "workAt": None, "removed": "0" * 64}
+    monkeypatch.setattr(
+        status,
+        "activity",
+        lambda _host, paths, **_kw: sent.append(paths) or dict.fromkeys(map(str, paths), found),
+    )
+    if truncated:
+        with pytest.raises(status.ReadError, match="incomplete Orca status"):
+            status.observe("orca", "agent-host")
+        return
+    rows, _ = status.observe("orca", "agent-host")
+    assert len(rows) == 105
+    assert commands[0][commands[0].index("--limit") + 1] == "10000"
+    # The remote activity read refuses more than STATUS_LIMIT paths, so the rest stay unread.
+    assert [len(paths) for paths in sent] == [status.STATUS_LIMIT]
+    assert sum(row["activityRead"] for row in rows) == status.STATUS_LIMIT
+
+
+def test_activity_for_a_path_that_status_did_not_ask_for_adds_no_worker(monkeypatch):
+    """A paired host may answer with anything. With room for one of two expected workspaces, a
+    record for the other must not become a worker row."""
+    worktrees = [{"path": f"/opt/task-{n}", "agents": [{"state": "working"}]} for n in range(99)]
+    payload = {"ok": True, "result": {"truncated": False, "worktrees": worktrees}}
+    monkeypatch.setattr(status, "read_json", lambda _command: payload)
+    found = {"notesAt": None, "workAt": None, "removed": "0" * 64}
+    everything = dict.fromkeys(["/opt/gone-1", "/opt/gone-2"], found)
+    monkeypatch.setattr(status, "activity", lambda *_a, **_kw: everything)
+    rows, _ = status.observe("orca", "agent-host", None, ["/opt/gone-2", "/opt/gone-1"])
+    assert [row["workspace"] for row in rows if row["state"] == status.ORPHAN] == ["/opt/gone-1"]

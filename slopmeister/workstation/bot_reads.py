@@ -123,9 +123,11 @@ def change(home: Path, name: str) -> str:
 
     write = sorted(action for action in actions(wanted) if not same(action))
     remove = sorted(actions(current) - actions(wanted))
+    missing = sorted(action for _, action in _bots()[name] if action not in actions(wanted))
     lines = [f"  would write: {', '.join(write)}"] * bool(write)
     lines += [f"  would remove: {', '.join(remove)}"] * bool(remove)
     lines += ["  would trust its folder for Claude"] * (not folder_trusted(home, name))
+    lines += [f"  missing profile: {', '.join(missing)}"] * bool(missing)
     return f"--- {name} ---\n" + "\n".join(lines or ["  would lock its folders"])
 
 

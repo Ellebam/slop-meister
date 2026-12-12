@@ -131,7 +131,8 @@ def main(argv: Sequence[str]) -> int:
             _print_backlog(inventory.backlog(_repository(args)), args.json)
             return 0
         legacy = args.action == "reconcile" and not evidence.receipt_path(args.workspace).exists()
-        run = lifecycle.resolve(args.workspace, args.plot, args.issue_id, unassociated=legacy)
+        resolver = lifecycle.resolve if args.action == "inspect" else lifecycle.resolve_for_lock
+        run = resolver(args.workspace, args.plot, args.issue_id, unassociated=legacy)
         if args.action == "inspect":
             _inspect(run, args)
             return 0

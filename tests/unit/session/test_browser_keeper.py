@@ -279,7 +279,7 @@ def test_private_display_runs_the_profile_chrome_in_an_owner_only_x_display_with
     ]  # fmt: skip
     assert "--property=RuntimeMaxSec=1800" in unit
     assert unit[unit.index("/usr/bin/env") : unit.index("/bin/sh")] == [
-        "/usr/bin/env", "-u", "WAYLAND_DISPLAY", "/usr/bin/xvfb-run", "-a",
+        "/usr/bin/env", "-u", "WAYLAND_DISPLAY", "/usr/bin/xvfb-run", "-a", "-e", "/dev/stderr",
         "-f", str(folder / "xauth"), "-s", "-screen 0 1920x1080x24 -nolisten tcp",
     ]  # fmt: skip
     assert folder.stat().st_mode & 0o777 == 0o700
@@ -321,3 +321,22 @@ def test_the_display_stops_even_when_chrome_does_not_close(screen):
     with pytest.raises(ValueError, match="the profile's Chrome did not close"):
         runtime.close(root)
     assert [argv[2] for argv, _ in screen.units[1:]] == ["stop", "is-active"]
+
+
+def test_chrome_launch_failure_extracts_chrome_error_and_hides_tabs_and_queries(chrome):
+    chrome.replies["open"] = (
+        1,
+        "### Open tabs\n- 0: [Other](https://other.example/secret)\n"
+        "Daemon pid=12: Daemon process exited with code 1\n"
+        "[TargetClosedError2: Target page, context or browser has been closed\n"
+        "  - [pid=12][err] [12:12:01/01:ERROR:ozone_x11.cc:259] "
+        "Missing X server or $DISPLAY (https://a.example/in?token=s1)\n",
+    )
+    with pytest.raises(ValueError) as refusal:
+        runtime.start(URL, "test")
+    msg = str(refusal.value)
+    assert "Missing X server or $DISPLAY (https://a.example/in?hidden)" in msg
+    assert "Other" not in msg and "token=s1" not in msg
+    chrome.replies["open"] = (1, "[TargetClosedError2: Target page closed\n")
+    with pytest.raises(ValueError, match="TargetClosedError2: Target page closed; the state"):
+        runtime.start(URL, "test")

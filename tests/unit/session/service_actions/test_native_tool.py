@@ -3,11 +3,13 @@
 import importlib
 import json
 from pathlib import Path
+import re
 import shlex
 import threading
 
 import pytest
 
+from slopmeister.session.service_actions import arguments as service_arguments
 from slopmeister.session.service_actions.constants import PYTHON, PYTHON_FLAGS
 
 
@@ -28,22 +30,28 @@ def test_native_writer_rejects_unapproved_command_shapes(adapter, invalid):
         str(adapter.ROOT / "entry.py"),
         "--output",
         "/out",
-        "--permissions",
-        "TEST",
+        "--comment",
+        "TEST-1",
+        "--body",
+        "Note",
+        "--if-updated",
+        "2026-01-01T00:00:00.000+0000",
     ]
-    params = {"name": "run", "arguments": {"command": shlex.join(argv)}}
+    command = shlex.join(argv)
+    arguments: dict[str, object] = {"command": command}
+    params = {"name": "run", "arguments": arguments}
     commands = {
         "type": [],
-        "size": params["arguments"]["command"] + "x" * adapter.MAX_COMMAND,
-        "prefix": "env " + params["arguments"]["command"],
-        "quote": params["arguments"]["command"] + "'",
+        "size": command + "x" * adapter.MAX_COMMAND,
+        "prefix": "env " + command,
+        "quote": command + "'",
     }
     if invalid in commands:
-        params["arguments"]["command"] = commands[invalid]
+        arguments["command"] = commands[invalid]
     if invalid == "name":
         params["name"] = "other"
     if invalid == "extra":
-        params["arguments"]["extra"] = "hidden"
+        arguments["extra"] = "hidden"
     with pytest.raises(ValueError, match="ARGUMENTS_NOT_SUPPORTED|No closing quotation"):
         adapter.arguments(params)
 
@@ -118,7 +126,10 @@ def test_tool_advertises_the_central_intent_and_input_limits(adapter):
     assert value["description"] == "exact operator intent"
     assert value["annotations"]["readOnlyHint"] is False
     assert value["inputSchema"]["additionalProperties"] is False
-    assert value["inputSchema"]["properties"]["command"]["maxLength"] == adapter.MAX_COMMAND
+    command = value["inputSchema"]["properties"]["command"]
+    assert command["maxLength"] == adapter.MAX_COMMAND
+    # Bug: a session learned the approval size only from a refused write.
+    assert str(adapter.secret_approval.MESSAGE_LIMIT) in command["description"]
     json.dumps(value)
 
 
@@ -157,6 +168,7 @@ def test_native_adapter_refuses_host_before_serving_protocol(adapter, monkeypatc
     ("message", "reason"),
     [
         ("NATIVE_APPROVAL_REQUIRED: client", "client"),
+        ("NATIVE_APPROVAL_REQUIRED: ptrace", "ptrace"),
         ("NATIVE_APPROVAL_REQUIRED: ask", "local"),
         ("private token and client path", "local"),
     ],
@@ -225,6 +237,30 @@ def test_a_result_file_name_stays_on_one_approval_line(adapter, monkeypatch):
     _settled(adapter, request)
     assert 'Result file: "/out\\u2028Command: ok"\n' in asked[0]["message"]
     assert "\u2028" not in asked[0]["message"]
+
+
+def test_a_write_too_long_to_show_is_refused_with_the_limit(adapter, monkeypatch, capsys):
+    """Bug: a long description got no approval request and a refusal that named no limit."""
+    asked = _route(adapter, monkeypatch, lambda *_args: pytest.fail("approval awaited"))
+    monkeypatch.setattr(adapter.secret_approval, "route", lambda: pytest.fail("route read"))
+    monkeypatch.setattr(
+        adapter.subprocess, "Popen", lambda *_args, **_kw: pytest.fail("writer started")
+    )
+    request = _call(adapter)
+    description = ("A line of a plain ticket text.\n" * 139)[:4300]
+    fields = json.dumps({"issuetype": {"name": "Task"}, "description": description})
+    command = request["params"]["arguments"]["command"].removesuffix("-x")
+    command += shlex.join(["--create", "TEST", "--fields", fields])
+    assert service_arguments.parse("jira-write", shlex.split(command)[-4:])
+    request["params"]["arguments"]["command"] = command
+    assert _settled(adapter, request)["job"] is None
+    assert asked == []
+    result = json.loads(capsys.readouterr().out)["result"]
+    decision = json.loads(result["content"][0]["text"])["decision"]
+    assert "plain ticket" not in decision
+    needed, limit = map(int, re.findall(r"\d+", decision))
+    assert decision.startswith("WRITE_TOO_LONG_TO_SHOW: ")
+    assert needed > 4300 and limit == adapter.secret_approval.MESSAGE_LIMIT
 
 
 @pytest.mark.parametrize("answer", ["denied", "timed out", "unreachable"])

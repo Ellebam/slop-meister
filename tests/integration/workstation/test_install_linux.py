@@ -142,3 +142,29 @@ def test_both_hosts_install_the_bots(tmp_path):
     for entry in bots:
         for host in (home, mac_home):
             assert (host / entry.destination).read_bytes() == entry.expected(host)
+
+
+def test_meter_requires_named_install_even_after_removal(tmp_path):
+    """A full install must never start, overwrite or restore the optional recovery timer."""
+    home, bin_dir = machine(tmp_path)
+    names = [f"{UNITS}/{manifest.HOST_METER_UNIT}.{ext}" for ext in ("service", "timer")]
+    service, timer = [home / name for name in names]
+    assert linux(home, bin_dir, "install", "--all").returncode == 0
+    assert not service.exists() and not timer.exists()
+    assert linux(home, bin_dir, "install", *names).returncode == 0
+    original = service.read_bytes()
+    assert str(ROOT / "bin/slopmeister").encode() in original
+    assert timer.exists()
+    assert f"enable {manifest.HOST_METER_UNIT}.timer" in (tmp_path / "service.log").read_text()
+    service.write_bytes(b"old")
+    assert linux(home, bin_dir, "install", "--all").returncode == 0
+    assert service.read_bytes() == b"old" and timer.exists()
+    log = tmp_path / "service.log"
+    log.write_text("")
+    assert linux(home, bin_dir, "install", *names).returncode == 0
+    assert log.read_text().splitlines() == ["systemctl --user daemon-reload"]
+    assert service.read_bytes() == original
+    service.unlink()
+    timer.unlink()
+    assert linux(home, bin_dir, "install", "--all").returncode == 0
+    assert not service.exists() and not timer.exists()

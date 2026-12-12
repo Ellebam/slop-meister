@@ -196,11 +196,12 @@ def test_opencode_asks_first_unless_its_plot_opts_in(tmp_path, unattended):
     or an opted-in one shows a menu or runs a GitLab API call that can read a secret value."""
     recorded, *_ = started(tmp_path, unattended=unattended)
     rules = json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"])["permission"]["bash"]
-    asked, gitlab = ("allow", "deny") if unattended else ("ask", "ask")
+    asked, gitlab = ("allow", "allow") if unattended else ("ask", "ask")
     assert ("ask" in rules.values()) is not unattended
     assert rules["gh pr merge"] == rules["gh pr merge *"] == asked
     assert rules["gh release delete"] == rules["gh release delete *"] == asked
     assert rules["glab api"] == rules["glab api --method GET *"] == gitlab
+    assert rules["glab api *variables*"] == "deny"
     assert rules["*/service-actions/jira-write/entry.py"] == "deny"
     assert rules["op read *"] == "deny"
     assert rules["glab variable get"] == rules["glab variable get *"] == "deny"
@@ -314,7 +315,7 @@ def test_missing_provider_variable_refuses_before_anything_starts(tmp_path):
     result = launch(world, *args, ok=False, **xdg)
     assert "provider variable FAKE_PROVIDER_KEY unset" in result.stderr
     assert not (repo / ".worktrees/example-client-oc").exists()
-    launch(world, *args, FAKE_PROVIDER_KEY="set", **xdg)
+    launch(world, *args, FAKE_PROVIDER_KEY="set", XDG_CONFIG_HOME=xdg["XDG_CONFIG_HOME"])
 
 
 def test_missing_binary_refuses(tmp_path):

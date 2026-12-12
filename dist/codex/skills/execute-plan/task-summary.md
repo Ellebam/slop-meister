@@ -4,31 +4,26 @@ Use this guidance for the `sow` message, freeform opening and closing, testing h
 
 ## The operator summary
 
-The operator is the first reader. They read on a phone, between many sessions, and must decide in under a minute. Open every such message with a summary that stands alone, and put nothing before it. The summary is the labeled lines of the message's shape before Details, with every label in order. Its first line starts with the shape's first label, Goal or Result, so no paragraph comes before that label.
+The operator reads on a phone and must decide in under a minute. Start the message directly with its first label (Goal or Result), with no intro or status line before it, and keep every label before Details in exact order.
 
-- Use plain words and the operator's own term for each existing thing. Say what exists today, give one real example of the problem before any fork, and say what the user gets.
-- The summary has no file path, line number, command, command output, commit hash, code, function name, API name, backticks, procedure or step name, and no internal term the operator did not use first. Explain a technical term you cannot avoid in the same sentence. Put implementation identifiers under Details even when the ticket uses them.
-- Keep the summary within 150 words and the whole message within 350 words. Aim for about 100 summary words. Check the exact draft locally. Count whitespace-separated words before Details and in the whole message, and reject summary backticks. Shorten Goal and Details first, keeping Plan cuts and New answers. Copy the checked draft verbatim into the final message.
-- What does not fit moves to the pull request, the notes file or a linked receipt, and the message says in one line where it is. Chat is not the archive. Move evidence, never drop it.
-- A blocker, a failed proof or a non-clean merge state is the first line of the summary.
-- Review verdicts and scenario statuses keep their exact wording.
+- Plain words only before Details, with zero backticks anywhere before Details (not even around single words or names). Use the operator's own term for each existing thing and explain a technical term you cannot avoid in the same sentence. Say what exists today, one real example of the problem and what the user gets. Keep no file path, line number, command, code, link, commit hash or step name before Details. Put identifiers, links, pros and cons and board details under Details.
+- Keep the summary before Details within 200 words and the whole message within 350 words. Before sending, check the exact draft with a quick local command for word counts and zero backticks before Details, then send that draft unchanged.
+- Move detail that does not fit to the pull request, notes file or linked receipt, and say in one line where it is. Lead with any blocker, failed proof or non-clean merge state, and keep review verdicts and scenario statuses in their exact wording.
 
-Reviewer detail follows the summary under **Details**. The operator can stop reading before it.
-
-Where the decision board is set up, post each open operator decision on the [board](../board/SKILL.md) first and name its number and the board link in Your call. The chat message keeps each recommendation and the pros and cons per option, with or without a board. Use short option lines under Details when needed. Cut background before decision content to meet the word limits. Where no board is set up, three or more open decisions follow [Bloom's decision-page form](../bloom/SKILL.md#decision-pages) by standing request. Your call then directs the operator to the page link and one numbered line per decision under Details. Put the options and exact publication text on the page.
+Where the decision board is set up, post each open operator decision on the [board](../board/SKILL.md) first. Name the options and the one option you recommend in Your call, and put pros, cons, each board number and the board link under Details.
 
 ## The opening message
 
 ```markdown
-**Goal** <what the task achieves for its user, in your own words>
-**Plan** <smallest option first, list the cut items by name and why, then what you will do>
-**New** <every new rule, process, command, credential, schema, setup step, document, test, file kind or recurring record. For each, name what it replaces or deletes, or say "nothing can go because <reason>". Name the existing tool tried and why it fails. Cut unanswered items. Otherwise "Nothing new.">
-**Your call** <real forks only, each with its options and one recommendation, or "There is no open choice. Answer the board question or reply go to approve the plan.">
+**Goal** <today's problem with one example and what the user gets>
+**Plan** <smallest path first, what is cut and why, then what you will do>
+**New** <each new rule, process, command, credential, schema, setup step, test, document, file kind or recurring record, what it replaces or why nothing can go, and the existing tool tried and why it fails, or "Nothing new.">
+**Your call** <each open fork with its options and the one option you recommend right here, or "There is no open choice. Answer the board question or reply go to approve.">
 **Risk** <the main thing that could go wrong>
-**Proof:** <proof depth based on what the change touches>
+**Proof** <proof depth and any operator-only action needed>
 
 **Details**
-<short lists for the reviewer, what you read, what you build, the proof, what you leave out and where the full plan is>
+<board numbers and links, option pros and cons, what you read and build, first acceptance command and expected result, what you leave out and the notes path>
 ```
 
 ## The closing message

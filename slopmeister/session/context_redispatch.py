@@ -3,7 +3,6 @@
 import argparse
 from dataclasses import dataclass, replace
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,9 +23,6 @@ from slopmeister.session.context_agent import agent_tool, live_agent, text
 # A worker mails its request from inside its turn, so the owner waits for that turn to end.
 TURN_WAIT = 300
 TURN_POLL = 5
-ROUTE = re.compile(r"run:run_[a-zA-Z0-9_-]+")
-BOT = re.compile(r"bot:[A-Za-z][A-Za-z0-9_-]{0,63}")
-MARKER = "Context redispatch request: "
 
 
 class ObservationError(ValueError):
@@ -43,15 +39,14 @@ def worker_action(count: int | None, sent: bool, questions: bool, windows: bool)
     return "request" if windows and questions else "protected"
 
 
-def _sent(workspace: Path, session: str) -> bool:
+def _request(workspace: Path, session: str) -> tuple[str, str] | None:
     notes = workspace / f"{workspace.name}-NOTES.md"
     if not notes.exists() and not notes.is_symlink():
-        return False
-    with os.fdopen(launch_identity.open_nofollow(notes), "rb") as stream:
-        if not launch_identity.regular_file(os.fstat(stream.fileno()), owned=True):
-            raise ObservationError("unknown task notes")
-        # Restart essentials, including this marker, belong in the first 8 KB.
-        return (MARKER + session).encode() in stream.read(8192)
+        return None
+    head = worker_status_activity.notes_head(notes)
+    if head is None:
+        raise ObservationError("unknown task notes")
+    return worker_status_activity.notes_request(head, session)
 
 
 def _agy(record: object, session: str) -> int | str:
@@ -71,15 +66,21 @@ def inspect(workspace: Path, *, questions_clear: bool, windows_clear: bool) -> d
             context_meter.read(None), identity["tool"], str(workspace), identity["session_id"]
         )
     count = found if isinstance(found, int) else None
-    sent = _sent(workspace, identity["session_id"])
+    verdict, line = _request(workspace, identity["session_id"]) or ("", "")
+    action = worker_action(count, verdict == "ready", questions_clear, windows_clear)
+    reason = {} if count is not None else {"reason": found}
+    # The owner reads exact lines, so a request it cannot read must not look as sent. The repair
+    # sends that request, so it waits for a clear turn like a new one.
+    if action == "request" and verdict:
+        action, reason = "fix-notes", {"reason": verdict, "line": line}
     # An unknown count keeps the identity, which recovery reads even without a count.
     return {
         "task": identity["task"],
         "tool": identity["tool"],
         "session_id": identity["session_id"],
         "compactions": count,
-        **({} if count is not None else {"reason": found}),
-        "action": worker_action(count, sent, questions_clear, windows_clear),
+        **reason,
+        "action": action,
     }
 
 
@@ -124,8 +125,8 @@ def _wait(status: dict, request: Request, census: bool = False) -> str | None:
 
 
 def _authority(request: Request) -> str | None:
-    # A bot has no Run, so its bot address is its route as recovery owner.
-    if not (ROUTE.fullmatch(request.owner) or BOT.fullmatch(request.owner)):
+    # A bot or host-local meter has no Run, so its own address is its route as recovery owner.
+    if not worker_status_activity.OWNER.fullmatch(request.owner):
         return "unknown-route"
     # Only the recovery owner acts, so a request that reached anyone else is never passed on.
     if request.receiver != request.owner:
@@ -207,16 +208,17 @@ def _status(host: str | None) -> dict:
             binary,
             "worktree",
             "ps",
+            "--environment",
+            host or "local",
+            "--limit",
+            str(worker_status_read.PS_LIMIT),
             "--json",
             "--agent-wait",
-            *(["--environment", host] if host else []),
         ]
     )
 
 
 def observe(host: str | None, request: Request) -> tuple[dict, dict]:
-    if sys.platform != "darwin":
-        raise ObservationError("Context Meter verification runs on the Mac")
     if host is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", host):
         raise ObservationError("unknown host")
     if request.tool == "agy":
@@ -288,6 +290,7 @@ def main(argv: list[str]) -> int:
             "continue",
             "request",
             "already-requested",
+            "fix-notes",
             "redispatch",
             "restart",
             "reset",

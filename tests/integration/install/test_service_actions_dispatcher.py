@@ -47,8 +47,8 @@ def test_multiple_plot_entries_keep_their_profiles_and_both_read_allow_rules(tmp
             assert json.loads(files[prefix + "config.json"][0])["plot"] == context.plot
             entry = str(context.workspace / prefix / "entry.py")
             assert entry in rules and any(entry in ask for ask in permissions["allow"])
-            assert entry in instructions
-    assert instructions.count("Use only the approved action.") == 1
+            assert entry in instructions[native]
+    assert all(text.count("## Selected service actions") == 1 for text in instructions.values())
 
 
 @pytest.mark.parametrize("unsafe", ["missing", "mode", "plot", "symlink"])
@@ -70,7 +70,7 @@ def test_one_unusable_profile_does_not_hide_the_other_reader(tmp_path, unsafe):
     assert ".codex/service-actions/example/jira-read/config.json" in files
     assert not any("service-actions/second/" in name for name in files)
     assert not any("service-actions/second/" in rule for rule in permissions["allow"])
-    assert "second: Jira reader unavailable" in instructions
+    assert all("second: Jira reader unavailable" in text for text in instructions.values())
 
 
 def _world(tmp_path, monkeypatch):

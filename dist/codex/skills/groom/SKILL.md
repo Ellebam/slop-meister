@@ -1,22 +1,56 @@
 ---
 name: groom
-description: "Keep affected repository documentation and vault knowledge correct, short and in one place. Use in plots that require it during planned work, at harvest in every plot, or when asked to maintain a named scope in freeform."
+description: "Keep repository documentation and vault knowledge correct, short and in one place, and audit and debloat one note, a field, a folder or the whole vault. Use in plots that require it during planned work, at harvest in every plot, when asked to maintain a named scope, or to audit, debloat or clean up the vault."
 ---
 
 # Groom
 
-Maintain the documents the current change affects. This is scoped maintenance, not a repository overhaul or a vault-wide audit. The repository's and plot's documentation rules take precedence. Outside harvest, this skill adds no mandatory duty to a plot that does not require it, and it grants no new edit, commit or external-write authority.
+Groom takes a target: by default the current change (planned work and harvest), or a wider target (one note, a field, a folder or the whole vault). Repository and plot documentation rules win. Outside harvest, this adds no mandatory duty to plots that do not require it and grants no new edit, commit or external-write authority.
 
-Read the changed behavior and its owning documents. Follow the plot's vault context and pointers to notes the change could make wrong. An opened note is not automatically a maintenance target. Keep one owner per fact and link to it from other documents.
+## The current change
 
-Record every affected repository document and vault note with one action, update, cut, merge or move. Name the destination for merge or move. Put this list in `## Plan` for spine work, and in the existing session notes for freeform. Include the paths in the authorized scope. If no document is affected, write `none` and one sentence explaining why. Planning is read-only, and the current phase's authority still applies.
+Maintain only the documents the current change affects, plus one harvest case: moving a used field test route's last-worked date and confirming any surgical field-note test-route update is committed cleanly. Read changed behavior and its owning documents, follow the vault context to affected notes, keep one owner per fact and link instead of copying.
 
-When edits are authorized, deliver the list before proof and review, or before the freeform handback. Replace wrong content in place, remove stale and repeated claims, merge useful detail into its owner and repair direct links, headings and entry routes. Preserve unique decisions and their reasons, safety gates and evidence a pending review needs. Follow the global writing standard. Do not add a second telling or polish unrelated content.
+List every affected repository document and vault note with one action (`update`, `cut`, `merge` or `move`, naming destinations) in `## Plan` (spine) or session notes (freeform), and include the paths in scope. If none apply, write `none` with a one-sentence reason.
 
-Follow the global rule for vault notes, check status before an edit and commit the note by name when the edit is done. Never fold foreign changes into this work. Leave protected or out-of-scope repairs unchanged and report their paths and reasons.
+When edits are authorized, apply the list before proof and review (or freeform handback): replace wrong content in place, cut stale or repeated claims, merge useful detail into its owner and repair direct links, headings and entry routes. Preserve unique decisions with reasons, safety gates and evidence needed for pending review. Follow the global writing standard and global vault commit rules (check status before editing, commit by name when done, never fold foreign changes, report protected or out-of-scope repairs). Read the result as its user, follow affected links and run applicable [checks](#checks).
 
-Read the result as its user. Check facts against the changed behavior, follow affected links and confirm the owning route still reaches retained content. Run the applicable document, size and vault-area checks. A protected gap is a reported gap, not delivered maintenance.
+Reviews check the same list and content. A conflict is an edit that removes a decision with its reason or a safety gate, contradicts a binding document such as an ADR, chooses between two owners that disagree, or touches a protected, dirty or foreign note. Stop before a conflicting edit and before any remote write, keep the notes and ask the operator. A groom edit to an executed instruction (skill, plot or global source) is not routine and stops for existing review rules before any remote write.
 
-Reviews check the same list and content. A conflict is an edit that removes a decision with its reason or a safety gate, contradicts a binding document such as an architecture decision record, chooses between two owners that disagree, or touches a protected, dirty or foreign note. Stop before the conflicting edit and before any remote write, retain the notes and ask the operator for direction. A groom edit to an executed instruction, such as a skill, plot or global source, is not routine and stops for the existing review rules before any remote write.
+Other document gaps are routine: harvest finishes them within scope and authority without a question, reconstructs a missing list or unjustified `none`, runs checks and commits eligible named paths via the existing repository or vault route (a repository with no authorized unmerged delivery path stays protected, report its gaps). Name changed documents or why none changed in the handback.
 
-Other document gaps are routine. Within the task's existing scope and authority, harvest finishes them through this skill without a question or an extra report line. Reconstruct a missing list or unjustified `none` from the changed behavior and owning documents, then repair the content. Run the applicable checks and commit eligible named paths with the task through the existing repository or vault route. Keep every consent, ownership, record-recovery, proof, review, acceptance and shipping rule. A repository with no authorized unmerged delivery path is protected from late repairs. The handback names the documents changed or explains why none changed.
+## A wider target
+
+Audit the target read-only without editing, moving or deleting anything. Run [checks](#checks) across the whole target (including a parent `_INDEX.md` row routing into it) and verify every discovery claim with a direct read or `ls`.
+
+Report one line per finding grouped by check, naming file, finding and proposed fix (showing what survives for collapse/delete, where corrections and 🛑 gates always survive). End with trend numbers: unresolved links, markdown orphans and target size. WORKLOGs, dated `comms/` drafts, templates, To-Do files and intended leaf-name tag collisions are not findings.
+
+Apply only items the operator picked as a separate step (an order naming fixes, such as weekly housekeeping, counts as the pick). Follow the global vault guard per picked note: leave foreign changes, commit an adopted change before editing, edit and commit by name (`slopmeister-vault commit "<one line>" -- <path>...`), committing a merge destination before deleting and committing its source. Conflicts stop the edit. Repository docs follow the task's repo route. Never retrofit tags vault-wide unasked, and always propose map-of-content retirements.
+
+## Checks
+
+1. Broken links and orphans (use Obsidian queries below for whole-vault runs, otherwise resolve target links against vault files).
+2. Index and status drift: README frontmatter is canonical, and `_INDEX.md` rows and status headings must mirror it.
+3. Tag drift against `_system/TAG_TAXONOMY.md`.
+4. Session-memory bloat against "The vault is not your memory" in `_system/guidelines/documentation.md`: process-narrating `research/` notes, superseded drafts, per-session duplicates, orphaned handoffs/scaffolding, transcript-length WORKLOGs, restatements of linked sources, and session registers/queues/banners. Collapse closed tickets and withdrawn tracks to outcome plus pointer.
+5. Field test routes: flag routes whose last-worked date is older than eight weeks and routes that repeat or contradict each other, proposing to cut or merge them so each field keeps a few short routes.
+6. Size: largest files and attachment weight in the target, plus repository doc and size checks.
+
+The Markdown filesystem is authoritative. Optional read-only Obsidian queries enrich whole-vault audits and never block file checks on failure. Run from the prepared workspace, setting `VAULT_SCOPE` to the target's absolute vault folder (or vault root) in the same shell invocation (for one note, pass that note path to `grep`):
+
+```bash
+slopmeister-vault obsidian -- vault=obsidian unresolved verbose   # broken links and referrer
+slopmeister-vault obsidian -- vault=obsidian unresolved total     # number to track over time
+slopmeister-vault obsidian -- vault=obsidian orphans | grep '\.md$'  # unlinked markdown
+slopmeister-vault obsidian -- vault=obsidian tags counts sort=count  # tag census
+```
+
+```bash
+if [[ ${VAULT_SCOPE-} != /* || ! -d ${VAULT_SCOPE-} ]]; then
+    printf '%s\n' 'Set VAULT_SCOPE to an existing absolute vault folder.' >&2
+    exit 2
+fi
+grep -rlE '^\|.*\[\[[^]]*[^\\]\|[^]]*\]\]' --include="*.md" -- "${VAULT_SCOPE%/}/"  # unescaped alias pipe in a table row
+```
+
+The trailing slash follows a symlinked target root. Grep exit 0 means matches, 1 clean, any other exit incomplete. The adapter supplies closed stdin and preserves status: 2 refuses a non-read-only operation, 124 timed out and 127 Obsidian unavailable. Continue filesystem checks after any optional adapter failure (`_system/guidelines/retrieval.md` owns retrieval rules).

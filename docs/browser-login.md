@@ -1,5 +1,7 @@
 # Browser login
 
+If Chrome fails to start, check the reported display or daemon error. The helper strips the tab listing and hides URL queries before it reports a launch failure.
+
 Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../src/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
 
 [Launcher](launcher.md) · [Agent machines](agent-hosts.md) · [Testing](testing.md)

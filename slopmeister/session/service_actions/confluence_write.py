@@ -1,4 +1,4 @@
-"""Confluence writes: the permission probe and fixed changes to at most three named pages."""
+"""Confluence writes: fixed changes to at most three named pages."""
 
 from .confluence_common import version
 from .constants import SUCCESS
@@ -18,7 +18,6 @@ def _pages(operation: dict) -> None:
 GUARDED = requires("body", guard="if-version", targets="ids")
 TABLE = Table(
     {
-        "--permissions": Form("id", NUMERIC),
         "--create-page": Form("id", NUMERIC, ("--pages",), check=_pages),
         "--update-page": Form("ids", PAGES, ("--body", "--if-version"), check=GUARDED),
         "--comment-page": Form("ids", PAGES, ("--body", "--if-version"), check=GUARDED),
@@ -99,12 +98,4 @@ def write(client, expected: str, operation: dict) -> dict:
         "user": expected,
         "operation": operation["mode"],
     }
-    if operation["mode"] != "permissions":
-        return apply(client, result, _planned(client, operation))
-    # Data Center reports the account's operations per page, the space form has none.
-    page = client.get(f"rest/api/content/{operation['id']}", {"expand": "operations"})
-    found = page.get("operations") if isinstance(page, dict) else None
-    if not isinstance(found, list) or not all(isinstance(item, dict) for item in found):
-        raise ValueError("RESPONSE_INVALID")
-    allowed = sorted({f"{item.get('operation')}:{item.get('targetType')}" for item in found})
-    return dict(result, page=operation["id"], permissions=allowed)
+    return apply(client, result, _planned(client, operation))

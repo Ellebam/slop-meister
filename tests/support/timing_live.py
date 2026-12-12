@@ -2,12 +2,13 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
+import sqlite3
 import uuid
 
 import pytest
 
 from slopmeister.quality import identifiers
-from slopmeister.session import launch_identity
+from slopmeister.session import context_meter, launch_identity
 from slopmeister.threads.timing import live
 
 BASE = 1_800_000_000
@@ -71,6 +72,45 @@ def log(home, workspace, *, tool="codex", closed=False, manager=MANAGER):
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     os.utime(path, (NOW, NOW))
     return session_id, path
+
+
+def agy_log(home, workspaces, rows, *, conversation=None):
+    """An agy conversation bound to the workspaces in that order, rows as (offset, type, fields)."""
+    conversation = conversation or str(uuid.uuid4())
+    root = home / context_meter.AGY_STORE
+    path = root / "brain" / conversation / context_meter.FULL_TRANSCRIPT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = [
+        {"step_index": step, "created_at": stamp(offset), "type": kind, "status": "DONE", **fields}
+        for step, (offset, kind, fields) in enumerate(rows)
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    os.utime(path, (NOW, NOW))
+    uris = json.dumps([Path(w).resolve().as_uri() for w in workspaces])
+    with sqlite3.connect(root / "conversation_summaries.db") as db:
+        db.execute(
+            "create table if not exists conversation_summaries"
+            " (conversation_id text, workspace_uris text, last_modified_time integer)"
+        )
+        db.execute("insert into conversation_summaries values (?, ?, ?)", (conversation, uris, NOW))
+    return conversation, path
+
+
+def agy_kickoff(offset=0, manager=MANAGER):
+    return (
+        offset,
+        "USER_INPUT",
+        {"content": f"<USER_REQUEST>\nMode: spine\n{manager}\n</USER_REQUEST>"},
+    )
+
+
+def agy_command(offset, command, *, result="Command exited with code 0.", status="DONE"):
+    """One planner call of run_command and its result, two rows."""
+    call = {"name": "run_command", "args": {"CommandLine": command}}
+    return [
+        (offset, "PLANNER_RESPONSE", {"tool_calls": [call]}),
+        (offset + 10, "GENERIC", {"status": status, "content": result}),
+    ]
 
 
 def review(mode):

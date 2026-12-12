@@ -35,6 +35,11 @@ SUBJECT = "Permission prompt waiting"
 USAGE = "usage: slopmeister-prompt notice"
 
 
+def local_env() -> dict[str, str]:
+    """Keep local Orca calls on this host even inside a remote terminal."""
+    return {key: value for key, value in os.environ.items() if key not in REMOTE_SELECTORS}
+
+
 def local_bots(listing: dict) -> list[dict] | None:
     """This host's Orca bots, None for an unreadable list. This host's list also carries each
     paired host's bots, marked with their server. A row that is no object may be any bot, so it
@@ -87,7 +92,7 @@ def notice() -> None:
     subprocess.run(
         [*command, "--body-file", "-", "--json"],
         input=body.encode(),
-        env={key: value for key, value in os.environ.items() if key not in REMOTE_SELECTORS},
+        env=local_env(),
         capture_output=True,
         timeout=SEND_SECONDS,
         check=False,

@@ -18,6 +18,7 @@ TABLE = Table(
         "--spaces": windowed(),
         "--pages-in-space": windowed("space", SPACE_KIND),
         "--children": windowed("id", NUMERIC),
+        "--permissions": Form("id", NUMERIC),
     },
     {"--space": SPACE_KIND, **WINDOW},
 )

@@ -1,4 +1,4 @@
-"""Confluence discovery and page-read dispatch."""
+"""Confluence discovery, page reads and the account's page operations."""
 
 from urllib.parse import quote
 
@@ -82,10 +82,28 @@ def discover(client, expected: str, operation: dict) -> dict:
     }
 
 
+def _operation(item) -> bool:
+    names = ("operation", "targetType")
+    return isinstance(item, dict) and all(isinstance(item.get(n), str) and item[n] for n in names)
+
+
+def permissions(client, expected: str, identity: str) -> dict:
+    # Data Center reports the account's operations per page, the space form has none.
+    page = client.get(f"rest/api/content/{identity}", {"expand": "operations"})
+    found = page.get("operations") if isinstance(page, dict) else None
+    if not isinstance(found, list) or not all(_operation(item) for item in found):
+        raise ValueError("RESPONSE_INVALID")
+    allowed = sorted({f"{item['operation']}:{item['targetType']}" for item in found})
+    result = {"result": SUCCESS["confluence-read"], "user": expected, "operation": "permissions"}
+    return dict(result, page=identity, permissions=allowed)
+
+
 def read(client, expected: str, operation: dict) -> dict:
     user = client.get("rest/api/user/current")
     if user.get("username") != expected or user.get("type") != "known":
         raise ValueError("IDENTITY_MISMATCH")
+    if operation["mode"] == "permissions":
+        return permissions(client, expected, operation["id"])
     if operation["mode"] not in ("page", "latest-edited"):
         return discover(client, expected, operation)
     return read_page(client, expected, operation)

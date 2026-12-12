@@ -6,6 +6,8 @@ It also trusts them in Codex's config, so no person approves them in `/hooks` on
 
 import json
 from pathlib import Path
+import shlex
+import sys
 import tomllib
 
 import pytest
@@ -77,7 +79,7 @@ def test_retired_group_is_replaced_in_place_and_orca_groups_stay(tmp_path):
     }
     path = hooks_file(home, original)
     before = path.read_bytes()
-    preview = workstation(home, bin_dir, "diff")
+    preview = workstation(home, bin_dir, "diff", via_subprocess=True)
     assert "differs: .codex/hooks.json PermissionRequest group" in preview.stdout
     assert path.read_bytes() == before
     assert (
@@ -219,3 +221,67 @@ def test_stale_trust_is_replaced_in_its_own_table_with_one_backup(tmp_path, enab
     assert f"{status}: .codex/config.toml" in workstation(home, bin_dir, "diff").stdout
     config.write_text(config.read_text().replace(digest, "sha256:old"))
     assert "differs: .codex/config.toml" in workstation(home, bin_dir, "diff").stdout
+
+
+def _install_portable_guard(home: Path, bin_dir: Path) -> None:
+    assert workstation(home, bin_dir, "install", "--all").returncode == 0
+    if not any(
+        Path(p).is_file()
+        for p in (
+            "/opt/homebrew/bin/python3.14",
+            "/usr/local/bin/python3.14",
+            "/usr/bin/python3.14",
+        )
+    ):
+        launcher = home / ".local/bin/slopmeister-prompt"
+        lib = shlex.quote(str(home / ".local/lib/slopmeister-op"))
+        launcher.write_text(
+            f"#!/bin/sh\nshift\nPYTHONPATH={lib} exec {shlex.quote(sys.executable)} "
+            '-P -s -m slopmeister.session.memory_guard "$@"\n'
+        )
+        launcher.chmod(0o755)
+
+
+def test_gitlab_guarded_detects_missing_stale_and_upgraded_codex_guard(tmp_path):
+    """Bug: Codex dropped blanket glab api rules before home:install updated memory_guard,
+    leaving a leak window; once installed, Codex sessions must detect the upgraded guard."""
+    home, bin_dir = machine(tmp_path)
+    assert not codex_hooks.gitlab_guarded(home)
+    assert (
+        workstation(
+            home, bin_dir, "install", *manifest.HOOK_RUNTIME, ".codex/hooks.json"
+        ).returncode
+        == 0
+    )
+    assert not codex_hooks.gitlab_guarded(home)
+    launcher = home / ".local/bin/slopmeister-prompt"
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    # Stale guard allows everything -> must stay False (fallback blanket deny kept).
+    launcher.write_text("#!/bin/sh\nexit 0\n")
+    launcher.chmod(0o755)
+    assert not codex_hooks.gitlab_guarded(home)
+    # Partial guard blocks glab api variables but allows glab ci/pipeline get --with-variables.
+    launcher.write_text(
+        "#!/bin/sh\n"
+        'body="$(cat)"\n'
+        'case "$body" in\n'
+        '  *"glab api projects/1/variables"*) '
+        'printf \'{"hookSpecificOutput":{"permissionDecision":"deny"}}\\n\' ;;\n'
+        "esac\n"
+    )
+    launcher.chmod(0o755)
+    assert not codex_hooks.gitlab_guarded(home)
+    _install_portable_guard(home, bin_dir)
+    assert codex_hooks.gitlab_guarded(home)
+    # Disabled or untrusted PreToolUse hook in config.toml must stay False (keep fallback denies).
+    config = home / ".codex/config.toml"
+    saved_config = config.read_text()
+    guard_key, guard_hash = codex_hooks.trust(home)[1]
+    config.write_text(saved_config.replace(guard_hash, "sha256:stale"))
+    assert not codex_hooks.gitlab_guarded(home)
+    config.write_text(
+        saved_config.replace(
+            f'[hooks.state."{guard_key}"]\n', f'[hooks.state."{guard_key}"]\nenabled = false\n'
+        )
+    )
+    assert not codex_hooks.gitlab_guarded(home)

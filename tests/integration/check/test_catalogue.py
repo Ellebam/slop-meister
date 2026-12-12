@@ -10,7 +10,9 @@ import pytest
 from slopmeister.check import catalogue, cli
 from slopmeister.errors import UsageError
 
-PORTABLE_IDS = "render ruff format shellcheck quality pytest-unit pytest-integration"
+PORTABLE_IDS = (
+    "render ruff format typecheck vulture shellcheck quality pytest-unit pytest-integration"
+)
 
 
 PORTABLE = set(PORTABLE_IDS.split())
@@ -56,7 +58,7 @@ def ci_parts() -> dict[str, list[str]]:
 
 def selection_of(flags: list[str]) -> catalogue.Selection:
     args = cli.parse(["--ci", *flags])
-    return catalogue.Selection(args.layer, args.kind, frozenset(args.skip))
+    return catalogue.Selection(args.layer, args.kind, frozenset(args.skip), args.shard)
 
 
 def test_the_ci_jobs_run_every_portable_check_exactly_once():
@@ -146,3 +148,23 @@ def test_unit_layer_fails_a_finished_phase_that_waited(tmp_path, phase):
     assert "a join, sleep or timeout in the test support" in done.stdout
     flagged = [line for line in done.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))]
     assert len(flagged) == 1 and "test_phase.py::test_waits" in flagged[0]
+
+
+def test_ci_shards_cover_each_integration_file_once_and_prove_the_merge_gate():
+    root = Path(__file__).resolve().parents[3]
+    workflow = (root / ".github/workflows/check.yml").read_text()
+    assert "selection: --skip pytest-integration\n" in workflow
+    shards = re.findall(
+        r"part: (integration-\d+)\s+selection: --skip pytest-unit --shard (\d+)/(\d+)", workflow
+    )
+    assert shards and "ci-evidence/tests.json ${{ matrix.selection }}" in workflow
+    files = []
+    for part, index, total in shards:
+        targets = catalogue.shard_targets(root, "integration", (int(index), int(total)))
+        for target in targets:
+            path = root / target
+            selected = [path] if path.is_file() else list(path.rglob("test_*.py"))
+            if root / "tests/integration/render/test_merge_gate.py" in selected:
+                assert f"if: matrix.part == '{part}'" in workflow
+            files.extend(selected)
+    assert sorted(files) == sorted((root / "tests/integration").rglob("test_*.py"))

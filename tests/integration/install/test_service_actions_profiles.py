@@ -116,7 +116,7 @@ def test_confluence_prefixed_urls_stay_inside_the_configured_application(tmp_pat
 
 def test_unselected_plot_never_opens_private_profiles(tmp_path):
     context = ActionContext(tmp_path, "example", {}, tmp_path / "session", tmp_path / "absent")
-    assert action_payload(context) == ({}, {}, "")
+    assert action_payload(context) == ({}, {}, {})
 
 
 def test_unknown_action_cannot_become_a_generic_runner(tmp_path):
@@ -151,8 +151,8 @@ def test_selected_actions_share_code_but_keep_separate_profiles_and_commands(tmp
         assert (
             json.loads(entries[jira + "config.json"][0])["origin"] == "https://jira.example.invalid"
         )
-    assert "confluence-read/entry.py --page <PAGE_ID_OR_URL>" in instructions
-    assert "jira-read/entry.py --issue <KEY>" in instructions
+        assert "confluence-read/entry.py --page <PAGE_ID_OR_URL>" in instructions[native]
+        assert "jira-read/entry.py --issue <KEY>" in instructions[native]
 
 
 def test_profile_naming_its_plot_in_the_pre_rename_field_is_refused(tmp_path):

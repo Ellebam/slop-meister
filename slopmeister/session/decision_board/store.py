@@ -1,5 +1,6 @@
 """Decision board SQLite store: bounded open questions and one answer each."""
 
+import base64
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -57,8 +58,15 @@ def post(path: Path, owner: tuple[str, str], payload: tuple[object, str]) -> int
     """Store a question, or return the number of the same question this Run already posted."""
     value, plot = payload
     question, details = validate_post(value, plot)
+    # validate_post has refused anything but an object, this only narrows the type.
+    shots = validation.images(value.get("images", []) if isinstance(value, dict) else [])
     # A dropped SSH session can hide a stored post, so the agent's repeat must not ask twice.
-    content = json.dumps([*owner, question, details], sort_keys=True, separators=(",", ":"))
+    digests = [hashlib.sha256(data).hexdigest() for _, data in shots]
+    content = json.dumps(
+        [*owner, question, details, *([digests] if digests else [])],
+        sort_keys=True,
+        separators=(",", ":"),
+    )
     details["key"] = hashlib.sha256(content.encode()).hexdigest()
     with closing(open_store(path)) as store:
         store.execute("BEGIN IMMEDIATE")
@@ -92,8 +100,15 @@ def post(path: Path, owner: tuple[str, str], payload: tuple[object, str]) -> int
                 json.dumps(details),
             ),
         )
+        number = cursor.lastrowid
+        if number is None:
+            raise sqlite3.Error("the board stored no question number")
+        store.executemany(
+            "INSERT INTO image (number, position, type, data) VALUES (?, ?, ?, ?)",
+            [(number, n, kind, data) for n, (kind, data) in enumerate(shots, 1)],
+        )
         store.execute("COMMIT")
-        return int(cursor.lastrowid)
+        return number
 
 
 OWNED = "number = ? AND run = ? AND environment = ?"
@@ -147,22 +162,22 @@ def read(path: Path, request: ReadRequest) -> dict:
 
 def remove(path: Path, run: str, number: object, environment: str = "") -> int:
     with closing(open_store(path)) as store:
-        _owned(store, (run, environment), number)
+        row = _owned(store, (run, environment), number)
         store.execute(f"DELETE FROM question WHERE {OWNED}", (number, run, environment))
-    return int(number)
+    return row["number"]
 
 
 def withdraw(path: Path, run: str, number: object, environment: str = "") -> int:
     """Remove an open or operator-removed question. An answered one stays for pickup."""
     with closing(open_store(path)) as store:
-        _owned(store, (run, environment), number)
+        row = _owned(store, (run, environment), number)
         cursor = store.execute(
             f"DELETE FROM question WHERE {OWNED} AND (answer IS NULL OR answer = ?)",
             (number, run, environment, REMOVED),
         )
     if not cursor.rowcount:
         raise Refused(f"question {number} has an answer, run pickup for it instead")
-    return int(number)
+    return row["number"]
 
 
 def listing(path: Path, run: str, environment: str = "") -> list[dict]:
@@ -180,6 +195,13 @@ def opened(path: Path) -> list[dict]:
         rows = store.execute(
             "SELECT * FROM question WHERE answer IS NULL ORDER BY number DESC"
         ).fetchall()
+        shots: dict[int, list[dict]] = {}
+        for shot in store.execute(
+            "SELECT number, position, type, length(data) AS bytes FROM image ORDER BY position"
+        ):
+            shots.setdefault(shot["number"], []).append(
+                {name: shot[name] for name in ("position", "type", "bytes")}
+            )
     shown = []
     for row in rows:
         details = json.loads(row["details"])
@@ -193,10 +215,25 @@ def opened(path: Path) -> list[dict]:
                 "table": details.get("table"),
                 "actions": details.get("actions"),
                 "approve_all": details.get("approve_all", False),
+                "images": shots.get(row["number"], []),
                 "posted": row["posted"],
             }
         )
     return shown
+
+
+def image(path: Path, number: object, position: object) -> dict:
+    """One screenshot of an open question for the operator's data route."""
+    with closing(open_store(path)) as store:
+        row = store.execute(
+            "SELECT image.type, image.data FROM image JOIN question USING (number)"
+            " WHERE number = ? AND position = ? AND answer IS NULL",
+            (number, position),
+        ).fetchone()
+    if row is None:
+        raise Refused(f"no image {position} on open question {number}")
+    data = base64.b64encode(row["data"]).decode()
+    return {"number": number, "position": position, "type": row["type"], "data": data}
 
 
 def _first(path: Path, target: tuple[int, str], value: Callable[[sqlite3.Row], str]) -> str:

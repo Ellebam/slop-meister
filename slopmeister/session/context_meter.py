@@ -3,11 +3,14 @@ for agy, which writes no log the plugin reads, from agy's own conversation store
 
 from collections.abc import Generator
 from contextlib import closing
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import threading
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -34,19 +37,39 @@ def reader(home: Path) -> Path | None:
     return max(found, key=lambda p: p.stat().st_mtime) if found else None
 
 
-def read(host: str | None, *, since: int | None = None) -> dict | None:
+def _capture_bounded(argv: list[str], timeout: float) -> bytes:
+    """Bounded subprocess capture for callers that need a shorter timeout than process_tree."""
+    limit = process_tree.MAX_OUTPUT_BYTES
+    with subprocess.Popen(
+        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ) as process:
+        timer = threading.Timer(timeout, process.kill)
+        timer.start()
+        try:
+            output = process.stdout.read(limit + 1) if process.stdout else b""
+            if len(output) > limit:
+                process.kill()
+            code = process.wait()
+        finally:
+            timer.cancel()
+    if code or len(output) > limit:
+        raise process_tree.ReadError("process read unavailable")
+    return output
+
+
+def read(
+    host: str | None, *, since: int | None = None, timeout: float | None = None
+) -> dict | None:
     """The live agents of this machine or of `host`, or the logs of the last `since` seconds."""
     host = None if host == "local" else host
     path = reader(Path.home())
     if path is None or (host is not None and not HOST.fullmatch(host)):
         return None
     mode = ["--since", str(since)] if since else ["--live"]
+    argv = ["node", str(path), "--json", *mode, *(["--host", host] if host else [])]
     try:
-        meter = json.loads(
-            process_tree.capture(
-                ["node", str(path), "--json", *mode, *(["--host", host] if host else [])]
-            )
-        )
+        raw = process_tree.capture(argv) if timeout is None else _capture_bounded(argv, timeout)
+        meter = json.loads(raw)
     except OSError, ValueError, process_tree.ReadError:
         return None
     return meter if isinstance(meter, dict) else None
@@ -97,7 +120,7 @@ def match(
         and isinstance(row.get("model"), str)
         and bool(row["model"].strip())
     )
-    return count if valid else "unknown-figures"
+    return count if valid and isinstance(count, int) else "unknown-figures"
 
 
 def count(meter: dict | None, tool: str, workspace: str) -> int | None:
@@ -105,17 +128,39 @@ def count(meter: dict | None, tool: str, workspace: str) -> int | None:
     return found if isinstance(found, int) else None
 
 
-def agy_bound(root: Path, workspace: str) -> list[str]:
-    """Only the ids of conversations whose workspace is this one, oldest first, no other row is
-    read. An unreadable store raises sqlite3.Error."""
+def agy_bound(root: Path, workspace: str, *, since: float = 0, only: str = "") -> list[str]:
+    """Only the ids of conversations whose workspace is this one, oldest first. An unreadable
+    store raises sqlite3.Error."""
+    found = agy_workspaces(root, since=since, only=only)
+    return [c for c, paths in found.items() if workspace in paths]
+
+
+def agy_workspaces(root: Path, *, since: float = 0, only: str = "") -> dict[str, list[str]]:
+    """Each conversation's workspaces in the order agy lists them, oldest conversation first,
+    limited to one conversation or to those modified since a time. An unreadable store raises
+    sqlite3.Error."""
     database = root / "conversation_summaries.db"
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
-        rows = db.execute(
-            "select conversation_id, workspace_uris from conversation_summaries"
-            " order by last_modified_time"
-        )
-        rows = rows.fetchall()
-    found = []
+        if only:
+            rows = db.execute(
+                "select conversation_id, workspace_uris from conversation_summaries"
+                " where conversation_id = ?",
+                (only,),
+            ).fetchall()
+        elif since > 0:
+            cutoff = datetime.fromtimestamp(int(since), tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
+            rows = db.execute(
+                "select conversation_id, workspace_uris from conversation_summaries"
+                " where replace(last_modified_time, 'T', ' ') >= ?"
+                " order by replace(last_modified_time, 'T', ' ')",
+                (cutoff,),
+            ).fetchall()
+        else:
+            rows = db.execute(
+                "select conversation_id, workspace_uris from conversation_summaries"
+                " order by last_modified_time"
+            ).fetchall()
+    found = {}
     for conversation, uris in rows:
         try:
             listed = json.loads(uris or "[]")
@@ -123,14 +168,20 @@ def agy_bound(root: Path, workspace: str) -> list[str]:
             continue
         if not isinstance(listed, list) or not isinstance(conversation, str):
             continue
-        paths = {
-            unquote(urlparse(uri).path)
-            for uri in listed
-            if isinstance(uri, str) and uri.startswith("file://")
-        }
-        if workspace in paths and CONVERSATION.fullmatch(conversation):
-            found.append(conversation)
+        if CONVERSATION.fullmatch(conversation):
+            paths = filter(None, map(_file_path, listed))
+            found[conversation] = list(dict.fromkeys(paths))
     return found
+
+
+def _file_path(uri: object) -> str | None:
+    """A malformed binding names no workspace and leaves the rest of the store readable."""
+    if not isinstance(uri, str) or not uri.startswith("file://"):
+        return None
+    try:
+        return unquote(urlparse(uri).path)
+    except ValueError:
+        return None
 
 
 def agy_rows(root: Path, conversation: str, *, full: bool = False) -> Generator[dict]:

@@ -250,12 +250,16 @@ def _validate(
 
 def install(home: Path, chosen: set[str]) -> int:
     """Install the chosen pending entries. Returns the number written."""
-    available = state.items(home)
+    available = state.items(home, include_meter=bool(chosen & manifest.METER_ENTRIES))
     items = [item for item in available if item.name in chosen]
     backups = backup_dir(home)
     _preflight(home, items, backups)
     _validate(home, items, available, chosen)
     written, stopped, kept = _install_items(items, home, backups)
+    changed = {item.name for item in items if item.pending} & manifest.METER_ENTRIES
+    service = f".config/systemd/user/{manifest.HOST_METER_UNIT}.service"
+    if changed == {service} and _run(["systemctl", "--user", "daemon-reload"]).returncode:
+        stopped.append(service)
     print()
     if written:
         print(f"Installed {written} file(s). Backups in {backups}")

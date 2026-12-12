@@ -125,7 +125,11 @@ def test_report_states_evidence_or_unconfirmed(tmp_path, monkeypatch, capfd, too
         expected.append(f"  model evidence: {evidence}:{line} ({kind})")
     assert [line for line in out.splitlines() if line.startswith("  model ")] == expected
     if code:
-        assert UNCONFIRMED in err and "Inspect the existing worker" in err and 0 < len(polls) <= 60
+        assert (
+            UNCONFIRMED in err
+            and "Inspect the existing worker" in err
+            and 0 < len(polls) <= len(list(launch_model.poll_steps(60)))
+        )
     else:
         assert not polls
     assert not any(advice in err for advice in ("Manual fallback", "slot:down", "remove"))

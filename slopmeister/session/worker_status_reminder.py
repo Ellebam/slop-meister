@@ -22,14 +22,17 @@ PROMPT = (
     "A worker you watch may be stalled or past the compaction limit. Read "
     ".slopmeister-tmp/worker-watch/due.json in your folder and verify each worker in it as "
     "plot-session's Manage sessions says before you act. For an item with review redispatch, "
-    "run the context helper's verify as Automatic context redispatch says."
+    "over-limit or count-unknown, act as Automatic context redispatch says. Its owner field names "
+    "who restarts the worker, and host:local does that by itself."
 )
+STALLS = ("nudge", "escalate")
 
 
 def own_chat(chats: dict, name: str) -> bool:
     """Orca resolves the calling chat's bot itself, so this binds the caller to the bot."""
     listing = chats.get("result")
-    rows = listing.get("chats") if isinstance(listing, dict) else None
+    listing = listing if isinstance(listing, dict) else {}
+    rows = listing.get("chats")
     if chats.get("ok") is not True or not isinstance(rows, list) or listing.get("bot") != name:
         return False
     return sum(isinstance(row, dict) and row.get("self") is True for row in rows) == 1
@@ -126,17 +129,18 @@ def listed(binary: str, reminder: str) -> bool:
     return reminder in ids
 
 
-def removed(binary: str, reminder: str) -> bool:
+def removed(binary: str, reminder: str) -> str:
+    """`unsent` when Orca dropped it before its run, `sent` when it had run, else empty."""
     with suppress(status.ReadError):
         reply = status.read_json(
             [binary, "automations", "remove", reminder, "--environment", "local", "--json"]
         )
         if reply.get("ok") is True:
-            return True
+            return "unsent"
     try:
-        return not listed(binary, reminder)
+        return "" if listed(binary, reminder) else "sent"
     except status.ReadError:
-        return False
+        return ""
 
 
 def publish(directory: Path, reminder: str, workers: dict) -> None:
@@ -150,7 +154,8 @@ def remind(binary: str, bot: str, due: list[dict], directory: Path) -> None:
     unread, _ = stored(directory)
     notice = pending(binary, directory)
     workers = {
-        (item["host"], item["workspace"], item["orcaSessionId"]): item
+        # A worker can be stalled and past the limit, and its owner needs both.
+        (item["host"], item["workspace"], item["orcaSessionId"], item["review"] in STALLS): item
         for item in [*unread.get("workers", []), *due]
     }
     if notice:
@@ -170,9 +175,13 @@ def remind(binary: str, bot: str, due: list[dict], directory: Path) -> None:
         raise status.ReadError("due notice was not written") from None
 
 
-def cancel(binary: str, directory: Path) -> None:
-    """Keep the notice and its id until Orca no longer holds the reminder, so a stop can retry."""
-    _, reminder = stored(directory)
-    if reminder and not removed(binary, reminder):
+def cancel(binary: str, directory: Path) -> list[dict]:
+    """Keep the notice and its id until Orca no longer holds the reminder, so a stop can retry.
+    Returns the items of a reminder that never ran, because their owner was not told. Items of an
+    earlier reminder can be among them, and a second wake is better than none."""
+    notice, reminder = stored(directory)
+    outcome = removed(binary, reminder) if reminder else "sent"
+    if not outcome:
         raise status.ReadError("watch reminder was not removed")
     (directory / "due.json").unlink(missing_ok=True)
+    return notice.get("workers", []) if outcome == "unsent" else []

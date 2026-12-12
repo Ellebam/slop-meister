@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
 import sys
-import tomllib
 
 from slopmeister import paths
-from slopmeister.agy import launch as agy
 from slopmeister.errors import SlopmeisterError
-from slopmeister.launch import arguments, terminal
+from slopmeister.launch import terminal
 from slopmeister.launch.model import BROKER_MARK, INBOX_NOTICE, NOTICE_VARIABLE, Launch, shq
-from slopmeister.opencode import launch as opencode
 from slopmeister.removal import SCRATCH
 from slopmeister.session import prompt_record
 
@@ -38,18 +36,15 @@ CODEX_ROOTS = (
 )
 
 
-def _mailbox_handle() -> str:
-    handle = os.environ.get("ORCA_TERMINAL_HANDLE", "")
-    if not re.fullmatch(r"term_[A-Za-z0-9_-]{1,128}", handle):
-        raise SlopmeisterError("no inherited Orca terminal identity")
-    listed = terminal.orca("terminal", "list", checked=True)
+def _validate_terminal_list(listed: dict | None, handle: str) -> None:
+    if not isinstance(listed, dict):
+        raise SlopmeisterError("incomplete terminal discovery")
     rows = listed.get("terminals")
     if listed.get("truncated") is not False or not isinstance(rows, list):
         raise SlopmeisterError("incomplete terminal discovery")
     matches = [row for row in rows if isinstance(row, dict) and row.get("handle") == handle]
     if len(matches) != 1:
         raise SlopmeisterError("inherited terminal is not uniquely live")
-    return handle
 
 
 def _mailbox_id(run: object, handle: str, objective: str) -> str:
@@ -83,8 +78,7 @@ def _save_run(saved: Path, identity: str) -> None:
         stream.write(identity + "\n")
 
 
-def _run(handle: str, objective: str, previous: str | None) -> object:
-    """The terminal's own Run, else the saved one of its predecessor, else a new one."""
+def _current_run(handle: str) -> tuple[dict, tuple[str, ...]]:
     # Newer Orca prints the binding's owner only with --full, older Orca refuses the flag.
     full: tuple[str, ...] = ("--full",)
     lookup = ("orchestration", "run-current", "--from", handle)
@@ -95,6 +89,17 @@ def _run(handle: str, objective: str, previous: str | None) -> object:
             raise
         full = ()
         current = terminal.orca(*lookup, checked=True)
+    return current or {}, full
+
+
+def _run(
+    handle: str,
+    objective: str,
+    previous: str | None,
+    looked_up: tuple[dict, tuple[str, ...]] | None = None,
+) -> object:
+    """The terminal's own Run, else the saved one of its predecessor, else a new one."""
+    current, full = _current_run(handle) if looked_up is None else looked_up
     if "run" not in current:
         raise SlopmeisterError("unsupported inbox lookup")
     if current["run"] is not None:
@@ -120,8 +125,17 @@ def initialize_mailbox(workspace: Path, saved: Path | None = None, adopt: bool =
         previous = saved_run(saved) if saved and adopt else None
         if saved and not adopt:
             saved.unlink(missing_ok=True)
-        handle = _mailbox_handle()
-        identity = _mailbox_id(_run(handle, workspace.name, previous), handle, workspace.name)
+        handle = os.environ.get("ORCA_TERMINAL_HANDLE", "")
+        if not re.fullmatch(r"term_[A-Za-z0-9_-]{1,128}", handle):
+            raise SlopmeisterError("no inherited Orca terminal identity")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list_future = pool.submit(terminal.orca, "terminal", "list", checked=True)
+            run_future = pool.submit(_current_run, handle)
+            _validate_terminal_list(list_future.result(), handle)
+            looked_up = run_future.result()
+        identity = _mailbox_id(
+            _run(handle, workspace.name, previous, looked_up), handle, workspace.name
+        )
         if saved:
             _save_run(saved, identity)
         print(f"task inbox ready: {identity}", file=sys.stderr)
@@ -160,6 +174,8 @@ def native_pins(config: Path) -> list[str]:
     servers carry no approval key, and the write servers refuse a client that pins them."""
     if not config.is_file():
         return []
+    import tomllib
+
     servers = tomllib.loads(config.read_text()).get("mcp_servers", {})
     return [
         f"mcp_servers.{name}={_inline(server)}"
@@ -170,6 +186,10 @@ def native_pins(config: Path) -> list[str]:
 
 def disabled(launch: Launch) -> dict[str, str]:
     """Each accepted disable-only server setting, with the server it names."""
+    import tomllib
+
+    from slopmeister.launch import arguments
+
     found = {}
     for index, token in enumerate(launch.extra if launch.tool == "codex" else []):
         value = arguments.config_override(token, launch.extra, index)
@@ -200,6 +220,7 @@ def _claude_mcp(launch: Launch) -> str:
 def _prompt_route(launch: Launch) -> str:
     """The route is always set, empty without one, so a worker never keeps the route of the shell
     that starts or resumes it."""
+
     return f" {prompt_record.ROUTE_VARIABLE}={shq(_route(launch))}"
 
 
@@ -209,6 +230,8 @@ def _route(launch: Launch) -> str:
     if not launch.manager_run:
         return ""
     if launch.tool == "codex":
+        from slopmeister.launch import arguments
+
         reviewers = [
             value.partition("=")[2].strip(" '\"")
             for index, token in enumerate(launch.extra)
@@ -240,8 +263,12 @@ def line(launch: Launch) -> str:
     wt = shq(str(launch.wt))
     marker = session_marker(launch)
     if launch.tool == "opencode":
+        from slopmeister.opencode import launch as opencode
+
         return opencode.line(launch)
     if launch.tool == "agy":
+        from slopmeister.agy import launch as agy
+
         return agy.line(launch)
     if launch.tool == "claude":
         mcp = _claude_mcp(launch)

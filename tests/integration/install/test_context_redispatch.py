@@ -60,10 +60,23 @@ def test_installed_context_check_uses_snapshot_and_suppresses_duplicate(tmp_path
     result = subprocess.run(arguments, env=world.env, text=True, capture_output=True, check=True)
     assert json.loads(result.stdout)["action"] == "request"
     (workspace / f"{workspace.name}-NOTES.md").write_text(
-        "Context redispatch request: " + SESSION + "\n"
+        f"- Context redispatch request: {SESSION}\n- Context recovery owner: host:local\n"
     )
     duplicate = subprocess.run(arguments, env=world.env, text=True, capture_output=True, check=True)
     assert json.loads(duplicate.stdout)["action"] == "already-requested"
+    (workspace / f"{workspace.name}-NOTES.md").write_text(
+        f"Context redispatch request: {SESSION}\n"
+    )
+    ownerless = subprocess.run(arguments, env=world.env, text=True, capture_output=True, check=True)
+    assert json.loads(ownerless.stdout)["action"] == "fix-notes"
     assert 'SNAPSHOT = ""' not in entry.read_text()
     for agreement in ("AGENTS.md", "CLAUDE.md"):
         assert "Before every worker turn ends" in (workspace / agreement).read_text()
+
+
+def test_context_meter_bounded_capture_times_out_cleanly(tmp_path, monkeypatch):
+    """Slow Context Meter reader processes hit the bounded timeout and return None."""
+    slow = tmp_path / "slow.mjs"
+    slow.write_text("setTimeout(() => console.log('{}'), 5000);\n")
+    monkeypatch.setattr(context_meter, "reader", lambda _home: slow)
+    assert context_meter.read(None, timeout=0.1) is None

@@ -8,7 +8,7 @@ from types import ModuleType
 import pytest
 
 from slopmeister.launch import arguments, command
-from slopmeister.session.service_actions import native_gate
+from slopmeister.session.service_actions import native_gate, native_process
 from slopmeister.session.service_actions.constants import PYTHON, PYTHON_FLAGS
 from tests.integration.install.helpers import consumer
 
@@ -34,8 +34,8 @@ def _delivered(tmp_path):
 def _stdin(monkeypatch, mode):
     """Only the gate sees the fake fstat, so pytest's own temp cleanup keeps the real one."""
     view = ModuleType("os")
-    view.__dict__.update(vars(native_gate.os))
-    view.fstat = lambda _fd: type("Info", (), {"st_mode": mode})()
+    info = type("Info", (), {"st_mode": mode})()
+    view.__dict__.update(vars(native_gate.os), fstat=lambda _fd: info)
     monkeypatch.setattr(native_gate, "os", view)
 
 
@@ -48,7 +48,16 @@ def test_native_only_write_refuses_before_credential_resolution(tmp_path, monkey
     monkeypatch.setattr(sys, "orig_argv", [str(PYTHON), *PYTHON_FLAGS, str(tmp_path / "entry.py")])
     monkeypatch.setattr(subject, "_identity", lambda *_args: pytest.fail("credentials reached"))
     with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED"):
-        subject.fetch(["--permissions", "TEST"])
+        subject.fetch(
+            [
+                "--comment",
+                "TEST-1",
+                "--body",
+                "Note",
+                "--if-updated",
+                "2026-01-01T00:00:00.000+0000",
+            ]
+        )
 
 
 @pytest.mark.parametrize(
@@ -122,6 +131,26 @@ def test_claude_adapter_refuses_a_socket_not_owned_by_the_native_host(tmp_path, 
         native_gate.require_host(tmp_path, {"tool": "claude"})
 
 
+@pytest.mark.parametrize("scope", ["0\n", "", "x\n", None, "1\n", "2\n"])
+def test_adapter_refuses_a_kernel_that_lets_one_account_trace_its_client(
+    tmp_path, monkeypatch, scope
+):
+    """Bug: at ptrace scope 0 a same-account process takes the client's input with no open."""
+    setting = tmp_path / "ptrace_scope"
+    if scope is not None:
+        setting.write_text(scope)
+    _stdin(monkeypatch, 0o010000)
+    monkeypatch.setattr(native_gate, "_owned_pipe", lambda _pid: True)
+    monkeypatch.setattr(native_gate, "_host", lambda *_args: None)
+    monkeypatch.setattr(native_process, "PTRACE_SCOPE", setting, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    if scope in ("1\n", "2\n"):
+        native_gate.require_host(tmp_path, {"tool": "codex"})
+        return
+    with pytest.raises(ValueError, match="^NATIVE_APPROVAL_REQUIRED: ptrace$"):
+        native_gate.require_host(tmp_path, {"tool": "codex"})
+
+
 def test_codex_refuses_a_client_without_effective_approval_pin(tmp_path):
     """Bug: the on-disk server is mistaken for the config actually loaded by the caller."""
     _delivered(tmp_path)
@@ -175,6 +204,51 @@ def test_native_host_refuses_a_different_executable(tmp_path, monkeypatch):
     monkeypatch.setattr(native_gate, "_owned_pipe", lambda _pid: True)
     with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED: client"):
         native_gate.require_host(tmp_path, {"cli": str(tmp_path / "codex"), "tool": "codex"})
+
+
+@pytest.mark.parametrize(
+    ("running", "admitted"),
+    [
+        ("versions/2.1.346", True),
+        ("versions/2.1.345", True),
+        ("versions/2.1.339 (deleted)", True),
+        ("bin/python3", False),
+        ("other/versions/2.1.345", False),
+    ],
+)
+def test_native_host_admits_a_client_started_before_an_update(
+    tmp_path, monkeypatch, running, admitted
+):
+    """Bug: a worker started before a client update is refused once the link moves on."""
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    for name in ("2.1.345", "2.1.346"):
+        (versions / name).write_bytes(b"")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/claude").symlink_to(versions / "2.1.346")
+    monkeypatch.setattr(native_gate, "_process", lambda _pid: (tmp_path / running, [], 1))
+    monkeypatch.setattr(native_gate, "_claude", lambda *_args: None)
+    binding = {"cli": str(tmp_path / "bin/claude"), "tool": "claude"}
+    if admitted:
+        native_gate._host(binding, "jira_write", 1)
+        return
+    with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED: client"):
+        native_gate._host(binding, "jira_write", 1)
+
+
+@pytest.mark.parametrize("cli", ["link", "file"])
+def test_native_host_refuses_a_sibling_outside_a_versions_folder(tmp_path, monkeypatch, cli):
+    """Bug: any program next to the configured client passes as the client."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib/claude").write_bytes(b"")
+    configured = tmp_path / "lib/claude"
+    if cli == "link":
+        configured = tmp_path / "claude"
+        configured.symlink_to(tmp_path / "lib/claude")
+    monkeypatch.setattr(native_gate, "_process", lambda _pid: (tmp_path / "lib/python3", [], 1))
+    monkeypatch.setattr(native_gate, "_claude", lambda *_args: None)
+    with pytest.raises(ValueError, match="NATIVE_APPROVAL_REQUIRED: client"):
+        native_gate._host({"cli": str(configured), "tool": "claude"}, "jira_write", 1)
 
 
 def _claude_caller(tmp_path):

@@ -176,17 +176,12 @@ def record(stall: Progress) -> list:
     ]
 
 
-TURNS = ("turn", "offered")
-
-
 def carried(directory: Path) -> dict[tuple[str, str, str], Progress]:
     """A restarted timer continues each stall from its saved record."""
     found = {}
     for key, saved_record in stalls(directory).items():
-        # A record saved before the redispatch offer has no turn fields, so both start empty.
-        if len(saved_record) == len(RECORD) - len(TURNS):
-            saved_record = [*saved_record, *(None for _ in TURNS)]
-        stall = Progress(**dict(zip(RECORD, saved_record, strict=True)))
+        # New fields join at the end, so an older record is shorter and the rest start fresh.
+        stall = Progress(**dict(zip(RECORD, saved_record, strict=False)))
         # JSON keeps a turn as a list, and only a tuple equals the turn read from Orca.
         stall.turn, stall.offered = (
             tuple(turn) if turn else None for turn in (stall.turn, stall.offered)
@@ -210,6 +205,19 @@ def roster(previous: dict, owner: Owner, workers: list[Worker]) -> dict:
     }
 
 
+def forget(directory: Path, keys: set[tuple[str, str, str]], unsent: list[dict]) -> None:
+    """A removal ends the stall, so a returning worker starts a fresh one. Only what its owner was
+    already told of its session's compactions stays, within the size of one roster."""
+    past = carried(directory)
+    for item in unsent:
+        key = item["host"], item["workspace"], item["orcaSessionId"]
+        if key in past and item["review"] not in reminder.STALLS:
+            past[key].limited, past[key].uncounted = False, 0
+    told = [k for k, p in past.items() if k not in keys and (p.limited or p.uncounted < 0)]
+    kept = keys | set(told[-status.STATUS_LIMIT :])
+    keep_stalls(directory, {key: record(stall) for key, stall in past.items() if key in kept})
+
+
 def start(binary: str, directory: Path, worker_config: dict) -> None:
     config_path = directory / "roster.json"
     with locked(directory / "control"):
@@ -221,14 +229,12 @@ def start(binary: str, directory: Path, worker_config: dict) -> None:
         current = roster(old, owner, workers)
         # A pending reminder wakes the chat that armed it, so a new owner or a stop removes it
         # before the roster changes, and a failed removal leaves both for a retry.
-        if not workers or old.get("owner", current["owner"]) != current["owner"]:
-            reminder.cancel(binary, directory)
+        ends = not workers or old.get("owner", current["owner"]) != current["owner"]
+        unsent = reminder.cancel(binary, directory) if ends else []
+        # The running timer reads the stalls again once it sees a changed roster, so they go first.
+        forget(directory, {worker.key for worker in workers}, unsent)
         if current != old:
             launch_identity.replace_bytes(config_path, json.dumps(current).encode(), mode=0o600)
-        # A removal ends the stall, so a returning worker starts a fresh one.
-        found, keys = stalls(directory), {worker.key for worker in workers}
-        if any(key not in keys for key in found):
-            keep_stalls(directory, {k: v for k, v in found.items() if k in keys})
         if workers:
             launch(directory, owner)
 
@@ -271,12 +277,17 @@ def _deliver(binary: str, owner: Owner, due: list[dict], directory: Path, progre
     except status.ReadError:
         return
     for item in due:
-        key = item["host"], item["workspace"], item["orcaSessionId"]
+        told = progress[item["host"], item["workspace"], item["orcaSessionId"]]
+        review = item["review"]
         # An offer counts only once its reminder is out, so a failed one is offered again.
-        if item["review"] == "redispatch":
-            progress[key].offered = progress[key].turn
-        else:
-            progress[key].record_notice(status.now_ms(), item["review"])
+        if review == "redispatch":
+            told.offered = told.turn
+        if review == "over-limit":
+            told.limited = True
+        if review == "count-unknown":
+            told.uncounted = -1
+        if review in reminder.STALLS:
+            told.record_notice(status.now_ms(), review)
 
 
 def send_current(
@@ -299,9 +310,7 @@ def send_current(
 
 
 def timer(binary: str, owner: Owner, directory: Path, lease: int) -> None:
-    progress = carried(directory)
-    previous = {}
-    next_check = 0
+    progress, previous, next_check = {}, {}, 0
     while True:
         config = saved(directory / "roster.json")
         if config.get("owner") != asdict(owner) or not config.get("workers"):
@@ -312,6 +321,8 @@ def timer(binary: str, owner: Owner, directory: Path, lease: int) -> None:
         if config == previous and left > 0:
             time.sleep(min(CONTROL_SECONDS, left))
             continue
+        if config != previous:
+            progress = carried(directory)
         previous = config
         verified = owner.current(binary)
         if verified is None:
@@ -326,7 +337,31 @@ def timer(binary: str, owner: Owner, directory: Path, lease: int) -> None:
         send_current(binary, directory, config, due, progress)
 
 
+def ensure() -> dict:
+    """Restart a dead watch timer from saved roster.json with zero Orca CLI calls when alive."""
+    workspace = Path.cwd().resolve()
+    directory = workspace / ".slopmeister-tmp/worker-watch"
+    config = saved(directory / "roster.json")
+    workers = config.get("workers") if isinstance(config, dict) else None
+    raw_owner = config.get("owner") if isinstance(config, dict) else None
+    if not workers or not isinstance(raw_owner, dict):
+        return {"watch": "idle", "active": 0}
+    owner = Owner(**raw_owner)
+    chat = os.environ.get(reminder.CHAT, "")
+    if owner.workspace != str(workspace) or (chat and chat != owner.handle):
+        return {"watch": "skipped", "active": 0}
+    try:
+        with locked(directory / owner.lease, wait=False):
+            pass
+    except BlockingIOError:
+        return {"watch": "alive", "active": len(workers)}
+    launch(directory, owner)
+    return {"watch": "restarted", "active": len(workers)}
+
+
 def command(args: argparse.Namespace) -> dict:
+    if args.operation == "watch-ensure":
+        return ensure()
     binary = prompt_record.orca()
     if not binary:
         raise status.ReadError("Orca CLI unavailable")
@@ -358,6 +393,7 @@ def arguments(operations) -> None:
         action="append",
         default=[],
     )
+    operations.add_parser("watch-ensure", help=argparse.SUPPRESS)
     child = operations.add_parser("timer", help=argparse.SUPPRESS)
     child.add_argument("--run", required=True)
     child.add_argument("--lease", required=True, type=int)

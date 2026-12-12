@@ -241,8 +241,8 @@ def test_text_saved_during_an_install_is_kept(tmp_path, monkeypatch, moment):
     owner, name = (state, "items") if moment == "after the scan" else (os, "fsync")
     real = getattr(owner, name)
 
-    def late(argument):
-        found = real(argument)
+    def late(argument, **kwargs):
+        found = real(argument, **kwargs)
         if owner is state or list(soul.parent.glob(".*")):
             soul.write_text(OWN)
         return found

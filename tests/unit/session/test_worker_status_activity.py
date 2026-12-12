@@ -82,8 +82,8 @@ def test_a_remote_set_of_removed_files_passes_only_as_a_hash(monkeypatch, sent, 
     payload = {"ok": True, "result": {"truncated": False, "worktrees": worktrees}}
     monkeypatch.setattr(status, "read_json", lambda _command: payload)
     found = {A.workspace: {"notesAt": None, "workAt": None, "removed": sent}}
-    monkeypatch.setattr(status, "activity", lambda _host, _paths: found)
-    (row,) = status.observe("orca", A.host, [A.workspace])[0]
+    monkeypatch.setattr(status, "activity", lambda *_a, **_kw: found)
+    (row,) = status.observe("orca", A.host, {A.workspace})[0]
     assert row["removed"] == read
 
 
@@ -118,7 +118,7 @@ def test_a_partial_paired_host_record_leaves_the_nudged_worker_unread(monkeypatc
     worktrees = [{"path": A.workspace, "agents": [agent]}]
     payload = {"ok": True, "result": {"truncated": False, "worktrees": worktrees}}
     monkeypatch.setattr(status, "read_json", lambda _command: payload)
-    monkeypatch.setattr(status, "activity", lambda _host, _paths: {A.workspace: record})
+    monkeypatch.setattr(status, "activity", lambda *_a, **_kw: {A.workspace: record})
     nudged = monitor.Worker(A.host, A.workspace, A.session, CLOCK - monitor.ESCALATE, A.since)
     assert [item["review"] for item in monitor.sample("orca", [nudged], {})[0]] == []
 
