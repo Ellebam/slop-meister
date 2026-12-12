@@ -238,13 +238,106 @@ def test_status_attributes_live_worker_from_shared_occupant_census(tmp_path, mon
 def test_listener_cwd_failure_is_not_reported_as_an_empty_inventory(monkeypatch):
     """Bug: a failed native cwd census silently hid slot listeners."""
     monkeypatch.setattr(status.shutil, "which", lambda name: "/usr/bin/lsof")
+    monkeypatch.setattr(occupants, "gone", lambda pid: False)
     monkeypatch.setattr(
         allocation,
         "run",
-        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 1, "", "denied"),
+        lambda argv, **kwargs: subprocess.CompletedProcess(
+            argv, 1, "ps error text\n" if argv[0] == "ps" else "", "denied"
+        ),
     )
-    with pytest.raises(SlopmeisterError, match="listener working directories"):
-        status._working_directories([42])
+    with pytest.raises(
+        SlopmeisterError, match=r"listener working directories: pid 42 unknown, pid 43 unknown$"
+    ):
+        status._working_directories([42, 43])
+
+
+def test_listener_cwd_scan_leaves_out_ended_pids_and_skips_gone_on_normal_runs(
+    tmp_path, monkeypatch
+):
+    """Bug: one exited listener broke status, or normal runs probed ps unnecessarily."""
+    monkeypatch.setattr(status.shutil, "which", lambda name: "/usr/bin/lsof")
+    checked = []
+    monkeypatch.setattr(occupants, "gone", lambda pid: checked.append(pid) or pid == 43)
+    # macOS lsof can omit the t field; a complete run must never call occupants.gone.
+    macos_stdout = f"n/ignored\np41\ncPython\nn{tmp_path}\n"
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        seen.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0 if argv[3] == "41" else 1, macos_stdout, "")
+
+    monkeypatch.setattr(allocation, "run", fake_run)
+    assert status._working_directories([41]) == {41: tmp_path.resolve()}
+    assert checked == []
+    assert status._working_directories([41, 43]) == {41: tmp_path.resolve()}
+    assert checked == [43]
+    assert seen[-1] == (
+        ["/usr/bin/lsof", "-a", "-p", "41,43", "-d", "cwd", "-Fpctn"],
+        {"capture": True, "ok": False},
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (1, "p41\ncPython\ntDIR\nn{cwd}\n", "/usr/local/bin/node\n", r"pid 42 node$"),
+        (
+            0,
+            "p42\ncsys\x1b[31md\ntunknown\n"
+            "n/proc/42/cwd (readlink: Permission denied)\np41\ncPython\ntDIR\nn{cwd}\n",
+            "",
+            r"pid 42 sys\?\[31md$",
+        ),
+        (0, "p41\ncPython\ntDIR\nn{cwd}\np42\ncnode\nn\n", "", r"pid 42 node$"),
+    ],
+)
+def test_listener_cwd_scan_stops_when_a_live_process_directory_is_unreadable(
+    tmp_path, monkeypatch, case
+):
+    """Bug: an unreadable live listener was hidden or reported without its PID and command."""
+    returncode, stdout, ps_out, expected = case
+    monkeypatch.setattr(status.shutil, "which", lambda name: "/usr/bin/lsof")
+    monkeypatch.setattr(occupants, "gone", lambda pid: False)
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if argv[0] == "ps":
+            return subprocess.CompletedProcess(argv, 0 if ps_out else 1, ps_out, "")
+        return subprocess.CompletedProcess(argv, returncode, stdout.format(cwd=tmp_path), "")
+
+    monkeypatch.setattr(allocation, "run", fake_run)
+    with pytest.raises(SlopmeisterError, match=r"listener working directories: " + expected):
+        status._working_directories([41, 42, 42])
+    if ps_out:
+        assert calls[-1] == (["ps", "-p", "42", "-o", "comm="], {"capture": True, "ok": False})
+    else:
+        assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout"),
+    [
+        (2, ""),
+        (1, "p41\ncPython\ntDIR\nn{cwd}\n"),
+    ],
+)
+def test_listener_cwd_scan_never_swallows_unexpected_lsof_errors(
+    tmp_path, monkeypatch, returncode, stdout
+):
+    """Bug: an unexpected lsof exit code or rc=1 with all PIDs present was silently ignored."""
+    monkeypatch.setattr(status.shutil, "which", lambda name: "/usr/bin/lsof")
+    monkeypatch.setattr(occupants, "gone", lambda pid: True)
+    monkeypatch.setattr(
+        allocation,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(
+            argv, returncode, stdout.format(cwd=tmp_path), "lsof error"
+        ),
+    )
+    with pytest.raises(SlopmeisterError, match=r"^cannot inspect listener working directories$"):
+        status._working_directories([41])
 
 
 def test_outside_agents_do_not_occupy_or_appear_in_the_slot(tmp_path, monkeypatch, capsys):
