@@ -65,12 +65,43 @@ def environment(launch: Launch) -> str:
         form: value
         for rule, value in bash.items()
         if rule.startswith("gh api ") and rule != "gh api *"
-        for form in quoted_forms(rule, literal=("--method", "-X", "GET"))
+        for form in quoted_forms(rule, literal=("gh", "--method", "-X", "GET"))
+    }
+    token_prefixes = (
+        "glab api ",
+        "glab ci get ",
+        "glab pipe get ",
+        "glab pipeline get ",
+        "gh pr merge ",
+        "az repos pr update ",
+        "glab mr create ",
+    )
+    token_denies = {
+        form: value
+        for rule, value in bash.items()
+        if rule.startswith(token_prefixes) and value == "deny"
+        for form in quoted_forms(
+            rule,
+            literal=(
+                "glab",
+                "gh",
+                "az",
+                "get",
+                "pr",
+                "merge",
+                "repos",
+                "update",
+                "--status",
+                "completed",
+                "mr",
+                "create",
+            ),
+        )
     }
     gated = dict.fromkeys(
         (form for rule in gated_commands(launch) for form in quoted_forms(rule)), "deny"
     )
-    guarded = github | gated
+    guarded = github | token_denies | gated
     rules["bash"] = {k: v for k, v in bash.items() if k not in guarded} | guarded
     # A configured agent's rules follow the top-level ones, also from the operator's own files,
     # and the inline configuration merges last, so each agent that runs commands repeats them.

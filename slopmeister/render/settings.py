@@ -9,6 +9,24 @@ import tomllib
 
 from slopmeister.agy.rules import agy_settings
 from slopmeister.paths import CODEX_BINARY
+from slopmeister.render.bypass import (
+    GITLAB_API_DENIED as GITLAB_API_DENIED,
+)
+from slopmeister.render.bypass import (
+    GITLAB_API_RULE as GITLAB_API_RULE,
+)
+from slopmeister.render.bypass import (
+    bypass_rule as bypass_rule,
+)
+from slopmeister.render.bypass import (
+    claude_token_denies as _claude_token_denies,
+)
+from slopmeister.render.bypass import (
+    gitlab_denials as _gitlab_denials,
+)
+from slopmeister.render.bypass import (
+    without_menus as without_menus,
+)
 from slopmeister.render.check import reject_symlinks
 from slopmeister.render.plots import HOME_RENDERINGS
 from slopmeister.session.service_actions.constants import PYTHON, PYTHON_FLAGS, SUCCESS
@@ -51,14 +69,12 @@ TOOL_TIMEOUT = 960
 MEMORY_PATH = re.compile(r"~(?:/[A-Za-z0-9_.*-]+)+")
 
 
-def without_menus(permissions: dict) -> None:
-    """An ask rule shows a menu even in bypass mode, so bypass sessions and bots keep none.
+def gitlab_denials(source: Path) -> str:
+    return _gitlab_denials(source, permission_contract, codex_rules)
 
-    GitLab can return a secret value to a read, so its asked API reads are refused, since only
-    the op route releases secrets. The agent judges every other asked command.
-    """
-    asks = permissions.pop("ask", [])
-    permissions.setdefault("deny", []).extend(r for r in asks if r.startswith("Bash(glab api "))
+
+def claude_token_denies(source: Path) -> tuple[str, ...]:
+    return _claude_token_denies(source, permission_contract, exception_forms)
 
 
 def permission_contract(source: Path) -> dict:
@@ -121,7 +137,7 @@ def _check_service_read(source: Path, read: dict) -> None:
 
 def _check_commands(source: Path, commands: list) -> None:
     seen = set()
-    token_keys = ("allow_unless", "ask_when", "refuse_without_review")
+    token_keys = ("allow_unless", "ask_when", "refuse_without_review", "deny_tokens")
     for entry in commands:
         prefix, decision = entry.get("prefix"), entry.get("decision")
         if decision not in NATIVE:
@@ -135,13 +151,17 @@ def _check_commands(source: Path, commands: list) -> None:
             raise ValueError(f"{source}: {prefix!r} needs a why")
         if "allow_unless" in entry and "ask_when" in entry:
             raise ValueError(f"{source}: {prefix!r} has both allow_unless and ask_when")
-        lists = (entry[key] for key in token_keys if key in entry)
+        pairs = ((key, entry[key]) for key in token_keys if key in entry)
         if any(
-            decision != "needs_intent"
+            (
+                decision not in ("allow", "needs_intent")
+                if key == "deny_tokens"
+                else decision != "needs_intent"
+            )
             or not isinstance(tokens, list)
             or not tokens
             or any(not isinstance(token, str) or not TOKEN.fullmatch(token) for token in tokens)
-            for tokens in lists
+            for key, tokens in pairs
         ):
             raise ValueError(f"{source}: {prefix!r} has an unsupported token list")
 
@@ -193,6 +213,9 @@ def _opencode_map(commands: list, actions: list) -> dict:
             for entry in actions:
                 pattern = f"*/service-actions/{entry['action']}/entry.py"
                 bash.update(dict.fromkeys(_forms(pattern), "deny"))
+    for entry in commands:
+        tokens = entry.get("deny_tokens", []) + entry.get("allow_unless", [])
+        bash.update(dict.fromkeys(exception_forms(entry, tokens), "deny"))
     return {"bash": bash}
 
 
@@ -265,6 +288,9 @@ def _claude_settings(source: Path, contract: dict) -> dict:
         if excepted or "ask_when" in entry:
             asked = permissions.setdefault("ask", [])
             asked.extend(f"Bash({form})" for form in exception_forms(entry))
+        if "deny_tokens" in entry:
+            denied = permissions.setdefault("deny", [])
+            denied.extend(f"Bash({form})" for form in exception_forms(entry, entry["deny_tokens"]))
     permissions.setdefault("deny", []).extend(memory_denies(contract))
     return settings
 

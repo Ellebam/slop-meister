@@ -60,6 +60,8 @@ Each launched `agy` worker also receives:
 1. **Workspace-only trust and grants:** `trustedWorkspaces` holds only the worktree (skipping the trust prompt without saving global trust). Granted roots (the vault, and Slopmeister's checkout for Slopmeister tasks) become `read_file`/`write_file` allow rules, never `--add-dir`, because `agy` loads rules and skills from every added folder.
 2. **Scoped denies:** `write_file` denies cover other tools' private memory folders, launcher state, and the worktree's `ci-rerun`/`deliver` skill folders. In repository plots where `commit` or `shipping` is not `allow`, the launcher passes Git and deliver denies in `--settings` and `SLOPMEISTER_AGY_DENY`. Directory sessions get no Git denies. Ordered commits or pushes in denied plots run in Claude Code, Codex, or via the manager.
 
+The launcher includes the selected service commands in the agreement and delivers the full instructions in the workspace. Use the listed read entries and native write tools. A write still needs an exact preview and Home Assistant approval.
+
 ## Launching an `agy` worker
 
 `agy` has no interactive approval menu, so it starts only in plots declaring `target.unattended = true` ([Permissions](permissions.md)):
@@ -73,7 +75,7 @@ The terminal runs `agy --settings <rules> [--model <model>] -i "<kickoff>"`. See
 The launcher refuses before creating a worktree if:
 
 - The rendered agreement exceeds **24,000 bytes** (`agy` truncates rules files past that limit).
-- The plot declares **`service_actions`** (excluded from the size check and unsupported in `agy`).
+- The combined agreement exceeds the launch limit. Selected [service actions](service-actions.md) count toward the limit.
 - The target repo or a companion contains `GEMINI.md`, `.agent`, `_agents`, or `_agent` (which `agy` would also load).
 - Extra tool arguments follow `--` (which could override `--settings`, `--add-dir`, or `--conversation`).
 - The `slopmeister-guard` hook is missing or does not refuse a session deny (run `task home:install`), because only the guard refuses a denied command in `agy`.

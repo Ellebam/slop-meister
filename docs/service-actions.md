@@ -1,6 +1,6 @@
 # Selected service actions
 
-A plot can declare fixed read and write actions. Reads run with no approval through allow rules on their exact delivered entry, like `gh` reads. [Writes](service-actions-native.md) wait for the operator's Home Assistant tap on each command in both permission modes. `src/permissions.toml` owns both decisions. Slopmeister delivers the consumer and its non-secret profile into a new session. These actions keep this route independently of the [two-tier secret route](1password-access.md).
+Plots declare fixed actions. Exact read entries need no approval. [Writes](service-actions-native.md) wait for the operator's Home Assistant tap on each command in both permission modes. `src/permissions.toml` owns both decisions. New sessions get the consumer and its non-secret profile. This is separate from the [two-tier secret route](1password-access.md).
 
 ## Declare and provision
 
@@ -146,6 +146,8 @@ Append one form after the entry path, as with `--page`. Text/title search option
 Search and listing forms accept `--start N` and `--limit N`, defaulting to zero and 25, with a maximum limit of 100. `CONFLUENCE_FETCH_PASS` includes `operation`, candidate `results`, `pagination` and `coverage`. Page candidates list absent `space` and `version` fields in `metadata_not_returned`, distinguishing omitted metadata from an explicitly returned null. `pagination.has_more` and `next_start` identify another result window, using the same operation and filters. Returned next URLs are never followed. An upstream total that is unavailable stays null. A supplied total that contradicts continuation metadata fails with `RESPONSE_INVALID`. Listing results are not a complete research result or complete page bodies. Separate windows can observe changing upstream content.
 
 Current page reads, including the page selected by latest-edited discovery, include storage body, version, space and ancestors where exposed, all visible comment/reply pages and all attachment metadata pages. Anonymous author metadata is preserved as supplied. Missing metadata is explicit. Comments request all depths and exposed locations, including inline/resolved comments where supported by the deployed API. The request explicitly expands `extensions.inlineProperties` and `extensions.resolution` to preserve anchor and resolution context. Comment coverage lists per-comment `metadata_not_returned` if those requested properties are omitted. Collection completeness describes pagination, not proof that omitted metadata is absent upstream. Macros and included pages remain unexpanded source references. Retrieve relevant pages separately. Binary attachments and historical page bodies are not returned. Latest-edited still reads historical version metadata only to identify the user's latest edit.
+
+Run `--permissions` through the read entries. Read `service-actions/instructions.md` before first use.
 
 ## Write actions
 

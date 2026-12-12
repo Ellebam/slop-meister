@@ -32,12 +32,18 @@ def reply(identity, result, *, error=False):
 
 
 def tool(why: str) -> dict:
+    command = {
+        "type": "string",
+        "maxLength": MAX_COMMAND,
+        "description": f"The approval message holds {secret_approval.MESSAGE_LIMIT} bytes as JSON. "
+        "A longer write is refused with no approval request.",
+    }
     return dict(
         name="run",
         description=why,
         inputSchema={
             "type": "object",
-            "properties": {"command": {"type": "string", "maxLength": MAX_COMMAND}},
+            "properties": {"command": command},
             "required": ["command"],
             "additionalProperties": False,
         },
@@ -65,7 +71,6 @@ def arguments(params: dict) -> tuple[list[str], str]:
 def approval(argv: list[str], binding: dict, stop: threading.Event) -> str:
     """The operator approves each write with a Home Assistant tap, never a client menu."""
     try:
-        settings = secret_approval.route()
         session = launch_identity.read(Path(binding["workspace"]))["task"]
         output = argv[len(_prefix())]
         # A line separator in the name would draw a line that reads like another field.
@@ -75,8 +80,10 @@ def approval(argv: list[str], binding: dict, stop: threading.Event) -> str:
             f"{secret_approval.command_text(argv[len(_prefix()) + 1 :])}"
         )
         body = {"id": secrets.token_hex(16), "title": "Write approval: " + session, "message": text}
-        if len(json.dumps(body).encode()) > secret_approval.MESSAGE_LIMIT:
-            return "WRITE_TOO_LONG_TO_SHOW"
+        size, limit = len(json.dumps(body).encode()), secret_approval.MESSAGE_LIMIT
+        if size > limit:
+            return f"WRITE_TOO_LONG_TO_SHOW: the approval needs {size} bytes and holds {limit}"
+        settings = secret_approval.route()
         secret_approval.ask(settings, body)
         return secret_approval.decision(settings, body["id"], stop)
     except (OSError, ValueError, KeyError, TypeError, secret_approval.Unreachable) as error:

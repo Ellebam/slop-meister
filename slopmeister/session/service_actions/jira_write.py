@@ -1,4 +1,4 @@
-"""Jira writes: the permission probe and fixed changes to at most three named tickets."""
+"""Jira writes: fixed changes to at most three named tickets."""
 
 import json
 
@@ -31,7 +31,6 @@ def _guarded(name: str):
 
 TABLE = Table(
     {
-        "--permissions": Form("project", PROJECT),
         "--create": Form("project", PROJECT, ("--fields",), check=requires("fields")),
         "--update": Form("keys", KEYS, ("--fields", "--if-updated"), check=_update),
         "--comment": Form("keys", KEYS, ("--body", "--if-updated"), check=_guarded("body")),
@@ -125,11 +124,4 @@ def write(client, expected: str, operation: dict) -> dict:
     if user.get("name") != expected:
         raise ValueError("IDENTITY_MISMATCH")
     result = {"result": SUCCESS["jira-write"], "user": expected, "operation": operation["mode"]}
-    if operation["mode"] != "permissions":
-        return apply(client, result, _planned(client, operation))
-    found = client.get("rest/api/2/mypermissions", {"projectKey": operation["project"]})
-    permissions = found.get("permissions") if isinstance(found, dict) else None
-    if not isinstance(permissions, dict):
-        raise ValueError("RESPONSE_INVALID")
-    have = {name: value.get("havePermission") is True for name, value in permissions.items()}
-    return dict(result, project=operation["project"], permissions=have)
+    return apply(client, result, _planned(client, operation))

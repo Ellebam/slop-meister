@@ -1,5 +1,6 @@
-"""Jira read operations: discovery windows, one ticket, related tickets and key batches."""
+"""Jira reads: discovery windows, one ticket, related tickets, key batches and permissions."""
 
+from .constants import SUCCESS
 from .jira_find import discover
 from .jira_issue import read_issue, read_issues
 from .jira_related import read_related
@@ -47,6 +48,7 @@ TABLE = Table(
         "--projects": windowed(),
         "--boards": windowed(options=("--project", "--name")),
         "--sprints": windowed("board", NUMERIC, ("--state",)),
+        "--permissions": Form("project", PROJECT),
     },
     {
         **FILTERS,
@@ -57,6 +59,17 @@ TABLE = Table(
         "--state": choice("active", "future", "closed"),
     },
 )
+
+
+def permissions(client, expected: str, operation: dict) -> dict:
+    project = operation["project"]
+    found = client.get("rest/api/2/mypermissions", {"projectKey": project})
+    granted = found.get("permissions") if isinstance(found, dict) else None
+    if not isinstance(granted, dict):
+        raise ValueError("RESPONSE_INVALID")
+    have = {name: value.get("havePermission") is True for name, value in granted.items()}
+    result = {"result": SUCCESS["jira-read"], "user": expected, "operation": "permissions"}
+    return dict(result, project=project, permissions=have)
 
 
 def read(client, expected: str, operation: dict) -> dict:
@@ -70,4 +83,4 @@ def read(client, expected: str, operation: dict) -> dict:
         return read_issue(client, expected, operation["key"])
     if mode == "issues":
         return read_issues(client, expected, operation["keys"])
-    return discover(client, expected, operation)
+    return (permissions if mode == "permissions" else discover)(client, expected, operation)

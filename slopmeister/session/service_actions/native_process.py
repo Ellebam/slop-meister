@@ -24,6 +24,7 @@ DESCRIPTOR_SIZE = 8
 DESCRIPTOR_KIND_OFFSET = 4
 KERN_PROCARGS2 = (1, 49)
 NATIVE_ERROR = "NATIVE_APPROVAL_REQUIRED"
+PTRACE_SCOPE = Path("/proc/sys/kernel/yama/ptrace_scope")
 IN_OPEN = 0x20
 WATCH_BUFFER = 4096
 PEER_CREDENTIALS = struct.Struct("3i")
@@ -136,6 +137,22 @@ def require_sealed(watch: int | None) -> None:
         return
     if opened:
         raise ValueError(NATIVE_ERROR)
+
+
+def require_untraced() -> None:
+    """Refuse a kernel that lets a process of the same account take the client's input.
+
+    At scope 0, or without Yama, such a process copies the descriptor from the client. That
+    raises no open for the watch to report, and it reaches a socket as well as a pipe.
+    """
+    if sys.platform != "linux":
+        return
+    try:
+        restricted = int(PTRACE_SCOPE.read_text()) > 0
+    except OSError, ValueError:
+        restricted = False
+    if not restricted:
+        raise ValueError(f"{NATIVE_ERROR}: ptrace")
 
 
 def owned_socket(parent: int) -> bool:

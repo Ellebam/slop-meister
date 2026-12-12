@@ -110,14 +110,12 @@ def require_provider(env: Mapping[str, str]) -> list[str]:
 def permission(unattended: bool) -> dict:
     """The rendered map asks first. An ask shows a menu, so an opted-in session keeps none.
 
-    GitLab can return a secret value to a read, so its asked API calls are refused there, and
-    the agent judges every other asked command, as for Claude in bypass mode.
+    The rendered deny rules remain in both modes.
     """
     rules = json.loads(PERMISSION.read_text())
     if unattended:
         rules["bash"] = {
-            form: ("deny" if form.startswith("glab api") else "allow") if value == "ask" else value
-            for form, value in rules["bash"].items()
+            form: "allow" if value == "ask" else value for form, value in rules["bash"].items()
         }
     return rules
 
@@ -151,12 +149,17 @@ def _json(store: Store, *args: str, empty: object = None) -> object:
 
 def sessions(store: Store) -> list[dict]:
     listed = _json(store, "session", "list", "--format", "json", empty=[])
+    if not isinstance(listed, list):
+        raise Blocked("no native evidence", "expected a session list", "check session list")
     real = os.path.realpath(store.directory)
     return [row for row in listed if isinstance(row, dict) and row.get("directory") == real]
 
 
 def export(store: Store, session: str) -> dict:
-    return _json(store, "export", session)
+    data = _json(store, "export", session)
+    if not isinstance(data, dict):
+        raise Blocked("no native evidence", "expected a session object", "check export")
+    return data
 
 
 def first_prompt(exported: dict) -> str | None:

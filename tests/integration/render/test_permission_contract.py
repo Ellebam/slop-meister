@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from slopmeister.agy.rules import agy_path_denies, agy_token_denies
-from slopmeister.render.settings import permission_contract
+from slopmeister.agy.rules import agy_path_denies, agy_settings, agy_token_denies
+from slopmeister.render.settings import _claude_settings, _opencode_map, permission_contract
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -64,34 +64,50 @@ def test_every_contract_entry_has_its_agy_rendering():
     agy = json.loads((ROOT / "dist/agy/settings.json").read_text())["permissions"]
     allow, deny = set(agy["allow"]), set(agy["deny"])
     tokens = 0
+    github_reads = tuple(
+        entry["prefix"]
+        for entry in contract["command"]
+        if entry["prefix"].startswith("gh api ") and entry["prefix"].endswith(" GET")
+    )
     for entry in contract["command"]:
         rule = f"command({entry['prefix']})"
-        refused = (
-            entry["decision"] == "deny"
-            or entry["prefix"] in contract["exact"]
-            or entry.get("terminal_input")
-            or entry["prefix"].startswith("glab api")
-        )
+        refused = entry["decision"] == "deny" or bool(entry.get("terminal_input"))
         assert rule in (deny if refused else allow) and rule not in (allow if refused else deny)
-        get_prefixes = (
-            ("gh api --method GET", "gh api -X GET") if entry["prefix"] == "gh api" else ()
-        )
-        token_denies = [] if refused else agy_token_denies(entry, get_prefixes)
+        except_reads = github_reads if entry["prefix"] == "gh api" else ()
+        token_denies = [] if refused else agy_token_denies(entry, except_reads)
         assert set(token_denies) <= deny
         tokens += len(token_denies)
-    # GitHub GET reads run with their method tokens refused, GitLab stays refused like Codex.
-    assert {"command(gh api --method GET)", "command(gh api -X GET)"} <= allow
-    assert {"command(glab api --method GET)", "command(glab api -X GET)"} <= deny
+    # GitHub and GitLab GET reads, op desktop and allow_unless prefixes run on agent judgment,
+    # while branch-policy bypasses, GitHub API write flags and GitLab secret routes stay denied.
+    assert {
+        "command(gh api --method GET)",
+        "command(gh api -X GET)",
+        "command(op desktop)",
+        "command(glab ci get)",
+    } <= allow
+    assert {
+        "command(glab api)",
+        "command(glab api --method GET)",
+        "command(glab api -X GET)",
+    } <= allow
+    assert {
+        "command(glab api *variables*)",
+        "command(glab api *%7*)",
+        "command(glab ci get --with-variables*)",
+        "command(glab ci get * --with-variables*)",
+        "command(gh pr merge --admin*)",
+        "command(az repos pr update --status completed --b*)",
+    } <= deny
     for entry in contract["service_action"]:
         assert f"command(regex:.*/service-actions/{entry['action']}/entry\\.py)" in deny
     for entry in contract["self_release"]:
         words = ["regex:.*/bin/slopmeister", *entry["prefix"].split()]
         rule = f"command({' '.join(words)})"
         assert rule in (deny if entry["decision"] == "deny" else allow)
-    assert "command(apply_patch)" in deny
+    assert "command(apply_patch)" not in deny
     assert agy["allow"][:2] == ["command(*)", "read_url(*)"]
     kinds = ("command", "service_action", "self_release")
-    assert len(allow) + len(deny) == 3 + tokens + sum(len(contract[kind]) for kind in kinds)
+    assert len(allow) + len(deny) == 2 + tokens + sum(len(contract[kind]) for kind in kinds)
 
 
 def test_agy_launch_refuses_writes_to_private_memory_and_protected_folders(tmp_path):
@@ -264,3 +280,39 @@ def test_private_memory_folders_stay_plain_home_paths(tmp_path, folder):
     source.write_text(text.replace('"~/.codex/memories"', json.dumps(folder), 1))
     with pytest.raises(ValueError, match="unsupported private memory folder"):
         permission_contract(source)
+
+
+def test_glab_api_secret_token_denies_render_across_all_tools():
+    """Bug: glab api secret-token denies disappear from a tool render or lose OpenCode ordering."""
+    contract = permission_contract(ROOT / "src/permissions.toml")
+    claude = _claude_settings(ROOT / "src/claude/settings.json", contract)["permissions"]
+    assert {
+        "Bash(glab api *variables*)",
+        "Bash(glab api *%7*)",
+        "Bash(glab ci get --with-variables*)",
+        "Bash(glab ci get * --with-variables*)",
+        "Bash(glab pipeline get --with-variables*)",
+    } <= set(claude["deny"])
+    assert "Bash(glab api -X GET -F*)" in claude["ask"] and "Bash(glab api)" not in claude["deny"]
+    agy = agy_settings(contract)["permissions"]
+    assert {"command(glab api)", "command(glab ci get)"} <= set(agy["allow"])
+    assert {
+        "command(glab api *variables*)",
+        "command(glab api *%7*)",
+        "command(glab ci get --with-variables*)",
+        "command(gh pr merge --admin*)",
+        "command(az repos pr update --status completed --b*)",
+    } <= set(agy["deny"])
+    assert "command(apply_patch)" not in agy["deny"]
+    opencode = _opencode_map(contract["command"], contract.get("service_action", []))["bash"]
+    keys = list(opencode)
+    assert opencode["glab api --method GET *"] == "ask"
+    assert opencode["glab ci get *"] == "allow"
+    for deny_key, allow_key in (
+        ("glab api *variables*", "glab api --method GET *"),
+        ("glab api *%7*", "glab api -X GET *"),
+        ("glab ci get --with-variables*", "glab ci get *"),
+        ("gh pr merge --admin*", "gh pr merge *"),
+        ("az repos pr update --status completed --b*", "az repos pr update --status completed *"),
+    ):
+        assert opencode[deny_key] == "deny" and keys.index(deny_key) > keys.index(allow_key)

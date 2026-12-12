@@ -22,22 +22,19 @@ GUARD = {
 
 
 def agy_refused(contract: dict, entry: dict) -> bool:
-    """agy has no menus and no role rules. So an agy worker refuses what only an order, a role
-    or a review clears: a deny, an exact secret route, terminal input and every GitLab API call,
-    which can return a secret, as a prepared Codex worker does. An allow_unless or ask_when
-    prefix runs, and only its token forms are refused, see agy_token_denies."""
-    return (
-        entry["decision"] == "deny"
-        or entry["prefix"] in contract["exact"]
-        or bool(entry.get("terminal_input"))
-        or entry["prefix"].startswith("glab api")
-    )
+    """agy has no menus and no role rules. So an agy worker refuses direct `deny` entries and
+    `terminal_input` (lifted inside bot homes by `agy_guard`). Other `needs_intent` prefixes,
+    including `op desktop`, `gh api` and `glab api`, run on agent judgment, while token denies
+    refuse branch-protection bypasses, unreviewed GitHub API writes and GitLab secret routes."""
+    del contract
+    return entry["decision"] == "deny" or bool(entry.get("terminal_input"))
 
 
 def agy_token_denies(entry: dict, except_prefixes: tuple[str, ...] = ()) -> list[str]:
-    """The guard hook finds a token anywhere after the prefix, like Claude's ask forms."""
+    """The guard hook finds a restricted token anywhere after the prefix, covering `allow_unless`,
+    `ask_when`, `refuse_without_review` and `deny_tokens`."""
     tokens = entry.get("allow_unless", entry.get("ask_when", []))
-    tokens = tokens + entry.get("refuse_without_review", [])
+    tokens = tokens + entry.get("refuse_without_review", []) + entry.get("deny_tokens", [])
     prefix = entry["prefix"]
     if except_prefixes:
         # Agy denies always win. Let each explicit GET entry decide its own flags.
@@ -59,8 +56,9 @@ def agy_settings(contract: dict) -> dict:
     so the guard hook enforces the command denies of the global file and allows the rest.
     Like Claude and Codex workers, launched sessions run without menus or a sandbox, so other
     commands and web reads are allowed and the agent judges a needs_intent command under the
-    agreement. The feedback survey is off, because the operator sends Google no more data than
-    agy needs to work."""
+    agreement. Private-memory `apply_patch` writes are refused per-target by `agy_guard` via
+    `memory_guard`, matching Codex instead of blanket-denying `apply_patch`. The feedback survey
+    is off, because the operator sends Google no more data than agy needs to work."""
     allow, deny = ["command(*)", "read_url(*)"], []
     github_reads = tuple(
         entry["prefix"]
@@ -77,11 +75,9 @@ def agy_settings(contract: dict) -> dict:
             )
     for entry in contract["self_release"]:
         # The fixed entry runs by its absolute path, one regex word per command word.
-        words = ["regex:.*/bin/slopmeister", *map(re.escape, entry["prefix"].split())]
+        words = ["regex:.*/bin/slopmeister", *(re.escape(part) for part in entry["prefix"].split())]
         rules = deny if entry["decision"] == "deny" else allow
         rules.append(f"command({' '.join(words).replace(chr(92) + '-', '-')})")
-    # A shell apply_patch reaches the private memory folders past the write_file denies.
-    deny.append("command(apply_patch)")
     for entry in contract.get("service_action", []):
         # One regex word matches one command word, here an entry point called by its path.
         path = re.escape(f"/service-actions/{entry['action']}/entry.py").replace("\\-", "-")
@@ -109,11 +105,12 @@ def agy_home_denies(contract: dict, home: Path) -> list[str]:
 
 
 def agy_path_denies(contract: dict, home: Path, workspace: Path) -> list[str]:
-    """A launch also refuses the fixed entry folders that the installer protects from Claude
-    edits."""
+    """A launch also adds advisory write_file denies for the fixed skill and service-action
+    folders that the installer locks read-only and protects from Claude edits."""
     roots = [
         workspace / native / "skills" / name
         for native in (".agents", ".claude")
         for name in ("ci-rerun", "deliver")
     ]
+    roots += [workspace / native / "service-actions" for native in (".codex", ".claude")]
     return agy_home_denies(contract, home) + [f"write_file({root})" for root in roots]

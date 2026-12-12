@@ -12,11 +12,13 @@ from slopmeister.agy import native
 from slopmeister.agy.rules import GUARD, agy_path_denies
 from slopmeister.install.models import PayloadContext
 from slopmeister.install.payload import permission_paragraph
+from slopmeister.install.prepare import AGY_TOTAL_LIMIT
 from slopmeister.install.roles import BYPASS, TERMINAL_INPUT
+from slopmeister.install.service_actions import planned_agreement
 from slopmeister.launch import model
 from slopmeister.launch.model import BROKER_MARK, NOTICE_VARIABLE, Delivery, Launch, Stop, shq
 from slopmeister.launch.target import foreign_found, gated_commands
-from slopmeister.paths import DIST, ROOT, plot_declarations
+from slopmeister.paths import DIST, ROOT, plot_declarations, session_root
 from slopmeister.plots import acceptance, load_all
 from slopmeister.removal import SCRATCH
 from slopmeister.render.settings import permission_contract
@@ -27,8 +29,9 @@ from slopmeister.workstation.rules import status as policy_status
 
 SETTINGS = DIST / "agy/settings.json"
 SESSION_POLL = 60
-# agy cuts one rules file above this size, so a longer agreement would lose its last rules.
-RULES_LIMIT = 24_000
+# agy cuts one rules file above 24,000 bytes; prepare.py writes a .agents/AGENTS.md continuation
+# when AGENTS.md exceeds that limit, up to the combined budget proved on agy.
+RULES_TOTAL_LIMIT = AGY_TOTAL_LIMIT
 # agy would load these as rules or skills beside the agreement the launcher installs.
 FOREIGN = ("GEMINI.md", ".agent", "_agents", "_agent")
 DOCS = "see docs/agy.md"
@@ -36,12 +39,20 @@ DOCS = "see docs/agy.md"
 PROBE = "slopmeister-agy-guard-probe"
 
 
+def _workspace_path(launch: Launch) -> Path:
+    name = getattr(launch, "name", "")
+    if launch.directory:
+        return Path(os.path.abspath(session_root() / name))
+    repo = getattr(launch, "repo", None) or Path.cwd()
+    return Path(os.path.abspath(repo / ".worktrees" / name))
+
+
 def _agreement_size(launch: Launch) -> int:
-    """The installed AGENTS.md: the plot render, the permission paragraph and the role texts,
-    as slopmeister/install/prepare.py joins them for a session that is no proof or weekly run
-    and has no service actions."""
+    """The installed AGENTS.md: the plot render, the permission paragraph, the role texts and
+    any compact service-action section, as slopmeister/install/prepare.py joins them."""
     data = load_all(plot_declarations()).get(launch.plot, {})
-    repository = data.get("target", {}).get("repository", {})
+    target = data.get("target", {})
+    repository = target.get("repository", {})
     permission = "-" if launch.directory else repository.get("commit", "-")
     shipping = "deny" if launch.directory else repository.get("shipping", "deny")
     context = PayloadContext(
@@ -50,7 +61,11 @@ def _agreement_size(launch: Launch) -> int:
     # require() admits only an unattended plot, whose agreement carries the bypass role.
     roles = TERMINAL_INPUT + "\n" + BYPASS
     render = (DIST / "codex/plots" / f"{launch.plot}.md").read_bytes().rstrip(b"\n")
-    return len(render + b"\n\n" + permission_paragraph(context) + b"\n" + roles.encode() + b"\n")
+    content = render + b"\n\n" + permission_paragraph(context) + b"\n" + roles.encode() + b"\n"
+    actions = target.get("service_actions", [])
+    if actions:
+        content += b"\n" + planned_agreement(_workspace_path(launch), actions).encode()
+    return len(content)
 
 
 def require(launch: Launch) -> None:
@@ -62,16 +77,11 @@ def require(launch: Launch) -> None:
             f"plot '{launch.plot}' does not set target.unattended = true, and agy cannot ask "
             f"before a command; use Claude or Codex, {DOCS}"
         )
-    if target.get("service_actions"):
-        raise model.die(
-            f"plot '{launch.plot}' uses service actions, which agy does not support yet; "
-            f"use Claude or Codex, {DOCS}"
-        )
     size = _agreement_size(launch)
-    if size > RULES_LIMIT:
+    if size > RULES_TOTAL_LIMIT:
         raise model.die(
-            f"plot '{launch.plot}' gives a {size}-byte agreement and agy reads only "
-            f"{RULES_LIMIT} bytes of one rules file; use Claude or Codex, {DOCS}"
+            f"plot '{launch.plot}' gives a {size}-byte agreement and agy reads at most "
+            f"{RULES_TOTAL_LIMIT} bytes across its agreement files; use Claude or Codex, {DOCS}"
         )
     # A user-level true is inherited over the launch's false, so the worker could spend credits.
     user = native.store(Path.home()) / "settings.json"
@@ -97,12 +107,16 @@ def git_denies(launch: Launch) -> list[str]:
 def _guard_answer(cwd: Path, session: list[str]) -> dict:
     """Run the installed hook on the probe as agy runs it."""
     hook = GUARD["PreToolUse"][0]["hooks"][0]
+    assert isinstance(hook, dict)
+    command = hook["command"]
+    timeout = hook["timeout"]
+    assert isinstance(command, str) and isinstance(timeout, int | float)
     event = json.dumps({"toolCall": {"args": {"CommandLine": PROBE}}, "cwd": str(cwd)})
     env = {**os.environ, "SLOPMEISTER_AGY_DENY": json.dumps(session)}
     try:
         done = subprocess.run(
-            [os.path.expanduser(word) for word in hook["command"].split()],
-            input=event, env=env, capture_output=True, text=True, timeout=hook["timeout"],
+            [os.path.expanduser(word) for word in command.split()],
+            input=event, env=env, capture_output=True, text=True, timeout=timeout,
         )  # fmt: skip
         answer = json.loads(done.stdout)
     except OSError, ValueError, subprocess.TimeoutExpired:
@@ -184,14 +198,29 @@ def resume(launch: Launch, session: str) -> str:
 
 
 def pids(launch: Launch) -> list[int]:
-    found = []
-    for pid in occupants.matching("agy", exact=True):
-        text = occupants.process_text(pid, "args=")
-        if text is None or occupants.AGY_HELPER_ARGS.search(text):
-            continue
-        if occupants.cwd(pid) == os.path.realpath(launch.wt):
-            found.append(pid)
-    return found
+    candidates = occupants.matching("agy", exact=True)
+    if not candidates:
+        return []
+    args_map = occupants.args_by_pid(candidates)
+    non_helpers = []
+    for pid in candidates:
+        text = args_map.get(pid)
+        if not text:
+            text = occupants.process_text(pid, "args=")
+        if text and not occupants.AGY_HELPER_ARGS.search(text):
+            non_helpers.append(pid)
+    if not non_helpers:
+        return []
+    target_cwd = os.path.realpath(launch.wt)
+    cwds = occupants.cwds_by_pid(non_helpers)
+    matched = []
+    for pid in non_helpers:
+        location = cwds.get(pid)
+        if not location:
+            location = occupants.cwd(pid)
+        if location == target_cwd:
+            matched.append(pid)
+    return matched
 
 
 def evidence_path(launch: Launch) -> Path:
@@ -216,12 +245,13 @@ def _root() -> Path:
 
 def confirm(launch: Launch, delivery: Delivery, marker: float) -> None:
     last = "no agy conversation read yet"
-    for _ in range(SESSION_POLL):
+    for wait in (0.0, *model.poll_steps(SESSION_POLL)):
+        if wait:
+            model.pause(wait)
         try:
             found = native.find(_root(), launch.wt, launch.kickoff, marker)
         except native.Blocked as blocked:
             last = str(blocked)
-            model.pause(1)
             continue
         _write(evidence_path(launch), found, launch.kickoff)
         delivery.evidence, delivery.session = str(evidence_path(launch)), found["session"]

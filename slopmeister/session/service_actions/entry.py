@@ -13,6 +13,8 @@ from service_actions.supervisor import main
 
 from slopmeister.session import launch_identity
 
+SYSTEM_TEMP = "/private/tmp" if sys.platform == "darwin" else "/tmp"
+
 
 def _result_file(value: str):
     path = Path(value)
@@ -40,21 +42,29 @@ def _result_file(value: str):
 
 
 def _read(args: list[str], action: str) -> int:
-    """A read owns its result file and image folder, so one allowed command is the action."""
-    # Only a successful read keeps saved images, a failed or cancelled one leaves none behind.
-    files = tempfile.mkdtemp(prefix="slopmeister-asc.") if action == "asc-read" else None
-    status = 1
+    """A read owns its result folder, so one allowed command is the action."""
+    # An inherited TMPDIR can name another session's folder, so a read ignores it.
+    folder = tempfile.mkdtemp(prefix="slopmeister-read.", dir=SYSTEM_TEMP)
     try:
-        fd, path = tempfile.mkstemp(prefix="slopmeister-read.", suffix=".json")
+        files = (
+            tempfile.mkdtemp(prefix="slopmeister-asc.", dir=folder)
+            if action == "asc-read"
+            else None
+        )
+        fd, path = tempfile.mkstemp(prefix="result.", suffix=".json", dir=folder)
         with os.fdopen(fd, "w+", encoding="utf-8") as stream:
             with redirect_stdout(stream):
                 status = main(args, files)
             stream.seek(0)
             result = json.load(stream)["result"]
-    finally:
+        # Only a successful read keeps saved images.
         if files and (status or not os.listdir(files)):
             shutil.rmtree(files)
-    print(json.dumps({"result": result, "result_file": path}))
+        print(json.dumps({"result": result, "result_file": path}), flush=True)
+    except BaseException:
+        # A read whose result line never reached the caller leaves nobody who could find its folder.
+        shutil.rmtree(folder)
+        raise
     return status
 
 

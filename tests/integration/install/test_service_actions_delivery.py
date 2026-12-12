@@ -1,8 +1,10 @@
 """Selected service-action payloads carry native rules and fixed inputs."""
 
 import json
+from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -32,8 +34,13 @@ def test_standalone_consumer_imports_its_file_owner_without_the_checkout(tmp_pat
         text=True,
         timeout=15,
     )
+    summary = json.loads(result.stdout)
+    folder = Path(summary["result_file"]).parent
+    assert folder.parent == Path("/private/tmp" if sys.platform == "darwin" else "/tmp")
+    assert folder.name.startswith("slopmeister-read.")
+    shutil.rmtree(folder)
     assert result.returncode == 1 and result.stderr == ""
-    assert json.loads(result.stdout)["result"] == "ACTION_FAILED"
+    assert summary["result"] == "ACTION_FAILED"
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
@@ -43,6 +50,7 @@ def test_writer_binding_uses_the_executable_the_launcher_runs(tmp_path, monkeypa
     context = ActionContext(ROOT, "example", {}, tmp_path)
     binding = service_binding(context, "." + tool, "jira-write")
     expected = Launch("example", "probe", "repo", tool="codex").codex_bin
+    assert isinstance(binding, dict)
     assert binding["cli"] == (str(expected) if tool == "codex" else "/foreign/claude")
 
 
@@ -55,7 +63,10 @@ def test_read_is_allowed_only_on_its_exact_entry_in_both_tools(tmp_path):
         entry = context.workspace / native / "service-actions/jira-read/entry.py"
         assert json.dumps([str(entry)]) in rules
         assert "Bash(" + shlex.quote(str(entry)) + " *)" in permissions["allow"]
-        assert str(entry) in instructions and str(PYTHON) not in instructions
+        assert str(entry) in instructions[native] and str(PYTHON) not in instructions[native]
+        assert f"`{native}/service-actions/instructions.md`" in instructions[native]
+        other = ".claude" if native == ".codex" else ".codex"
+        assert f"{other}/service-actions/" not in instructions[native]
         content, mode = entries[native + "/service-actions/jira-read/entry.py"]
         assert content.startswith(f"#!{PYTHON} -EsS\n".encode()) and mode == 0o555
     assert not permissions["ask"]
@@ -70,8 +81,10 @@ def test_delivery_copies_no_token(tmp_path):
         assert prefix + "config.json" in entries
         assert entries[prefix + "config.json"][1] == 0o400
         assert prefix + "service_actions/supervisor.py" in entries
-    assert "jira-read" in instructions
+        assert "jira-read" in instructions[native]
     assert not any(name.endswith(".env") for name in entries)
+    # instructions.md is added by prepare.py for worker workspaces, not action_payload (bot_reads).
+    assert not any(name.endswith("instructions.md") for name in entries)
 
 
 @pytest.mark.parametrize("unsafe", ["permissions", "symlink"])
@@ -191,7 +204,7 @@ def test_direct_read_is_allowed_in_both_tools(tmp_path):
         assert str(PYTHON) not in rules
         assert json.dumps(command) in rules
         assert "Bash(" + shlex.join(command) + " *)" in permissions["allow"]
-        assert str(entry) in instructions
+        assert str(entry) in instructions[native]
         assert native + "/service-actions/jira-read/entry.py" in entries
     assert all('decision="allow"' in line for line in rules.splitlines())
 
@@ -205,5 +218,9 @@ def test_delivery_has_both_read_allow_rules_without_copying_a_token(tmp_path):
         assert entries[prefix + "config.json"][1] == 0o400
         assert prefix + "service_actions/supervisor.py" in entries
     assert 'decision="allow"' in entries[".codex/rules/service-actions.rules"][0].decode()
-    assert not permissions["ask"] and permissions["allow"] and "jira-read" in instructions
+    assert (
+        not permissions["ask"]
+        and permissions["allow"]
+        and all("jira-read" in instructions[native] for native in (".codex", ".claude"))
+    )
     assert not any(name.endswith(".env") for name in entries)

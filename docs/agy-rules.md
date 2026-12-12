@@ -5,12 +5,12 @@ How the render turns each kind of the [permission contract](permissions.md) into
 | Kind | agy rendering |
 |---|---|
 | `allow` | `command(<prefix>)` allow, beside `command(*)` and `read_url(*)`. |
-| `needs_intent` | `command(<prefix>)` allow under the agreement's order route. `glab api` prefixes are denied. |
+| `needs_intent` | `command(<prefix>)` allow under the agreement's order route. The guard denies known GitLab credential routes. |
 | `deny` | `command(<prefix>)` deny. |
 | `allow_unless` | `command(<prefix>)` allow, and each token form denied. |
 | `ask_when` | Like `allow_unless`. |
 | `refuse_without_review` | Denies the listed flags in agy and OpenCode. |
-| `exact` | Denied. |
+| `exact` | Requires the exact operator order. |
 | `terminal_input` | Denied, see [bot homes](agy.md#global-settings). |
 | `remote_write` | No change, because the launcher refuses agy proof sessions. |
 | `service_action` | `command(regex:.*/service-actions/<action>/entry\.py)` deny. The launcher refuses such plots. |

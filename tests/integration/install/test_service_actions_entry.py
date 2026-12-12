@@ -14,6 +14,37 @@ from tests.integration.install.helpers import ROOT, copy_file_owner, profile
 
 SOURCE = ROOT / "slopmeister/session/service_actions"
 PYTHON = (sys.executable, "-E", "-s", "-S")
+SYSTEM_TEMP = Path("/private/tmp" if sys.platform == "darwin" else "/tmp")
+PRINTED: list[Path] = []
+
+
+@pytest.fixture(autouse=True)
+def _remove_printed_read_folders():
+    """Reads write to the shared system root, so a test removes only the folders it printed."""
+    yield
+    while PRINTED:
+        folder = PRINTED.pop()
+        if (
+            folder.exists()
+            and folder.parent == SYSTEM_TEMP
+            and folder.name.startswith("slopmeister-read.")
+        ):
+            shutil.rmtree(folder)
+
+
+def _printed(stdout: str) -> Path:
+    folder = Path(json.loads(stdout)["result_file"]).parent
+    PRINTED.append(folder)
+    return folder
+
+
+def _stub(tmp_path, action, supervisor):
+    copy_file_owner(folder := tmp_path / action)
+    (folder / "service_actions").mkdir(parents=True)
+    shutil.copyfile(SOURCE / "entry.py", folder / "entry.py")
+    (folder / "service_actions/__init__.py").write_text("")
+    (folder / "service_actions/supervisor.py").write_text(supervisor)
+    return folder / "entry.py"
 
 
 def _read(entry, tmp_path, *selector):
@@ -27,7 +58,21 @@ def _read(entry, tmp_path, *selector):
         text=True,
         timeout=15,
     )
+    _printed(result.stdout)
     return result, json.loads(result.stdout)
+
+
+def test_read_ignores_an_inherited_tmpdir(tmp_path):
+    """Bug: a TMPDIR leaked from another session puts this field's read result in its folder."""
+    supervisor = (
+        'def main(argv, files):\n    print(\'{"result":"SYNTHETIC_PASS"}\')\n    return 0\n'
+    )
+    result, summary = _read(_stub(tmp_path, "jira-read", supervisor), tmp_path, "--issue", "T-7")
+    folder = Path(summary["result_file"]).parent
+    assert result.returncode == 0 and summary["result"] == "SYNTHETIC_PASS"
+    assert list((tmp_path / "scratch").iterdir()) == []
+    assert folder.parent == SYSTEM_TEMP and folder.name.startswith("slopmeister-read.")
+    assert folder.stat().st_uid == os.getuid() and folder.stat().st_mode & 0o777 == 0o700
 
 
 def test_read_keeps_selectors_literal_before_credentials(tmp_path):
@@ -94,24 +139,21 @@ def test_write_entry_refuses_unsafe_result_file_before_any_provider(tmp_path, un
 
 def test_read_captures_complete_large_result_without_tool_output(tmp_path):
     """Bug: a read truncates a 2 MiB result, leaks it to the tool window or shares its file."""
-    copy_file_owner(action := tmp_path / "jira-read")
-    package = action / "service_actions"
-    package.mkdir(parents=True)
-    shutil.copyfile(SOURCE / "entry.py", action / "entry.py")
-    (package / "__init__.py").write_text("")
-    (package / "supervisor.py").write_text(
+    entry = _stub(
+        tmp_path,
+        "jira-read",
         "import sys\n"
         "def main(argv, files):\n"
         '    prefix = b\'{"result":"SYNTHETIC_PASS","data":"\'\n'
         "    suffix = b'\"}\\n'\n"
         "    blob = prefix + b'x' * (2097152 - len(prefix) - len(suffix)) + suffix\n"
         "    sys.stdout.buffer.write(blob)\n"
-        "    return 0\n"
+        "    return 0\n",
     )
-    result, summary = _read(action / "entry.py", tmp_path, "--issue", "TEST-7")
+    result, summary = _read(entry, tmp_path, "--issue", "TEST-7")
     output = Path(summary["result_file"])
     assert result.returncode == 0 and result.stderr == "" and summary["result"] == "SYNTHETIC_PASS"
-    assert len(result.stdout) < 1024 and output.parent == tmp_path / "scratch"
+    assert len(result.stdout) < 1024 and output.parent.parent == SYSTEM_TEMP
     assert output.stat().st_size == 2097152 and output.stat().st_mode & 0o777 == 0o600
     assert json.loads(output.read_bytes())["result"] == "SYNTHETIC_PASS"
 
@@ -149,30 +191,35 @@ def test_rendered_result_directory_is_admitted_without_a_symlink_parent(tmp_path
     [("return 0", True), ("return 1", False), ("raise SystemExit(143)", False)],
 )
 def test_asc_images_survive_only_a_successful_read(tmp_path, ending, kept):
-    """Bug: a failed or cancelled read leaves partial screenshots in the session scratch."""
-    copy_file_owner(action := tmp_path / "asc-read")
-    package = action / "service_actions"
-    package.mkdir(parents=True)
-    shutil.copyfile(SOURCE / "entry.py", action / "entry.py")
-    (package / "__init__.py").write_text("")
-    (package / "supervisor.py").write_text(
+    """Bug: a failed or cancelled read leaves partial screenshots or an unnamed result behind."""
+    record = tmp_path / "files.txt"
+    entry = _stub(
+        tmp_path,
+        "asc-read",
         "import json, os, sys\n"
         "def main(argv, files):\n"
         "    assert os.stat(files).st_mode & 0o777 == 0o700\n"
+        f"    open({str(record)!r}, 'w').write(files)\n"
         "    open(os.path.join(files, 'feedback-01-1.png'), 'wb').close()\n"
         "    sys.stdout.write(json.dumps({'result': 'ASC_READ_PASS'}))\n"
-        f"    {ending}\n"
+        f"    {ending}\n",
     )
     scratch = tmp_path / "scratch"
     scratch.mkdir(mode=0o700)
     result = subprocess.run(
-        [*PYTHON, str(action / "entry.py"), "--feedback"],
+        [*PYTHON, str(entry), "--feedback"],
         env=dict(os.environ, TMPDIR=str(scratch)),
         capture_output=True,
         text=True,
         timeout=15,
     )
-    assert (result.returncode == 0) is kept
-    saved = [path.name for folder in scratch.glob("slopmeister-asc.*") for path in folder.iterdir()]
-    assert saved == (["feedback-01-1.png"] if kept else [])
-    assert len(list(scratch.glob("slopmeister-asc.*"))) == int(kept)
+    files = Path(record.read_text())
+    PRINTED.append(folder := files.parent)
+    cancelled = ending.startswith("raise")
+    assert (result.returncode == 0) is kept and (result.stdout == "") is cancelled
+    assert list(scratch.iterdir()) == [] and folder.parent == SYSTEM_TEMP
+    assert folder.exists() is not cancelled
+    if not cancelled:
+        assert Path(json.loads(result.stdout)["result_file"]).parent == folder
+    saved = sorted(path.name for path in files.iterdir()) if files.exists() else None
+    assert saved == (["feedback-01-1.png"] if kept else None)

@@ -7,7 +7,7 @@ import sys
 import tomllib
 
 from .constants import PYTHON, PYTHON_FLAGS
-from .native_process import NATIVE_ERROR
+from .native_process import NATIVE_ERROR, require_untraced
 from .native_process import (
     owned_pipe as _owned_pipe,
 )
@@ -18,10 +18,12 @@ from .native_process import (
     process as _process,
 )
 
+VERSIONS = "versions"
+
 
 def diagnostic(error: Exception) -> str:
     message = str(error)
-    if message == f"{NATIVE_ERROR}: client":
+    if message in (f"{NATIVE_ERROR}: client", f"{NATIVE_ERROR}: ptrace"):
         return message
     return f"{NATIVE_ERROR}: local"
 
@@ -133,9 +135,23 @@ def _codex_overrides(overrides: list[str], alias: str, servers: dict) -> None:
         raise ValueError(NATIVE_ERROR)
 
 
+def _client(executable: Path, cli: str) -> bool:
+    """Claude's installer keeps each version in one folder and moves its link at each update.
+
+    A worker started before an update still runs the earlier file, which the installer may
+    since have deleted, so any file in the folder the link points into counts as the client.
+    """
+    link = Path(cli)
+    target = link.resolve()
+    running = executable.resolve()
+    if running == target:
+        return True
+    return link.is_symlink() and target.parent.name == VERSIONS and running.parent == target.parent
+
+
 def _host(binding: dict, alias: str, pid: int) -> None:
     executable, argv, _ = _process(pid)
-    if not binding.get("cli") or executable.resolve() != Path(binding["cli"]).resolve():
+    if not binding.get("cli") or not _client(executable, binding["cli"]):
         raise ValueError(f"{NATIVE_ERROR}: client")
 
     if binding["tool"] == "claude":
@@ -155,6 +171,7 @@ def require_host(root: Path, binding: dict) -> None:
         if not owned(os.getppid()):
             raise ValueError(NATIVE_ERROR)
         _host(binding, root.name.replace("-", "_"), os.getppid())
+        require_untraced()
     except (OSError, KeyError, TypeError, UnicodeError, ValueError) as error:
         raise ValueError(diagnostic(error)) from None
 

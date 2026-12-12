@@ -15,7 +15,7 @@ The target sends the token through masked `op run` to `glab auth login --stdin`.
 
 ## Read
 
-Name projects with `-R <host>/<group>/<project>`. Group reads use `GITLAB_HOST=<host>` and `--group <group>`. Add `-F json` to `issue` and `mr` for JSON. Use these named reads when they provide the requested result. Write an API-only repository or tracker read inside the project's checkout as `glab api -X GET <endpoint>` with the query in the URL. Claude runs that form by [rule](permissions.md). A read from another host, or from outside a checkout of that host, is written as `glab api --method GET --hostname <host> <endpoint>` and runs by the same rule. A typed field, `-F`, or a credential endpoint asks the operator. The read request supplies task authority without a separate write order. GET alone does not make an endpoint safe. [`glab api`](https://docs.gitlab.com/cli/api/) has no `--jq`, so pipe its JSON to `jq`.
+Name projects with `-R <host>/<group>/<project>`. Group reads use `GITLAB_HOST=<host>` and `--group <group>`. Add `-F json` to `issue` and `mr` for JSON. Use these named reads when they provide the requested result. Write an API-only repository or tracker read inside the project's checkout as `glab api -X GET <endpoint>` with the query in the URL. Claude reviews the request under the [permission rules](permissions.md). GitLab API credential routes are denied, including in unattended plots. A read from another host, or from outside a checkout of that host, is written as `glab api --method GET --hostname <host> <endpoint>` and runs by the same rule. In ask-first mode a typed field (`-F`) asks the operator. A known credential endpoint is denied. The read request supplies task authority without a separate write order. GET alone does not make an endpoint safe. [`glab api`](https://docs.gitlab.com/cli/api/) has no `--jq`, so pipe its JSON to `jq`.
 
 | Command | Expected output, exit 0 |
 |---|---|
@@ -47,7 +47,7 @@ Save the exact comment or replacement description in a file and show its content
 
 Before requesting a description replacement, read it with allowed `glab issue view <iid> -F json -R <host>/<group>/<project>` or `glab mr view <iid> -F json -R <host>/<group>/<project>`. Show the replacement and removals. After the order, repeat that `view` read immediately before writing to confirm it is unchanged. A changed target, text or live state needs a new order. Prefer `view` for the initial inspection. Explicit GET reads run by rule as [permissions](permissions.md) describes.
 
-In an unattended plot, Codex, OpenCode and agy refuse every `glab api` call, as [permissions](permissions.md) describes. There only a Claude session runs the table below, and another session hands the ordered write to the operator.
+In unattended plots the operator’s order still determines which writes are in scope. All tools keep the [credential route denies](permissions.md).
 
 Here `<host>` has an existing login. `<project-id>` is numeric, `<iid>` is the project-local issue or merge request number, `<note-id>` is the returned comment ID and `<discussion-id>` is the existing thread ID. The examples use the [notes](https://docs.gitlab.com/api/notes/), [discussions](https://docs.gitlab.com/api/discussions/), [issues](https://docs.gitlab.com/api/issues/) and [merge requests](https://docs.gitlab.com/api/merge_requests/) APIs. The [issue links REST API](https://docs.gitlab.com/api/issue_links/) has no update endpoint. Changing a relationship requires deletion and creation, both covered by the operator's order.
 

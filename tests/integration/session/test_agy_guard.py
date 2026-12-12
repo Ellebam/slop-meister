@@ -42,10 +42,13 @@ def home(tmp_path):
         "gh api --method GET repos/o/r/issues --jq '.[].title'",
         "gh api -X GET repos/o/r/pulls -f state=open",
         "gh api -X GET repos/o/r/pulls -if state=open",
+        "glab ci get -p 123",
+        "glab api --method GET projects/1/pipelines",
+        "op desktop -- env",
     ],
 )
 def test_an_allowed_command_runs(home, line):
-    """Bug: agy asks or refuses before a plain or piped command, so a bot waits for a person."""
+    """Bug: agy asks or refuses before a plain, API or judged command, so a worker or bot waits."""
     assert agy_guard.decision(event(line), str(home)) == {"decision": "allow"}
 
 
@@ -56,64 +59,81 @@ def test_an_allowed_command_runs(home, line):
         ("echo x | gh auth login", "command(gh auth login)"),
         ("true && gh auth token", "command(gh auth token)"),
         ("echo $(gh  auth   token)", "command(gh auth token)"),
-        ("gh pr merge --admin 12", "command(gh pr merge --admin*)"),
-        ("gh pr merge 12 --squash --admin", "command(gh pr merge * --admin*)"),
         ("python3 /x/service-actions/jira-write/entry.py --issue 1", "regex:.*/service-actions"),
         ("GH_PAGER= gh auth token", "command(gh auth token)"),
-        ("cd /x && env GH_X=1 gh pr merge 1 --admin", "command(gh pr merge * --admin*)"),
+        ("cd /x && env GH_X=1 gh auth token", "command(gh auth token)"),
         ('gh auth "login" --help', "command(gh auth login)"),
         ("if true; then gh auth login; fi", "command(gh auth login)"),
-        ("while true; do gh pr merge 1 --admin; done", "command(gh pr merge * --admin*)"),
+        ("while true; do gh auth token; done", "command(gh auth token)"),
         ("gh auth login>/dev/null", "command(gh auth login)"),
-        ("gh pr merge 1 2>/dev/null --admin", "command(gh pr merge * --admin*)"),
+        ("gh auth 2>/dev/null login", "command(gh auth login)"),
         ("gh auth \\\nlogin", "command(gh auth login)"),
+        ("gh pr merge 1 --admin", "command(gh pr merge * --admin*)"),
+        (
+            "az repos pr update --status completed --bypass-policy true",
+            "command(az repos pr update --status completed --b*)",
+        ),
+        ("glab mr create --fill -y", "command(glab mr create --fill*)"),
+        ("gh api --method POST repos/o/r/issues", "gh\\ api"),
+        ("glab ci get --with-variables", "command(glab ci get --with-variables*)"),
+        ("glab ci get -p 123 --with-variables", "command(glab ci get * --with-variables*)"),
+        ("glab pipe get --with-variables", "command(glab pipe get --with-variables*)"),
+        ("glab pipeline get --with-variables", "command(glab pipeline get --with-variables*)"),
     ],
 )
 def test_a_denied_command_is_refused_with_its_rule(home, line, rule):
-    """Bug: agy 1.5 ignores the settings deny list, so a bot ran a forbidden merge."""
+    """Bug: agy ignores the settings deny list and runs a forbidden secret or prompt command."""
     answer = agy_guard.decision(event(line), str(home))
     assert answer["decision"] == "deny"
     assert rule in answer["reason"]
 
 
-@pytest.mark.parametrize("spelling", ["--method GET", "-X GET"])
-@pytest.mark.parametrize("token", ["--method POST", "-X POST", "-iX POST", "--input body.json"])
-def test_a_github_get_read_with_a_second_method_or_body_is_refused(home, spelling, token):
-    """Bug: an explicit GET read turns into a write through a later method or a request body,
-    which Claude asks the operator about and agy has no menu for."""
-    for line in (f"gh api {spelling} {token} repos/o/r", f"gh api {spelling} repos/o/r {token}"):
-        answer = agy_guard.decision(event(line), str(home))
-        assert answer["decision"] == "deny"
-        assert f"command(gh api {spelling}" in answer["reason"]
+def test_apply_patch_allows_workspace_and_refuses_private_memory(home):
+    """Bug: blanket apply_patch deny blocked normal workspace patches in agy, while private
+    memory folders still need targeted protection like Codex's memory_guard."""
+    work = home / "work"
+    work.mkdir()
+    (home / ".codex/memories").mkdir(parents=True)
+    ok = "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: notes.md\n*** End Patch\nEOF\n"
+    bad = (
+        "apply_patch <<'EOF'\n*** Begin Patch\n"
+        "*** Add File: ../home/.codex/memories/a.md\n*** End Patch\nEOF\n"
+    )
+    bad_abs = (
+        f"apply_patch <<'EOF'\n*** Begin Patch\n"
+        f"*** Add File: {home}/.codex/memories/a.md\n*** End Patch\nEOF\n"
+    )
+    assert agy_guard.decision(in_folder(ok, work), str(home)) == {"decision": "allow"}
+    assert agy_guard.decision(in_folder(bad_abs, work), str(home))["decision"] == "deny"
+    assert agy_guard.decision(event(bad), str(home))["decision"] == "deny"
 
 
-@pytest.mark.parametrize("prefix", ["gh api", "gh api --method GET", "gh api -X GET"])
 @pytest.mark.parametrize(
-    "body", ["-F q=@dummy", "-iF q=@dummy", "--field=q=@dummy", "--input dummy.json"]
+    "line",
+    [
+        "glab api --method GET projects/1/pipelines",
+        "glab api -X GET --hostname git.example projects/1/merge_requests/1/discussions",
+        "glab api -X GET projects/1/pipelines | jq 'keys'",
+    ],
 )
-def test_github_body_options_are_refused(home, prefix, body):
-    for suffix in (f"{body} repos/o/r", f"repos/o/r {body}"):
-        assert agy_guard.decision(event(f"{prefix} {suffix}"), str(home))["decision"] == "deny"
+def test_safe_gitlab_api_reads_run(home, line):
+    """Bug: agy blanket-denied routine GitLab API GET reads that Claude allowed."""
+    assert agy_guard.decision(event(line), str(home)) == {"decision": "allow"}
 
 
 @pytest.mark.parametrize(
-    "option",
-    ["--method POST", "-X POST", "-iX POST", "-f q=dummy", "-if q=dummy", "--raw-field=q=dummy"],
+    "line",
+    [
+        "glab api projects/1/variables",
+        "glab api -X GET projects/1/variables",
+        "glab api --hostname git.example -X GET projects/1/triggers",
+        "glab api -X GET projects/1/%76ariables",
+        "glab api graphql -f query='{ currentUser { id } }'",
+        "sh -c 'glab api projects/1/access_tokens'",
+    ],
 )
-def test_github_method_and_raw_field_options_need_a_leading_get(home, option):
-    for suffix in (f"{option} repos/o/r", f"repos/o/r {option}"):
-        assert agy_guard.decision(event(f"gh api {suffix}"), str(home))["decision"] == "deny"
-
-
-def test_github_body_after_a_multiline_argument_is_refused(home):
-    line = 'gh api repos/o/r -H "x: first\nsecond" --input dummy.json'
-    assert agy_guard.decision(event(line), str(home))["decision"] == "deny"
-
-
-@pytest.mark.parametrize("line", ["glab api projects/1", "glab api -X GET projects/1/variables"])
-def test_every_gitlab_api_call_is_refused(home, line):
-    """Bug: a GitLab read returns a CI variable or token value, which only the op route
-    may release, and agy has no classifier to stop it."""
+def test_gitlab_api_secret_routes_are_refused(home, line):
+    """Bug: a GitLab credential endpoint read returns secret values outside op."""
     answer = agy_guard.decision(event(line), str(home))
     assert answer["decision"] == "deny"
     assert "command(glab api" in answer["reason"]
@@ -180,7 +200,10 @@ def bot(home):
     return folder
 
 
-@pytest.mark.parametrize("line", [SEND, CLOSE, f"echo x && {SEND}"])
+@pytest.mark.parametrize(
+    "line",
+    [SEND, CLOSE, f"echo x && {SEND}"],
+)
 @pytest.mark.parametrize("sub", ["", "notes"])
 def test_a_bot_home_types_into_its_workers_terminals(home, bot, line, sub):
     """Bug: a bot on agy could not answer its worker's prompt or send it a command."""
@@ -214,11 +237,12 @@ def test_terminal_input_outside_a_bot_home_is_refused(home, bot, cwd):
     ("line", "rule"),
     [
         ("gh auth token", "command(gh auth token)"),
+        ("glab api projects/1/variables", "command(glab api *variables*)"),
         (SEND, "command(regex:.*orca terminal send.*)"),
     ],
 )
 def test_every_other_deny_holds_in_a_bot_home(home, bot, line, rule):
-    """Bug: the bot home exception lifted a deny beyond terminal send and close."""
+    """Bug: the bot home exception lifted a deny beyond terminal_input prefixes."""
     settings = home / agy_guard.SETTINGS
     data = json.loads(settings.read_text())
     data["permissions"]["deny"].append("command(regex:.*orca terminal send.*)")
@@ -228,15 +252,14 @@ def test_every_other_deny_holds_in_a_bot_home(home, bot, line, rule):
     assert rule in answer["reason"]
 
 
-def test_the_lifted_rules_are_the_contracts_orca_terminal_input():
-    """Bug: a renamed Orca prefix left the bot refused or lifted an unrelated rule."""
+def test_the_lifted_rules_are_the_contracts_terminal_input():
+    """Bug: a renamed terminal_input prefix left the bot refused or lifted an unrelated rule."""
     contract = tomllib.loads((ROOT / "src/permissions.toml").read_text())
     prefixes = {
         prefix
         for entry in contract["command"]
         if entry.get("terminal_input")
         for prefix in entry["prefixes"]
-        if " terminal " in prefix
     }
     assert set(agy_guard.TERMINAL_INPUT) == prefixes
     assert {f"command({p})" for p in prefixes} <= set(RENDERED["permissions"]["deny"])

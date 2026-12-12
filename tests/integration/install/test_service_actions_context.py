@@ -8,7 +8,14 @@ import sys
 
 import pytest
 
-from slopmeister.session.service_actions import confluence, jira, process, wire
+from slopmeister.session.service_actions import (
+    confluence,
+    jira,
+    native_gate,
+    process,
+    provider,
+    wire,
+)
 from slopmeister.session.service_actions.constants import LIMIT
 from tests.integration.install.helpers import ROOT, consumer
 
@@ -27,6 +34,8 @@ from tests.integration.install.helpers import ROOT, consumer
         ("confluence-read", ["--spaces"], "spaces"),
         ("confluence-read", ["--pages-in-space", "~reader"], "pages-in-space"),
         ("confluence-read", ["--children", "123", "--limit", "10"], "children"),
+        ("jira-read", ["--permissions", "TEST"], "permissions"),
+        ("confluence-read", ["--permissions", "123"], "permissions"),
     ],
 )
 def test_context_selectors_reach_only_the_named_operation(
@@ -76,12 +85,22 @@ def test_context_selector_rejection_precedes_credential_resolution(
         module.fetch(args)
 
 
+@pytest.mark.parametrize("action,value", [("jira-write", "TEST"), ("confluence-write", "123")])
+def test_write_actions_no_longer_offer_the_permissions_probe(tmp_path, monkeypatch, action, value):
+    module, data, _ = consumer(tmp_path, monkeypatch)
+    data["action"] = action
+    with pytest.raises(ValueError, match="ARGUMENTS_NOT_SUPPORTED"):
+        module.operation(data, ["--permissions", value])
+
+
 class Client:
     def __init__(self, *responses):
         self.origin = "https://jira.example.invalid"
         self.responses = deque(responses)
+        self.calls = []
 
-    def get(self, _path, _query=None):
+    def get(self, path, query=None):
+        self.calls.append((path, query))
         return self.responses.popleft()
 
     def url(self, path, query=None):
@@ -139,6 +158,98 @@ def test_context_output_serializer_keeps_control_characters_and_checks_final_byt
     assert all(not 127 <= ord(char) <= 159 for char in encoded.decode())
     with pytest.raises(ValueError, match="ACTION_OUTPUT_LIMIT"):
         wire.encode({"body": "\x85" * (LIMIT // 3)})
+
+
+PROBES = {
+    "jira-read": (
+        "TEST",
+        [
+            {"name": "reader"},
+            {
+                "permissions": {
+                    "BROWSE_PROJECTS": {"havePermission": True},
+                    "EDIT_ISSUES": {"havePermission": False},
+                }
+            },
+        ],
+        [("rest/api/2/myself", None), ("rest/api/2/mypermissions", {"projectKey": "TEST"})],
+        {"project": "TEST", "permissions": {"BROWSE_PROJECTS": True, "EDIT_ISSUES": False}},
+    ),
+    "confluence-read": (
+        "123",
+        [
+            {"type": "known", "username": "reader"},
+            {
+                "operations": [
+                    {"operation": "update", "targetType": "page"},
+                    {"operation": "read", "targetType": "page"},
+                ]
+            },
+        ],
+        [("rest/api/user/current", None), ("rest/api/content/123", {"expand": "operations"})],
+        {"page": "123", "permissions": ["read:page", "update:page"]},
+    ),
+}
+
+
+@pytest.mark.parametrize("action", PROBES)
+def test_permissions_probe_runs_as_a_read_without_the_write_gate(tmp_path, monkeypatch, action):
+    value, responses, calls, expected = PROBES[action]
+    module, data, _ = consumer(tmp_path, monkeypatch)
+    data["action"] = action
+    del data["password_ref"], data["certificate_document"]
+    (tmp_path / "config.json").write_text(json.dumps(data))
+    monkeypatch.setattr(native_gate, "require_consumer", lambda *_: pytest.fail("write gate"))
+    # The fake client has no send method, so any write attempt fails the test.
+    client = Client(*responses)
+    monkeypatch.setattr(provider, "_client", lambda _data: client)
+    steps = []
+
+    def invoke(run):
+        steps.append(run.argv[1])
+        if run.argv[1] == "user":
+            identity = dict(id=data["account_id"], type="SERVICE_ACCOUNT", state="ACTIVE")
+            return json.dumps(identity).encode()
+        if run.argv[1] == "vault":
+            return json.dumps([dict(id=data["vault_id"], name=data["vault_name"])]).encode()
+        return wire.encode(provider.read(json.loads(run.payload)))
+
+    monkeypatch.setattr(module, "invoke", invoke)
+    result = json.loads(module.fetch(["--permissions", value]))
+    success = {"jira-read": "JIRA_CONTEXT_PASS", "confluence-read": "CONFLUENCE_FETCH_PASS"}
+    assert result == dict(expected, result=success[action], user="reader", operation="permissions")
+    assert steps == ["user", "vault", "run"]
+    assert client.calls == calls
+
+
+@pytest.mark.parametrize(
+    "module,identity,operation,answer",
+    [
+        *[
+            (jira, {"name": "reader"}, {"mode": "permissions", "project": "TEST"}, answer)
+            for answer in ([], {"permissions": []})
+        ],
+        *[
+            (
+                confluence,
+                {"type": "known", "username": "reader"},
+                {"mode": "permissions", "id": "123"},
+                answer,
+            )
+            for answer in (
+                [],
+                {"operations": {}},
+                {"operations": ["update"]},
+                {"operations": [{}]},
+                {"operations": [{"operation": "update", "targetType": ["page"]}]},
+                {"operations": [{"operation": "", "targetType": "page"}]},
+            )
+        ],
+    ],
+)
+def test_permissions_probe_refuses_a_malformed_provider_answer(module, identity, operation, answer):
+    with pytest.raises(ValueError, match="^RESPONSE_INVALID$"):
+        module.read(Client(identity, answer), "reader", operation)
 
 
 def _scenarios():
