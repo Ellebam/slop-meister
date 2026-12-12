@@ -11,6 +11,7 @@ import re
 import tempfile
 import tomllib
 
+from slopmeister import paths
 from slopmeister.review.config import load_config
 from slopmeister.review.prompt import ReviewTarget, build_review_prompt
 from slopmeister.review.schema import (
@@ -146,6 +147,33 @@ def _codex_command(
     ]
 
 
+def _claude_rules() -> str:
+    """The rendered deny list and classifier text, the rules restricted mode drops with the home.
+
+    They come from the checkout that runs the review, so a reviewed branch cannot weaken them.
+    Allow rules would skip the classifier and the reviewer runs no hooks, so neither goes along.
+    """
+    source = paths.DIST / "claude/settings.json"
+    try:
+        rendered = json.loads(source.read_text(encoding="utf-8"))
+        deny, guidance = rendered["permissions"]["deny"], rendered["autoMode"]["soft_deny"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise _no_rules(source) from error
+    for rules in (deny, guidance):
+        usable = isinstance(rules, list) and all(isinstance(r, str) and r.strip() for r in rules)
+        if not rules or not usable:
+            raise _no_rules(source)
+    return json.dumps({"permissions": {"deny": deny}, "autoMode": {"soft_deny": guidance}})
+
+
+def _no_rules(source: Path) -> CrossToolReviewError:
+    return CrossToolReviewError(
+        f"the Claude reviewer needs the deny list and classifier text from {source}, "
+        "run `bin/slopmeister render`",
+        category=ReviewErrorCategory.START_PRECONDITION,
+    )
+
+
 def _claude_command(settings: tuple[str, str], target: ReviewTarget) -> list[str]:
     model, effort = settings
     command = [
@@ -161,6 +189,8 @@ def _claude_command(settings: tuple[str, str], target: ReviewTarget) -> list[str
         "--tools",
         "Bash,Read,Grep,Glob",
         "--restricted",
+        "--settings",
+        _claude_rules(),
         "--strict-mcp-config",
         "--no-session-persistence",
         "--output-format",

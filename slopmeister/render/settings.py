@@ -197,7 +197,7 @@ def _opencode_map(commands: list, actions: list) -> dict:
 
 
 def _soft_deny(contract: dict) -> list:
-    # The restricted Claude reviewer still uses this policy through home installation.
+    # The restricted Claude reviewer skips home settings, its command passes this text itself.
     # Retire the installed rule by hash before replacing its classifier text.
     # APIs retain native review, but their read routes do not need a write order.
     # A prefix with a token list is decided by its rules and the read text below.

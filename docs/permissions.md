@@ -14,7 +14,7 @@
 
 Claude joins home and launch `autoMode.soft_deny` lists. Yes removes `"$defaults"` at home. Unattended launches omit it too. Either layer can restore built-ins such as Permission Grant. Ask-first launches and `task dispatch` supply it. Custom rules, managed rules, provider refusals, explicit asks and [service approvals](service-actions-native.md) can still block a request.
 
-The [restricted Claude reviewer](review-consent.md#give-the-reviewer-its-inputs) keeps Claude's built-in rules but does not load the deny entries from home settings. In tests the session's marked `op` wrapper refused a value read in plain, ask-first, unattended and restricted sessions.
+The [restricted Claude reviewer](review-consent.md#give-the-reviewer-its-inputs) keeps Claude's built-in rules and uses the deny rules and classifier guidance from the checkout that runs the review. It skips home settings. In tests the session's marked `op` wrapper refused a value read in plain, ask-first, unattended and restricted sessions.
 
 Denies cover reads outside `op`, such as `gh auth token`, `op` misuse, such as `op inject` or `op run --no-masking`, and `gh` or `glab` login. Workflow denies such as `AskUserQuestion` stay. Other actions reach the reviewer or the unattended agent. The 1Password desktop app still asks for `op desktop`. In an unattended plot where commit and shipping both allow, a raw `git push`, also a force push of the task branch, runs with no question.
 

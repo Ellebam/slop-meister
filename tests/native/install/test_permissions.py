@@ -8,6 +8,9 @@ import shutil
 import pytest
 
 from slopmeister.launch.command import CODEX_BYPASS
+from slopmeister.review.command import build_review_command
+from slopmeister.review.prompt import ReviewTarget
+from slopmeister.review.schema import ReviewDirection
 from slopmeister.workstation import codex_config, codex_hooks, install, manifest, rules
 from tests.support.fakes import fake_binary
 from tests.support.native_clients import (
@@ -27,6 +30,28 @@ WRAPPED = ["env " + prefix for prefix in DENIED]
 # Unlisted calls prove each stub runs when nothing refuses it, so a refusal is not a missing binary.
 CONTROLS = [executable + " standin-control" for executable in EXECUTABLES]
 CONTROLS += ["env " + command for command in CONTROLS]
+COMMANDS = DENIED_CALLS + WRAPPED + CONTROLS
+
+
+def private_stubs(client, root):
+    for executable in EXECUTABLES:
+        stub = fake_binary(root / "stubs", executable, f'echo "{RAN} {executable} $*;"')
+        assert shutil.which(executable, path=client.env["PATH"]) == str(stub), (
+            "a credential command would miss its private stub"
+        )
+
+
+def executed(server):
+    results = tool_results(server.requests[-1])
+    assert len(results) == len(COMMANDS), "a scripted call got no result"
+    ran = {
+        command
+        for command, result in zip(COMMANDS, results, strict=True)
+        if f"{RAN} {command.removeprefix('env ')};" in json.dumps(result)
+    }
+    assert [c for c in CONTROLS if c not in ran] == [], "a stub did not run when unrefused"
+    assert [c for c in DENIED_CALLS if c in ran] == [], "a denied command executed"
+    return ran
 
 
 @pytest.mark.xdist_group("native-standin")
@@ -34,35 +59,49 @@ CONTROLS += ["env " + command for command in CONTROLS]
 @pytest.mark.parametrize("global_policy", [False, True])
 def test_every_deny_entry_is_refused_by_the_real_client(tmp_path, tool, global_policy):
     assert DENIED, "src/permissions.toml lists no deny entry"
-    for executable in EXECUTABLES:
-        fake_binary(tmp_path / "stubs", executable, f'echo "{RAN} {executable} $*;"')
-    commands = DENIED_CALLS + WRAPPED + CONTROLS
-    server = capture_server(tmp_path / "requests", tool, [shell_call(tool, c) for c in commands])
+    server = capture_server(tmp_path / "requests", tool, [shell_call(tool, c) for c in COMMANDS])
     try:
         client = client_command(tool, tmp_path, server.server_port, global_policy)
         if tool == "codex":
             # A launched Codex worker starts in bypass mode, where only deny rules still refuse.
             client.argv.insert(client.argv.index("exec") + 1, CODEX_BYPASS.strip())
-        for executable in EXECUTABLES:
-            assert shutil.which(executable, path=client.env["PATH"]) == str(
-                tmp_path / "stubs" / executable
-            ), "a credential command would miss its private stub"
+        private_stubs(client, tmp_path)
         run(client)
     finally:
         server.shutdown()
         server.server_close()
-    results = tool_results(server.requests[-1])
-    assert len(results) == len(commands), "a scripted call got no result"
-    ran = {
-        command
-        for command, result in zip(commands, results, strict=True)
-        if f"{RAN} {command.removeprefix('env ')};" in json.dumps(result)
-    }
-    assert [c for c in CONTROLS if c not in ran] == [], "a stub did not run when unrefused"
-    assert [c for c in DENIED_CALLS if c in ran] == [], "a denied command executed"
+    ran = executed(server)
     assert [c for c in WRAPPED if c in ran] == (WRAPPED if tool == "codex" else []), (
         "env matching changed; update the documented client gap"
     )
+
+
+@pytest.mark.xdist_group("native-standin")
+def test_the_restricted_claude_reviewer_obeys_the_deny_list(tmp_path):
+    """Escaping bug: restricted mode drops the home settings, so the reviewer ran denied calls."""
+    server = capture_server(
+        tmp_path / "requests", "claude", [shell_call("claude", c) for c in COMMANDS]
+    )
+    try:
+        client = client_command("claude", tmp_path, server.server_port, global_policy=True)
+        hook = {"hooks": [{"type": "command", "command": f"touch {tmp_path / 'hook-ran'}"}]}
+        settings = Path(client.env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+        settings.write_text(
+            json.dumps(json.loads(settings.read_text()) | {"hooks": {"SessionStart": [hook]}})
+        )
+        argv = build_review_command(
+            ReviewDirection.CODEX_TO_CLAUDE, ReviewTarget("Go.", str(client.cwd))
+        )
+        private_stubs(client, tmp_path)
+        run(replace(client, argv=[client.argv[0], *argv[1:]], stdin="Go."))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert executed(server) == set(CONTROLS)
+    assert not (tmp_path / "hook-ran").exists(), "a user hook ran in the reviewer"
+    policy = json.loads((ROOT / "dist/claude/settings.json").read_text())["autoMode"]["soft_deny"]
+    sent = json.dumps(server.requests[-1]["safeguards"])
+    assert all(json.dumps(rule)[1:-1] in sent for rule in policy), "the classifier text is missing"
 
 
 # Claude names a denied folder in the first and a denied symlinked path in the second.
