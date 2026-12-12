@@ -16,7 +16,8 @@ from urllib.parse import urlencode
 
 import pytest
 
-from tests.support.board import ENTRY, FORM, QUESTION, RUN, token
+from tests.support.board import ENTRY, FORM, QUESTION, ROOT, RUN, token
+from tests.support.fakes import fake_binary
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ def board(tmp_path) -> Iterator[SimpleNamespace]:
         return json.loads(done.stdout) if code == 0 else done.stderr
 
     try:
-        yield SimpleNamespace(entry=entry, port=port, folder=state / "slopmeister/board")
+        yield SimpleNamespace(entry=entry, env=env, port=port, folder=state / "slopmeister/board")
     finally:
         stopped = entry("stop")
         shutil.rmtree(state)
@@ -74,3 +75,49 @@ def test_tracer_local_board_takes_a_question_and_its_answer_without_tailscale(bo
     connection.close()
     picked = board.entry("pickup", "--board", "local", "--run", RUN, "--number", str(number))
     assert picked["answer"]["choice"] == 3 and picked["answer"]["source"] == "local"
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_bot_posts_one_question_before_notifying_the_worker(board, tmp_path, tool):
+    """The delivered bot command must pass a text-only question through the real board client."""
+    assert board.entry("start")["running"]
+    orca = fake_binary(
+        tmp_path,
+        "orca",
+        'read -r body || :\necho "$body" >> mail\n'
+        'echo \'{"ok":true,"result":{"message":{"id":"msg_x"},"mutation":{"requestId":"req_x"}}}\'',
+    )
+    comm = ROOT / "dist" / tool / "skills/plot-session/scripts/comm.py"
+    args = [
+        sys.executable,
+        str(comm),
+        "bot-ask-board",
+        "--run",
+        "bot:Lead",
+        "--board",
+        "local",
+        "--question-json",
+        "-",
+        "--host",
+        "local",
+        "--to",
+        "run:run_w1",
+        "--worker-subject",
+        "Fork",
+    ]
+    reply = subprocess.run(
+        args,
+        cwd=tmp_path,
+        env=board.env | {"PLOT_SESSION_ORCA": str(orca)},
+        input=json.dumps(QUESTION),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert reply.returncode == 0, reply.stderr
+    receipt = json.loads(reply.stdout)
+    assert receipt["ok"] and receipt["sent"] and receipt["board"] == "local"
+    [posted] = board.entry("list", "--board", "local", "--run", "bot:Lead")["questions"]
+    assert posted["number"] == receipt["number"]
+    [notice] = (tmp_path / "mail").read_text().splitlines()
+    assert receipt["url"] in notice

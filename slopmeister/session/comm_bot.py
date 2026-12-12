@@ -178,7 +178,11 @@ def _read_question_bytes(source: str) -> bytes:
 
 def _post_board_question(args: argparse.Namespace, raw: bytes) -> dict:
     post_ns = argparse.Namespace(
-        run=args.run, board=args.board, config=args.config, environment=args.environment
+        run=args.run,
+        board=args.board,
+        config=args.config,
+        environment=args.environment,
+        image=[],
     )
     saved_stdin = sys.stdin
     sys.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
