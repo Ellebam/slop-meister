@@ -27,8 +27,9 @@ def validate(checks: list[Check], jobs: int) -> None:
 def _run_phases(checks: list[Check], context: Context, executor: ThreadPoolExecutor) -> list:
     results = []
     # Keep spawn and registration off the signal-handling thread in every phase.
-    for check in (c for c in checks if c.phase == "first"):
-        results.append(executor.submit(execute, check, context).result())
+    first = sorted((c for c in checks if c.phase == "first"), key=lambda c: -c.seconds)
+    futures = [executor.submit(execute, check, context) for check in first]
+    results.extend(future.result() for future in as_completed(futures))
     parallel = sorted((c for c in checks if c.phase == "parallel"), key=lambda c: -c.seconds)
     futures = [executor.submit(execute, check, context) for check in parallel]
     results.extend(future.result() for future in as_completed(futures))

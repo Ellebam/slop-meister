@@ -12,8 +12,13 @@ tasks:
     cmds:
       - bin/slopmeister check {{.CLI_ARGS}}
 
+  check:all:
+    desc: Run every deterministic check plus changed-lines mutation testing in one command
+    cmds:
+      - bin/slopmeister check --all {{.CLI_ARGS}}
+
   lint:
-    desc: Ruff, ruff format and shellcheck, the same job CI runs first
+    desc: Ruff, ruff format, ty on changed Python files, vulture and shellcheck from CI's catalogue
     cmds:
       - bin/slopmeister check --kind lint {{.CLI_ARGS}}
 

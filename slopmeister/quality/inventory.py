@@ -67,9 +67,10 @@ def committable(root: Path) -> list[str]:
     return sorted(n for n in names if n and ((root / n).is_file() or (root / n).is_symlink()))
 
 
-def tracked(root: Path) -> list[str]:
+def tracked(root: Path, *, paths: list[str] | None = None) -> list[str]:
     """Tracked and untracked-but-not-ignored files, so a new file is judged before commit."""
-    return [n for n in committable(root) if (root / n).is_file()]
+    listed = committable(root) if paths is None else paths
+    return [n for n in listed if (root / n).is_file()]
 
 
 KINDS = (
@@ -94,19 +95,19 @@ def classify(relative: str) -> str:
     return next((kind for kind, patterns in KINDS if _matches(relative, patterns)), "other")
 
 
-def sources(root: Path) -> list[Source]:
+def sources(root: Path, *, paths: list[str] | None = None) -> list[Source]:
     """Handwritten runtime code and executable instructions governed by the budgets."""
     found = []
-    for relative in tracked(root):
+    for relative in tracked(root, paths=paths):
         kind = classify(relative)
         if kind in ("python", "bash", "source", "document"):
             found.append(Source(root / relative, kind))
     return found
 
 
-def summary(root: Path) -> dict[str, int]:
+def summary(root: Path, *, paths: list[str] | None = None) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for relative in tracked(root):
+    for relative in tracked(root, paths=paths):
         kind = classify(relative)
         counts[kind] = counts.get(kind, 0) + 1
     return dict(sorted(counts.items()))

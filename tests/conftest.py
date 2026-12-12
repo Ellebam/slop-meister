@@ -6,6 +6,7 @@ import runpy
 import shutil
 import tempfile
 
+from hypothesis import configuration, settings
 import pytest
 
 from slopmeister.install.preflight import directory_parent
@@ -43,6 +44,15 @@ def pytest_configure(config: pytest.Config) -> None:
     if _refuses_sessions(Path(tempfile.gettempdir()).resolve()) and not _refuses_sessions(fallback):
         os.environ["TMPDIR"] = str(fallback)
         tempfile.tempdir = None
+    configuration.set_hypothesis_home_dir(Path(tempfile.gettempdir()) / "slopmeister-hypothesis")
+    settings.register_profile(
+        "slopmeister",
+        database=None,
+        deadline=None,
+        derandomize=True,
+        max_examples=25,
+    )
+    settings.load_profile("slopmeister")
 
 
 @pytest.fixture

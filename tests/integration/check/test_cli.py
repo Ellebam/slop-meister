@@ -18,7 +18,7 @@ from tests.support.check_process import terminate, wait_for
 
 ROOT = Path(__file__).resolve().parents[3]
 CHECK_BIN = ROOT / "bin/slopmeister"
-ALL_CHECK_IDS = """render ruff format shellcheck quality
+ALL_CHECK_IDS = """render ruff format typecheck vulture shellcheck quality
 pytest-unit pytest-integration pytest-native drift"""
 ALL_CHECKS = set(ALL_CHECK_IDS.split())
 
@@ -164,12 +164,12 @@ def test_local_gate_waits_for_lock_and_special_modes_bypass_it(tmp_path, flags):
         )
         try:
             if not flags:
-                assert "waiting" in subject.stdout.readline()
+                assert subject.stderr is not None and "waiting" in subject.stderr.readline()
                 time.sleep(0.2)
                 assert subject.poll() is None and not (tmp_path / "ran").exists()
             else:
                 stdout, stderr = subject.communicate(timeout=10)
-                assert subject.returncode == 0 and "waiting" not in stdout, stderr
+                assert subject.returncode == 0 and "waiting" not in stderr, stderr
         finally:
             fcntl.flock(stream, fcntl.LOCK_UN)
             stdout, stderr = subject.communicate(timeout=10)

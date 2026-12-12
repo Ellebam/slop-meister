@@ -89,7 +89,7 @@ def test_captured_failure_prints_actionable_bounded_evidence(tmp_path: Path) -> 
         timeout=10,
     )
     assert result.returncode == 1, result.stderr
-    assert "FAIL fixture-failure" in result.stdout
+    assert result.stdout.startswith("FAIL fixture-failure ")
     assert "FAILED tests/test_widget.py::test_broken" in result.stdout
 
 

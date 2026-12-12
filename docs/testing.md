@@ -10,9 +10,9 @@ Test paths name their layer and subsystem. Names describe stable behavior and th
 |---|---|---|
 | The developer tools | `task tools` | Exact `.venv` from committed `uv.lock`. Undeclared packages are removed |
 | One subsystem while editing | `.venv/bin/python -m pytest tests/unit/<subsystem> tests/integration/<subsystem> -q` | Those tests, in one process |
-| Lint | `task lint` | ruff, ruff format, shellcheck at warning severity |
+| Lint | `task lint` | Ruff, format, ty on changed Python files, Vulture and ShellCheck at warning severity |
 | Quality | `task quality` | [Size budgets](architecture.md#budgets), import rules and bounded exceptions, [private identifier patterns](context-layer.md#private-identifier-patterns) and plot style outside the allowlist, `render --check`, docs paths |
-| The portable layers | `task test:portable` | `tests/unit` and `tests/integration`, the CI test job |
+| The portable layers | `task test:portable` | `tests/unit` and `tests/integration`, one unit job and four integration shards in CI |
 | Core workstation gate | `task check` | the core catalogue with bounded concurrency, native layer and installed drift included |
 | Optional Linux host layer | `task host:lint`, `task host:syntax`, `task host:test`, `task host:ha:check` | Ansible lint/syntax, synthetic role tests, Chromium panel and Ikarus tests and pinned-image HA configuration validation |
 | The command inventory | `bin/slopmeister check --list` | every check with its layer, kind and phase, no execution |
@@ -39,6 +39,8 @@ Plot declaration and claim tests run in portable layers. Native dispatch needs t
 Vault changes use `.venv/bin/python -m pytest -q tests/unit/vault tests/integration/vault`. Portable fixtures use disposable subject trees and external bare repositories. The optional Obsidian adapter has its own fake-command tests. The scheduled-script overrides select its vault, Git directory, log and notification suppression, and its bundle follows the vault. Production defaults remain the installed paths.
 
 Host checks stay outside the core catalogue and run in their own CI job. Install the optional `host` Python group and pinned browser dependencies through the [host guide](../host/README.md#check-without-deployment). Run executable fixtures inside an isolated container on a shared machine. The separate HA checker controls Docker without mounting its socket into that container. These checks apply no playbook and prove no live account or service.
+
+Use `task check:all` to add mutation testing. `bin/slopmeister mutate --file <changed-python-path> --tests <test-directory>` runs mutmut in a private temporary copy and reports surviving changes on edited lines. A timeout leaves the result incomplete. Narrow the selection or increase `--timeout`. Use `bin/slopmeister check --list` to see selections and `task check -- --report <path>` to keep a machine-readable report and logs.
 
 ## Workstation and CI boundaries
 

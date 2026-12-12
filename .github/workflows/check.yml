@@ -69,6 +69,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.14"
@@ -85,6 +86,8 @@ jobs:
           sudo apt-get install --no-install-recommends -y shellcheck
       - run: task tools
       - id: lint_check
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
         run: task lint -- --report ci-evidence/lint.json
       - name: Upload failed check evidence
         if: ${{ failure() && steps.lint_check.outcome == 'failure' }}
@@ -128,7 +131,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   tests:
-    name: tests
+    name: tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: unit
+            selection: --skip pytest-integration
+          - part: integration-1
+            selection: --skip pytest-unit --shard 1/4
+          - part: integration-2
+            selection: --skip pytest-unit --shard 2/4
+          - part: integration-3
+            selection: --skip pytest-unit --shard 3/4
+          - part: integration-4
+            selection: --skip pytest-unit --shard 4/4
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -156,8 +173,9 @@ jobs:
       - id: tests_check
         env:
           PYTEST_ADDOPTS: -rpfE
-        run: task test:portable -- --report ci-evidence/tests.json
+        run: task test:portable -- --report ci-evidence/tests.json ${{ matrix.selection }}
       - name: Show jq integration proof
+        if: matrix.part == 'integration-1'
         run: |
           for test in \
             'test_the_real_name_filter_fails_on_a_list_that_reached_the_limit[299-True]' \
@@ -172,7 +190,7 @@ jobs:
         if: ${{ failure() && steps.tests_check.outcome == 'failure' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: failed-check-tests
+          name: failed-check-tests-${{ matrix.part }}
           path: |
             ci-evidence/tests.json
             ci-evidence/tests.logs
