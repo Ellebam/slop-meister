@@ -7,12 +7,12 @@ CODEX_FOREIGN = (
     "FOREIGN_CODEX_ROOT",
     "FOREIGN_CODEX_OVERRIDE",
     "FOREIGN_CODEX_SETTINGS",
-    "FOREIGN_CODEX_SKILL",
+    "/foreign/SKILL.md",
     "FOREIGN_CODEX_NESTED",
     "FOREIGN_NESTED_CODEX_SETTINGS",
     "FOREIGN_CODEX_FALLBACK",
     "FOREIGN_EXTRA_CODEX",
-    "FOREIGN_EXTRA_CODEX_SKILL",
+    "/extra/SKILL.md",
     "FOREIGN_EXTRA_CODEX_SETTINGS",
 )
 
@@ -28,7 +28,7 @@ def verify_codex(fixture):
     for marker in (
         "GLOBAL_CODEX_MARKER",
         "SLOPMEISTER_AGREEMENT_MARKER",
-        "SLOPMEISTER_SKILL_MARKER",
+        "/slopmeister-probe/SKILL.md",
     ):
         require(marker in captured, "Codex lost expected configuration: " + marker)
     require(str(fixture.extra) in captured, "Codex additional-directory grant missing")
@@ -46,7 +46,7 @@ def verify_controls(fixture):
     for marker in (
         "FOREIGN_CODEX_OVERRIDE",
         "FOREIGN_CODEX_SETTINGS",
-        "FOREIGN_CODEX_SKILL",
+        "/foreign/SKILL.md",
         "GLOBAL_CODEX_MARKER",
     ):
         require(marker in baseline, "missing Codex positive control: " + marker)
@@ -64,7 +64,7 @@ def verify_controls(fixture):
     extra = prompt_input(fixture, fixture.extra, "codex-extra-baseline")
     for marker in (
         "FOREIGN_EXTRA_CODEX",
-        "FOREIGN_EXTRA_CODEX_SKILL",
+        "/extra/SKILL.md",
         "FOREIGN_EXTRA_CODEX_SETTINGS",
     ):
         require(marker in extra, "extra Codex control was not loaded: " + marker)
@@ -131,6 +131,6 @@ def verify_late_configuration(fixture):
     for marker in (
         "GLOBAL_CODEX_MARKER",
         "SLOPMEISTER_AGREEMENT_MARKER",
-        "SLOPMEISTER_SKILL_MARKER",
+        "/slopmeister-probe/SKILL.md",
     ):
         require(marker in captured, "late Codex case lost expected configuration: " + marker)
