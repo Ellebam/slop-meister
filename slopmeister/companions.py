@@ -78,7 +78,7 @@ def check_companions(path: Path, force: bool) -> tuple[frozenset[Path], frozense
         child, repo = Path(row["worktree"]), Path(row["repository"])
         if saved.read(child).get("allocation") or (child / allocation.ALLOCATION).exists():
             raise SlopmeisterError("companion has a separate slot; preserve it for its owner")
-        claimed.refuse(child, row["plot"], repo)
+        claimed.refuse(child, repo)
         removal.clean(child, repo, force)
         if any(process.inside for process in occupants.census(str(child))):
             raise SlopmeisterError(f"a worker still occupies {child}, refusing")

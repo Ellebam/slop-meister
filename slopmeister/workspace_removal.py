@@ -114,10 +114,11 @@ def _check(
     if args.stop_only:
         return down.calling_worker(path, "workspace"), None
     slot = _slot(path, repo, own=args.self, force=args.force)
-    claimed.refuse(path, "<plot>", repo)
+    claimed.refuse(path, repo)
     if Path.cwd().resolve().is_relative_to(path):
         raise SlopmeisterError("run workspace removal from outside the selected workspace")
     if registered:
+        assert repo is not None
         _clean(path, repo, args.force)
     elif repo is not None:
         if claimed.receipt(path, repo) is not None:
@@ -156,6 +157,7 @@ def _remove(path: Path, repo: Path | None, force: bool) -> int:
     print(f"workspace removed: {path}; branches kept")
     if repo is not None:
         leftover.forget_removed(path, repo)
+    leftover.forget_inbox(path)
     remove_finished(path)
     return 0
 
@@ -197,7 +199,7 @@ def _self(
 
 def _detached(
     path: Path,
-    repo: Path,
+    repo: Path | None,
     args: argparse.Namespace,
     caller: occupants.Process,
     slot: down.Request | None,
@@ -244,10 +246,9 @@ def main(argv: Sequence[str]) -> int:
             if tester.find(slot.target, slot.name, slot.wanted):
                 raise SlopmeisterError("slot has a check lease; finish or recover it before --self")
             down._context(slot)
-        return (
-            _detached(path, repo, args, caller, slot)
-            if args.self
-            else _remove(path, repo, args.force)
-        )
+        if args.self:
+            assert caller is not None
+            return _detached(path, repo, args, caller, slot)
+        return _remove(path, repo, args.force)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         raise SlopmeisterError(f"workspace removal failed: {error}") from error

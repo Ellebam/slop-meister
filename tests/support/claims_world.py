@@ -94,7 +94,7 @@ class ClaimWorld:
         trees.write(self.root, f"worker-{process.pid}.json", json.dumps(item))
         return process, Path(item["workspace"])
 
-    def launch(self, name, tool, *args):
+    def launch(self, name, tool, *args, kickoff="Mode: spine\nFixture work.\n"):
         command = [
             sys.executable,
             "-c",
@@ -107,7 +107,7 @@ class ClaimWorld:
         command += ["slopmeister", name, "--tool", tool, *args]
         return subprocess.run(
             command,
-            input="Mode: spine\nFixture work.\n",
+            input=kickoff,
             capture_output=True,
             text=True,
             env=self.env,

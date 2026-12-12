@@ -71,7 +71,7 @@ def test_public_down_keeps_a_worktree_whose_claim_is_active(tmp_path):
     for phase in ("claimed", "closing"):
         receipt.write_text(json.dumps({"issue": 7, "phase": phase}))
         down = _task(env, "slot:down", *arguments)
-        assert down.returncode != 0 and "--abandon" in down.stderr, down.stdout + down.stderr
+        assert down.returncode != 0 and "claims release" in down.stderr, down.stdout + down.stderr
         assert worktree.is_dir()
     receipt.write_text(json.dumps({"issue": 7, "phase": "closed"}))
     down = _task(env, "slot:down", *arguments)

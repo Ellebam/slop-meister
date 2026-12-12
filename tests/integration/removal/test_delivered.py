@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 
 import pytest
 
@@ -102,3 +103,28 @@ def test_a_delivered_folder_over_a_tracked_link_passes_only_with_its_recorded_mo
     if not removed:
         assert ('"README.md"' if beside else '"skills"') in result.stderr, result.stderr
         assert beside is ('"skills"' not in result.stderr)
+
+
+@pytest.mark.parametrize(
+    "owner", ["this", "other-repository", "unknown", "no-inbox", "failed-takeover"]
+)
+def test_removal_deletes_only_the_saved_inbox_of_its_own_worker(workspace, invoke, tmp_path, owner):
+    """State files carry only the task name, which workers of two repositories can share."""
+    _, worktree, env = workspace
+    state = tmp_path / "launcher"
+    state.mkdir()
+    env["PLOT_SESSION_STATE_DIR"] = str(state)
+    launched = (
+        worktree if owner in ("this", "failed-takeover") else tmp_path / "other/.worktrees/scratch"
+    )
+    command = "tool\n" if owner == "unknown" else f"cd {shlex.quote(str(launched))} && exec tool\n"
+    if owner != "no-inbox":
+        (state / "scratch.command").write_text(command)
+        (state / "scratch.run").write_text("run_old\n")
+    if owner == "failed-takeover":
+        # The redispatch replaced the command, but its inbox setup never replaced the inbox.
+        os.utime(state / "scratch.run", (1, 1))
+    result = invoke(worktree)
+    assert result.returncode == 0 and not worktree.exists(), result.stderr
+    assert (state / "scratch.run").exists() is (owner not in ("this", "no-inbox"))
+    assert "saved inbox" not in result.stderr

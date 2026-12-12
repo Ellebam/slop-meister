@@ -133,7 +133,7 @@ def test_worker_releases_its_own_slot_and_nobody_else_can(tmp_path):
             timeout=30,
         )
         assert foreign.returncode != 0 and f"claude pid {worker.pid}" in foreign.stderr
-        assert "--self requires" in foreign.stderr and worktree.is_dir()
+        assert "only the calling worker" in foreign.stderr and worktree.is_dir()
         Path(env["GO"]).touch()
         _assert_released(tmp_path, repository, env)
         assert worker.wait(timeout=30) is not None and neighbour.poll() is None

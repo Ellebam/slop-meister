@@ -23,5 +23,5 @@ def test_down_refuses_an_active_claim_whose_worktree_lost_its_git_link(tmp_path,
         (worktree / ".git").unlink()
     else:
         shutil.rmtree(worktree)
-    with pytest.raises(SlopmeisterError, match=r"issue 7 .*--abandon --handoff"):
-        claimed.refuse(worktree, "scratch")
+    with pytest.raises(SlopmeisterError, match=r"issue 7 .*claims release --workspace"):
+        claimed.refuse(worktree)
