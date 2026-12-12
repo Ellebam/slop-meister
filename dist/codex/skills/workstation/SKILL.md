@@ -46,8 +46,6 @@ bin/slopmeister render --check
 
 `task tools` creates the locked development environment. The committed renders supply both tools' instructions and skills. Start `claude` or `codex` here and say "onboard me". Invoke `/workstation` or `$workstation` if discovery did not select this skill.
 
-For an existing installation, run the checks below first and repair the reported gaps instead of repeating setup.
-
 ## Prepare the vault
 
 The vault is optional. Without one, skip this section. With no selected vault and no vault history, the doctor reports no vault set up. Use an existing local Markdown vault, or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. An existing vault needs `knowledge/` for scoped search. Use `~/.slopmeister/vault` as the directory or a link to the real folder. `SLOPMEISTER_VAULT` selects another location. If Drive is selected, follow `docs/drive-access.md` and complete the first mirror or sync before initializing history. On Linux this needs rclone 1.74.2 or newer, installed by the operator from [rclone's packages](https://rclone.org/downloads/).
@@ -69,6 +67,10 @@ The two tokens live in owner-only files under `~/.config/slopmeister/op` on each
 The desktop integration is the second route, including a workstation without the optional Home Assistant host. The operator unlocks 1Password and enables CLI integration in Settings, Developer. Linux also needs system authentication and a running PolKit agent, as [1Password's app integration guide](https://www.1password.dev/cli/app-integration) explains. Only the operator can order `op desktop -- <command>`, and they can do so in any session. Follow `docs/1password.md` and never select the route silently.
 
 Grove is optional Linux hosting for Bloom pages. Follow `host/README.md` and the Grove section of `docs/agent-hosts.md`. Grove settings publish every plot's pages on that machine, so set them up only where all plots may publish. Follow `docs/remote-dispatch.md` for the dedicated SSH route from a macOS client to the Linux services. Keep host aliases and access facts in private settings and the vault.
+
+## First agent browser
+
+Do this with or without the secret route, also while the doctor's `agent-browser` result says "not set up". Follow Open the first agent browser in `docs/agent-hosts.md`.
 
 ## Decision board
 

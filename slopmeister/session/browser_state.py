@@ -21,6 +21,11 @@ PROFILES = Path.home() / ".local/state/slopmeister/browsers"
 PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 # Sockets have a short path limit, so each profile's sockets, lock and display live here.
 RUNTIME = TEMP_ROOT / f"sm-browser-{os.getuid()}"
+# The page tool looks for Chrome only at these paths.
+CHROME = {
+    "linux": Path("/opt/google/chrome/chrome"),
+    "darwin": Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+}
 OPERATOR_PROFILE = {
     "linux": Path.home() / ".config/google-chrome/Default",
     "darwin": Path.home() / "Library/Application Support/Google/Chrome/Default",

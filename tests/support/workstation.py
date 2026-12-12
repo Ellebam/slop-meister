@@ -111,12 +111,9 @@ def prerequisites(home: Path, bin_dir: Path) -> None:
     for name in ("tier-one.token", "tier-two.token", "tiers.json", "home-assistant.json"):
         (folder / name).write_text("fixture\n")
         (folder / name).chmod(0o600)
-    for relative in (
-        ".local/share/slopmeister/playwright/node_modules/@playwright/cli/playwright-cli.js",
-        "Library/Application Support/orca/plugins/ellebam.context-meter/1/src/reader.mjs",
-    ):
-        (home / relative).parent.mkdir(parents=True, exist_ok=True)
-        (home / relative).touch()
+    reader = "Library/Application Support/orca/plugins/ellebam.context-meter/1/src/reader.mjs"
+    (home / reader).parent.mkdir(parents=True, exist_ok=True)
+    (home / reader).touch()
 
 
 def results(home: Path, bin_dir: Path, platform: str = "darwin") -> dict[str, dict]:
