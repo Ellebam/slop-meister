@@ -14,6 +14,7 @@ ACTIONS = (
     "backlog",
     "reconcile",
     "close",
+    "release",
 )
 
 
@@ -45,15 +46,16 @@ def _repository(args: argparse.Namespace) -> github.Repository:
 
 
 def _claim(run: lifecycle.Run, args: argparse.Namespace) -> int:
-    _verify_worker(args.workspace, run.saved.get("delivery", {}), legacy=False)
-    lifecycle.confirm(run.ctx, run.path, run.saved)
+    path, saved = run.receipt()
+    _verify_worker(args.workspace, saved.get("delivery", {}), legacy=False)
+    lifecycle.confirm(run.ctx, path, saved)
     print(f"issue claimed: {run.ctx.name}#{run.number}")
     return 0
 
 
 def _inspect(run: lifecycle.Run, args: argparse.Namespace) -> None:
     processes = inventory.census(args.workspace)
-    value = {"receipt": run.saved, "issue": github.remote_issue(run.ctx, run.number)}
+    value: dict = {"receipt": run.saved, "issue": github.remote_issue(run.ctx, run.number)}
     value.update(processes=[vars(process) for process in processes], evidence=str(run.path))
     print(json.dumps(value, indent=2))
 
@@ -84,7 +86,8 @@ def _legacy(run: lifecycle.Run, args: argparse.Namespace) -> lifecycle.Run:
     _verify_worker(args.workspace, proof, legacy=True)
     operation = lifecycle.Initialization(args.workspace, run.number, args.kickoff, proof)
     lifecycle.initialize(run.ctx, operation)
-    return lifecycle.Run(run.ctx, run.path, evidence.read(run.path), run.number, False)
+    path = evidence.receipt_path(args.workspace)
+    return lifecycle.Run(run.ctx, path, evidence.read(path), run.number, False)
 
 
 def _verify_worker(workspace: Path, proof: dict, legacy: bool) -> None:
@@ -103,14 +106,21 @@ def _verify_worker(workspace: Path, proof: dict, legacy: bool) -> None:
 
 
 def _close(run: lifecycle.Run, args: argparse.Namespace) -> int:
-    lifecycle.close_issue(run.ctx, lifecycle.Closure(run.path, run.saved, args.reason))
+    lifecycle.close_issue(run.ctx, *run.receipt(), args.reason)
     print(f"issue closed: {run.ctx.name}#{run.number}")
+    return 0
+
+
+def _release(run: lifecycle.Run, args: argparse.Namespace) -> int:
+    lifecycle.release(run.ctx, *run.receipt())
+    print(f"claim released: {run.ctx.name}#{run.number}")
     return 0
 
 
 MUTATIONS = {
     "reconcile": _claim,
     "close": _close,
+    "release": _release,
 }
 
 

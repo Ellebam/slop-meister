@@ -12,6 +12,7 @@ import tempfile
 
 from slopmeister.claims import github
 from slopmeister.install.check import CheckContext, check
+from slopmeister.launch.model import delivered
 from slopmeister.threads import occupants
 
 RECEIPT = "slopmeister-config/issue.json"
@@ -185,7 +186,7 @@ def _scan_row(row: dict, context: ScanContext, scan: Scan) -> None:
         scan.native = (
             row.get("sessionId") == proof["session"] and row.get("cwd") == saved["workspace"]
         )
-    scan.delivered |= bool(user and scan.native and _content(body) == expected)
+    scan.delivered |= bool(user and scan.native and delivered(_content(body), expected))
 
 
 def _scan_evidence(saved: dict, expected: str) -> Scan:

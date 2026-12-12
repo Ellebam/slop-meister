@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 PYTHON = ("slopmeister", "tests/live", "src", "plots")
 # Calls and attributes that carry the account the resolver in slopmeister/paths.py chose.
 RESOLVED = {"claude_env", "claude_store", "claude_root", "claude_child_env", "claude_environment"}
@@ -86,7 +86,7 @@ def _starts(node: ast.AST, bound: set[str]) -> bool:
     if isinstance(node, ast.Call):
         items = node.args or [word.value for word in node.keywords if word.arg == "args"]
     if len(items) == 1:
-        return not listed and _bare(node, items[0], bound)
+        return isinstance(node, ast.Call) and _bare(node, items[0], bound)
     return len(items) > 1 and _named(items[0], bound) and _argument(items[1], listed)
 
 

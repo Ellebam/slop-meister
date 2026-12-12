@@ -31,6 +31,7 @@ Confirm with `~/.vault-git/bin/vaultgit status --porcelain --untracked-files=all
 | State | Action |
 |---|---|
 | Commits or uncommitted task changes, both allows, finished | `deliver` commits the named task files and pushes with its review line. Then run the merge procedure and wait for its integration proof, or satisfy its red-gate recovery rule. A refused or red merge stops here and leaves the issue open and claimed. |
+| A finished part, both allows | The row above for that part alone, when it stands on its own and its proof is on record. Its pull request text must not close the issue. The rest counts as not finished. |
 | Not finished | Nothing. The work stays in the worktree and an open pull request stays open. |
 | Commits or uncommitted task changes, commit or shipping deny | Commit or push nothing without the operator's exact order. Show the file list and commit text once in the report. Until that order is carried out and the remote branch is at HEAD, the task counts as not finished. |
 | Pull request already merged | Finish the merge procedure's integration check for that merge commit. No second merge. |
@@ -41,11 +42,11 @@ Where acceptance also orders a release tag and non-production deploy, run those 
 
 ## 4. The ticket
 
-A tracker closes only after step 3 verified the merged state, or when there was nothing to merge. Harvest never closes, merges or edits a ticket or pull request in a repository we do not own.
+Retry a failed claims command unchanged and stop dependent steps while it fails. A tracker closes only after step 3 verified the merged state, or when there was nothing to merge. Harvest never closes, merges or edits a ticket or pull request in a repository we do not own.
 
 | Tracker | Finished | Not finished |
 |---|---|---|
-| Managed GitHub issue, both allows | Run `<saved-absolute-Slopmeister>/bin/slopmeister claims close --workspace <absolute-worker-root>`, which works from a foreign project without its own Taskfile. It validates the permissions and the exact issue, closes it as completed, or as not planned with `--reason not-planned` when the operator says the task is dropped, verifies closure and removes only `agent:claimed`. Retry a failed close through the same command, keep the receipt and stop dependent steps on failure. Then post the closing comment. | Post the closing comment with the handoff. The claim stays and the issue stays open. |
+| Managed GitHub issue, both allows | Run `<saved-absolute-Slopmeister>/bin/slopmeister claims close --workspace <absolute-worker-root>`, with `--reason not-planned` when the operator says the task is dropped. Then post the closing comment. | Post the closing comment with what is done, the rest and its next step. The issue stays open. The claim stays too while the worktree holds unsaved work or your pull request is open. Otherwise run the same command with `claims release`, which hands the issue back, and remove the worktree as finished. |
 | Tracker stored in the repository | The close is a file change. Commit it in one imperative line before step 3 so `deliver` pushes it with the code. | Leave it and name it in the report. |
 | The plot's own tracker outside the repository | The plot's commands, then its comment. | The status stays. The comment carries the handoff. |
 | A tracker someone else owns | The same content is the report to the operator, who carries it in. | The same. |
@@ -65,16 +66,16 @@ A task that is not finished first writes its next step and unanswered questions 
 
 First confirm that every result of a finished task reached its upstream, the remote branch, tracker, vault, Drive or target service, by reading it back. A refused save or a failed read-back turns the task into not finished, so name the exact error and leave the worktree.
 
-Then clean up. An unfinished task runs only step 2 and the stop-only removal.
+Then clean up. A task that keeps its worktree runs only step 2 and the stop-only removal.
 
-1. Remove the temporary files this session made outside its workspace.
+1. Remove the temporary files this session made outside its workspace and the scratch repositories it made inside, because removal refuses a nested repository with unsaved work.
 2. Shut down the containers, simulators, servers, browsers and other processes this session started, and only those. Record each in the notes at its start, a PID with its `ps -o lstart= -p <pid>` time, a container name or a device ID, or reuse a receipt such as a slot record. Stop a PID only while that time matches, and a device only through the plot's cleanup route while it shows this session's boot. Confirm each is gone, report one that stays.
-3. Mail your bot, as [communicate](../plot-session/communicate.md#exchange-and-check) shows, that this session is ready to be cleaned up. Your bot is the one your kickoff or `state.json`'s `manager_run` names, else `bot:Dispatcher`.
-4. Have your workspace and session removed below.
+3. [Mail](../plot-session/communicate.md#exchange-and-check) the result and cleanup command to your manager, or `bot:Dispatcher` if unmanaged.
+4. Run the removal yourself.
 
 For every command, replace the placeholder with the full report, naming unfinished state, retained work and next action. Quote paths and a here-document delimiter absent from the report. Run outside the sandbox as the last action. No command reads a session transcript. A manager, dispatcher or proof owner that sent harvest reads the full report from the result log on the worker host and passes it on.
 
-For an unfinished worktree, run:
+For a worktree that stays, run:
 
 ```sh
 <saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
@@ -92,7 +93,7 @@ cd <main-checkout> && <saved-absolute-Slopmeister>/bin/slopmeister workspace-rem
 HARVEST_REPORT
 ```
 
-The final `--` keeps later arguments from enabling force. The command checks the sole caller, tracked work, claims, locks, companions, slot and check lease before shutdown. Its detached helper stops the worker and recorded descendants, checks ownership again and removes the workspace and its slot resources. Every harvest writes a unique private `<name>.remove.*.log` under the invoking Slopmeister main checkout's `tmp/plot-session/`. Read the full report and completed cleanup receipt there. A terminal still listed or unreadable at its final check refuses and keeps the workspace. A starting line is not completed cleanup. `docs/workspace-removal.md` in the saved invoking Slopmeister checkout owns the lifecycle map and recovery checks.
+The final `--` prevents force. A starting line is not completed cleanup. Read the report and result in `tmp/plot-session/<name>.remove.*.log` under the invoking Slopmeister main checkout. After a failure your bot retries on the same host, first the outstanding `claims close` or `claims release`, then removal from outside without `--self`. See `docs/workspace-removal.md`.
 
 A multi-repository session follows [multi-repository removal](multi-repository.md).
 

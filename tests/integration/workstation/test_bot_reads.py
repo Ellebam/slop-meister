@@ -133,6 +133,20 @@ def test_every_bot_folder_is_trusted_without_a_read(tmp_path):
     assert f"unchanged: {dispatcher}" in workstation(home, bin_dir, "diff").stdout
 
 
+def test_a_scratch_install_leaves_the_selected_account_unchanged(tmp_path, monkeypatch):
+    """Bug: the selection of the caller's Orca terminal sent the trust write to a real account."""
+    home, bin_dir = machine(tmp_path)
+    account, pointer = tmp_path / "account", tmp_path / "selection"
+    account.mkdir()
+    (account / ".claude.json").write_text("{}\n")
+    pointer.write_text(f"{account}\n")
+    monkeypatch.setenv("ORCA_CLAUDE_PROFILE_POINTER", str(pointer))
+    install = workstation(home, bin_dir, "install", "--all")
+    assert install.returncode == 0, install.stderr
+    assert (account / ".claude.json").read_text() == "{}\n"
+    assert str(home / ".orca/bots/lead") in _trusted(home / ".claude.json")
+
+
 def _trusted(store):
     projects = json.loads(store.read_text())["projects"]
     return [key for key, entry in projects.items() if entry.get("hasTrustDialogAccepted")]
@@ -214,7 +228,6 @@ def test_a_symlinked_bot_folder_is_refused(tmp_path):
     _profile(home, "example-client", "jira-read")
     outside = tmp_path / "outside"
     outside.mkdir()
-    (home / ".orca/bots/lead").mkdir(parents=True)
     (home / ".orca/bots/lead/.claude").symlink_to(outside)
     run = workstation(home, bin_dir, "install", TREE)
     assert run.returncode != 0 and "unsafe symlink" in run.stderr

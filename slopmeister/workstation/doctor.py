@@ -163,7 +163,29 @@ def _home_install(home: Path, optional: set[str]) -> Result:
     if blocked:
         evidence = f"{state.BLOCKED}: {', '.join(blocked)}"
         return Result("home-install", "unknown", evidence, "fix vault-repository first")
-    return Result("home-install", "ok", "every required home entry matches its source", "none")
+    return Result(
+        "home-install",
+        "ok",
+        "each required entry matches its source or waits for its Orca bot",
+        "none",
+    )
+
+
+def _bots(home: Path) -> Result:
+    fix = "write each bot's job file, see src/skills/workstation/plots-and-bots.md#bots"
+    souls = [
+        path
+        for path in sorted((home / manifest.BOTS).glob("*/SOUL.md"))
+        if not state.link_in(home, path.relative_to(home)) and path.is_file()
+    ]
+    try:
+        bare = [s.parent.name for s in souls if not state.own_text(s.read_bytes())]
+    except OSError as error:
+        return Result("bots", "unknown", f"unreadable: {error.filename}", fix)
+    if bare:
+        evidence = f"SOUL.md is empty or Orca's starter text: {', '.join(bare)}"
+        return Result("bots", "problem", evidence, fix)
+    return Result("bots", "ok", "no bot has an empty or starter SOUL.md", "none")
 
 
 def vault_path(given: str | None, home: Path) -> Path:
@@ -293,6 +315,7 @@ def doctor(home: Path, vault_arg: str | None = None) -> list[Result]:
         *([_grove(home)] if paths.platform() == "darwin" else []),
         *_orca(),
         _home_install(home, optional),
+        _bots(home),
         _disk(home),
         *prerequisites.rows(home),
         *(memory.check(home, tool) for tool in ("claude", "codex")),

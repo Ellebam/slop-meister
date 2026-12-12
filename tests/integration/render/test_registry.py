@@ -312,6 +312,8 @@ def test_every_bot_takes_a_managers_rules_as_permissions_it_can_use():
 def test_every_rendered_bot_soul_carries_the_shared_part_and_its_hard_limits():
     """Bug: a new bot starts from nothing and repeats the managers' habits or drops a limit."""
     shared = (ROOT / "plots/home/orca/bots/bot.md").read_text()
+    assert "Never use `orca orchestration worker-start`" in shared
+    assert "`plot-session` launch in its own workspace" in shared
     souls = sorted((DIST / "orca/bots").glob("*/SOUL.md"))
     assert [soul.parent.name for soul in souls] == ["dispatcher", "lead"]
     for soul in souls:

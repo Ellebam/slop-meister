@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from slopmeister.claims import evidence, github, inventory, locks
 from slopmeister.paths import main_checkout
+from slopmeister.slots import down
 
 
 @dataclass
@@ -19,6 +20,11 @@ class Run:
     saved: dict | None
     number: int
     legacy: bool
+
+    def receipt(self) -> tuple[Path, dict]:
+        if self.path is None or self.saved is None:
+            raise ValueError("no saved worker association")
+        return self.path, self.saved
 
 
 def resolve(
@@ -51,21 +57,7 @@ class Initialization:
     number: int
     kickoff: Path
     delivery: dict | None = None
-
-
-@dataclass
-class Abandonment:
-    path: Path
-    saved: dict
-    handoff: Path
-    after: bool = False
-
-
-@dataclass
-class Closure:
-    path: Path
-    saved: dict
-    reason: str = "completed"
+    closed: bool = False
 
 
 @dataclass
@@ -129,37 +121,37 @@ def _add_claim(ctx: github.Repository, receipt: tuple[Path, dict], item: dict) -
     )
 
 
-def close_issue(ctx: github.Repository, operation: Closure) -> None:
-    path, saved = operation.path, operation.saved
+def _refuse_unproven_label(saved: dict, item: dict) -> None:
+    """A pending claim never read its label back, so on an open issue it can be another worker's."""
+    if saved["phase"] != "pending" or github.CLAIM not in github.labels(item):
+        return
+    if item["state"] == "open" or not saved.get("claim_attempted"):
+        raise ValueError("claim label not proven to be this worker's, run claims reconcile")
+
+
+def close_issue(ctx: github.Repository, path: Path, saved: dict, reason: str = "completed") -> None:
+    if saved["phase"] == "closed":
+        return
     bound = "delivery" in saved
-    phases = {"claimed", "closing", "closed"} if bound else github.ACTIVE | {"closed"}
-    if saved["phase"] not in phases or other_owners(ctx, saved["issue"], saved["workspace"]):
+    if saved["phase"] not in github.ACTIVE or other_owners(ctx, saved["issue"], saved["workspace"]):
         raise ValueError("harvest requires this verified owning worker")
     if bound:
-        _close_delivered(ctx, operation)
-    elif inventory.census(saved["workspace"]):
-        raise ValueError("worker still occupies workspace; claim preserved")
-    closed = github.remote_issue(ctx, saved["issue"])
-    if closed["state"] != "closed":
-        raise ValueError(
-            "issue close unconfirmed" if bound else "unbound claim requires an already closed issue"
-        )
-    if bound or saved["phase"] == "claimed" or saved.get("claim_attempted"):
-        remove_label(ctx, saved["issue"])
-    elif github.CLAIM in github.labels(closed):
-        raise ValueError("claim appeared without this worker recording a claim attempt")
+        evidence.delivery_evidence(saved)
+    verify_worker(saved, inventory.census(saved["workspace"]))
+    item = github.remote_issue(ctx, saved["issue"])
+    if not bound and item["state"] != "closed":
+        raise ValueError("unbound claim requires an already closed issue")
+    _refuse_unproven_label(saved, item)
+    if item["state"] != "closed":
+        saved.update(phase="closing")
+        evidence.save(path, saved)
+        payload = {"state": "closed", "state_reason": reason.replace("-", "_")}
+        github.request(ctx, github.Request(f"issues/{saved['issue']}", "PATCH", payload))
+        if github.remote_issue(ctx, saved["issue"])["state"] != "closed":
+            raise ValueError("issue close unconfirmed")
+    remove_label(ctx, saved["issue"])
     saved.update(phase="closed")
     evidence.save(path, saved)
-
-
-def _close_delivered(ctx: github.Repository, operation: Closure) -> None:
-    saved = operation.saved
-    evidence.delivery_evidence(saved)
-    if github.remote_issue(ctx, saved["issue"])["state"] != "closed":
-        saved.update(phase="closing")
-        evidence.save(operation.path, saved)
-        payload = {"state": "closed", "state_reason": operation.reason.replace("-", "_")}
-        github.request(ctx, github.Request(f"issues/{saved['issue']}", "PATCH", payload))
 
 
 def remove_label(ctx: github.Repository, number: int) -> None:
@@ -170,40 +162,41 @@ def remove_label(ctx: github.Repository, number: int) -> None:
         raise ValueError("claim release unconfirmed")
 
 
-def abandon(ctx: github.Repository, operation: Abandonment) -> None:
-    recovery = evidence.safe_path(operation.handoff).resolve()
-    saved = operation.saved
-    workspace = Path(saved["workspace"])
-    if not recovery.is_relative_to(workspace) or not recovery.read_text().strip():
-        raise ValueError("abandon requires a nonempty handoff inside the worker workspace")
-    invalid = saved["phase"] not in ("claimed", "pending", "abandoning")
-    if invalid or other_owners(ctx, saved["issue"], saved["workspace"]):
-        raise ValueError("abandon requires the exact owning workspace")
-    current = {"path": str(recovery), "sha256": evidence.digest(recovery)}
-    if saved.get("handoff", current) != current:
-        raise ValueError("saved abandonment handoff changed")
-    _abandon_worker_check(ctx, saved, operation.after)
-    saved.update(phase="abandoning", handoff=current)
-    evidence.save(operation.path, saved)
-    if operation.after:
-        remove_label(ctx, saved["issue"])
-        saved.update(phase="released")
-        evidence.save(operation.path, saved)
+def releasable(ctx: github.Repository, saved: dict) -> None:
+    if saved["phase"] not in ("claimed", "pending", "abandoning") or other_owners(
+        ctx, saved["issue"], saved["workspace"]
+    ):
+        raise ValueError("release requires the exact owning workspace")
+    item = github.remote_issue(ctx, saved["issue"])
+    if item["state"] != "open":
+        raise ValueError("release will not reopen a closed issue, run claims close")
+    _refuse_unproven_label(saved, item)
 
 
-def _abandon_worker_check(ctx: github.Repository, saved: dict, after: bool) -> None:
-    if github.remote_issue(ctx, saved["issue"])["state"] != "open":
-        raise ValueError("abandon will not reopen a closed issue")
-    processes = inventory.census(saved["workspace"])
+def verify_worker(saved: dict, processes: list) -> None:
+    """An unbound receipt proves no worker, so it refuses every occupant."""
     proof = saved.get("delivery", {})
-    if after and processes:
-        raise ValueError("worker still occupies workspace; claim preserved")
-    wrong_process = any(
+    if any(
         process.pid != proof.get("pid") or process.signature != proof.get("pid_start")
         for process in processes
-    )
-    if not after and wrong_process:
-        raise ValueError("worker identity disagrees; claim preserved")
+    ):
+        raise ValueError("an unverified worker still occupies the workspace; claim preserved")
+
+
+def release(ctx: github.Repository, path: Path, saved: dict) -> None:
+    """Give an open issue back, from its own worker or once nobody is left in the workspace."""
+    if saved["phase"] == "released":
+        return
+    releasable(ctx, saved)
+    workspace = saved["workspace"]
+    if inventory.census(workspace):
+        caller = down.calling_worker(Path(workspace), f"the claim on issue {saved['issue']}")
+        verify_worker(saved, [caller])
+    # A pending claim passed with no label, so one that appears now belongs to another worker.
+    if saved["phase"] != "pending":
+        remove_label(ctx, saved["issue"])
+    saved.update(phase="released")
+    evidence.save(path, saved)
 
 
 def initialize(ctx: github.Repository, operation: Initialization) -> None:
@@ -228,7 +221,7 @@ def _new_receipt(ctx: github.Repository, operation: Initialization, previous: di
         history += [
             {"delivery": previous["delivery"], "kickoff_sha256": previous["kickoff_sha256"]}
         ]
-    return {
+    saved = {
         "version": 1,
         "repository": ctx.name,
         "issue": operation.number,
@@ -241,6 +234,10 @@ def _new_receipt(ctx: github.Repository, operation: Initialization, previous: di
         "previous_deliveries": history,
         "phase": "claimed" if previous.get("phase") == "claimed" else "pending",
     }
+    if operation.closed:
+        # The close still has to clean up what this claim wrote before the issue closed.
+        saved |= {key: previous[key] for key in ("phase", "claim_attempted") if key in previous}
+    return saved
 
 
 def preflight(ctx: github.Repository, operation: Preflight) -> bool:

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.integration.claims.helpers import receipt, writes
+from tests.integration.claims.helpers import edit, receipt, writes
 
 
 def test_repeat_abandon_never_stops_replacement_worker(world):
@@ -170,3 +170,45 @@ def _fault_args(workspace, process, native, kickoff, fault):
         "--evidence",
         native["path"],
     ]
+
+
+@pytest.mark.parametrize(
+    ("phase", "bind_fails"),
+    [
+        ("claimed", False),
+        ("claimed", True),
+        ("closing", False),
+        ("pending", False),
+        ("abandoning", False),
+    ],
+    ids=["delivered", "retried", "interrupted-close", "lost-label-answer", "interrupted-abandon"],
+)
+def test_redispatch_on_its_closed_issue_can_still_close_the_claim(world, phase, bind_fails):
+    """Bug: the receipt kept the old kickoff hash, so the new worker could not close."""
+    root, repo, env, worker, launch, cli = world
+    _, workspace = worker("slopmeister-7-work", "claude")
+    assert launch("slopmeister-7-work", "claude", "--issue-id", "7").returncode == 0
+    edit(root / "remote.json", state="closed")
+    edit(receipt(workspace), phase=phase)
+    before = writes(root)
+
+    def redispatch(kickoff):
+        process, _ = worker("slopmeister-7-work", "claude")
+        return process, launch("slopmeister-7-work", "claude", "--redispatch", kickoff=kickoff)
+
+    if bind_fails:
+        (root / "case.json").write_text('{"undelivered":true}')
+        lost, failed = redispatch("Mode: spine\nLost kickoff.\n")
+        assert failed.returncode != 0
+        lost.terminate()
+        lost.wait(timeout=5)
+        assert not json.loads(receipt(workspace).read_text()).get("delivery")
+        (root / "case.json").write_text("{}")
+    _, result = redispatch("Mode: spine\nFinish the harvest.\n")
+    assert result.returncode == 0, result.stderr
+    assert writes(root) == before
+    assert json.loads(receipt(workspace).read_text())["phase"] == phase
+
+    assert cli("close", "--workspace", workspace).returncode == 0
+    assert [call["method"] for call in writes(root)[len(before) :]] == ["DELETE"]
+    assert json.loads(receipt(workspace).read_text())["phase"] == "closed"

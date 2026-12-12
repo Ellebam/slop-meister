@@ -20,7 +20,7 @@ def _section(title: str) -> str:
     return re.split(r"\n## ", rest, maxsplit=1)[0]
 
 
-def _row(section: str, state: str) -> str:
+def _row(section: str, state: str) -> list[str]:
     line = next(line for line in section.splitlines() if line.startswith(f"| {state} |"))
     return line.split("|")[2:]
 
@@ -85,12 +85,15 @@ def test_a_tracker_outside_the_repository_uses_the_plot_or_the_report():
     assert "operator" in other[0] and "The same." in other[1]
 
 
-def test_unfinished_work_keeps_its_workspace_and_claim():
+def test_unfinished_work_keeps_its_claim_until_ready_to_hand_back():
     branch = _section("## 3. The branch")
     assert "stays in the worktree" in _row(branch, "Not finished")[0]
     ticket = _section("## 4. The ticket")
     unfinished = _row(ticket, "Managed GitHub issue, both allows")[1]
     assert "claim stays" in unfinished and "claims close" not in unfinished
+    assert "claims release" in unfinished and "unsaved work" in unfinished
+    assert "pull request is open" in unfinished
+    assert "must not close the issue" in _row(branch, "A finished part, both allows")[0]
     remove = _section("## 6. Remove yourself")
     assert "worktree, slot, claim and recovery notes stay untouched" in remove
     assert "workspace-remove --self --stop-only -- <absolute-worktree>" in remove
@@ -134,17 +137,17 @@ def test_harvest_states_the_one_end_of_work_cleanup_once():
     steps = [
         "1. Remove the temporary files this session made",
         "2. Shut down the containers, simulators, servers",
-        "3. Mail your bot",
-        "4. Have your workspace and session removed",
+        "3. [Mail]",
+        "4. Run the removal yourself",
     ]
     assert [remove.index(step) for step in steps] == sorted(remove.index(step) for step in steps)
     assert all(remove.count(step) == 1 for step in steps)
-    assert "and only those" in remove and "ready to be cleaned up" in remove
+    assert "and only those" in remove and "result and cleanup command" in remove
     assert remove.index("reading it back") < remove.index(steps[2])
     skills = ROOT / "src/skills"
     for path in skills.rglob("*.md"):
         text = path.read_text()
-        assert "ready to be cleaned up" not in text or path == skills / "harvest/SKILL.md"
+        assert "ready to be cleaned up" not in text, path
         assert "mac-load" not in text, path
 
 

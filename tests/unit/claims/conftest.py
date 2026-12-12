@@ -2,7 +2,7 @@
 
 import pytest
 
-from slopmeister.claims import evidence, github, lifecycle
+from slopmeister.claims import evidence, github, inventory, lifecycle
 
 
 def issue(labels=(), state="open", number=7):
@@ -36,6 +36,7 @@ def service(monkeypatch, tmp_path):
     monkeypatch.setattr(github, "request", request)
     monkeypatch.setattr(evidence, "delivery_evidence", lambda record: None)
     monkeypatch.setattr(lifecycle, "other_owners", lambda context, number, workspace: [])
+    monkeypatch.setattr(inventory, "census", lambda workspace: [])
     path = tmp_path / "issue.json"
     saved = {"issue": 7, "workspace": str(tmp_path), "phase": "pending", "delivery": {}}
     evidence.save(path, saved)

@@ -54,6 +54,9 @@ def test_declared_permission_reaches_native_policy_without_blocking_operator_git
         assert git(worktree, "rev-parse", "HEAD") != head
         policy = (worktree / ".codex/rules/git-permission.rules").read_text()
         assert ('decision="prompt"' in policy) is not unattended
+        access = json.loads((worktree / ".claude/access-settings.json").read_text())
+        assert ("$defaults" in access["autoMode"]["soft_deny"]) is not unattended
+        assert bool(access["permissions"].get("ask")) is not unattended
         rules = (worktree / ".codex/rules/permissions.rules").read_text()
         decision = "forbidden" if unattended else "prompt"
         assert f'prefix_rule(pattern=["glab", "api"], decision="{decision}"' in rules

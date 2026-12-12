@@ -3,6 +3,10 @@ const fs = require('node:fs');
 const {observePosts, safeActionPath} = require('./posts.cjs');
 const LIMIT = 262144;
 const DEADLINE = 55000;
+// A new page and its load event must end by 50 seconds after this process started, so a slow
+// connection leaves them less time. The rest of the deadline stays for the close of a failed tab.
+const OPEN_BY = 50000;
+const LOAD_WAIT = 5000;
 const CLEAR_DELAY = 2000;
 // How long a later step waits for its page after the previous step was submitted.
 const STEP_WAIT = 15000;
@@ -272,13 +276,42 @@ async function owned(pages, own) {
     ? (info.targetId === own ? 'main' : 'popup') : null);
 }
 
+// The open call hands over the tab itself, so no later step can mistake another tab for it.
+async function open(context, {url, viewport}) {
+  let closed = 'PAGE_LOST', page;
+  try {
+    page = await context.newPage();
+    const {targetId} = await identity(page);
+    await page.setViewportSize(viewport);
+    const left = () => Math.max(1, OPEN_BY - process.uptime() * 1000);
+    await page.goto(url, {waitUntil: 'domcontentloaded', timeout: left()});
+    const timeout = Math.min(LOAD_WAIT, left());
+    await page.waitForLoadState('load', {timeout}).catch(() => {});
+    const index = context.pages().indexOf(page);
+    if (index >= 0) return {target: targetId, index};
+  } catch (error) {
+    // Without a page object, only this text says that the new tab is gone.
+    if (!page && !/has been closed/.test(error?.message)) throw error;
+    // The rest of the driver's text can hold the address, and its query can look like a code.
+    if (page && !page.isClosed())
+      closed = /^page\.goto: (net::ERR_\w+)/.exec(error?.message)?.[1] ?? 'the page did not load';
+  }
+  // The answer says the tab is gone, so a failed close must throw. A lost connection marks the page
+  // closed too while its tab stays open, so the browser must still answer.
+  await page?.close();
+  await context.browser().newBrowserCDPSession();
+  return {closed};
+}
+
+// A page that did not answer has no role, so the browser must confirm that the own tab is gone.
+async function ended(browser, own) {
+  const {targetInfos} = await (await browser.newBrowserCDPSession()).send('Target.getTargets');
+  if (targetInfos.some(info => info.targetId === own)) throw new Error('PAGE_OPERATION_FAILED');
+}
+
 // Indexes are the page tool's tab numbers, which follow the same page order.
 async function route(pages, request) {
   const index = request.index;
-  if (request.action === 'own') {
-    if (!Number.isInteger(index) || !pages[index]) throw new Error('PAGE_OPERATION_FAILED');
-    return {target: (await identity(pages[index])).targetId};
-  }
   const roles = await owned(pages, request.own);
   if (request.action === 'close') {
     // One popup by index, or at close the whole session, popups first.
@@ -287,6 +320,7 @@ async function route(pages, request) {
     if (index !== undefined && roles[index] !== 'popup') throw new Error('PAGE_OPERATION_FAILED');
     chosen.sort((a, b) => (roles[a] === 'main') - (roles[b] === 'main'));
     for (const i of chosen) await pages[i].close();
+    if (index === undefined && pages.length) await ended(pages[0].context().browser(), request.own);
     return {result: 'CLOSED'};
   }
   const main = roles.indexOf('main');
@@ -311,7 +345,9 @@ async function main() {
     const request = JSON.parse(raw);
     const {chromium} = require(request.library);
     const browser = await chromium.connect(request.socket);
-    const result = await route(browser.contexts().flatMap(context => context.pages()), request);
+    const contexts = browser.contexts();
+    const result = request.action === 'open' ? await open(contexts[0], request)
+      : await route(contexts.flatMap(context => context.pages()), request);
     const output = JSON.stringify(result);
     if (output.length > LIMIT) throw new Error('RESPONSE_TOO_LARGE');
     console.log(output);

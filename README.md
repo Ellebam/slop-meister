@@ -90,9 +90,9 @@ The checkout already includes rendered instructions and skill links, so a fresh 
 
 ### 3. Set up your Orca bots and launch a task
 
-1. Adapt the example bot job files in `plots/home/orca/bots/` (such as [`lead.md`](plots/home/orca/bots/lead.md)) to name the plots each bot manages, then run `bin/slopmeister render`.
-2. Install your home entries with `task home:install` as shown in [Home install](docs/home-install.md). This writes each bot's `SOUL.md` and settings under `~/.orca/bots/<name>/`.
-3. Create those bots in Orca on the machine named in your [hosts file](docs/agent-hosts.md#the-hosts-file) and link Slopmeister under each bot's **Skills** setting.
+1. Follow [Plots and bots](src/skills/workstation/plots-and-bots.md) to choose plots and write jobs.
+2. Create the bots in Orca on the machine in your [hosts file](docs/agent-hosts.md#the-hosts-file). Link this checkout under **Skills**.
+3. Render and [install](docs/home-install.md) each job. If you installed first, repeat the bot install now.
 4. Open a bot's chat in Orca and ask what is open, then tell it which issue and tool (`claude`, `codex`, or `agy`) to launch. A successful launch reports `plot-session: delivered` with the worker's worktree and evidence.
 
 See [Orca bots](docs/orca.md#bots) for bot configuration details, or [walk through a complete task](docs/session-walkthrough.md) from start to merge. If you prefer a standalone dispatcher terminal instead of bots, run `task dispatch -- claude slopmeister-dispatcher` in Orca.
