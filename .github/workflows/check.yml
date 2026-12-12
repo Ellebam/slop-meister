@@ -36,9 +36,17 @@ jobs:
       - run: task host:syntax
       - run: task host:test
       - run: task host:ha:check
+  required_tests:
+    name: tests
+    needs: tests
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - run: test "${{ needs.tests.result }}" = success
   release:
     name: release
-    needs: [lint, quality, tests, host]
+    needs: [lint, quality, required_tests, host]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

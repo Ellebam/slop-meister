@@ -12,7 +12,7 @@ Test paths name their layer and subsystem. Names describe stable behavior and th
 | One subsystem while editing | `.venv/bin/python -m pytest tests/unit/<subsystem> tests/integration/<subsystem> -q` | Those tests, in one process |
 | Lint | `task lint` | Ruff, format, ty on changed Python files, Vulture and ShellCheck at warning severity |
 | Quality | `task quality` | [Size budgets](architecture.md#budgets), import rules and bounded exceptions, [private identifier patterns](context-layer.md#private-identifier-patterns) and plot style outside the allowlist, `render --check`, docs paths |
-| The portable layers | `task test:portable` | `tests/unit` and `tests/integration`, one unit job and four integration shards in CI |
+| The portable layers | `task test:portable` | `tests/unit` and `tests/integration`. The required `tests` check passes only when the unit job and all four integration shards pass in CI. |
 | Core workstation gate | `task check` | the core catalogue with bounded concurrency, native layer and installed drift included |
 | Optional Linux host layer | `task host:lint`, `task host:syntax`, `task host:test`, `task host:ha:check` | Ansible lint/syntax, synthetic role tests, Chromium panel and Ikarus tests and pinned-image HA configuration validation |
 | The command inventory | `bin/slopmeister check --list` | every check with its layer, kind and phase, no execution |
