@@ -6,8 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
-import stat
 import sys
 import tomllib
 
@@ -18,7 +16,6 @@ from slopmeister.launch import arguments, terminal
 from slopmeister.launch.model import BROKER_MARK, INBOX_NOTICE, NOTICE_VARIABLE, Launch, shq
 from slopmeister.opencode import launch as opencode
 from slopmeister.removal import SCRATCH
-from slopmeister.review.config import load_config
 from slopmeister.session import prompt_record
 
 RUN = r"run_[A-Za-z0-9_-]{1,128}"
@@ -104,9 +101,15 @@ def _run(handle: str, objective: str, previous: str | None) -> object:
         return current["run"]
     if previous:
         change = ("run-use", "--id", previous, "--from", handle)
-    else:
-        change = ("run-create", "--from", handle, "--objective", objective)
-    return terminal.orca("orchestration", *change, *full, checked=True).get("run")
+        try:
+            return (terminal.orca("orchestration", *change, *full, checked=True) or {}).get("run")
+        except SlopmeisterError as error:
+            # Only an inbox that Orca no longer has is replaced, any other may still hold mail.
+            if str(error) != "run_not_found":
+                raise
+    change = ("run-create", "--from", handle, "--objective", objective)
+    created = terminal.orca("orchestration", *change, *full, checked=True)
+    return created.get("run") if isinstance(created, dict) else None
 
 
 def initialize_mailbox(workspace: Path, saved: Path | None = None, adopt: bool = False) -> str:
@@ -114,7 +117,6 @@ def initialize_mailbox(workspace: Path, saved: Path | None = None, adopt: bool =
     returned notice reaches the model's first prompt, because the pane's output is hidden."""
     try:
         # Senders keep the address of the replaced session, so a redispatch takes over its Run.
-        # A failed takeover creates no second Run, which would leave their mail unread.
         previous = saved_run(saved) if saved and adopt else None
         if saved and not adopt:
             saved.unlink(missing_ok=True)
@@ -136,81 +138,6 @@ def mailbox_line(workspace: Path, saved: Path | None = None, adopt: bool = False
     args = (*module, *([str(saved)] if saved else []), *(["adopt"] * adopt))
     run = f"cd {shq(str(paths.ROOT))} && " + " ".join(shq(value) for value in args)
     return f'{NOTICE_VARIABLE}="$({run})"'
-
-
-def _saved_tokens(launch: Launch) -> list[str] | None:
-    """The tokens of the replaced worker's saved line, None without a saved file."""
-    # workspace.adopt refuses an unusable state path or a non-regular file before anything is
-    # touched, and a nonblocking open keeps a FIFO from hanging the launch before that.
-    try:
-        descriptor = os.open(launch.command_file, os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError, NotADirectoryError:
-        return None
-    with os.fdopen(descriptor) as stream:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            return None
-        lines = stream.read().splitlines()
-    return shlex.split(lines[-1]) if lines else []
-
-
-def _saved_tail(launch: Launch) -> list[str]:
-    """The tokens of the replaced worker's saved line before its kickoff separator."""
-    tokens = _saved_tokens(launch)
-    if tokens is None:
-        return []
-    if "--" not in tokens:
-        raise ValueError(f"saved command has no kickoff separator: {launch.command_file}")
-    return tokens[: len(tokens) - 1 - tokens[::-1].index("--")]
-
-
-# The model option and the kickoff option that follows it in each tool's saved line.
-SAVED_MODEL = {"agy": ("--model", "-i"), "opencode": ("-m", "--prompt")}
-
-
-def _saved_model(launch: Launch) -> str | None:
-    """The model before the kickoff option of the replaced agy or OpenCode worker's saved line."""
-    option, kickoff = SAVED_MODEL[launch.tool]
-    tokens = _saved_tokens(launch) or []
-    head = tokens[: tokens.index(kickoff)] if kickoff in tokens else []
-    return head[head.index(option) + 1] if option in head[:-1] else None
-
-
-def native(tool: str, setting: str, value: str) -> list[str]:
-    if setting == "model":
-        return ["--model", value]
-    return ["--effort", value] if tool == "claude" else ["-c", f'model_reasoning_effort="{value}"']
-
-
-def select(launch: Launch) -> None:
-    """An omitted model or effort keeps a redispatched worker's saved choice, otherwise it takes
-    the shared default that reviews also use. Runs before anything is prepared or closed."""
-    native_model = arguments.selector(launch.tool, launch.extra, "model")
-    if launch.tool in SAVED_MODEL and not (launch.model_set or native_model):
-        saved = _saved_model(launch) if launch.redispatch else None
-        if saved:
-            launch.model, launch.model_set = saved, True
-        elif launch.tool == "agy":
-            # The model name carries the effort, so the default model is the whole selection.
-            launch.model, launch.model_set = load_config().tier("agy", "default")[0], True
-    if launch.tool in ("opencode", "agy"):
-        return
-    missing = [
-        setting
-        for setting in ("model", "effort")
-        if not (setting == "model" and launch.model_set)
-        and not arguments.selector(launch.tool, launch.extra, setting)
-    ]
-    config = load_config()
-    # A tier launch names its model, so only its effort is missing, and the tier gives it.
-    saved = _saved_tail(launch) if launch.redispatch and missing and not launch.tier else []
-    chosen: list[str] = []
-    for setting in missing:
-        index = 0 if setting == "model" else 1
-        value = config.tier(launch.tool, launch.tier or "default")[index]
-        chosen += arguments.selector(launch.tool, saved, setting) or native(
-            launch.tool, setting, value
-        )
-    launch.extra[:0] = chosen
 
 
 def _tail(launch: Launch) -> str:

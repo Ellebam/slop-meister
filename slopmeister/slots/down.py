@@ -85,7 +85,7 @@ def calling_worker(worktree: Path, project: str) -> occupants.Process:
     if [process.pid for process in inside] != [nearest]:
         listed = [f"{p.kind} pid {p.pid} in {occupants.printable(p.cwd)}" for p in inside]
         raise SlopmeisterError(
-            f"--self requires the calling worker to be the only occupant of {worktree}, "
+            f"only the calling worker may occupy {worktree}, "
             f"refusing to release {project}:\n" + "\n".join(listed or ["no occupant"])
         )
     return inside[0]
@@ -168,7 +168,7 @@ def _context(request: Request) -> tuple[dict, Path, Path, int]:
         raise SlopmeisterError(f"{worktree} is a symlink and is never followed, refusing")
     if worktree.is_dir() and Path.cwd().resolve().is_relative_to(worktree.resolve()):
         raise SlopmeisterError(f"refusing to tear down this shell's worktree; run from {root}")
-    claimed.refuse(worktree, request.target)
+    claimed.refuse(worktree)
     if worktree.is_dir() and not leftover.found(worktree):
         return slots, root, worktree, _worktree_slot(request, root, worktree)
     if not request.wanted:
@@ -288,10 +288,10 @@ def _release(request: Request) -> int:
     if data.is_dir():
         shutil.rmtree(data)
         released.append("data")
-    if present:
-        released.append("worktree")
+    released += ["worktree"] * present
     allocation.run(["git", "-C", str(root), "worktree", "prune"])
     leftover.forget_removed(worktree, root)
+    leftover.forget_inbox(worktree)
     remove_finished(worktree.resolve())
     message = f"slot: {project} released, {' '.join(released)}"
     print(message if released else f"slot: nothing live for {project}")

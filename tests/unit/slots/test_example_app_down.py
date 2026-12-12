@@ -46,7 +46,7 @@ def test_example_app_accepts_the_worker_that_runs_the_command(tmp_path, monkeypa
 def test_example_app_refuses_any_caller_but_the_sole_occupant(monkeypatch, workers, parents, named):
     """Bug: a foreign session or a reviewer child stopped and deleted another session's slot."""
     _machine(monkeypatch, workers, parents)
-    with pytest.raises(SlopmeisterError, match="--self requires") as refusal:
+    with pytest.raises(SlopmeisterError, match="only the calling worker") as refusal:
         down.calling_worker(Path("/work/50"), "scratch-slot1")
     assert named in str(refusal.value)
 

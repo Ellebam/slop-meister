@@ -1,6 +1,8 @@
 # Launcher recovery
 
-`--abandon --handoff <absolute-notes>` stops a worker and its descendants child-first and verifies exit through the same closure as redispatch. It requires a saved nonempty handoff inside the worker workspace, excludes redispatch, and preserves the workspace, branch, notes and companion repositories. Without an issue association, including manual-task, vault-task and directory plots, it touches no tracker and writes no claim. A claimed GitHub worker keeps its existing claim release and open issue. Use `task plot-session -- <plot> <name> --directory --abandon --handoff <absolute-notes>` for a directory session. Add `--host <alias>` for a remote stop, with the handoff path on that host. After a closure refusal, inspect the worker and retry the same abandon command. Each claim-free abandon acts on the current worker, so check the session before repeating it.
+Save a nonempty handoff in the workspace. `--abandon --handoff <absolute-notes>` checks ownership, stops the worker and descendants child-first, verifies exit and [releases the open issue](issue-claims.md) if managed. Workspace, branch, notes and companions stay. For a directory use `task plot-session -- <plot> <name> --directory --abandon --handoff <absolute-notes>`. Add `--host <alias>` with a handoff on that host for remote stops. Inspect before retrying. Each claim-free abandon acts on the current worker.
+
+A redispatch reuses the saved inbox. Only an explicit `run_not_found` allows creation of a replacement.
 
 Orca creation failures print a code, `timeout`, `unreadable_reply` or `execution_failed`. Only `selector_not_found` permits retries within 60 seconds, including call timeouts. Every failure then polls for a possibly created terminal.
 

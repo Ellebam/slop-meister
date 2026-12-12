@@ -239,3 +239,14 @@ def test_status_attributes_exact_compose_resources_to_each_slot(tmp_path, monkey
     assert "scratch-two slot 2 scratch WEB=4002 compose up" in output
     assert "scratch-two container scratch-api Up 5 seconds" in output
     assert "scratch-two network scratch-default" in output
+
+
+def test_paused_tool_claims_no_slot(tmp_path, monkeypatch):
+    """Bug: a launch on a paused tool took a slot and its folder before the refusal."""
+    monkeypatch.setenv("SLOT_STATE_DIR", str(tmp_path / "slots"))
+    file = Path.home() / ".config/slopmeister/models.toml"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text('[pause.codex]\nreason = "weekly limit"\nuntil = 2999-01-01T00:00:00Z\n')
+    with pytest.raises(SlopmeisterError, match=r"codex is paused"):
+        up.main(["/repo", "example-client", "example-client-one", "--tool", "codex"])
+    assert not (tmp_path / "slots").exists()

@@ -9,6 +9,7 @@ import pytest
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import cli, command, workspace
 from slopmeister.launch.model import INBOX_NOTICE, Launch
+from slopmeister.launch.selection import select
 
 WT = "/r/.worktrees/example-client-wt1"
 
@@ -165,7 +166,7 @@ def test_native_argv(tmp_path, monkeypatch, tool, selection):
     or duplicates an explicit or native selector."""
     launch = _launch(tmp_path, tool, monkeypatch)
     launch.model_set, launch.extra, tail = selection
-    command.select(launch)
+    select(launch)
     line = command.line(launch)
     anchor = "--settings '/r/.worktrees/example-client-wt1/.claude/access-settings.json'"
     if tool == "codex":
@@ -382,3 +383,13 @@ def test_attended_launch_asks_before_each_action(tmp_path, monkeypatch):
     line = command.line(codex)
     assert "--dangerously-bypass-approvals-and-sandbox" not in line
     assert 'approval_policy="on-request"' in line
+
+
+def test_redispatch_replaces_an_inbox_that_orca_no_longer_has(tmp_path, monkeypatch):
+    """Bug: after Orca lost the saved Run, every later redispatch started without an inbox."""
+    saved = tmp_path / "wt.run"
+    saved.write_text("run_old\n")
+    calls = _takeover(monkeypatch, SlopmeisterError("run_not_found"))
+    assert command.initialize_mailbox(Path("/r/wt"), saved, adopt=True) == ""
+    assert [call[1] for call in calls[2:]] == ["run-use", "run-create"]
+    assert saved.read_text() == "run_new\n"

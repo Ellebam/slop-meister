@@ -15,6 +15,9 @@ import pytest
 from slopmeister.session.service_actions.constants import PYTHON_FLAGS
 
 SOURCE = Path(__file__).resolve().parents[3] / "slopmeister/session"
+# Seconds that only stop a hang on a loaded host. GONE_GUARD stays below the writer's own 30 s,
+# so a writer the adapter left alive cannot pass by ending itself.
+READY_GUARD, GONE_GUARD = 20, 10
 
 
 def _writer(tmp_path):
@@ -35,7 +38,7 @@ def _adapter(tmp_path, timeout, after_start=""):
     child = _writer(tmp_path)
     runner = tmp_path / "runner.py"
     runner.write_text(
-        "import os,signal,sys\nfrom pathlib import Path\n"
+        "import os,signal,sys,time\nfrom pathlib import Path\n"
         + f"sys.path[:0]=[{str(SOURCE)!r},{str(SOURCE.parents[1])!r}]\n"
         + "from service_actions import native_tool\n"
         + "native_tool.PYTHON=Path(sys.executable)\n"
@@ -85,7 +88,7 @@ def _alive(pid):
 
 def _ready(tmp_path, name="ready.json"):
     path = tmp_path / name
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + READY_GUARD
     while time.monotonic() < deadline:
         # The file exists before its content does, so only parsed content counts as ready.
         with suppress(FileNotFoundError, ValueError):
@@ -95,7 +98,7 @@ def _ready(tmp_path, name="ready.json"):
 
 
 def _assert_gone(pids):
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + GONE_GUARD
     while any(_alive(pid) for pid in pids) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not any(_alive(pid) for pid in pids), "adapter left a writer descendant alive"
@@ -114,7 +117,13 @@ def _cleanup(process, pids):
 @pytest.mark.parametrize("ending", ["cancel", "disconnect", "timeout", "signal", "malformed"])
 def test_native_adapter_cancellation_cleans_up_writer_descendants(tmp_path, ending):
     """Bug: cancellation waits only for the leader and leaves a TERM-ignoring descendant."""
-    process, request = _adapter(tmp_path, 0.8 if ending == "timeout" else 30)
+    if ending == "timeout":
+        # The adapter checks its limit only once the writer is ready, however slow the start.
+        ready = f"Path({str(tmp_path / 'ready.json')!r})"
+        held = f"while not ({ready}.exists() and {ready}.stat().st_size): time.sleep(0.02)"
+        process, request = _adapter(tmp_path, 0.1, after_start=held)
+    else:
+        process, request = _adapter(tmp_path, 30)
     pids = []
     try:
         process.stdin.write(request)

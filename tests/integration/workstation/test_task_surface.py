@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from urllib.parse import unquote, urlsplit
 
@@ -76,22 +77,21 @@ def test_onboarding_links_resolve_from_every_supported_skill_location(tmp_path, 
     skill = source
     if layout != "source":
         payload = tmp_path / "dist/codex/skills/workstation/SKILL.md"
-        payload.parent.mkdir(parents=True)
-        payload.write_bytes(source.read_bytes())
+        shutil.copytree(source.parent, payload.parent)
         skill = tmp_path / ".agents/skills/workstation/SKILL.md"
         if layout == "symlink":
             skill.parents[2].mkdir()
             skill.parents[1].symlink_to("../dist/codex/skills", target_is_directory=True)
         else:
-            skill.parent.mkdir(parents=True)
-            skill.write_bytes(source.read_bytes())
-    links = re.findall(r"\[[^]\n]*\]\(([^)\n]+)\)", skill.read_text())
+            shutil.copytree(payload.parent, skill.parent)
+    text = skill.read_text() + "\n" + skill.with_name("plots-and-bots.md").read_text()
+    links = re.findall(r"\[[^]\n]*\]\(([^)\n]+)\)", text)
     assert links
     for link in links:
         url = urlsplit(link)
         if not url.scheme and url.path:
             assert (skill.parent / unquote(url.path)).exists(), (layout, link)
-    local = re.findall(r"`((?:docs|host|examples|slopmeister)/[^`<> ]+)`", skill.read_text())
+    local = re.findall(r"`((?:docs|host|examples|slopmeister)/[^`<> ]+)`", text)
     assert local and all((ROOT / path).exists() for path in local)
 
 

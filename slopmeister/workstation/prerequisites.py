@@ -6,7 +6,6 @@ import stat
 
 from slopmeister import paths
 from slopmeister.session import (
-    browser_runtime,
     browser_state,
     launch_identity,
     secret_approval,
@@ -158,16 +157,18 @@ def _profile_folders(profiles: Path) -> list[Path]:
     """Only names `start` accepts, so a renamed backup or a stray file is no profile."""
     named = browser_state.PROFILE_NAME.fullmatch
     return [
-        folder for folder in sorted(profiles.glob("*")) if folder.is_dir() and named(folder.name)
+        folder
+        for folder in sorted(profiles.glob("*"))
+        if named(folder.name) and (folder.is_symlink() or folder.is_dir())
     ]
 
 
 def _profile_gap(profiles: Path) -> tuple[str, str] | None:
     """What keeps agents from every profile, with the fix, or None when one profile is ready."""
-    folders = _profile_folders(profiles)
-    if profiles.is_dir() and not _owner_only(profiles.lstat()):
+    if profiles.is_symlink() or (profiles.is_dir() and not _owner_only(profiles.lstat())):
         exposed = [profiles]
     else:
+        folders = _profile_folders(profiles)
         # A failed start leaves the folder behind, Chrome itself writes `Local State`.
         exposed = [folder for folder in folders if not _owner_only(folder.lstat())]
         if any((folder / "Local State").is_file() for folder in folders if folder not in exposed):
@@ -185,8 +186,17 @@ def _profile_gap(profiles: Path) -> tuple[str, str] | None:
 
 def agent_browser() -> Result:
     chrome, profiles = browser_state.CHROME[paths.platform()], browser_state.PROFILES
-    entry = browser_runtime.PAGE_ENTRY
-    if not entry.is_file() and not _profile_folders(profiles):
+    try:
+        entry = browser_state.data_home() / browser_state.PAGE_CLI
+    except ValueError, OSError:
+        return Result(
+            "agent-browser",
+            "problem",
+            f"linked or invalid browser data folder {browser_state.data_directory()}",
+            "set XDG_DATA_HOME to an absolute folder without links for agents and "
+            "run task browser:install with that setting",
+        )
+    if not entry.is_file() and not profiles.is_symlink() and not _profile_folders(profiles):
         evidence = f"no page tool and no agent profile, {NOT_SET_UP}"
         return Result("agent-browser", "ok", evidence, "none")
     gaps = []

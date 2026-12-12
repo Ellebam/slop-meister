@@ -68,7 +68,7 @@ Each launched `agy` worker also receives:
 task plot-session -- [<repo>] <plot> <name> [--directory] --tool agy [--model <model> | [--kind <kind>] [--tier default <reason>]] < kickoff.md
 ```
 
-The terminal runs `agy --settings <rules> [--model <model>] -i "<kickoff>"`. Without `--model`, it uses the default `agy` model from [`slopmeister/review/defaults.toml`](../slopmeister/review/defaults.toml) (where model names carry their effort, such as `gemini-4-neon-high`). `--kind` and `--tier default` work normally. `--tier light` is refused, and light kinds start on `default` with a notice.
+The terminal runs `agy --settings <rules> [--model <model>] -i "<kickoff>"`. See [temporary overrides](../src/skills/plot-session/swarm-mode.md#short-term-overrides). Without `--model`, it uses the default `agy` model from [`slopmeister/review/defaults.toml`](../slopmeister/review/defaults.toml) (where model names carry their effort, such as `gemini-4-neon-high`). `--kind` and `--tier default` work normally. `--tier light` is refused, and light kinds start on `default` with a notice.
 
 The launcher refuses before creating a worktree if:
 
@@ -89,5 +89,5 @@ The launcher refuses before creating a worktree if:
 ## Recovery and rollback
 
 - **Interrupted launch:** If a launch fails after the tab opens, inspect the worker in Orca and close the tab yourself. Never relaunch over it.
-- **Stop or replace:** `--abandon --tool agy --handoff <file>` stops the worker and releases its issue claim. `--redispatch --tool agy` stops the worker and starts a fresh conversation with the new kickoff and saved model (the running turn is lost, so task notes carry state). Status and context checks read compaction counts from `agy`'s local store.
+- **Stop or replace:** `--abandon --tool agy --handoff <file>` stops the worker and releases its issue claim. `--redispatch --tool agy` stops the worker and starts a fresh conversation with the new kickoff and saved model while agy can use it (the running turn is lost, so task notes carry state). Status and context checks read compaction counts from `agy`'s local store.
 - **Rollback:** Stop passing `--tool agy` (no Claude or Codex path depends on it). To restore prior global files, remove the `slopmeister-guard` entry from `~/.gemini/config/hooks.json` first (the guard blocks all commands without `settings.json`), then restore `.gemini/antigravity-cli/settings.json` from `~/.slopmeister-backup/` or delete it if home install created it.

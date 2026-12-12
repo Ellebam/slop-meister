@@ -80,6 +80,7 @@ def _unit(name: str, flag: str = "") -> Entry:
 
 
 BOTS = ".orca/bots"
+BOT_RECORD = "bot.json"
 BOT_SETTINGS = "dist/claude/bots/bot-settings.json.tmpl"
 
 
@@ -165,7 +166,7 @@ COMMON = (
     Entry("slopmeister/vault/runtime/obsidian.py", ".vault-git/lib/slopmeister_vault/obsidian.py"),
     Entry("slopmeister/vault/runtime/exclude", ".vault-git/lib/slopmeister_vault/exclude"),
     Entry("slopmeister/vault/runtime/exclude", f"{VAULT_REPOSITORY}/info/exclude"),
-    # The Orca bots. Orca writes a SOUL.md only when missing, see docs/orca.md#bots.
+    # The Orca bots. Orca creates each folder first, see docs/orca.md#bots.
     *(Entry(f"dist/orca/bots/{name}/SOUL.md", f"{BOTS}/{name}/SOUL.md") for name in BOT_NAMES),
     # A bot with read service actions has its own settings that allow them, docs/service-actions.md.
     *(Entry(_bot_settings(name), f"{BOTS}/{name}/.claude/settings.json") for name in BOT_NAMES),

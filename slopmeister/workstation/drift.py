@@ -15,7 +15,8 @@ PLOT = "slopmeister"
 
 def _home_install(home: Path) -> int:
     print("=== home install, both tools from one source ===")
-    drifted = [item for item in state.items(home) if item.status != state.UNCHANGED]
+    settled = (state.UNCHANGED, state.WAITING)
+    drifted = [item for item in state.items(home) if item.status not in settled]
     for item in drifted:
         word = "drifted" if item.status == state.DIFFERS else item.status
         print(f"  {word}: ~/{item.name}")

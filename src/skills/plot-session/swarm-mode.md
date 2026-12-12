@@ -4,7 +4,7 @@ Swarm mode is the default way every plot bot runs its crew. The bot plans, decid
 
 ## Models, tiers and kinds
 
-`slopmeister/review/defaults.toml` is the one source of the models. Each tool has a default, an advanced and a light model, and the file names the default tier of each task kind.
+`slopmeister/review/defaults.toml` is the one source of the models. A [short-term override](#short-term-overrides) can replace one for a while. Each tool has a default, an advanced and a light model, and the file names the default tier of each task kind.
 
 - The default model does all ordinary work. Reviews and independent testers always run on it.
 - The advanced model runs only on the operator's explicit order for that work, through `--model`. A bot or worker never chooses it.
@@ -13,6 +13,25 @@ Swarm mode is the default way every plot bot runs its crew. The bot plans, decid
 Planning, hard implementation, independent reviews and tests of results are the kinds `planning`, `hard`, `review` and `testing`, which start on the default tier. Mechanical edits, routine changes and data retrieval are the kinds `mechanical`, `routine` and `retrieval`, which start on the light tier.
 
 A bot adds `--kind <kind>` before the `--` separator and names no model. `--tier default|light '<reason>'` overrides that default for this one launch. The reason is one printable line of at most 200 characters. The launch report prints the tier and the reason, and the launcher keeps both. Neither option goes with `--model`, a native model or effort option, or OpenCode. agy has no light model, so a light kind starts agy on the default tier with a notice and `--tier light` is refused. A launch with neither option starts on the default model, also an agy launch without `--model`.
+
+Every launch, slot launch and redispatch checks its model. When the model belongs to another tool, or an override replaces it, the launch starts on the tool's own model of the same tier and prints `plot-session: model changed from "<asked>" to "<used>"` with the reason. An alias such as `opus`, or a name that the file does not know, starts unchanged. OpenCode models are not checked.
+
+## Short-term overrides
+
+`~/.config/slopmeister/models.toml` on the host that runs the worker replaces a model or pauses a tool until a set time, with no commit. Each entry needs every key shown here.
+
+```toml
+[default.claude]
+model = "claude-sonnet-5-5"
+effort = "high"
+until = 2026-12-31T18:00:00+01:00
+
+[pause.codex]
+reason = "weekly limit reached"
+until = 2026-12-31T18:00:00+01:00
+```
+
+The first part of a table name is `default`, `advanced`, `light` or `pause`, the second is the tool. The end time needs its offset from UTC. After it the entry has no effect, so it can stay in the file. A launch on a paused tool is refused with the reason and the end time, before anything is created. A file with an error refuses every launch except OpenCode and names the wrong entry. An override does not change reviews, council mode, subagents or the weekly measurement, and it does not touch a running session. A worker that started on the model of an override keeps it on a later redispatch, until `--redispatch --tier default '<reason>'` moves it back.
 
 ## Limits
 
@@ -26,7 +45,7 @@ The tiers change no hard limit, secret tier, native approval or merge route.
 
 The bot says in the kickoff that the worker runs on the light tier and that this text applies. A light worker reports its result to its bot and never accepts or merges its own work, also under Hypergrowth. The bot verifies the result on its own default model and decides acceptance.
 
-A redispatch keeps the worker's saved model. `--redispatch --tier default '<reason>'` moves a stuck worker up, and nothing moves a worker down. The bot keeps [recovery](recovery.md) of every crew worker, whatever its model.
+A redispatch keeps the worker's saved model when the tool can still use it. With another `--tool` it takes that tool's model of the same tier. `--redispatch --tier default '<reason>'` moves a stuck worker up, and nothing moves a worker down. The bot keeps [recovery](recovery.md) of every crew worker, whatever its model.
 
 ## Subagents inside a session
 
@@ -46,4 +65,4 @@ The worker reads the full diff of each commit with `git show <hash>` and runs th
 
 ## Measurement
 
-Each launch with a kind or a tier keeps `tmp/plot-session/<name>.tier` in the Slopmeister checkout of its host, with the tier, the kind, the reason, the model and the delivery branches. [Glean](../glean/sessions.md#tiers) measures each tier and [route](../glean/sessions.md#routes) weekly. A helper worker's launch keeps its own record, so its tokens count under its own tier.
+Each launch with a kind, a tier or the model of an override keeps `tmp/plot-session/<name>.tier` in the Slopmeister checkout of its host, with the tier, the kind, the reason, the model and the delivery branches. [Glean](../glean/sessions.md#tiers) measures each tier and [route](../glean/sessions.md#routes) weekly. A helper worker's launch keeps its own record, so its tokens count under its own tier.

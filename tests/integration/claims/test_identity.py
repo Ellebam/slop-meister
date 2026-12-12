@@ -5,10 +5,12 @@ import subprocess
 
 import pytest
 
-from tests.integration.claims.helpers import receipt, writes
+from tests.integration.claims.helpers import edit, receipt, writes
 
 
-@pytest.mark.parametrize("fault", ["issue", "tasks", "origin", "handoff", "pid", "thread"])
+@pytest.mark.parametrize(
+    "fault", ["issue", "closed", "tasks", "origin", "handoff", "pid", "unbound", "thread"]
+)
 def test_recovery_refuses_identity_drift_without_closing_worker(world, fault):
     root, repo, env, worker, launch, cli = world
     old, workspace = worker("slopmeister-7-work", "claude")
@@ -16,13 +18,13 @@ def test_recovery_refuses_identity_drift_without_closing_worker(world, fault):
     assert first.returncode == 0, first.stderr
     handoff = workspace / "SLOPMEISTER-7-NOTES.md"
     handoff.write_text("Recovery commands.\n")
-    args = _drift(world, fault, old, workspace, handoff)
+    args = _drift(world, fault, workspace, handoff)
     result = launch("slopmeister-7-work", "claude", *args)
     assert result.returncode != 0, result.stdout + result.stderr
     assert old.poll() is None and len(writes(root)) == 1
 
 
-def _drift(world, fault, old, workspace, handoff):
+def _drift(world, fault, workspace, handoff):
     root, repo, env, worker, launch, cli = world
     args = (
         ["--redispatch", "--issue-id", "8"]
@@ -37,8 +39,10 @@ def _drift(world, fault, old, workspace, handoff):
             _change_origin(repo)
         case "handoff":
             handoff.unlink()
-        case "pid" | "thread":
-            _change_worker_identity(root, worker, old, workspace, fault)
+        case "closed":
+            edit(root / "remote.json", state="closed")
+        case "pid" | "unbound" | "thread":
+            _change_worker_identity(root, worker, workspace, fault)
     return args
 
 
@@ -52,17 +56,16 @@ def _change_origin(repo):
     subprocess.run([*command, "git@github.com:owner/other.git"], check=True)
 
 
-def _change_worker_identity(root, worker, old, workspace, fault):
+def _change_worker_identity(root, worker, workspace, fault):
     path = receipt(workspace)
     saved = json.loads(path.read_text())
     if fault == "pid":
         saved["delivery"]["pid_start"] = "wrong"
+    elif fault == "unbound":
+        del saved["delivery"]
     else:
-        worker("slopmeister-7-work", "claude")
-        for record in root.glob("worker-*.json"):
-            item = json.loads(record.read_text())
-            if item["pid"] != old.pid:
-                (root / (str(item["pid"]) + ".started")).touch()
+        extra, _ = worker("slopmeister-7-work", "claude")
+        (root / (str(extra.pid) + ".started")).touch()
     path.write_text(json.dumps(saved))
 
 

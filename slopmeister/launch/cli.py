@@ -25,8 +25,10 @@ from slopmeister.launch import (
     issue,
     kickoff,
     native_check,
+    override,
     remote,
     report,
+    selection,
     target,
     terminal,
     tier,
@@ -58,6 +60,7 @@ def _admit_tool(launch: Launch) -> None:
 
 
 def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> Launch:
+    override.admit(launch)
     arguments.check_model(launch)
     target.policy(launch)
     arguments.check_tool_arguments(launch)
@@ -85,7 +88,7 @@ def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> L
     target.binaries(launch)
     kickoff.resolve(launch)
     target.require_slot(launch, argv)
-    command.select(launch)
+    selection.select(launch)
     return launch
 
 

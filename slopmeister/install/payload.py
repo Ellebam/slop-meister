@@ -289,6 +289,11 @@ def _add_settings(context: InstallContext, values: tuple[dict, dict, list[str]])
     # Ask rules show a menu even in bypass mode, so only an unattended plot drops them.
     if context.state["unattended"]:
         without_menus(permissions)
+        # Claude combines the home and launch lists. Ask-first launches supply their own
+        # marker even when the user opted out of the built-ins at home.
+        mode = context.settings.get("autoMode", {})
+        if "soft_deny" in mode:
+            mode["soft_deny"] = [rule for rule in mode["soft_deny"] if rule != "$defaults"]
     access = {"permissions": permissions, "hooks": hooks, "sandbox": {"enabled": False}}
     if "autoMode" in context.settings:
         access["autoMode"] = context.settings.pop("autoMode")

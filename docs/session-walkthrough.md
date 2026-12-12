@@ -74,6 +74,8 @@ At the end of the spine, the worker also runs the live check named in its plan (
 
 [![The search finds Blue mug, the other tool records a passing check, and the operator accepts testing.](../assets/proof-acceptance-animation.gif)](../assets/proof-acceptance-animation.gif)
 
+On harvest the worker closes a finished GitHub issue or [hands it back](issue-claims.md) if the remaining work has no open pull request or unsaved changes. It runs its own cleanup.
+
 If the search box finds the wrong product, send feedback to your bot or worker. When everything checks out, accept testing and order harvest.
 
 [Independent testing](testing.md#the-diff-check-and-readable-handoff) explains how reviews and test guides run. The illustrations also have editable HTML sources at [launch-animation.html](../assets/launch-animation.html) and [proof-acceptance-animation.html](../assets/proof-acceptance-animation.html) (open at 640 x 400 with `#capture` and step `window.__seek(t)` every 100 ms to `window.__duration` to re-record).

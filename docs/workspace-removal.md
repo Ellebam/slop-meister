@@ -15,7 +15,7 @@ Claude Code, Codex, `agy`, and OpenCode share these paths on macOS and Linux. Sl
 | Entry and state | Result |
 |---|---|
 | Finished harvest: `workspace-remove --self -- <primary>` | Persist report, detach, stop caller and descendants, verify terminal closure, recheck ownership, remove the saved set and slot. |
-| Unfinished harvest: `workspace-remove --self --stop-only -- <primary>` | Persist report and stop caller. Keep work, notes, registration, slot and claim. |
+| Retained worktree: `workspace-remove --self --stop-only -- <primary>` | Persist report and stop caller. Keep work, notes, registration, slot and claim. |
 | Directory session that does not act on its inbox | Stop through `--directory --abandon --handoff <notes>`. Remove separately with `task workspace:remove -- <directory>` when ordered. |
 | Pause at a question, gate or context limit | Keep worker and recovery notes available. |
 | `task plot-session -- ... --redispatch` | Validate the saved set, close the predecessor, start one replacement. Keep configuration and work. |
@@ -61,7 +61,7 @@ Run `task orca:forget` with Orca open to forget every removed local worktree Orc
 
 ## A worker removes its own worktree
 
-Harvest supplies its report on standard input to its last cleanup call. It runs `cd <main-checkout> && <saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self -- <absolute-worktree>` outside the tool's sandbox, with paths quoted for the shell. The delivered permission binds the absolute Slopmeister executable and the session's own workspace. This spelling needs no new consent round. The final `--` prevents a trailing argument from enabling force. The ordinary removal and `workspace-remove <path> --self --force` forms keep their existing approval decisions. Only the sole calling worker in a registered worktree or in its own session directory can use self-cleanup. Forgotten leftovers, external callers and nested reviewer or tester workers are refused. A directory session starts the command with `cd <saved-absolute-Slopmeister>`, reads its plot from its own `.slopmeister-config/state.json` and deletes the directory after its nested repository checks, so save files to keep first. Claim, path and unsaved-work checks run before shutdown.
+For finished or handed-back work, [harvest](../src/skills/harvest/SKILL.md) runs `cd <main-checkout> && <saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace and the inbox is at least as recent.
 
 Finished and unfinished harvests require a nonempty UTF-8 report on standard input. Use a quoted here-document, as below, with a delimiter absent from the report. The parent writes the report to the private 0600 result log and flushes it to standard output before forking. The report counts as delivered in that log. The client may close before showing the output. A manager, dispatcher or proof owner that sent harvest reads the complete report from the exact result log on the worker host and passes it on. Confirm shutdown separately from report delivery. Input must close within five seconds and fit in 65,536 bytes. Terminal control characters other than newline and tab are refused. Missing, blank, unreadable or oversized input and failed report delivery refuse shutdown. Ordinary removal without `--self` reads no report. No removal command reads a session transcript.
 
@@ -69,7 +69,7 @@ The command returns a pending line with that private result log under Slopmeiste
 
 ## Stop an unfinished session
 
-After an operator-ordered harvest concludes that a worktree is unfinished, save its recovery notes and include the full report in the shutdown call:
+When harvest keeps a worktree, save its recovery notes and include the full report in the shutdown call:
 
 ```sh
 <saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'

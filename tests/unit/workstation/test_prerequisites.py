@@ -202,7 +202,8 @@ def browser(tmp_path, monkeypatch):
     state = prerequisites.browser_state
     monkeypatch.setattr(state, "CHROME", {prerequisites.paths.platform(): chrome})
     monkeypatch.setattr(state, "PROFILES", profile.parent)
-    monkeypatch.setattr(prerequisites.browser_runtime, "PAGE_ENTRY", entry)
+    monkeypatch.setattr(state, "data_home", lambda: tmp_path)
+    monkeypatch.setattr(state, "PAGE_CLI", entry.name)
     return tmp_path
 
 
@@ -264,6 +265,18 @@ def test_a_browser_folder_open_to_others_names_the_repair_that_works(browser, fo
     )
     exposed.chmod(0o700)
     assert prerequisites.agent_browser().status == "ok"
+
+
+@pytest.mark.parametrize("name", ["browsers", "browsers/plot"])
+@pytest.mark.parametrize("installed", [False, True])
+def test_a_dangling_link_needs_repair_even_without_the_page_tool(browser, name, installed):
+    if not installed:
+        (browser / "cli.js").unlink()
+    link = browser / name
+    shutil.rmtree(link)
+    link.symlink_to(browser / "missing")
+    result = prerequisites.agent_browser()
+    assert result.status == "problem" and f"check {link}, replace it" in result.fix
 
 
 def test_a_linked_profile_is_a_problem_that_names_the_link(browser):

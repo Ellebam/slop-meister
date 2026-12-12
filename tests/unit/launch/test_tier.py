@@ -9,7 +9,7 @@ import tomllib
 import pytest
 
 from slopmeister import paths
-from slopmeister.launch import arguments, command, target, tier
+from slopmeister.launch import arguments, command, selection, target, tier
 from slopmeister.launch.model import Launch, Stop
 from slopmeister.review.config import load_config
 
@@ -26,7 +26,7 @@ def _launch(monkeypatch, tmp_path, *options: str, allowed: bool = True) -> Launc
 
 def _tail(launch: Launch) -> str:
     tier.apply(launch)
-    command.select(launch)
+    selection.select(launch)
     return command._tail(launch)
 
 
@@ -153,7 +153,7 @@ def test_record_holds_the_tier_and_the_delivery_branches(monkeypatch, tmp_path, 
     companions = ["--repository", "/c", "--repository", "/d"]
     first = _launch(monkeypatch, tmp_path, "--kind", "routine", *pushes, *companions)
     first.repo = Path("/r")
-    tier.apply(first)
+    _tail(first)
     tier.save(first)
     assert first.tier_file.stat().st_mode & 0o777 == 0o600
     assert json.loads(first.tier_file.read_text()) == {
@@ -164,7 +164,7 @@ def test_record_holds_the_tier_and_the_delivery_branches(monkeypatch, tmp_path, 
         "branches": ["feature/c", "feature/x", "slopmeister-1-x"],
     }
     again = _launch(monkeypatch, tmp_path, "--redispatch", "--tier", "default", "light stalled")
-    tier.apply(again)
+    _tail(again)
     tier.save(again)
     assert json.loads(again.tier_file.read_text()) == {
         "tier": "default",
@@ -225,23 +225,23 @@ def test_agy_launch_without_a_model_starts_on_the_default_agy_model(monkeypatch,
     redispatch dropped the saved model, so the replacement ran on agy's own default."""
     expected = load_config().tier("agy", "default")[0]
     plain = _launch(monkeypatch, tmp_path, "--tool", "agy")
-    command.select(plain)
+    selection.select(plain)
     assert (plain.model, plain.model_set) == (expected, True)
     named = _launch(monkeypatch, tmp_path, "--tool", "agy", "--model", "gemini-4-carbon-high")
-    command.select(named)
+    selection.select(named)
     assert named.model == "gemini-4-carbon-high"
     again = _launch(monkeypatch, tmp_path, "--tool", "agy", "--redispatch")
-    command.select(again)
+    selection.select(again)
     assert (again.model, again.model_set) == (expected, True)
     again.command_file.write_text(
         "#!/bin/zsh\ncd /w && env agy --settings '{\"a\":1}' --model gemini-4-carbon-high "
         '-i "$(cat /k)"\n'
     )
     saved = _launch(monkeypatch, tmp_path, "--tool", "agy", "--redispatch")
-    command.select(saved)
+    selection.select(saved)
     assert (saved.model, saved.model_set) == ("gemini-4-carbon-high", True)
     chosen = _launch(monkeypatch, tmp_path, "--tool", "agy", "--redispatch", "--model", "m")
-    command.select(chosen)
+    selection.select(chosen)
     assert chosen.model == "m"
 
 
@@ -251,7 +251,7 @@ def test_agy_kind_starts_on_the_default_agy_model(monkeypatch, tmp_path, capsys,
     does not exist instead of starting on the default one with a notice."""
     launch = _launch(monkeypatch, tmp_path, "--tool", "agy", "--kind", kind)
     tier.apply(launch)
-    command.select(launch)
+    selection.select(launch)
     assert (launch.model, launch.tier) == (load_config().tier("agy", "default")[0], "default")
     shown = "agy has no light model, kind routine starts on the default tier"
     assert (shown in capsys.readouterr().out) is notice

@@ -36,7 +36,6 @@
     },
     "experimentalAgentHibernation": false,
     "notifications": {"enabled": true, "agentTaskComplete": true},
-    "terminalThemeDark": "Kanagawa",
     "terminalQuickCommands": [
       {
         "id": "slopmeister-phone-claude",

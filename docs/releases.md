@@ -1,5 +1,17 @@
 # Releases
 
+## Upgrading to 0.14.0
+
+Onboarding sets up plots before bots, handles either order and flags missing jobs (#17). Installs preserve added bot instructions and custom Orca themes.
+
+One optional answer gives Claude chats, bots and selected worker plots full permission (#18). It removes Claude’s built-in soft refusals. [Permissions and undo](https://github.com/Ellebam/slop-meister/blob/v0.14.0/docs/permissions.md) explain what still refuses.
+
+The doctor reports linked data folders and profile repairs (#16). Browser starts keep separate tabs. Bots launch workers and watch saved rosters without shell expansion. Launches correct incompatible models. Workers can release claims and remove their inbox. Tests isolate accounts and handle slow starts. See [Codex hook warnings](https://github.com/Ellebam/slop-meister/blob/v0.14.0/docs/codex-plugin-hooks.md).
+
+**Known limits.** Restricted Claude review keeps built-ins but ignores home denies. The marked `op` wrapper still refused value reads in tests. Theme tests used a simulated Mac.
+
+To update, pull, run `task tools`, review `task home:diff`, [reinstall](https://github.com/Ellebam/slop-meister/blob/v0.14.0/docs/home-install.md) and start fresh sessions. Full permission defaults to off.
+
 ## Upgrading to 0.13.0
 
 Onboarding now opens the first agent browser, so agents can use a browser before a task needs one. The [workstation skill](https://github.com/Ellebam/slop-meister/blob/v0.13.0/src/skills/workstation/SKILL.md#first-agent-browser) links the [browser step](https://github.com/Ellebam/slop-meister/blob/v0.13.0/docs/agent-hosts.md#open-the-first-agent-browser). It opens and closes one page in a separate Chrome profile and signs in to nothing.
@@ -56,19 +68,9 @@ OpenCode users of 0.9.0 move the provider key out of `~/.zshenv`, because every 
 
 Tests cover both launch modes, the bot mail route, the stall notices and the bot settings example. Real Claude and Codex sessions on the new instructions and a real Orca bot were not checked on a clean machine. `task test:live`, the smoke with two real sessions, was not run.
 
-## Upgrading to 0.9.0
-
-The vault is now optional. Without `SLOPMEISTER_VAULT` and with nothing at `~/.slopmeister/vault`, a launch and the dispatcher start without a vault grant, and sessions work from their repository. The doctor reports `vault` as ok with no vault set up, unless vault history is set up or `--vault` names a folder. A `SLOPMEISTER_VAULT` that names a missing folder, or a link at the default place that points nowhere, still stops the launch with "vault not found".
-
-Worker sessions now search only their own field, `knowledge/` and `_system/`, without retros, and read a note over 8 KB by section. The dispatcher, the weekly measurement and Slopmeister plot sessions still search the whole vault. Create `knowledge/` in your own vault, as in the [example vault](https://github.com/Ellebam/slop-meister/blob/v0.9.0/examples/vault/knowledge/_INDEX.md), and move reference that serves several fields there. The search fails while that folder is missing.
-
-Run `task home:install -- .claude/CLAUDE.md .codex/AGENTS.md`, which writes the normal home locations. In a relocated `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, link the rules file to the installed copy. Start fresh workers.
-
-Tests cover launches with and without a vault. `task test:live`, the smoke with two real sessions, was not run.
-
 ## Older releases
 
-The upgrade notes for 0.8.0, 0.7.0 and earlier are in [docs/releases.md at v0.8.0](https://github.com/Ellebam/slop-meister/blob/v0.8.0/docs/releases.md).
+Find 0.9.0 and earlier in [the previous release notes](https://github.com/Ellebam/slop-meister/blob/v0.13.0/docs/releases.md#upgrading-to-090).
 
 ## Publishing
 

@@ -58,7 +58,7 @@ def test_close_releases_unbound_claim_only_after_worker_exits(unbound):
     assert result.stdout.strip() == "issue closed: owner/project#7"
     assert evidence.read(path)["phase"] == "closed" and not json.loads(remote.read_text())["labels"]
     assert [call["method"] for call in writes(root)[len(before) :]] == ["DELETE"]
-    claimed.refuse(workspace, "slopmeister")
+    claimed.refuse(workspace)
 
 
 @pytest.mark.parametrize(
@@ -66,7 +66,7 @@ def test_close_releases_unbound_claim_only_after_worker_exits(unbound):
     [
         ("open", {}, "already closed"),
         ("closed", {"delivery": {}}, "no bound delivery"),
-        ("closed", {"phase": "pending"}, "without this worker recording a claim attempt"),
+        ("closed", {"phase": "pending"}, "not proven to be this worker's"),
     ],
     ids=["open-issue", "malformed-delivery", "unattributed-label"],
 )

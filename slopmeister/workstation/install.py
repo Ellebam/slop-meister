@@ -4,7 +4,9 @@ from collections.abc import Iterable
 from datetime import datetime
 import os
 from pathlib import Path
+import secrets
 import shutil
+import stat
 import subprocess
 
 from slopmeister import paths
@@ -26,6 +28,13 @@ BACKUP_ROOT = ".slopmeister-backup"
 STOPPED = {"darwin": "launchd job(s) not running", "linux": "systemd unit(s) not set up"}
 SERVICE_TIMEOUT = 30
 APPLET_TIMEOUT = 120
+
+
+SAVE_TEXT = "src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot"
+
+
+class UnsavedText(SlopmeisterError):
+    """A bot's SOUL.md holds text that replacing it would remove."""
 
 
 def _run(
@@ -80,6 +89,28 @@ def _reload(destination: Path, label: str) -> bool:
     return False
 
 
+def _refuse_unsaved(name: str, live: bytes | None, expected: bytes) -> None:
+    if not state.unsaved(name, live or b"", expected):
+        return
+    job = f"plots/home/orca/bots/{Path(name).parent.name}.md"
+    raise UnsavedText(f"  kept: {name}, save your edits in {job}, render and install again.")
+
+
+def _publish(entry: Entry, destination: Path, expected: bytes) -> None:
+    """Stage the new file first, so a line the operator saves meanwhile still stops the install."""
+    if destination.name != state.SOUL:
+        replace_bytes(destination, expected, 0o755 if entry.flag == EXEC else None)
+        return
+    staged = destination.with_name(f".{destination.name}.{secrets.token_hex(8)}.new")
+    mode = stat.S_IMODE(destination.stat().st_mode) if destination.exists() else None
+    try:
+        replace_bytes(staged, expected, mode)
+        _refuse_unsaved(entry.destination, rules._read(destination), expected)
+        staged.replace(destination)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def _write(entry: Entry, home: Path, backups: Path) -> str:
     """Returns the label of a launchd job that did not come back, empty when all is well."""
     destination = home / entry.destination
@@ -89,7 +120,7 @@ def _write(entry: Entry, home: Path, backups: Path) -> str:
     if original is not None:
         rules._backup(backups, entry.destination, original)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    replace_bytes(destination, entry.expected(home), 0o755 if entry.flag == EXEC else None)
+    _publish(entry, destination, entry.expected(home))
     if entry.flag == RELOAD and not _reload(destination, destination.stem):
         return destination.stem
     return ""
@@ -116,6 +147,15 @@ def _applet(home: Path) -> bool:
     return True
 
 
+def _orca(home: Path, backups: Path) -> bool:
+    sent = orca.install(home, backups)
+    if sent:
+        print(f"  installed: {orca.NAME}")
+    for line in orca.by_hand(home):
+        print(line)
+    return sent
+
+
 def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
     if item.status == state.UNSAFE:
         raise SlopmeisterError(f"symlink refused: {item.name}")
@@ -127,7 +167,6 @@ def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
         CODEX_CONFIG: codex_config.install,
         codex_hooks.NAME: codex_hooks.install,
         agy_hooks.NAME: agy_hooks.install,
-        orca.NAME: orca.install,
     }
     if item.name in rules.NAMES or item.name in bot_reads.names() or item.name in merged:
         if item.name in rules.NAMES:
@@ -139,7 +178,7 @@ def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
         print(f"  installed: {item.name}")
         return 1, ""
     if item.entry is None:
-        return int(_applet(home)), ""
+        return int(_orca(home, backups) if item.name == orca.NAME else _applet(home)), ""
     stopped = _write(item.entry, home, backups)
     print(f"  installed: {item.name}")
     return 1, stopped
@@ -156,11 +195,18 @@ def _preflight(home: Path, items: list[state.Item], backups: Path) -> None:
             )
 
 
-def _install_items(items: list[state.Item], home: Path, backups: Path) -> tuple[int, list[str]]:
-    installed, stopped = [], []
+def _install_items(
+    items: list[state.Item], home: Path, backups: Path
+) -> tuple[int, list[str], list[str]]:
+    installed, stopped, kept = [], [], []
     try:
         for item in items:
-            count, label = _apply(item, home, backups)
+            try:
+                count, label = _apply(item, home, backups)
+            except UnsavedText as error:
+                print(error)
+                kept.append(Path(item.name).parent.name)
+                continue
             if count:
                 installed.append(item.name)
             if label:
@@ -169,7 +215,15 @@ def _install_items(items: list[state.Item], home: Path, backups: Path) -> tuple[
         if installed:
             print("Installed before failure: " + ", ".join(installed))
         raise SlopmeisterError(f"cannot install {item.name}: {error}") from error
-    return len(installed), stopped
+    return len(installed), stopped, kept
+
+
+def _report(stopped: list[str], kept: list[str]) -> None:
+    problems = [f"{STOPPED[paths.platform()]}: {', '.join(stopped)}"] if stopped else []
+    if kept:
+        problems.append(f"bot text not saved yet: {', '.join(kept)}, see {SAVE_TEXT}")
+    if problems:
+        raise SlopmeisterError("; ".join(problems))
 
 
 def _validate(
@@ -201,10 +255,12 @@ def install(home: Path, chosen: set[str]) -> int:
     backups = backup_dir(home)
     _preflight(home, items, backups)
     _validate(home, items, available, chosen)
-    written, stopped = _install_items(items, home, backups)
+    written, stopped, kept = _install_items(items, home, backups)
     print()
     if written:
         print(f"Installed {written} file(s). Backups in {backups}")
+    elif any(item.pending for item in items):
+        print("Nothing installed.")
     else:
         print("Everything already up to date.")
     if APPLET in chosen and not (home / APPLET).exists():
@@ -212,6 +268,5 @@ def install(home: Path, chosen: set[str]) -> int:
             "The VaultCommit applet is still absent, the launchd job cannot reach the vault "
             "without it, build it by hand per docs/vault-history-macos.md."
         )
-    if stopped:
-        raise SlopmeisterError(f"{STOPPED[paths.platform()]}: {', '.join(stopped)}")
+    _report(stopped, kept)
     return written

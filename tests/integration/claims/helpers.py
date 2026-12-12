@@ -20,3 +20,7 @@ def receipt(workspace):
     command = ["git", "-C", str(workspace), "rev-parse", "--absolute-git-dir"]
     git_dir = subprocess.check_output(command, text=True).strip()
     return Path(git_dir) / "slopmeister-config/issue.json"
+
+
+def edit(path, **fields):
+    path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))

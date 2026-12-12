@@ -39,9 +39,9 @@ When you run `bin/slopmeister render`, Slopmeister compiles each job file into `
 
 ### Set up your bots in Orca
 
-1. Add or edit job files in `plots/home/orca/bots/` for your plots, then run `bin/slopmeister render` and `task home:install` ([Home install](home-install.md)).
-2. Name the machine that runs your bots in the `bots` group of [`~/.config/slopmeister/hosts.json`](agent-hosts.md#the-hosts-file) so peer mail from workers on other machines reaches them.
-3. In Orca on that machine, create each bot matching its folder name under `~/.orca/bots/<name>/` and link your Slopmeister checkout under **Bot settings → Skills** so it discovers delivered skills like `plot-session`.
+1. Follow [Plots and bots](../src/skills/workstation/plots-and-bots.md). Pick plots first, then bots. Name the bot machine in the [hosts file](agent-hosts.md#the-hosts-file).
+2. Create missing bots in Orca. Home install waits until Orca creates each folder. If you installed first, repeat the selected install after creation. Link this checkout under **Bot settings → Skills**.
+3. Render and install each job. [Save edits](../src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot) that exist only in Orca. Check each bot's job and plots in a new chat.
 4. Open the bot's chat and tell it which issues to tackle and which tool (`claude`, `codex`, or `agy`) to launch. Turn on [Hypergrowth](../src/skills/plot-session/hypergrowth.md) with `"hypergrowth on"` when you want the bot to settle routine plan answers and accept verified proof within your bounds.
 
 > [!NOTE]
@@ -59,11 +59,11 @@ On macOS, `task home:install` applies managed settings (Quick Commands, status h
 > Never edit `orca-data.json` or `profile-state.db` under `~/Library/Application Support/orca/profiles/local-default/` by hand. `profile-state.db` is live state and `orca-data.json` is an export. Editing either makes Orca prompt for recovery and can roll the profile back.
 
 1. Install Orca and open it once to create its profile. Keep Orca running while installing managed settings. The installer verifies that `~/Library/Application Support/orca/orca-runtime.json` is owner-only (`0600`) in a private socket directory and keeps its token in memory only.
-2. Five managed keys have no external write route (`telemetry`, `notifications`, `terminalThemeDark`, `experimentalAgentHibernation`, `experimentalAgentDashboardPopout`). The installer checks them and stops without writing if any differs. Match them in Orca Settings and rerun.
+2. Set telemetry, notifications and agent hibernation by hand when the installer names them. A difference leaves the other steps free to finish. Your theme stays yours.
 3. Before its first change, the installer backs up Orca's settings (`0600`) under `~/.slopmeister-backup/` (restore values manually in Settings if needed). Unmanaged Quick Commands and preferences stay untouched.
-4. Check status anytime with `task home:diff` (reads `profile-state.db` read-only without printing values). `bin/slopmeister workstation doctor` checks `orca:runtime` and `orca:hooks` without starting Orca.
+4. Check status anytime with `task home:diff` (reads `profile-state.db` read-only without printing live values). `bin/slopmeister workstation doctor` checks `orca:runtime` and `orca:hooks` without starting Orca.
 
-The managed settings turn off telemetry and agent hibernation, turn on status hooks, Agent Dashboard, and desktop notifications, set launch defaults to Manual, pick the Kanagawa dark theme, and install Quick Commands for **Claude sign-in** ([Claude accounts](claude-accounts.md)) plus fallback standalone Claude/Codex dispatchers.
+The managed settings enable status hooks, set launch defaults to Manual and install Quick Commands for **Claude sign-in** ([Claude accounts](claude-accounts.md)) plus fallback standalone Claude/Codex dispatchers.
 
 ## Steps the managed settings cannot hold
 

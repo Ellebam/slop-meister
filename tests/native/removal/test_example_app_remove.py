@@ -91,7 +91,7 @@ def test_directory_session_ends_itself_and_closes_its_terminal(tmp_path, stop_on
             text=True,
             timeout=30,
         )
-        assert refused.returncode != 0 and "--self requires the calling worker" in refused.stderr
+        assert refused.returncode != 0 and "only the calling worker" in refused.stderr
         assert not Path(env["CLOSED"]).exists() and worker.poll() is None
         Path(env["GO"]).touch()
         _until(lambda: any(done in p.read_text() for p in logs.glob("*.log")))

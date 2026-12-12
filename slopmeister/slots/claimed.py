@@ -1,10 +1,12 @@
 """Keep a worktree whose issue claim is active, its removal deletes the record that releases it."""
 
 from pathlib import Path
+import shlex
 import subprocess
 
 from slopmeister.claims import evidence
 from slopmeister.errors import SlopmeisterError
+from slopmeister.paths import ROOT
 
 
 def receipt(worktree: Path, root: Path | None = None) -> Path | None:
@@ -28,7 +30,7 @@ def receipt(worktree: Path, root: Path | None = None) -> Path | None:
     return None
 
 
-def refuse(worktree: Path, target: str, root: Path | None = None) -> None:
+def refuse(worktree: Path, root: Path | None = None) -> None:
     try:
         path = receipt(worktree, root)
         saved = evidence.read(path) if path and (path.exists() or path.is_symlink()) else None
@@ -39,10 +41,9 @@ def refuse(worktree: Path, target: str, root: Path | None = None) -> None:
     # Any phase but the two finished ones keeps the worktree, an unknown one may hide an owner.
     if saved is None or saved.get("phase") in ("released", "closed"):
         return
-    root = worktree.parent.parent
+    release = [str(ROOT / "bin/slopmeister"), "claims", "release", "--workspace", str(worktree)]
     raise SlopmeisterError(
         f"worktree {worktree} still holds the claim on issue {saved.get('issue')} "
         f"(phase {saved.get('phase')}), refusing. Harvest the task, or release the claim: "
-        f"task plot-session -- {root} {target} {worktree.name} --abandon "
-        "--handoff <absolute-task-notes> --tool <tool>"
+        f"{shlex.join(release)}"
     )

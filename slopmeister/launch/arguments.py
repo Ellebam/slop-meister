@@ -258,20 +258,21 @@ def _selector(tool: str, args: list[str], index: int) -> str | None:
     if arg.startswith("--model="):
         return arg.split("=", 1)[1]
     if tool == "codex" and arg.startswith("-m"):
-        return arg[2:]
+        return arg[2:].removeprefix("=")
     config = arg in ("-c", "--config") or arg.startswith(("-c", "--config="))
     return _config_model(config_override(arg, args, index)) if tool == "codex" and config else None
 
 
+def named_models(tool: str, tokens: list[str]) -> list[str]:
+    values = (_selector(tool, tokens, index) for index in range(len(tokens)))
+    found = [value for value in values if value is not None]
+    if not all(isinstance(value, str) and value.strip() for value in found):
+        raise plain("invalid native model selector")
+    return found
+
+
 def claim_model(launch: Launch) -> str:
-    """Native tail selectors get the same observation as --model."""
-    found = []
-    for index in range(len(launch.extra)):
-        value = _selector(launch.tool, launch.extra, index)
-        if value is not None:
-            if not isinstance(value, str) or not value.strip():
-                raise plain("invalid issue-dispatch model selector")
-            found.append(value)
+    found = named_models(launch.tool, launch.extra)
     if len(found) > 1:
         raise plain("conflicting issue-dispatch model selectors")
     return found[0] if found else ""

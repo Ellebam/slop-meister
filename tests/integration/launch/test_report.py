@@ -248,3 +248,23 @@ def test_identity_write_failure_refuses_normal_launch(tmp_path, monkeypatch, cap
     assert "launcher identity unconfirmed" in err and "kickoff delivered" in err
     assert "identity store refused" in err and "Inspect the existing worker" in err
     assert str(wt) in err and evidence in err and wt.is_dir()
+
+
+def test_ended_override_leaves_a_delivered_worker_its_tier(tmp_path, monkeypatch, capfd):
+    """Bug: a default worker that an override had started on the light model came back on the
+    light model of the other tool, because its launch kept no record of the tier."""
+    world, _, _ = _world(tmp_path, monkeypatch, "claude", "claude-sonnet-5-5")
+    models = Path(world.env["HOME"]) / ".config/slopmeister/models.toml"
+    models.parent.mkdir(parents=True, exist_ok=True)
+    entry = 'model = "claude-sonnet-5-5"\neffort = "high"\nuntil = 2999-01-01T00:00:00Z\n'
+    models.write_text(f"[default.claude]\n{entry}")
+    try:
+        assert launch_here(monkeypatch, world, "example-client", "example-client-report") == 0
+    finally:
+        _release_reply_endpoint(world)
+    assert "  model comparison: same" in capfd.readouterr().out
+    models.unlink()
+    world.env["PLOT_SESSION_NO_LAUNCH"] = "1"
+    again = ("--redispatch", "--tool", "codex")
+    assert launch_here(monkeypatch, world, "example-client", "example-client-report", *again) == 0
+    assert "--model 'gpt-6.2-sol'" in (world.state / "example-client-report.command").read_text()

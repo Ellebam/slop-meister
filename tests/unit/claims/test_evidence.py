@@ -5,6 +5,7 @@ import json
 import pytest
 
 from slopmeister.claims import evidence
+from slopmeister.launch.model import INBOX_NOTICE
 from slopmeister.opencode import launch as opencode_launch
 from tests.support import trees
 
@@ -100,3 +101,15 @@ def test_opencode_receipt_written_by_the_launcher_proves_delivery(tmp_path, cwd)
     else:
         with pytest.raises(ValueError, match="delivery"):
             evidence.delivery_evidence(record)
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_only_the_launcher_notice_may_follow_the_kickoff(tmp_path, tool):
+    """Bug: a worker whose inbox setup failed could never close its own issue."""
+    text = "Mode: spine\nDo the task."
+    record, transcript = _record(tmp_path, tool, [])
+    transcript.write_text(_lines(_rows(tool, str(tmp_path), text + INBOX_NOTICE)[0]))
+    evidence.delivery_evidence(record)
+    transcript.write_text(_lines(_rows(tool, str(tmp_path), text + "\n\nOther text.")[0]))
+    with pytest.raises(ValueError, match="delivery"):
+        evidence.delivery_evidence(record)

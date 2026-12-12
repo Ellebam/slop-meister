@@ -42,7 +42,7 @@ These are the native global inputs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` can rel
 | Global input | Writer | Check or ownership boundary |
 |---|---|---|
 | `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md` | Home install from rendered global source | Drift compares bytes |
-| `~/.claude/settings.json` | Home install owns `autoMemoryEnabled = false` and missing central Bash denials and `autoMode.soft_deny` entries | Drift checks these values. Other settings, existing denials, allows and soft-deny entries stay intact |
+| `~/.claude/settings.json` | Home install owns `autoMemoryEnabled = false` and missing central Bash denials and `autoMode.soft_deny` entries | Drift checks these values. [Full permission](permissions.md) can omit the built-in soft-deny marker |
 | `~/.codex/rules/permissions.rules` | Home install from the central contract, excluding allows | Drift compares the complete owned file |
 | `~/.gemini/antigravity-cli/settings.json` | Home install merges `dist/agy/settings.json` and the home `write_file` denies | Drift checks them. Retired denies go, others stay, see [agy](agy.md#global-settings) |
 | `~/.gemini/config/hooks.json` | Orca, and the home install for `slopmeister-guard` | Drift checks it. Other hooks stay |

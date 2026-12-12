@@ -63,6 +63,8 @@ Each workstation keeps its tier-one and tier-two tokens and Home Assistant route
 
 [Browser login](browser-login.md#route-and-setup) requires Google Chrome, Node, and the pinned Playwright CLI from `task browser:install` (plus `systemd-run` and `xvfb-run` on headless Linux). Workers use isolated Chrome profiles and never touch your personal Chrome. Client certificates are never imported without your explicit order.
 
+If the doctor reports a linked data folder, even a broken link, set `XDG_DATA_HOME` to an absolute directory without links for both the install and the agent sessions. Leave the existing link and its data alone.
+
 ### Open the first agent browser
 
 Do this step during onboarding, so agents can use a browser before a task needs one. It needs no secret route, signs in to nothing and reads no credential. You install Google Chrome. The agent then runs these commands from the checkout root:

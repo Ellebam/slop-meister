@@ -20,6 +20,7 @@ from slopmeister.session.browser_state import (
     metadata,
     node,
     private_directory,
+    remove,
     save,
     workspace,
 )
@@ -28,17 +29,15 @@ from slopmeister.session.browser_state import owned as owned
 from slopmeister.session.browser_state import request as protocol_request
 from slopmeister.session.playwright import focus
 
-PAGE_TOOL = data_home() / "playwright"
-PAGE_ENTRY = PAGE_TOOL / "node_modules/@playwright/cli/playwright-cli.js"
-LIBRARY = PAGE_TOOL / "node_modules/playwright-core"
+DATA_HOME = data_home()
+PAGE_ENTRY = DATA_HOME / state.PAGE_CLI
+LIBRARY = DATA_HOME / "playwright/node_modules/playwright-core"
 # The page tool's daemon script, which runs the keeper and starts its Chrome.
 DAEMON = LIBRARY / "lib/entry/cliDaemon.js"
 SESSION = "job"
 # The page tool session that holds the profile's Chrome while any state uses it.
 KEEPER = "keep"
-VIEWPORT = ("1280", "800")
-# Files the page tool creates inside the state, all removed at close.
-OWNED = ("playwright",)
+VIEWPORT = {"width": 1280, "height": 800}
 SNAPSHOTS = "playwright/.playwright-cli"
 # The owner-only state has a size limit, so a long address must not reach it.
 ADDRESS_LIMIT = 1024
@@ -96,7 +95,7 @@ def start(url: str, profile: str, private_display: bool = False) -> dict:
             attach(root, url)
         except (ValueError, OSError) as error:
             try:
-                teardown(root, metadata(root), runtime)
+                discard(root, runtime)
             except ValueError, OSError:
                 raise ValueError(f"{error}; retain state {root} for cleanup") from None
             finally:
@@ -137,16 +136,19 @@ def attach(root: Path, url: str) -> None:
         raise ValueError(f"BROWSER_START_FAILED: {failure(done)}")
     data = {**metadata(root), "tab_unproven": True}
     save(root, data)
-    done = session(root, ["tab-new", url])
-    current = current_tab(session(root, ["tab-list"]))
-    if done.returncode or current is None:
-        raise ValueError(f"BROWSER_START_FAILED: {failure(done)}")
-    data["own"] = request(root, {"action": "own", "index": current})["target"]
+    # The helper names the tab it opened or says that this tab is closed. After any other end the
+    # tab stays unproven.
+    opened = request(root, {"action": "open", "url": url, "viewport": VIEWPORT})
+    closed = opened.get("closed")
+    if closed is None:
+        data["own"] = opened["target"]
     del data["tab_unproven"]
     save(root, data)
-    done = session(root, ["resize", *VIEWPORT])
-    if done.returncode:
-        raise ValueError(f"BROWSER_START_FAILED: {failure(done)}")
+    if closed is not None:
+        reason = TAB_LOST if closed == "PAGE_LOST" else closed
+        raise ValueError(f"BROWSER_START_FAILED: {reason}")
+    # The index can have shifted since, so only the guard below proves the selected tab.
+    session(root, ["tab-select", str(opened["index"])])
     shutil.rmtree(root / SNAPSHOTS, ignore_errors=True)
     try:
         guard(root, data)
@@ -363,26 +365,20 @@ def teardown(root: Path, data: dict, runtime: Path) -> bool:
     if joined and session(root, ["detach"]).returncode:
         raise ValueError("BROWSER_CLOSE_UNCONFIRMED")
     if attached(runtime) == 0:
-        closed = not keeper_open(runtime) or not keeper(runtime, ["close"]).returncode
+        closed = keeper_open(runtime) is False or not keeper(runtime, ["close"]).returncode
         # The display holds the Chrome, so it stops even when the keeper did not answer.
         display.stop(runtime)
         if not closed:
             raise ValueError("BROWSER_CLOSE_UNCONFIRMED: the profile's Chrome did not close")
         left = False
-    remove(root)
     return left
 
 
-def remove(root: Path) -> None:
-    if any(p.name not in {*OWNED, "owner.json"} for p in root.iterdir()):
-        raise ValueError("BROWSER_STATE_REFUSED")
-    if any((root / name).is_symlink() for name in OWNED):
-        raise ValueError("BROWSER_STATE_REFUSED")
-    for name in OWNED:
-        if (root / name).exists():
-            shutil.rmtree(root / name)
-    (root / "owner.json").unlink()
-    root.rmdir()
+def discard(root: Path, runtime: Path) -> None:
+    """Remove the state of a failed start, unless its tab may still be open."""
+    if teardown(root, metadata(root), runtime):
+        raise ValueError("BROWSER_CLOSE_UNCONFIRMED")
+    remove(root)
 
 
 def close(root: Path) -> dict:
@@ -390,6 +386,7 @@ def close(root: Path) -> dict:
     runtime = runtime_of(root)
     with lock.locked(runtime):
         left = teardown(root, data, runtime)
+        remove(root)
     if not left:
         return {"result": "BROWSER_CLOSED"}
     tab = data.get("address", "A tab of this state")

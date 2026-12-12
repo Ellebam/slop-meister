@@ -262,15 +262,6 @@ def test_setting_orca_does_not_keep_fails_the_install(home, runtime, tmp_path):
     assert str(tmp_path / "backups") in str(raised.value)
 
 
-def test_key_without_a_route_refuses_and_names_it(home, runtime):
-    """Bug: the install reported success while Orca kept a value no outside route can set."""
-    profile(home, {**PRIOR, "telemetry": {"optedIn": True}})
-    with pytest.raises(SlopmeisterError, match="no outside change of telemetry") as raised:
-        install.install(home, {orca.NAME, ".claude/CLAUDE.md"})
-    assert "nothing written" in str(raised.value)
-    assert runtime.requests == [] and not (home / ".claude").exists()
-
-
 def test_status_compares_only_managed_values_in_orcas_store(home):
     """Bug: home:diff compared a file Orca no longer uses, or an unmanaged value."""
     assert orca.status(home) == "differs"

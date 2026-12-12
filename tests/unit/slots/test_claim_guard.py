@@ -18,18 +18,20 @@ def _receipt(tmp_path, monkeypatch, phase):
 
 
 @pytest.mark.parametrize("phase", [*sorted(github.ACTIVE), "claimd", "{}"])
-def test_down_refuses_an_active_claim_and_names_abandon(tmp_path, monkeypatch, phase):
+def test_down_refuses_an_active_claim_and_names_the_release(tmp_path, monkeypatch, phase):
     """Bug: teardown deleted the receipt and left agent:claimed on the issue for good."""
     _receipt(tmp_path, monkeypatch, phase)
-    with pytest.raises(SlopmeisterError, match=r"holds the claim on issue .*--abandon --handoff"):
-        claimed.refuse(tmp_path, "scratch")
+    with pytest.raises(
+        SlopmeisterError, match=r"holds the claim on issue .*claims release --workspace"
+    ):
+        claimed.refuse(tmp_path)
 
 
 @pytest.mark.parametrize("phase", ["released", "closed", ""])
 def test_down_proceeds_once_the_claim_is_released_closed_or_absent(tmp_path, monkeypatch, phase):
     """Bug: the claim guard blocked teardown after abandon or harvest."""
     _receipt(tmp_path, monkeypatch, phase)
-    claimed.refuse(tmp_path, "scratch")
+    claimed.refuse(tmp_path)
 
 
 def test_down_refuses_an_unreadable_association(tmp_path, monkeypatch):
@@ -38,7 +40,7 @@ def test_down_refuses_an_unreadable_association(tmp_path, monkeypatch):
     (tmp_path / ".git").touch()
     monkeypatch.setattr(evidence, "receipt_path", lambda workspace: tmp_path / "issue.json")
     with pytest.raises(SlopmeisterError, match="cannot read the issue association"):
-        claimed.refuse(tmp_path, "scratch")
+        claimed.refuse(tmp_path)
 
 
 def test_local_receipt_does_not_shadow_the_authoritative_claim(tmp_path, monkeypatch):
@@ -48,4 +50,4 @@ def test_local_receipt_does_not_shadow_the_authoritative_claim(tmp_path, monkeyp
     local.parent.mkdir()
     evidence.save(local, {"issue": 7, "phase": "closed"})
     with pytest.raises(SlopmeisterError, match="holds the claim"):
-        claimed.refuse(tmp_path, "scratch")
+        claimed.refuse(tmp_path)

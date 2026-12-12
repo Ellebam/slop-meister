@@ -5,7 +5,8 @@ import shlex
 import sys
 
 from slopmeister.errors import SlopmeisterError
-from slopmeister.launch import terminal
+from slopmeister.launch import kickoff, terminal
+from slopmeister.launch.model import Launch
 from slopmeister.removal import remove_tree
 from slopmeister.slots import allocation
 
@@ -105,3 +106,16 @@ def forget_removed(worktree: Path, root: Path) -> None:
         return
     if listed is None or not forget(worktree, root, listed[str(root)]):
         print(f"orca: {worktree} stays in Orca's sidebar, run: task orca:forget", file=sys.stderr)
+
+
+def forget_inbox(worktree: Path) -> None:
+    """State files are named by task alone, so another repository's worker can own this one."""
+    saved = Launch("", worktree.name, "")
+    try:
+        owner = saved.run_file.exists() and kickoff._workspace(saved.command_file)
+        # A failed takeover leaves an inbox older than the command, perhaps another repository's.
+        taken = owner and saved.run_file.stat().st_mtime >= saved.command_file.stat().st_mtime
+        if taken and Path(owner).resolve() == worktree.resolve():
+            saved.run_file.unlink()
+    except (OSError, ValueError) as error:
+        print(f"saved inbox kept: {saved.run_file}: {error}", file=sys.stderr)

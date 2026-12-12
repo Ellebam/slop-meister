@@ -1,4 +1,6 @@
-# The models of each tool. An explicit model or effort option wins.
+# The models of each tool. An explicit model or effort option wins when the tool can use it.
+# A launch also reads the short-term overrides in `~/.config/slopmeister/models.toml`, see
+# `src/skills/plot-session/swarm-mode.md`.
 # `default` runs reviews, independent testers, council mode and every launch without a model.
 # `advanced` runs only on the operator's explicit order. `light` runs very small, tightly scoped
 # tasks and small freeform fixes, where a plot allows it. agy has no light model.

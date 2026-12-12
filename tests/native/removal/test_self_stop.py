@@ -46,7 +46,7 @@ def test_stop_only_keeps_unfinished_workspace(tmp_path, kind):
             text=True,
             timeout=30,
         )
-        assert refused.returncode != 0 and "--self requires the calling worker" in refused.stderr
+        assert refused.returncode != 0 and "only the calling worker" in refused.stderr
         assert worker.poll() is None and neighbour.poll() is None
         Path(env["GO"]).touch()
         _until(
