@@ -36,6 +36,22 @@ def tree(root: Path) -> dict[str, bytes | None]:
     }
 
 
+@pytest.mark.parametrize("dangling", [False, True])
+def test_linked_browser_data_does_not_stop_the_doctor(tmp_path, dangling, monkeypatch):
+    home, tools = machine(tmp_path)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    target = tmp_path / "data"
+    if not dangling:
+        target.mkdir()
+    link = home / ".local/share"
+    link.symlink_to(target)
+    report = results(home, tools)
+    assert "home-install" in report and "git:identity" in report
+    browser = report["agent-browser"]
+    assert browser["status"] == "problem" and str(link) in browser["evidence"]
+    assert "XDG_DATA_HOME" in browser["fix"]
+
+
 def test_machine_reports_every_requirement_and_missing_grove_setup(tmp_path):
     """Bug: a requirement silently drops out of the report or reads ok with no evidence."""
     found = results(*healthy(tmp_path))
@@ -52,6 +68,7 @@ def test_machine_reports_every_requirement_and_missing_grove_setup(tmp_path):
         "orca:runtime",
         "orca:hooks",
         "home-install",
+        "bots",
         "memory:claude",
         "memory:codex",
         "vault",

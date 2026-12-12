@@ -7,7 +7,7 @@ from slopmeister.session.browser_runtime import KEEPER, SESSION
 OWN_TAB = "- 1: (current) [Page](https://a.example/)\n"
 OPEN = "  - status: open\n"
 HELPER = {
-    "own": {"target": "T1"},
+    "open": {"target": "T1", "index": 1},
     "close": {"result": "CLOSED"},
     "filled": {"result": "EMPTY", "main": 1, "owned": [1], "address": "https://a.example/"},
 }
