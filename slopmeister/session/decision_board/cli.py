@@ -49,7 +49,7 @@ def load_settings(path: Path) -> dict:
 
 def _relay(args: argparse.Namespace) -> dict:
     """The fixed entry's side of the SSH route: one request from stdin, its reply on stdout."""
-    line = sys.stdin.buffer.readline(service.MAX_REQUEST + 1)
+    line = sys.stdin.buffer.readline(service.MAX_POST + 1)
     try:
         return service.call(load_settings(Path(args.config)), json.loads(line))
     except service.Unreachable as error:

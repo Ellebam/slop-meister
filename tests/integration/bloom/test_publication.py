@@ -10,6 +10,7 @@ import pytest
 
 from slopmeister.session import bloom
 from tests.support.bloom import publish_args
+from tests.support.board import JPEG, png
 from tests.support.repos import git
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -277,3 +278,41 @@ def test_local_publication_calls_the_installed_protocol_and_keeps_git_state(
     assert url.startswith(ORIGIN + "/")
     assert (pages / url.rsplit("/", 1)[1]).read_bytes() == page.read_bytes()
     assert git(root, "status", "--porcelain") == before
+
+
+def test_screenshot_page_shows_each_image_inline_and_publishes_like_any_bloom(
+    tmp_path, monkeypatch, capsys
+):
+    """The operator opens the screenshots on the phone, so they travel inside the one page."""
+    root, page, _, pages, config = scene(tmp_path)
+    (tmp_path / "a<1>.png").write_bytes(png())
+    (tmp_path / "b.jpg").write_bytes(JPEG)
+    names = [str(tmp_path / "a<1>.png"), str(tmp_path / "b.jpg")]
+    made = subprocess.run(
+        [sys.executable, str(ENTRY), "shots", "--title", "Login <b>&</b>", *names],
+        capture_output=True,
+        check=True,
+    )
+    shots = made.stdout.decode()
+    assert "<title>Login &lt;b&gt;&amp;&lt;/b&gt;</title>" in shots and "<b>" not in shots
+    assert shots.index('id="shot-1"') < shots.index("data:image/png;base64,")
+    assert shots.index("data:image/png;base64,") < shots.index("data:image/jpeg;base64,")
+    assert 'alt="a&lt;1&gt;.png"' in shots and 'href="#shot-2"' in shots
+    page.write_bytes(made.stdout)
+    monkeypatch.setattr(
+        bloom, "HOST_COMMAND", (sys.executable, str(ENTRY), "receive", "--config", str(config))
+    )
+    assert bloom.main(publish_args(root, page, config)) == 0
+    url = capsys.readouterr().out.strip()
+    assert (pages / url.rsplit("/", 1)[1]).read_bytes() == made.stdout
+
+
+def test_a_screenshot_that_is_no_png_or_jpeg_makes_no_page(tmp_path):
+    (tmp_path / "a.gif").write_bytes(b"GIF89a" + bytes(16))
+    made = subprocess.run(
+        [sys.executable, str(ENTRY), "shots", "--title", "T", str(tmp_path / "a.gif")],
+        capture_output=True,
+        text=True,
+    )
+    assert made.returncode == 1 and made.stdout == ""
+    assert "a.gif: each image must be a complete PNG or JPEG file" in made.stderr

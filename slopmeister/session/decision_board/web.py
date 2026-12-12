@@ -12,6 +12,7 @@ from . import local_page, store
 
 MAX_BODY = 16 * 1024
 API = re.compile(r"/api/(answer|remove)/([1-9][0-9]{0,8})")
+IMAGE = re.compile(r"/api/image/([1-9][0-9]{0,8})/([1-9])")
 LOGIN_HEADER = "Tailscale-User-Login"
 TEXT_HEADERS = {
     "Content-Type": "text/plain; charset=utf-8",
@@ -63,6 +64,11 @@ class Page(BaseHTTPRequestHandler):
     server_version = "decision-board"
     sys_version = ""
 
+    @property
+    def settings(self) -> dict:
+        """The service settings on this handler's server, which socketserver types without them."""
+        return vars(self.server)["settings"]
+
     def log_message(self, format: str, *args: object) -> None:
         """Keep the request log empty. A Unix socket peer has no address to record."""
 
@@ -88,14 +94,14 @@ class Page(BaseHTTPRequestHandler):
 
     @property
     def _local(self) -> bool:
-        return self.server.settings.get("mode") == "local"
+        return self.settings.get("mode") == "local"
 
     def _local_caller(self, need_origin: bool) -> str | None:
         """A local request's allowed Origin, empty without one, or None for any other caller.
 
         The exact Host refuses DNS rebinding, and the Origin list refuses other browser pages.
         """
-        settings = self.server.settings
+        settings = self.settings
         own = settings["origin"]
         if (self.headers.get_all("Host") or []) != [own.removeprefix("http://")]:
             return None
@@ -111,7 +117,7 @@ class Page(BaseHTTPRequestHandler):
         if self._local:
             return self._local_caller(need_origin=False) is not None
         logins = self.headers.get_all(LOGIN_HEADER) or []
-        settings = self.server.settings
+        settings = self.settings
         if "Tailscale-Funnel-Request" in self.headers:
             return False
         if len(logins) == 1 and logins[0].strip().lower() == settings["operator"].lower():
@@ -123,7 +129,7 @@ class Page(BaseHTTPRequestHandler):
         """The operator's device at this request, mac or phone, when the two pins differ."""
         if self._local:
             return "local"
-        settings = self.server.settings
+        settings = self.settings
         mac = settings.get("operator_device_id")
         phone = settings.get("operator_phone_device_id")
         if mac == phone:
@@ -139,7 +145,7 @@ class Page(BaseHTTPRequestHandler):
             if origin is None:
                 self._json((403, {"error": "this board answers this machine's operator only"}))
             return origin
-        settings = self.server.settings
+        settings = self.settings
         origins = self.headers.get_all("Origin") or []
         origin = origins[0] if len(origins) == 1 else None
         allowed = set(settings.get("ikarus_origins", "").split())
@@ -176,25 +182,40 @@ class Page(BaseHTTPRequestHandler):
         tokens = fields.pop("token", [])
         if len(tokens) != 1:
             raise store.Refused("the form needs its question token")
-        if self.server.settings.get("actions") is False and "action" in fields:
+        if self.settings.get("actions") is False and "action" in fields:
             raise store.Refused("action buttons are off on the local board")
-        phone = self.server.settings.get("operator_phone_device_id")
+        phone = self.settings.get("operator_phone_device_id")
         # A login removes from the pinned phone, or anywhere without a pin. The Mac removes too.
         if remove and self.headers.get(LOGIN_HEADER) and phone and self._device_id() != phone:
             raise store.Refused("remove questions on your phone or your Mac")
-        path = Path(self.server.settings["store"])
+        path = Path(self.settings["store"])
         if remove:
             return store.dismiss(path, number, tokens[0])
         submission = store.Submission(number, tokens[0], fields, source=self._source())
         return store.answer(path, submission)
 
+    def _api_read(self) -> bool:
+        """Answer the operator's data read, or return False for any other path."""
+        image = IMAGE.fullmatch(self.path)
+        if self.path != "/api/questions" and not image:
+            return False
+        origin = self._api_caller(need_origin=False)
+        if origin is None:
+            return True
+        path = Path(self.settings["store"])
+        if not image:
+            questions = store.opened(path)
+            device = self._source() or "none"
+            self._json((200, {"device": device, "questions": questions}), origin)
+            return True
+        try:
+            self._json((200, store.image(path, int(image[1]), int(image[2]))), origin)
+        except store.Refused as error:
+            self._json((404, {"error": str(error)}), origin)
+        return True
+
     def do_GET(self) -> None:
-        if self.path == "/api/questions":
-            origin = self._api_caller(need_origin=False)
-            if origin is not None:
-                questions = store.opened(Path(self.server.settings["store"]))
-                device = self._source() or "none"
-                self._json((200, {"device": device, "questions": questions}), origin)
+        if self._api_read():
             return
         if not self._identified():
             self._write((403, "This board answers its operator only.\n", TEXT_HEADERS))
@@ -203,7 +224,7 @@ class Page(BaseHTTPRequestHandler):
             self._write((200, local_page.BODY, local_page.HEADERS))
             return
         if self.path == "/":
-            self._write((200, ikarus_pointer(self.server.settings), TEXT_HEADERS))
+            self._write((200, ikarus_pointer(self.settings), TEXT_HEADERS))
             return
         self._write((404, "Not found.\n", TEXT_HEADERS))
 
