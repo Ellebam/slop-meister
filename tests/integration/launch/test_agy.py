@@ -20,6 +20,7 @@ from tests.integration.launch.helpers import (
     ROOT,
     executable,
     launch,
+    launch_in_process,
     live_tool,
     machine,
     reported,
@@ -276,12 +277,13 @@ def test_user_level_credits_refuse_before_preparation(tmp_path, settings):
     assert not launch(world, str(repo), CLIENT, AGY, "--tool", "agy").stderr.count("useG1")
 
 
-def test_service_action_plot_without_profile_refuses_before_preparation(tmp_path):
+def test_service_action_plot_without_profile_refuses_before_preparation(tmp_path, monkeypatch):
+    monkeypatch.setattr("slopmeister.install.prepare.admit", lambda: None)
     world, repo = world_with_agy(
         tmp_path,
         PLOT.replace('tasks = "manual"', 'tasks = "manual"\nservice_actions = ["asc-read"]'),
     )
-    result = launch(world, str(repo), CLIENT, AGY, "--tool", "agy", ok=False)
+    result = launch_in_process(world, str(repo), CLIENT, AGY, "--tool", "agy", ok=False)
     assert "action profile is missing or unreadable" in result.stderr
     assert not (repo / ".worktrees").exists()
 

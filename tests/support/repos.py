@@ -32,9 +32,9 @@ def git(repo: Path, *args: str) -> str:
     import os
 
     env = {**os.environ, **GIT_ENV}
-    result = subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True, text=True, env=env, check=True
-    )
+    # A background maintenance lock can disappear while copytree copies a template.
+    command = ["git", "-c", "maintenance.auto=false", "-C", str(repo), *args]
+    result = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
     return result.stdout
 
 
