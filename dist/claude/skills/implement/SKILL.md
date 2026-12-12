@@ -44,13 +44,13 @@ Finish step 1 by running its acceptance command through the actual consumer. Rec
 
 When the plot requires `groom`, invoke it for the planned document list before Verify. Include documents affected by an approved fix, keep edits within the accepted scope and finish them before proof and review.
 
-Before Verify, simplify the result against the global lean-design standard. Delete superseded paths and dead code, inline unjustified one-use abstractions, remove redundant intermediate output and collapse pass-through scripts. If the same accepted behavior and required safety use fewer concepts or less code, simplify now. This completes Build, it is not another workflow phase.
+Before Verify, apply the global lean-design standard and run static dead-code checks locally where CI lacks them.
 
 ### 3. Verify
 
 Two parts, both before handoff.
 
-Checks first. Run the checks your change affects and every targeted check the plan names, typically the tests of the changed code, the type checker and the linter. The complete suite and the local gates run once, in step 5, so do not run them here. Run independent checks in parallel, the targeted one first for fast feedback. When a check fails, read the error, diagnose the root cause, fix it if it is straightforward. If the fix would deviate materially from the plan, stop and report, the plan may be wrong. Never edit a passing test to make a failure go away.
+Checks first. Run every targeted check your change affects or the plan names, naming the ladder rung (`_system/guidelines/code-and-repos.md`) for each new check. The full suite and local gates run once in step 5. Never edit a passing test to hide a failure.
 
 Then run the smallest path against one of the plan's acceptance criteria and show the actual user result. Green gates alone do not show that result. Keep valid nominal evidence for step 5. Repeat execution only for a distinct claim, changed input or unresolved failure. The adversarial pass remains step 5. If the intended result fails, fix it now.
 
@@ -64,13 +64,11 @@ In scoped fix-pass mode, prove the edited lines with every affected suite and ac
 
 ## Rules
 
-- Don't be sloppy. Read the whole error, check the whole diff, run every check the change affects, and put real output behind every claim you record.
 - A read-only sweep's subagent call names the cheapest model by default ([swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session)).
 - The plan is the spec. If you disagree with it, raise it, do not silently diverge.
 - Read before you write. No exceptions.
 - If a required edit touches a file within 5 percent of its applicable cap or above it, split the file or ask the operator. Never compress or delete unrelated text to make room.
 - After changing a name, rule, value or behaviour, search the repository for its second copy. Update or report each hit, keeping the existing scope and halt rules.
 - Tests are part of the work. If the plan forgot a test the change obviously needs, write it and say so.
-- Fail loudly. If a gate fails and the fix is not obvious, report it rather than making speculative changes.
-- No gold plating. No extra error handling, logging, comments, or annotations beyond what the plan and the surrounding code do.
+- Fail loudly. If a gate fails, read the leading `FAIL` block first (failing target, file, line, assertion diff and regression-against-main status) before opening raw logs, and report it rather than making speculative changes.
 - Do not commit. That is the deliver step.

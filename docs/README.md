@@ -1,5 +1,7 @@
 # Documentation
 
+See [worker recovery on a timer](host-meter.md) for the optional service and [board access](board-access.md) for questions with images.
+
 New to Slopmeister? Start with the [Getting started guide](../README.md#get-started) to set up your machine and Orca bots, then read the [shop search-box walkthrough](session-walkthrough.md) to watch one task travel from your first message to a tested merge.
 
 ## Contents

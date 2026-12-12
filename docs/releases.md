@@ -1,5 +1,15 @@
 # Releases
 
+## Upgrading to 0.15.0
+
+This release fixes the restricted Claude review limitation in 0.14.0. The reviewer now gets the deny rules and classifier guidance from the checkout that runs the review. It keeps Claude’s built-in rules and skips home hooks. Full permission remains off by default.
+
+Workers report browser startup errors, check for listeners that exited and keep track of work across compactions. [Automatic worker recovery](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/host-meter.md) is optional. Only a named install enables or updates it. A full install leaves it off or on as you set it.
+
+Review results keep file locations and limit repeated rounds. Board questions can carry up to four screenshots for compatible clients. Use `groom` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
+
+Pull the release, run `task tools`, inspect `task home:diff` and [reinstall your chosen entries](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/home-install.md). Start fresh sessions.
+
 ## Upgrading to 0.14.0
 
 Onboarding sets up plots before bots, handles either order and flags missing jobs (#17). Installs preserve added bot instructions and custom Orca themes.
@@ -54,23 +64,9 @@ Run `task home:diff`, then the common install command of the [home install guide
 
 Tests cover the agy launch refusals and its guard, the rendered bot homes, the council members and the branch range check. The bot mail route between two machines was checked. A real agy worker and a real Orca bot on a clean machine were not checked. `task test:live`, the smoke with two real sessions, passed for this release.
 
-## Upgrading to 0.10.0
-
-This release brings the core up to date and adds optional [Orca bots](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/orca.md#bots). A dispatcher bot takes your orders for all agent work, and a manager bot runs the worker waves of a group of plots. Copy the templates in [examples/bots](https://github.com/Ellebam/slop-meister/blob/v0.10.0/examples/bots/dispatcher.md) into Orca's bot settings, and name the machine that runs them in the `bots` group of the [hosts file](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/agent-hosts.md#the-hosts-file). The settings example matches the denies of `dist/claude/settings.json`, so add any further denies of your own. Workers accept a relay only from their own manager or from the fixed name `bot:Dispatcher`. The session manager role is removed. `--manager` no longer exists, and `--managed-by` takes an Orca bot as `bot:<name>`.
-
-Sessions, and now the Codex diff check, ask first. A plot opts in to bypass mode with `target.unattended = true`, as [plot shape](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/plot-shape.md) describes. Its sessions, except the standing dispatcher, proof sessions and weekly housekeeping, also get the standing Night mode grant, unless the plot declares `night_mode = "off"`. The launcher refuses a tool argument that chooses the permission mode, and a redispatch refuses a workspace whose unattended mode or standing grant now differs from its launch. The deny list now holds only the three secret classes and workflow denies such as `AskUserQuestion`. A production deploy, a delete, a security setting and terminal input reach the selected reviewer in an ask-first session, see [permissions](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/permissions.md). `src/permissions.toml` is now the one source of command rules. The separate GitHub and native rule files are removed, so move your own edits of them into it. The operator's Home Assistant tap approves every service write in both modes, and Codex no longer sets its own approval for service actions.
-
-Workspace removal no longer refuses untracked or ignored files. Uncommitted tracked changes still need `--force`, also when Git's assume-unchanged or skip-worktree flag hides them, and so does staged submodule work or a submodule commit or stash that no remote branch holds. Removal refuses a nested repository that names its own Git filter command, and the workspace itself only without `--force`. `spine-timing` links tickets only for the GitHub owner that `SLOPMEISTER_GITHUB_OWNER` names. The plot key `target.bloom` is removed, and a plot that declares it no longer loads. Bloom now publishes the pages of every plot on a machine with Grove settings, so run plots that must keep their pages local on a machine without them.
-
-The `ship` skill is now called `deliver`, so call `/deliver` or `$deliver` where you called `ship`. Run `task home:diff`, then the common install command of the [home install guide](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/home-install.md) with the optional entries your setup already uses added. Do not reuse the 0.9.0 entry list, because it names a retired vault module and lacks the new Claude wait hook module. Without entry names it also installs the optional jobs. Start fresh workers for the changed fixed instructions. The install keeps every existing Claude deny rule, so remove the retired Git staging and commit denies from `~/.claude/settings.json` yourself.
-
-OpenCode users of 0.9.0 move the provider key out of `~/.zshenv`, because every Orca pane runs the startup files and passes their exports to every agent. Delete the export there, put the key's 1Password reference in `~/.config/slopmeister/opencode.env` as [OpenCode](https://github.com/Ellebam/slop-meister/blob/v0.10.0/docs/opencode.md) shows, then open fresh panes so none keeps the old value.
-
-Tests cover both launch modes, the bot mail route, the stall notices and the bot settings example. Real Claude and Codex sessions on the new instructions and a real Orca bot were not checked on a clean machine. `task test:live`, the smoke with two real sessions, was not run.
-
 ## Older releases
 
-Find 0.9.0 and earlier in [the previous release notes](https://github.com/Ellebam/slop-meister/blob/v0.13.0/docs/releases.md#upgrading-to-090).
+Find 0.10.0 and earlier in [the previous release notes](https://github.com/Ellebam/slop-meister/blob/v0.14.0/docs/releases.md#upgrading-to-0100).
 
 ## Publishing
 

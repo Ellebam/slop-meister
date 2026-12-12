@@ -1,1 +1,1 @@
-Run commands from the repo root and inspect output and rendered `dist/` files. Include the changed command or instruction scenario, expected result and a falsification case (`task check` alone is not proof).
+Run commands from the repo root and inspect output and rendered `dist/` files. Include the changed command or instruction scenario, expected result, a falsification case and `bin/slopmeister mutate` on changed Python lines (`task check` alone is not proof).

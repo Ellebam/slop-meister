@@ -1,1 +1,1 @@
-Drive the change through the command named in the context note's repositories section or its linked note, never a guessed command.
+Follow the field context note's default local and live test routes, end-to-end environment and limits, or pick a better proof with reason.

@@ -35,7 +35,10 @@ orca computer type-text --app <app> --window-id <id> --element-index <n> --text 
 rm '<result.screenshot.path>'
 ```
 
+On macOS, `click --element-index` returns `verified` for row selection (`AXSelectedRows`), while `AXPress` on buttons and checkboxes returns `unverified` with `accessibility_action_unasserted` or `window_changed` even when the click worked. Confirm the effect from `result.snapshot.treeDiff`, `result.snapshot.treeText` or `orca computer wait` instead of retrying blindly or blaming permissions. Treat `suspected_noop` as no change. Use `set-value` or `type-text --element-index` for text fields, which verify their readback directly.
+
 ## Errors
 
 - `screen_locked` means the Mac's screen is locked or asleep and nothing else is missing. Report it once as an operator block, to your manager when you have one, otherwise through the board, and retry after the unlock.
 - A screenshot or accessibility error that names a permission means macOS has not granted Screen Recording or Accessibility to `Orca Computer Use`, the helper inside Orca.app. Report that exact list the same way. Do not run `orca computer permissions`, because it opens System Settings over the operator's work.
+- `native macOS helper app exited before connecting: code 0` means the running Orca inherited a `TMPDIR` longer than 64 bytes, which overflows macOS's 104-byte Unix socket limit for `provider.sock` while the helper exits with code 0. An `ENOENT` error from `mkdtemp` on `orca-computer-use-XXXXXX` means the inherited `TMPDIR` folder was removed. For either error, report an operator block to restart Orca from Finder or a shell with `TMPDIR` unset, and check `orca computer capabilities --json` after the restart.
