@@ -86,38 +86,91 @@ def _add_native_root(roots: set[str], parts: list[str], relative: str) -> None:
         return
 
 
-def repository_paths(repo: Path) -> tuple[Path, Path]:
-    raw = git(repo, ("rev-parse", "--path-format=absolute", "--git-common-dir"))
-    common = Path(os.fsdecode(raw).strip())
+def _parse_config_z(output: bytes) -> dict[str, bytes]:
+    """Parse `git config -z --get-regexp` output, keeping the last value per lowercase key."""
+    values: dict[str, bytes] = {}
+    for entry in output.split(b"\0"):
+        if not entry:
+            continue
+        key, sep, value = entry.partition(b"\n")
+        values[key.decode(errors="replace")] = value if sep else b""
+    return values
+
+
+def _is_git_true(repo: Path, extra_args: tuple[str, ...], key: str, raw: bytes) -> bool:
+    lowered = raw.strip().lower()
+    if lowered in (b"false", b"no", b"off", b"0"):
+        return False
+    if lowered in (b"true", b"yes", b"on", b"1"):
+        return True
+    args = ("config", *extra_args, "--type=bool", "--get", key)
+    return git(repo, args, GitOptions(optional=True)).strip() == b"true"
+
+
+def repository_info(repo: Path) -> tuple[Path, Path, str]:
+    """Validate repository layout and return (common, gitdir, core.excludesFile)."""
+    combined = git(
+        repo,
+        (
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--absolute-git-dir",
+            "--show-toplevel",
+        ),
+        GitOptions(optional=True),
+    )
+    lines = [line for line in combined.splitlines() if line]
+    if len(lines) == 3:
+        common, gitdir, top = (Path(os.fsdecode(item)) for item in lines)
+    else:
+        raw = git(repo, ("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        common = Path(os.fsdecode(raw).strip())
+        gitdir = top = None
     safe_path(common)
     for relative in ("config", "info", "info/exclude"):
         safe_path(common / relative)
     _reject_shared_configuration(repo, common)
-    if (
+    settings = _parse_config_z(
         git(
             repo,
-            ("config", "--type=bool", "--get", "core.sparseCheckout"),
+            ("config", "-z", "--get-regexp", r"^core\.(sparsecheckout|excludesfile)$"),
             GitOptions(optional=True),
-        ).strip()
-        == b"true"
+        )
+    )
+    if "core.sparsecheckout" in settings and _is_git_true(
+        repo, (), "core.sparseCheckout", settings["core.sparsecheckout"]
     ):
         refuse("sparse checkout is incompatible with fixed configuration")
-    top = Path(os.fsdecode(git(repo, ("rev-parse", "--show-toplevel"))).strip())
+    if top is None:
+        top = Path(os.fsdecode(git(repo, ("rev-parse", "--show-toplevel"))).strip())
     if top != repo:
         refuse("configuration destination must be a repository root")
-    gitdir = Path(os.fsdecode(git(repo, ("rev-parse", "--absolute-git-dir"))).strip())
+    if gitdir is None:
+        gitdir = Path(os.fsdecode(git(repo, ("rev-parse", "--absolute-git-dir"))).strip())
     safe_path(gitdir)
     safe_path(gitdir / "config.worktree")
+    excludes = settings.get("core.excludesfile", b"").decode(errors="replace").strip()
+    return common, gitdir, excludes
+
+
+def repository_paths(repo: Path) -> tuple[Path, Path]:
+    common, gitdir, _ = repository_info(repo)
     return common, gitdir
 
 
 def _reject_shared_configuration(repo: Path, common: Path) -> None:
-    for key in ("core.worktree", "core.bare"):
-        kind = ("--type=bool",) if key == "core.bare" else ()
-        args = ("config", "--file", str(common / "config"), "--includes", *kind, "--get", key)
-        value = git(repo, args, GitOptions(optional=True)).strip()
-        if value and (key == "core.worktree" or value.lower() == b"true"):
-            refuse("incompatible shared " + key + "; no preparation writes occurred")
+    file_args = ("--file", str(common / "config"), "--includes")
+    raw = git(
+        repo,
+        ("config", *file_args, "-z", "--get-regexp", r"^core\.(worktree|bare)$"),
+        GitOptions(optional=True),
+    )
+    values = _parse_config_z(raw)
+    if values.get("core.worktree", b"").strip():
+        refuse("incompatible shared core.worktree; no preparation writes occurred")
+    if "core.bare" in values and _is_git_true(repo, file_args, "core.bare", values["core.bare"]):
+        refuse("incompatible shared core.bare; no preparation writes occurred")
 
 
 def directory_parent(repo: Path) -> None:
@@ -167,10 +220,3 @@ def _reject_ancestor_configuration(parent: Path, globals_: set[Path]) -> None:
 def reject_git_context() -> None:
     if name := git_environment.redirect():
         refuse("configuration preparation refuses Git context override " + name)
-
-
-def preflight(repo: Path) -> tuple[Path, Path]:
-    common, gitdir = repository_paths(repo)
-    safe_path(repo / ".worktrees")
-    print("Slopmeister configuration preflight passed")
-    return common, gitdir

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import time
 import uuid
@@ -13,15 +14,16 @@ from slopmeister import paths
 from slopmeister.errors import SlopmeisterError
 from slopmeister.launch import terminal
 from slopmeister.quality import identifiers
-from slopmeister.session import launch_identity
+from slopmeister.session import context_meter, launch_identity
 from slopmeister.session.service_actions.process import Run, invoke
-from slopmeister.threads.timing import claude, codex, history, progress, queued
+from slopmeister.threads.timing import agy, claude, codex, history, progress, queued
 from slopmeister.threads.timing.events import Session
 from slopmeister.threads.timing.stages import RANK
 
 TIMEOUT = 15
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}")
-TOOLS = ("claude", "codex")
+# Orca names agy "antigravity". Each value is the tool a launcher identity records.
+AGENTS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
 
 
 def _local(*args: str) -> dict:
@@ -45,7 +47,7 @@ def _running(entry: dict) -> bool:
     if not isinstance(entry, dict):
         raise ValueError("invalid terminal")
     return (
-        (entry.get("agentIdentity") in TOOLS or _launched(entry))
+        (entry.get("agentIdentity") in AGENTS or _launched(entry))
         and entry.get("executionHostId") == "local"
         and entry.get("connected") is not False
         and entry.get("orphaned") is not True
@@ -77,7 +79,7 @@ def _launched(entry: dict) -> bool:
 
 def _launched_tool(workspace: Path) -> str | None:
     """The identity's tool, only where that identity also confirms the session."""
-    for tool in TOOLS:
+    for tool in AGENTS.values():
         try:
             _identity(workspace, tool)
         except OSError, ValueError, KeyError, TypeError:
@@ -108,6 +110,12 @@ def _identity(workspace: Path, tool: str) -> dict:
 def _session(workspace: Path, tool: str) -> Session:
     identity = _identity(workspace, tool)
     session_id = identity["session_id"]
+    if tool == "agy":
+        store = Path.home() / context_meter.AGY_STORE
+        if session_id not in context_meter.agy_bound(store, str(workspace)):
+            raise ValueError("native identity mismatch")
+        path = store / "brain" / session_id / context_meter.FULL_TRANSCRIPT
+        return agy.read(str(path), str(workspace), time.time(), strict=True)
     if tool == "codex":
         matches = list(paths.codex_home().glob(f"sessions/**/*{session_id}.jsonl"))
     else:
@@ -138,9 +146,10 @@ def _row(entry: dict, host: str, plots: set[str], now: float) -> tuple[dict, Ses
     except OSError, RuntimeError:
         workspace = None
     agent = entry.get("agentIdentity")
-    tool = agent or (_launched_tool(workspace) if workspace else None)
-    key = str(workspace) if workspace else str(entry.get("handle"))
-    identity = key + str(agent) + str(entry.get("handle"))
+    tool = AGENTS.get(agent) or (_launched_tool(workspace) if workspace else None)
+    # One workspace and tool is one row, whatever terminals are open in it.
+    handle = str(entry.get("handle"))
+    identity = str(workspace) + str(tool) if workspace else handle + str(agent) + handle
     result = {
         "session": hashlib.sha256(identity.encode()).hexdigest()[:20],
         "name": workspace.name if workspace else None,
@@ -171,7 +180,7 @@ def _row(entry: dict, host: str, plots: set[str], now: float) -> tuple[dict, Ses
             if session.manager:
                 result["manager_host"], result["manager"] = session.manager
         return result, session, str(workspace) if workspace else ""
-    except OSError, ValueError, KeyError, TypeError, AttributeError:
+    except OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error:
         return result, None, str(workspace) if workspace else ""
 
 
@@ -187,7 +196,7 @@ def rows(host: str, with_queue: bool = False) -> list[dict]:
     now = time.time()
     try:
         plots = {p.parent.name for p in paths.plot_declarations().glob("*/plot.toml")}
-        pairs = [_row(entry, host, plots, now) for entry in inventory()]
+        pairs = _distinct([_row(entry, host, plots, now) for entry in inventory()])
         declared = queued.declarations(Path.home(), plots, bot_listing()) if with_queue else []
         if declared is None:
             print("bot list unavailable, no queued rows", file=sys.stderr)
@@ -198,12 +207,25 @@ def rows(host: str, with_queue: bool = False) -> list[dict]:
         )
         active = {cwd for _, _, cwd in pairs if cwd}
         tickets = {row["ticket"] for row, _, _ in pairs if row["ticket"]}
-        context = {"host": host, "now": now, "history": earlier, "complete": complete}
-        context |= {"active": active, "tickets": tickets, "pattern": pattern}
+        context: dict[str, object] = {"host": host, "now": now, "history": earlier}
+        context |= {"complete": complete, "active": active, "tickets": tickets, "pattern": pattern}
         waiting = queued.rows(declared or [], context)
         return _finish(pairs, earlier, active, pattern, complete) + waiting
     except OSError, ValueError, TypeError, AttributeError:
         raise SlopmeisterError("local session inventory unavailable") from None
+
+
+def _distinct(pairs: list) -> list:
+    """A shell tab beside a worker repeats its workspace's row. A terminal without a workspace
+    keeps its own row, since nothing shows that it shares one."""
+    tooled = {cwd for row, _, cwd in pairs if cwd and row["tool"]}
+    kept, seen = [], set()
+    for row, session, cwd in pairs:
+        if cwd and ((cwd, row["tool"]) in seen or (not row["tool"] and cwd in tooled)):
+            continue
+        seen.add((cwd, row["tool"]))
+        kept.append((row, session, cwd))
+    return kept
 
 
 def _finish(pairs: list, earlier: list, active: set[str], pattern, complete: bool) -> list[dict]:
@@ -246,6 +268,6 @@ def _enrich(row: dict, session: Session, earlier: list[Session], active: set[str
             ),
             key=lambda s: max(s.activity),
         )
-        if workspace:
-            row["manager_host"], row["manager"] = workspace[-1].manager
+        if workspace and (manager := workspace[-1].manager):
+            row["manager_host"], row["manager"] = manager
     progress.estimate(row, earlier, active)

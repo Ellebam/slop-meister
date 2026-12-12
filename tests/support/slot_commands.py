@@ -5,6 +5,7 @@ import socket
 import subprocess
 
 from tests.integration.launch.helpers import ROOT, executable, machine, target
+from tests.support.in_process import run_cli
 from tests.support.repos import git
 
 
@@ -19,11 +20,19 @@ def _port() -> int:
 def _world(tmp_path, *, native=False):
     world = machine(tmp_path)
     if not native:
-        ps = shlex.quote(shutil.which("ps"))
+        program = shutil.which("ps")
+        assert program is not None
+        ps = shlex.quote(program)
         executable(
             tmp_path / "bin/ps",
             f'#!/bin/sh\n[ "$*" = "-axo pid=,tty=,comm=" ] && exit 0\nexec {ps} "$@"\n',
         )
+        lsof = shutil.which("lsof")
+        if lsof:
+            executable(
+                tmp_path / "bin/lsof",
+                f'#!/bin/sh\n[ "$*" = "-n -w -Fpn" ] && exit 0\nexec {shlex.quote(lsof)} "$@"\n',
+            )
     repository = target(tmp_path / "repo")
     plot = world.root / "plots/slopmeister/plot.toml"
     plot.parent.mkdir(parents=True, exist_ok=True)
@@ -33,7 +42,11 @@ def _world(tmp_path, *, native=False):
         f"\n[slots.ports]\nWEB = {_port() - 1}\n"
     )
     executable(tmp_path / "bin/docker", "#!/bin/sh\nexit 1\n")
-    env = dict(world.env, SLOT_STATE_DIR=str(tmp_path / "slots"))
+    env = dict(
+        world.env,
+        SLOT_STATE_DIR=str(tmp_path / "slots"),
+        PLOT_SESSION_ORCA=str(tmp_path / "bin/no-orca"),
+    )
     return world, repository, env
 
 
@@ -83,7 +96,16 @@ def _compose_world(tmp_path):
     return world, repository, env, log
 
 
-def _task(env, *args, input_text=""):
+def _task(env, *args, input_text="", via_subprocess: bool = False):
+    if (
+        not via_subprocess
+        and args
+        and args[0] in ("slot:up", "slot:down", "slot:status")
+        and "--self" not in args
+    ):
+        subcommand = args[0].removeprefix("slot:")
+        rest = args[2:] if len(args) > 1 and args[1] == "--" else args[1:]
+        return run_cli(["slots", subcommand, *rest], env=env, cwd=ROOT, input_text=input_text)
     return subprocess.run(
         ["task", *args],
         cwd=ROOT,

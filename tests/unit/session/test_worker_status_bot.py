@@ -208,17 +208,17 @@ def test_bot_batch_joins_the_unread_notice(tmp_path, monkeypatch):
     owner = watch.Owner(str(tmp_path), CHAT, "bot:Lead")
     watch.notify("orca", owner, [first], directory)
     second = first | {"workspace": "/opt/b", "orcaSessionId": "b", "review": "escalate"}
-    again = first | {"review": "escalate"}
+    again, limit = first | {"review": "escalate"}, first | {"review": "over-limit"}
     sent.clear()
-    watch.notify("orca", owner, [again, second], directory)
+    watch.notify("orca", owner, [again, second, limit], directory)
     assert [command[2] for command in sent] == ["show", "show"]
-    assert json.loads(notice.read_text())["workers"] == [again, second]
+    assert json.loads(notice.read_text())["workers"] == [again, second, limit]
     # Bug: a batch after the reminder ran replaced the notice that its late wake still reads.
     pending.clear()
     sent.clear()
     watch.notify("orca", owner, [third := first | {"orcaSessionId": "c"}], directory)
     assert [command[2] for command in sent] == ["show", "list", "create"]
-    assert json.loads(notice.read_text())["workers"] == [again, second, third]
+    assert json.loads(notice.read_text())["workers"] == [again, second, limit, third]
 
 
 def test_stop_removes_the_pending_reminder_and_its_notice(tmp_path, monkeypatch):

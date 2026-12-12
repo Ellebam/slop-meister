@@ -14,6 +14,7 @@ from slopmeister.install.preflight import (
     ROOTS,
     directory_parent,
     refuse,
+    repository_info,
     repository_paths,
     safe_path,
     setting,
@@ -120,7 +121,7 @@ def _files(checked: CheckedState) -> Restore | None:
     return planned
 
 
-def _delivery_isolation(checked: CheckedState) -> None:
+def _delivery_isolation(checked: CheckedState, excludes_file: str | None = None) -> None:
     context, state_dir, state = (
         checked.context,
         checked.state_dir,
@@ -129,7 +130,10 @@ def _delivery_isolation(checked: CheckedState) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", state["baseline"]):
         refuse("saved repository baseline is invalid")
     expected = worktree_relative(context.repo, state_dir / "exclude")
-    if setting(context.repo, "core.excludesFile") != expected:
+    observed = (
+        setting(context.repo, "core.excludesFile") if excludes_file is None else excludes_file
+    )
+    if observed != expected:
         refuse("saved delivery exclusion is not wired to this worktree")
     safe_path(state_dir / "exclude")
     digest = hashlib.sha256((state_dir / "exclude").read_bytes()).hexdigest()
@@ -138,7 +142,14 @@ def _delivery_isolation(checked: CheckedState) -> None:
 
 
 def check(context: CheckContext) -> dict:
-    state_dir, directory = state_directory(context.repo)
+    directory = not (context.repo / ".git").exists()
+    excludes_file: str | None = None
+    if directory:
+        directory_parent(context.repo)
+        state_dir = context.repo / ".slopmeister-config"
+    else:
+        _, gitdir, excludes_file = repository_info(context.repo)
+        state_dir = gitdir / "slopmeister-config"
     safe_path(state_dir / "state.json")
     state = json.loads((state_dir / "state.json").read_text())
     _identity(state, context, directory)
@@ -146,7 +157,7 @@ def check(context: CheckContext) -> dict:
     checked = CheckedState(context, state_dir, state, roots)
     planned = _files(checked)
     if not directory:
-        _delivery_isolation(checked)
+        _delivery_isolation(checked, excludes_file)
     if planned:
         apply_restore(context.repo, state_dir, planned, state)
     print("Slopmeister configuration verified")

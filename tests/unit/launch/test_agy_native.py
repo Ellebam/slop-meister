@@ -97,12 +97,62 @@ def test_long_kickoff_confirms_identity_when_full_prompt_lands_after_first_poll(
     agy_launch.confirm(launch, delivery, LAUNCH)
     report.confirm_identity(launch, delivery)
 
-    assert pauses == [1]
+    assert pauses == [0.05]
     assert [
         json.loads(row)["message"]["model"]
         for row in Path(delivery.evidence).read_text().splitlines()[1:]
     ] == ["gemini-4-neon-high"]
     assert launch_identity.read(workspace, "agy")["session_id"] == ONE
+
+
+@pytest.mark.parametrize("size", [500, 2500, 6200, 8400], ids=["short", "2.5kb", "6.2kb", "8.4kb"])
+def test_short_and_long_kickoffs_match_full_transcript(tmp_path, workspace, size):
+    """Short and 2-8 KB kickoffs confirm from transcript_full.jsonl even when compact is clipped."""
+    body = "Kickoff payload line.\n" * ((size // 22) + 1)
+    kickoff = (KICKOFF + "\n" + body)[:size].rstrip("\n")
+    root = _store(tmp_path, {ONE: ([str(workspace)], _request(kickoff), "2027-01-15T08:00:01Z")})
+    if size > 2048:
+        compact = root / "brain" / ONE / context_meter.TRANSCRIPT
+        first, rest = compact.read_text().splitlines(keepends=True)
+        row = json.loads(first)
+        clipped = kickoff[:2033] + f"\n<truncated {len(kickoff) - 3600} bytes>\n" + kickoff[-1567:]
+        row.update(content=_request(clipped), truncated_fields=["content"])
+        compact.write_text(json.dumps(row) + "\n" + rest)
+    assert native.find(root, workspace, kickoff, LAUNCH)["session"] == ONE
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    ["wrong-head", "wrong-tail", "wrong-middle", "wrong-byte-count", "truncated-only"],
+)
+def test_tampered_or_truncated_prompt_is_refused(tmp_path, workspace, tamper):
+    """Bug: a tampered head, tail, middle, byte count or compact-only truncated prompt confirms."""
+    kickoff = KICKOFF + "\n" + "Long kickoff content.\n" * 280 + "Finish the task."
+    root = _store(tmp_path, {ONE: ([str(workspace)], _request(kickoff), "2027-01-15T08:00:01Z")})
+    compact = root / "brain" / ONE / context_meter.TRANSCRIPT
+    full = root / "brain" / ONE / context_meter.FULL_TRANSCRIPT
+    if tamper == "truncated-only":
+        clipped = kickoff[:2033] + f"\n<truncated {len(kickoff) - 3600} bytes>\n" + kickoff[-1567:]
+        first, rest = compact.read_text().splitlines(keepends=True)
+        row = json.loads(first)
+        row.update(content=_request(clipped), truncated_fields=["content"])
+        compact.write_text(json.dumps(row) + "\n" + rest)
+        full.unlink()
+    else:
+        variants = {
+            "wrong-head": "X" + kickoff[1:],
+            "wrong-tail": kickoff[:-1] + "X",
+            "wrong-middle": kickoff[:2500] + "TAMPER" + kickoff[2506:],
+            "wrong-byte-count": kickoff[:2033]
+            + f"\n<truncated {len(kickoff) - 3599} bytes>\n"
+            + kickoff[-1567:],
+        }
+        first, rest = full.read_text().splitlines(keepends=True)
+        row = json.loads(first)
+        row["content"] = _request(variants[tamper])
+        full.write_text(json.dumps(row) + "\n" + rest)
+    with pytest.raises(native.Blocked, match="0 agy conversations in"):
+        native.find(root, workspace, kickoff, LAUNCH)
 
 
 @pytest.mark.parametrize(
@@ -196,3 +246,95 @@ def test_compactions_count_only_agy_checkpoints_of_the_bound_conversation(tmp_pa
     # A bound conversation without its transcript proves no count, it is not zero.
     (root / "brain" / ONE / context_meter.TRANSCRIPT).unlink()
     assert context_meter.agy_count(root, workspace, ONE) is None
+
+
+def test_agy_bound_since_filter_and_only_lookup(tmp_path, workspace):
+    """since>0 includes launch-second rows and skips older space- and T-separated rows."""
+    older_prev = "2027-01-14 23:59:59+00:00"
+    older_same_day_t = "2027-01-15T07:59:59Z"
+    exact_space = "2027-01-15 08:00:00"
+    exact_t = "2027-01-15T08:00:00Z"
+    THREE = "33333333-3333-3333-3333-333333333333"
+    FOUR = "44444444-4444-4444-4444-444444444444"
+    root = _store(
+        tmp_path,
+        {
+            ONE: ([str(workspace)], _request(KICKOFF), older_prev),
+            FOUR: ([str(workspace)], _request(KICKOFF), older_same_day_t),
+            TWO: ([str(workspace)], _request(KICKOFF), exact_space),
+            THREE: ([str(workspace)], _request(KICKOFF), exact_t),
+        },
+    )
+    bound = context_meter.agy_bound(root, str(workspace), since=LAUNCH)
+    assert set(bound) == {TWO, THREE}
+    assert ONE not in bound and FOUR not in bound
+    assert context_meter.agy_bound(root, str(workspace), only=ONE) == [ONE]
+
+
+def test_agy_confirm_preserves_total_session_poll_budget(tmp_path, workspace, monkeypatch):
+    polls: list[float] = []
+    launch = model.Launch("test", workspace.name, "", tool="agy", wt=workspace, kickoff=KICKOFF)
+    delivery = model.Delivery(pid=123)
+    monkeypatch.setattr(agy_launch, "_root", lambda: tmp_path / "absent")
+    monkeypatch.setattr(model, "pause", polls.append)
+    with pytest.raises(model.Stop, match="not proven after 60s"):
+        agy_launch.confirm(launch, delivery, LAUNCH)
+    assert round(sum(polls), 6) == agy_launch.SESSION_POLL and polls[0] < 1
+
+
+def test_agy_pids_batches_ps_and_lsof_across_multiple_candidates(tmp_path, workspace, monkeypatch):
+    import subprocess
+
+    from slopmeister.threads import occupants
+
+    calls = []
+
+    def fake_run(args):
+        calls.append(args[0])
+        if args[0] == "ps":
+            stdout = (
+                "101 agy --bg-updater\n"
+                "102 agy --model gemini-4-neon-high -i hi\n"
+                "103 agy --model gemini-4-neon-high -i other\n"
+            )
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        if args[0] == "lsof":
+            stdout = f"p102\nn{workspace}\np103\nn{tmp_path}\n"
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        raise AssertionError(args)
+
+    monkeypatch.setattr(occupants, "matching", lambda *_, **__: [101, 102, 103])
+    monkeypatch.setattr(occupants, "run", fake_run)
+    launch = model.Launch("test", workspace.name, "", tool="agy", wt=workspace)
+    assert agy_launch.pids(launch) == [102]
+    assert calls == ["ps", "lsof"]
+
+
+def test_agy_pids_falls_back_on_missing_or_ambiguous_batch_entry(tmp_path, workspace, monkeypatch):
+    """A live candidate missing from batched ps/lsof must fail closed, never confirm another PID."""
+    import subprocess
+
+    from slopmeister.threads import occupants
+
+    alive = {101, 102}
+
+    def fake_run(args):
+        if args[0] == "ps":
+            stdout = "101 agy --model m -i hi\n102 agy --model m -i hi\n"
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        if args[0] == "lsof":
+            if "-p" in args and "101,102" in args:
+                # Batch lsof omits live PID 102.
+                return subprocess.CompletedProcess(args, 0, f"p101\nn{workspace}\n", "")
+            return subprocess.CompletedProcess(args, 1, "", "")
+        raise AssertionError(args)
+
+    monkeypatch.setattr(occupants, "matching", lambda *_, **__: [101, 102])
+    monkeypatch.setattr(occupants, "run", fake_run)
+    monkeypatch.setattr(occupants, "gone", lambda pid: pid not in alive)
+    launch = model.Launch("test", workspace.name, "", tool="agy", wt=workspace)
+    with pytest.raises(occupants.CensusError, match="PID 102"):
+        agy_launch.pids(launch)
+
+    alive.remove(102)
+    assert agy_launch.pids(launch) == [101]

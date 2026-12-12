@@ -10,6 +10,15 @@ from slopmeister.render.settings import memory_denies, permission_contract
 from tests.support.workstation import ROOT, machine, workstation
 
 
+def _parsed_codex_rules(policy) -> dict[tuple[str, ...], str]:
+    parsed: dict[tuple[str, ...], str] = {}
+    for node in ast.parse(policy.read_text()).body:
+        assert isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+        fields = {field.arg: ast.literal_eval(field.value) for field in node.value.keywords}
+        parsed[tuple(fields["pattern"])] = fields["decision"]
+    return parsed
+
+
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
 def test_central_policy_installs_restrictions_without_session_allows(tmp_path, platform):
     home, bin_dir = machine(tmp_path)
@@ -29,15 +38,13 @@ def test_central_policy_installs_restrictions_without_session_allows(tmp_path, p
     saved.parent.mkdir(parents=True)
     saved.write_text('prefix_rule(pattern=["personal-approval"], decision="allow")\n')
     before = saved.read_bytes()
-    result = workstation(home, bin_dir, "install", "--all", SLOPMEISTER_PLATFORM=platform)
+    result = workstation(
+        home, bin_dir, "install", "--all", via_subprocess=True, SLOPMEISTER_PLATFORM=platform
+    )
     assert result.returncode == 0, result.stderr
     policy = home / ".codex/rules/permissions.rules"
     assert policy.is_file(), "The ordinary installer omitted the central global policy"
-    parsed = {
-        tuple(fields["pattern"]): fields["decision"]
-        for node in ast.parse(policy.read_text()).body
-        if (fields := {field.arg: ast.literal_eval(field.value) for field in node.value.keywords})
-    }
+    parsed = _parsed_codex_rules(policy)
     expected = {
         tuple(entry["prefix"].split()): "forbidden"
         for entry in permission_contract(ROOT / "src/permissions.toml")["command"]
@@ -80,7 +87,7 @@ def test_policy_diff_never_echoes_live_content(tmp_path):
     (home / ".codex/config.toml").write_text(
         'model_context_window = 272000\napi_token = "unrelated-secret-value"\n'
     )
-    run = workstation(home, bin_dir, "diff")
+    run = workstation(home, bin_dir, "diff", via_subprocess=True)
     assert run.returncode == 0
     for marker in ("private-", "do-not-print", "unrelated-secret-value"):
         assert marker not in run.stdout + run.stderr
@@ -104,7 +111,7 @@ def test_invalid_policy_preflight_preserves_every_home_entry(tmp_path, original)
     path = home / ".claude/settings.json"
     path.parent.mkdir()
     path.write_bytes(original)
-    result = workstation(home, bin_dir, "install", "--all")
+    result = workstation(home, bin_dir, "install", "--all", via_subprocess=True)
     assert result.returncode == 1 and "nothing written" in result.stderr
     assert path.read_bytes() == original
     assert not (home / ".claude/CLAUDE.md").exists()
@@ -217,14 +224,14 @@ def test_custom_soft_denials_survive_without_duplicate_central_entries(tmp_path)
         "private-soft-rule-one",
     ]
     settings.write_text(json.dumps({"autoMode": {"soft_deny": previous}}))
-    first = workstation(home, bin_dir, "install", ".claude/settings.json")
+    first = workstation(home, bin_dir, "install", ".claude/settings.json", via_subprocess=True)
     assert first.returncode == 0, first.stderr
     current = json.loads(settings.read_text())["autoMode"]["soft_deny"]
     assert current[: len(previous)] == previous
     assert all(rule in current for rule in central)
     assert all(current.count(rule) == 1 for rule in central if rule not in previous)
     before = settings.stat().st_mtime_ns
-    repeat = workstation(home, bin_dir, "install", ".claude/settings.json")
+    repeat = workstation(home, bin_dir, "install", ".claude/settings.json", via_subprocess=True)
     assert repeat.returncode == 0 and "Everything already up to date" in repeat.stdout
     assert settings.stat().st_mtime_ns == before
     assert "private-soft-rule" not in first.stdout + first.stderr + repeat.stdout + repeat.stderr
@@ -246,11 +253,11 @@ def test_missing_central_soft_rule_diffs_beside_custom_rules(tmp_path):
     }
     assert mode[key][0] == "$defaults"
     settings.write_text(json.dumps(current))
-    before = workstation(home, bin_dir, "diff")
+    before = workstation(home, bin_dir, "diff", via_subprocess=True)
     assert before.returncode == 0 and "differs: .claude/settings.json" in before.stdout
-    repaired = workstation(home, bin_dir, "install", ".claude/settings.json")
+    repaired = workstation(home, bin_dir, "install", ".claude/settings.json", via_subprocess=True)
     assert repaired.returncode == 0
-    after = workstation(home, bin_dir, "diff")
+    after = workstation(home, bin_dir, "diff", via_subprocess=True)
     assert after.returncode == 0 and "unchanged: .claude/settings.json" in after.stdout
     assert json.loads(settings.read_text())["autoMode"][key] == [
         *mode[key][:-1],
@@ -329,7 +336,7 @@ def test_agy_global_settings_keep_operator_rules_and_repeat_without_writing(tmp_
     allow, deny = current["permissions"]["allow"], current["permissions"]["deny"]
     assert (allow[0], deny[0]) == ("read_file(/operator)", "command(curl)")
     assert set(allow[1:]) == set(rendered["permissions"]["allow"]) and (
-        "command(gh pr merge --admin*)" in deny and "command(gh pr merge)" not in deny
+        "command(glab api *variables*)" in deny and "command(glab api)" not in deny
     )
     # Every managed deny lands exactly once, and a launched worker passes them all with
     # --settings, so precedence cannot loosen it.
@@ -345,15 +352,23 @@ def test_agy_global_settings_keep_operator_rules_and_repeat_without_writing(tmp_
     assert settings.stat().st_mtime_ns == before
 
 
-def test_agy_install_retires_dropped_get_denies(tmp_path):
-    """Bug: the install only added rules, so the GitHub GET denies an earlier render shipped stayed
-    beside the new allows on every host, and the guard still refused each explicit GET read."""
+def test_agy_install_retires_dropped_denies(tmp_path):
+    """Bug: the install only added rules, so retired denies stayed beside the new allows on
+    existing hosts and the guard still refused routine GitHub/GitLab API reads and op desktop."""
     from slopmeister.session import agy_guard
 
     home, bin_dir = machine(tmp_path)
     settings = home / ".gemini/antigravity-cli/settings.json"
     settings.parent.mkdir(parents=True)
-    retired = ["command(gh api --method GET)", "command(gh api -X GET)"]
+    retired = [
+        "command(gh api --method GET)",
+        "command(gh api -X GET)",
+        "command(glab api)",
+        "command(glab api --method GET)",
+        "command(glab api -X GET)",
+        "command(op desktop)",
+        "command(apply_patch)",
+    ]
     # An operator deny that only starts with a retired text is the operator's own.
     lookalike = "command(gh api --method GET repos/private)"
     deny = ["command(curl)", *retired, lookalike]
@@ -363,13 +378,19 @@ def test_agy_install_retires_dropped_get_denies(tmp_path):
     permissions = json.loads(settings.read_text())["permissions"]
     assert permissions["deny"][:2] == ["command(curl)", lookalike]
     assert not set(retired) & set(permissions["deny"])
-    assert set(retired) <= set(permissions["allow"])
+    assert {"command(glab api)", "command(op desktop)", "command(gh api --method GET)"} <= set(
+        permissions["allow"]
+    )
 
     def decide(line):
         return agy_guard.decision({"toolCall": {"args": {"CommandLine": line}}}, str(home))
 
-    assert decide("gh api --method GET repos/o/r --jq .full_name") == {"decision": "allow"}
-    assert decide("gh api --method GET repos/o/r --method POST") == {
+    assert decide("glab api --method GET projects/1/pipelines") == {"decision": "allow"}
+    assert decide("glab ci get -p 123") == {"decision": "allow"}
+    assert decide("op desktop -- env") == {"decision": "allow"}
+    assert decide("gh pr merge 1 --admin")["decision"] == "deny"
+    assert decide("glab ci get --with-variables")["decision"] == "deny"
+    assert decide("glab api projects/1/variables") == {
         "decision": "deny",
-        "reason": agy_guard.REASON.format("command(gh api --method GET * --method*)"),
+        "reason": agy_guard.REASON.format("command(glab api *variables*)"),
     }

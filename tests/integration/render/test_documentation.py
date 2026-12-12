@@ -72,9 +72,9 @@ def test_harvest_grooms_every_plot_without_creating_unshipped_changes():
     assert "Run `groom`" in harvest
     assert "every plot" in harvest
     assert "stays protected" in harvest
-    audit = (ROOT / "src/skills/vault-optimize/SKILL.md").read_text()
-    invocation = audit.split("## Invocation", 1)[1].split("## Safety rules", 1)[0]
-    assert "Harvest verifies groom maintenance in every plot" in invocation
+    audit = (ROOT / "src/skills/groom/SKILL.md").read_text()
+    assert "## The current change" in audit and "## A wider target" in audit
+    assert "Audit the target read-only" in audit
 
 
 def test_harvest_routes_vault_repairs_before_any_branch_route():
@@ -104,3 +104,11 @@ def test_bug_reproduction_keeps_the_operator_intent_limit():
     assert start >= 0, "sow has no bug-reproduction rule"
     rule = sow[start:].split("\n", 1)[0]
     assert "operator intent" in rule
+
+
+def test_groom_handles_test_route_edits_and_eight_week_route_audit():
+    """Bug: field test-route edits have no harvest check or stale routes accumulate."""
+    groom = (ROOT / "src/skills/groom/SKILL.md").read_text()
+    assert "field-note test-route update is committed cleanly" in groom
+    assert "older than eight weeks" in groom
+    assert "repeat or contradict each other" in groom

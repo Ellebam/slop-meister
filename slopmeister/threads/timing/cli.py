@@ -2,19 +2,21 @@
 
 import argparse
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing
+from functools import partial
 import glob
 import json
 import os
 from pathlib import Path
 import socket
 import sys
+import time
 
 from slopmeister import paths
-from slopmeister.threads.timing import claude, codex, history, live
+from slopmeister.threads.timing import agy, claude, codex, history, live
 from slopmeister.threads.timing.events import Command, Session, epoch
 from slopmeister.threads.timing.records import ReadLimit, records
 from slopmeister.threads.timing.report import PRIVATE_SESSION, row, summary, table
+from slopmeister.threads.timing.stages import END_KINDS, stage_changes
 
 LIMITS = """\
 Each line carries timings, counts and the session name, never text from a log.
@@ -34,12 +36,20 @@ includes direct and relayed input. Earlier rows lack the source breakdown.
 Stages follow actions: the first turn end, the plan review command, the first source
 edit, the first full gate, the test guide file, a saved tester run, the deliver command,
 the diff review command, the closing report or a mailed handoff whose subject says
-ready, handoff or done, and the operator's harvest order.
+ready, handoff, done or CI green, and the operator's harvest order, a successful `gh pr merge` or
+workspace removal, or at accept a stopped harvest. After the tester stage, a merge or removal
+with no marked handoff starts acceptance at the end of the worker's turn before the last message.
+
+Each line is one spine task. Later sessions in its workspace, also a freeform
+redispatch, join it until it reaches finalize. A task at accept whose workspace still
+exists counts its wait up to this run and has accept_open true. Idle time at accept
+that no message explains counts as operator wait.
 
 Limits. The line between implement and proof is approximate. A review launched from a
 script is not seen. A full gate is recognized as `task check` or `slopmeister check`
 only. Lines changed come from Claude's own record, files from edits seen in the log, so
-an edit made through the shell is in neither.
+an edit made through the shell is in neither. An agy task belongs to the first workspace
+agy's store binds its conversation to, and is left out when that store is unreadable.
 
 Table columns: G full gates, T tester verdicts, M checksum commands as a sign of
 mutation passes, A approval reviews, I interrupts, R operator replies, E replies before
@@ -48,13 +58,17 @@ go that ask for an explanation, H halts.
 
 LIVE_LIMITS = """\
 Live JSON contract (--live).
-One line per connected local Claude Code or Codex session, including idle sessions
-waiting for an answer. A terminal that names no agent stays in when its workspace has a
-launcher identity, with that identity's tool, or tool null and state unknown when the
-identity cannot be confirmed. Closed and orphaned terminals are excluded. Inventory failure
+One line per workspace and tool with a connected local Claude Code, Codex or agy
+session, including idle sessions waiting for an answer. tool is claude, codex or agy.
+A terminal that names no agent stays in when its workspace has a launcher identity and no
+other line, with that identity's tool, or tool null and state unknown when the identity
+cannot be confirmed. A terminal without a workspace keeps its own line. Closed and
+orphaned terminals are excluded. An agy line reads the conversation that agy's store
+binds to the workspace. Inventory failure
 exits nonzero with a generic diagnostic, never a successful empty reading.
 
-session is an opaque identifier for one local terminal and workspace/tool task.
+session is an opaque identifier for one workspace and tool, stable while terminals
+open and close.
 name, host, plot and tool identify the session. --host keeps its existing label
 meaning. manager_host and manager group workers by the Run or bot address in the first
 sentence of a "- Manager" line of their kickoff, with the host it names or null. A
@@ -176,8 +190,7 @@ def _earlier_guardians(
             continue
         # Only older guardian logs for selected workers need a full read.
         try:
-            with closing(records(path)) as entries:
-                first = next(entries, {})
+            first = next(records(path), {})
         except OSError, ValueError:
             continue
         meta = first.get("payload") if first.get("type") == "session_meta" else None
@@ -188,13 +201,15 @@ def _earlier_guardians(
                 yield parent, read[0]
 
 
-def _readable(read: Callable, path: str, left_out: list[str]):
+def _readable(read: Callable, path: str, left_out: list[str], skipped: tuple = ()):
     """One record over the native read limit is left out and counted, never fatal."""
     try:
         return read(path)
     except ReadLimit:
         left_out.append(path)
-        return None
+    except skipped:
+        pass
+    return None
 
 
 def _codex_workers(root: Path, since: float, left_out: list[str]) -> list[Session]:
@@ -233,7 +248,7 @@ def _codex_workers(root: Path, since: float, left_out: list[str]) -> list[Sessio
 
 
 def scan(home: Path, since: float, runs: Path) -> list[Session]:
-    """Spine worker sessions of both tools with activity at or after `since`."""
+    """Spine tasks of every tool with activity at or after `since`."""
     logs = glob.glob(str(home / ".claude/projects/*/*.jsonl"))
     left_out: list[str] = []
     sessions = [
@@ -242,17 +257,53 @@ def scan(home: Path, since: float, runs: Path) -> list[Session]:
         if os.path.getmtime(path) >= since and (session := _readable(claude.read, path, left_out))
     ]
     sessions += _codex_workers(home / ".codex/sessions", since, left_out)
+    sessions += [
+        session
+        for path, workspace in agy.conversations(home, since)
+        if (
+            session := _readable(
+                partial(agy.read, workspace=workspace), path, left_out, agy.SHAPE_ERRORS
+            )
+        )
+    ]
     if left_out:
         print(
             f"left out {len(left_out)} session records over the native read limit", file=sys.stderr
         )
-    kept = [
-        session
-        for session in sessions
-        if session.mode == "spine" and session.activity and max(session.activity) >= since
-    ]
-    _attach(kept, _tester_runs(runs))
-    return kept
+    active = [session for session in sessions if session.activity]
+    _attach(active, _tester_runs(runs))
+    return [task for task in _tasks(active) if max(task.activity) >= since]
+
+
+def _tasks(sessions: list[Session]) -> list[Session]:
+    """One spine task per workspace from its kickoff until it finalized, redispatches included."""
+    groups: list[list[Session]] = []
+    open_groups: dict[str, list[Session]] = {}
+    for session in sorted(sessions, key=lambda session: min(session.activity)):
+        workspace = session.cwd.rstrip("/")
+        group = open_groups.get(workspace) if workspace else None
+        if group is not None and _finished(group):
+            group = None
+        if group is None and session.mode != "spine":
+            continue
+        if group is None:
+            group = []
+            groups.append(group)
+            if workspace:
+                open_groups[workspace] = group
+        group.append(session)
+    return [history.merge(group) if len(group) > 1 else group[0] for group in groups]
+
+
+def _finished(group: list[Session]) -> bool:
+    """A cheap look for an end order or command first, the stage pass only where one exists."""
+    ended = any(user.kind == "finalize" for session in group for user in session.users) or any(
+        command.kind in END_KINDS for session in group for command in session.commands
+    )
+    if not ended:
+        return False
+    merged = history.merge(group) if len(group) > 1 else group[0]
+    return any(stage == "finalize" for _, stage in stage_changes(merged))
 
 
 def _arguments(argv: Sequence[str]) -> argparse.Namespace:
@@ -304,6 +355,18 @@ def main(argv: Sequence[str]) -> int:
     plots = {p.parent.name for p in paths.plot_declarations().glob("*/plot.toml")}
     for session in scan(Path.home(), epoch(arguments.since), runs):
         measured = row(session, arguments.host)
+        entered = measured["entered"]
+        # Only a workspace that still exists can still wait, a removed one ended unrecorded.
+        if (
+            "accept" in entered
+            and "finalize" not in entered
+            and os.path.isabs(session.cwd)
+            and os.path.isdir(session.cwd)
+        ):
+            accept = measured["stages"].setdefault("accept", {})
+            waiting = max(0, round(time.time()) - measured["end"])
+            accept["wait_operator"] = accept.get("wait_operator", 0) + waiting
+            measured["accept_open"] = True
         measured["plot"] = live._label(history.plot_for(session.cwd, plots), pattern)
         for key in ("name", "repo"):
             name = measured[key]

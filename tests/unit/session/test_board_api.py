@@ -13,7 +13,17 @@ import pytest
 
 from slopmeister.session.decision_board import store as board_store
 from slopmeister.session.decision_board import web as board_web
-from tests.support.board import FORM, OPERATOR, ORIGIN, QUESTION, RUN, page, rows, settings, token
+from tests.support.board import (
+    FORM,
+    OPERATOR,
+    ORIGIN,
+    QUESTION,
+    RUN,
+    page,
+    rows,
+    settings,
+    token,
+)
 
 IKARUS = "https://ikarus.example.test"
 LOGIN = {board_web.LOGIN_HEADER: OPERATOR}
@@ -97,6 +107,7 @@ def test_a_listed_origin_reads_each_open_question_in_the_documented_shape(config
         "table": table,
         "actions": None,
         "approve_all": False,
+        "images": [],
         "posted": posted,
     }
     assert body["questions"][0]["input"] == {"type": "single"}

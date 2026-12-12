@@ -1,11 +1,14 @@
 """Local and GitHub claim inventory classification."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 import subprocess
 
 from slopmeister.claims import evidence, github
 from slopmeister.threads import occupants
+
+BACKLOG_WORKERS = 8
 
 
 @dataclass
@@ -140,18 +143,26 @@ def _dependencies(ctx: github.Repository, item: dict, failures: list[str]) -> li
         return []
 
 
+def _item_dependencies(ctx: github.Repository, item: dict) -> tuple[list[dict], list[str]]:
+    failures: list[str] = []
+    return _dependencies(ctx, item, failures), failures
+
+
 def backlog(ctx: github.Repository) -> dict:
     try:
         records, warnings = _workspace_inventory(ctx)
         errors = []
     except (ValueError, OSError) as error:
         records, errors, warnings = [], [str(error)], []
+    items = [item for item in github.pages(ctx, "issues?state=open") if "pull_request" not in item]
+    if len(items) > 1:
+        with ThreadPoolExecutor(max_workers=min(BACKLOG_WORKERS, len(items))) as pool:
+            deps_by_item = list(pool.map(lambda item: _item_dependencies(ctx, item), items))
+    else:
+        deps_by_item = [_item_dependencies(ctx, item) for item in items]
     rows = []
-    for item in github.pages(ctx, "issues?state=open"):
-        if "pull_request" in item:
-            continue
-        failures = list(errors)
-        dependencies = _dependencies(ctx, item, failures)
+    for item, (dependencies, dep_errors) in zip(items, deps_by_item, strict=True):
+        failures = [*errors, *dep_errors]
         owners = [
             value
             for value in records

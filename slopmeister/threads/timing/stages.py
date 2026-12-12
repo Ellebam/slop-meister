@@ -34,6 +34,8 @@ COMMAND_STAGE = {
     "ship": "ship",
     "review-diff": "diff-review",
 }
+# A merge or the workspace removal ends the session, also when a bot relayed the acceptance.
+END_KINDS = frozenset({"pr-merge", "cleanup"})
 # A turn with no end record is over once the log stays silent this long before the next message.
 SILENT_TURN_END = 300.0
 # Procedures are read in batches, so a proof marker counts only this long after building began.
@@ -65,8 +67,11 @@ class _Machine:
         return "finalize" if kind == "finalize" else None
 
     def on_command(self, when: float, kind: str) -> str | None:
-        if kind == "handoff":
-            return "accept" if self.tested(when) else None
+        if kind == "handoff" or kind in END_KINDS or kind == "harvest-stop":
+            target = "accept" if kind == "handoff" else "finalize"
+            # Harvest runs only on the operator's order, so a stopped one ends an open wait.
+            backfill = kind != "harvest-stop" and self.tested(when)
+            return target if RANK[self.stage] >= RANK["accept"] or backfill else None
         if kind == "gate-full" and self.stage == "implement":
             return "proof"
         if kind in TEST_KINDS and self.stage == "plan-review" and self.plan_done:
@@ -117,10 +122,25 @@ def stage_changes(session: Session) -> list[tuple[float, str]]:
     changes = [(start, machine.stage)]
     for when, _, kind, value in _events(session):
         target = getattr(machine, "on_" + kind)(when, value)
+        if target == "finalize" and RANK[machine.stage] < RANK["accept"] and machine.tested(when):
+            # The handoff left no mark, so acceptance began when the worker last stopped.
+            begin = _handed_over(session, max(machine.entered, machine.reviewed), when)
+            machine.stage, machine.entered = "accept", begin
+            changes.append((begin, "accept"))
         if target and RANK[target] > RANK[machine.stage]:
             machine.stage, machine.entered = target, when
             changes.append((when, target))
     return changes
+
+
+def _handed_over(session: Session, floor: float, until: float) -> float:
+    """The end of the last turn before the order, else the end itself, so no wait is guessed."""
+    asked = max(
+        (user.when for user in session.users if user.kind != "interrupt" and user.when <= until),
+        default=until,
+    )
+    handed = max((turn.end for turn in session.turns if turn.end <= asked), default=floor - 1)
+    return handed if handed >= floor else until
 
 
 def turns(session: Session) -> list[tuple[float, float, str]]:
@@ -205,7 +225,11 @@ def account(session: Session) -> dict:
         base = next((kind for begin, end, kind in parts if begin <= middle < end), None)
         if base:
             stage = [name for when, name in changes if when <= middle][-1]
-            seconds[stage][_category(session, base, middle)] += right - left
+            category = _category(session, base, middle)
+            # At acceptance the worker waits for nothing but the operator's answer.
+            if stage == "accept" and category == "wait_unknown":
+                category = "wait_operator"
+            seconds[stage][category] += right - left
     tokens = {stage: [0, 0] for stage in STAGES}
     for when, taken, written in session.tokens:
         stage = ([name for at, name in changes if at <= when] or [changes[0][1]])[-1]

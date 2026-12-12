@@ -23,10 +23,18 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "claims": ("slopmeister.claims.cli", "manage GitHub issue ownership"),
     "context-census": ("slopmeister.threads.census.cli", "aggregate recorded context and usage"),
     "dispatch": ("slopmeister.dispatch.cli", "open a standing dispatcher"),
+    "host-meter": (
+        "slopmeister.session.host_meter",
+        "meter local workers and redispatch verified requests on this host",
+    ),
     "install": ("slopmeister.install.cli", "prepare and validate fixed session configuration"),
     "kickoff": (
         "slopmeister.workstation.kickoff",
         "decide whether a kickoff adheres to its contract",
+    ),
+    "mutate": (
+        "slopmeister.check.mutate",
+        "run mutation testing on changed Python lines in an isolated copy",
     ),
     "occupants": ("slopmeister.threads.occupants", "list the workers occupying a worktree"),
     "opencode-start": (
@@ -78,7 +86,7 @@ def python_problem(version: tuple[int, ...]) -> str | None:
 
 
 def main(argv: Sequence[str]) -> int:
-    problem = python_problem(tuple(sys.version_info))
+    problem = python_problem(tuple(sys.version_info[:3]))
     if problem:
         sys.stderr.write(f"slopmeister: {problem}\n")
         return EXIT_USAGE

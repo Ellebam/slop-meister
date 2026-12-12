@@ -67,7 +67,7 @@ def test_observed_model(tmp_path, monkeypatch, capsys, tool, case):
         with pytest.raises(Stop, match="model unconfirmed after 60s"):
             report.observe_model(launch, Delivery(1, str(evidence)))
         assert "model observed" not in capsys.readouterr().out
-        assert 0 < len(polls) <= 60
+        assert 0 < round(sum(polls), 6) <= report.MODEL_CONFIRM_SECONDS and polls[0] < 1
         return
     report.observe_model(launch, Delivery(1, str(evidence)))
     model, comparison, line = observed

@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from typing import Never
 
 from slopmeister.session import git_environment
 
@@ -38,12 +39,14 @@ DIRECTORIES = (".claude/skills", ".claude/agents", ".claude/commands", ".agents/
 LOCAL_SETTINGS = Path(".claude/settings.local.json")
 SCHEDULER_LOCK = Path(".claude/scheduled_tasks.lock")
 CLAUDE_WRITES = Path(".claude/.cc-writes")
+SKIPPED_RUNTIME = frozenset((LOCAL_SETTINGS.as_posix(), SCHEDULER_LOCK.as_posix()))
+CLAUDE_WRITES_POSIX = CLAUDE_WRITES.as_posix()
 # Private copies of the delivered files, named by their sha256, so a restore never trusts the tree.
 DELIVERED = "delivered"
 BLOB_MODES = {"120000": None, "100644": False, "100755": True}
 
 
-def refuse(message: str) -> None:
+def refuse(message: str) -> Never:
     raise ValueError(message)
 
 
@@ -53,31 +56,62 @@ def safe_path(path: Path) -> None:
             refuse("symlinked configuration path: " + str(ancestor))
 
 
-def _claude_writes(relative_path: Path, path: Path) -> bool:
-    """Its contents change during the session, so only the directory's shape is verified."""
-    if relative_path == CLAUDE_WRITES and not path.is_dir():
+def _record_entry(
+    path: Path, rel_posix: str, mode: int, result: dict, stack: list[tuple[Path, str]]
+) -> None:
+    if stat.S_ISLNK(mode):
+        refuse("symlinked configuration path: " + str(path))
+    if rel_posix == CLAUDE_WRITES_POSIX and not stat.S_ISDIR(mode):
         refuse("Claude Code runtime path is not a directory: " + str(path))
-    return relative_path.is_relative_to(CLAUDE_WRITES)
+    inside_writes = rel_posix == CLAUDE_WRITES_POSIX or rel_posix.startswith(
+        CLAUDE_WRITES_POSIX + "/"
+    )
+    if stat.S_ISDIR(mode):
+        if not inside_writes:
+            result[rel_posix] = [None, stat.S_IMODE(mode)]
+        stack.append((path, rel_posix))
+    elif not inside_writes:
+        if not stat.S_ISREG(mode):
+            refuse("configuration is not a regular file or directory: " + str(path))
+        result[rel_posix] = [_sha256(path), stat.S_IMODE(mode)]
+
+
+def _scan_directory(
+    directory: Path, prefix: str, skip: frozenset[str], result: dict, stack: list[tuple[Path, str]]
+) -> None:
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            rel_posix = f"{prefix}/{entry.name}"
+            if rel_posix in SKIPPED_RUNTIME or (skip and rel_posix in skip):
+                continue
+            mode = entry.stat(follow_symlinks=False).st_mode
+            _record_entry(Path(entry.path), rel_posix, mode, result, stack)
+
+
+def _walk_directory(stack: list[tuple[Path, str]], skip: frozenset[str], result: dict) -> None:
+    while stack:
+        directory, prefix = stack.pop()
+        _scan_directory(directory, prefix, skip, result, stack)
 
 
 def snapshot(repo: Path, roots: list[str], skip: frozenset[str] = frozenset()) -> dict:
-    result = {}
+    result: dict = {}
+    stack: list[tuple[Path, str]] = []
     for relative in roots:
-        root = repo / relative
-        paths = [root, *root.rglob("*")] if root.is_dir() and not root.is_symlink() else [root]
-        for path in paths:
-            relative_path = path.relative_to(repo)
-            if relative_path in (LOCAL_SETTINGS, SCHEDULER_LOCK):
-                continue
-            if any(part.as_posix() in skip for part in (relative_path, *relative_path.parents)):
-                continue
-            safe_path(path)
-            if _claude_writes(relative_path, path) or not path.exists():
-                continue
-            if not path.is_dir() and not path.is_file():
-                refuse("configuration is not a regular file or directory: " + str(path))
-            digest = None if path.is_dir() else hashlib.sha256(path.read_bytes()).hexdigest()
-            result[relative_path.as_posix()] = [digest, stat.S_IMODE(path.stat().st_mode)]
+        rel_path = Path(relative)
+        rel_posix = rel_path.as_posix()
+        if rel_posix in SKIPPED_RUNTIME or (
+            skip and any(p.as_posix() in skip for p in (rel_path, *rel_path.parents))
+        ):
+            continue
+        root = repo / rel_path
+        safe_path(root.parent)
+        try:
+            mode = os.lstat(root).st_mode
+        except FileNotFoundError:
+            continue
+        _record_entry(root, rel_posix, mode, result, stack)
+    _walk_directory(stack, skip, result)
     return result
 
 
@@ -91,7 +125,7 @@ class Restore:
     writes: tuple[str, ...] = ()
 
 
-def _git(repo: Path, *args: str, data: bytes | None = None) -> bytes:
+def _git(repo: Path, *args: str, data: bytes | None = None, optional: bool = False) -> bytes:
     if name := git_environment.redirect():
         refuse("delivery verification refuses Git context override " + name)
     result = subprocess.run(
@@ -102,6 +136,8 @@ def _git(repo: Path, *args: str, data: bytes | None = None) -> bytes:
         timeout=GIT_TIMEOUT_SECONDS,
     )
     if result.returncode:
+        if optional:
+            return b""
         refuse(f"git {args[0]} failed: " + result.stderr.decode(errors="replace").strip())
     return result.stdout
 
@@ -119,9 +155,14 @@ def _entries(output: bytes, blob: int, stage: bool = False) -> dict[str, tuple[s
 def _committed(repo: Path, roots: list[str]) -> dict[str, tuple[str, str]]:
     """Entries under the roots that HEAD and the index hold alike, never staged session work."""
     specs = [":(literal)" + root for root in roots]
-    if not _git(repo, "rev-parse", "--revs-only", "HEAD^{commit}").strip():
+    listed = _git(repo, "ls-tree", "-r", "-z", "--full-tree", "HEAD", "--", *specs, optional=True)
+    if not listed:
+        if not _git(repo, "rev-parse", "--revs-only", "HEAD^{commit}").strip():
+            return {}
+        listed = _git(repo, "ls-tree", "-r", "-z", "--full-tree", "HEAD", "--", *specs)
+    head = _entries(listed, 2)
+    if not head:
         return {}
-    head = _entries(_git(repo, "ls-tree", "-r", "-z", "--full-tree", "HEAD", "--", *specs), 2)
     index = _entries(_git(repo, "ls-files", "-s", "-z", "--", *specs), 1, stage=True)
     return {path: entry for path, entry in head.items() if index.get(path) == entry}
 
@@ -162,9 +203,12 @@ def plan_restore(repo: Path, state: dict, state_dir: Path, roots: list[str]) -> 
     if state["directory"]:
         return Restore(snapshot(repo, roots))
     saved = state["files"]
+    committed = _committed(repo, roots)
+    if not committed:
+        return Restore(snapshot(repo, roots))
     object_format = _git(repo, "rev-parse", "--show-object-format").decode().strip()
     paths = set()
-    for path, (mode, blob) in _committed(repo, roots).items():
+    for path, (mode, blob) in committed.items():
         target = repo / path
         if not _written(target, mode, blob, object_format):
             continue
@@ -201,12 +245,16 @@ def keep_copies(repo: Path, state_dir: Path, files: dict) -> None:
     """Keep a private copy of each verified delivered file that the store lacks."""
     store = state_dir / DELIVERED
     store.mkdir(mode=0o700, exist_ok=True)
+    verified: set[str] = set()
     for path, (digest, _mode) in files.items():
-        copy = store / str(digest)
-        source = repo / path
-        if digest is None or source.is_symlink() or not source.is_file():
+        if digest is None or digest in verified:
             continue
+        source = repo / path
+        if source.is_symlink() or not source.is_file():
+            continue
+        copy = store / str(digest)
         if copy.is_file() and _sha256(copy) == digest:
+            verified.add(digest)
             continue
         data = source.read_bytes()
         if hashlib.sha256(data).hexdigest() == digest:
@@ -214,6 +262,7 @@ def keep_copies(repo: Path, state_dir: Path, files: dict) -> None:
             partial.write_bytes(data)
             partial.chmod(0o600)
             partial.replace(copy)
+            verified.add(digest)
 
 
 def _replace(repo: Path, state_dir: Path, restore: Restore, saved: dict) -> None:

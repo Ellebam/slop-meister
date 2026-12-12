@@ -24,12 +24,12 @@ OPENING = (
     "**New**",
     "**Your call**",
     "**Risk**",
-    "**Proof:**",
+    "**Proof**",
     "**Details**",
 )
 CLOSING = ("**Result**", "**Proven**", "**Weak**", "**Your move**", "**Details**")
 SUMMARY_RULES = (
-    "150 words",
+    "200 words",
     "350 words",
     "no file path",
     "one line where",

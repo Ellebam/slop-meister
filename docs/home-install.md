@@ -1,5 +1,7 @@
 # Install the chosen home entries
 
+The [host meter](host-meter.md) is optional. Only its named install enables or updates it. `--all` leaves it alone, including after removal.
+
 [All documentation](README.md) · [Global agent configuration](architecture.md#global-agent-configuration)
 
 The workstation procedure follows this page at its home install step.
@@ -12,7 +14,7 @@ Install the common entries together so the Codex hooks have their command and Py
 task home:install -- \
   .claude/CLAUDE.md .codex/AGENTS.md .gemini/AGENTS.md .codex/config.toml \
   .claude/skill-tracker-hook.sh .claude/skill-tracker-tool-hook.sh \
-  .claude/statusline-command.sh .claude/notes-after-compaction.sh \
+  .claude/statusline-command.sh .claude/notes-after-compaction.sh .claude/bot-housekeeping-hook.sh \
   .vault-git/bin/vaultgit .vault-git/bin/vault-lock.py \
   .vault-git/bin/slopmeister-vault .local/bin/slopmeister-vault \
   .local/bin/op .local/bin/slopmeister-prompt .codex/hooks.json \

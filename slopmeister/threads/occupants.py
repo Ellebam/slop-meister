@@ -193,16 +193,53 @@ def _kind(identity: str) -> str:
     return os.path.basename(fields[5].strip("()")) if len(fields) == 6 else ""
 
 
+def args_by_pid(pids: Sequence[int]) -> dict[int, str]:
+    """Batch args lookup for candidate PIDs in one ps call."""
+    unique = {pid for pid in pids if pid > 0}
+    if not unique:
+        return {}
+    return _rows(run(["ps", WIDE, "-p", _listed(unique), "-o", "pid=,args="]), unique)
+
+
+def cwds_by_pid(pids: Sequence[int]) -> dict[int, str]:
+    """Batch cwd lookup for candidate PIDs in one lsof call."""
+    unique = {pid for pid in pids if pid > 0}
+    return _directories(unique) if unique else {}
+
+
 def _directories(pids: set[int]) -> dict[int, str]:
     result = run(["lsof", "-a", "-p", _listed(pids), "-d", "cwd", "-Fn"])
     found: dict[int, str] = {}
+    ambiguous: set[int] = set()
     current = 0
     for line in result.stdout.splitlines():
         if line[:1] == "p" and line[1:].isdigit():
             current = int(line[1:])
-        elif line[:1] == "n" and line[1:] and current in pids:
-            found[current] = os.path.realpath(line[1:])
-    return found
+            continue
+        if line[:1] != "n" or not line[1:] or current not in pids:
+            continue
+        if current in found:
+            ambiguous.add(current)
+            continue
+        found[current] = os.path.realpath(line[1:])
+    return {pid: path for pid, path in found.items() if pid not in ambiguous}
+
+
+def _identity_kept(pid: int, before_id: str | None, after_id: str | None) -> str | None:
+    """Return the stable identity, None for an exited or non-agent child, or raise on PID reuse."""
+    if after_id is None:
+        return None
+    if after_id != before_id:
+        # A forked agent child keeps the agent's name until it starts its own program, and
+        # then it is no agent. Any other change may hide an agent, so the census stops.
+        kind_now = _kind(after_id)
+        if kind_now and kind_now not in KINDS:
+            return None
+        raise IdentityChanged(
+            f"PID {pid} changed identity during inspection: "
+            f"{printable(before_id or '(gone)')} then {printable(after_id)}"
+        )
+    return after_id
 
 
 def _inspect(candidates: dict[int, tuple[str, str]], query: ProcessQuery) -> list[Process]:
@@ -218,18 +255,11 @@ def _inspect(candidates: dict[int, tuple[str, str]], query: ProcessQuery) -> lis
     after = _identities(pids)
     found = []
     for pid, (kind, tty) in candidates.items():
-        if pid not in pids or after[pid] is None:
+        if pid not in pids:
             continue
-        if after[pid] != before[pid]:
-            # A forked agent child keeps the agent's name until it starts its own program, and
-            # then it is no agent. Any other change may hide an agent, so the census stops.
-            kind_now = _kind(after[pid])
-            if kind_now and kind_now not in KINDS:
-                continue
-            raise IdentityChanged(
-                f"PID {pid} changed identity during inspection: "
-                f"{printable(before[pid])} then {printable(after[pid])}"
-            )
+        identity = _identity_kept(pid, before[pid], after[pid])
+        if identity is None:
+            continue
         if pid not in arguments or pid not in directories:
             raise CensusError("cannot determine identity or cwd of PID " + str(pid))
         text, location = arguments[pid], directories[pid]
@@ -237,7 +267,7 @@ def _inspect(candidates: dict[int, tuple[str, str]], query: ProcessQuery) -> lis
             continue
         named = bool(query.pattern and query.pattern.search(text))
         found.append(
-            Process(pid, kind, tty, before[pid], location, beneath(location, query.root), named)
+            Process(pid, kind, tty, identity, location, beneath(location, query.root), named)
         )
     return found
 

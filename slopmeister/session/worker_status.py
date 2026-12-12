@@ -14,6 +14,7 @@ def parser() -> argparse.ArgumentParser:
     reader.add_argument("--environment", type=worker_status_read.environment, default="local")
     reader.add_argument("--slopmeister", type=worker_status_read.path_arg)
     collector = operations.add_parser("activity", help=argparse.SUPPRESS)
+    collector.add_argument("--meter", action="store_true")
     collector.add_argument("workspace", nargs="+", type=worker_status_read.path_arg)
     worker_status_watch.arguments(operations)
     return cli
@@ -23,7 +24,7 @@ def execute(args: argparse.Namespace) -> dict:
     if args.operation == "activity":
         if len(args.workspace) > worker_status_read.STATUS_LIMIT:
             raise worker_status_read.ReadError("too many workspaces")
-        return worker_status_read.local_activity(args.workspace)
+        return worker_status_read.local_activity(args.workspace, include_meter=args.meter)
     if args.operation == "status":
         binary = prompt_record.orca()
         if not binary:

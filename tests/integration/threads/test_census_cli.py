@@ -1,8 +1,26 @@
 """The census is reached through the registered command and emits no transcript text."""
 
+from contextlib import closing
 import json
+from pathlib import Path
+import sqlite3
 
+from slopmeister.session import context_meter
+from slopmeister.threads.census import cli
 from tests.support.census import invoke
+
+AGY_PARENT = "11111111-1111-4111-8111-111111111111"
+AGY_SWEEP = "22222222-2222-4222-8222-222222222222"
+AGY_WORKSPACE = "file:///w/slopmeister-9-sweep"
+
+
+def census(home, capsys, plots="sample"):
+    """In process, so changed-lines mutation testing sees the agy reader. test_tracer covers
+    the registered command."""
+    window = ["--since", "2026-10-03", "--until", "2026-11-08", "--vault", str(home / "vault")]
+    code = cli.main([*window, "--home", str(home), "--plots", plots])
+    out, err = capsys.readouterr()
+    return code, out + err, json.loads(out)
 
 
 def test_tracer(tmp_path):
@@ -184,3 +202,146 @@ def test_unsupported_usage_shape_is_reported(tmp_path):
     data = json.loads(result.stdout)
     assert data["coverage"].get("unsupported_usage_records", 0) == 1
     assert data["cells"] == []
+
+
+def claude_log(home, cwd=None):
+    log = home / ".claude/projects/example/session.jsonl"
+    log.parent.mkdir(parents=True)
+    record = {
+        "type": "assistant",
+        "timestamp": "2026-10-05T12:00:00Z",
+        "cwd": cwd,
+        "message": {
+            "id": "one",
+            "model": "claude-sample",
+            "usage": {
+                "input_tokens": 10,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "output_tokens": 5,
+            },
+        },
+    }
+    log.write_text(json.dumps(record) + "\n")
+    return log
+
+
+def agy_conversation(root, conversation, parent):
+    with closing(sqlite3.connect(root / "conversation_summaries.db")) as db:
+        db.execute(
+            "insert into conversation_summaries values (?, ?, ?, ?, ?)",
+            (
+                conversation,
+                json.dumps([AGY_WORKSPACE]),
+                "2026-10-05 12:00:00",
+                "research" if parent else "",
+                parent,
+            ),
+        )
+        db.commit()
+    return root / "brain" / conversation / context_meter.FULL_TRANSCRIPT
+
+
+def agy_store(home):
+    """One agy worker conversation and one research sweep it started, in agy's own layout."""
+    root = home / ".gemini/antigravity-cli"
+    root.mkdir(parents=True)
+    with closing(sqlite3.connect(root / "conversation_summaries.db")) as db:
+        db.execute(
+            "create table conversation_summaries (conversation_id text, workspace_uris text,"
+            " last_modified_time datetime, agent_name text, parent_conversation_id text)"
+        )
+        db.commit()
+    for conversation, parent, model in (
+        (AGY_PARENT, "", "gemini-4-neon-high"),
+        (AGY_SWEEP, AGY_PARENT, "gemini-3.5-flash-lite"),
+    ):
+        log = agy_conversation(root, conversation, parent)
+        log.parent.mkdir(parents=True)
+        rows = [
+            {
+                "type": "USER_INPUT",
+                "created_at": "2026-10-05T11:59:00Z",
+                "content": "MESSAGE_SENTINEL",
+                "next": "PLANNER_RESPONSE",
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "created_at": "2026-10-05T12:00:00Z",
+                "model": model,
+                "input_tokens": 10,
+                "cache_read_tokens": 30,
+                "output_tokens": 4,
+                "content": "TRANSCRIPT_SENTINEL",
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "created_at": "2026-10-05T12:01:00Z",
+                "model": model,
+                "input_tokens": 5,
+                "output_tokens": 2,
+            },
+        ]
+        text = "".join(json.dumps(row) + "\n" for row in rows)
+        log.write_text(text + '{"type": "PLANNER_RESPONSE", "trunc\n')
+    return root
+
+
+def test_agy_sweep_is_a_cheapest_subagent_cell_and_no_delivery(tmp_path, capsys, monkeypatch):
+    """Bug: glean misses agy sweeps, counts agy's unread main session, reports a delivery row
+    from sweep tokens alone, or fails on a relative home."""
+    agy_store(tmp_path)
+    claude_log(tmp_path, "/w/slopmeister-9-sweep")
+    monkeypatch.chdir(tmp_path)
+    code, text, data = census(Path("."), capsys, "slopmeister")
+    assert code == 0, text
+    cells = [cell for cell in data["cells"] if cell["client"] == "agy"]
+    assert [(c["model"], c["plot"], c["role"], c["tier"]) for c in cells] == [
+        ("gemini-3.5-flash-lite", "slopmeister", "subagent", "cheapest")
+    ]
+    assert (cells[0]["requests"], cells[0]["input"], cells[0]["output"]) == (2, 45, 6)
+    assert [(t["name"], t["input"], t["output"]) for t in data["tasks"]] == [
+        ("slopmeister-9-sweep", 10, 5)
+    ]
+    assert data["coverage"]["source_roots"]["agy"] == "present"
+    assert (data["files"]["malformed"], data["coverage"]["unreadable_files"]) == (1, 0)
+    for private in ("TRANSCRIPT_SENTINEL", "MESSAGE_SENTINEL", AGY_WORKSPACE):
+        assert private not in text
+    assert "slopmeister-9-sweep" not in json.dumps(cells)
+
+
+def test_unreadable_agy_store_keeps_the_other_figures(tmp_path, capsys):
+    """Bug: a broken agy store hides the Claude and Codex figures or passes as complete."""
+    root = agy_store(tmp_path)
+    (root / "conversation_summaries.db").write_bytes(b"not a database")
+    claude_log(tmp_path)
+    code, _, data = census(tmp_path, capsys)
+    assert code == 1
+    assert data["coverage"]["source_roots"]["agy"] == "unreadable"
+    assert (data["coverage"]["unreadable_roots"], data["coverage"]["unreadable_files"]) == (1, 0)
+    assert [cell["client"] for cell in data["cells"]] == ["claude"]
+
+
+def test_unreadable_agy_sweeps_are_counted_and_later_sweeps_read(tmp_path, capsys):
+    """Bug: the census follows a symlinked transcript or conversation folder out of agy's store,
+    hides a refused file, or stops at the first sweep it cannot read. These ids sort before the
+    readable sweep."""
+    root = agy_store(tmp_path)
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text("")
+    agy_conversation(root, "00000000-0000-4000-8000-000000000001", AGY_PARENT)
+    for number in (2, 3):
+        log = agy_conversation(root, f"00000000-0000-4000-8000-00000000000{number}", AGY_PARENT)
+        log.parent.mkdir(parents=True)
+        log.symlink_to(outside)
+    agy_conversation(root, "00000000-0000-4000-8000-000000000004", AGY_PARENT).mkdir(parents=True)
+    linked = root / "brain" / "00000000-0000-4000-8000-000000000005"
+    agy_conversation(root, linked.name, AGY_PARENT)
+    linked.symlink_to(root / "brain" / AGY_SWEEP)
+    claude = claude_log(tmp_path)
+    claude.rename(tmp_path / "claude.jsonl")
+    claude.symlink_to(tmp_path / "claude.jsonl")
+    code, _, data = census(tmp_path, capsys)
+    assert code == 1
+    assert [(c["client"], c["requests"]) for c in data["cells"]] == [("agy", 2)]
+    assert data["coverage"]["unreadable_files"] == 5

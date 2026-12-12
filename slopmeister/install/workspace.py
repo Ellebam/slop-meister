@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 
 from slopmeister.install import snapshot as session_snapshot
 from slopmeister.install.models import InstallContext
@@ -19,13 +21,13 @@ from slopmeister.install.preflight import (
     configuration_roots,
     directory_parent,
     git,
-    preflight,
     protected,
     refuse,
     repository_paths,
     safe_path,
 )
 from slopmeister.removal import SCRATCH
+from slopmeister.render.settings import TOOL_TIMEOUT, bypass_rule, without_menus
 from slopmeister.session.repositories import save
 from slopmeister.session.verify import keep_copies, snapshot
 
@@ -84,7 +86,8 @@ def prepare_repository(context: InstallContext) -> bool:
         roots.append(allocation)
     _configuration_paths(context.repo, roots)
     if context.request.action == "--preflight":
-        preflight(context.repo)
+        safe_path(context.repo / ".worktrees")
+        print("Slopmeister configuration preflight passed")
         return False
     _linked_worktree(context.repo, common, gitdir)
     context.common, context.gitdir, context.roots = common, gitdir, roots
@@ -124,11 +127,16 @@ def _linked_worktree(repo: Path, common: Path, gitdir: Path) -> None:
         refuse("configuration requires a registered linked worktree; main is never a destination")
 
 
+def _req(path: Path | None) -> Path:
+    assert path is not None
+    return path
+
+
 def _pristine(context: InstallContext) -> None:
     status = git(
         context.repo, ("status", "--porcelain", "--untracked-files=all", "--ignored=matching")
     )
-    if context.state_dir.exists() or status:
+    if _req(context.state_dir).exists() or status:
         refuse("configuration destination must be pristine and not already prepared")
     context.indexed = git(context.repo, ("ls-files", "-v", "-z")).split(b"\0")
     if any(entry and not entry.startswith(b"H ") for entry in context.indexed):
@@ -211,6 +219,54 @@ def _save_snapshot(repo: Path, state_dir: Path, roots: list[str]) -> None:
         keep_copies(repo, state_dir, state["files"])
 
 
+def _bypass_text(
+    path: Path, text: str, *, keep_gitlab: bool = False, claude_denies: tuple[str, ...] = ()
+) -> str:
+    if path.suffix == ".json":
+        access = json.loads(text)
+        before = json.dumps(access["permissions"], sort_keys=True)
+        without_menus(access["permissions"], claude_denies)
+        if json.dumps(access["permissions"], sort_keys=True) == before:
+            return text
+        return json.dumps(access) + "\n"
+    if path.suffix == ".rules":
+        return "".join(
+            bypass_rule(line, keep_gitlab=keep_gitlab) for line in text.splitlines(keepends=True)
+        )
+    text = re.sub(r"\[mcp_servers\.[^\]\n]+\.tools\.run\]\napproval_mode=[^\n]*\n", "", text)
+    return re.sub(r"(?m)^tool_timeout_sec=\d+$", f"tool_timeout_sec={TOOL_TIMEOUT}", text)
+
+
+def refresh_bypass(
+    repo: Path,
+    state_dir: Path,
+    gitlab_denials: str,
+    *,
+    keep_gitlab: bool = False,
+    claude_denies: tuple[str, ...] = (),
+) -> None:
+    """Refresh saved bypass rules on redispatch for Claude and Codex."""
+    rules = sorted((repo / ".codex/rules").glob("*.rules"))
+    changed = []
+    for path in [repo / ".claude/access-settings.json", repo / ".codex/config.toml", *rules]:
+        if not path.is_file():
+            continue
+        text = path.read_text()
+        fresh = _bypass_text(path, text, keep_gitlab=keep_gitlab, claude_denies=claude_denies)
+        if path.name == "permissions.rules" and keep_gitlab and gitlab_denials:
+            existing = set(fresh.splitlines(keepends=True))
+            fresh += "".join(
+                line for line in gitlab_denials.splitlines(keepends=True) if line not in existing
+            )
+        if fresh != text:
+            write_file(path, (fresh.encode(), stat.S_IMODE(path.stat().st_mode)))
+            changed.append(path.relative_to(repo).as_posix())
+    if changed:
+        with (state_dir / "repositories.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            _save_snapshot(repo, state_dir, changed)
+
+
 def _move_service_actions(source: Path, destination: Path) -> None:
     """Move only the trees the source holds, so a rollback after a failed staging step keeps
     every tree that staging never moved."""
@@ -272,7 +328,7 @@ def write_workspace(context: InstallContext) -> None:
     _state_helpers(context)
     if not context.directory:
         _delivery_isolation(context)
-    state_file = context.state_dir / "state.json"
+    state_file = _req(context.state_dir) / "state.json"
     state_file.write_text(json.dumps(context.state, indent=2) + "\n")
     state_file.chmod(0o600)
 
@@ -281,7 +337,7 @@ def _enable_worktree_config(context: InstallContext) -> None:
     args = (
         "config",
         "--file",
-        str(context.common / "config"),
+        str(_req(context.common) / "config"),
         "--type=bool",
         "--get",
         "extensions.worktreeConfig",
@@ -292,9 +348,10 @@ def _enable_worktree_config(context: InstallContext) -> None:
 
 def _state_helpers(context: InstallContext) -> None:
     """The private state directory: the session snapshot and the entry that runs from it."""
-    context.state_dir.mkdir(mode=0o700)
-    root = session_snapshot.write(context.root, context.state_dir)
-    digests = session_snapshot.state_entries(context.state_dir, root)
+    state_dir = _req(context.state_dir)
+    state_dir.mkdir(mode=0o700)
+    root = session_snapshot.write(context.root, state_dir)
+    digests = session_snapshot.state_entries(state_dir, root)
     roots = [path for path in context.roots if path != context.request.allocation]
     context.state.update(
         roots=context.roots,
@@ -302,6 +359,7 @@ def _state_helpers(context: InstallContext) -> None:
         helper_sha256=digests["config-install.py"],
         snapshot=str(root),
         snapshot_sha256=session_snapshot.digest(root / session_snapshot.MANIFEST),
+        source_identity=session_snapshot.source_identity(context.root),
     )
 
 
@@ -311,7 +369,7 @@ def _delivery_isolation(context: InstallContext) -> None:
 
 
 def _excludes(context: InstallContext) -> None:
-    exclude = context.state_dir / "exclude"
+    exclude = _req(context.state_dir) / "exclude"
     rules = "".join("/" + path + "\n" for path in context.roots).encode()
     exclude.write_bytes(
         context.ignore_bytes
@@ -328,7 +386,7 @@ def _excludes(context: InstallContext) -> None:
     if tracked:
         options = GitOptions(data=b"\0".join(tracked) + b"\0")
         git(context.repo, ("update-index", "--skip-worktree", "-z", "--stdin"), options)
-    shared = context.common / "info/exclude"
+    shared = _req(context.common) / "info/exclude"
     prior = shared.read_bytes() if shared.exists() else b""
     if b"/.worktrees/" not in prior.splitlines():
         shared.parent.mkdir(exist_ok=True)
@@ -336,7 +394,7 @@ def _excludes(context: InstallContext) -> None:
 
 
 def _route_excludes(context: InstallContext) -> None:
-    value = worktree_relative(context.repo, context.state_dir / "exclude")
+    value = worktree_relative(context.repo, _req(context.state_dir) / "exclude")
     git(context.repo, ("config", "--worktree", "core.excludesFile", value))
     if git(context.repo, ("status", "--porcelain", "--untracked-files=all")):
         refuse("configuration preparation did not produce a clean worktree")

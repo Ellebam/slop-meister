@@ -62,7 +62,7 @@ def test_failed_bind_signature_preserves_worker_guidance(monkeypatch):
 
     monkeypatch.setattr(occupants, "signature", failed)
     run = SimpleNamespace(receipt=lambda: (Path("/receipt"), {}))
-    monkeypatch.setattr(lifecycle, "resolve", lambda _: run)
+    monkeypatch.setattr(lifecycle, "_resolve", lambda *args, **kwargs: run)
     monkeypatch.setattr(lifecycle, "locked", lambda *args: nullcontext(run))
     launch = Launch("fixture", "worker", "/repo", claim_managed=True)
     with pytest.raises(Stop, match="claim unconfirmed; preserve the worker") as stopped:
@@ -91,10 +91,10 @@ def test_failed_confirmation_keeps_the_live_session_warning(monkeypatch, stage, 
 def test_failed_bind_context_timeout_preserves_worker_guidance(monkeypatch):
     """Git can time out after delivery while resolving the saved claim context."""
 
-    def failed(workspace):
+    def failed(*args, **kwargs):
         raise subprocess.TimeoutExpired(["git", "rev-parse"], 30)
 
-    monkeypatch.setattr(lifecycle, "resolve", failed)
+    monkeypatch.setattr(lifecycle, "_resolve", failed)
     launch = Launch("fixture", "worker", "/repo", claim_managed=True)
     with pytest.raises(Stop, match="claim unconfirmed; preserve the worker") as stopped:
         issue.bind(launch, Delivery(123, "/evidence", "session"))

@@ -1,6 +1,7 @@
 """Issue claim lifecycle actions."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,25 @@ class Run:
         return self.path, self.saved
 
 
+def _resolve(
+    workspace: Path,
+    plot: str | None = None,
+    number: int | None = None,
+    *,
+    unassociated: bool = False,
+    verify: bool = True,
+) -> Run:
+    ctx, path, saved = evidence.workspace_record(
+        workspace, plot, unassociated=unassociated, verify=verify
+    )
+    observed = number if saved is None else saved["issue"]
+    if observed is None:
+        raise ValueError("issue number is required")
+    if number is not None and number != observed:
+        raise ValueError("explicit issue differs from saved worker association")
+    return Run(ctx, path, saved, observed, saved is None)
+
+
 def resolve(
     workspace: Path,
     plot: str | None = None,
@@ -34,20 +54,38 @@ def resolve(
     *,
     unassociated: bool = False,
 ) -> Run:
-    ctx, path, saved = evidence.workspace_record(workspace, plot, unassociated=unassociated)
-    observed = number if saved is None else saved["issue"]
-    if number is not None and number != observed:
-        raise ValueError("explicit issue differs from saved worker association")
-    return Run(ctx, path, saved, observed, saved is None)
+    return _resolve(workspace, plot, number, unassociated=unassociated, verify=True)
+
+
+def resolve_for_lock(
+    workspace: Path,
+    plot: str | None = None,
+    number: int | None = None,
+    *,
+    unassociated: bool = False,
+) -> Run:
+    return _resolve(workspace, plot, number, unassociated=unassociated, verify=False)
 
 
 @contextmanager
-def locked(run: Run, workspace: Path, inherited: int | None = None) -> Iterator[Run]:
-    if not evidence.eligible(run.ctx.plot, workspace):
+def locked(run: Run, workspace: Path, inherited: int | None = None) -> Generator[Run]:
+    allowed = (
+        evidence._eligible_with(run.ctx.plot, workspace, run.path, None)
+        if run.path is not None
+        else evidence.eligible(run.ctx.plot, workspace)
+    )
+    if not allowed:
         raise ValueError("existing shipping permission does not allow issue management")
     with locks.locked(run.ctx, run.number, inherited):
-        if run.saved is not None:
-            run = resolve(workspace, run.ctx.plot, run.number)
+        if run.path is not None:
+            reloaded = _resolve(
+                workspace, run.ctx.plot, run.number, unassociated=run.saved is None, verify=True
+            )
+            if run.legacy and reloaded.saved is not None:
+                raise ValueError(
+                    "association appeared while acquiring its lock; inspect before recovery"
+                )
+            run = reloaded
         yield run
 
 
@@ -84,29 +122,56 @@ def confirm(ctx: github.Repository, path: Path, saved: dict) -> None:
         raise ValueError("worker delivered, claim unconfirmed: " + str(error)) from error
 
 
+def _response_has_claim(response: object) -> bool:
+    if isinstance(response, list):
+        return any(
+            isinstance(value, dict) and value.get("name") == github.CLAIM for value in response
+        )
+    if isinstance(response, dict) and isinstance(response.get("labels"), list):
+        return github.CLAIM in github.labels(response)
+    return False
+
+
 def _confirm(ctx: github.Repository, path: Path, saved: dict) -> None:
     if saved["phase"] not in ("pending", "claimed"):
         raise ValueError("claim recovery cannot restart this lifecycle")
     evidence.delivery_evidence(saved)
     if other_owners(ctx, saved["issue"], saved["workspace"]):
         raise ValueError("another preserved worker owns this issue")
-    item = github.remote_issue(ctx, saved["issue"])
+    need_labels = saved["phase"] != "claimed" and not saved.get("claim_attempted")
+    if need_labels:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            issue_future = pool.submit(github.remote_issue, ctx, saved["issue"])
+            labels_future = pool.submit(github.pages, ctx, "labels")
+            item = issue_future.result()
+            available = labels_future.result() if github.CLAIM not in github.labels(item) else None
+    else:
+        item = github.remote_issue(ctx, saved["issue"])
+        available = None
     if item["state"] != "open":
         raise ValueError("issue is closed")
-    _add_claim(ctx, (path, saved), item)
-    if github.CLAIM not in github.labels(github.remote_issue(ctx, saved["issue"])):
+    confirmed = _add_claim(ctx, (path, saved), item, available)
+    if not confirmed and github.CLAIM not in github.labels(
+        github.remote_issue(ctx, saved["issue"])
+    ):
         raise ValueError("claim readback disagrees")
     saved.update(phase="claimed")
     evidence.save(path, saved)
 
 
-def _add_claim(ctx: github.Repository, receipt: tuple[Path, dict], item: dict) -> None:
+def _add_claim(
+    ctx: github.Repository,
+    receipt: tuple[Path, dict],
+    item: dict,
+    available: list[dict] | None = None,
+) -> bool:
     path, saved = receipt
     if github.CLAIM in github.labels(item):
         if saved["phase"] != "claimed" and not saved.get("claim_attempted"):
             raise ValueError("claim appeared without this worker recording a claim attempt")
-        return
-    available = github.pages(ctx, "labels")
+        return True
+    if available is None:
+        available = github.pages(ctx, "labels")
     if not any(value.get("name") == github.CLAIM for value in available):
         payload = {
             "name": github.CLAIM,
@@ -116,9 +181,10 @@ def _add_claim(ctx: github.Repository, receipt: tuple[Path, dict], item: dict) -
         github.request(ctx, github.Request("labels", "POST", payload))
     saved["claim_attempted"] = True
     evidence.save(path, saved)
-    github.request(
+    response = github.request(
         ctx, github.Request(f"issues/{saved['issue']}/labels", "POST", {"labels": [github.CLAIM]})
     )
+    return _response_has_claim(response)
 
 
 def _refuse_unproven_label(saved: dict, item: dict) -> None:
@@ -240,27 +306,44 @@ def _new_receipt(ctx: github.Repository, operation: Initialization, previous: di
     return saved
 
 
+def _classify_preflight(
+    ctx: github.Repository, number: int, item: dict, dep_result: tuple[list[dict], list[str]]
+) -> dict:
+    dependencies, dep_errors = dep_result
+    try:
+        records = evidence.receipts(ctx)
+        receipt_errors: list[str] = []
+    except (ValueError, OSError) as error:
+        records, receipt_errors = [], [str(error)]
+    owners = [
+        value for value in records if value["issue"] == number and value["phase"] in github.ACTIVE
+    ]
+    return inventory.classify(
+        item, inventory.Classification(owners, dependencies, [*receipt_errors, *dep_errors])
+    )
+
+
 def preflight(ctx: github.Repository, operation: Preflight) -> bool:
     """True only for a closed issue's own redispatch, which writes nothing to the tracker."""
     number, workspace = operation.number, operation.workspace
     if other_owners(ctx, number, workspace):
         raise ValueError("issue already has another preserved worker")
-    item = github.remote_issue(ctx, number)
-    saved = _saved(ctx, operation)
-    if item["state"] != "open":
-        # The worker of a closed issue may still finish its handoff, but no fresh launch may start.
-        if saved is not None:
-            return True
-        raise ValueError("issue is closed")
-    if _known_redispatch(saved, item):
-        return False
-    if not operation.redispatch and github.CLAIM in github.labels(item):
-        raise ValueError("issue is already claimed")
-    row = next(
-        (value for value in inventory.backlog(ctx)["issues"] if value["number"] == number), None
-    )
-    if row is None:
-        raise ValueError("issue missing from complete backlog")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        item_future = pool.submit(github.remote_issue, ctx, number)
+        dep_future = pool.submit(inventory._item_dependencies, ctx, {"number": number})
+        item = item_future.result()
+        saved = _saved(ctx, operation)
+        if item["state"] != "open":
+            # Closed issue: own worker may still finish handoff, fresh launch refuses.
+            if saved is not None:
+                return True
+            raise ValueError("issue is closed")
+        if _known_redispatch(saved, item):
+            return False
+        if not operation.redispatch and github.CLAIM in github.labels(item):
+            raise ValueError("issue is already claimed")
+        dep_result = dep_future.result()
+    row = _classify_preflight(ctx, number, item, dep_result)
     if row["category"] in ("unknown", "claimed") and not _own_pending(row, operation):
         raise ValueError("issue ownership is unknown; inspect before dispatch")
     if row["blocked"]:
@@ -278,7 +361,7 @@ def _saved(ctx: github.Repository, operation: Preflight) -> dict | None:
     ):
         return None
     _, _, saved = evidence.workspace_record(workspace, ctx.plot)
-    if saved["issue"] != operation.number:
+    if saved is None or saved["issue"] != operation.number:
         raise ValueError("redispatch issue differs from its saved association")
     return saved
 

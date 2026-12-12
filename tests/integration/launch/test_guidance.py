@@ -114,7 +114,7 @@ def test_operator_questions_stop_the_session_on_both_tools():
     """A Codex question tool keeps working and a Claude box waits where no manager may answer."""
     rules = (ROOT / "plots/home/global.md").read_text()
     delivered = json.loads((ROOT / "dist/claude/settings.json").read_text())
-    assert "Never ask with `request_user_input` or `request_user_input_async`" in rules
+    assert "never with `request_user_input` or `request_user_input_async`" in rules
     assert "AskUserQuestion" in delivered["permissions"]["deny"]
 
 

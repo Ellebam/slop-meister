@@ -109,7 +109,7 @@ def test_hypergrowth_is_the_only_unattended_grant_and_keeps_its_limits():
         "prints only its verdict, never the worker's screen, arguments or output",
         "--orca-session <roster-orcaSessionId>",
         "Act only on `restart`",
-        "every Codex or paired-host worker, escalates as usual",
+        "Any other result escalates as usual",
         "stop these waits in the same turn",
         "Hypergrowth adds no other dispatch authority",
         "A managed worker first waits for its bot's review of its done result",
@@ -181,24 +181,18 @@ def test_board_answers_order_only_the_verified_delivery_merge():
     """Both devices can order a merge. Other approvals keep their existing routes."""
     global_source = (ROOT / "plots/home/global.md").read_text()
     board = (ROOT / "src/skills/board/SKILL.md").read_text()
-    assert "goes to it first through delivered `board`" in global_source
+    assert "goes to the decision board first through delivered `board`" in global_source
     pointer = "Before you act on a board answer, also a relayed one, follow the board skill"
     assert pointer in global_source
-    reserved = (
-        "a production deploy",
-        "a secret change",
-        "an account security setting",
-    )
+    assert "A hard limit, which is a secret change, an account security setting" in global_source
+    assert "after you state its risk once" in global_source
+    assert "never approves a secret change or an account security setting" in board
+    assert "unless its note starts with `plow:`" in board
+    assert "Production deploys" in global_source
     merge_order = (
         "In every plot, a verified answer that accepts a delivery or orders its merge "
         "is the operator's order to merge that delivery's pull request"
     )
-    for source, verb in ((global_source, "orders"), (board, "approves")):
-        rules = re.findall(rf"never {verb} ([^.]+)\.", source)
-        assert len(rules) == 1
-        for item in reserved:
-            assert item in rules[0]
-        assert "merge" not in rules[0] and "exact-action consent" not in rules[0]
     assert merge_order in board and merge_order not in global_source
     assert "manager or the worker's bot may relay that order to the owning worker" in board
     assert "is the operator's exact-action consent for that action, once" in board
@@ -207,7 +201,7 @@ def test_board_answers_order_only_the_verified_delivery_merge():
     assert "pickup --once" in board and "Answers without a verified source remain routine" in board
     assert "The relay carries the consent of the answer it relays" in board
     assert "goes to chat for confirmation" in board
-    assert "Never post such a question, show its consent block in chat." in board
+    assert "Post one only to confirm a relay" in board
     merge = (ROOT / "src/skills/merge/SKILL.md").read_text()
     assert (
         "Accept only a later direct or relayed operator order in this session, a verified "
@@ -227,7 +221,7 @@ def test_board_action_buttons_approve_one_shown_action_through_the_matched_picku
         "commit, push, merge, pull request update or pull request comment it shows, once"
     )
     assert consent not in global_source
-    assert "goes to it first through delivered `board`" in global_source
+    assert "goes to the decision board first through delivered `board`" in global_source
     option = (
         "The session that runs that action approves it only through its own single-use pickup "
         "against a fresh read of the target and the outgoing text. A changed target or text needs "
@@ -242,7 +236,7 @@ def test_board_action_buttons_approve_one_shown_action_through_the_matched_picku
     for kind in ("commit", "push", "merge", "pr-update", "pr-comment"):
         assert f"| `{kind}` |" in board
     for fits in ('"type":"multiple"', '"type":"rank"', '"type":"number"', '"type":"range"'):
-        assert fits in board
+        assert fits in (ROOT / "src/skills/board/formats.md").read_text()
     manage = (ROOT / "src/skills/plot-session/manage.md").read_text()
     assert "never post or relay one, because a relayed press or answer approves nothing" in manage
 

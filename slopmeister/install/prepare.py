@@ -8,7 +8,6 @@ import re
 import shlex
 
 from slopmeister.install import check
-from slopmeister.install import snapshot as session_snapshot
 from slopmeister.install.models import InstallContext, InstallRequest
 from slopmeister.install.payload import PayloadContext, add_native_payload, declaration, payload
 from slopmeister.install.preflight import ROOTS, refuse, safe_path
@@ -23,22 +22,62 @@ from slopmeister.install.roles import (
     TERMINAL_INPUT,
     WEEKLY,
 )
-from slopmeister.install.service_actions import ActionContext, action_payload, admit
+from slopmeister.install.service_actions import (
+    ActionContext,
+    action_payload,
+    admit,
+    instructions_entries,
+)
 from slopmeister.install.workspace import (
     prepare_directory,
     prepare_repository,
     record_push_branch,
+    refresh_bypass,
     refresh_service_actions,
     write_workspace,
 )
 from slopmeister.paths import plot_declarations
 from slopmeister.plots import acceptance, load_all
-from slopmeister.render.settings import codex_rules, helper_rules, permission_contract
-
-GITLAB_API_DENIED = (
-    "GitLab can return CI variable, trigger and token values to an API read, which only the op "
-    "route may release, so an unattended plot refuses every GitLab API call"
+from slopmeister.render.settings import (
+    bypass_rule,
+    claude_token_denies,
+    codex_rules,
+    gitlab_denials,
+    helper_rules,
+    permission_contract,
 )
+from slopmeister.workstation import codex_hooks
+
+# agy cuts one rules file above 24,000 bytes and also reads .agents/AGENTS.md up to a combined
+# truncated budget above 53,000 bytes (including ~/.gemini/AGENTS.md). Keeping the split within
+# [21,500, 23,500] bounds the continuation overlap and leaves a 4 KB margin below the proved pass.
+AGY_FILE_LIMIT = 24_000
+AGY_OVERFLOW_SPLIT = 23_500
+AGY_OVERFLOW_MIN_SPLIT = 21_500
+AGY_OVERFLOW_PATH = ".agents/AGENTS.md"
+AGY_OVERFLOW_HEADER = b"# Agreement (continued)\n"
+AGY_TOTAL_LIMIT = 36_000
+
+
+def _utf8_boundary(data: bytes, offset: int) -> int:
+    while offset < len(data) and (data[offset] & 0xC0) == 0x80:
+        offset += 1
+    return offset
+
+
+def agreement_continuation(agreement: bytes) -> bytes | None:
+    """Return the .agents/AGENTS.md tail when AGENTS.md exceeds agy's single-file read limit."""
+    if len(agreement) <= AGY_FILE_LIMIT:
+        return None
+    newline = agreement.rfind(b"\n", AGY_OVERFLOW_MIN_SPLIT, AGY_OVERFLOW_SPLIT)
+    start = newline + 1 if newline >= 0 else _utf8_boundary(agreement, AGY_OVERFLOW_SPLIT)
+    return AGY_OVERFLOW_HEADER + agreement[start:]
+
+
+def _agy_continuation(context: InstallContext) -> None:
+    continuation = agreement_continuation(context.files["AGENTS.md"][0])
+    if continuation is not None:
+        context.files[AGY_OVERFLOW_PATH] = (continuation, 0o644)
 
 
 def _context(req: InstallRequest) -> InstallContext:
@@ -68,7 +107,6 @@ def _context(req: InstallRequest) -> InstallContext:
         service_actions=target.get("service_actions", []),
         proof_owner=req.proof_owner,
         repository_add=not directory,
-        source_identity=session_snapshot.source_identity(root),
         source_root=str(root),
     )
     if req.session:
@@ -114,8 +152,22 @@ def _existing(context: InstallContext) -> bool:
         if context.directory:
             refuse("a directory session has no branch to push")
         record_push_branch(context.repo, check.state_directory(context.repo)[0], state, push)
+    if context.request.refresh and expected:
+        source = context.root / "src/permissions.toml"
+        keep_gitlab = not codex_hooks.gitlab_guarded(Path.home())
+        denials = gitlab_denials(source) if keep_gitlab else ""
+        token_denies = claude_token_denies(source)
+        refresh_bypass(
+            context.repo,
+            check.state_directory(context.repo)[0],
+            denials,
+            keep_gitlab=keep_gitlab,
+            claude_denies=token_denies,
+        )
     if context.request.refresh and context.state["service_actions"]:
         files = _action_payload(context)[0]
+        if _has_delivered_actions(files):
+            files.update(instructions_entries(context.root))
         refresh_service_actions(context.repo, check.state_directory(context.repo)[0], files)
     return True
 
@@ -130,7 +182,7 @@ def _validate_allocation(context: InstallContext) -> None:
         refuse("allocation must be a safe basename outside the configuration roots")
 
 
-def _dispatcher_actions(context: InstallContext) -> tuple[dict, dict, str]:
+def _dispatcher_actions(context: InstallContext) -> tuple[dict, dict, dict[str, str] | str]:
     directory = plot_declarations(context.root / "plots")
     selected = [
         ActionContext(
@@ -140,7 +192,7 @@ def _dispatcher_actions(context: InstallContext) -> tuple[dict, dict, str]:
         if "jira-read" in data.get("target", {}).get("service_actions", [])
     ]
     if not selected:
-        return {}, {}, ""
+        return {}, {}, {}
     try:
         admit()
     except ValueError:
@@ -152,28 +204,36 @@ def _dispatcher_actions(context: InstallContext) -> tuple[dict, dict, str]:
     return action_payload(selected[0], selected)
 
 
-def _action_payload(context: InstallContext) -> tuple[dict, dict, str]:
+def _action_payload(context: InstallContext) -> tuple[dict, dict, dict[str, str] | str]:
     if context.request.dispatcher_jira:
         return _dispatcher_actions(context)
     actions = context.state["service_actions"]
     if not actions:
-        return {}, {}, ""
+        return {}, {}, {}
     admit()
     return action_payload(
         ActionContext(context.root, context.request.target, context.data["target"], context.repo)
     )
 
 
+def _has_delivered_actions(files: dict) -> bool:
+    return any(path.startswith(".codex/service-actions/") for path in files)
+
+
 def _service_actions(context: InstallContext) -> None:
     files, permissions, instructions = _action_payload(context)
     if not instructions:
         return
-    context.files.update(files)
+    if files:
+        context.files.update(files)
+        if _has_delivered_actions(files):
+            context.files.update(instructions_entries(context.root))
     for key, rules in permissions.items():
         context.settings.setdefault("permissions", {}).setdefault(key, []).extend(rules)
-    for agreement in ("AGENTS.md", "CLAUDE.md"):
+    for native, agreement in ((".codex", "AGENTS.md"), (".claude", "CLAUDE.md")):
+        text = instructions[native] if isinstance(instructions, dict) else instructions
         content, mode = context.files[agreement]
-        context.files[agreement] = (content + b"\n" + instructions.encode(), mode)
+        context.files[agreement] = (content + b"\n" + text.encode(), mode)
     if not permissions.get("ask"):
         return
     allow = context.settings.setdefault("autoMode", {}).setdefault("allow", ["$defaults"])
@@ -224,25 +284,15 @@ def _unattended(context: InstallContext) -> bool:
 
 
 def _codex_bypass(context: InstallContext) -> None:
-    """Codex refuses a prompt rule in bypass mode, so an unattended session keeps only its allow
-    and deny rules and the agent judges the rest. A GitLab API read can return secret values, so
-    its prompts become denials, as in Claude and OpenCode."""
+    """Keep fallback denials until the installed guard checks GitLab routes."""
     if not _unattended(context):
         return
+    keep_gitlab = not codex_hooks.gitlab_guarded(Path.home())
     for name, (content, mode) in context.files.items():
         if name.startswith(".codex/rules/"):
             lines = content.decode().splitlines(keepends=True)
-            kept = "".join(_bypass_rule(line) for line in lines)
+            kept = "".join(bypass_rule(line, keep_gitlab=keep_gitlab) for line in lines)
             context.files[name] = (kept.encode(), mode)
-
-
-def _bypass_rule(line: str) -> str:
-    if 'decision="prompt"' not in line:
-        return line
-    if not line.startswith('prefix_rule(pattern=["glab", "api"'):
-        return ""
-    head = line[: line.index(', decision="prompt"')]
-    return f'{head}, decision="forbidden", justification="{GITLAB_API_DENIED}")\n'
 
 
 def _weekly_role(request: InstallRequest) -> tuple[str, ...]:
@@ -292,6 +342,7 @@ def prepare(request: InstallRequest) -> None:
     _terminal_role(context)
     _role_rules(context)
     _service_actions(context)
+    _agy_continuation(context)
     if context.directory:
         prepare_directory(context)
     elif not prepare_repository(context):

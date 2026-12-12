@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
+import atexit
+from collections.abc import Callable
+import contextlib
 from dataclasses import dataclass, field
 import hashlib
 import io
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import tomllib
+from unittest.mock import patch
 
+from slopmeister import cli as root_cli
 from slopmeister.launch import cli
-from tests.support.repos import GIT_ENV, git
+from slopmeister.launch import issue as launch_issue
+from slopmeister.launch.model import Launch
+from slopmeister.removal import remove_tree
+from tests.support.in_process import exit_code
+from tests.support.repos import GIT_ENV, empty_repo
 
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "bin/slopmeister"
@@ -56,26 +67,28 @@ def executable(path: Path, text: str) -> Path:
     return path
 
 
+_PLOTS_CACHE: Path | None = None
+
+
 def ordinary_plots(path: Path) -> Path:
     """The committed declarations without workstation service actions."""
-    for source in (ROOT / "plots").glob("*/plot.toml"):
-        lines = source.read_text().splitlines(keepends=True)
-        kept = "".join(line for line in lines if not line.startswith("service_actions ="))
-        destination = path / source.parent.name / "plot.toml"
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(kept)
+    global _PLOTS_CACHE
+    if _PLOTS_CACHE is None:
+        cache = Path(tempfile.mkdtemp(prefix="slopmeister-plots-cache-"))
+        atexit.register(shutil.rmtree, cache, ignore_errors=True)
+        for source in (ROOT / "plots").glob("*/plot.toml"):
+            lines = source.read_text().splitlines(keepends=True)
+            kept = "".join(line for line in lines if not line.startswith("service_actions ="))
+            destination = cache / source.parent.name / "plot.toml"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(kept)
+        _PLOTS_CACHE = cache
+    shutil.copytree(_PLOTS_CACHE, path, dirs_exist_ok=True)
     return path
 
 
-def machine(tmp_path: Path) -> Machine:
-    """Every store and state path a launch writes lives under tmp_path, never the operator's."""
+def _machine_env(tmp_path: Path, plots: Path) -> dict[str, str]:
     home = tmp_path / "home"
-    executable(home / ".local/bin/codex", "#!/bin/sh\nexit 0\n")
-    executable(tmp_path / "bin/claude", CLAUDE_STUB)
-    executable(tmp_path / "bin/pgrep", PGREP_STUB)
-    (tmp_path / "vault").mkdir()
-    (tmp_path / "claude").mkdir()
-    (tmp_path / "codex").mkdir()
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.pop("PLOT_SESSION_WORKTREE_FILE", None)
     env.pop("ORCA_TERMINAL_HANDLE", None)
@@ -92,9 +105,27 @@ def machine(tmp_path: Path) -> Machine:
         PLOT_SESSION_ROOT=str(tmp_path / "sessions"),
         SLOPMEISTER_VAULT=str(tmp_path / "vault"),
         PLOT_SESSION_NO_LAUNCH="1",
-        PLOT_DECLARATIONS=str(ordinary_plots(tmp_path / "plots")),
+        PLOT_DECLARATIONS=str(plots),
     )
-    return Machine(tmp_path, env)
+    return env
+
+
+def machine_from(tmp_path: Path, plots: Path | None = None) -> Machine:
+    """Reconstruct a fresh Machine wrapper for a restored scratch directory."""
+    return Machine(tmp_path, _machine_env(tmp_path, plots or (tmp_path / "plots")))
+
+
+def machine(tmp_path: Path) -> Machine:
+    """Every store and state path a launch writes lives under tmp_path, never the operator's."""
+    home = tmp_path / "home"
+    executable(home / ".local/bin/codex", "#!/bin/sh\nexit 0\n")
+    executable(tmp_path / "bin/claude", CLAUDE_STUB)
+    executable(tmp_path / "bin/pgrep", PGREP_STUB)
+    (tmp_path / "vault").mkdir()
+    (tmp_path / "claude").mkdir()
+    (tmp_path / "codex").mkdir()
+    plots = ordinary_plots(tmp_path / "plots")
+    return Machine(tmp_path, _machine_env(tmp_path, plots))
 
 
 def temporary_roots(workspace: Path) -> set[str]:
@@ -109,10 +140,7 @@ def codex_writable(workspace: Path) -> set[str]:
 
 def target(path: Path) -> Path:
     """A repository with one empty commit, the smallest thing a worktree can branch from."""
-    path.mkdir(parents=True)
-    git(path, "init", "-q", "-b", "main")
-    git(path, "commit", "-q", "--allow-empty", "-m", "init")
-    return path
+    return empty_repo(path)
 
 
 def declare(root: Path, name: str, delivery: str, **values: str) -> Path:
@@ -160,6 +188,106 @@ def launch_here(monkeypatch, world: Machine, *args: str, kickoff: str = KICKOFF,
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(kickoff.encode())))
     return cli.main(list(args))
+
+
+@contextlib.contextmanager
+def _isolated_cli_env(environment: dict[str, str], input_text: str):
+    old_env, old_stdin, old_claim = dict(os.environ), sys.stdin, launch_issue.claim
+    lock_fds: list[int] = []
+
+    def tracked_claim(launch: Launch) -> None:
+        try:
+            old_claim(launch)
+        finally:
+            if launch.lock_fd is not None:
+                lock_fds.append(launch.lock_fd)
+
+    try:
+        os.environ.clear()
+        os.environ.update(environment)
+        sys.stdin = io.TextIOWrapper(io.BytesIO(input_text.encode()))
+        with patch.object(launch_issue, "claim", tracked_claim):
+            yield
+    finally:
+        sys.stdin = old_stdin
+        os.environ.clear()
+        os.environ.update(old_env)
+        for fd in lock_fds:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _run_in_process(
+    world: Machine,
+    argv: list[str],
+    *,
+    input_text: str = "",
+    ok: bool | None = None,
+    **env: str,
+) -> subprocess.CompletedProcess[str]:
+    """Run slopmeister.cli.main in-process with isolated environment, stdin and lock FDs."""
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    with (
+        _isolated_cli_env({**world.env, **env}, input_text),
+        contextlib.redirect_stdout(out_buf),
+        contextlib.redirect_stderr(err_buf),
+    ):
+        try:
+            code = root_cli.main(argv)
+        except SystemExit as exc:
+            code = exit_code(exc, err_buf)
+    result = subprocess.CompletedProcess(
+        argv, 0 if code is None else int(code), out_buf.getvalue(), err_buf.getvalue()
+    )
+    if ok is not None:
+        assert (result.returncode == 0) is ok, result.stdout + result.stderr
+    return result
+
+
+def launch_in_process(
+    world: Machine, *args: str, kickoff: str = KICKOFF, ok: bool | None = True, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """Run plot-session in-process with the same interface as launch()."""
+    if "cli" in env:
+        return launch(world, *args, kickoff=kickoff, ok=ok, **env)
+    return _run_in_process(world, ["plot-session", *args], input_text=kickoff or "", ok=ok, **env)
+
+
+def cli_in_process(
+    world: Machine, *args: str, input_text: str = "", ok: bool | None = None, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """Run any slopmeister subcommand in-process with the same result shape as subprocess.run."""
+    return _run_in_process(world, list(args), input_text=input_text, ok=ok, **env)
+
+
+class ExactPathCache:
+    """Build a fixture tree once at a fixed worker-private path, then restore it cleanly."""
+
+    def __init__(self, prefix: str):
+        self._prefix = prefix
+        self._root: Path | None = None
+        self._built: set[str] = set()
+
+    def _base(self) -> Path:
+        if self._root is None:
+            self._root = Path(tempfile.mkdtemp(prefix=self._prefix))
+            atexit.register(remove_tree, self._root)
+        return self._root
+
+    def restore(self, key: str, build: Callable[[Path], None]) -> Path:
+        pair = self._base() / key
+        work = pair / "work"
+        backup = pair / "bak"
+        if key not in self._built:
+            work.mkdir(parents=True, exist_ok=True)
+            build(work)
+            shutil.copytree(work, backup, symlinks=True)
+            self._built.add(key)
+        else:
+            if work.exists():
+                remove_tree(work)
+            shutil.copytree(backup, work, symlinks=True)
+        return work
 
 
 def reported(output: str, label: str) -> str:

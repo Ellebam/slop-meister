@@ -61,6 +61,7 @@ def claude_store(launch: Launch) -> None:
 def _trust_key(launch: Launch) -> str:
     """Claude keys a worktree on its main checkout and a folder on its trusted parent."""
     if not launch.directory:
+        assert launch.repo is not None
         common = git(launch.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
         return os.path.realpath(Path(common.stdout.strip()).parent)
     if launch.tool == "claude":
@@ -99,6 +100,7 @@ def trust_write(launch: Launch) -> None:
 
 def _refuse_existing(launch: Launch) -> None:
     repo = launch.repo
+    assert repo is not None
     if git(repo, "rev-parse", "--verify", "-q", "HEAD").returncode:
         raise die(f"target repository has no commit yet: {repo}")
     parent = repo / ".worktrees"
@@ -106,9 +108,16 @@ def _refuse_existing(launch: Launch) -> None:
         raise die(
             f"{parent} is a symlink or not a directory, refusing to write through it" + REPORT
         )
-    if not git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{launch.name}").returncode:
+    refs = git(
+        repo,
+        "for-each-ref",
+        "--format=%(refname)",
+        f"refs/heads/{launch.name}",
+        f"refs/heads/{launch.name}/",
+    ).stdout.splitlines()
+    if f"refs/heads/{launch.name}" in refs:
         raise die(f"branch '{launch.name}' already exists in {repo}, pick a new session name")
-    if git(repo, "for-each-ref", f"refs/heads/{launch.name}/").stdout:
+    if refs:
         raise die(f"branches exist under '{launch.name}/' in {repo}, pick a new session name")
     if launch.wt.exists():
         raise die(f"worktree path already exists: {launch.wt}, pick a new session name")
@@ -124,11 +133,13 @@ def add_worktree(launch: Launch) -> None:
     launch.wt = launch.repo / ".worktrees" / launch.name
     _refuse_existing(launch)
     launch.claude_wt = launch.repo.resolve() / ".worktrees" / launch.name
-    tracked = git(launch.repo, "ls-tree", "--name-only", "HEAD").stdout.lower().splitlines()
-    if launch.wt_file_name and launch.wt_file_name.lower() in tracked:
-        raise die(
-            f"the target tracks {launch.wt_file_name} in HEAD, refusing to copy over it" + REPORT
-        )
+    if launch.wt_file_name:
+        tracked = git(launch.repo, "ls-tree", "--name-only", "HEAD").stdout.lower().splitlines()
+        if launch.wt_file_name.lower() in tracked:
+            raise die(
+                f"the target tracks {launch.wt_file_name} in HEAD, refusing to copy over it"
+                + REPORT
+            )
     trust_check(launch)
     argv = ["git", "-C", str(launch.repo), "worktree", "add", "--quiet", "--no-track"]
     argv += ["-b", launch.name, f".worktrees/{launch.name}"]
@@ -159,7 +170,7 @@ def _install(launch: Launch, action: str) -> None:
         else None,
         manager_run=launch.manager_run if action in ("--prepare", "--directory") else None,
         push_branch=launch.push_branches.get(str(launch.repo.resolve()))
-        if launch.push_branches
+        if launch.push_branches and launch.repo is not None
         else None,
         refresh=launch.redispatch,
     )
@@ -204,13 +215,17 @@ def prepare_directory(launch: Launch) -> None:
 
 
 def _registered(launch: Launch) -> None:
+    assert launch.repo is not None
     expected = git(launch.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    actual = git(launch.wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    actual = git(
+        launch.wt, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"
+    )
     if actual.returncode:
         raise die(f"existing workspace is not a registered worktree: {launch.wt}" + REPORT)
-    if os.path.realpath(expected.stdout.strip()) != os.path.realpath(actual.stdout.strip()):
+    actual_common, actual_top = actual.stdout.splitlines()[:2]
+    if os.path.realpath(expected.stdout.strip()) != os.path.realpath(actual_common.strip()):
         raise die(f"existing workspace belongs to a different repository: {launch.wt}" + REPORT)
-    if git(launch.wt, "rev-parse", "--show-toplevel").stdout.strip() != str(launch.claude_wt):
+    if actual_top.strip() != str(launch.claude_wt):
         raise die(f"existing workspace is not the worktree root: {launch.wt}" + REPORT)
     if git(launch.wt, "symbolic-ref", "-q", "HEAD").stdout.strip() != f"refs/heads/{launch.name}":
         raise die(

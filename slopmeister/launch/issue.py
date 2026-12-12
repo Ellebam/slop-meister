@@ -79,7 +79,7 @@ def abandon(launch: Launch, close: Callable[[Launch], None]) -> None:
     if not launch.claim_managed:
         close(launch)
         return
-    run = lifecycle.resolve(launch.wt)
+    run = lifecycle.resolve_for_lock(launch.wt)
     with lifecycle.locked(run, launch.wt, launch.lock_fd) as current:
         path, saved = current.receipt()
         if saved["phase"] == "released":
@@ -97,7 +97,7 @@ def bind(launch: Launch, delivery: Delivery) -> None:
     if not launch.claim_managed:
         return
     try:
-        run = lifecycle.resolve(launch.wt)
+        run = lifecycle.resolve_for_lock(launch.wt)
         with lifecycle.locked(run, launch.wt, launch.lock_fd) as current:
             path, saved = current.receipt()
             saved["delivery"] = evidence.proof(
@@ -115,7 +115,7 @@ def bind(launch: Launch, delivery: Delivery) -> None:
 def confirm(launch: Launch) -> None:
     # A closed issue's own redispatch writes nothing to the tracker.
     if launch.claim_managed and not launch.claim_closed:
-        run = lifecycle.resolve(launch.wt)
+        run = lifecycle.resolve_for_lock(launch.wt)
         with lifecycle.locked(run, launch.wt, launch.lock_fd) as current:
             lifecycle.confirm(current.ctx, *current.receipt())
         print(f"issue claimed: {current.ctx.name}#{current.number}")

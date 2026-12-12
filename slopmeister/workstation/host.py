@@ -104,6 +104,8 @@ def _linger() -> Result:
 def _timer(name: str, unit: str) -> Result:
     """An enabled, active timer whose every run fails or refuses syncs nothing."""
     guide = "vault-version-control.md" if unit == manifest.VAULT_SWEEP else "drive-access.md"
+    if unit == manifest.HOST_METER_UNIT:
+        guide = "host-meter.md"
     fix = (
         f"read journalctl --user -u {unit}.service and follow docs/{guide}, "
         f"or {INSTALL} -- .config/systemd/user/{unit}.timer"
@@ -159,6 +161,8 @@ def home_setup(home: Path) -> tuple[bool, bool, set[str]]:
     phone = PHONE_ENTRIES[paths.platform()]
     if not os.path.lexists(home / phone):
         optional.add(phone)
+    if not manifest.meter_configured(home):
+        optional.update(manifest.METER_ENTRIES)
     return history, drive, optional
 
 
@@ -173,10 +177,17 @@ def vault_rows(history: bool, drive: bool) -> list[Result]:
 
 
 def services(home: Path, history: bool, drive: bool) -> list[Result]:
+    meter = manifest.meter_configured(home)
     phone = os.path.lexists(home / PHONE_ENTRIES[paths.platform()])
     if paths.platform() == "linux":
-        return ([_unit()] if phone else []) + ([_linger()] if phone or history or drive else [])
+        rows = [_unit()] if phone else []
+        if phone or history or drive or meter:
+            rows.append(_linger())
+        if meter:
+            rows.append(_timer("host-meter", manifest.HOST_METER_UNIT))
+        return rows
     return [
+        *([_agent(manifest.HOST_METER_LABEL, must_run=False)] if meter else []),
         *([_agent(manifest.VAULT_LABEL, must_run=False)] if history else []),
         *([_agent(manifest.CLAUDE_LABEL, must_run=True)] if phone else []),
     ]

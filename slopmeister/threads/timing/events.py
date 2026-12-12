@@ -18,6 +18,23 @@ GATE = re.compile(
 GATE_SECONDS = 30
 # What a heredoc holds is written to a file or a program, it is not a command of this shell.
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\b")
+# Where a shell starts a command, so a mention in an argument or a commit message is none.
+SHELL_START = r"(?:^|[;&|({\n])\s*(?:(?:do|then|timeout\s+\S+)\s+)*"
+# The workspace removal that ends a session, where a shell runs it.
+REMOVAL = (
+    SHELL_START
+    + r"(?:\S*slopmeister[\"']?\s+workspace-remove|task\s+(?:--dir\s+\S+\s+)?workspace:remove)\b"
+)
+CLEANUP = re.compile(REMOVAL + r"(?![^;&|)\n]*--stop-only)")
+# An unfinished harvest stops the worker and keeps the workspace.
+HARVEST_STOP = re.compile(REMOVAL + r"(?=[^;&|)\n]*--stop-only)")
+# Words that start a simple command before its program, and the shells whose script runs it.
+COMMAND_PREFIXES = frozenset({"do", "then", "{", "(", "!", "timeout"})
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+SHELLS = frozenset({"bash", "sh", "zsh"})
+SCRIPT_OPTION = re.compile(r"-\w*c")
+MERGE = ["gh", "pr", "merge"]
+HELP = frozenset({"--help", "-h"})
 # These options make the gate run a part of its catalogue, or nothing.
 GATE_SUBSET = re.compile(r"--(?:layer|ci|kind|list|clean|help)\b")
 COMMAND_KINDS = (
@@ -25,7 +42,9 @@ COMMAND_KINDS = (
     ("tester-collect", re.compile(r"slopmeister\s+tester\s+collect\b")),
     ("ship", re.compile(r"scripts/(?:ship|deliver)\.py\b")),
     ("ci-watch", re.compile(r"\bgh\s+(pr\s+checks|run\s+(watch|view|list))\b")),
-    ("pr-merge", re.compile(r"\bgh\s+pr\s+merge\b")),
+    ("pr-merge", re.compile(SHELL_START + r"gh\s+pr\s+merge\b")),
+    ("cleanup", CLEANUP),
+    ("harvest-stop", HARVEST_STOP),
     ("commit", re.compile(r"\bgit\s+(-C\s+\S+\s+)?commit\b")),
     (
         "test-run",
@@ -86,7 +105,7 @@ MANAGER_HOST = re.compile(
     r"\bhost ([A-Za-z][\w-]*)|\(([A-Za-z][\w-]*)\)|, (?!host )([A-Z][\w-]*)(?:[, ]|$)"
 )
 # A managed worker mails its testing handoff to the manager instead of writing it in chat.
-HANDOFF_SUBJECT = re.compile(r"\b(?:ready|handoff|done)\b", re.I)
+HANDOFF_SUBJECT = re.compile(r"\b(?:ready|handoff|done|ci\s+green)\b", re.I)
 NOT_HANDOFF = re.compile(r"\bnot\b", re.I)
 VALIDATION = "## Validation"
 TEST_GUIDE = re.compile(r"TEST-GUIDE[^/]*\.md$")
@@ -97,18 +116,42 @@ def epoch(stamp: str) -> float:
     return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
 
 
-def _review_mode(text: str) -> str:
-    # Non-POSIX tokens retain quotes, so even a quoted semicolon is still an argument.
-    lexer = shlex.shlex(text[:8192], posix=False, punctuation_chars=";&|\n")
+def _simple_commands(text: str, posix: bool = False) -> Iterator[Iterator[str]]:
+    """The words of each simple command. Raises ValueError on an unclosed quote."""
+    # A quoted semicolon stays an argument. Only POSIX words join quotes such as '"'"'.
+    lexer = shlex.shlex(text[:8192], posix=posix, punctuation_chars=";&|\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
+    for separator, group in groupby(lexer, lambda word: bool(re.fullmatch(r"[;&|\n]+", word))):
+        if not separator:
+            yield group
+
+
+def _review_mode(text: str) -> str:
     try:
-        for separator, group in groupby(lexer, lambda word: bool(re.fullmatch(r"[;&|\n]+", word))):
-            if not separator and (mode := _review_arguments(group)):
+        for words in _simple_commands(text):
+            if mode := _review_arguments(words):
                 return mode
     except ValueError:
         return ""
     return ""
+
+
+def _merges(text: str, depth: int = 0) -> bool:
+    """A merge the shell runs, also in a `bash -c` script, not merge text in an argument or help."""
+    try:
+        return any(_merge_words(list(words), depth) for words in _simple_commands(text, posix=True))
+    except ValueError:
+        return False
+
+
+def _merge_words(words: list[str], depth: int) -> bool:
+    while words and (words[0] in COMMAND_PREFIXES or ASSIGNMENT.match(words[0])):
+        words = words[2:] if words[0] == "timeout" else words[1:]
+    if words[:1] and words[0].rsplit("/", 1)[-1] in SHELLS and len(words) > 2:
+        script = SCRIPT_OPTION.fullmatch(words[1])
+        return bool(script) and depth < 2 and _merges(words[2], depth + 1)
+    return [word.lstrip("({") for word in words[:3]] == MERGE and not HELP & set(words[3:])
 
 
 def _review_arguments(arguments: Iterator[str]) -> str:
@@ -167,7 +210,14 @@ def command_kind(text: str) -> str:
     gate = GATE.search(text)
     if gate:
         return "gate-focused" if GATE_SUBSET.search(gate.group(1)) else "gate-full"
-    return next((kind for kind, pattern in COMMAND_KINDS if pattern.search(text)), "other")
+    return next(
+        (
+            kind
+            for kind, pattern in COMMAND_KINDS
+            if pattern.search(text) and (kind != "pr-merge" or _merges(text))
+        ),
+        "other",
+    )
 
 
 def user_kind(text: str, first: bool) -> str:
@@ -316,7 +366,7 @@ class Session:
 
     def add_command(self, span: tuple[float, float], text: str, failed: bool) -> None:
         kind = command_kind(text)
-        if kind == "handoff" and failed:
+        if kind in ("handoff", "pr-merge", "cleanup", "harvest-stop") and failed:
             kind = "other"
         if kind == "gate-full" and span[1] - span[0] < GATE_SECONDS:
             kind = "gate-focused"

@@ -8,8 +8,11 @@ config install writes from `trust`, so no person has to approve it in `/hooks` o
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
+import subprocess
+import tomllib
 
 from slopmeister.errors import SlopmeisterError
 from slopmeister.paths import ROOT
@@ -114,8 +117,14 @@ def trust(home: Path) -> list[tuple[str, str]]:
     found = []
     for event, group, native, _ in OWNED:
         key = f"{home / NAME}:{native}:{hooks[event].index(group)}:0"
-        identity = {"event_name": native, "hooks": [{"async": False, **h} for h in group["hooks"]]}
-        identity |= {"matcher": group["matcher"]} if "matcher" in group else {}
+        entries = group["hooks"]
+        assert isinstance(entries, list)
+        identity: dict[str, object] = {
+            "event_name": native,
+            "hooks": [{"async": False, **h} for h in entries],
+        }
+        if "matcher" in group:
+            identity["matcher"] = group["matcher"]
         data = json.dumps(identity, sort_keys=True, separators=(",", ":"))
         found.append((key, "sha256:" + hashlib.sha256(data.encode()).hexdigest()))
     return found
@@ -143,6 +152,65 @@ def change(home: Path) -> str:
 def validate(home: Path) -> None:
     """Refuse before the first write of an install, so a bad file stops every item."""
     _parsed(home)
+
+
+def _probe_guard(argv: list[str], env: dict[str, str], command: str) -> str:
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/"})
+    try:
+        done = subprocess.run(
+            argv, input=payload, env=env, capture_output=True, text=True, timeout=10
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return "error"
+    if done.returncode != 0:
+        return "error"
+    if not done.stdout.strip():
+        return "allow"
+    try:
+        decision = str(json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"])
+    except ValueError, KeyError, TypeError:
+        decision = "error"
+    return decision
+
+
+def _guard_trusted_and_enabled(home: Path) -> bool:
+    config_path = home / ".codex/config.toml"
+    if not config_path.is_file():
+        return False
+    try:
+        config = tomllib.loads(config_path.read_text())
+    except OSError, tomllib.TOMLDecodeError:
+        return False
+    key, expected_hash = trust(home)[1]
+    entry = config.get("hooks", {}).get("state", {}).get(key)
+    return (
+        isinstance(entry, dict)
+        and entry.get("trusted_hash") == expected_hash
+        and entry.get("enabled", True) is True
+    )
+
+
+def gitlab_guarded(home: Path) -> bool:
+    """True when the host's installed Codex guard is enabled, trusted in config.toml, allows safe
+    `glab api`/`glab ci get` reads and denies secret routes (`variables` and `--with-variables`).
+    Before `task home:install` upgrades and trusts the host guard, Codex sessions keep the
+    fallback forbidden rules for zero unguarded window."""
+    launcher = home / ".local/bin/slopmeister-prompt"
+    if (
+        status(home) != "unchanged"
+        or not _guard_trusted_and_enabled(home)
+        or not launcher.is_file()
+    ):
+        return False
+    argv = [str(launcher), "guard", *FOLDERS]
+    env = {**os.environ, "HOME": str(home)}
+    return (
+        _probe_guard(argv, env, "glab api --method GET projects/1/pipelines") == "allow"
+        and _probe_guard(argv, env, "glab api projects/1/variables") == "deny"
+        and _probe_guard(argv, env, "glab ci get -p 1") == "allow"
+        and _probe_guard(argv, env, "glab ci get --with-variables") == "deny"
+        and _probe_guard(argv, env, "glab pipeline get --with-variables") == "deny"
+    )
 
 
 def install(home: Path, backups: Path) -> None:

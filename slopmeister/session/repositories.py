@@ -59,7 +59,8 @@ def _expected(workspace: Path, index: int, row: dict, current: dict) -> dict:
 
 def members(workspace: Path) -> list[dict]:
     state = read(workspace)
-    rows = state.get("repositories") or [record(workspace, state)]
+    saved_rows = state.get("repositories")
+    rows = saved_rows or [record(workspace, state)]
     if not isinstance(rows, list) or not rows or rows[0]["worktree"] != str(workspace):
         raise ValueError("invalid session repository list")
     seen = set()
@@ -71,10 +72,10 @@ def members(workspace: Path) -> list[dict]:
                 raise ValueError("repository member is outside its recorded location")
             if row.get("status") != "ready":
                 raise ValueError(f"repository preparation is incomplete: {path}")
-            member = read(path)
+            member = state if index == 0 else read(path)
             if index and member.get("session") != str(workspace):
                 raise ValueError("repository member belongs to a different session")
-            current = record(path, member)
+            current = rows[0] if index == 0 and not saved_rows else record(path, member)
             if (
                 current != _expected(workspace, index, row, current)
                 or row["common"] in seen

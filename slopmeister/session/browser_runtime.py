@@ -10,23 +10,27 @@ from slopmeister.session import browser_display as display
 from slopmeister.session import browser_lock as lock
 from slopmeister.session import browser_state as state
 from slopmeister.session.browser_state import (
+    OPEN_TABS,
     PREFIX,
     SECONDS,
     TEMP_ROOT,
     data_home,
     environment,
+    failure,
     hide,
     https_url,
     metadata,
     node,
     private_directory,
     remove,
+    runtime_of,
     save,
     workspace,
 )
 from slopmeister.session.browser_state import configuration as _configuration
 from slopmeister.session.browser_state import owned as owned
 from slopmeister.session.browser_state import request as protocol_request
+from slopmeister.session.browser_state import socket as socket
 from slopmeister.session.playwright import focus
 
 DATA_HOME = data_home()
@@ -65,8 +69,6 @@ OPTIONS = frozenset(
 CONFIG = {"console": {"level": "none"}}
 # One line of the page tool's tab list, such as "- 2: (current) [Title](https://...)".
 TAB_LINE = re.compile(r"^- (\d+):( \(current\))? .*$", re.MULTILINE)
-# Every reply lists all tabs of the profile, and another session's titles and addresses stay out.
-OPEN_TABS = re.compile(r"^### Open tabs\n(?:- .*\n?)*", re.MULTILINE)
 ATTACHED = re.compile(r"^- [^\n]+:\n  - status: open\n  - browser-type: \w+ \(attached\)$", re.M)
 FILLED = "BROWSER_PAGE_REFUSED: a credential field holds a value"
 UNANSWERED = "BROWSER_PAGE_REFUSED: the page does not answer"
@@ -159,20 +161,6 @@ def attach(root: Path, url: str) -> None:
 def current_tab(done: subprocess.CompletedProcess) -> int | None:
     found = [int(m.group(1)) for m in TAB_LINE.finditer(done.stdout) if m.group(2)]
     return found[0] if not done.returncode and len(found) == 1 else None
-
-
-def socket(root: Path) -> str:
-    found = list((runtime_of(root) / "sockets/browser").glob("*.sock"))
-    if len(found) != 1:
-        raise ValueError("BROWSER_CONNECTION_LOST: close the state and start again")
-    return str(found[0])
-
-
-def runtime_of(root: Path) -> Path:
-    name = metadata(root).get("profile")
-    if not isinstance(name, str):
-        raise ValueError("BROWSER_STATE_REFUSED")
-    return state.runtime(name)
 
 
 def request(root: Path, payload: dict) -> dict:
@@ -300,14 +288,6 @@ def close_tab(
     # The page tool moves its current tab to a neighbour, which can be another session's tab.
     main = guard(root, data, foreign=True)["main"]
     return session(root, ["tab-select", str(main)])
-
-
-def failure(done: subprocess.CompletedProcess) -> str:
-    """The page tool's own error line, with no address tail and no other session's tab."""
-    text = hide(OPEN_TABS.sub("", f"{done.stdout}\n{done.stderr}"))
-    # A navigation failure names Chrome's network error with no error type before it.
-    found = (line for line in text.splitlines() if re.match(r"\w*Error: |net::ERR_", line))
-    return next(found, "the page tool gave no error")
 
 
 def guard(root: Path, data: dict, foreign: bool = False) -> dict:

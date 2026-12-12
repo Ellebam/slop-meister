@@ -7,6 +7,7 @@ import sys
 from slopmeister import paths
 from slopmeister.workstation import doctor, manifest, orca
 from tests.support.fakes import fake_binary
+from tests.support.in_process import run_cli
 from tests.support.orca_runtime import profile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +50,7 @@ def workstation(
     bin_dir: Path,
     *args: str,
     checkout: Path = ROOT,
+    via_subprocess: bool = False,
     **extra_env: str,
 ) -> subprocess.CompletedProcess[str]:
     env = {
@@ -63,6 +65,8 @@ def workstation(
         "SLOPMEISTER_PLATFORM": "darwin",
         **extra_env,
     }
+    if not via_subprocess and checkout == ROOT:
+        return run_cli(["workstation", *args], env=env)
     command = [str(checkout / "bin/slopmeister"), "workstation", *args]
     return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
 
@@ -127,8 +131,12 @@ def prerequisites(home: Path, bin_dir: Path) -> None:
     (home / reader).touch()
 
 
-def results(home: Path, bin_dir: Path, platform: str = "darwin") -> dict[str, dict]:
-    run = workstation(home, bin_dir, "doctor", SLOPMEISTER_PLATFORM=platform)
+def results(
+    home: Path, bin_dir: Path, platform: str = "darwin", *, via_subprocess: bool = False
+) -> dict[str, dict]:
+    run = workstation(
+        home, bin_dir, "doctor", via_subprocess=via_subprocess, SLOPMEISTER_PLATFORM=platform
+    )
     assert run.returncode == 0, run.stderr
     found = json.loads(run.stdout)
     assert all(set(item) == {"name", "status", "evidence", "fix"} for item in found)

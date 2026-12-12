@@ -3,8 +3,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
+from slopmeister.session import ci_rerun as ci_rerun_module
+from slopmeister.session import ci_rerun_common, verify
 from tests.integration.install.installer_helpers import environment, install, project, worktree
+from tests.support.in_process import run_script
 from tests.support.repos import git
 
 FAKE = r"""
@@ -283,18 +287,45 @@ def world(tmp_path: Path, provider: str, shipping: str = "allow", name: str = "t
     return workspace, env, state
 
 
-def invoke(world, *options):
+_FAKE_CODE = compile(FAKE, "<ci_rerun_fake>", "exec")
+_REAL_SUBPROCESS_RUN = subprocess.run
+
+
+def _exec_fake(_argv):
+    exec(_FAKE_CODE, {"__name__": "__main__"})
+    return 0
+
+
+def _dispatch_command(args, *, cwd=None, env=None, input=None, **kwargs):
+    argv = [str(item) for item in args]
+    if argv and argv[0] in ("gh", "glab", "az"):
+        return run_script(_exec_fake, argv, env=env, cwd=cwd, input_text=input)
+    if len(argv) >= 2 and Path(argv[1]).name == "config-install.py":
+        return run_script(verify.main, argv[1:], env=env, cwd=cwd, input_text=input)
+    return _REAL_SUBPROCESS_RUN(args, cwd=cwd, env=env, input=input, **kwargs)
+
+
+def invoke(world, *options, via_subprocess: bool = False):
     workspace, env, state = world
     entry = workspace / ".agents/skills/ci-rerun/scripts/ci_rerun.py"
     assert entry.is_file(), "session delivery lacks the bounded CI rerun entry"
-    result = subprocess.run(
-        [sys.executable, str(entry), "--run", "7", *options],
-        cwd=workspace,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
+    if via_subprocess:
+        result = _REAL_SUBPROCESS_RUN(
+            [sys.executable, str(entry), "--run", "7", *options],
+            cwd=workspace,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    else:
+        with patch.object(ci_rerun_common.subprocess, "run", _dispatch_command):
+            result = run_script(
+                ci_rerun_module.main,
+                [str(entry), "--run", "7", *options],
+                env=env,
+                cwd=workspace,
+            )
     log = state.parent / "calls.jsonl"
     calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     writes = [call for call in calls if "POST" in call or "PATCH" in call]

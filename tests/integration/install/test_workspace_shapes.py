@@ -18,7 +18,7 @@ def test_directory_session_has_no_git_and_does_not_write_to_grants(tmp_path):
     install(env, "--check", "example-notes", str(workspace), "--grant", str(grant))
     assert not (workspace / ".git").exists()
     for native in (".agents", ".claude"):
-        for skill in ("vault-todos", "vault-optimize"):
+        for skill in ("vault-todos", "groom"):
             assert (workspace / native / "skills" / skill / "SKILL.md").is_file()
     assert not list(grant.iterdir())
 

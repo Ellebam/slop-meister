@@ -2,23 +2,55 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import time
 
-from slopmeister.paths import CODEX_BINARY, ROOT, codex_home, main_checkout
+from slopmeister.paths import CODEX_BINARY, codex_home, main_checkout
+from slopmeister.paths import ROOT as ROOT
 
 RED = "\033[0;31m"
 REPORT = "; stop and report this to the operator"
 NC = "\033[0m"
-CLI = ROOT / "bin/slopmeister"
 CODEX_PROCESS = "codex --no-daemon"
 CLAUDE_PROCESS = "remote-control={name}($| )"
 # The census names these workers by their own kind, and no other tool may take over theirs.
 SEPARATE_TOOLS = ("opencode", "agy")
+FAST_PAUSES = (
+    0.05,
+    0.1,
+    0.15,
+    0.2,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    1.0,
+)
 pause: Callable[[float], None] = time.sleep
+
+
+def poll_steps(budget: float, pauses: tuple[float, ...] = FAST_PAUSES) -> Iterator[float]:
+    """Yield progressive pause durations summing to budget (compatible with stubbed pause)."""
+    remaining = float(budget)
+    index = 0
+    while remaining > 1e-9:
+        step = min(pauses[min(index, len(pauses) - 1)], remaining)
+        yield round(step, 6)
+        remaining -= step
+        index += 1
 
 
 class Stop(Exception):

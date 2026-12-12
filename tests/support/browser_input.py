@@ -10,11 +10,13 @@ HELPER = Path(__file__).resolve().parents[2] / "src/skills/browser-login/scripts
 FAST = Path(__file__).with_name("fast_timers.cjs")
 
 
-def node(*arguments, payload=None, fast=True):
+def node(*arguments, payload=None, fast: bool | int = True):
     executable = shutil.which("node")
     if executable is None:
         pytest.fail("Browser consumer tests need Node on PATH")
     env = state.environment(state.TEMP_ROOT)
+    if isinstance(fast, int) and not isinstance(fast, bool):
+        env = {**env, "SLOPMEISTER_TEST_CLOCK_SPEED": str(fast)}
     preload = ("--require", str(FAST)) if fast else ()
     return subprocess.run(
         [executable, *preload, *arguments],

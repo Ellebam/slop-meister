@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import subprocess
@@ -209,6 +210,59 @@ def stamps(folder: Path, now: int) -> tuple[int, list[bytes], list[Path]]:
     return max(head_stamp(folder, now) or 0, files or 0), undated, nested
 
 
+REQUEST_PREFIX = "Context redispatch request:"
+OWNER_PREFIX = "Context recovery owner:"
+HOST_OWNER = "host:local"
+OWNER = re.compile(
+    r"host:[a-z0-9][a-z0-9-]*|bot:[A-Za-z][A-Za-z0-9_-]{0,63}|run:run_[a-zA-Z0-9_-]+"
+)
+# Restart essentials, including both lines, belong in the first 8 KB.
+NOTES_HEAD = 8192
+LIST_MARKERS = ("- ", "* ", "+ ")
+
+
+def notes_head(path: Path) -> str | None:
+    """The whole lines in the first 8 KB of these notes, or None unless they are a regular file of
+    this user. A line cut at the limit could name another owner, so it is left out."""
+    try:
+        with os.fdopen(launch_identity.open_nofollow(path), "rb") as stream:
+            if not launch_identity.regular_file(os.fstat(stream.fileno()), owned=True):
+                return None
+            head = stream.read(NOTES_HEAD + 1)
+    except OSError:
+        return None
+    whole = head if len(head) <= NOTES_HEAD else head[: head.rfind(b"\n") + 1]
+    return whole.decode("utf-8", errors="replace")
+
+
+def notes_values(head: str, prefix: str) -> list[str]:
+    """What follows this prefix on each line that starts with it, after at most one list marker."""
+    lines = [line.strip() for line in head.splitlines()]
+    plain = [line[2:] if line.startswith(LIST_MARKERS) else line for line in lines]
+    return [line.removeprefix(prefix).strip() for line in plain if line.startswith(prefix)]
+
+
+def notes_request(head: str, session: str) -> tuple[str, str] | None:
+    """None without a request for this session, else `ready` or the kind of line that blocks it,
+    with that line. The worker's own check and the host timer both read it, so they agree."""
+    asked = [value for value in notes_values(head, REQUEST_PREFIX) if session in value]
+    if not asked:
+        return None
+    if bad := [value for value in asked if value != session]:
+        return "bad-request-line", f"{REQUEST_PREFIX} {bad[0]}"
+    owners = notes_values(head, OWNER_PREFIX)
+    if len(owners) != 1 or not OWNER.fullmatch(owners[0]):
+        return "bad-owner-line", f"{OWNER_PREFIX} {', '.join(owners) or 'missing'}"
+    return "ready", ""
+
+
+def recovery_owner(workspace: Path) -> str | None:
+    """The address that the worker's own notes declare as its sole recovery owner."""
+    head = notes_head(workspace / f"{workspace.name}-NOTES.md")
+    owners = notes_values(head or "", OWNER_PREFIX)
+    return owners[0] if len(owners) == 1 and OWNER.fullmatch(owners[0]) else None
+
+
 def agy(workspace: Path) -> dict | None:
     """An agy worker's count from its own store, and its liveness from the process table,
     because Orca reports no live terminal for agy. Read on the worker's host. A second agy
@@ -245,5 +299,7 @@ def activity(workspace: Path, now: int) -> dict | None:
     # A removal, a rename, a mode change or staged work leaves no time to read, so the watcher dates
     # a change of this set when it sees it.
     found = {"notesAt": notes, "workAt": work or None, "removed": removed.hexdigest()}
+    if owner := recovery_owner(workspace):
+        found["owner"] = owner
     # Only an agy worker's launch identity gives a count, so other workspaces keep their record.
     return found | ({"agy": count} if (count := agy(workspace)) else {})

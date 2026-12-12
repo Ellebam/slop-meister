@@ -1,6 +1,7 @@
 """Context recovery must refuse unsafe observations before a launcher is considered."""
 
 import copy
+from dataclasses import replace
 import json
 
 import pytest
@@ -56,7 +57,7 @@ def readings():
 
 def verify(meter=None, status=None, **changes):
     original_meter, original_status = readings()
-    args = dict(
+    args = context.Request(
         workspace=WORKSPACE,
         tool="codex",
         session_id=SESSION,
@@ -66,11 +67,10 @@ def verify(meter=None, status=None, **changes):
         questions_clear=True,
         windows_clear=True,
     )
-    args.update(changes)
     return context.verify(
         original_meter if meter is None else meter,
         original_status if status is None else status,
-        context.Request(**args),
+        replace(args, **changes),
     )
 
 
@@ -304,7 +304,17 @@ def test_the_status_read_resolves_orca_through_the_shared_resolver(monkeypatch):
     )
     assert context._status("agent-host") == {"ok": True}
     assert seen == [
-        ["/example/orca", "worktree", "ps", "--json", "--agent-wait", "--environment", "agent-host"]
+        [
+            "/example/orca",
+            "worktree",
+            "ps",
+            "--environment",
+            "agent-host",
+            "--limit",
+            "10000",
+            "--json",
+            "--agent-wait",
+        ]
     ]
     monkeypatch.setattr(context.prompt_record, "orca", lambda: None)
     with pytest.raises(context.ObservationError, match="Orca CLI unavailable"):

@@ -8,7 +8,6 @@ import shlex
 import signal
 import subprocess
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -277,13 +276,13 @@ def test_user_level_credits_refuse_before_preparation(tmp_path, settings):
     assert not launch(world, str(repo), CLIENT, AGY, "--tool", "agy").stderr.count("useG1")
 
 
-def test_service_action_plot_refuses_before_preparation(tmp_path):
+def test_service_action_plot_without_profile_refuses_before_preparation(tmp_path):
     world, repo = world_with_agy(
         tmp_path,
         PLOT.replace('tasks = "manual"', 'tasks = "manual"\nservice_actions = ["asc-read"]'),
     )
     result = launch(world, str(repo), CLIENT, AGY, "--tool", "agy", ok=False)
-    assert "uses service actions, which agy does not support yet" in result.stderr
+    assert "action profile is missing or unreadable" in result.stderr
     assert not (repo / ".worktrees").exists()
 
 
@@ -294,7 +293,7 @@ def test_agreement_estimate_equals_the_installed_rules(tmp_path, monkeypatch):
     installed = (repo / ".worktrees" / AGY / "AGENTS.md").read_bytes()
     for name in ("PLOT_DECLARATIONS", "HOME"):
         monkeypatch.setenv(name, world.env[name])
-    assert agy._agreement_size(SimpleNamespace(plot=CLIENT, directory=False)) == len(installed)
+    assert agy._agreement_size(Launch(CLIENT, AGY, str(repo), tool="agy")) == len(installed)
 
 
 def test_a_plot_that_asks_first_refuses_agy_before_preparation(tmp_path):

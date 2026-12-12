@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import io
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import uuid
@@ -41,7 +44,7 @@ from slopmeister.threads import occupants
 
 Prepared = Callable[[Launch], None]
 DISCOVERY_WAIT = 60
-DISCOVERY_PAUSE = 1
+DISCOVERY_PAUSES = (0.75, 1.0)
 
 
 def _validate(argv: Sequence[str], worktree_file: str = "") -> Launch:
@@ -59,21 +62,16 @@ def _admit_tool(launch: Launch) -> None:
         opencode.require(launch)
 
 
-def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> Launch:
-    override.admit(launch)
-    arguments.check_model(launch)
-    target.policy(launch)
-    arguments.check_tool_arguments(launch)
-    arguments.check_sources(launch)
-    arguments.check_proof(launch)
-    tier.apply(launch)
-    target.owners(launch)
+def _validate_local_readonly(launch: Launch) -> None:
     target.declaration(launch)
     target.repository(launch)
     target.saved_tool(launch)
     repositories.preflight(launch)
     target.sources(launch)
     _admit_tool(launch)
+
+
+def _validate_claim_and_kickoff(launch: Launch, argv: Sequence[str], worktree_file: str) -> None:
     issue.associate(launch)
     issue.claim(launch)
     issue.require_managed_abandon(launch)
@@ -89,6 +87,29 @@ def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> L
     kickoff.resolve(launch)
     target.require_slot(launch, argv)
     selection.select(launch)
+
+
+def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> Launch:
+    override.admit(launch)
+    arguments.check_model(launch)
+    target.policy(launch)
+    arguments.check_tool_arguments(launch)
+    arguments.check_sources(launch)
+    arguments.check_proof(launch)
+    tier.apply(launch)
+    if launch.proof_for or launch.managed_by:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            owners_future = pool.submit(target.owners, launch)
+            try:
+                _validate_local_readonly(launch)
+            except BaseException:
+                # Preserve refusal precedence: target.owners precedes local read-only checks.
+                owners_future.result()
+                raise
+            owners_future.result()
+    else:
+        _validate_local_readonly(launch)
+    _validate_claim_and_kickoff(launch, argv, worktree_file)
     return launch
 
 
@@ -172,42 +193,76 @@ def _skipped(launch: Launch) -> None:
         print(f"  model requested (prepared): {shq(launch.model)}")
 
 
-# Reserve a full Orca call timeout before retrying an explicit unknown-selector refusal.
-# A create without a handle may have started the command, so delivery polling decides.
-def _open(launch: Launch) -> None:
+def _name_workspace(launch: Launch) -> None:
+    # Orca refuses an issue on a folder workspace.
+    issue_id = "" if launch.directory else launch.issue_id
+    if not terminal.name(launch.orca_workspace, launch.name, issue_id):
+        print("plot-session: Orca did not take the workspace name, continuing", file=sys.stderr)
+
+
+def _require_ready() -> None:
     if not terminal.ready():
         raise plain(
             "plot-session: Orca is unreachable, nothing opened; have the workstation skill "
             "diagnose Orca, then retry the same name with --redispatch"
         )
-    launch.open_attempted = True
-    if launch.directory:
-        terminal.register(launch.orca_workspace, folder=True)
-    elif launch.repo:
+
+
+def _recover_create(launch: Launch, reason: str, registered: bool) -> bool | None:
+    """Register once on explicit selector_not_found; never retry ambiguous create failures."""
+    if reason != "selector_not_found":
+        return None
+    if not registered and launch.repo:
         terminal.register(launch.repo)
-    handle, reason = None, "unreadable_reply"
+        return True
+    return False
+
+
+def _create_terminal(launch: Launch, registered: bool) -> tuple[str | None, str]:
+    reason = "unreadable_reply"
     deadline = time.monotonic() + DISCOVERY_WAIT - terminal.TIMEOUT
+    attempt = 0
     while time.monotonic() < deadline:
         try:
             handle = terminal.create(launch.orca_workspace, launch.name, launch.terminal_line)
-            break
+            return handle, ""
         except SlopmeisterError as error:
-            handle, reason = None, str(error)
-            if reason != "selector_not_found" or time.monotonic() + DISCOVERY_PAUSE >= deadline:
+            reason = str(error)
+            recovered = _recover_create(launch, reason, registered)
+            if recovered is None:
                 break
-            time.sleep(DISCOVERY_PAUSE)
+            if recovered:
+                registered = True
+                continue
+            pause = DISCOVERY_PAUSES[min(attempt, len(DISCOVERY_PAUSES) - 1)]
+            attempt += 1
+            if time.monotonic() + pause >= deadline:
+                break
+            time.sleep(pause)
+    return None, reason
+
+
+# Reserve a full Orca call timeout before retrying an explicit unknown-selector refusal.
+# A create without a handle may have started the command, so delivery polling decides.
+def _open(launch: Launch) -> threading.Thread | None:
+    _require_ready()
+    launch.open_attempted = True
+    registered = False
+    if launch.directory:
+        terminal.register(launch.orca_workspace, folder=True)
+        registered = True
+    handle, reason = _create_terminal(launch, registered)
     if not handle:
         print(
             f"plot-session: Orca terminal create failed ({reason}), polling for the session anyway",
             file=sys.stderr,
         )
-        return
+        return None
     launch.orca_file.write_text(handle + "\n")
     print(f"plot-session: Orca terminal {handle} opened, confirming delivery by polling")
-    # Orca refuses an issue on a folder workspace.
-    issue = "" if launch.directory else launch.issue_id
-    if not terminal.name(launch.orca_workspace, launch.name, issue):
-        print("plot-session: Orca did not take the workspace name, continuing", file=sys.stderr)
+    naming = threading.Thread(target=_name_workspace, args=(launch,), daemon=True)
+    naming.start()
+    return naming
 
 
 def _finish_delivery(launch: Launch, delivery: Delivery) -> None:
@@ -226,6 +281,17 @@ def _slot_setup(launch: Launch, prepared: Prepared) -> None:
         # after it, and that store trusts the worktree.
         workspace.claude_store(launch)
         workspace.trust_write(launch)
+
+
+def _deliver_open(launch: Launch) -> None:
+    marker = time.time()
+    naming = _open(launch)
+    try:
+        delivery = confirm.deliver(launch, marker)
+    finally:
+        if naming is not None:
+            naming.join()
+    _finish_delivery(launch, delivery)
 
 
 def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
@@ -255,15 +321,13 @@ def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
         return
     if not launch.redispatch:
         native_check.check(launch)
-    marker = time.time()
-    _open(launch)
-    _finish_delivery(launch, confirm.deliver(launch, marker))
+    _deliver_open(launch)
 
 
 def run(
     argv: Sequence[str], *, prepared: Prepared | None = None, worktree_file: str = ""
 ) -> tuple[int, bool]:
-    if hasattr(sys.stdout, "reconfigure"):
+    if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)
     launch = None
     try:

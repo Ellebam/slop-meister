@@ -394,6 +394,6 @@ def test_a_failed_activity_read_is_unread_not_idle(monkeypatch, evidence, woken)
     stamps = {"moved": {"workAt": NOW - monitor.MINUTE}, "failed": None, "idle": {}}[evidence]
     whole = {"notesAt": None, "workAt": None, "removed": "0" * 64}
     found = {} if stamps is None else {A.workspace: whole | stamps}
-    monkeypatch.setattr(status, "activity", lambda _host, _paths: found)
+    monkeypatch.setattr(status, "activity", lambda *_a, **_kw: found)
     nudged = monitor.Worker(A.host, A.workspace, A.session, NOW - monitor.ESCALATE, A.since)
     assert [item["review"] for item in monitor.sample("orca", [nudged], {})[0]] == woken

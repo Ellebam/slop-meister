@@ -101,11 +101,14 @@ def test_inbox_is_ready_before_the_agent_starts(tmp_path, monkeypatch, route, ca
     assert result.returncode == 0, result.stderr
     observed = [json.loads(line) for line in calls.read_text().splitlines()]
     lookup = ["orchestration", "run-current", "--from", "term_fixture", "--full"]
-    expected = [["terminal", "list"], lookup]
+    assert {tuple(row) for row in observed[:2]} == {("terminal", "list"), tuple(lookup)}
+    tail = observed[2:]
+    expected_tail = []
     if case == "new":
         create = ["orchestration", "run-create", "--from", "term_fixture"]
-        expected.append([*create, "--objective", workspace.name, "--full"])
-    assert observed == [*expected, ["agent", "Synthetic arithmetic"]]
+        expected_tail.append([*create, "--objective", workspace.name, "--full"])
+    expected_tail.append(["agent", "Synthetic arithmetic"])
+    assert tail == expected_tail
     assert "task inbox ready: run_fixture" in result.stderr
     assert not (workspace.parent / "BREACH").exists()
 
@@ -127,8 +130,8 @@ def test_failed_inbox_setup_reaches_the_first_prompt(tmp_path, monkeypatch, rout
     "case,reads",
     [
         ("no-handle", 0),
-        ("foreign", 1),
-        ("truncated", 1),
+        ("foreign", 2),
+        ("truncated", 2),
         ("lookup-error", 2),
         ("malformed", 2),
         ("missing-run", 2),
@@ -147,6 +150,8 @@ def test_unavailable_inbox_never_replaces_a_binding_or_blocks_the_task(
     assert result.returncode == 0
     observed = [json.loads(line) for line in calls.read_text().splitlines()]
     assert len(observed) == reads + 1
+    if case != "create-error":
+        assert not any(row[:2] == ["orchestration", "run-create"] for row in observed)
     assert observed[-1] == ["agent", "Synthetic arithmetic" + INBOX_NOTICE]
     assert "task inbox unavailable:" in result.stderr
     assert "PRIVATE_BODY" not in result.stdout + result.stderr
