@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import subprocess
 import sys
 import time
 
@@ -17,6 +18,7 @@ from slopmeister.launch.model import Launch, Stop
 from slopmeister.nested_repositories import nested
 from slopmeister.removal import clean
 from slopmeister.review.check import remove_finished
+from slopmeister.session import repositories
 from slopmeister.slots import allocation, claimed, leftover, setup, tester
 from slopmeister.threads import occupants
 
@@ -133,6 +135,15 @@ def _recovered_slot(request: Request, worktree: Path) -> allocation.Live:
     identity = allocation.state_path() / f"{request.target}-slot{number}" / allocation.ALLOCATION
     if not identity.is_file():
         raise SlopmeisterError(f"{worktree} carries no {allocation.ALLOCATION}")
+    # Slot state is shared across repositories. An ordinary worktree can have the same name.
+    try:
+        saved = repositories.read(worktree)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise SlopmeisterError(
+            f"{worktree} carries no {allocation.ALLOCATION} and has no valid slot record"
+        ) from error
+    if saved.get("allocation") != allocation.ALLOCATION or saved.get("plot") != request.target:
+        raise SlopmeisterError(f"{worktree} carries no {allocation.ALLOCATION} for this plot")
     return _owned_state(request)
 
 

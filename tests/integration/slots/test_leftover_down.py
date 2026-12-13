@@ -296,3 +296,18 @@ def test_halfway_recovery_handles_initialized_submodule_and_keeps_nested_guards(
     finished = _down(env, repository, "--slot", "1")
     assert finished.returncode == 0, finished.stdout + finished.stderr
     assert not worktree.exists() and not state.exists()
+
+
+def test_halfway_recovery_keeps_a_same_named_worktree_in_another_repository(tmp_path):
+    """A session name alone cannot identify the slot's repository."""
+    _, owner, env, state = _started_slot(tmp_path)
+    data = state / "keep.txt"
+    data.write_text("slot data")
+    other = scratch_repo(tmp_path / "other")
+    worktree = other / ".worktrees" / NAME
+    git(other, "worktree", "add", "-q", "-b", NAME, str(worktree))
+    for flags in ([], ["--force"]):
+        refused = _down(env, other, "--slot", "1", *flags)
+        assert refused.returncode != 0 and "carries no .slot.env" in refused.stderr
+        assert worktree.is_dir() and (owner / ".slot.env").is_file()
+        assert data.read_text() == "slot data"
