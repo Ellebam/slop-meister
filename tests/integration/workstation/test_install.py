@@ -338,6 +338,8 @@ def test_mac_meter_is_an_optional_named_job(tmp_path):
     job = home / name
     assert workstation(home, bin_dir, "install", "--all").returncode == 0
     assert not job.exists()
+    assert workstation(home, bin_dir, "install", "services").returncode == 0
+    assert not job.exists()
     assert workstation(home, bin_dir, "install", name).returncode == 0
     original = job.read_bytes()
     assert plistlib.loads(original)["ProgramArguments"] == [
@@ -352,6 +354,8 @@ def test_mac_meter_is_an_optional_named_job(tmp_path):
     assert job.read_bytes() == original
     job.unlink()
     assert workstation(home, bin_dir, "install", "--all").returncode == 0
+    assert not job.exists()
+    assert workstation(home, bin_dir, "install", "services").returncode == 0
     assert not job.exists()
 
 

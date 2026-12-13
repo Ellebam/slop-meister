@@ -47,7 +47,7 @@ bin/slopmeister render --check
 
 ## Prepare the vault
 
-The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `knowledge/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
+The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
 
 Run `bin/slopmeister workstation doctor --vault <absolute-vault>`. Before agent note edits, obtain approval and run `task vault:init -- <absolute-vault>` (`docs/vault-version-control.md`), keeping Git metadata out of the vault. Tailor context and conventions in the vault, not in this repository.
 

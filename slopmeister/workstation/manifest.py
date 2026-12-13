@@ -239,7 +239,7 @@ def names() -> tuple[str, ...]:
 
 
 def groups() -> dict[str, tuple[str, ...]]:
-    """Named install groups that partition every entry in `names()` cleanly."""
+    """Named install groups partitioning non-opt-in entries in `names()` cleanly."""
     all_names = names()
     policy = (CODEX_CONFIG, codex_hooks.NAME, agy_hooks.NAME, *rules.NAMES)
     bots = (
@@ -250,10 +250,14 @@ def groups() -> dict[str, tuple[str, ...]]:
     service_entries = (
         ".vault-git/bin/vault-commit.sh",
         f"{VAULT_REPOSITORY}/info/exclude",
-        *(entry.destination for entry in SERVICES[paths.platform()]),
+        *(
+            entry.destination
+            for entry in SERVICES[paths.platform()]
+            if entry.destination not in METER_ENTRIES
+        ),
         *((APPLET,) if paths.platform() == "darwin" else ()),
     )
-    assigned = set(policy) | set(bots) | set(orca_group) | set(service_entries)
+    assigned = set(policy) | set(bots) | set(orca_group) | set(service_entries) | METER_ENTRIES
     core = tuple(name for name in all_names if name not in assigned)
     found = {"core": core, "policy": policy, "bots": bots, "services": service_entries}
     if orca_group:

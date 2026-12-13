@@ -315,6 +315,21 @@ def test_missing_browser_meter_and_tokens_are_optional(browser, tmp_path):
         shutil.rmtree(tmp_path / folder / prerequisites.meter.PLUGIN)
 
 
+def test_context_meter_reports_problem_when_reader_exists_without_node(tmp_path, monkeypatch):
+    """Bug: doctor claimed automatic compaction-count redispatch worked when node was off PATH."""
+    reader = tmp_path / ".config/orca/plugins" / prerequisites.meter.PLUGIN / "1.0.0/src/reader.mjs"
+    reader.parent.mkdir(parents=True)
+    reader.touch()
+    monkeypatch.setattr(
+        prerequisites.shutil, "which", lambda name: None if name == "node" else "/bin/x"
+    )
+    found = prerequisites.context_meter(tmp_path)
+    assert found.status == "problem"
+    assert "node is not on PATH" in found.evidence
+    assert "manual --redispatch works" in found.evidence
+    assert "node" in found.fix.lower()
+
+
 def test_linux_reports_the_meter_without_the_mac_power_row(tmp_path, monkeypatch):
     monkeypatch.setattr(prerequisites.paths, "platform", lambda: "linux")
     ok = prerequisites.Result("stub", "ok", "", "none")

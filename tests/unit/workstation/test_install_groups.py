@@ -28,7 +28,11 @@ def test_install_groups_partition_every_manifest_entry(monkeypatch, platform):
     assert (manifest.APPLET in manifest.names()) is (platform == "darwin")
     all_grouped = [name for members in groups.values() for name in members]
     assert len(all_grouped) == len(set(all_grouped))
-    assert set(all_grouped) == set(manifest.names())
+    assert manifest.METER_ENTRIES.isdisjoint(all_grouped)
+    assert set(all_grouped) == set(manifest.names()) - manifest.METER_ENTRIES
+    meter_names = [name for name in manifest.names() if name in manifest.METER_ENTRIES]
+    assert meter_names and install.select(meter_names) == set(meter_names)
+    assert install.select(["services"]).isdisjoint(manifest.METER_ENTRIES)
 
 
 def test_select_accepts_groups_explicit_entries_and_refuses_unsupported_or_unknown(

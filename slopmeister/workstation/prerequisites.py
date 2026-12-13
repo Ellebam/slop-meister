@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 
 from slopmeister import paths
@@ -330,6 +331,14 @@ def session_permissions(home: Path) -> Result:
 def context_meter(home: Path) -> Result:
     if found := meter.reader(home):
         folder = found.parents[2].relative_to(home)
+        if shutil.which("node") is None:
+            spec = tools.by_id("node")
+            evidence = (
+                f"reader under ~/{folder}, but node is not on PATH; "
+                "automatic compaction-count redispatch is off, manual --redispatch works"
+            )
+            fix = f"{spec.install_for(paths.platform())}, see {spec.doc}"
+            return Result("context-meter", "problem", evidence, fix)
         evidence = f"reader under ~/{folder}; automatic compaction-count redispatch available"
         return Result("context-meter", "ok", evidence, "none")
     installed = any(os.path.lexists(home / folder / meter.PLUGIN) for folder in meter.FOLDERS)
