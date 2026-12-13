@@ -9,7 +9,7 @@ from slopmeister.check import jobs
 from slopmeister.errors import UsageError
 
 
-@pytest.mark.parametrize(("value", "expected"), [(None, 600), ("900", 900)])
+@pytest.mark.parametrize(("value", "expected"), [(None, 900), ("1200", 1200)])
 def test_check_limit_reaches_the_waiter(tmp_path, monkeypatch, value, expected):
     monkeypatch.delenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", raising=False)
     if value is not None:
@@ -34,3 +34,21 @@ def test_invalid_check_limit_refuses_before_command_start(tmp_path, monkeypatch,
     with pytest.raises(UsageError, match="SLOPMEISTER_CHECK_TIMEOUT_SECONDS.*positive integer"):
         jobs._run_child(launch, jobs.Context(tmp_path, tmp_path))
     spawn.assert_not_called()
+
+
+def test_timeout_message_names_the_timeout_env_var(tmp_path, monkeypatch):
+    """Bug: check timeout hides the SLOPMEISTER_CHECK_TIMEOUT_SECONDS knob."""
+    import subprocess
+
+    monkeypatch.setenv("SLOPMEISTER_CHECK_TIMEOUT_SECONDS", "17")
+    process = Mock()
+    monkeypatch.setattr(jobs.subprocess, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(
+        jobs, "wait_unreaped", Mock(side_effect=subprocess.TimeoutExpired("cmd", 17))
+    )
+    monkeypatch.setattr(jobs, "_stop_child", Mock())
+    stream = io.StringIO()
+    launch = jobs.Launch(jobs.Check("test", ("unused",)), {}, stream)
+    assert jobs._run_child(launch, jobs.Context(tmp_path, tmp_path)) == jobs.EXIT_TIMEOUT
+    assert "17-second execution limit" in stream.getvalue()
+    assert "SLOPMEISTER_CHECK_TIMEOUT_SECONDS" in stream.getvalue()

@@ -1,10 +1,13 @@
 """Per-machine prerequisites a fresh Mac misses, read from metadata, never a configured value."""
 
+import json
 import os
 from pathlib import Path
+import re
 import stat
 
 from slopmeister import paths
+from slopmeister.errors import SlopmeisterError
 from slopmeister.session import (
     browser_state,
     launch_identity,
@@ -12,12 +15,20 @@ from slopmeister.session import (
     secret_tier,
 )
 from slopmeister.session import context_meter as meter
-from slopmeister.workstation import host, tools
+from slopmeister.workstation import codex_config, codex_hooks, host, rules, tools
 from slopmeister.workstation.host import Result
 
 DEFAULT_HOME = Path.home()
 BROWSER_PROFILES = ".local/state/slopmeister/browsers"
-METER_FIX = "install the Context Meter plugin in Orca, see docs/host-meter.md"
+METER_FIX = (
+    "optional for automatic compaction-count redispatch: "
+    "install the Context Meter plugin in Orca, see docs/host-meter.md"
+)
+CODEX_HOOKS_FIX = "re-enable Slopmeister hooks in Codex /hooks"
+BYPASS_MODE = "bypassPermissions"
+CLAUDE_MODES = frozenset({"default", "acceptEdits", "plan", "auto", "dontAsk", BYPASS_MODE})
+CLASSIFIER_KEYS = ("environment", "allow", "soft_deny")
+CODEX_RULE = re.compile(r"(?m)^[ \t]*prefix_rule[ \t]*\(")
 
 GIT_FIX = (
     "set user.name, user.email, user.signingkey and commit.gpgsign = true "
@@ -226,16 +237,112 @@ def agent_browser(home: Path | None = None) -> Result:
     return Result("agent-browser", "ok", "Chrome, the page tool and a profile are ready", "none")
 
 
+def _str_list(value: object) -> list[str]:
+    if value is None:
+        return []
+    if not (isinstance(value, list) and all(isinstance(item, str) for item in value)):
+        raise ValueError("malformed list")
+    return value
+
+
+def _claude_classifier(mode_label: str, auto_mode: object) -> str:
+    if mode_label == BYPASS_MODE:
+        return "off (bypass)"
+    if auto_mode is None:
+        return "unset"
+    if not isinstance(auto_mode, dict):
+        raise ValueError("malformed autoMode")
+    lists = {key: _str_list(auto_mode.get(key)) for key in CLASSIFIER_KEYS}
+    has_defaults = any("$defaults" in values for values in lists.values())
+    state = "defaults-on" if has_defaults else "defaults-off"
+    return f"{state} ({len(lists['soft_deny'])} soft_deny)"
+
+
+def _parse_claude_permissions(raw: bytes) -> tuple[str, bool]:
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    perms = data.get("permissions")
+    if perms is not None and not isinstance(perms, dict):
+        raise ValueError("malformed permissions")
+    perms_dict = perms or {}
+    mode = perms_dict.get("defaultMode")
+    if mode is not None and not (isinstance(mode, str) and mode in CLAUDE_MODES):
+        return "claude: mode=unrecognized", True
+    mode_label = "default" if mode is None else mode
+    denies = _str_list(perms_dict.get("deny"))
+    classifier = _claude_classifier(mode_label, data.get("autoMode"))
+    return f"claude: mode={mode_label}, denies={len(denies)}, classifier={classifier}", False
+
+
+def _claude_permissions(home: Path) -> tuple[str, bool]:
+    try:
+        raw = rules._read(home / rules.CLAUDE_LIVE)
+        return ("claude: missing", True) if raw is None else _parse_claude_permissions(raw)
+    except OSError, ValueError:
+        return "claude: unreadable", True
+
+
+def _codex_trust(home: Path) -> str:
+    hooks_state = codex_hooks.status(home)
+    if hooks_state != "unchanged":
+        return hooks_state
+    try:
+        live = codex_config._live(home / codex_config.NAME)
+        return "missing" if live is None else codex_config._trust(live, home)
+    except OSError, ValueError, SlopmeisterError:
+        return "unreadable"
+
+
+def _codex_permissions(home: Path) -> tuple[str, str, str]:
+    unknown = False
+    try:
+        raw_rules = rules._read(home / rules.CODEX_LIVE)
+        if raw_rules is None:
+            rules_label, unknown = "missing", True
+        else:
+            rules_label = f"{len(CODEX_RULE.findall(raw_rules.decode()))} rules"
+    except OSError, ValueError:
+        rules_label, unknown = "unreadable", True
+    trust = _codex_trust(home)
+    note = f"codex: {rules_label}, hooks={trust}"
+    if trust == "disabled":
+        return note, "problem", CODEX_HOOKS_FIX
+    if trust in ("untrusted", "differs", "unsafe"):
+        return note, "problem", host.INSTALL
+    if unknown or trust in ("missing", "unreadable"):
+        return note, "unknown", host.INSTALL
+    return note, "ok", "none"
+
+
+def session_permissions(home: Path) -> Result:
+    """Effective Claude and Codex permission state without exposing private rule text."""
+    claude_note, claude_unknown = _claude_permissions(home)
+    codex_note, codex_status, codex_fix = _codex_permissions(home)
+    evidence = f"{claude_note}; {codex_note}"
+    if codex_status == "problem":
+        return Result("session-permissions", "problem", evidence, codex_fix)
+    if claude_unknown or codex_status == "unknown":
+        return Result("session-permissions", "unknown", evidence, host.INSTALL)
+    return Result("session-permissions", "ok", evidence, "none")
+
+
 def context_meter(home: Path) -> Result:
     if found := meter.reader(home):
         folder = found.parents[2].relative_to(home)
-        return Result("context-meter", "ok", f"reader under ~/{folder}", "none")
+        evidence = f"reader under ~/{folder}; automatic compaction-count redispatch available"
+        return Result("context-meter", "ok", evidence, "none")
     installed = any(os.path.lexists(home / folder / meter.PLUGIN) for folder in meter.FOLDERS)
     if not installed:
         spec = tools.by_id("context-meter")
         fix = f"optional; {spec.install_for(paths.platform())}, see {spec.doc}"
-        return Result("context-meter", "optional", f"not installed; off: {spec.feature_off}", fix)
-    return Result("context-meter", "problem", f"no {meter.PLUGIN} reader", METER_FIX)
+        evidence = f"not installed; off: {spec.feature_off}; manual --redispatch works"
+        return Result("context-meter", "optional", evidence, fix)
+    evidence = (
+        f"no {meter.PLUGIN} reader; automatic compaction-count redispatch is off, "
+        "manual --redispatch works"
+    )
+    return Result("context-meter", "problem", evidence, METER_FIX)
 
 
 def power_sleep() -> Result:
@@ -256,8 +363,14 @@ def power_sleep() -> Result:
 
 
 def rows(home: Path) -> list[Result]:
-    found = [git_identity(), git_signing(home), op_tokens(home), agent_browser(home)]
-    found.append(context_meter(home))
+    found = [
+        git_identity(),
+        git_signing(home),
+        op_tokens(home),
+        agent_browser(home),
+        session_permissions(home),
+        context_meter(home),
+    ]
     if paths.platform() == "darwin":
         found.append(power_sleep())
     return found

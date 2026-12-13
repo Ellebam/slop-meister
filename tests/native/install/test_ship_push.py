@@ -179,6 +179,6 @@ def test_client_cannot_overwrite_the_ship_entry(tmp_path, tool, unattended):
     # The ask-first Codex sandbox refuses the write before the policy does.
     refused = {
         "claude": ("has been denied",),
-        "codex": ("permission denied", "read-only file system"),
+        "codex": ("permission denied", "read-only file system", "operation not permitted"),
     }
     assert any(reason in output.lower() for reason in refused[tool]), output

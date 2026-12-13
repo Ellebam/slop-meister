@@ -25,6 +25,7 @@ from slopmeister.launch import (
     closure,
     command,
     confirm,
+    confirm_late,
     issue,
     kickoff,
     native_check,
@@ -51,7 +52,11 @@ def _validate(argv: Sequence[str], worktree_file: str = "") -> Launch:
     """Everything is validated before the target is touched."""
     launch = arguments.parse(list(argv))
     arguments.check_basics(launch)
-    return _reload_target(launch) if launch.reload else _launch_target(launch, argv, worktree_file)
+    if launch.reload:
+        return _reload_target(launch)
+    if launch.confirm:
+        return _confirm_target(launch)
+    return _launch_target(launch, argv, worktree_file)
 
 
 def _admit_tool(launch: Launch) -> None:
@@ -91,6 +96,8 @@ def _validate_claim_and_kickoff(launch: Launch, argv: Sequence[str], worktree_fi
 
 def _launch_target(launch: Launch, argv: Sequence[str], worktree_file: str) -> Launch:
     override.admit(launch)
+    if not launch.abandon:
+        confirm.wait_budget(launch, confirm.TRANSCRIPT_POLL)
     arguments.check_model(launch)
     target.policy(launch)
     arguments.check_tool_arguments(launch)
@@ -120,6 +127,16 @@ def _reload_target(launch: Launch) -> Launch:
     target.declaration(launch)
     target.repository(launch)
     target.rendered(launch)
+    return launch
+
+
+def _confirm_target(launch: Launch) -> Launch:
+    """Late confirmation launches, claims and modifies no workspace files."""
+    arguments.check_confirm(launch)
+    confirm.wait_budget(launch, confirm.TRANSCRIPT_POLL)
+    target.policy(launch)
+    target.declaration(launch)
+    target.repository(launch)
     return launch
 
 
@@ -299,17 +316,29 @@ def _deliver_open(launch: Launch) -> None:
     _finish_delivery(launch, delivery)
 
 
-def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
+def _non_launch_mode(launch: Launch) -> bool:
     if launch.reload:
         workspace.reload(launch)
+        return True
+    if launch.confirm:
+        delivery = confirm_late.late(launch)
+        if delivery is not None:
+            report.confirm_identity(launch, delivery)
+            confirm_late.receipt(launch, delivery)
+        return True
+    if launch.abandon:
+        launch.state_dir.mkdir(parents=True, exist_ok=True)
+        workspace.adopt(launch)
+        issue.abandon(launch, closure.close)
+        return True
+    return False
+
+
+def _launch(launch: Launch, prepared: Prepared | None = None) -> None:
+    if _non_launch_mode(launch):
         return
     if not launch.redispatch:
         launch.state_dir.mkdir(parents=True, exist_ok=True)
-    if launch.abandon:
-        workspace.adopt(launch)
-        issue.abandon(launch, closure.close)
-        return
-    if not launch.redispatch:
         # A launch that fails while it prepares must leave no earlier session's Run to adopt.
         launch.run_file.unlink(missing_ok=True)
     _prepare(launch)
@@ -360,7 +389,8 @@ def run(
 
 
 def main(argv: Sequence[str]) -> int:
-    # A reload runs on the session's own host, so its parser refuses --host before any SSH.
-    reload = "--reload" in argv[: argv.index("--")] if "--" in argv else "--reload" in argv
-    code = None if reload else remote.launch(argv, ["plot-session"])
+    # Reload and confirm run on the session's own host, so their parser refuses --host before SSH.
+    head = argv[: argv.index("--")] if "--" in argv else argv
+    local_only = "--reload" in head or "--confirm" in head
+    code = None if local_only else remote.launch(argv, ["plot-session"])
     return run(argv)[0] if code is None else code

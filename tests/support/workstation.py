@@ -24,7 +24,11 @@ def machine(tmp_path: Path, bots: tuple[str, ...] = manifest.BOT_NAMES) -> tuple
     for name in bots:
         (home / manifest.BOTS / name).mkdir(parents=True)
         (home / manifest.BOTS / name / manifest.BOT_RECORD).write_text("{}\n")
-    fake_binary(bin_dir, "launchctl", f'echo "$*" >> {tmp_path}/launchctl.log')
+    fake_binary(
+        bin_dir,
+        "launchctl",
+        f'echo "$*" >> {tmp_path}/launchctl.log\n[ "$1" = print ] && exit 113\nexit 0',
+    )
     fake_binary(bin_dir, "osacompile", BUILD)
     for name in ("systemctl", "loginctl"):
         fake_binary(bin_dir, name, f'echo "{name} $*" >> {tmp_path}/service.log')

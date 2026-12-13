@@ -31,7 +31,7 @@ curl -fsSL https://chatgpt.com/codex/install.sh | sh
 
 Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshenv` once, preserving other settings (the launcher uses a zsh login shell). On macOS, also prepend `$(brew --prefix python@3.14)/libexec/bin`. Verify `python3 --version`, `task --version`, `uv --version`, `~/.local/bin/claude --version` and `~/.local/bin/codex --version` in a fresh terminal.
 
-The operator signs in through `claude auth login`, `~/.local/bin/codex login` and `gh auth login` and completes workspace trust prompts. GitLab users follow `docs/gitlab.md` (`~/.config/slopmeister/glab.env` mode `0600`, then `task glab:login`). Inspect Git identity and let the operator set name and email if missing. Never copy another user's identity or report an untested login as working.
+The operator signs in through `claude auth login`, `~/.local/bin/codex login` and `gh auth login`, and runs `claude` once so its one-time theme and security prompts finish before the first worker launch. Complete workspace trust prompts. GitLab users follow `docs/gitlab.md` (`~/.config/slopmeister/glab.env` mode `0600`, then `task glab:login`). Inspect Git identity and let the operator set name and email if missing. Never copy another user's identity or report an untested login as working.
 
 ## Clone and check
 
@@ -54,7 +54,9 @@ Run `bin/slopmeister workstation doctor --vault <absolute-vault>`. Before agent 
 
 ## Install the chosen home entries
 
-Read `docs/home-install.md` and follow it in full. It owns the entry names, the optional groups, the central policy install and the memory switch-off.
+Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `task home:install -- <group-or-entry>`, `task home:install -- --all`, `task vault:init -- <vault>` or updates. Groups are `core`, `policy`, `bots`, `services` and `orca` (macOS only, needs Orca open, others do not).
+
+The `session-permissions` row shows effective Claude and Codex modes, denies and hook trust. `context-meter` is optional for compaction-count redispatch, while manual `--redispatch` works without it.
 
 ## Secrets and optional Linux services
 

@@ -308,7 +308,9 @@ def test_missing_browser_meter_and_tokens_are_optional(browser, tmp_path):
         reader.parent.mkdir(parents=True)
         assert prerequisites.context_meter(tmp_path).status == "problem"
         reader.touch()
-        assert prerequisites.context_meter(tmp_path).status == "ok"
+        present = prerequisites.context_meter(tmp_path)
+        assert present.status == "ok"
+        assert "automatic compaction-count redispatch available" in present.evidence
         assert prerequisites.meter.reader(tmp_path) == reader
         shutil.rmtree(tmp_path / folder / prerequisites.meter.PLUGIN)
 
@@ -316,7 +318,13 @@ def test_missing_browser_meter_and_tokens_are_optional(browser, tmp_path):
 def test_linux_reports_the_meter_without_the_mac_power_row(tmp_path, monkeypatch):
     monkeypatch.setattr(prerequisites.paths, "platform", lambda: "linux")
     ok = prerequisites.Result("stub", "ok", "", "none")
-    for name in ("git_identity", "git_signing", "op_tokens", "agent_browser"):
+    for name in (
+        "git_identity",
+        "git_signing",
+        "op_tokens",
+        "agent_browser",
+        "session_permissions",
+    ):
         monkeypatch.setattr(prerequisites, name, lambda *_: ok)
     found = [row.name for row in prerequisites.rows(tmp_path)]
     assert "context-meter" in found and "power:sleep" not in found

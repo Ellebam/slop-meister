@@ -71,3 +71,14 @@ def test_only_screenshots_may_take_a_request_past_the_text_limit(tmp_path):
             board_service.reply_to(config, _line(request))
     with pytest.raises(board_store.Refused, match="oversized"):
         board_service.reply_to(config, b"x" * (board_service.MAX_POST + 1) + b"\n")
+
+
+def test_peer_server_verify_request_fails_closed_without_so_peercred(monkeypatch):
+    """Bug: Darwin lacks socket.SO_PEERCRED, so verify_request must fail closed cleanly."""
+    import socket
+    from unittest.mock import Mock
+
+    server = object.__new__(board_service.PeerServer)
+    server.uid = 1000
+    monkeypatch.delattr(board_service.socket, "SO_PEERCRED", raising=False)
+    assert server.verify_request(Mock(spec=socket.socket), None) is False

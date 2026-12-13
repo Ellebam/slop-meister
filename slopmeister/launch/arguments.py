@@ -7,13 +7,15 @@ import re
 import tomllib
 import uuid
 
+from slopmeister.launch import confirm
 from slopmeister.launch.model import Launch, Stop, die, plain
 from slopmeister.session import prompt_record
 from slopmeister.session.remote_ssh import ALIAS as SESSION_NAME
 
 USAGE = (
     "usage: slopmeister plot-session [<repo-path>] <plot> <name> "
-    "[--redispatch [--resume <session-id>] | --reload | --abandon --handoff <path>] [--directory] "
+    "[--redispatch [--resume <session-id>] | --reload | --confirm | --abandon --handoff <path>] "
+    "[--directory] [--confirm-timeout <seconds>] "
     "[--weekly-update | --weekly-housekeeping] "
     "[--proof-for <name>] [--managed-by [<env>:]bot:<name>] "
     "[--tool claude|codex|opencode|agy] "
@@ -108,8 +110,22 @@ def _tier(launch: Launch, args: list[str]) -> int:
     return 3
 
 
-# Options that take more than one value report their own width.
-WIDE = {"--repository": _repository, "--push-branch": _repository, "--tier": _tier}
+def _confirm_timeout(launch: Launch, args: list[str]) -> int:
+    if launch.confirm_timeout is not None:
+        raise die("--confirm-timeout may be supplied only once")
+    launch.confirm_timeout = confirm.parse_wait(_value(args), "--confirm-timeout")
+    return 2
+
+
+def _tool(launch: Launch, args: list[str]) -> int:
+    launch.tool, launch.tool_set = _value(args), True
+    return 2
+
+
+WIDE = {
+    "--repository": _repository, "--push-branch": _repository, "--tier": _tier,
+    "--confirm-timeout": _confirm_timeout, "--tool": _tool,
+}  # fmt: skip
 
 
 def _option(launch: Launch, args: list[str]) -> int:
@@ -119,7 +135,7 @@ def _option(launch: Launch, args: list[str]) -> int:
     if flag == "--directory":
         launch.directory_requested = True
         return 1
-    if flag in ("--redispatch", "--reload", "--abandon", "--weekly-update",
+    if flag in ("--redispatch", "--reload", "--confirm", "--abandon", "--weekly-update",
                 "--weekly-housekeeping"):  # fmt: skip
         setattr(launch, flag[2:].replace("-", "_"), True)
         return 1
@@ -129,7 +145,7 @@ def _option(launch: Launch, args: list[str]) -> int:
         launch.proof_for = _value(args)
         if not launch.proof_for:
             raise die("--proof-for needs a name, an empty owner would launch an ordinary session")
-    elif flag in ("--handoff", "--tool", "--note", "--managed-by", "--kind", "--resume"):
+    elif flag in ("--handoff", "--note", "--managed-by", "--kind", "--resume"):
         setattr(launch, flag[2:].replace("-", "_"), _value(args))
     else:
         _issue(launch, flag, args)
@@ -317,6 +333,8 @@ def check_sources(launch: Launch) -> None:
         raise die("issue association and --note are exclusive")
     if launch.abandon and (launch.redispatch or not launch.handoff):
         raise die("--abandon requires --handoff and excludes --redispatch")
+    if launch.abandon and launch.confirm_timeout is not None:
+        raise die("--confirm-timeout cannot be combined with --abandon")
     if launch.handoff and not launch.abandon:
         raise die("--handoff requires --abandon")
     # Its auto-mode exception is Claude's, and a directory session cannot ship the batch.
@@ -332,19 +350,28 @@ def check_sources(launch: Launch) -> None:
     check_resume(launch)
 
 
+def _mode_extras(launch: Launch) -> bool:
+    return any((
+        launch.redispatch, launch.abandon, launch.weekly_update, launch.weekly_housekeeping,
+        launch.proof_for, launch.managed_by, launch.issue_id, launch.note, launch.handoff,
+        launch.model_set, launch.kind, launch.tier, launch.repositories, launch.push_branches,
+        launch.extra, launch.tool_set, launch.tool != "claude", launch.resume is not None,
+    ))  # fmt: skip
+
+
 def check_reload(launch: Launch) -> None:
-    """A reload keeps the launch role and task state, so it takes nothing a launch would set."""
-    chosen = (
-        launch.redispatch or launch.abandon or launch.weekly_update
-        or launch.weekly_housekeeping or launch.proof_for or launch.managed_by or launch.issue_id
-        or launch.note or launch.handoff or launch.model_set or launch.kind or launch.tier
-        or launch.repositories or launch.push_branches or launch.extra or launch.tool != "claude"
-        or launch.resume is not None
-    )  # fmt: skip
-    if chosen:
+    if _mode_extras(launch) or launch.confirm or launch.confirm_timeout is not None:
         raise die(
             "--reload takes only the repository path, plot and name, the session keeps its "
             "launch role"
+        )
+
+
+def check_confirm(launch: Launch) -> None:
+    if _mode_extras(launch) or launch.reload:
+        raise die(
+            "--confirm takes only the repository path, plot, name, optional --directory and "
+            "optional --confirm-timeout"
         )
 
 
@@ -353,8 +380,7 @@ def check_proof(launch: Launch) -> None:
         raise die(
             "a managed worker is a plain worker, --managed-by excludes --abandon and --proof-for"
         )
-    # Only an Orca bot manages a worker. An optional paired Orca environment comes first, so a bot
-    # on another host is named. Orca reserves `local` for this host and `bot` for an Orca bot.
+    # Only an Orca bot manages a worker; an optional paired environment prefix names another host.
     if launch.managed_by and not prompt_record.parse_route(launch.managed_by, allow_display=True):
         raise die(
             f"--managed-by '{launch.managed_by}' must match bot:<name-or-id>, optionally after a "

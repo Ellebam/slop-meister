@@ -77,8 +77,12 @@ def _diff(home: Path) -> int:
 
 def _install(home: Path, names: list[str], everything: bool) -> int:
     if not names and not everything:
-        print("name the entries to install, or pass --all:")
-        print("\n".join(f"  {item.status}: {item.name}" for item in state.pending(home)))
+        pending = {item.name for item in state.pending(home)}
+        print("name groups or entries to install, or pass --all:")
+        for group, members in manifest.groups().items():
+            count = sum(1 for member in members if member in pending)
+            print(f"  {group}: {count} pending ({len(members)} total)")
+        print("example: task home:install -- core policy  (run task home:diff for file details)")
         return EXIT_USAGE
     chosen = set(manifest.names()) - manifest.METER_ENTRIES if everything else install.select(names)
     install.install(home, chosen)

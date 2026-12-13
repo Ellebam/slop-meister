@@ -6,47 +6,14 @@ The [host meter](host-meter.md) is optional. Only its named install enables or u
 
 The workstation procedure follows this page at its home install step.
 
-Run `task home:diff`. Read the current entry names in `slopmeister/workstation/manifest.py`. Prepare `task home:install -- <entry>...` with the common runtime entries and the chosen platform entries. Use explicit names so declined integrations stay off. Do not use the no-argument form or `--all` during selective onboarding. The installer backs up replacements.
+Run `task home:diff`. Install by named group (`core`, `policy`, `bots`, `services` and `orca` on macOS) or by explicit entry names from `slopmeister/workstation/manifest.py`, so declined integrations stay off. The installer backs up replacements, reports what changed and what stayed unchanged (keeping custom bots without job files intact), and writes nothing on a second run.
 
 Run `task home:install -- .slopmeister/checkout` from your main checkout to repair the link after a move. A fresh install creates the link automatically. An install from a task worktree links the main checkout. If a file or directory occupies the link location, the installer stops and leaves it in place.
 
-Install the common entries together so the Codex hooks have their command and Python modules. If you select the hooks separately, include each runtime entry the installer reports as missing. The common install includes agent instructions, hooks, the Codex context setting, vault runtime, masked `op` runtime and the [Orca bot](orca.md#bots) homes, which wait for Orca to create each bot. Repeat the selected install after creation. [Save bot edits](../src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot) before upgrading.
+Install `core` and `policy` together so the Codex hooks have their command and Python modules (selecting `.codex/hooks.json` separately requires its runtime entries). Add `bots` after Orca creates each [Orca bot](orca.md#bots) folder, and repeat `bots` after creating new bots. [Save bot edits](../src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot) before upgrading.
 
 ```bash
-task home:install -- \
-  .claude/CLAUDE.md .codex/AGENTS.md .gemini/AGENTS.md .codex/config.toml \
-  .claude/skill-tracker-hook.sh .claude/skill-tracker-tool-hook.sh \
-  .claude/statusline-command.sh .claude/notes-after-compaction.sh .claude/bot-housekeeping-hook.sh \
-  .vault-git/bin/vaultgit .vault-git/bin/vault-lock.py \
-  .vault-git/bin/slopmeister-vault .local/bin/slopmeister-vault \
-  .local/bin/op .local/bin/slopmeister-prompt .codex/hooks.json \
-  .gemini/config/hooks.json \
-  .local/lib/slopmeister-op/slopmeister/session/prompt_record.py \
-  .local/lib/slopmeister-op/slopmeister/session/prompt_signal.py \
-  .local/lib/slopmeister-op/slopmeister/session/memory_guard.py \
-  .local/lib/slopmeister-op/slopmeister/session/agy_guard.py \
-  .local/lib/slopmeister-op/slopmeister/__init__.py \
-  .local/lib/slopmeister-op/slopmeister/session/__init__.py \
-  .local/lib/slopmeister-op/slopmeister/session/secret_run.py \
-  .local/lib/slopmeister-op/slopmeister/session/secret_env.py \
-  .local/lib/slopmeister-op/slopmeister/session/secret_tier.py \
-  .local/lib/slopmeister-op/slopmeister/session/secret_approval.py \
-  .local/lib/slopmeister-op/slopmeister/session/secret_metadata.py \
-  .local/lib/slopmeister-op/slopmeister/session/launch_identity.py \
-  .vault-git/lib/slopmeister_vault/__init__.py \
-  .vault-git/lib/slopmeister_vault/__main__.py \
-  .vault-git/lib/slopmeister_vault/repository.py \
-  .vault-git/lib/slopmeister_vault/environment.py \
-  .vault-git/lib/slopmeister_vault/initialization.py \
-  .vault-git/lib/slopmeister_vault/links.py \
-  .vault-git/lib/slopmeister_vault/lint.py \
-  .vault-git/lib/slopmeister_vault/conflicts.py \
-  .vault-git/lib/slopmeister_vault/obsidian.py \
-  .vault-git/lib/slopmeister_vault/exclude \
-  .orca/bots/dispatcher/SOUL.md .orca/bots/dispatcher/.claude/settings.json \
-  .orca/bots/lead/SOUL.md .orca/bots/lead/.claude/settings.json \
-  .orca/bots/dispatcher/.claude/service-actions \
-  .orca/bots/lead/.claude/service-actions
+task home:install -- core policy bots
 ```
 
 Add these groups only at their setup step through the same named-entry command. Paths are relative to the home directory.

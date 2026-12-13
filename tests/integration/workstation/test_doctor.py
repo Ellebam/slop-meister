@@ -80,6 +80,7 @@ def test_machine_reports_every_requirement_and_missing_grove_setup(tmp_path):
             "op:tokens",
             "agent-browser",
             "checkout",
+            "session-permissions",
             "context-meter",
             "power:sleep",
         }

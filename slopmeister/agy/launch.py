@@ -243,11 +243,11 @@ def _root() -> Path:
     return native.store(Path.home())
 
 
-def confirm(launch: Launch, delivery: Delivery, marker: float) -> None:
+def confirm(launch: Launch, delivery: Delivery, marker: float, wait: int = SESSION_POLL) -> None:
     last = "no agy conversation read yet"
-    for wait in (0.0, *model.poll_steps(SESSION_POLL)):
-        if wait:
-            model.pause(wait)
+    for step in (0.0, *model.poll_steps(wait)):
+        if step:
+            model.pause(step)
         try:
             found = native.find(_root(), launch.wt, launch.kickoff, marker)
         except native.Blocked as blocked:
@@ -259,8 +259,8 @@ def confirm(launch: Launch, delivery: Delivery, marker: float) -> None:
     raise Stop(
         1,
         f"plot-session: process {delivery.pid} is live in {launch.wt} but its kickoff is not "
-        f"proven after {SESSION_POLL}s: {last}\nNever relaunch over the live process, inspect "
-        "it in its Orca terminal",
+        f"proven after {wait}s: {last}\nNever relaunch over the live process, inspect "
+        "it in its Orca terminal, then confirm it with --confirm once it starts.",
     )
 
 

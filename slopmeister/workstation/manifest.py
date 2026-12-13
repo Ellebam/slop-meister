@@ -236,3 +236,26 @@ def names() -> tuple[str, ...]:
         *bot_reads.names(),
         *mac_only(),
     )
+
+
+def groups() -> dict[str, tuple[str, ...]]:
+    """Named install groups that partition every entry in `names()` cleanly."""
+    all_names = names()
+    policy = (CODEX_CONFIG, codex_hooks.NAME, agy_hooks.NAME, *rules.NAMES)
+    bots = (
+        *(entry.destination for entry in entries() if entry.destination.startswith(f"{BOTS}/")),
+        *bot_reads.names(),
+    )
+    orca_group = (orca.NAME,) if paths.platform() == "darwin" else ()
+    service_entries = (
+        ".vault-git/bin/vault-commit.sh",
+        f"{VAULT_REPOSITORY}/info/exclude",
+        *(entry.destination for entry in SERVICES[paths.platform()]),
+        *((APPLET,) if paths.platform() == "darwin" else ()),
+    )
+    assigned = set(policy) | set(bots) | set(orca_group) | set(service_entries)
+    core = tuple(name for name in all_names if name not in assigned)
+    found = {"core": core, "policy": policy, "bots": bots, "services": service_entries}
+    if orca_group:
+        found["orca"] = orca_group
+    return found
