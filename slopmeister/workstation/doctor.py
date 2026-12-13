@@ -12,7 +12,7 @@ from slopmeister import paths
 from slopmeister.errors import SlopmeisterError
 from slopmeister.session import bloom, remote_ssh
 from slopmeister.session.service_actions import runtime
-from slopmeister.workstation import host, manifest, memory, orca, prerequisites, state
+from slopmeister.workstation import checkout, host, manifest, memory, orca, prerequisites, state
 from slopmeister.workstation.host import INSTALL, Result
 
 TOOLS = (
@@ -153,6 +153,17 @@ def _orca() -> list[Result]:
     return [found, Result("orca:hooks", status, hooks, ORCA_FIX.get(hooks, "none"))]
 
 
+def _checkout(home: Path) -> Result:
+    """Delivered text, hooks, services and remote launches all reach this repository through it."""
+    link = home / checkout.NAME
+    fix = f"ask the operator, then run task home:install -- {checkout.NAME}"
+    if checkout.usable(link):
+        return Result("checkout", "ok", f"~/{checkout.NAME} leads to {link.resolve()}", "none")
+    found = f"leads to no checkout: {link.readlink()}" if link.is_symlink() else "is no link"
+    evidence = f"~/{checkout.NAME} {found if os.path.lexists(link) else 'is missing'}"
+    return Result("checkout", "problem", evidence, fix)
+
+
 def _home_install(home: Path, optional: set[str]) -> Result:
     items = [item for item in state.items(home) if item.name not in optional]
     pending = [f"{item.status}: {item.name}" for item in items if item.pending]
@@ -284,7 +295,7 @@ def _grove(home: Path) -> Result:
         return Result("grove", "ok", f"Mac Grove {prerequisites.NOT_SET_UP}", "none")
     try:
         config = bloom._config(settings)
-        remote_ssh.argv(home, config.get("host"), "")
+        remote_ssh.argv(home, config.get("host", ""), "")
     except OSError, ValueError:
         return Result("grove", "problem", "Mac Grove setup missing or invalid", bloom.MAC_SETUP)
     return Result("grove", "ok", "Mac settings and SSH alias valid; network not checked", "none")
@@ -314,6 +325,7 @@ def doctor(home: Path, vault_arg: str | None = None) -> list[Result]:
         _service_actions(),
         *([_grove(home)] if paths.platform() == "darwin" else []),
         *_orca(),
+        _checkout(home),
         _home_install(home, optional),
         _bots(home),
         _disk(home),

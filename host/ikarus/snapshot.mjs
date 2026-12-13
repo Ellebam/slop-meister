@@ -5,8 +5,9 @@ import {randomUUID, createHash} from 'node:crypto';
 
 export const SNAPSHOT_LIMIT = 512 * 1024;
 // Version 2 adds the kinds model call, subagent and tool and the token count. A collector of another version is refused.
-export const SNAPSHOT_VERSION = 2, TOKEN_LIMIT = 1e9;
-export const programNames=new Set(['bash','zsh','sh','node','python','python3','go','git','task','rg','cat','sed','ssh','curl','gh','op','npm','uv']);
+export const SNAPSHOT_VERSION = 2, TOKEN_LIMIT = 1e9, TOKEN_TOTAL_LIMIT = 1e12;
+const TOKEN_TOOLS = ['claude', 'codex', 'antigravity'];
+export const programNames=new Set(['bash','zsh','sh','node','python','python3','go','git','task','rg','cat','sed','ssh','curl','gh','op','npm','uv','slopmeister','claude','codex','agy','pytest']);
 // The stages of a task in their order, as the Slopmeister timing reading names them.
 export const STAGES = ['resume', 'frame', 'answer', 'plan-review', 'implement', 'proof', 'test-guide', 'tester', 'ship',
   'diff-review', 'fix-pass', 'accept', 'finalize'];
@@ -18,7 +19,7 @@ const sessionName = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-
 const word = (value, list) => list.includes(value) ? value : '';
 const TIME_LIMIT = 1e11, ROUND_LIMIT = 1000;
 // How many earlier sessions an expected finish rests on. The timing reading reads at most this many records.
-export const SAMPLE_LIMIT = 10000;
+export const SAMPLE_LIMIT = 10000, TODO_LIMIT = 200;
 export const messageTypes=new Set(['status','dispatch','worker_done','merge_ready','escalation','handoff','decision_gate','question','heartbeat','launch','dispatch-request','plan-answer','pull-request','finished','done']);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const label = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200) : '';
@@ -54,10 +55,16 @@ export const iconRevision = value => createHash('sha256').update(value, 'base64'
 const rows = (value, maximum) => { if (!Array.isArray(value) || value.length > maximum) throw Error('Snapshot row limit'); return value; };
 const whole = (value, maximum) => Number.isSafeInteger(value) && value >= 0 && value <= maximum ? value : null;
 const number = (value, maximum = Number.MAX_SAFE_INTEGER) => Number.isFinite(value) && value >= 0 && value <= maximum ? value : null;
+const tokenUseOf = value => {
+  if (!object(value)) return null;
+  const out = {};
+  for (const key of TOKEN_TOOLS) { const n = whole(value[key], TOKEN_TOTAL_LIMIT); if (n !== null && n > 0) out[key] = n; }
+  return Object.keys(out).length ? out : null;
+};
 // The tasks a host harvested in the last day. A task the viewer cannot read makes the whole list unavailable, so a dropped task never reads as less work.
 // A name or project Slopmeister withheld stays null; an empty project means no repository.
 const finishedTask = task => {
-  if (!object(task) || !['Claude Code', 'Codex'].includes(task.tool) || whole(task.start, TIME_LIMIT) === null || whole(task.end, TIME_LIMIT) === null ||
+  if (!object(task) || !['Claude Code', 'Codex', 'Antigravity'].includes(task.tool) || whole(task.start, TIME_LIMIT) === null || whole(task.end, TIME_LIMIT) === null ||
     task.end < task.start || whole(task.seconds, TIME_LIMIT) === null || (task.name !== null && !sessionName(task.name)) ||
     (task.project !== null && task.project !== '' && !sessionName(task.project))) return null;
   return {name: task.name, tool: task.tool, project: task.project, start: task.start, end: task.end, seconds: task.seconds, earlier: task.earlier === true};
@@ -80,16 +87,22 @@ export function validateSnapshot(input, host, {allowIconRef = false} = {}) {
     const isBot = session.id?.startsWith(host + ':bot:');
     const iconFields = isBot && isIcon(session.icon) ? {icon: session.icon, iconRevision: iconRevision(session.icon)}
       : isBot && allowIconRef && !Object.hasOwn(session, 'icon') && isIconRevision(session.iconRevision) ? {iconRevision: session.iconRevision} : {};
+    const todoTotal = whole(session.todoTotal, TODO_LIMIT), todoDone = whole(session.todoDone, TODO_LIMIT);
+    const hasTodo = todoTotal !== null && todoTotal > 0 && todoDone !== null && todoDone <= todoTotal;
+    const tokenUse = tokenUseOf(session.tokenUse);
     return {id: prefix(session.id), host, ...Object.fromEntries(['name', 'tool', 'role', 'status', 'plot', 'mode', 'model', 'metadata']
       .map(key => [key, label(session[key])])), workspaceId: id(session.workspaceId), projectId: id(session.projectId), plotId: id(session.plotId),
       // Where the session stands in its task, who manages it and whether its turn is open. A value outside the fixed lists and bounds reads unknown.
       stage: word(session.stage, STAGES), stepStartedAt: whole(session.stepStartedAt, TIME_LIMIT), expectedFinishAt: whole(session.expectedFinishAt, TIME_LIMIT),
       rounds: whole(session.rounds, ROUND_LIMIT), startedAt: whole(session.startedAt, TIME_LIMIT), estimateSessions: whole(session.estimateSessions, SAMPLE_LIMIT),
+      stepUsualSeconds: whole(session.stepUsualSeconds, TIME_LIMIT), stepUsualSessions: whole(session.stepUsualSessions, SAMPLE_LIMIT),
+      todoDone: hasTodo ? todoDone : null, todoTotal: hasTodo ? todoTotal : null,
       manager: sessionName(session.manager), managerHost: isHost(session.managerHost) ? session.managerHost : '',
       turn: word(session.turn, ['open', 'quiet', 'ended', 'asks', 'approval']),
       ...iconFields,
       // A bot has no turn. The time of its last chat activity, in seconds, says whether it works.
-      ...(isBot && whole(session.activeAt, TIME_LIMIT) ? {activeAt: whole(session.activeAt, TIME_LIMIT)} : {})};
+      ...(isBot && whole(session.activeAt, TIME_LIMIT) ? {activeAt: whole(session.activeAt, TIME_LIMIT)} : {}),
+      ...(tokenUse ? {tokenUse} : {})};
   });
   const contexts = rows(input.contexts, 200).map(context => {
     if (!object(context) || !['workspace', 'project', 'plot', 'vault', 'tool'].includes(context.kind)) throw Error('Invalid context');
@@ -102,12 +115,13 @@ export function validateSnapshot(input, host, {allowIconRef = false} = {}) {
     return {id: prefix(event.id), sourceId: id(event.sourceId) || id(event.id), host, sender: prefix(event.sender), receiver,
       kind: event.kind, subject: event.kind[0].toUpperCase() + event.kind.slice(1),program:programNames.has(event.program)?event.program:null,
       exitCode:Number.isInteger(event.exitCode)&&event.exitCode>=0&&event.exitCode<=255?event.exitCode:null,
-      rawType: messageTypes.has(event.rawType)||['CommandExecution','FileChange','Extension','tool_use','tool_result','usage','token_count'].includes(event.rawType)?event.rawType:'unreported',
+      rawType: messageTypes.has(event.rawType)||['CommandExecution','FileChange','Extension','tool_use','tool_result','usage','token_count','planner_response','process'].includes(event.rawType)?event.rawType:'unreported',
       status: statuses.has(event.status) ? event.status : 'reported', time: stamp(event.time), observedAt: stamp(event.observedAt),
       step: event.kind === 'command' && stepNames.has(event.step) ? event.step : null, github: event.kind === 'command' && event.github === true,
       fileClass: ['file read', 'file edit'].includes(event.kind) && fileClasses.has(event.fileClass) ? event.fileClass : null,
       reason: event.kind === 'session end' && event.reason === 'harvest' ? 'harvest' : null,
       tokens: event.kind === 'model call' ? number(Number.isInteger(event.tokens) ? event.tokens : null, TOKEN_LIMIT) : null,
+      ...(event.kind === 'model call' && modelName(event.model) ? {model: modelName(event.model)} : {}),
       provenance:event.kind.startsWith('session ')?'Terminal inventory compared with the one before; why a session ended is not observed':event.kind==='model call'?'Native usage record; token count only, private payload omitted':event.kind==='vault read'&&event.rawType==='CommandExecution'?'Runtime read classification in an executed command; file-level outcome unavailable, private payload omitted':event.kind === 'message' || ['dispatch', 'plan answer', 'request', 'finished', 'pull request', 'launch'].includes(event.kind)
         ? 'Orca message metadata; reported event, not independent outcome proof'
         : 'Typed native event; reported status, private payload omitted'};

@@ -4,12 +4,12 @@ import {mkdtemp, writeFile, readFile, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import {readProgress, parseProgress, INTERVAL, OUTPUT_LIMIT, ROW_LIMIT, DEADLINE} from './progress.mjs';
+import {readProgress, parseProgress, parseFinished, finishedFor, INTERVAL, OUTPUT_LIMIT, ROW_LIMIT, DEADLINE} from './progress.mjs';
 import {runCollector} from './collect.mjs';
 import {validateSnapshot} from './snapshot.mjs';
 
 const row = (name, extra = {}) => JSON.stringify({name, tool: 'claude', state: 'known', stage: 'implement', step_started_at: 1794000000,
-  expected_finish_at: 1794003600, extra_rounds: 0, started_at: 1793990000, estimate_sessions: 6, manager: null, manager_host: null, session: 'PRIVATE_CANARY', plot: 'PRIVATE_CANARY', ...extra});
+  expected_finish_at: 1794003600, extra_rounds: 0, started_at: 1793990000, estimate_sessions: 6, step_usual_seconds: 1800, step_usual_sessions: 6, manager: null, manager_host: null, session: 'PRIVATE_CANARY', plot: 'PRIVATE_CANARY', ...extra});
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test('session starts and ends retain other stages, while a rebound identity alone becomes unknown', {timeout: 3000}, async t => {
@@ -84,15 +84,15 @@ async function program(root, body) {
 test('a reading gives checked rows, serves one minute and never passes on a field it does not know', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-progress-')));
   try {
-    const lines = [row('worker-1', {manager: 'lead', manager_host: 'mac'}), row('worker-2', {stage: 'invented', expected_finish_at: 'soon', extra_rounds: -1, started_at: 1e11 + 1, estimate_sessions: 10001, manager: '../x', manager_host: '../elsewhere'}),
+    const lines = [row('worker-1', {manager: 'lead', manager_host: 'mac'}), row('worker-2', {stage: 'invented', expected_finish_at: 'soon', extra_rounds: -1, started_at: 1e11 + 1, estimate_sessions: 10001, step_usual_seconds: -5, step_usual_sessions: 10001, manager: '../x', manager_host: '../elsewhere'}),
       row('twin'), row('twin', {stage: 'ship'}), row('twin', {tool: 'codex', state: 'unknown', stage: null}), row(null, {tool: 'codex', stage: 'plan-review'})];
     const good = await program(root, `[ "$1" = spine-timing ] && [ "$2" = --live ] || exit 2\ncat <<'EOF'\n${lines.join('\n')}\nEOF`);
     const first = await readProgress(null, {program: good, now: 1000});
     assert.equal(first.status, 'read');
     assert.deepEqual(first.rows, [
-      {name: 'worker-1', tool: 'claude', state: 'known', stage: 'implement', stepStartedAt: 1794000000, expectedFinishAt: 1794003600, extraRounds: 0, startedAt: 1793990000, estimateSessions: 6, manager: 'lead', managerHost: 'mac'},
-      {name: 'worker-2', tool: 'claude', state: 'unknown', stage: null, stepStartedAt: 1794000000, expectedFinishAt: null, extraRounds: null, startedAt: null, estimateSessions: null, manager: null, managerHost: null},
-      {name: 'twin', tool: 'codex', state: 'unknown', stage: null, stepStartedAt: 1794000000, expectedFinishAt: 1794003600, extraRounds: 0, startedAt: 1793990000, estimateSessions: 6, manager: null, managerHost: null}]);
+      {name: 'worker-1', tool: 'claude', state: 'known', stage: 'implement', stepStartedAt: 1794000000, expectedFinishAt: 1794003600, extraRounds: 0, startedAt: 1793990000, estimateSessions: 6, stepUsualSeconds: 1800, stepUsualSessions: 6, manager: 'lead', managerHost: 'mac'},
+      {name: 'worker-2', tool: 'claude', state: 'unknown', stage: null, stepStartedAt: 1794000000, expectedFinishAt: null, extraRounds: null, startedAt: null, estimateSessions: null, stepUsualSeconds: null, stepUsualSessions: null, manager: null, managerHost: null},
+      {name: 'twin', tool: 'codex', state: 'unknown', stage: null, stepStartedAt: 1794000000, expectedFinishAt: 1794003600, extraRounds: 0, startedAt: 1793990000, estimateSessions: 6, stepUsualSeconds: 1800, stepUsualSessions: 6, manager: null, managerHost: null}]);
     assert.ok(!JSON.stringify(first).includes('PRIVATE_CANARY'));
     const never = () => assert.fail('A cached reading must not run the program');
     assert.equal(await readProgress(first, {program: good, now: 1000 + INTERVAL - 1, run: never}), first);
@@ -194,4 +194,19 @@ os.execvp('sleep', ['sleep', '30'])
     for (const pid of await holders()) try { process.kill(pid, 'SIGKILL'); } catch { /* Already gone. */ }
     await rm(root, {recursive: true});
   }
+});
+
+test('identical duplicate progress rows collapse to one, agy rows are accepted, and orphaned terminals do not block private finished history', () => {
+  const same = row('worker-same', {stage: 'accept', plot: 'slopmeister'});
+  const parsed = parseProgress([same, same, row('worker-diff', {step_usual_seconds: 60}), row('worker-diff', {step_usual_seconds: 120}),
+    row('worker-agy', {tool: 'agy', stage: 'implement', plot: 'hollow'})].join('\n'));
+  assert.deepEqual(parsed.map(r => [r.tool, r.name, r.stage]), [['claude', 'worker-same', 'accept'], ['agy', 'worker-agy', 'implement']]);
+  const now = 1794005000000;
+  const hist = JSON.stringify({name: 'private session', tool: 'agy', session: 's1', repo: 'hollow', start: 1794000000, end: 1794004000,
+    stages: {implement: {model: 120}}, entered: {finalize: 1794003900}});
+  const reading = {at: now - 1000, status: 'read', tasks: parseFinished(hist, now)};
+  assert.equal(reading.tasks.length, 1);
+  assert.equal(finishedFor(reading, {inventoryComplete: true, sessions: [{status: 'connected', nativeId: 'n1', tool: 'Antigravity', name: 'w1'},
+    {status: 'orphaned', tool: 'Claude Code', name: 'unidentified terminal'}]}, now).status, 'read');
+  assert.equal(finishedFor(reading, {inventoryComplete: true, sessions: [{status: 'connected', tool: 'Claude Code', name: 'missing-id'}]}, now).status, 'unavailable');
 });

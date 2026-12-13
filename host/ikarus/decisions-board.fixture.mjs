@@ -1,19 +1,21 @@
 // Test only, never in the release list: a stand-in for the decision board and one Ikarus page beside it.
 // The stand-in speaks the data routes of Slopmeister's docs/board-data.md. It can drift from the real board, so decisions-real-board.test.mjs runs the real one.
 import http from 'node:http';
-import {mkdtemp, rm, realpath} from 'node:fs/promises';
+import {copyFile, mkdir, mkdtemp, rm, realpath, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {createServer} from './server.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
+import {releaseManifest, runtimeFiles} from './release.mjs';
 
 // One open question in the shape the board sends. All data is invented.
 export const question = (number, extra = {}) => ({number, token: 'token-' + number, run: 'run_' + String(number).padStart(6, '0'), environment: 'mac', plot: 'fixture', title: 'Question ' + number,
-  context: '', recommendation: '', options: [], input: {type: 'single'}, table: null, actions: null, approve_all: false, posted: 1796342400 + number, ...extra});
+  context: '', recommendation: '', options: [], input: {type: 'single'}, table: null, actions: null, approve_all: false, images: [], posted: 1796342400 + number, ...extra});
 
-const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const listen = (server, port = 0) => new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
 const shut = server => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); };
 
 // `origins` are the Ikarus addresses that may read and send. `requests` holds every request the board saw, `answers` the stored form body of each answered question.
@@ -26,7 +28,10 @@ export async function standInBoard(questions, origins = []) {
     const reply = (status, value, allow = true) => { res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(allow && {'Access-Control-Allow-Origin': req.headers.origin})}); res.end(JSON.stringify(value)); };
     // a refused origin learns nothing: no allow header, so the page sees a network error
     if (!origins.includes(req.headers.origin)) return reply(403, {error: 'this board answers its operator only'}, false);
-    if (req.method === 'GET' && req.url === '/api/questions') return reply(200, {device: 'mac', questions: [...open.values()].sort((a, b) => b.posted - a.posted)});
+    // The list names each screenshot without its data, and the image route gives one data at a time, as the real board does.
+    if (req.method === 'GET' && req.url === '/api/questions') return reply(200, {device: 'mac', questions: [...open.values()].sort((a, b) => b.posted - a.posted).map(q => ({...q, images: (q.images ?? []).map(({data, ...shown}) => shown)}))});
+    const shot = /^\/api\/image\/(\d+)\/(\d+)$/.exec(req.url), image = shot && open.get(Number(shot[1]))?.images?.find(i => i.position === Number(shot[2]));
+    if (req.method === 'GET' && shot) return image ? reply(200, {number: Number(shot[1]), position: image.position, type: image.type, data: image.data}) : reply(404, {error: 'no such image on an open question'});
     const match = /^\/api\/(answer|remove)\/(\d+)$/.exec(req.url);
     if (req.method !== 'POST' || !match) return reply(404, {error: 'not found'});
     const number = Number(match[2]), asked = open.get(number);
@@ -40,12 +45,24 @@ export async function standInBoard(questions, origins = []) {
   return {origin: `http://127.0.0.1:${server.address().port}`, origins, requests, answers, open, closed, refuse, stop: () => shut(server)};
 }
 
+// One installed release of this checkout for each revision. `servers` has the createServer of each one, which serves the files and the version of its own directory.
+export async function installReleases(...revisions) {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-releases-'))), servers = [];
+  for (const revision of revisions) {
+    const directory = join(parent, revision); await mkdir(directory);
+    for (const name of runtimeFiles) await copyFile(fileURLToPath(new URL(name, import.meta.url)), join(directory, name));
+    await writeFile(join(directory, 'REVISION'), revision + '\n'); await writeFile(join(directory, 'MANIFEST.json'), JSON.stringify(await releaseManifest(directory, revision)));
+    servers.push((await import(pathToFileURL(join(directory, 'server.mjs')).href)).createServer);
+  }
+  return {servers, remove: () => rm(parent, {recursive: true})};
+}
+
 export const launchBrowser = () => chromium.launch({headless: true});
 
-// The real Ikarus server with one synthetic session on `host` (plus optional `sessions` and `extraHosts`), and the Run `aliases` of the feed. Set `config.board` before `open`. `asked` holds every request the page sent to the Ikarus address.
-export async function startIkarus({host = 'mac', aliases = {}, sessions = [], contexts = [], extraHosts = [], browser = null} = {}) {
+// The real Ikarus server with one synthetic session on `host` (plus optional `sessions` and `extraHosts`), and the Run `aliases` of the feed. Set `config.board` before `open`. `asked` holds every request the page sent to the Ikarus address. `create` is the createServer of an installed release, and `swap` puts the server of another one on the same address.
+export async function startIkarus({host = 'mac', aliases = {}, sessions = [], contexts = [], extraHosts = [], browser = null, create = createServer} = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-decisions-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: '', board: ''}, asked = [], errors = [];
-  const server = createServer(() => live.value(), config, id => live.icon(id));
+  const make = from => from(() => live.value(), config, id => live.icon(id)); let server = make(create);
   await listen(server);
   config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
   await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions', sequence: 0, aliases, contexts, events: [],
@@ -57,6 +74,7 @@ export async function startIkarus({host = 'mac', aliases = {}, sessions = [], co
       host: {id: extra.host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
   }
   await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+  const swap = async from => { server.closeStreams(); await shut(server); server = make(from); await listen(server, Number(new URL(config.origin).port)); };
   let owned; const browserContexts = [];
   async function open(viewport = {width: 1440, height: 900}) {
     if (!browser) owned = browser = await launchBrowser();
@@ -71,5 +89,5 @@ export async function startIkarus({host = 'mac', aliases = {}, sessions = [], co
     return page;
   }
   const stop = async () => { for (const c of browserContexts) await c.close(); await owned?.close(); server.closeStreams(); await shut(server); await rm(directory, {recursive: true}); };
-  return {origin: config.origin, config, asked, errors, open, stop, server};
+  return {origin: config.origin, config, asked, errors, open, stop, swap, get server() { return server; }};
 }

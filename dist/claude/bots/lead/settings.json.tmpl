@@ -253,11 +253,11 @@
       "Bash(op run *)",
       "Bash(op tier-two)",
       "Bash(op tier-two *)",
-      "Bash(task --dir $HOME/dev/slop-meister plot-session -- *)",
-      "Bash(task --dir $HOME/dev/slop-meister slot:up -- *)",
-      "Bash(task --dir $HOME/dev/slop-meister slot:down -- *)",
-      "Bash(task --dir $HOME/dev/slop-meister workspace:remove -- *)",
-      "Bash($HOME/dev/slop-meister/bin/slopmeister workspace-remove *)",
+      "Bash(task --dir $HOME/.slopmeister/checkout plot-session -- *)",
+      "Bash(task --dir $HOME/.slopmeister/checkout slot:up -- *)",
+      "Bash(task --dir $HOME/.slopmeister/checkout slot:down -- *)",
+      "Bash(task --dir $HOME/.slopmeister/checkout workspace:remove -- *)",
+      "Bash($HOME/.slopmeister/checkout/bin/slopmeister workspace-remove *)",
       "Bash($HOME/.vault-git/bin/slopmeister-vault commit *)",
       "Bash($HOME/.vault-git/bin/slopmeister-vault adopt *)",
       "Bash($HOME/.vault-git/bin/vaultgit status --porcelain --untracked-files=all -- *)",
@@ -266,7 +266,7 @@
     ],
     "additionalDirectories": [
       "$HOME/.slopmeister/vault",
-      "$HOME/dev/slop-meister"
+      "$HOME/.slopmeister/checkout"
     ]
   },
   "hooks": {

@@ -178,6 +178,7 @@ def test_a_render_that_git_does_not_hold_is_never_replaced(tmp_path, git):
     home, bin_dir = machine(tmp_path, bots=())
     root = _checkout(tmp_path)
     if git == "unreadable":
+        assert workstation(home, bin_dir, "install", ".slopmeister/checkout").returncode == 0
         (root / ".git").write_text("gitdir: /nowhere\n")
     else:
         _git(root, "init", "--quiet")

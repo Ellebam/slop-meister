@@ -8,6 +8,8 @@ The workstation procedure follows this page at its home install step.
 
 Run `task home:diff`. Read the current entry names in `slopmeister/workstation/manifest.py`. Prepare `task home:install -- <entry>...` with the common runtime entries and the chosen platform entries. Use explicit names so declined integrations stay off. Do not use the no-argument form or `--all` during selective onboarding. The installer backs up replacements.
 
+Run `task home:install -- .slopmeister/checkout` from your main checkout to repair the link after a move. A fresh install creates the link automatically. An install from a task worktree links the main checkout. If a file or directory occupies the link location, the installer stops and leaves it in place.
+
 Install the common entries together so the Codex hooks have their command and Python modules. If you select the hooks separately, include each runtime entry the installer reports as missing. The common install includes agent instructions, hooks, the Codex context setting, vault runtime, masked `op` runtime and the [Orca bot](orca.md#bots) homes, which wait for Orca to create each bot. Repeat the selected install after creation. [Save bot edits](../src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot) before upgrading.
 
 ```bash
@@ -77,7 +79,7 @@ Both jobs require a working local Slopmeister launch, a declared plot and your s
 On macOS, create `~/.config/slopmeister/glean.json` for a recap or `~/.config/slopmeister/weekly.json` for dependency updates. Set the file mode to `0600`. Use absolute paths to your trusted Slopmeister checkout and target repository. For example, replace the sample paths and plot below with your own.
 
 ```json
-{"checkout":"/Users/demo/dev/slop-meister","repository":"/Users/demo/dev/shop","plot":"example-app"}
+{"checkout":"/Users/demo/.slopmeister/checkout","repository":"/Users/demo/dev/shop","plot":"example-app"}
 ```
 
 Review the proposed changes with `task home:diff`. Install the helper and only the job you selected.

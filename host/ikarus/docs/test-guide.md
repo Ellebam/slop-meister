@@ -19,10 +19,11 @@ Each browser scenario starts its own server on a free loopback port and closes i
 ### Source privacy: only allowed facts leave the machine
 
 ```sh
+node --test host/ikarus/child-procs.test.mjs host/ikarus/native-children.test.mjs host/ikarus/token-use.test.mjs host/ikarus/progress-cache.test.mjs host/ikarus/progress-history.test.mjs
 node --test host/ikarus/activity.test.mjs host/ikarus/native-reader.test.mjs host/ikarus/facts.test.mjs host/ikarus/progress.test.mjs host/ikarus/history.test.mjs host/ikarus/snapshot.test.mjs host/ikarus/stream-sender.test.mjs host/ikarus/source.test.mjs host/ikarus/stream.test.mjs host/ikarus/hosting.test.mjs host/ikarus/metadata.test.mjs
 ```
 
-Expect every case to pass with none skipped. A synthetic command reaches the real state endpoint with its source id, actor, machine and status, while its private command and output text is absent. Vault and web records lose their note paths, diffs and queries. The reader keeps a half-written line for later, skips an oversized record and sends the backlog after a pause.
+Expect every case to pass with none skipped. A synthetic command reaches the real state endpoint with its source id, actor, machine and status, while its private command and output text is absent. Child actions carry no arguments. Repeated usage records count once, and an unavailable source adds no made-up total. Vault and web records lose their note paths, diffs and queries. The reader keeps a half-written line for later, skips an oversized record and sends the backlog after a pause.
 
 ### Continuous delivery: slow collection and failed sends lose nothing
 
@@ -35,10 +36,10 @@ Expect every case to pass. A slow collection finishes before the receiver sees a
 ### Browser: a live snapshot becomes flights, an Agents row and a card
 
 ```sh
-node --test host/ikarus/browser.test.mjs host/ikarus/browser-controls.test.mjs host/ikarus/chrome-ui.test.mjs host/ikarus/ui-state-unit.test.mjs host/ikarus/ui-state.test.mjs host/ikarus/polish-ui.test.mjs host/ikarus/config-page.test.mjs host/ikarus/mobile-links.test.mjs host/ikarus/needs.test.mjs host/ikarus/settings.test.mjs host/ikarus/macs.test.mjs
+node --test host/ikarus/token-card.test.mjs host/ikarus/browser.test.mjs host/ikarus/browser-controls.test.mjs host/ikarus/chrome-ui.test.mjs host/ikarus/ui-state-unit.test.mjs host/ikarus/ui-state.test.mjs host/ikarus/polish-ui.test.mjs host/ikarus/config-page.test.mjs host/ikarus/mobile-links.test.mjs host/ikarus/needs.test.mjs host/ikarus/settings.test.mjs host/ikarus/macs.test.mjs
 ```
 
-Expect every case to pass on desktop (1440 by 900 and 1280 by 800), phone (393 by 852 and 390 by 844), landscape phone and tall desktop viewports. The synthetic snapshots go through the real store, server and stream. The page reads `Live` with `2 of 3 hosts`, flies one light per event and opens the matching card from the Agents panel. The page still starts when `/api/config` is slow.
+Expect every case to pass on desktop (1440 by 900 and 1280 by 800), phone (393 by 852 and 390 by 844), landscape phone and tall desktop viewports. The synthetic snapshots go through the real store, server and stream. The page reads `Live` with `2 of 3 hosts`, flies one light per event and opens the matching card from the Agents panel. On a worker card, the total matches the counts by tool. A card without counts omits the section. The page still starts when `/api/config` is slow.
 
 ### Orbit and Boss: agents keep their places
 
@@ -59,13 +60,13 @@ Expect every case to pass. Agents that need you get their names first, working a
 ### Decisions: you answer the board inside Ikarus
 
 ```sh
-node --test host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs
+node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs
 CI=true node --test host/ikarus/decisions-real-board.test.mjs
 ```
 
-Expect every case to pass. The first command uses invented questions and a stand-in board on a second loopback address. The viewer names the board only in `/api/config` and in its content security policy, and refuses every POST with 405. Each answer type sends the board's form fields on a desktop and a phone viewport, and a `<script>` tag in a question shows as text. A second press after a send answers nothing.
+Expect every case to pass. The first command uses invented questions and a stand-in board on a second loopback address. The viewer names the board only in `/api/config` and in its content security policy, and refuses every POST with 405. Each answer type sends the board's form fields on a desktop and a phone viewport, and a `<script>` tag in a question shows as text. A second press after a send answers nothing. A simulated phone keyboard leaves the answer visible. Screenshots appear above the details, and a release change restores the draft without submitting it.
 
-The second command starts the real decision board from this checkout, or from the checkout that `IKARUS_BOARD_SOURCE` names. With `CI=true` a missing board fails the case instead of skipping it. Expect two passing cases and the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
+The second command starts the real decision board from this checkout, or from the checkout that `IKARUS_BOARD_SOURCE` names. With `CI=true` a missing board fails the case instead of skipping it. The local board serves both screenshots and clears them after the answer. Expect two passing cases and the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
 
 ### Bot images and colours
 

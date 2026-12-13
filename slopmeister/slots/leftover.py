@@ -27,6 +27,8 @@ def numbered(worktree: Path, target: str, wanted: str) -> int:
     if holder:
         raise SlopmeisterError(f"slot {number} is live as '{holder.name}', refusing")
     identity = allocation.state_path() / f"{target}-slot{number}" / allocation.ALLOCATION
+    if identity.parent.is_symlink() or identity.is_symlink():
+        raise SlopmeisterError(f"residual allocation {identity} is a symlink, refusing")
     if identity.is_file():
         item = allocation.read(identity)
         if (item.target, item.slot, item.name) != (target, number, worktree.name):
@@ -70,7 +72,9 @@ def remove(worktree: Path, rerun: str, root: Path | None = None) -> None:
     kept = "Its slot stays claimed. " if root is None else ""
     root = root or worktree.parent.parent
     argv = ["git", "-C", str(root), "worktree", "remove", "--force"]
-    result = allocation.run([*argv, str(worktree)], capture=True, ok=False)
+    result = allocation.run(
+        [*argv, str(worktree)], capture=True, ok=False, timeout=allocation.REMOVE_TIMEOUT
+    )
     # Git may refuse, a locked worktree for one. Only what it unregistered is deleted.
     if result.returncode and _held(worktree, root):
         raise SlopmeisterError(result.stderr.strip() or "git failed")

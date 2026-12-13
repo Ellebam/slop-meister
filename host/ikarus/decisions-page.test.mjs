@@ -105,7 +105,7 @@ test('Decisions header shows round bot avatars with clean spacing and never show
   const ikarus = await startIkarus({
     sessions: [
       {id: 'mac:bot:OAK', host: 'mac', name: 'OAK', tool: 'Claude Code', role: 'bot', status: 'connected', plot: 'bots', icon: png, activeAt: Math.floor(Date.now() / 1000) - 5},
-      {id: 'mac:term-odc1', host: 'mac', name: 'oak-worker', tool: 'Claude Code', role: 'worker', status: 'connected', plot: 'oak', turn: 'open', manager: 'OAK', managerHost: 'mac'},
+      {id: 'mac:term-oak1', host: 'mac', name: 'oak-worker', tool: 'Claude Code', role: 'worker', status: 'connected', plot: 'oak', turn: 'open', manager: 'OAK', managerHost: 'mac'},
       {id: 'mac:bot:Bobbin', host: 'mac', name: 'Bobbin', tool: 'Claude Code', role: 'dispatcher', status: 'connected', plot: 'bots', icon: png, activeAt: Math.floor(Date.now() / 1000) - 5},
     ],
   });
@@ -144,5 +144,61 @@ test('Decisions header shows round bot avatars with clean spacing and never show
       await page.close();
     }
     assert.deepEqual(ikarus.errors, []);
+  } finally { await ikarus.stop(); await board.stop(); }
+});
+
+// iOS lays the keyboard and its input bar over the page and shrinks only the visual viewport. A browser test cannot open that keyboard, so a stand-in visual viewport plays it,
+// with the window resize that some iOS versions send before the visual viewport's.
+test('on a phone the written answer stays whole above the keyboard and its input bar, in the half sheet and in Full mode, in a panned view and while the text grows', {timeout: 240000}, async () => {
+  const ikarus = await startIkarus(), context = Array.from({length: 14}, (_, i) => `Paragraph ${i + 1} of the context, long enough to fill the sheet on a phone.`).join('\n\n');
+  const board = await standInBoard([question(7, {title: 'A long written question that takes two lines on a phone?', context})], [ikarus.origin]);
+  ikarus.config.board = board.origin;
+  try {
+    const page = await ikarus.open({width: 393, height: 852});
+    await page.addInitScript(() => {
+      const vv = Object.assign(new EventTarget(), {offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1, width: innerWidth, height: innerHeight});
+      Object.defineProperty(window, 'visualViewport', {value: vv, configurable: true});
+      window.__kb = (h, top = 0) => { Object.assign(vv, {height: innerHeight - h, offsetTop: top}); dispatchEvent(new Event('resize')); vv.dispatchEvent(new Event('resize')); vv.dispatchEvent(new Event('scroll')); };
+    });
+    await page.reload(); await page.waitForFunction(() => window.__ikarus?.frames > 10);
+    await page.evaluate(() => { const s = document.documentElement.style; s.setProperty('--sat', '59px'); s.setProperty('--sab', '34px'); });
+    await page.waitForFunction(() => document.querySelector('#g-dz b')?.textContent === '1'); await page.locator('#g-dz').click();
+    const field = page.locator('#dq-scroll textarea[data-text]'), KEYBOARD = 380; // an iPhone keyboard with its input bar
+    const rects = () => page.evaluate(() => { const r = s => { const b = document.querySelector(s).getBoundingClientRect(); return [b.top, b.bottom]; }, v = visualViewport;
+      return {field: r('#dq-scroll textarea[data-text]'), scroll: r('#dq-scroll'), header: r('#dz>header'), dz: r('#dz'), view: [v.offsetTop, v.offsetTop + v.height]}; });
+    // the whole field lies in the text area and in the visible part under the status bar, and the sheet ends above the keyboard
+    const whole = async at => { const b = await rects(), top = Math.max(b.scroll[0], b.view[0] + 59), bottom = Math.min(b.scroll[1], b.view[1]);
+      assert.ok(b.field[0] >= top - 0.5 && b.field[1] <= bottom + 0.5 && b.header[0] >= b.view[0] + 58.5 && b.dz[1] <= b.view[1] + 0.5, `${at}: ${JSON.stringify(b)}`); };
+    for (const [full, pan] of [[false, 0], [false, KEYBOARD], [true, 0], [true, 120]]) {
+      const at = `${full ? 'Full' : 'half'} sheet, view panned ${pan} px`;
+      if (full !== (await page.locator('#dz').getAttribute('data-full') === '1')) await page.locator('#dz-full').click();
+      await field.scrollIntoViewIfNeeded(); const closed = await rects();
+      await field.focus(); await page.evaluate(([h, top]) => window.__kb(h, top), [KEYBOARD, pan]); await whole(`${at}, on focus`);
+      for (let line = 1; line <= 12; line++) { await page.keyboard.insertText(`Line ${line} of the answer`); await page.keyboard.press('Enter'); await whole(`${at}, line ${line}`); }
+      // a field that takes focus while the keyboard is already open, as after a tap from another field: iOS does not scroll the text for it
+      await page.evaluate(() => { const t = document.activeElement; t.blur(); document.querySelector('#dq-scroll').scrollTop = 0; t.focus({preventScroll: true}); }); await whole(`${at}, focus with the keyboard open`);
+      await page.evaluate(() => { document.activeElement.blur(); window.__kb(0); });
+      assert.deepEqual((await rects()).dz, closed.dz, `${at}: the sheet returns to its place when the keyboard closes`);
+      await field.fill('');
+    }
+    // in a shorter half sheet the field is higher than the text area: its last line stays in view at each line and each later visual viewport event
+    if (await page.locator('#dz').getAttribute('data-full') === '1') await page.locator('#dz-full').click();
+    await page.locator('#dz-sheet-grip').focus(); for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+    await field.focus(); await page.evaluate(h => window.__kb(h), KEYBOARD);
+    for (let line = 1; line <= 8; line++) {
+      await page.keyboard.insertText(`Line ${line} of the answer`); await page.keyboard.press('Enter'); await page.evaluate(() => visualViewport.dispatchEvent(new Event('scroll')));
+      const b = await rects(); assert.ok(b.field[1] <= b.scroll[1] - 47.5 && b.field[1] > b.scroll[0], `shorter half sheet, line ${line}: ${JSON.stringify(b)}`);
+    }
+    await page.evaluate(() => { document.activeElement.blur(); window.__kb(0); }); await field.fill('');
+    // a pinch zoom also shrinks the visual viewport, but it is no keyboard: the sheet stays where it is
+    const before = (await rects()).dz;
+    await page.evaluate(() => { Object.assign(visualViewport, {height: innerHeight / 2, offsetTop: 200, scale: 2}); visualViewport.dispatchEvent(new Event('resize')); });
+    assert.deepEqual((await rects()).dz, before, 'a pinch zoom moves the sheet');
+    // on desktop no keyboard covers the field: typing leaves the question where the operator scrolled it
+    await page.setViewportSize({width: 1440, height: 900}); await page.evaluate(() => { Object.assign(visualViewport, {offsetTop: 0, scale: 1}); window.__kb(0); });
+    const top = await page.evaluate(() => { const s = document.querySelector('#dq-scroll'), t = s.querySelector('textarea[data-text]');
+      s.scrollTop += t.getBoundingClientRect().top - (s.getBoundingClientRect().bottom - 40); t.focus({preventScroll: true}); return s.scrollTop; });
+    await page.keyboard.insertText('x');
+    assert.equal(await page.evaluate(() => document.querySelector('#dq-scroll').scrollTop), top, 'typing on desktop scrolls the question');
   } finally { await ikarus.stop(); await board.stop(); }
 });

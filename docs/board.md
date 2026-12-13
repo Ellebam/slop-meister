@@ -1,6 +1,6 @@
 # Decision board
 
-See [board access](board-access.md) and [image limits](../src/skills/board/formats.md#images). Remove sensitive data before posting. The local answer page cannot display screenshots.
+See [board access](board-access.md) and [image limits](../src/skills/board/formats.md#images). Remove sensitive data before posting. Open [Ikarus Decisions](../host/ikarus/README.md#decisions) to view screenshots. The local board’s own answer page cannot display them.
 
 The decision board is a small store of open agent questions, which the operator answers once each. Where a board runs, it is the first route for every question a session owes the operator, in every plot. Chat stays the route for a decision the board cannot grant and for the moment no board takes a question. The [board skill](../src/skills/board/SKILL.md) owns what a session does with the board and its commands. The [host guide](../host/README.md#decision-board) owns the deployment of a remote board. This page owns the contract between them.
 

@@ -126,12 +126,19 @@ def _refuse_duplicate(worktree: Path, owned: allocation.Live) -> None:
         )
 
 
-def _worktree_slot(request: Request, root: Path, worktree: Path) -> int:
-    from slopmeister.companions import check_companions
-
-    path = worktree / allocation.ALLOCATION
-    if not path.is_file():
+def _recovered_slot(request: Request, worktree: Path) -> allocation.Live:
+    if request.own or not request.wanted:
         raise SlopmeisterError(f"{worktree} carries no {allocation.ALLOCATION}")
+    number = leftover.numbered(worktree, request.target, request.wanted)
+    identity = allocation.state_path() / f"{request.target}-slot{number}" / allocation.ALLOCATION
+    if not identity.is_file():
+        raise SlopmeisterError(f"{worktree} carries no {allocation.ALLOCATION}")
+    return _owned_state(request)
+
+
+def _live_slot(request: Request, path: Path) -> allocation.Live:
+    if not path.is_file():
+        raise SlopmeisterError(f"{path.parent} carries no {allocation.ALLOCATION}")
     item = allocation.read(path)
     if item.target != request.target or item.name != request.name:
         raise SlopmeisterError(
@@ -143,6 +150,15 @@ def _worktree_slot(request: Request, root: Path, worktree: Path) -> int:
         raise SlopmeisterError(
             f"worktree allocation disagrees with owned state slot {owned.slot}, refusing"
         )
+    return owned
+
+
+def _worktree_slot(request: Request, root: Path, worktree: Path) -> int:
+    from slopmeister.companions import check_companions
+
+    path = worktree / allocation.ALLOCATION
+    recovering = not os.path.lexists(path)
+    owned = _recovered_slot(request, worktree) if recovering else _live_slot(request, path)
     _refuse_duplicate(worktree, owned)
     if request.wanted and request.wanted != str(owned.slot):
         raise SlopmeisterError(
@@ -151,9 +167,12 @@ def _worktree_slot(request: Request, root: Path, worktree: Path) -> int:
     (calling_worker if request.own else _occupied)(worktree, f"{request.target}-slot{owned.slot}")
     # A slot without its Git link would show the main checkout's state, and a detached commit
     # is on no branch, so release checks the slot as workspace removal does.
-    clean(worktree, root.resolve(), request.force)
+    if recovering:
+        clean(worktree, root.resolve(), request.force, allow_missing=True)
+    else:
+        clean(worktree, root.resolve(), request.force)
     checked, pruned = check_companions(worktree, request.force)
-    nested(worktree, checked, request.force, pruned)
+    nested(worktree, checked, request.force, pruned, allow_missing=recovering)
     return owned.slot
 
 

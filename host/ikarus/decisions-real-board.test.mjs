@@ -145,8 +145,9 @@ test('answers, slider notes, Mac remove, phone source and non-operator refusals 
   } finally { board.removeAllListeners('exit'); board.kill(); await ikarus.stop(); await rm(directory, {recursive: true}); }
 });
 // A local board needs no Tailscale. It admits this machine's exact Host and the listed Ikarus origin, and records the source local.
+// The question carries two real PNG screenshots, so the image route and its cleanup run end to end.
 const LOCAL = `
-import json, sys
+import base64, json, struct, sys, zlib
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from decision_board import service as board_service, store as board_store, validation
@@ -154,7 +155,12 @@ from decision_board import service as board_service, store as board_store, valid
 server = ThreadingHTTPServer(("127.0.0.1", 0), board_service.Page)
 origin = f"http://127.0.0.1:{server.server_port}"
 server.settings = {"mode": "local", "store": sys.argv[1], "origin": origin, "ikarus_origins": sys.argv[2]}
-question = {"title": "Which day for the release?", "options": ["Tuesday", "Thursday"]}
+def png(rgb):
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\\0" + bytes(rgb) * 64 for _ in range(48))
+    head = struct.pack(">IIBBBBB", 64, 48, 8, 2, 0, 0, 0)
+    return base64.b64encode(b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")).decode()
+question = {"title": "Which day for the release?", "options": ["Tuesday", "Thursday"], "images": [png((40, 120, 200)), png((200, 80, 40))]}
 number = board_store.post(Path(sys.argv[1]), validation.address("${RUN}", ""), (question, "hollow"))
 print(json.dumps([origin, number]), flush=True)
 server.serve_forever()
@@ -180,12 +186,19 @@ test('Decisions answers a local board without Tailscale and the answer records t
     const row = page.locator(`#dz-body .qrow[data-q="${number}"]`);
     if (!await row.isVisible()) await page.locator('#dz-queue').click();
     await row.click(); await page.locator('#dq-title').click();
+    // both screenshots come from the real image route, and another origin may not read one
+    await page.waitForFunction(() => { const l = [...document.querySelectorAll('#dq-scroll .b-img img')]; return l.length === 2 && l.every(i => i.complete && i.naturalWidth === 64); });
+    const foreign = await fetch(`${origin}/api/image/${number}/1`, {headers: {Origin: 'http://127.0.0.1:1'}});
+    assert.equal(foreign.status, 403); assert.equal(foreign.headers.get('access-control-allow-origin'), null);
     await page.locator('#dq-scroll .opt', {hasText: 'Thursday'}).click();
     await page.locator('#dq-foot [data-send]:not([aria-disabled])').click();
     await page.locator('#dz-bar', {hasText: `No. ${number} sent`}).waitFor();
     const read = `import json, sys\nfrom pathlib import Path\nfrom decision_board import store\nprint(json.dumps(store.read(Path(sys.argv[1]), store.ReadRequest("${RUN}", ${number}))["answer"]))`;
     const answer = JSON.parse((await promisify(execFile)(executable, ['-c', read, store], python)).stdout);
     assert.deepEqual([answer.choice, answer.option, answer.source], [2, 'Thursday', 'local']);
+    // the answer took the screenshots off the board
+    const left = `import sqlite3, sys\nprint(sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM image").fetchone()[0])`;
+    assert.equal((await promisify(execFile)(executable, ['-c', left, store], python)).stdout.trim(), '0');
     assert.deepEqual(ikarus.errors.filter(e => !/Access-Control-Allow-Origin|Failed to load resource/.test(e)), []);
   } finally { board.removeAllListeners('exit'); board.kill(); await ikarus.stop(); await rm(directory, {recursive: true}); }
 });

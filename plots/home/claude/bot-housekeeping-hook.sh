@@ -6,7 +6,7 @@ set -eu
 
 mode="${1:-}"
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
-scripts="$HOME/dev/slop-meister/dist/claude/skills/plot-session/scripts"
+scripts="$HOME/.slopmeister/checkout/dist/claude/skills/plot-session/scripts"
 
 case "$mode" in
   watch)

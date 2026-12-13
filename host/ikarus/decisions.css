@@ -280,6 +280,9 @@ body.touch #dz-grip::after{left:12px}
  /* the sheet lies over the Ikarus legend and controls: they are out of reach there, so they are not drawn through it */
  body.dz-half #bottom{visibility:hidden}
  #dz[data-full="1"]{padding:var(--sat) var(--sar) var(--sab) var(--sal)}
+ /* an open keyboard covers the lower screen and the home indicator: the sheet ends above it and fits into the visible part under the status bar */
+ #dz[data-kb]{bottom:calc(var(--kb) + 8px);height:min(var(--sh,calc(56dvh - 8px)),calc(var(--vh) - var(--sat) - 16px))}
+ #dz[data-kb][data-full="1"]{top:var(--vt)!important;bottom:var(--kb)!important;height:auto;padding-bottom:0}
  #dz>header{padding:4px 6px 6px 10px;gap:4px}
  #dz-grip{display:none}
  #dz .srt button,.pill{min-height:44px;font-size:14px}
@@ -326,6 +329,12 @@ body.touch #dz-grip::after{left:12px}
 .act{display:grid;gap:8px}
 .act+.act{margin-top:14px}
 .act .txt{white-space:pre-wrap;overflow-wrap:anywhere}
+/* A question's screenshots stand in one row of small pictures under its title. They shrink to fit the row, and a tap shows one whole over the page. */
+.blk.b-img{grid-auto-flow:column;grid-auto-columns:minmax(0,120px);grid-template-columns:none;justify-content:start;gap:8px}
+.b-img .shot{display:block;min-width:0;padding:0;border:0;background:none;cursor:zoom-in}
+.b-img img{display:block;width:100%;height:88px;object-fit:cover;object-position:0 0;border-radius:6px;box-shadow:0 0 0 1px var(--line)}
+#dz-shot{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:calc(var(--sat,0px) + 12px) calc(var(--sar,0px) + 12px) calc(var(--sab,0px) + 12px) calc(var(--sal,0px) + 12px);border:0;background:rgba(2,3,10,.92);cursor:zoom-out}
+#dz-shot img{max-width:100%;max-height:100%;object-fit:contain}
 /* an answer that the board did not store */
 #dq .st.fail,.rcpt.fail b{color:var(--c-need)}
 .rcpt.fail{background:linear-gradient(90deg,color-mix(in srgb,var(--c-need) 12%,transparent),transparent 70%)}

@@ -147,9 +147,9 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       page.on('pageerror', error => errors.push(error.message));
       // The page clears its label canvas at the start of each frame, so `last` is the whole of one frame, and the glow layer is drawn within it.
       // drawFrame draws its gradient, then the glow circle, then the rings, so on the glow layer every full circle belongs to the gradient before it, wherever two bots stand. A gradient on another canvas of the page is a stray glow; the detached feather canvas is not on the page.
-      await page.addInitScript(() => { const proto = CanvasRenderingContext2D.prototype, fresh = () => ({glows: [], stray: 0, lines: 0, cleared: 0}), glowLayer = canvas => canvas.nextElementSibling?.id === 'ov'; window.__cur = fresh(); window.__last = null;
+      await page.addInitScript(() => { const proto = CanvasRenderingContext2D.prototype, fresh = () => ({glows: [], stray: 0, lines: 0, cleared: 0}), glowLayer = canvas => canvas.nextElementSibling?.id === 'ov'; window.__cur = fresh(); window.__last = null; window.__frameSeq = 0; window.__curNow = 0; window.__lastNow = 0;
         const wrap = (name, note) => { const original = proto[name]; proto[name] = function () { note.call(this, arguments); return original.apply(this, arguments); }; };
-        wrap('clearRect', function () { if (this.canvas.id === 'ov') { window.__last = window.__cur; window.__cur = fresh(); } else window.__cur.cleared++; });
+        wrap('clearRect', function () { if (this.canvas.id === 'ov') { window.__last = window.__cur; window.__lastNow = window.__curNow; window.__cur = fresh(); window.__curNow = window.__ikarus?.now ?? 0; window.__frameSeq++; } else window.__cur.cleared++; });
         wrap('lineTo', () => { window.__cur.lines++; });
         wrap('arc', function (a) { if (glowLayer(this.canvas) && a[4] - a[3] === 2 * Math.PI) window.__cur.glows.at(-1).circles.push({x: a[0], y: a[1], r: a[2]}); });
         const gradient = proto.createRadialGradient; proto.createRadialGradient = function () { const made = gradient.apply(this, arguments); if (!glowLayer(this.canvas)) { if (this.canvas.isConnected) window.__cur.stray++; return made; }
@@ -158,20 +158,34 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
         // Once frozen, the page draws no more frames, so the last frame and the places of the bots belong together.
         const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = callback => raf(time => { if (!window.__frozen) callback(time); }); });
       await page.goto(config.origin + '/');
-      await page.waitForFunction(() => window.__ikarus?.W.agents.filter(a => a.bot).length === 3 && window.__last?.glows.length > 0);
+      await page.waitForFunction(() => window.__ikarus?.W.agents.filter(a => a.bot).length === 3 && window.__last?.glows.length === 3);
+      // Software rendering is slow. Clear the 3D layer after boot; the glow and label layers keep drawing normally.
+      await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
       await page.waitForFunction(() => window.__ikarus.W.agents.find(a => a.name === 'Emery').cloud.w[2] > .95);
       const layer = await page.evaluate(() => { const fx = document.querySelector('#ov').previousElementSibling, ov = document.querySelector('#ov'); return {blend: getComputedStyle(fx).mixBlendMode, events: getComputedStyle(fx).pointerEvents, same: fx.width === ov.width && fx.height === ov.height, tag: fx.tagName}; });
       assert.deepEqual(layer, {blend: 'screen', events: 'none', same: true, tag: 'CANVAS'});
-      const frame = async () => { await page.waitForTimeout(400); return page.evaluate(() => ({...window.__last, shown: window.__ikarus.W.agents.filter(a => a.bot && a.vis > .5 && window.__ikarus.cam.project(a.x, a.y, a.z)).length})); };
-      // Under reduced motion the clouds stop after the first frames, so a bot that starts or stops work later must still change its glow. The test swaps the two after frame 100.
+      const capture = async (minAdvance = 0) => {
+        const start = await page.evaluate(() => ({seq: window.__frameSeq, now: window.__ikarus.now}));
+        await page.waitForFunction(({seq, now, minAdvance}) => window.__frameSeq >= seq + 2 && window.__last?.glows.length === 3 && (!minAdvance || window.__lastNow - now >= minAdvance), {...start, minAdvance});
+        return page.evaluate(() => ({...window.__last, shown: window.__ikarus.W.agents.filter(a => a.bot && a.vis > .5 && window.__ikarus.cam.project(a.x, a.y, a.z)).length}));
+      };
+      // Under reduced motion the clouds stop after frame 90, so a bot that starts or stops work later must still change its glow.
       // Plain has no image, so icon fitting never moves its frame. The reduced run puts Plain on Bobbin's place for good, and checks that their glows meet.
-      if (reduced) { await page.waitForFunction(() => window.__ikarus.frames > 100); await page.evaluate(() => { const A = window.__ikarus.W.agents, bobbin = A.find(a => a.name === 'Bobbin'), plain = A.find(a => a.name === 'Plain'); A.find(a => a.name === 'Emery').activeAt = 1; plain.activeAt = Date.now() / 1000 + 3600;
-          for (const axis of ['x', 'y', 'z']) Object.defineProperty(plain, axis, {get: () => bobbin[axis], set() {}, configurable: true}); });
-        await page.waitForFunction(() => { const A = window.__ikarus.W.agents; return A.find(a => a.name === 'Plain').state === 'work' && A.find(a => a.name === 'Emery').state === 'idle'; }); }
-      const first = await frame(), second = await frame();
-      await page.evaluate(() => { window.__frozen = true; }); await page.waitForTimeout(100);
+      let frozenCloud = null;
+      if (reduced) {
+        const beforeSwap = await page.evaluate(() => { window.__ikarus.frames = 90; return window.__frameSeq; });
+        await page.waitForFunction(seq => window.__frameSeq > seq, beforeSwap);
+        frozenCloud = await page.evaluate(() => { const A = window.__ikarus.W.agents, bobbin = A.find(a => a.name === 'Bobbin'), plain = A.find(a => a.name === 'Plain'), emery = A.find(a => a.name === 'Emery');
+          const snap = {emery: emery.cloud.w[2], plain: plain.cloud.w[2]}; emery.activeAt = 1; plain.activeAt = Date.now() / 1000 + 3600;
+          for (const axis of ['x', 'y', 'z']) Object.defineProperty(plain, axis, {get: () => bobbin[axis], set() {}, configurable: true});
+          return snap; });
+        await page.waitForFunction(() => { const A = window.__ikarus.W.agents; return A.find(a => a.name === 'Plain').state === 'work' && A.find(a => a.name === 'Emery').state === 'idle'; });
+      }
+      const first = await capture(0), second = await capture(reduced ? 0 : .4);
+      if (reduced) assert.deepEqual(await page.evaluate(() => { const A = window.__ikarus.W.agents; return {emery: A.find(a => a.name === 'Emery').cloud.w[2], plain: A.find(a => a.name === 'Plain').cloud.w[2]}; }), frozenCloud, 'clouds kept stepping after frame 90 under reduced motion');
+      await page.waitForFunction(() => window.__cur?.glows.length === 3);
       // A glow belongs to the bot of its colour and lies at that bot's place, and so do its rings, so two bots on one place keep their own glows and rings.
-      const places = await page.evaluate(hues => { const E = window.__ikarus; return Object.fromEntries(E.W.agents.filter(a => a.bot).map(a => { const p = a.drawn || E.cam.project(a.x, a.y, a.z),
+      const places = await page.evaluate(hues => { window.__frozen = true; const E = window.__ikarus; return Object.fromEntries(E.W.agents.filter(a => a.bot).map(a => { const p = a.drawn || E.cam.project(a.x, a.y, a.z),
         glow = window.__cur.glows.find(g => g.first?.startsWith(`hsla(${hues[a.name]} `) && Math.hypot(g.x - p.x, g.y - p.y) < 4);
         return [a.name, {first: glow?.first, x: glow?.x, y: glow?.y, rings: glow ? glow.circles.filter(c => Math.hypot(c.x - p.x, c.y - p.y) < 4).length - 1 : -1, size: glow?.circles[0].r / 3}]; })); }, hues);
       if (reduced) assert.ok(Math.hypot(places.Bobbin.x - places.Plain.x, places.Bobbin.y - places.Plain.y) < 4, `Plain is not drawn on Bobbin: ${JSON.stringify(places)}`);
@@ -180,8 +194,11 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       assert.ok(Math.abs(places.Plain.size - places.Emery.size) < .01 && Math.abs(places.Bobbin.size - places.Emery.size) < .01, `glow sizes ${JSON.stringify(places)}`);
       for (const f of [first, second]) { assert.equal(f.glows.length, 3); assert.equal(f.shown, 3); assert.equal(f.stray, 0, 'a glow is drawn outside the glow layer'); assert.equal(f.lines, 0, 'a bolt or a line is drawn'); assert.equal(f.cleared, 1, 'the glow layer is not cleared once per frame'); }
       // Emery works in the normal run, and Plain does after the swap in the reduced run: the glow has the strength drawFrame gives a bot at work, and not the strength of rest. A still frame shows the same glow twice.
-      const alphaOf = colour => Number(/\/ ([\d.e-]+)\)$/.exec(colour)[1]);
-      if (reduced) { for (const i of [0, 1, 2]) { assert.equal(first.glows[i].first.split(' ').slice(0, 3).join(' '), second.glows[i].first.split(' ').slice(0, 3).join(' ')); assert.ok(Math.abs(alphaOf(first.glows[i].first) - alphaOf(second.glows[i].first)) < .05, 'a glow breathes under reduced motion'); }
+      const alphaOf = colour => Number(/\/ ([\d.e-]+)\)$/.exec(colour)[1]), botNames = ['Bobbin', 'Emery', 'Plain'];
+      const byBot = f => Object.fromEntries(botNames.map(name => [name, f.glows.find(g => g.first?.startsWith(`hsla(${hues[name]} `))]));
+      const firstByBot = byBot(first), secondByBot = byBot(second);
+      for (const name of botNames) assert.ok(firstByBot[name] && secondByBot[name], `missing glow for ${name}`);
+      if (reduced) { for (const name of botNames) { assert.equal(firstByBot[name].first.split(' ').slice(0, 3).join(' '), secondByBot[name].first.split(' ').slice(0, 3).join(' ')); assert.ok(Math.abs(alphaOf(firstByBot[name].first) - alphaOf(secondByBot[name].first)) < .05, 'a glow breathes under reduced motion'); }
         const expect = name => page.evaluate(async ({colour, id}) => { const {drawFrame} = await import('/frames.mjs'), read = work => { let first; const g = new Proxy({}, {get: (_, key) => key === 'createRadialGradient' ? () => ({addColorStop: (o, c) => { first ??= c; }}) : () => {}, set: () => true}); drawFrame(g, {x: 0, y: 0, r: 20, id, colour, t: 0, work, rings: 0, alpha: 1}); return first; }; return [read(1), read(0)]; },
           {colour: {hue: Number(/hsla\((\d+)/.exec(places[name].first)[1]), sat: 1}, id: 'mac:bot:' + name});
         const [plain, emery] = [await expect('Plain'), await expect('Emery')];
@@ -189,7 +206,7 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
         const near = (name, [work, rest], want) => { const got = alphaOf(places[name].first), [right, wrong] = want === 'work' ? [work, rest] : [rest, work];
           assert.ok(Math.abs(alphaOf(work) - alphaOf(rest)) > .05, `the glows of work and rest are alike for ${name}: ${work} ${rest}`); assert.ok(Math.abs(got - alphaOf(right)) < .02 && Math.abs(got - alphaOf(wrong)) > .05, `${name} glows ${places[name].first}, at work ${work}, at rest ${rest}, should be ${want}`); };
         near('Plain', plain, 'work'); near('Emery', emery, 'rest'); }
-      else assert.notDeepEqual(first.glows.map(g => g.first), second.glows.map(g => g.first), 'the glows do not breathe');
+      else assert.ok(botNames.some(name => firstByBot[name].first !== secondByBot[name].first), 'the glows do not breathe');
       assert.deepEqual(errors, []); await page.close();
     }
     // A glow reaches three image radii and ends at nothing, measured on a real canvas.

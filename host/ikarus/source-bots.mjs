@@ -57,11 +57,12 @@ export function chatActivity(value, now) {
   return times.length ? Math.floor(Math.min(Math.max(...times), now) / 1000) : null;
 }
 
-export function botSessions(value, host, observedAt, icons = new Map(), activity = new Map(), lead = dispatcherName()) {
+export function botSessions(value, host, observedAt, icons = new Map(), activity = new Map(), lead = dispatcherName(), tokens = new Map()) {
   const bots = rows(value?.bots).filter(bot => !bot.server && typeof bot.name === 'string' && BOT_NAME.test(bot.name)).slice(0, 50);
   const dispatcher = Boolean(lead) && bots.some(bot => bot.name === lead);
   return bots.map(bot => ({id: `${host}:bot:${bot.name}`, host, name: bot.name, tool: AGENT_TOOLS[bot.agent] || 'unknown',
     role: dispatcher && bot.name === lead ? 'dispatcher' : 'bot', status: bot.paused === true ? 'disconnected' : 'connected', plot: 'bots', observedAt,
     ...(icons.has(bot.name) ? {icon: icons.get(bot.name)} : {}), ...(activity.has(bot.name) ? {activeAt: activity.get(bot.name)} : {}),
+    ...(tokens.has(bot.name) ? {tokenUse: tokens.get(bot.name)} : {}),
     ...(dispatcher && bot.name !== lead ? {manager: lead, managerHost: host} : {})}));
 }

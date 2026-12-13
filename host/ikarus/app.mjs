@@ -24,14 +24,35 @@ let world = null;
 const E = demo ? boot(makeMix(), demoWorld, () => DEMO_TAG) : boot(makeMix(), opts => world = liveWorld(opts), W => W.tag());
 if (E && !demo) {
   const STREAM_STALE_MS = 30000, WAKE_STALE_MS = 20000;
+  // An open page reloads when the server runs a new release. Each new connection reads the release once, on a message of the feed, and a failed read runs again on a later message.
+  // `ownRelease` is the release of this page: the one it reads on its first connection. Without that read the page cannot know its own release and reloads once.
+  // The target stays in the tab before the reload, so a page never reloads twice for one release. Without that storage it does not reload.
+  const READ_AGAIN_MS = 5000, TARGET = 'ikarus-release';
+  let links = 0, checked = 0, readAt = 0, ownRelease = '', target = '', renewTimer = 0;
+  const renew = () => { clearTimeout(renewTimer); if (!target) return; // a target of an earlier connection waits until the current one is read
+    if (checked !== links || E.keepDrafts && !E.keepDrafts()) { renewTimer = setTimeout(renew, 1000); return; }
+    try { sessionStorage.setItem(TARGET, target); } catch { return; }
+    E.leaving = true; location.reload(); };
+  const readRelease = async () => {
+    if (checked === links || Date.now() - readAt < READ_AGAIN_MS) return;
+    const link = links; readAt = Date.now() + STREAM_STALE_MS; // one read at a time
+    // A busy page handles a reply seconds after it came, so a short time limit would drop a good first reply and lose the page's own release.
+    const got = await fetch(new URL('./api/version', location.href), {signal: AbortSignal.timeout(STREAM_STALE_MS)}).then(reply => reply.ok ? reply.json() : null).catch(() => null);
+    readAt = Date.now();
+    if (got?.revision === 'unreleased' && !ownRelease) { checked = link; return; } // a checkout has no release
+    if (got?.integrity !== true || typeof got.revision !== 'string' || !/^[a-f0-9]{40}$/.test(got.revision)) return;
+    checked = link;
+    try { if (!ownRelease && (link === 1 || sessionStorage.getItem(TARGET) === got.revision)) { ownRelease = got.revision; sessionStorage.removeItem(TARGET); } } catch { return; }
+    target = got.revision === ownRelease ? '' : got.revision; renew();
+  };
   let feed = null, lastSeen = Date.now(), connectAt = Date.now(), retryDelay = 1000, retryTimer = 0;
   const connect = () => {
     clearTimeout(retryTimer); retryTimer = 0;
     if (feed) { feed.close(); feed = null; }
-    connectAt = Date.now();
+    connectAt = Date.now(); links += 1;
     const next = new EventSource(new URL('./api/events?delta=1', location.href));
     feed = next;
-    const alive = () => { lastSeen = Date.now(); retryDelay = 1000; world.link = true; };
+    const alive = () => { lastSeen = Date.now(); retryDelay = 1000; world.link = true; readRelease(); };
     next.addEventListener('state', message => {
       let state; try { state = JSON.parse(message.data); } catch { return; }
       alive(); world.apply(state); E.aliases = state.aliases;
@@ -43,7 +64,7 @@ if (E && !demo) {
     next.addEventListener('ping', alive);
     next.onerror = () => {
       if (feed !== next) return;
-      world.link = false;
+      world.link = false; links += 1;
       if (next.readyState === EventSource.CLOSED && !retryTimer) {
         const wait = retryDelay; retryDelay = Math.min(retryDelay * 2, 10000);
         retryTimer = setTimeout(connect, wait);

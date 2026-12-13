@@ -72,13 +72,13 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
     assert.deepEqual(small, [], 'text under 14 px');
     // A row with repeated rounds hides its progress bar when progress becomes unknown while keeping the round cells visible.
     const timedSessions = extra => names.map((name, i) => name === 'w05' ? {...session(name, i), ...extra} : session(name, i));
-    const sec = Math.floor(now / 1000), hostMeta = {id: 'mac', status: 'live', sampledAt: new Date(now + 1000).toISOString(), sources: {terminals: true, runs: true, inbox: true}};
+    const updated = Date.now(), sec = Math.floor(updated / 1000), hostMeta = {id: 'mac', status: 'live', sampledAt: new Date(updated).toISOString(), sources: {terminals: true, runs: true, inbox: true}};
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 1, aliases: {}, contexts: [], events: [], host: hostMeta,
       sessions: timedSessions({stage: 'implement', startedAt: sec - 600, stepStartedAt: sec - 500, expectedFinishAt: sec + 1000, rounds: 2})});
     await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
     await page.waitForFunction(() => { const row = [...document.querySelectorAll('#board-body .row')].find(r => r.textContent.includes('w05'));
       return row && !row.querySelector('.pbar').hidden && parseFloat(row.querySelector('.pbar i').style.width) > 0 && row.querySelector('.ov').childElementCount === 2; }, null, {timeout: 15000});
-    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 2, aliases: {}, contexts: [], events: [], host: hostMeta,
+    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 2, aliases: {}, contexts: [], events: [], host: {...hostMeta, sampledAt: new Date().toISOString()},
       sessions: timedSessions({rounds: 2})});
     await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
     await page.waitForFunction(() => [...document.querySelectorAll('#board-body .row')].find(r => r.textContent.includes('w05'))?.querySelector('.pbar')?.hidden === true, null, {timeout: 15000});

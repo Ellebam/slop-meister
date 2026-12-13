@@ -7,6 +7,9 @@ const cells = value => Array.isArray(value) && value.every(cell => typeof cell =
 // The names that the decision board's actions.py gives each action and its text.
 const NAMES = {commit: 'commit', push: 'push', merge: 'merge', 'pr-update': 'pull request update', 'pr-comment': 'pull request comment'};
 const TEXTS = {commit: 'Commit message', 'pr-update': 'New body', 'pr-comment': 'Comment'};
+// The board stores only complete PNG and JPEG files. A screenshot of another type, or data that is no base64, never becomes an image source.
+const SHOT_TYPES = ['image/png', 'image/jpeg'], BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const shots = value => Array.isArray(value) ? value.filter(i => Number.isInteger(i?.position) && i.position > 0 && SHOT_TYPES.includes(i.type)).map(i => i.position) : [];
 
 function action(value) {
   if (typeof value?.kind !== 'string' || typeof value.command !== 'string' || !value.target || typeof value.target !== 'object') return null;
@@ -24,7 +27,7 @@ function model(q) {
   return {n: q.number, token: q.token, title: q.title, ctx: str(q.context), rec: str(q.recommendation), opts, kind, min: slider ? q.input.min : 0, max: slider ? q.input.max : 0,
     // the header row first
     table: head?.length && Array.isArray(q.table.rows) && q.table.rows.every(cells) ? [head, ...q.table.rows.map(cells)] : null,
-    acts: kind === 'action' ? acts : null, all: kind === 'action' && acts.length > 1 && q.approve_all === true,
+    shots: shots(q.images), acts: kind === 'action' ? acts : null, all: kind === 'action' && acts.length > 1 && q.approve_all === true,
     run: str(q.run), env: str(q.environment), plot: str(q.plot), posted: Number.isFinite(q.posted) ? q.posted : 0};
 }
 
@@ -44,6 +47,13 @@ export function boardApi(origin) {
       const value = await reply.json();
       if (!Array.isArray(value?.questions)) throw new Error('The board sent no question list');
       return {device: ['mac', 'phone'].includes(value.device) ? value.device : 'none', questions: value.questions.map(model).filter(Boolean)};
+    },
+    // One screenshot of an open question as a data address. Throws when the board refuses it or sends no PNG or JPEG.
+    async image(number, position) {
+      const reply = await fetch(`${origin}/api/image/${number}/${position}`, {cache: 'no-store'});
+      const value = reply.ok ? await reply.json() : null;
+      if (!SHOT_TYPES.includes(value?.type) || typeof value.data !== 'string' || !BASE64.test(value.data)) throw new Error('The board sent no screenshot');
+      return `data:${value.type};base64,${value.data}`;
     },
     answer: (question, fields) => post('answer', question, fields),
     remove: question => post('remove', question, []),

@@ -1,5 +1,10 @@
 // Ikarus details card renderer. All text goes in through textContent.
 const TOOLS = {claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity'};
+const TOK_TOOLS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['antigravity', 'Antigravity']];
+const fmtTok = n => n < 1000 ? String(n)
+  : n < 999950 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
+  : n < 999950000 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M'
+  : (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
 const WAIT_WHY = {
   question: 'The agent asked you a question and waits for the answer.',
   approval: 'The agent waits for your approval.',
@@ -10,6 +15,7 @@ const WAIT_WHY = {
 };
 const HUB_SUB = {
   claude: 'Model. Agents send questions here and answers come back.',
+  gemini: 'Model. Agents send questions here and answers come back.',
   gpt: 'Model. Agents send questions here and answers come back.',
   vault: 'The notes that all agents share.',
   github: 'Code host. Pushes, reviews and pull requests land here.',
@@ -51,7 +57,7 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
           if (W.finishText) {
             if (o.stepAt) out.push(kv('Time in step', W.since(o.stepAt)));
             if (o.startAt) out.push(kv('Total time', W.since(o.startAt)));
-            const fin = o.stage ? W.finishText(o) : '';
+            const fin = (o.stage || (o.mode === 'freeform' && o.finishAt && o.basis > 0)) ? W.finishText(o) : '';
             if (fin && fin !== 'finish unknown') out.push(kv('Expected finish', fin));
           }
         } else {
@@ -62,6 +68,18 @@ export function makeCardFiller(E, {$, el, setTxt, pct, fill, KINDS}) {
       if (o.over) out.push(kv('Overage', 'round ' + o.over + (o.overP === null ? '' : ' · ' + round(o.overP * 100) + ' %')), el('p', 'sub', 'Rounds repeated after errors, review findings or blockers.'));
       out.push(kv('Reports to', o.boss ? o.boss.name : 'You'));
       if (o.lead) { const n = W.agents.filter(x => x.boss === o && !x.faded).length; out.push(kv('Manages', n + (n === 1 ? ' worker' : ' workers'))); }
+      if (o.tokenUse) {
+        const rows = TOK_TOOLS.filter(([k]) => o.tokenUse[k] > 0);
+        if (rows.length) {
+          const total = rows.reduce((sum, [k]) => sum + o.tokenUse[k], 0);
+          const head = kv('Token use', fmtTok(total)); head.classList.add('tok-total');
+          const list = el('div', 'tok-list');
+          for (const [k, name] of rows) {
+            const row = kv(name, fmtTok(o.tokenUse[k])); row.classList.add('tok-row'); list.append(row);
+          }
+          out.push(head, list);
+        }
+      }
       if (KINDS.some(([k]) => o.cnt[k] > 0)) {
         const ks = el('div', 'kinds');
         for (const [k, word] of KINDS) { const s = el('span'); s.title = word; s.append(kdot(k), document.createTextNode(o.cnt[k] + ' ' + word)); ks.append(s); }

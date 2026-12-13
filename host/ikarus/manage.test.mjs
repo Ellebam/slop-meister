@@ -73,6 +73,8 @@ test('rollback succeeds across a file-adding release and still rejects tampered 
 
 test('doctor compares deployed runtime content across unrelated commits and rejects changed bytes',async t=>{
   const revision='a'.repeat(40),manifest=await releaseManifest(fileURLToPath(new URL('./',import.meta.url)),revision);
+  assert.ok(runtimeFiles.includes('progress-history.mjs') && runtimeFiles.includes('progress-merge.mjs'));
+  assert.ok(manifest.files['progress-history.mjs'] && manifest.files['progress-merge.mjs']);
   const remote={revision:'b'.repeat(40),integrity:true,content:manifest.content};
   const asked=[];t.mock.method(globalThis,'fetch',async url=>{asked.push(String(url));return new Response(JSON.stringify(remote));});
   await inspect('doctor',revision,{});

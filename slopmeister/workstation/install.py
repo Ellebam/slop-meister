@@ -15,6 +15,7 @@ from slopmeister.session.launch_identity import replace_bytes
 from slopmeister.workstation import (
     agy_hooks,
     bot_reads,
+    checkout,
     codex_config,
     codex_hooks,
     manifest,
@@ -164,6 +165,7 @@ def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
         print(line)
         return 0, ""
     merged = {
+        checkout.NAME: checkout.install,
         CODEX_CONFIG: codex_config.install,
         codex_hooks.NAME: codex_hooks.install,
         agy_hooks.NAME: agy_hooks.install,
@@ -186,7 +188,11 @@ def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
 
 def _preflight(home: Path, items: list[state.Item], backups: Path) -> None:
     for item in items:
-        link = state.link_in(home, item.name)
+        if item.status == checkout.REFUSED:
+            raise SlopmeisterError(f"{item.status}: {item.name}")
+        # Only the managed checkout link itself may be a symlink.
+        name = Path(item.name).parent if item.name == checkout.NAME else item.name
+        link = state.link_in(home, name)
         if not link and item.pending and (home / item.name).is_file():
             link = state.link_in(home, (backups / item.name).relative_to(home))
         if link:
@@ -250,6 +256,8 @@ def _validate(
 
 def install(home: Path, chosen: set[str]) -> int:
     """Install the chosen pending entries. Returns the number written."""
+    if not checkout.usable(home / checkout.NAME):
+        chosen = chosen | {checkout.NAME}
     available = state.items(home, include_meter=bool(chosen & manifest.METER_ENTRIES))
     items = [item for item in available if item.name in chosen]
     backups = backup_dir(home)

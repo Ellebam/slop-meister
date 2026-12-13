@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 
@@ -52,7 +53,7 @@ class Worker:
         self.sent = self.orca.parent / "sent"
         # The installed launcher with this interpreter in place of the fixed system paths.
         source = (ROOT / "plots/home/bin/slopmeister-prompt").read_text()
-        text, count = INTERPRETERS.subn(f"for python in {sys.executable}; do", source)
+        text, count = INTERPRETERS.subn(f"for python in {shlex.quote(sys.executable)}; do", source)
         assert count == 1
         self.launcher = executable(tmp_path / "bin/slopmeister-prompt", text)
 

@@ -46,6 +46,7 @@ def run(claim: allocation.Claim, start: str) -> None:
         allocation.run(
             ["git", "-C", str(root), "worktree", "remove", "--force", str(worktree)],
             ok=False,
+            timeout=allocation.REMOVE_TIMEOUT,
         )
         if worktree.exists():
             remove_tree(worktree)

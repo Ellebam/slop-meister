@@ -130,6 +130,10 @@ body.sheet-drag{cursor:ns-resize;user-select:none;-webkit-user-select:none}
 #card-body .st.fail{color:var(--c-fail)}
 #card-body .kv{display:flex;justify-content:space-between;gap:10px;font-size:12.5px}
 #card-body .kv .k{color:var(--mute)}
+#card-body .tok-total .v,#card-body .tok-row .v{font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
+#card-body .tok-total .v{font-weight:600}
+#card-body .tok-list{display:grid;gap:3px;margin-top:-4px;padding-left:10px;border-left:2px solid var(--line)}
+#card-body .tok-row .k{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 #card-body .kinds{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:12px;font-variant-numeric:tabular-nums}
 #card-body .kinds span,#card-body li{display:flex;align-items:center;gap:6px}
 #card-body i.kd{width:8px;height:8px;border-radius:50%;background:var(--k);box-shadow:0 0 8px var(--k);flex:none}

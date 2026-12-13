@@ -11,6 +11,7 @@ from slopmeister.errors import EXIT_USAGE
 from slopmeister.workstation import (
     agy_hooks,
     bot_reads,
+    checkout,
     clean,
     codex_config,
     codex_hooks,
@@ -33,6 +34,7 @@ def _change(item: state.Item, home: Path) -> str:
     if item.name in rules.NAMES or item.name in bot_reads.names():
         return (rules if item.name in rules.NAMES else bot_reads).change(home, item.name)
     merged = {
+        checkout.NAME: checkout.change,
         manifest.CODEX_CONFIG: codex_config.change,
         codex_hooks.NAME: codex_hooks.change,
         agy_hooks.NAME: agy_hooks.change,

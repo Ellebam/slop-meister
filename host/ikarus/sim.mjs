@@ -14,8 +14,10 @@ export function createWorld(opts) {
   // Fixed objects take IDs with #, which no host, project name or snapshot ID contains, so a host named web or you keeps its own card.
   W.core = add({id: '#core', type: 'core', name: 'Fleet heart', sub: 'all agents together', r: 4.6});
   const hub = (key, name, sub, r) => W.hubs[key] = add({id: '#' + key, key, type: 'hub', name, sub, r});
-  hub('claude', 'Claude', 'model', 2.1); hub('gpt', 'GPT', 'model', 2.0); hub('vault', 'Vault', 'notes', 1.7); hub('github', 'GitHub', 'code host', 1.7); hub('web', 'Web', 'search', 1.5); hub('you', 'You', 'operator', 1.9);
-  const HUBS = ['claude', 'gpt', 'vault', 'github', 'web', 'you'].map(k => W.hubs[k]);
+  hub('claude', 'Claude', 'model', 2.1); hub('gpt', 'GPT', 'model', 2.0); hub('vault', 'Vault', 'notes', 1.7); hub('github', 'GitHub', 'code host', 1.7); hub('web', 'Web', 'search', 1.5); hub('you', 'You', 'operator', 1.9); hub('gemini', 'Gemini', 'model', 2.0);
+  const HUBS = ['claude', 'gpt', 'vault', 'github', 'web', 'you', 'gemini'].map(k => W.hubs[k]);
+  // Model hub Gemini sits between Claude and GPT on the model side so the original six hub slots keep their spacing.
+  const HUB_SLOTS = [0, 1, 2, 3, 4, 5, .5];
   // A machine is the viewer, the host that runs the service, or a sender. Its role gives its tone and size, and the service gives the name a person reads.
   W.addMachine = ({id, label = id, role = 'sender'}) => W.machines.push(add({id, type: 'machine', name: label, sub: 'machine', r: role === 'viewer' ? 2.3 : 3, tone: role === 'viewer' ? 'viewer' : 'sender'}));
   // total and done are the cells of the project bar. tick counts the names of invented agents.
@@ -61,9 +63,9 @@ export function createWorld(opts) {
     const P = (o, u, v, h) => { if (pt) { o.tx = v; o.tz = u; } else { o.tx = u; o.tz = v; } o.ty = h; };
     W.machines.forEach(m => m.tvis = mode === 'machine' ? 1 : 0); W.projects.forEach(p => p.tvis = mode === 'machine' ? 0 : 1);
     for (const a of W.agents) a.anchor = null;
-    const hubRing = (cu, ru, rv, hs) => HUBS.forEach((h, i) => { const a = i / 6 * TAU + .5; P(h, cu + ru * cos(a), rv * sin(a), hs[i]); });
+    const hubRing = (cu, ru, rv, hs) => HUBS.forEach((h, i) => { const a = HUB_SLOTS[i] / 6 * TAU + .5; P(h, cu + ru * cos(a), rv * sin(a), hs[i % hs.length]); });
     if (mode === 'project') {
-      P(W.core, 0, 0, 0); hubRing(0, pt ? 12.5 : 11.5, pt ? 9.6 : 11.5 * (W.vs || 1), [3, -2.5, 2, -3, 2.5, -1]);
+      P(W.core, 0, 0, 0); hubRing(0, pt ? 12.5 : 11.5, pt ? 9.6 : 11.5 * (W.vs || 1), [3, -2.5, 2, -3, 2.5, -1, 1.5]);
       const ru = pt ? 41 : 36, rv = pt ? 20 : 25.5 * (W.vs || 1), os = ph ? .8 : 1;
       for (const a of W.agents) a.seat = seatOf(a);
       // A plot that holds agents, none of them seated there (the emptied bot corner), is left out of the ring. Each plot keeps its own slot, so the others stay where they are.
@@ -83,7 +85,7 @@ export function createWorld(opts) {
       // Up to four senders stand side by side on the short axis, far enough apart that their orbits do not cross. Each further four stand in a row behind, so the machine view stays compact. One sender stands where it always stood.
       const senders = W.machines.filter(m => m.tone === 'sender'), rows = Math.min(4, senders.length); senders.forEach((m, i) => P(m, -21 - Math.floor(i / 4) * 32, (i % 4 - (rows - 1) / 2) * 32, 0));
       for (const m of W.machines) if (m.tone === 'viewer') P(m, 25, 0, 0); P(W.core, 5.5, 0, 0);
-      HUBS.forEach((h, i) => { const a = i / 6 * TAU + .5; P(h, 5.5 + 3.4 * cos(a), (pt ? 8.6 : 12.5) * sin(a), 3 * cos(a * 2 + 1)); });
+      HUBS.forEach((h, i) => { const a = HUB_SLOTS[i] / 6 * TAU + .5; P(h, 5.5 + 3.4 * cos(a), (pt ? 8.6 : 12.5) * sin(a), 3 * cos(a * 2 + 1)); });
       for (const m of W.machines) { const big = m.tone === 'sender', mine = W.agents.filter(a => a.machine === m);
         mine.forEach((a, j) => { a.anchor = m; a.orad = ((big ? 9.6 : 6) + (a.lead ? -2.6 : 0) + (j % 2) * (big ? 3.2 : 1.9)) * (ph ? .82 : 1); a.oang = j / mine.length * TAU; a.ospeed = big ? .03 : .05; a.otilt = big ? .16 : -.24; a.onode = 0; a.held = 40; }); }
     } else {

@@ -1,8 +1,14 @@
 // The session bars and the totals of the live world: working time, pauses, unknown readings and Board membership.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtemp, mkdir, writeFile, rm, realpath} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {liveWorld, STAGES} from './world.mjs';
-import {STAGES as collectorStages} from './snapshot.mjs';
+import {STAGES as collectorStages, validateSnapshot} from './snapshot.mjs';
+import {readActivities} from './native-reader.mjs';
+import {collectOnce} from './collect.mjs';
 
 const START = Date.parse('2026-11-11T10:00:00Z');
 const session = (id, extra = {}) => ({id: `spruce:${id}`, host: 'spruce', name: id, tool: 'Claude Code', status: 'connected', plot: 'fixture', projectId: 'spruce:project:fixture', ...extra});
@@ -49,6 +55,31 @@ test('a bar fills with the working time up to the usual end of its step, and a s
   // a stage after acceptance stays the whole task, also without times, and nothing known is an unknown total
   W.apply(state([session('last', {stage: 'finalize'})], [])); run(.05); assert.equal(agent('last').progress, 1); near(W.fleetProgress(), 1);
   W.apply(state([session('none')], [])); run(.05); assert.equal(W.fleetProgress(), null);
+});
+
+test('a spine bar follows step_usual_seconds when the plot has samples and falls back to equal split without them', () => {
+  const {W, run, agent} = world();
+  // implement has DONE - rank = 7 stages left; equal split of 7000 s rest would be 1000 s, real median is 4200 s.
+  W.apply(state([
+    session('real', {stage: 'implement', ...timed(3100, 3000, 7000), stepUsualSeconds: 4200, stepUsualSessions: 10}),
+    session('real-late', {stage: 'implement', ...timed(5000, 4900, 7000), stepUsualSeconds: 4200, stepUsualSessions: 10}),
+    session('zero-sec', {stage: 'implement', ...timed(3100, 3000, 7000), stepUsualSeconds: 0, stepUsualSessions: 5}),
+    session('zero-samples', {stage: 'implement', ...timed(3100, 3000, 7000), stepUsualSeconds: 4200, stepUsualSessions: 0}),
+    session('no-median', {stage: 'implement', ...timed(3100, 3000, 7000), stepUsualSeconds: null, stepUsualSessions: 0}),
+  ], []));
+  run(.05);
+  // With real median (4200 s): 3100 s worked is within 100 + 4200, so not late and fills to 3100 / 7100.
+  near(agent('real').progress, 3100 / 7100); assert.equal(agent('real').late, false); assert.equal(agent('real').usual, 4200);
+  // Past 100 + 4200: holds at 4300 / 7100, late, and metaText reports the real median (1 h 10 min).
+  near(agent('real-late').progress, 4300 / 7100); assert.equal(agent('real-late').late, true);
+  assert.match(W.metaText(agent('real-late')), /late, step usually 1 h 10 min/);
+  // Sampled zero-second median is valid (holds at step start instead of falling back to equal split).
+  near(agent('zero-sec').progress, 100 / 7100); assert.equal(agent('zero-sec').late, true); assert.equal(agent('zero-sec').usual, 0);
+  assert.match(W.metaText(agent('zero-sec')), /late, step usually under 1 min/);
+  // Without usable median samples: falls back to equal split (7000 / 7 = 1000 s), so 3100 s holds at 1100 / 7100 and is late.
+  for (const id of ['zero-samples', 'no-median']) {
+    near(agent(id).progress, (100 + 1000) / 7100); assert.equal(agent(id).late, true); assert.equal(agent(id).usual, 1000);
+  }
 });
 
 test('the bar pauses while the session asks, keeps waits out of its expected time and never goes back', () => {
@@ -105,4 +136,66 @@ test('the total counts the sessions on the Board: a finished one until it leaves
   W.apply(state([busy, lead, fresh], [change('done', 'session end', W.t * 1000 + 1000, {reason: 'harvest'})])); run(.5); assert.equal(W.countText(W.agents), '1 finished, 1 manager');
   run(2); assert.equal(agent('done').state, 'gone'); near(W.fleetProgress(), (agent('busy').progress * 3300 + agent('fresh').progress * 9000) / 12300);
   assert.equal(W.countText(W.agents), '1 manager');
+});
+
+test('freeform and zero-history sessions get checklist bars, growing totals never move backward, and no step text reaches snapshots', async () => {
+  const {W, run, agent} = world();
+  W.apply(state([
+    session('free-list', {mode: 'freeform', todoDone: 2, todoTotal: 4}),
+    session('free-empty', {mode: 'freeform'}),
+    session('zero-hist', {mode: 'spine', stage: 'implement', estimateSessions: 0, todoDone: 3, todoTotal: 4}),
+    session('spine-unknown', {mode: 'spine', stage: '', todoDone: 4, todoTotal: 4}),
+  ], []));
+  run(.05);
+  near(agent('free-list').progress, .5); assert.equal(agent('free-empty').progress, null);
+  near(agent('zero-hist').progress, .75); assert.equal(agent('spine-unknown').progress, .98, 'spine session without stage never shows 100% before acceptance');
+  // Wrong input: TodoWrite total grows mid-task (2/4 -> 2/8) must NEVER move the bar backward; later 5/8 advances.
+  W.apply(state([session('free-list', {mode: 'freeform', todoDone: 2, todoTotal: 8}), session('zero-hist', {mode: 'spine', stage: 'implement', todoDone: 4, todoTotal: 4})], []));
+  run(.05);
+  near(agent('free-list').progress, .5); assert.equal(agent('zero-hist').progress, .98);
+  W.apply(state([session('free-list', {mode: 'freeform', todoDone: 5, todoTotal: 8})], [])); run(.05); near(agent('free-list').progress, 5 / 8);
+  // Completed freeform list (3/3 -> 1.0): growing (3/5) and reopening an item (2/6) hold at 1.0; fresh list at zero (0/4) resets cleanly.
+  W.apply(state([session('free-list', {mode: 'freeform', todoDone: 3, todoTotal: 3})], [])); run(.05); assert.equal(agent('free-list').progress, 1);
+  W.apply(state([session('free-list', {mode: 'freeform', todoDone: 3, todoTotal: 5})], [])); run(.05); assert.equal(agent('free-list').progress, 1);
+  W.apply(state([session('free-list', {mode: 'freeform', todoDone: 2, todoTotal: 6})], [])); run(.05); assert.equal(agent('free-list').progress, 1);
+  W.apply(state([session('free-list', {mode: 'freeform', todoDone: 0, todoTotal: 4})], [])); run(.05); assert.equal(agent('free-list').progress, 0);
+  // Freeform elapsed-median fallback: bare freeform with no history stays null; seeded freeform fills monotonically capped at 98%, pauses on asks, and yields to checklists.
+  const ft = START / 1000;
+  W.apply(state([
+    session('free-no-hist', {mode: 'freeform', startedAt: ft - 600}),
+    session('free-timed', {mode: 'freeform', turn: 'open', startedAt: ft - 600, expectedFinishAt: ft + 600, estimateSessions: 5}),
+    session('free-late', {mode: 'freeform', turn: 'open', startedAt: ft - 2000, expectedFinishAt: ft - 200, estimateSessions: 3}),
+    session('free-both', {mode: 'freeform', turn: 'open', startedAt: ft - 600, expectedFinishAt: ft + 600, estimateSessions: 5, todoDone: 3, todoTotal: 4}),
+  ], []));
+  run(.05);
+  assert.equal(agent('free-no-hist').progress, null);
+  near(agent('free-timed').progress, .5); assert.equal(agent('free-timed').late, false);
+  near(agent('free-late').progress, .98); assert.equal(agent('free-late').late, true);
+  near(agent('free-both').progress, .75, 'checklist takes priority over elapsed-median fallback');
+  W.apply(state([session('free-timed', {mode: 'freeform', turn: 'asks', startedAt: ft - 600, expectedFinishAt: ft + 600, estimateSessions: 5})], []));
+  const pausedAt = agent('free-timed').progress; run(60); near(agent('free-timed').progress, pausedAt);
+  // Snapshot boundary: only bounded integers cross; invalid/hostile counts become null.
+  const base = {version: 2, epoch: 'f', sequence: 0, contexts: [], aliases: {}, events: [], host: {id: 'spruce', status: 'live', sources: {terminals: true, runs: true, inbox: true}}};
+  const checked = extra => validateSnapshot({...base, sessions: [{id: 'spruce:t', host: 'spruce', name: 'w', ...extra}]}, 'spruce').sessions[0];
+  assert.deepEqual([checked({stepUsualSeconds: 420, stepUsualSessions: 5, todoDone: 2, todoTotal: 5}).stepUsualSeconds, checked({stepUsualSeconds: 420, stepUsualSessions: 5}).stepUsualSessions,
+    checked({todoDone: 2, todoTotal: 5}).todoDone, checked({todoDone: 2, todoTotal: 5}).todoTotal], [420, 5, 2, 5]);
+  for (const bad of [{todoDone: 5, todoTotal: 4}, {todoDone: 0, todoTotal: 0}, {todoDone: -1, todoTotal: 3}, {todoDone: 1, todoTotal: 201}, {todoDone: 'PRIVATE_CANARY', todoTotal: 3}])
+    assert.deepEqual([checked(bad).todoDone, checked(bad).todoTotal], [null, null], JSON.stringify(bad));
+  // End-to-end native TodoWrite -> readActivities -> collectOnce -> validated snapshot keeps step text out.
+  const home = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-todo-'))), sid = '22222222-3333-4444-5555-666666666666';
+  const ws = join(home, 'free-ws'), launch = join(home, '.local/state/slopmeister/launch'), store = join(home, '.claude/projects/p');
+  process.env.IKARUS_HOST = 'spruce';
+  try {
+    await mkdir(ws); await mkdir(launch, {recursive: true}); await mkdir(store, {recursive: true});
+    await writeFile(join(launch, createHash('sha256').update(ws).digest('hex') + '.json'), JSON.stringify({state: 'confirmed', workspace: ws, session_id: sid, tool: 'claude'}), {mode: 0o600});
+    await writeFile(join(store, sid + '.jsonl'), JSON.stringify({type: 'assistant', timestamp: new Date().toISOString(), message: {model: 'claude-opus-5-5', stop_reason: 'tool_use',
+      content: [{type: 'tool_use', id: 'tu-todo', name: 'TodoWrite', input: {todos: [{content: 'PRIVATE_CANARY secret step', status: 'completed'}, {content: 'PRIVATE_CANARY next', status: 'pending'}]}}]}}) + '\n');
+    const act = await readActivities([{id: 'spruce:t1', host: 'spruce', workspace: ws}], {}, {home, vault: join(home, 'vault')});
+    assert.deepEqual([act.facts['spruce:t1'].todoDone, act.facts['spruce:t1'].todoTotal], [1, 2]);
+    const collected = await collectOnce('spruce', {}, {home, vault: join(home, 'vault'), progress: {program: ''},
+      query: async (_h, src) => src === 'terminals' ? {terminals: [{handle: 't1', worktreePath: ws, agentIdentity: 'claude', connected: true}]} : src === 'runs' ? {runs: []} : {messages: []}});
+    assert.deepEqual([collected.snapshot.sessions[0].todoDone, collected.snapshot.sessions[0].todoTotal], [1, 2]);
+    assert.ok(!JSON.stringify(collected.snapshot).includes('PRIVATE_CANARY'));
+    assert.ok(!JSON.stringify(collected.cursor).includes('PRIVATE_CANARY'));
+  } finally { await rm(home, {recursive: true}); }
 });

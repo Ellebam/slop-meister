@@ -42,7 +42,7 @@
         "label": "Claude dispatcher",
         "scope": {"type": "global"},
         "action": "terminal-command",
-        "command": "/bin/zsh -lc 'cd \"$HOME/dev/slop-meister\" && task dispatch -- claude --host-name'",
+        "command": "/bin/zsh -lc 'cd \"$HOME/.slopmeister/checkout\" && task dispatch -- claude --host-name'",
         "appendEnter": true
       },
       {
@@ -50,7 +50,7 @@
         "label": "Codex dispatcher",
         "scope": {"type": "global"},
         "action": "terminal-command",
-        "command": "/bin/zsh -lc 'cd \"$HOME/dev/slop-meister\" && env CODEX_HOME=\"$HOME/.codex\" task dispatch -- codex --host-name'",
+        "command": "/bin/zsh -lc 'cd \"$HOME/.slopmeister/checkout\" && env CODEX_HOME=\"$HOME/.codex\" task dispatch -- codex --host-name'",
         "appendEnter": true
       },
       {

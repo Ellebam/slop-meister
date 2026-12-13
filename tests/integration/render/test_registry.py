@@ -293,7 +293,7 @@ def test_every_bot_takes_a_managers_rules_as_permissions_it_can_use():
     assert allow[: len(base["permissions"]["allow"])] == base["permissions"]["allow"]
     # Bug: a bypass-mode bot shows a native menu for an ask rule.
     assert "ask" not in bot["permissions"]
-    root = "$HOME/dev/slop-meister"
+    root = "$HOME/.slopmeister/checkout"
     unchecked = ("terminal send", "terminal close", "slopmeister-prompt answer")
     assert not [rule for rule in allow if any(form in rule for form in unchecked)]
     for rule in (

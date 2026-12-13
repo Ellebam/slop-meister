@@ -18,6 +18,7 @@ from slopmeister.removal import (
     local_only,
     named_refs,
     own_filter,
+    status_entries,
     submodule_database,
     unlinked_submodules,
 )
@@ -33,6 +34,8 @@ def nested(
     checked: frozenset[Path] = frozenset(),
     force: bool = False,
     pruned: frozenset[Path] = frozenset(),
+    *,
+    allow_missing: bool = False,
 ) -> None:
     """A child linked worktree owns a separate record that recursive deletion would strand.
     The companion check has already checked each `checked` tree, and `pruned` names recorded
@@ -46,10 +49,9 @@ def nested(
     if metadata:
         refuse_outside(metadata, path, whole=True)
     # --force confirms the loss of tracked edits in the workspace's own submodules.
-    own = force and linked
-    gitlinks = _gitlinks(path) if own else frozenset()
+    registered_links = _gitlinks(path) if (force or allow_missing) and linked else frozenset()
     # A registered submodule's database goes with it, where its .git link points.
-    owned = {folder: submodule_database(folder) for folder in gitlinks}
+    owned = {folder: submodule_database(folder) for folder in (registered_links if force else ())}
     separate, pointed = _metadata_checkouts(metadata, path), set()
     deleted = (path, metadata) if metadata else (path,)
     for directory, names, files in os.walk(path):
@@ -67,7 +69,15 @@ def nested(
         separate += _separate(here, names, files, path, owned)
         names[:] = [name for name in names if name != ".git" and here / name not in checked]
         if here != path and here not in pruned and ".git" in files:
-            pointed.add(_linked(here / ".git", path, here in owned, deleted))
+            pointed.add(
+                _linked(
+                    here / ".git",
+                    path,
+                    here in owned,
+                    deleted,
+                    allow_missing=allow_missing and here in registered_links,
+                )
+            )
     # A database made with --separate-git-dir records no checkout, only the checkout's .git link
     # names it, so one in the workspace or its Git metadata that no link in the workspace names and
     # no folder around it serves may serve a checkout outside.
@@ -90,7 +100,14 @@ def _gitlinks(path: Path) -> frozenset[Path]:
     return found.union(*(_gitlinks(child) for child in found if _bare(child / ".git") is False))
 
 
-def _linked(link: Path, path: Path, registered: bool, deleted: tuple[Path, ...]) -> Path | None:
+def _linked(
+    link: Path,
+    path: Path,
+    registered: bool,
+    deleted: tuple[Path, ...],
+    *,
+    allow_missing: bool = False,
+) -> Path | None:
     """The database a nested .git link names, after refusing one that a worktree shares. Under
     --force, only the workspace's registration confirms a submodule, wherever its database lies.
     Removal deletes a database in a deleted folder, with its stash."""
@@ -118,7 +135,7 @@ def _linked(link: Path, path: Path, registered: bool, deleted: tuple[Path, ...])
             f"nested repository {link.parent} names no readable Git database, "
             "repair or remove it separately"
         )
-    if not bare and _edited(link, metadata, registered):
+    if not bare and _edited(link, metadata, registered, allow_missing=allow_missing):
         raise SlopmeisterError(
             f"nested repository {link.parent} has uncommitted changes, remove it separately"
         )
@@ -129,7 +146,7 @@ def _linked(link: Path, path: Path, registered: bool, deleted: tuple[Path, ...])
     return metadata
 
 
-def _edited(link: Path, metadata: Path, confirmed: bool) -> bool:
+def _edited(link: Path, metadata: Path, confirmed: bool, *, allow_missing: bool = False) -> bool:
     """Whether a tracked file differs from its commit, staged, edited or hidden from status,
     unless confirmed says --force accepted that loss."""
     checkout = link.parent
@@ -143,8 +160,8 @@ def _edited(link: Path, metadata: Path, confirmed: bool) -> bool:
     # Status skips a tracked file flagged assume-unchanged or skip-worktree, and every file in
     # a submodule folder that lost its Git link.
     return bool(
-        git(Path("/"), *where, *status)
-        or hidden_changes(checkout, [], {})
+        status_entries(checkout, git(Path("/"), *where, *status), allow_missing)
+        or hidden_changes(checkout, [], {}, allow_missing=allow_missing)
         or unlinked_submodules(checkout, *where)
     )
 

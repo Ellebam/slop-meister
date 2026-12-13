@@ -35,7 +35,14 @@ test('slow bot or progress reads do not block core Orca refreshes, and failed te
     const second = await readHost('spruce', first.cursors, {...reader.inputs(), home, vault: join(home, 'vault')});
     assert.equal(second.host.sources.terminals, false, 'failed terminal read must stay reported as unavailable');
     assert.equal(second.host.status, 'partial');
+    assert.deepEqual(second.sessions.map(s => s.id), ['spruce:term-1'], 'transient terminal failure must retain last good sessions within 90 s TTL');
     assert.ok(second.events.some(e => e.sourceId === 'tu_1'), 'retained terminal inventory must keep native activity events flowing');
+    // Sustained terminal failure past the 90 s retain TTL expires retained sessions instead of keeping dead workers forever.
+    now += 95000;
+    for (let i = 0; i < 5; i++) await reader.refresh();
+    const expired = await readHost('spruce', second.cursors, {...reader.inputs(), home, vault: join(home, 'vault')});
+    assert.equal(expired.host.sources.terminals, false);
+    assert.deepEqual(expired.sessions, [], 'retained terminals must expire after 90 s TTL');
 
     // Independent lanes: a pending bots read must not delay a due terminals inventory refresh.
     let releaseBots, termDuringBots = false;

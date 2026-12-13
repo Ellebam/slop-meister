@@ -69,7 +69,7 @@ A checksum mismatch or conflicting Serve route stops deployment. Resolve its cau
 
 ## Decision board
 
-[The board contract](../docs/board.md) owns what the board does and who may answer. A local board needs no host. A remote board installs on the one machine of the inventory group `board` in the [hosts file](../docs/agent-hosts.md#the-hosts-file).
+[Board access](../docs/board.md) explains who may answer. A local board needs no host. Answer remote questions in [Ikarus Decisions](ikarus/README.md#decisions). The backend runs on the one host in the [inventory](../docs/agent-hosts.md#the-hosts-file) group `board`.
 
 Set `decision_board_operator` to the operator's Tailscale login, `decision_board_agent` to the account whose sessions ask, `decision_board_orca_workspace` to a folder of that account that Orca knows as a workspace, and `decision_board_ikarus_origin` to the HTTPS address of [Ikarus](#ikarus). The optional `decision_board_operator_device_id` and `decision_board_operator_phone_device_id` each name one device by the `Node.StableID` that `tailscale whois --json <device address>` prints there. The role's `defaults/main.yml` lists the other settings.
 

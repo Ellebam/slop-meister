@@ -26,14 +26,15 @@ function world() {
 }
 const near = (value, expected) => assert.ok(Math.abs(value - expected) < .001, `${value} is not near ${expected}`);
 
-test('a failed reading keeps the last good rows with their own identity, until five minutes after that reading', {timeout: 10000}, async t => {
+test('a failed reading keeps the last good rows with their own identity, until five minutes after that reading', {timeout: 60000}, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-kept-'))), controller = new AbortController();
-  const start = Date.now(); let now = start, reads = 0, scans = 0, native = 'native'; const seen = [];
+  const start = Date.now(); let now = start, reads = 0, scans = 0, native = 'native', lastReadAt = -Infinity, readDone = null; const seen = [];
   const sources = {initialized: true, refresh: async () => false, inputs: () => ({})};
+  const awaitRead = () => new Promise(resolve => { if (controller.signal.aborted) return resolve(); readDone = resolve; controller.signal.addEventListener('abort', resolve, {once: true}); });
   t.signal.addEventListener('abort', () => controller.abort(), {once: true});
   try {
     await runCollector('spruce', {}, {directory, sources, signal: controller.signal, clock: () => now,
-      progress: {program: '/fixture/slopmeister', run: async () => ++reads === 1 ? row('worker') : null},
+      progress: {program: '/fixture/slopmeister', run: async () => { const out = ++reads === 1 ? row('worker') : null; lastReadAt = now; const done = readDone; readDone = null; done?.(); return out; }},
       collect: async (_host, previous, options) => {
         const sessions = [{id: 'spruce:term', host: 'spruce', name: 'worker', tool: 'Claude Code', nativeId: native}];
         const host = {id: 'spruce', status: 'live', sources: {terminals: true, runs: true, inbox: true}};
@@ -50,7 +51,13 @@ test('a failed reading keeps the last good rows with their own identity, until f
         if (JSON.stringify(seen.at(-1)?.slice(1)) !== JSON.stringify(step.slice(1))) seen.push(step);
         if (now - start >= KEEP + INTERVAL) controller.abort();
       },
-      async pause() { now += 30000; await new Promise(resolve => setTimeout(resolve, 250)); if (++scans > 40) controller.abort(); }
+      async pause() {
+        if (lastReadAt === -Infinity) { await awaitRead(); await new Promise(setImmediate); return; }
+        now += 30000;
+        if (now - lastReadAt >= INTERVAL) await awaitRead();
+        await new Promise(setImmediate);
+        if (++scans > 40) controller.abort();
+      }
     });
     // the failed readings after the first keep its row; at five minutes after that reading it expires
     assert.deepEqual(seen.map(s => s.slice(1)), [['read', 'implement'], ['kept', 'implement'], ['unavailable', '']]);
@@ -59,14 +66,15 @@ test('a failed reading keeps the last good rows with their own identity, until f
   } finally { controller.abort(); await rm(directory, {recursive: true}); }
 });
 
-test('a kept reading does not give its stage to a terminal that bound a new session, also beside the orphaned old one', {timeout: 10000}, async t => {
+test('a kept reading does not give its stage to a terminal that bound a new session, also beside the orphaned old one', {timeout: 60000}, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-rebind-'))), controller = new AbortController();
-  let now = Date.now(), reads = 0, scans = 0, native = 'native'; const seen = [];
+  let now = Date.now(), reads = 0, scans = 0, native = 'native', lastReadAt = -Infinity, readDone = null; const seen = [];
   const sources = {initialized: true, refresh: async () => false, inputs: () => ({})};
+  const awaitRead = () => new Promise(resolve => { if (controller.signal.aborted) return resolve(); readDone = resolve; controller.signal.addEventListener('abort', resolve, {once: true}); });
   t.signal.addEventListener('abort', () => controller.abort(), {once: true});
   try {
     await runCollector('spruce', {}, {directory, sources, signal: controller.signal, clock: () => now,
-      progress: {program: '/fixture/slopmeister', run: async () => ++reads === 1 ? row('worker') : null},
+      progress: {program: '/fixture/slopmeister', run: async () => { const out = ++reads === 1 ? row('worker') : null; lastReadAt = now; const done = readDone; readDone = null; done?.(); return out; }},
       collect: async (_host, previous, options) => {
         // the replacement is a new terminal, and the old one stays orphaned beside it
         const sessions = [{id: native === 'native' ? 'spruce:term' : 'spruce:new', host: 'spruce', name: 'worker', tool: 'Claude Code', nativeId: native, status: 'connected'},
@@ -87,7 +95,13 @@ test('a kept reading does not give its stage to a terminal that bound a new sess
         if (step === 'kept:implement') native = 'replacement';
         if (seen.length >= 3 || reads > 4) controller.abort();
       },
-      async pause() { now += 30000; await new Promise(resolve => setTimeout(resolve, 250)); if (++scans > 40) controller.abort(); }
+      async pause() {
+        if (lastReadAt === -Infinity) { await awaitRead(); await new Promise(setImmediate); return; }
+        now += 30000;
+        if (now - lastReadAt >= INTERVAL) await awaitRead();
+        await new Promise(setImmediate);
+        if (++scans > 40) controller.abort();
+      }
     });
     assert.deepEqual(seen, ['read:implement', 'kept:implement', 'kept:']);
   } finally { controller.abort(); await rm(directory, {recursive: true}); }

@@ -14,10 +14,10 @@ from tests.support.workstation import workstation as run_workstation
 NAME = ".local/bin/op"
 
 
-def workstation(home, binaries, *args, **extra):
+def workstation(home, binaries, *args, XDG_DATA_HOME=None):
     """Run the command with a canonical data directory, which the browser tool needs at import."""
     return run_workstation(
-        home, binaries, *args, **{"XDG_DATA_HOME": str(home.parent / "xdg"), **extra}
+        home, binaries, *args, XDG_DATA_HOME=XDG_DATA_HOME or str(home.parent / "xdg")
     )
 
 
@@ -164,3 +164,22 @@ def test_the_guide_names_every_entry_the_doctor_requires(tmp_path):
     # docs/orca.md owns Orca's managed settings entry.
     required = {item.name for item in state.items(tmp_path)} - optional - {orca.NAME}
     assert sorted(required - named) == []
+
+
+def test_checkout_link_can_be_repaired_but_its_parent_cannot_redirect_install(tmp_path):
+    """The ordinary link check refused the installer's own link after moving a checkout."""
+    home, binaries = machine(tmp_path)
+    name = ".slopmeister/checkout"
+    link = home / name
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(tmp_path / "moved")
+    result = workstation(home, binaries, "install", name)
+    assert result.returncode == 0, result.stderr
+    assert link.is_symlink() and (link / "bin/slopmeister").is_file()
+    link.parent.rename(tmp_path / "saved")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link.parent.symlink_to(outside)
+    result = workstation(home, binaries, "install", name, ".claude/CLAUDE.md")
+    assert result.returncode != 0 and "unsafe symlink" in result.stderr
+    assert not list(outside.iterdir()) and not (home / ".claude/CLAUDE.md").exists()

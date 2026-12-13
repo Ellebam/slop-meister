@@ -43,10 +43,14 @@ test('every flight is one event of the feed, and a quiet feed gives a quiet pict
 });
 
 test('each fixed kind flies to its own target with a fixed word, and names from the feed never become flight text', () => {
-  const {W, run} = world(), sessions = [session('one'), session('two', {tool: 'Codex'})];
+  const {W, run} = world(), sessions = [session('one'), session('two', {tool: 'Codex'}), session('three', {tool: 'Antigravity', model: 'gemini-4-neon-high'})];
   W.apply(state(sessions, [event('m1', 'model call', 0, {receiver: 'spruce:model', rawType: 'usage', tokens: 1234}),
     event('m2', 'model call', 500, {sender: 'spruce:two', receiver: 'spruce:model', rawType: 'token_count', tokens: 77}),
     event('m3', 'model call', 1000, {receiver: 'spruce:model', rawType: 'usage', tokens: null}),
+    event('m4', 'model call', 1200, {sender: 'spruce:three', receiver: 'spruce:model', rawType: 'planner_response', tokens: 1500, model: 'gemini-4-neon-high'}),
+    event('m5', 'model call', 1300, {sender: 'spruce:three', receiver: 'spruce:model', rawType: 'planner_response', tokens: 900, model: 'claude-opus-5-5'}),
+    event('m6', 'model call', 1350, {sender: 'spruce:three', receiver: 'spruce:model', rawType: 'planner_response', tokens: 500, model: 'gpt-5'}),
+    event('m7', 'model call', 1400, {sender: 'spruce:three', receiver: 'spruce:model', rawType: 'planner_response', tokens: 300, model: 'other-model'}),
     event('v', 'vault read', 1500), event('w', 'external tool', 2000), event('s', 'subagent', 2500), event('t', 'tool', 3000),
     event('c', 'command', 3500, {program: '<img src=x>'}), event('talk', 'dispatch', 4000, {receiver: 'spruce:run:r1'}),
     event('self', 'message', 4500, {receiver: 'spruce:one'}), event('ghost', 'command', 5000, {sender: 'spruce:nobody'}), event('odd', 'unheard kind', 5500)],
@@ -55,9 +59,16 @@ test('each fixed kind flies to its own target with a fixed word, and names from 
   W.launch = (from, to, kc, label, o) => { seen.push([from.id, to.id, kc, label]); return launch(from, to, kc, label, o); };
   run(40);
   assert.deepEqual(seen, [['spruce:one', '#claude', 'model', 'Claude · 1.2k tokens'], ['spruce:two', '#gpt', 'model', 'GPT · 77 tokens'], ['spruce:one', '#claude', 'model', 'Claude'],
+    ['spruce:three', '#gemini', 'model', 'Gemini · 1.5k tokens'], ['spruce:three', '#claude', 'model', 'Claude · 900 tokens'],
+    ['spruce:three', '#gpt', 'model', 'GPT · 500 tokens'], ['spruce:three', '#gemini', 'model', 'Gemini · 300 tokens'],
     ['spruce:one', '#vault', 'files', 'read · vault note'], ['spruce:one', '#web', 'world', 'external tool'], ['spruce:one', '#p:fixture', 'run', 'subagent'],
     ['spruce:one', '#p:fixture', 'run', 'tool'], ['spruce:one', '#p:fixture', 'run', 'command'], ['spruce:one', 'spruce:two', 'talk', 'dispatch']]);
-  assert.equal(W.stats.events, 12); assert.equal(W.stats.flights, 9); assert.equal(W.stats.unplaced, 3);
+  assert.equal(W.stats.events, 16); assert.equal(W.stats.flights, 13); assert.equal(W.stats.unplaced, 3);
+  // Every hub, including Gemini, has finite coordinates across all three layouts.
+  for (const mode of ['project', 'machine', 'boss']) {
+    W.layout(mode);
+    for (const hub of Object.values(W.hubs)) assert.ok(Number.isFinite(hub.tx) && Number.isFinite(hub.ty) && Number.isFinite(hub.tz), `${mode}:${hub.key}`);
+  }
 });
 
 test('the life cycle comes from facts: a session appears, changes and leaves with the state, and an old event is history', () => {

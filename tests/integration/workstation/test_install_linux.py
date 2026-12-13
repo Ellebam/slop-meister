@@ -87,7 +87,7 @@ def test_the_unit_restarts_and_starts_at_boot():
     unit = (ROOT / SOURCE).read_text()
     for line in (
         "ExecStart=%h/.local/bin/claude remote-control",
-        "WorkingDirectory=%h/dev/slop-meister",
+        "WorkingDirectory=%h/.slopmeister/checkout",
         "Restart=always",
         "RestartSec=60",
         "WantedBy=default.target",
@@ -153,7 +153,7 @@ def test_meter_requires_named_install_even_after_removal(tmp_path):
     assert not service.exists() and not timer.exists()
     assert linux(home, bin_dir, "install", *names).returncode == 0
     original = service.read_bytes()
-    assert str(ROOT / "bin/slopmeister").encode() in original
+    assert b"%h/.slopmeister/checkout/bin/slopmeister" in original
     assert timer.exists()
     assert f"enable {manifest.HOST_METER_UNIT}.timer" in (tmp_path / "service.log").read_text()
     service.write_bytes(b"old")

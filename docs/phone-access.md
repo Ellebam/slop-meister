@@ -47,7 +47,7 @@ The service connects outbound to the Anthropic API for your signed-in account, e
 5. Sign into the Claude app on your phone with the same account and verify this Mac appears.
 6. Sitting at the Mac, open a phone session and have it run `task dispatch -- --open claude --host-name`. Confirm the Orca terminal opens without an OS prompt on screen, then close that terminal if you do not need it.
 
-The shipped templates expect `~/.local/bin/claude` and `~/dev/slop-meister`. If either path moves, update the template before installing. Because output goes to `/dev/null`, a broken path fails silently every minute, so check `launchctl print` first whenever the Mac stops appearing on the phone.
+The shipped templates expect `~/.local/bin/claude` and the `~/.slopmeister/checkout` link. If you move Slopmeister, [repair the link](home-install.md). If Claude lives elsewhere, update the template before installing. Because output goes to `/dev/null`, a broken path fails silently every minute, so check `launchctl print` first whenever the Mac stops appearing on the phone.
 
 > [!WARNING]
 > **Stale binary after a Claude CLI update:** A running `launchd` job can keep using the older binary even while `launchctl print` shows `state = running` and `workstation doctor` shows `ok` (both check liveness, not binary version). If the phone app reports `failed to start session`, check the job and your current Claude login, then restart only this agent when no phone session is active (`launchctl kickstart -k gui/$(id -u)/local.claude-remote-control`). Never run `task home:install` from inside a phone session, because reloading the unit disconnects the session you are typing in.

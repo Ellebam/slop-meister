@@ -21,17 +21,28 @@ export function addWorldText(W, {clock, getHostsLive}) {
   W.busy = () => W.agents.filter(a => !a.faded && (a.state === 'work' || a.state === 'think')).length;
   W.needs = () => W.agents.filter(a => !a.faded && a.state === 'wait');
   W.countText = list => { const on = list.filter(a => !a.hidden && !a.faded && a.state !== 'gone'), n = test => on.filter(test).length;
-    const late = n(a => counts(a) && a.late), finished = n(a => counts(a) && !open(a)), managers = n(a => a.lead), unknown = n(a => !a.lead && !counts(a));
+    const late = n(a => counts(a) && a.late), finished = n(a => counts(a) && !open(a)), managers = n(a => a.lead), unknown = n(a => !a.lead && !counts(a) && a.mode !== 'freeform');
     return [late && late + ' late', finished && finished + ' finished', managers && managers + (managers === 1 ? ' manager' : ' managers'), unknown && unknown + ' unknown'].filter(Boolean).join(', '); };
   W.projText = p => { const words = W.countText(W.agents.filter(a => a.project === p)); return p.total + (p.total === 1 ? ' session' : ' sessions') + (words ? ', ' + words : ''); };
   W.since = at => at ? span(Math.max(0, clock() / 1000 - at)) : 'unknown';
+  const hasFreeFinish = a => a.mode === 'freeform' && !a.stage && a.finishAt && a.basis > 0;
   // At and after acceptance the reading reports zero earlier sessions without reading history, so the handoff is named first.
-  W.finishText = a => !open(a) ? 'handoff reached' : !a.stage || a.basis === null ? 'finish unknown' : a.basis === 0 ? 'no estimate · no earlier sessions' :
+  W.finishText = a => !open(a) ? 'handoff reached' : (!a.stage && !hasFreeFinish(a)) || a.basis === null ? 'finish unknown' : a.basis === 0 ? 'no estimate · no earlier sessions' :
     !a.finishAt ? 'finish unknown' : (a.finishAt > clock() / 1000 ? 'done about ' : 'overdue since ') + hm(a.finishAt) + ' · ' + earlier(a.basis);
   // Bots and untracked sessions omit inapplicable stage/finish "unknown" stacks and show only relevant repo names.
   W.metaText = a => {
     const repos = (a.repos || []).join(', ');
-    if (a.bot || !W.link || !a.stage) return repos;
+    if (a.bot || !W.link) return repos;
+    if (!a.stage) {
+      if (!hasFreeFinish(a)) return repos;
+      const parts = ['freeform'];
+      if (a.startAt) parts.push(W.since(a.startAt));
+      if (a.late && typeof a.own === 'number') parts.push('late, usually ' + span(a.usual));
+      const fin = W.finishText(a);
+      if (fin && fin !== 'finish unknown') parts.push(fin);
+      if (repos) parts.push(repos);
+      return parts.join(' · ');
+    }
     const parts = [(a.lead ? 'own ' : '') + a.stage];
     if (a.stepAt) parts.push(W.since(a.stepAt) + ' in step');
     if (a.late && typeof a.own === 'number') parts.push('late, step usually ' + span(a.usual));
@@ -62,7 +73,7 @@ export function addWorldText(W, {clock, getHostsLive}) {
   W.doneSums = ({tasks, complete}) => { const sums = new Map();
     for (const t of tasks) { const key = projectName(t), sum = sums.get(key) ?? {n: 0, seconds: 0, earlier: false}; sums.set(key, {n: sum.n + 1, seconds: sum.seconds + t.seconds, earlier: sum.earlier || t.earlier}); }
     return [...sums].map(([key, sum]) => key + ' · ' + sum.n + (sum.n === 1 ? ' task' : ' tasks') + ' · ' + (!complete || sum.earlier ? 'at least ' : '') + span(sum.seconds)); };
-  W.waveText = lead => { const workers = W.workersOf(lead).filter(a => !a.faded), unknown = workers.filter(a => typeof a.own !== 'number').length,
+  W.waveText = lead => { const workers = W.workersOf(lead).filter(a => !a.faded), unknown = workers.filter(a => typeof a.own !== 'number' && a.mode !== 'freeform').length,
       stopped = workers.filter(a => a.status === 'connected' && (a.turn === 'ended' || a.turn === 'asks') && a.stage && open(a)).length;
     return [unknown && unknown + ' unknown', stopped && stopped + ' stopped before acceptance', lead.state === 'wait' && 'manager needs you'].filter(Boolean).join(' · '); };
   // Mode badge (#world) already displays Live / Reconnecting / Demo, so #tag omits the duplicate prefix.

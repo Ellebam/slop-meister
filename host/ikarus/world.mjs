@@ -28,6 +28,13 @@ const NEED = {answer: 'plan', accept: 'accept'};
 const text = (value, limit = 80) => typeof value === 'string' ? value.slice(0, limit) : '';
 const time = value => Number.isFinite(value) && value > 0 ? value : null;
 const amount = n => n < 1000 ? String(n) : (n / 1000).toFixed(1) + 'k';
+const TOKEN_TOTAL_LIMIT = 1e12, TOKEN_TOOLS = ['claude', 'codex', 'antigravity'];
+const tokenUseOf = value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of TOKEN_TOOLS) if (Number.isSafeInteger(value[key]) && value[key] > 0 && value[key] <= TOKEN_TOTAL_LIMIT) out[key] = value[key];
+  return Object.keys(out).length ? out : null;
+};
 
 export function liveWorld(opts, clock = Date.now) {
   const W = createWorld(opts), agents = new Map(), projects = new Map(), seen = new Map(), life = new Map(), stats = {events: 0, flights: 0, returns: 0, history: 0, unplaced: 0};
@@ -51,9 +58,16 @@ export function liveWorld(opts, clock = Date.now) {
     if (a.askFrom && !asking) { a.waits.push([a.askFrom, t]); a.askFrom = null; } else if (!a.askFrom && asking) a.askFrom = t;
     // the waits before the current step are no work of the task so far
     if (stepAt !== a.stepAt) a.stepWait = stepAt ? waitedAt(a, Math.min(t, stepAt)) : 0;
-    Object.assign(a, {model: text(s.model, 64), stage, stepAt, finishAt: time(s.expectedFinishAt), startAt: time(s.startedAt),
-      basis: Number.isSafeInteger(s.estimateSessions) && s.estimateSessions >= 0 ? s.estimateSessions : null, overP: null, turn,
-      activeAt: ['dispatcher', 'bot'].includes(s.role) ? time(s.activeAt) : null, mgr: text(s.manager, 128), mgrHost: text(s.managerHost, 28), icon: /^[a-f0-9]{12}$/.test(s.iconRevision) ? s.iconRevision : '', manages: ['manager', 'dispatcher', 'bot'].includes(s.role), bot: ['dispatcher', 'bot'].includes(s.role), dispatcher: s.role === 'dispatcher'});
+    const mode = s.mode === 'freeform' ? 'freeform' : s.mode === 'spine' ? 'spine' : '';
+    const todoTotal = Number.isSafeInteger(s.todoTotal) && s.todoTotal > 0 ? s.todoTotal : null;
+    const todoDone = todoTotal !== null && Number.isSafeInteger(s.todoDone) && s.todoDone >= 0 && s.todoDone <= todoTotal ? s.todoDone : null;
+    // A freeform session starting a fresh checklist at zero after reaching 100% resets its held bar; growing or reopened lists never go back.
+    if (mode === 'freeform' && rank < 0 && a.shown >= 1 && a.todoDone > 0 && todoDone === 0) a.shown = null;
+    Object.assign(a, {model: text(s.model, 64), mode, stage, stepAt, finishAt: time(s.expectedFinishAt), startAt: time(s.startedAt),
+      basis: Number.isSafeInteger(s.estimateSessions) && s.estimateSessions >= 0 ? s.estimateSessions : null,
+      stepUsual: Number.isSafeInteger(s.stepUsualSeconds) && s.stepUsualSeconds >= 0 ? s.stepUsualSeconds : null,
+      stepUsualSessions: Number.isSafeInteger(s.stepUsualSessions) && s.stepUsualSessions >= 0 ? s.stepUsualSessions : null, todoDone, todoTotal, overP: null, turn,
+      activeAt: ['dispatcher', 'bot'].includes(s.role) ? time(s.activeAt) : null, tokenUse: tokenUseOf(s.tokenUse), mgr: text(s.manager, 128), mgrHost: text(s.managerHost, 28), icon: /^[a-f0-9]{12}$/.test(s.iconRevision) ? s.iconRevision : '', manages: ['manager', 'dispatcher', 'bot'].includes(s.role), bot: ['dispatcher', 'bot'].includes(s.role), dispatcher: s.role === 'dispatcher'});
   }
   // the manager of a session is the one other session with the manager's name on the manager's host. None or several: no manager.
   function links() {
@@ -107,9 +121,13 @@ export function liveWorld(opts, clock = Date.now) {
   }
   function ends(e) {
     const from = agentOf(e.sender), act = Object.hasOwn(ACT, e.kind) ? ACT[e.kind] : null; if (!from) return null;
-    // the record form names the model family: a Codex token count goes to GPT, a Claude usage record to Claude
-    if (e.kind === 'model call') { const gpt = e.rawType === 'token_count';
-      return [from, W.hubs[gpt ? 'gpt' : 'claude'], 'model', (gpt ? 'GPT' : 'Claude') + (Number.isSafeInteger(e.tokens) ? ' · ' + amount(e.tokens) + ' tokens' : '')]; }
+    // Choose model hub from event or session model name on Antigravity planner_response (claude->Claude, gpt->GPT, gemini/other->Gemini).
+    if (e.kind === 'model call') {
+      const m = (e.model || from.model || '').toLowerCase();
+      const [hub, label] = e.rawType === 'token_count' ? ['gpt', 'GPT']
+        : e.rawType === 'planner_response' ? (m.includes('claude') ? ['claude', 'Claude'] : m.includes('gpt') ? ['gpt', 'GPT'] : ['gemini', 'Gemini'])
+        : ['claude', 'Claude'];
+      return [from, W.hubs[hub], 'model', label + (Number.isSafeInteger(e.tokens) ? ' · ' + amount(e.tokens) + ' tokens' : '')]; }
     if (act) { const command = e.kind === 'command', step = command && Object.hasOwn(STEP, e.step) ? STEP[e.step] : null, program = command && /^[a-z0-9]{1,12}$/.test(e.program || '') ? 'run · ' + e.program : '';
       const [kc, target, word] = step || act, place = key => key === 'local' ? W.local(from) : W.hubs[key];
       if (!step && program && e.github === true) return [from, W.hubs.github, 'world', program + ' · GitHub'];
@@ -131,14 +149,30 @@ export function liveWorld(opts, clock = Date.now) {
   // Time fills the bar up to the usual end of the step and then holds. Stale data, a lost feed or a missing time reads unknown.
   function own(a, t) {
     const rank = STAGES.indexOf(a.stage), none = {value: null, weight: 0, late: false};
-    if (rank < 0 || a.status !== 'connected' || !W.link) return none;
+    if (a.status !== 'connected' || !W.link) return none;
     const before = a.startAt && a.stepAt ? a.stepAt - a.startAt - a.stepWait : 0;
-    // a finished task weighs with the working time it took. A minute is the least, so an instant handoff or one without times still counts.
-    if (rank >= DONE) return {value: 1, weight: Math.max(60, before), late: false};
-    const rest = a.finishAt - a.stepAt, whole = before + rest; if (!a.startAt || !a.stepAt || !a.finishAt || rest <= 0 || whole <= 0) return none;
-    const worked = t - a.startAt - waitedAt(a, t), usual = before + rest / (DONE - rank);
-    // never the whole task before acceptance
-    return {value: clamp(Math.min(worked, usual) / whole, 0, .98), weight: whole, late: worked > usual, usual: rest / (DONE - rank)};
+    if (rank >= 0) {
+      // a finished task weighs with the working time it took. A minute is the least, so an instant handoff or one without times still counts.
+      if (rank >= DONE) return {value: 1, weight: Math.max(60, before), late: false};
+      const rest = a.finishAt - a.stepAt, whole = before + rest;
+      if (a.startAt && a.stepAt && a.finishAt && rest > 0 && whole > 0) {
+        const stepLen = a.stepUsual !== null && a.stepUsualSessions > 0 ? a.stepUsual : rest / (DONE - rank);
+        const worked = t - a.startAt - waitedAt(a, t), usual = before + stepLen;
+        // never the whole task before acceptance
+        return {value: clamp(Math.min(worked, usual) / whole, 0, .98), weight: whole, late: worked > usual, usual: stepLen};
+      }
+    }
+    // Freeform sessions and zero-history spine sessions prefer bounded checklist counts when present.
+    if (a.todoTotal > 0 && a.todoDone !== null) {
+      const cap = a.mode === 'freeform' && rank < 0 ? 1 : .98;
+      return {value: clamp(a.todoDone / a.todoTotal, 0, cap), weight: Math.max(60, before), late: false};
+    }
+    // Freeform sessions without a checklist fall back to elapsed working time against historical freeform median duration.
+    if (a.mode === 'freeform' && rank < 0 && a.startAt && a.finishAt && a.finishAt > a.startAt) {
+      const whole = a.finishAt - a.startAt, worked = Math.max(0, t - a.startAt - waitedAt(a, t));
+      return {value: clamp(Math.min(worked, whole) / whole, 0, .98), weight: whole, late: worked > whole, usual: whole};
+    }
+    return none;
   }
   // state, why it waits for the operator, and the word of a state that the shared words do not name. A recent action counts before an ended or waiting turn.
   // Only a question needs the operator. A manager answers the questions of its workers, but only the operator answers a permission prompt.

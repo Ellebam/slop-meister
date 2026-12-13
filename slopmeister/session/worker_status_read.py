@@ -21,7 +21,7 @@ STATUS_LIMIT = 100
 PS_LIMIT = 10_000
 TIMEOUT = 15
 LAST_LIMIT = 300
-CHECKOUT = '"$HOME/dev/slop-meister"'
+CHECKOUT = '"$HOME/.slopmeister/checkout"'
 # A live worker Orca lists no agent for, such as one whose terminal lost its pane.
 ORPHAN = "no-orca-agent"
 # The activity read names its set of removed files by this hash, never by the names.

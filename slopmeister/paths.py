@@ -22,6 +22,8 @@ VAULT_VARIABLE = "SLOPMEISTER_VAULT"
 # One path on every machine, so no tracked file names where a machine's sync client puts the
 # vault. On the Mac it is a link into the synced folder, whose path carries the account.
 DEFAULT_VAULT = ".slopmeister/vault"
+# The same for this repository, which may live in any folder. `task home:install` sets the link.
+CHECKOUT = ".slopmeister/checkout"
 PLATFORM_VARIABLE = "SLOPMEISTER_PLATFORM"
 PLATFORMS = ("darwin", "linux")
 CLAUDE_SELECTION = "orca/claude-profiles/selected-host"

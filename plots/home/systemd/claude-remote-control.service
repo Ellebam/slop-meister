@@ -3,7 +3,7 @@
 Description=Claude Code remote control for Slopmeister
 
 [Service]
-WorkingDirectory=%h/dev/slop-meister
+WorkingDirectory=%h/.slopmeister/checkout
 Environment=PATH=%h/.local/bin:/usr/bin:/bin
 Environment=SLOPMEISTER_SECRET_BROKER=1
 Environment=SLOPMEISTER_PHONE_SESSION=1
