@@ -9,7 +9,7 @@ import stat
 import subprocess
 import time
 
-from slopmeister.session import context_meter, launch_identity, process_tree
+from slopmeister.session import context_meter, launch_identity, process_tree, prompt_record
 from slopmeister.session.launch_identity import regular_file
 from slopmeister.session.repositories import DIRECTORY
 from slopmeister.session.service_actions.process import Run, invoke
@@ -213,9 +213,7 @@ def stamps(folder: Path, now: int) -> tuple[int, list[bytes], list[Path]]:
 REQUEST_PREFIX = "Context redispatch request:"
 OWNER_PREFIX = "Context recovery owner:"
 HOST_OWNER = "host:local"
-OWNER = re.compile(
-    r"host:[a-z0-9][a-z0-9-]*|bot:[A-Za-z][A-Za-z0-9_-]{0,63}|run:run_[a-zA-Z0-9_-]+"
-)
+OWNER = re.compile(rf"host:[a-z0-9][a-z0-9-]*|{prompt_record.BOT.pattern}|run:run_[a-zA-Z0-9_-]+")
 # Restart essentials, including both lines, belong in the first 8 KB.
 NOTES_HEAD = 8192
 LIST_MARKERS = ("- ", "* ", "+ ")

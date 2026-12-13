@@ -23,4 +23,4 @@ Sliders use whole numbers in steps of one. The limits must be within -1,000,000 
 
 ## Images
 
-Add evidence screenshots, such as the phone and desktop views of a change, with `--image <file>` on `post`, once per image. A question takes at most four PNG or JPEG files of at most 1 MiB each, shown in the order you name them. `post` refuses another type, a cut file or a larger one before it sends anything. The board deletes them when the question is answered, removed or withdrawn. The keep-off rule covers images too, so crop or leave out every secret, credential, customer data or mixed-work material before you post.
+Add evidence screenshots, such as the phone and desktop views of a change, with `--image <file>` on `post`, once per image. A question takes at most four PNG or JPEG files of at most 1 MiB each, shown in the order you name them. `post` refuses another type, a cut file or a larger one before it sends anything. The board deletes them when the question is answered, removed or withdrawn. The keep-off rule covers images too, so crop or leave out every secret or credential before you post.

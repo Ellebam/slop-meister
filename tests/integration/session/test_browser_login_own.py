@@ -8,77 +8,69 @@ from slopmeister.session import browser_runtime as runtime
 from slopmeister.session import browser_state as state
 from tests.support.browser_input import HELPER, node
 
-# Five pages of one profile: a peer's tab, the own tab T1, its popup, the popup's popup, and a
-# popup of the peer. A page whose target does not answer belongs to nobody.
+# Five tabs of one profile: a peer's tab, the own tab T1, its popup, the popup's popup, and a popup
+# of the peer. Each shows an alert, so Chrome never answers a detach. A tab in "silent" gives its
+# page no identity, one in "late" has no page yet, one in "stuck" ignores its close, and one in
+# "gone" is closed.
 PAGES = """
 const {route}=require(process.argv[1]);
-const request=JSON.parse(process.argv[2]);
+const {silent=[],late=[],stuck=[],gone=[],...request}=JSON.parse(process.argv[2]);
 const closed=[];
-const targets=async()=>({targetInfos:['T0','T1','T2','T3','T4'].filter(id=>!closed.includes(id))
- .map(targetId=>({targetId}))});
-const page=(id,opener,url)=>({
- context:()=>({browser:()=>({newBrowserCDPSession:async()=>({send:targets})}),newCDPSession:async()=>({detach:async()=>{},send:async()=>{
-  if(!id)throw Error('gone');return {targetInfo:{targetId:id,openerId:opener}}}})}),
- url:()=>url,frames:()=>[],close:async()=>{closed.push(id)}});
-const pages=[page('T0',undefined,'https://peer.example/a'),page('T1',undefined,'https://own.example/p'),
- page('T2','T1','https://own.example/popup'),page('T3','T2','https://own.example/deeper'),
- page('T4','T0','https://peer.example/popup'),page(null,'T1','https://own.example/gone')];
-route(request.main===false?pages.filter((_,i)=>i!==1):pages,request).then(
+const tabs={T0:undefined,T1:undefined,T2:'T1',T3:'T2',T4:'T0'};
+const open=()=>Object.keys(tabs).filter(id=>!gone.includes(id)&&!closed.includes(id));
+const chrome=async(method,{targetId}={})=>{
+ if(method==='Target.closeTarget')return void(stuck.includes(targetId)||closed.push(targetId));
+ return {targetInfos:open().map(id=>({targetId:id,openerId:tabs[id]}))}};
+const browser=()=>({newBrowserCDPSession:async()=>({send:chrome})});
+const page=id=>({frames:()=>[],url:()=>`https://${id.toLowerCase()}.example/p`,
+ context:()=>({browser,newCDPSession:async()=>({detach:()=>new Promise(()=>{}),send:async()=>{
+  if(silent.includes(id))throw Error('no answer');return {targetInfo:{targetId:id}}}})})});
+route(open().filter(id=>!late.includes(id)).map(page),request).then(
  result=>console.log(JSON.stringify({result,closed})),
  error=>console.log(JSON.stringify({error:error.message,closed})));
 """
 
 
-def run(request):
+def run(**request):
+    request = {"own": "T1", "selectors": [], **request}
     done = node("-e", PAGES, str(HELPER), json.dumps(request))
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 0 and done.stdout, done.stderr
     return json.loads(done.stdout)
 
 
-def test_a_check_reads_only_the_own_tab_and_the_popups_it_opened():
-    found = run({"action": "filled", "own": "T1", "current": 2, "selectors": []})["result"]
-    assert found == {
-        "result": "EMPTY",
-        "pages": 3,
-        "address": "https://own.example/p",
-        "main": 1,
-        "owned": [1, 2, 3],
-    }
+@pytest.mark.parametrize("silent", [[], ["T0"], ["T0", "T4"]])
+def test_a_check_reads_the_own_tab_and_its_popups_beside_any_peer_tab(silent):
+    found = run(action="filled", silent=silent)["result"]
+    assert found == {"result": "EMPTY", "pages": 3, "address": "https://t1.example/p"}
 
 
-@pytest.mark.parametrize("current", [0, 4, 5])
-def test_a_current_tab_of_another_session_is_named(current):
-    found = run({"action": "filled", "own": "T1", "current": current, "selectors": []})
-    assert found["result"] == {"result": "FOREIGN"}
+@pytest.mark.parametrize("silent", ["T1", "T2", "T3"])
+def test_an_own_tab_that_cannot_be_identified_stops_the_step(silent):
+    """Its credential field would otherwise stay unread while the step goes on."""
+    assert run(action="filled", silent=[silent]) == {"error": "PAGE_UNKNOWN", "closed": []}
 
 
 @pytest.mark.parametrize(
     ("action", "result"), [("filled", "PAGE_LOST"), ("fill", "BROWSER_BLOCKED")]
 )
 def test_a_lost_own_tab_reads_and_fills_nothing(action, result):
-    request = {"action": action, "own": "T1", "main": False, "current": None, "selectors": []}
-    found = run({**request, "steps": [{"origin": "https://own.example", "path": "/p"}]})
-    assert found["result"]["result"] == result
+    steps = [{"origin": "https://t1.example", "path": "/p"}]
+    found = run(action=action, gone=["T1", "T2", "T3"], steps=steps)["result"]
+    assert found["result"] == result
     if action == "fill":
-        assert found["result"]["credential_input"] is False
+        assert found["credential_input"] is False
 
 
-def test_close_ends_the_own_popups_before_the_own_tab_and_nothing_else():
-    assert run({"action": "close", "own": "T1"})["closed"] == ["T2", "T3", "T1"]
+@pytest.mark.parametrize("tabs", [{}, {"late": ["T3"]}, {"silent": ["T1", "T2"]}])
+def test_close_ends_the_own_tab_and_its_popups_and_nothing_else(tabs):
+    """A popup without its first response, or without an answer, is closed too."""
+    closed = ["T1", "T2", "T3"]
+    assert run(action="close", **tabs) == {"result": {"result": "CLOSED"}, "closed": closed}
 
 
-def test_close_is_refused_while_the_browser_still_shows_the_own_tab():
-    ended = run({"action": "close", "own": "T1", "main": False})
-    assert ended == {"error": "PAGE_OPERATION_FAILED", "closed": ["T2", "T3"]}
-
-
-@pytest.mark.parametrize("index", [0, 1, 4])
-def test_closing_one_tab_reaches_only_an_own_popup(index):
-    assert run({"action": "close", "own": "T1", "index": index}) == {
-        "error": "PAGE_OPERATION_FAILED",
-        "closed": [],
-    }
-    assert run({"action": "close", "own": "T1", "index": 3})["closed"] == ["T3"]
+def test_close_is_unconfirmed_while_chrome_still_shows_an_own_tab():
+    ended = run(action="close", stuck=["T2"])
+    assert ended == {"error": "PAGE_OPERATION_FAILED", "closed": ["T1", "T3"]}
 
 
 # One Chrome for the page tool and the helper, with its tabs in a file. P1 and P2 belong to peers.
@@ -95,16 +87,17 @@ const gone=id=>{const {tabs,current}=read(),at=tabs.findIndex(tab=>tab.id===id);
  const left=tabs.filter(tab=>tab.id!==id);
  write({tabs:left,current:current===id?left[Math.min(at,left.length-1)]?.id:current})};
 const add=()=>{const state=read();state.tabs.push({id:'T1',url:'about:blank'});write(state);
- if(moment==='opened')gone('T1')};
+};
 const visit=(url,limit)=>{note('T1',{url,limit});if(moment==='arrived')gone('T1')};
 let connected=true;
 const reach=()=>{if(!connected)throw Error('no connection')};
-const targets=async()=>({targetInfos:read().tabs.map(tab=>({targetId:tab.id}))});
-const browser=()=>({newBrowserCDPSession:async()=>{reach();return {send:targets}}});
+const chrome=async(method,{targetId}={})=>{
+ if(method!=='Target.closeTarget')return {targetInfos:read().tabs.map(tab=>({targetId:tab.id}))};
+ if(moment!=='stuck'&&connected)gone(targetId)};
+const browser=()=>({newBrowserCDPSession:async()=>{reach();return {send:chrome}}});
 const made={};
 const page=id=>made[id]??={isClosed:()=>!connected||!here(id),frames:()=>[],
  url:()=>read().tabs.find(tab=>tab.id===id).url,
- close:async()=>{if(moment==='stuck')throw Error('stuck');if(connected)gone(id)},
  context:()=>({browser,newCDPSession:async()=>({detach:async()=>{},send:async()=>{
   if(!here(id))throw Error('closed');return {targetInfo:{targetId:id}}}})}),
  setViewportSize:async size=>note(id,{size}),
@@ -117,21 +110,19 @@ const page=id=>made[id]??={isClosed:()=>!connected||!here(id),frames:()=>[],
 const context={browser,
  pages:()=>read().tabs.map(tab=>page(tab.id)),newPage:async()=>{add();
   if(moment==='refused')throw Error('no new tab');
-  if(moment==='created'){gone('T1');throw Error('Page has been closed.')}
   return page('T1')}};
 const connect=async()=>{process.uptime=()=>12;return {contexts:()=>[context]}};
-module.exports={chromium:{connect},moment,read,write,gone,add,visit};
+module.exports={chromium:{connect},moment,read,gone};
 """
+# The page tool of this session holds only its own tab, unless its filter does not work.
 TOOL = """
-const {moment,read,write,gone,add,visit}=require('./library.js');
-const [command,value]=process.argv.slice(2).filter(word=>!word.startsWith('-s='));
-if(command==='tab-new'){add();if(read().tabs.length>2){write({...read(),current:'T1'});visit(value)}}
-if(command==='tab-select'){
- if(moment==='shifted')gone('P1');
- const tab=read().tabs[value];if(!tab)process.exit(1);write({...read(),current:tab.id})}
-const {tabs,current}=read();
-if(command==='tab-list')tabs.forEach(({id,url},i)=>
- console.log(`- ${i}:${id===current?' (current)':''} [](${url})`));
+const {moment,read,gone}=require('./library.js');
+const [command]=process.argv.slice(2).filter(word=>!word.startsWith('-s='));
+if(command==='attach'&&moment==='attached')gone('T1');
+const held=read().tabs.filter(tab=>tab.id==='T1'||moment==='unfiltered');
+if(command==='tab-list'&&!held.length)process.exit(1);
+if(command==='tab-list')held.forEach(({url},i)=>
+ console.log(`- ${i}:${i?'':' (current)'} [](${url})`));
 const open='  - status: open\\n  - browser-type: chrome';
 if(command==='list')console.log(`- keep:\\n${open}\\n- job:\\n${open} (attached)`);
 """
@@ -175,26 +166,24 @@ def test_start_owns_the_tab_it_opened_and_leaves_time_to_close_it(start, moment,
 
 
 @pytest.mark.parametrize(
-    ("moment", "reason", "left"),
+    ("moment", "reason"),
     [
-        ("created", "BROWSER_START_FAILED: " + runtime.TAB_LOST, PEERS),
-        ("opened", "BROWSER_START_FAILED: " + runtime.TAB_LOST, PEERS),
-        ("arrived", "BROWSER_START_FAILED: " + runtime.TAB_LOST, PEERS),
-        ("stalled", "BROWSER_START_FAILED: the page did not load", PEERS),
-        ("unreachable", "BROWSER_START_FAILED: net::ERR_FAILED", PEERS),
-        ("shifted", "BROWSER_PAGE_NOT_REACHED: " + runtime.FOREIGN, PEERS[1:]),
+        ("attached", runtime.UNANSWERED),
+        ("unfiltered", "BROWSER_START_FAILED: the page tool still holds other tabs"),
+        ("arrived", "BROWSER_START_FAILED: " + runtime.TAB_LOST),
+        ("disconnected", "BROWSER_START_FAILED: " + runtime.TAB_LOST),
+        ("stalled", "BROWSER_START_FAILED: the page did not load"),
+        ("unreachable", "BROWSER_START_FAILED: net::ERR_FAILED"),
     ],
 )
-def test_a_start_that_loses_its_new_tab_fails_and_takes_no_other_tab(
-    start, tmp_path, moment, reason, left
-):
+def test_a_start_that_fails_closes_its_own_tab_and_no_other(start, tmp_path, moment, reason):
     result, tabs = start(moment)
     assert result == f"{reason}; the state is closed"
-    assert tabs == left and not list(tmp_path.glob(state.PREFIX + "*"))
+    assert tabs == PEERS and not list(tmp_path.glob(state.PREFIX + "*"))
 
 
-@pytest.mark.parametrize("moment", ["refused", "stuck", "disconnected"])
+@pytest.mark.parametrize("moment", ["refused", "stuck"])
 def test_a_new_tab_that_may_still_be_open_keeps_the_state(start, moment):
     result, tabs = start(moment)
-    assert result.startswith("BROWSER_OPERATION_FAILED: do not retry submission; retain state")
+    assert "; retain state" in result
     assert tabs[:2] == PEERS and tabs[2]["id"] == "T1"

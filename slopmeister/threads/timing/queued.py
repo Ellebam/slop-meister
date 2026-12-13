@@ -10,7 +10,7 @@ from statistics import median
 
 from slopmeister.claims import evidence, github
 from slopmeister.session import launch_identity
-from slopmeister.session.prompt_record import local_bots
+from slopmeister.session.prompt_record import BOT, BOT_INPUT, local_bots
 from slopmeister.session.worker_status_reminder import bot_record
 from slopmeister.threads.timing.history import LOOKBACK_SECONDS
 from slopmeister.threads.timing.stages import stage_changes
@@ -19,7 +19,6 @@ BOTS = ".orca/bots"
 LANES = "lanes.json"
 LIMIT = 64 * 1024
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}")
-BOT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 TICKET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,8})")
 # Only the operator's own GitHub repositories are known not to be client repositories.
 OWNER_VARIABLE = "SLOPMEISTER_GITHUB_OWNER"
@@ -79,7 +78,9 @@ def public(key: str | None, pattern: re.Pattern | None) -> str | None:
 
 def _entries(folder: Path, plots: set[str]) -> tuple[tuple[str, int, str, str], ...]:
     value = bounded_json(folder / LANES)
-    version = value.get("version") if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        raise ValueError("invalid lane declaration")
+    version = value.get("version")
     if type(version) is not int or version != 1:
         raise ValueError("invalid lane declaration")
     if not isinstance(value.get("lanes"), list):
@@ -119,14 +120,20 @@ def declarations(home: Path, plots: set[str], listing: object) -> list[Declarati
     found = []
     for bot in bots:
         name, identity = bot.get("name"), bot.get("id")
-        if not (isinstance(name, str) and BOT_NAME.fullmatch(name)) or not identity:
+        if not isinstance(name, str) or not isinstance(identity, str) or not identity:
+            continue
+        if BOT.fullmatch(f"bot:{name}"):
+            manager = f"bot:{name}"
+        elif BOT_INPUT.fullmatch(f"bot:{name}") and BOT.fullmatch(f"bot:{identity}"):
+            manager = f"bot:{identity}"
+        else:
             continue
         owned = [folder for folder, record in records.items() if record == identity]
         try:
             entries = _entries(owned[0], plots) if len(owned) == 1 else None
         except OSError, ValueError, TypeError, AttributeError, RecursionError:
             entries = None
-        found.append(Declaration(f"bot:{name}", entries))
+        found.append(Declaration(manager, entries))
     return found
 
 

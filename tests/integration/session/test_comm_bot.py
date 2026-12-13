@@ -333,13 +333,15 @@ print(json.dumps({"ok": True, "result": res}))
     monkeypatch.setenv("PLOT_SESSION_ORCA", str(fake))
     posted: list[int] = []
 
-    def fake_post(args) -> dict:
-        assert args.run == "bot:Lead"
+    def fake_ask(args, request, name) -> dict:
+        assert (args.run, request["op"], name) == ("bot:Lead", "post", "local")
+        assert (args.config, args.environment) == ("board.json", "mac")
         num = 42 + len(posted)
         posted.append(num)
-        return {"number": num, "url": f"http://127.0.0.1:8787/#{num}", "board": "local"}
+        return {"number": num, "url": f"http://127.0.0.1:8787/#{num}"}
 
-    monkeypatch.setattr(board, "_post", fake_post)
+    # Bug: a replaced `_post` hid that the real one refused the manager's arguments.
+    monkeypatch.setattr(board, "_ask", fake_ask)
     qfile = tmp_path / "q.json"
     qfile.write_text(json.dumps({"title": "w1: fork", "options": ["A", "B"]}))
     return notes_dir, notes, qfile, posted
@@ -364,8 +366,8 @@ def test_bot_ask_board_validates_before_post_and_keeps_receipt(tmp_path: Path, m
 
     good_args = comm.build_parser().parse_args(
         shlex.split(
-            f"bot-ask-board --run bot:Lead --question-json {qfile} --host local "
-            f"--to run:run_w1 --worker-subject 'Fork posted' "
+            f"bot-ask-board --run bot:Lead --question-json {qfile} --host local --to run:run_w1 "
+            "--worker-subject 'Fork posted' --board local --config board.json --environment mac "
             f"--note-file {notes} --note-key w1:board --note 'waiting for choice'"
         )
     )
@@ -380,19 +382,17 @@ def test_bot_ask_board_preserves_receipt_when_notes_write_fails(
     tmp_path: Path, monkeypatch
 ) -> None:
     notes_dir, notes, qfile, _ = _setup_board_fixture(tmp_path, monkeypatch)
-    args = comm.build_parser().parse_args(
-        shlex.split(
-            f"bot-ask-board --run bot:Lead --question-json {qfile} --host local "
-            f"--to run:run_w1 --worker-subject 'Fork posted' "
-            f"--note-file {notes} --note-key w1:board --note 'waiting'"
-        )
+    cmd = (
+        f"bot-ask-board --run bot:Lead --question-json {qfile} --host local --to run:run_w1 "
+        "--worker-subject 'Fork posted' --board local --config board.json --environment mac "
+        f"--note-file {notes} --note-key w1:board --note 'waiting'"
     )
+    args = comm.build_parser().parse_args(shlex.split(cmd))
     notes_dir.chmod(0o500)
     try:
         code, out = comm_bot.run_bot_ask_board(args)
     finally:
         notes_dir.chmod(0o700)
-    assert code == 1 and out["ok"] is False
-    assert out["number"] == 42 and out["board"] == "local"
+    assert code == 1 and out["ok"] is False and out["number"] == 42 and out["board"] == "local"
     assert out["sent"] is True and out["send_request_id"] == "req_b1"
     assert out["note_updated"] is False and "note_error" in out

@@ -23,9 +23,9 @@ Without the file or its `mode`, the mode is `remote` when the hosts file names a
 
 ## Fallback order
 
-A question goes to the remote board first, then to the local board, then to chat. Only `post` moves on, and only when it cannot reach the remote board. Over SSH it first sends a `list`, which stores nothing, because SSH reports a dropped connection after a stored post the same way as an unreachable machine. A post that drops after a reached `list` is tried once more and never moves, and the board returns the stored number for the same question of the same Run. After two drops, `post` fails and says to run it again with `--board remote`. A refusal stays a refusal.
+A question goes to the remote board first, then to the local board, then to Orca Needs you. Only `post` moves on, and only when it cannot reach the remote board. Over SSH it first sends a `list`, which stores nothing, because SSH reports a dropped connection after a stored post the same way as an unreachable machine. A post that drops after a reached `list` is tried once more and never moves, and the board returns the stored number for the same question of the same Run. After two drops, `post` fails and says to run it again with `--board remote`. A refusal stays a refusal.
 
-`post` prints `"board": "remote"` or `"board": "local"` with the number. Record that board next to each question number in the task notes. Each board issues its own numbers, so `pickup` and `withdraw` need `--board remote` or `--board local`, the board that issued the number. `list` takes the same flag and reads the configured mode without it. The two boards are never synced. When no board takes the question, `post` fails and the session asks in chat.
+`post` prints `"board": "remote"` or `"board": "local"` with the number. Record that board next to each question number in the task notes. Each board issues its own numbers, so `pickup` and `withdraw` need `--board remote` or `--board local`, the board that issued the number. `list` takes the same flag and reads the configured mode without it. The two boards are never synced. After each failure to reach a board, [the board skill](../src/skills/board/SKILL.md#when-no-board-takes-the-question) owns the next step and decides whether that rerun is still allowed.
 
 ## How a question travels
 
@@ -60,7 +60,7 @@ Ikarus Decisions sends each answer or removal with that question's token, and th
 
 In local mode, the board answers only a request with exactly one `Host` header equal to its own `127.0.0.1:<port>`, and records every answer with the source `local`. It never asks Tailscale. Its agent socket admits the user alone, and only that socket accepts the `stop` call.
 
-Keep secrets, credentials, customer data and mixed-work material off the board. Use the existing approved routes for that material.
+Keep secrets and credentials off the board, screenshots included, and use their existing approved routes. Client text is allowed.
 
 ## Limits
 
@@ -89,4 +89,4 @@ The board is served on port 8445 of the machine's own tailnet name, as Grove use
 
 A session on the board's machine uses the local socket. A session on another machine reads the board's alias from its own hosts file and runs the fixed entry there over the pinned SSH route in `~/.ssh/slopmeister-remote.conf`, with the request on stdin. [Remote dispatch](remote-dispatch.md) owns that route. The remote command runs in `zsh`, so the board's machine needs it for questions from other machines. Such a question names the asking machine's [alias](agent-hosts.md#the-hosts-file) as the Orca environment. Pair that machine in Orca on the board's machine under the same alias, so the notice reaches the asking Run. `--environment` overrides the name, so give it to every call for that question.
 
-A failed `pickup`, `withdraw` or `list` blocks that board only. The session reports it once and asks in chat.
+A failed `pickup`, `withdraw` or `list` blocks that board only. Report it once, retry later and ask nothing twice.

@@ -22,7 +22,7 @@ def no_processes(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_disk_sync(monkeypatch):
-    """SQLite waits for the disk on every write, so a slow runner disk would trip the limit."""
+    """Disk syncs wait on the runner storage, so a slow disk would trip the unit phase limit."""
     connect = sqlite3.connect
 
     def unsynced(*args, **kwargs):
@@ -31,6 +31,7 @@ def no_disk_sync(monkeypatch):
         return database
 
     monkeypatch.setattr(sqlite3, "connect", unsynced)
+    monkeypatch.setattr(os, "fsync", lambda fd: None)
 
 
 # The slowest honest unit phase measured 0.7 s on a loaded runner.

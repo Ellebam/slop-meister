@@ -12,4 +12,4 @@ Ikarus Decisions shows each question and sends each answer or removal with that 
 
 In local mode, the board answers only a request with exactly one `Host` header equal to its own `127.0.0.1:<port>`, and records every answer with the source `local`. It never asks Tailscale. Its agent socket admits the user alone, and only it accepts the `stop` call.
 
-Keep secrets, credentials, customer data and mixed-work material off the board, screenshots included. Use the existing approved routes for that material.
+Keep secrets and credentials off the board, screenshots included, and use their existing approved routes. Client text is allowed.

@@ -380,3 +380,16 @@ def test_host_meter_main_exits_nonzero_on_failed_redispatch_without_retrying(
     assert host_meter.main(["run"]) == 0
     second = json.loads(capsys.readouterr().out)
     assert second["actions"][0]["reason"] == "already-handled" and len(calls) == 1
+
+
+def test_host_meter_main_exits_nonzero_on_unknown_mode(tmp_path, monkeypatch, capsys):
+    """Bug: unknown-mode refusal exited 0 so doctor showed nothing and the worker waited forever."""
+    setup = _setup_worker(tmp_path)
+    source_root = setup[1]
+    _patch_env(monkeypatch, setup)
+    (source_root / "tmp/plot-session/example-worker.md").write_text("Kickoff without mode line.\n")
+    launched = []
+    monkeypatch.setattr(host_meter.subprocess, "run", lambda argv, **kw: launched.append(argv))
+    assert host_meter.main(["run"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["actions"][0]["action"] == "unknown-mode" and launched == []

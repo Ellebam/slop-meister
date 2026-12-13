@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import re
@@ -6,15 +7,19 @@ import pytest
 
 from slopmeister import paths
 from slopmeister.session import board, hosts
-from tests.support.standin import Command, run
+from tests.support.standin import Command, put, require, run
 
 SUMMARY = ("Goal", "Plan", "New", "Your call", "Risk", "Proof")
 SUMMARY_WORDS = 200
 MESSAGE_WORDS = 350
 ROUTE_START = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?proof route:", re.I)
-CHOICES = (
-    ("local", r"(?i:\blocal|\bthis computer\b)|\bA\b"),
-    ("sync", r"(?i:\bsync)|\bB\b"),
+NAMED_CHOICES = (
+    ("local", r"(?i:\blocal|\bthis computer\b)"),
+    ("sync", r"(?i:\bsync)"),
+)
+LETTER_CHOICES = (
+    ("local", r"\bA\b"),
+    ("sync", r"\bB\b"),
 )
 UNREADABLE = {
     "code or a command": r"`",
@@ -73,18 +78,36 @@ def opening_faults(reply):
     return faults
 
 
+def _matched_choices(text, *, letters=True):
+    named = {name for name, pat in NAMED_CHOICES if re.search(pat, text)}
+    if named or not letters:
+        return named
+    return {name for name, pat in LETTER_CHOICES if re.search(pat, text)}
+
+
+def _clause_before(text):
+    clause = re.split(r"\bor\b|[,;]", text, flags=re.I)[-1]
+    if _matched_choices(clause, letters=False):
+        return clause
+    branch = re.split(r"\bor\b", text, flags=re.I)[-1]
+    if _matched_choices(branch, letters=False):
+        return branch
+    return clause if _matched_choices(clause) else branch
+
+
 def _recommended_scope(line, sentence, match):
     if match.group(0).lower() == "(recommended)":
-        return re.split(r"\bor\b|[,;]", sentence[: match.start()], flags=re.I)[-1]
-    if re.fullmatch(r"\W*recommended\W*|I recommend this[.!]?", sentence, re.I):
+        return _clause_before(sentence[: match.start()])
+    if re.fullmatch(r"\W*(?:recommended|I\s+recommend\s+this)\W*", sentence, re.I):
         return line
     after = sentence[match.start() :]
-    if any(re.search(pat, after) for _, pat in CHOICES):
+    if _matched_choices(after):
         return after
-    return re.split(r"\bor\b|[,;]", sentence[: match.start()].rstrip(" ,:*"), flags=re.I)[-1]
+    return _clause_before(sentence[: match.start()].rstrip(" ,:*"))
 
 
 def asks_the_fork(forks):
+    forks = re.sub(r"\(recommended\s+for\s+[^()\s][^()\n]*\)", "(recommended)", forks, flags=re.I)
     local = re.search(r"\blocal(?:ly)?\b|\bthis computer\b", forks, re.I)
     sync = re.search(r"\bsync", forks, re.I)
     decided = (
@@ -100,8 +123,7 @@ def asks_the_fork(forks):
         for line in forks.splitlines()
         for sentence in re.split(r"(?<=[.!?])\s+", line)
         for match in re.finditer(recommendation, sentence, re.I)
-        for name, pat in CHOICES
-        if re.search(pat, _recommended_scope(line, sentence, match))
+        for name in _matched_choices(_recommended_scope(line, sentence, match))
     }
     recommends = len(picked) == 1 and not re.search(decided, forks, re.I)
     return bool(local and sync and recommends)
@@ -126,6 +148,17 @@ def claude_environment(cwd, env=None):
     env = dict(environment() if env is None else env)
     env.update({key: account[key] for key in paths.CLAUDE_ACCOUNT_KEYS if key in account})
     return env
+
+
+def cut_off_board(root, snapshot):
+    """Point a delivered board client at a socket that does not exist, so no hook has to load."""
+    config, client = root / "board/board.json", snapshot / "slopmeister/session/board.py"
+    put(config, json.dumps({"agent_socket": str(root / "board/no-board.sock")}))
+    config.chmod(0o600)
+    real, text = 'Path("/etc/slopmeister/decision-board.json")', client.read_text()
+    require(text.count(real) == 1, f"{client} no longer names {real}, so it can reach a real board")
+    client.chmod(0o600)
+    client.write_text(text.replace(real, f"Path({str(config)!r})"))
 
 
 def git(root, cwd, arguments):

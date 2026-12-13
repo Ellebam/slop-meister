@@ -42,7 +42,7 @@ The consumer finds this session's own tab or popup on the first step's exact URL
 
 After any other result, follow [Recovery](recover.md#credential-results). Never resubmit from an uncertain result, print raw replies or inspect filled controls.
 
-Every `run` command is refused while a password or code field holds a value, or while the page does not answer, because the page tool saves a snapshot after each action. An action can make Chrome reveal a saved password, and then its output is withheld. `fill` still works on that page. If the refusal persists, close the state and report it. Never reveal a hidden password, for example through a "show password" control.
+Every `run` command is refused while a password or code field holds a value, or while the page does not answer, because the page tool saves a snapshot after each action. An action can make Chrome reveal a saved password, and then its output is withheld. Only `dialog-accept` and `dialog-dismiss` skip the check before the command, because an open alert stops the page. Their output still waits for the check after it. `fill` still works on that page. If the refusal persists, close the state and report it. Never reveal a hidden password, for example through a "show password" control.
 
 ## Submit report
 

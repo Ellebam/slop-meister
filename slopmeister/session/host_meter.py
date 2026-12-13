@@ -15,9 +15,11 @@ import subprocess
 import sys
 
 from slopmeister.session import (
+    codex_plugin_sync,
     context_meter,
     context_redispatch,
     host_meter_board,
+    host_meter_notice,
     launch_identity,
     worker_status_activity,
 )
@@ -137,7 +139,10 @@ def _valid_state(saved: dict) -> dict | None:
     source_root = Path(root_text)
     if not source_root.is_dir() or not os.access(source_root / "bin/slopmeister", os.X_OK):
         return None
-    return {"plot": plot, "directory": directory, "source_root": source_root}
+    return {
+        "plot": plot, "directory": directory, "source_root": source_root,
+        "manager_run": saved.get("manager_run"),
+    }  # fmt: skip
 
 
 def _worker_state(workspace: Path) -> dict | None:
@@ -200,7 +205,34 @@ def _meter_for(workspace: Path, tool: str, shared_meter: dict | None) -> dict:
     return shared_meter if isinstance(shared_meter, dict) else {}
 
 
-def _redispatch_worker(workspace: Path, identity: dict, state: dict, mode: str) -> tuple[bool, str]:
+def _run_launcher(argv: list[str], kickoff: str, source_root: Path) -> tuple[bool, str, str]:
+    try:
+        proc = subprocess.run(
+            argv,
+            input=kickoff,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(source_root),
+            capture_output=True,
+            timeout=LAUNCH_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "redispatch-failed", "launcher timed out"
+    except OSError as error:
+        return False, "redispatch-failed", f"launcher failed to start: {type(error).__name__}"
+    stdout = proc.stdout or ""
+    if proc.returncode == 0 and "plot-session: delivered" in stdout:
+        changed = re.findall(r"^plot-session: model changed from .*$", stdout, re.M)
+        return True, ", ".join(["redispatched", *changed[:1]]), ""
+    err = host_meter_notice.last_error_line(proc.stderr or "", proc.returncode, kickoff)
+    return False, "redispatch-failed", err
+
+
+def _redispatch_worker(
+    workspace: Path, identity: dict, state: dict, mode: str
+) -> tuple[bool, str, str]:
     source_root: Path = state["source_root"]
     binary = str(source_root / "bin/slopmeister")
     if state["directory"]:
@@ -208,7 +240,7 @@ def _redispatch_worker(workspace: Path, identity: dict, state: dict, mode: str) 
     else:
         repo = _repo_root(workspace)
         if repo is None:
-            return False, "repository-unreadable"
+            return False, "repository-unreadable", "repository root unreadable"
         argv = [binary, "plot-session", str(repo), state["plot"], identity["task"]]
     argv += ["--redispatch", "--tool", identity["tool"]]
     notes_path = workspace / f"{identity['task']}-NOTES.md"
@@ -220,19 +252,7 @@ def _redispatch_worker(workspace: Path, identity: dict, state: dict, mode: str) 
         "Dispatcher: bot:Dispatcher\n"
         f"Sole recovery owner: {OWNER}\n"
     )
-    proc = subprocess.run(
-        argv,
-        input=kickoff,
-        text=True,
-        cwd=str(source_root),
-        capture_output=True,
-        timeout=LAUNCH_TIMEOUT,
-        check=False,
-    )
-    if proc.returncode == 0 and "plot-session: delivered" in proc.stdout:
-        changed = re.findall(r"^plot-session: model changed from .*$", proc.stdout, re.M)
-        return True, ", ".join(["redispatched", *changed[:1]])
-    return False, "redispatch-failed"
+    return _run_launcher(argv, kickoff, source_root)
 
 
 def _candidate_workspaces(status: dict) -> list[Path]:
@@ -266,11 +286,11 @@ def _dispatch_verified(
     meter: dict,
     request: context_redispatch.Request,
     handled: list[str],
-) -> tuple[str, list[str]]:
+) -> tuple[dict[str, object], list[str]]:
     # Re-verify identity, notes, board, and local Orca immediately before launch.
     session_id, task = target.identity["session_id"], target.identity["task"]
     if launch_identity.read(target.workspace, own=False)["session_id"] != session_id:
-        return "stale-session", handled
+        return {"action": "stale-session"}, handled
     fresh_status = context_redispatch._status("local")
     still_ready = (
         _notes_verdict(target.workspace, task, session_id) == "ready"
@@ -278,13 +298,14 @@ def _dispatch_verified(
         and context_redispatch.verify(meter, fresh_status, request) == "redispatch"
     )
     if not still_ready:
-        return "state-changed", handled
+        return {"action": "state-changed"}, handled
     mode = _original_mode(target.state["source_root"], task)
     if mode is None:
-        return "unknown-mode", handled
+        return {"action": "unknown-mode"}, handled
     updated = _record_handled(handled, session_id)
-    _ok, outcome = _redispatch_worker(target.workspace, target.identity, target.state, mode)
-    return outcome, updated
+    ok, outcome, error = _redispatch_worker(target.workspace, target.identity, target.state, mode)
+    extra = {} if ok else host_meter_notice.report_failure(target, outcome, error)
+    return {"action": outcome, **extra}, updated
 
 
 def _live_identity(workspace: Path) -> dict | None:
@@ -324,11 +345,12 @@ def _evaluate(
         verdict = "would-redispatch"
     if verdict != "redispatch":
         return row | {"action": verdict}, handled
-    outcome, updated = _dispatch_verified(target, meter, request, handled)
-    return row | {"action": outcome}, updated
+    result, updated = _dispatch_verified(target, meter, request, handled)
+    return row | result, updated
 
 
 def _sweep_locked(*, dry_run: bool) -> dict:
+    approved = [] if dry_run else codex_plugin_sync.approve_known(Path.home(), use_cache=True)
     status = context_redispatch._status("local")
     workspaces = _candidate_workspaces(status)
     shared_meter = context_meter.read(None) if workspaces else None
@@ -338,7 +360,8 @@ def _sweep_locked(*, dry_run: bool) -> dict:
         entry, handled = _evaluate(workspace, status, shared_meter, handled, dry_run=dry_run)
         if entry is not None:
             actions.append(entry)
-    return {"status": "ok", "checked": len(workspaces), "actions": actions}
+    extra = {"plugin_hooks_approved": approved} if approved else {}
+    return {"status": "ok", "checked": len(workspaces), "actions": actions, **extra}
 
 
 def sweep(*, dry_run: bool = False) -> dict:
@@ -364,7 +387,10 @@ def main(argv: list[str]) -> int:
         print(json.dumps({"status": "error", "reason": "host-meter unavailable"}))
         return 1
     print(json.dumps(output))
-    failed = any(item.get("action") == "redispatch-failed" for item in output.get("actions", []))
+    failed = any(
+        item.get("action") in ("redispatch-failed", "repository-unreadable", "unknown-mode")
+        for item in output["actions"]
+    )
     return 1 if failed else 0
 
 

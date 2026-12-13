@@ -39,7 +39,7 @@ from slopmeister.launch import (
 )
 from slopmeister.launch.model import Delivery, Launch, Stop, die, plain, shq
 from slopmeister.opencode import launch as opencode
-from slopmeister.session import launch_identity
+from slopmeister.session import codex_plugin_sync, launch_identity
 from slopmeister.threads import occupants
 
 Prepared = Callable[[Launch], None]
@@ -182,6 +182,11 @@ def _prepare(launch: Launch) -> None:
     kickoff.prune(launch)
     kickoff.write(launch)
     issue.initialize(launch)
+    if launch.tool == "codex":
+        for line in codex_plugin_sync.approve_known(
+            Path.home(), [launch.codex_home], use_cache=True
+        ):
+            print(line)
 
 
 def _skipped(launch: Launch) -> None:

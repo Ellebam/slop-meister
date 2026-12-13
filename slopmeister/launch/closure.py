@@ -3,10 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 import signal
+import subprocess
 import time
 
-from slopmeister.launch import account_resume, terminal
-from slopmeister.launch.model import SEPARATE_TOOLS, Launch, plain
+from slopmeister.launch import account_resume, terminal, workspace
+from slopmeister.launch.model import SEPARATE_TOOLS, Launch, Stop, plain
+from slopmeister.session import launch_identity, repositories, worker_status_activity
 from slopmeister.threads import occupants as inventory
 from slopmeister.threads.occupants import Process
 
@@ -91,16 +93,46 @@ def _handle(closure: Closure) -> str | None:
     if not saved.is_file():
         return None
     listed = terminal.terminals() if terminal.ready() else None
-    if listed is None:
+    if listed is None or None in listed.values():
         raise fail(closure, "Orca is unreachable, the predecessor terminal cannot be checked")
     handle = saved.read_text().strip()
     return handle if listed.get(handle) == str(closure.launch.orca_workspace) else None
 
 
+def _saved_work(launch: Launch, tool: str, handle: str) -> bool:
+    root = launch.claude_wt
+    try:
+        if not worker_status_activity.own_folder(root) or launch.wt.resolve() != root:
+            return False
+        workspace.scratch(launch)
+        launch_identity.read(root, tool, own=False)
+        if not launch.directory and repositories.members(root)[0]["branch"] != launch.name:
+            return False
+    except OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, Stop:
+        return False
+    saved = worker_status_activity.notes_head(launch.orca_file)
+    notes = worker_status_activity.notes_head(root / f"{launch.name}-NOTES.md")
+    return bool(saved and saved.strip() == handle and notes and notes.strip())
+
+
+def _retry(closure: Closure, handle: str, listed: dict[str, str | None]) -> bool:
+    # Never repeat close(). A worker that arrived during the wait must not be stopped.
+    launch = closure.launch
+    if not launch.redispatch or launch.resume or closure.caller is not None:
+        return False
+    here = [key for key, path in listed.items() if path == str(launch.orca_workspace)]
+    if None in listed.values() or here != [handle]:
+        return False
+    if closure.old is None or not _saved_work(launch, closure.old.kind, handle):
+        return False
+    gone = all(_signature(closure, item.pid) is None for item in closure.owned)
+    return gone and _select(closure) is None
+
+
 def _close_terminal(closure: Closure, handle: str) -> None:
     closure.attempted = True
     deadline = time.monotonic() + POLL_ATTEMPTS * POLL_SECONDS
-    terminal.close(handle, timeout=POLL_ATTEMPTS * POLL_SECONDS)
+    killed = terminal.close(handle, timeout=POLL_ATTEMPTS * POLL_SECONDS)
     while (remaining := deadline - time.monotonic()) > 0:
         listed = terminal.terminals(timeout=remaining)
         if listed is not None and handle not in listed:
@@ -108,14 +140,20 @@ def _close_terminal(closure: Closure, handle: str) -> None:
         time.sleep(min(POLL_SECONDS, max(0, deadline - time.monotonic())))
     # Closing is asynchronous. Check once more even when the last call used the budget.
     listed = terminal.terminals(timeout=POLL_SECONDS)
-    if listed is None or handle in listed:
-        raise fail(closure, f"predecessor terminal {handle} did not close")
+    if listed is not None and handle not in listed:
+        return
+    if killed and listed is not None and _retry(closure, handle, listed):
+        print("plot-session: stale terminal listing, retrying redispatch once")
+        return
+    reason = "close confirmed" if killed else "close unconfirmed"
+    raise fail(closure, f"predecessor terminal {handle} did not close ({reason})")
 
 
 def unchanged(closure: Closure) -> bool:
     old = closure.old
     if closure.launch.resume:
         return _select(closure) == old
+    assert old is not None
     processes = census(closure)
     return any(p.pid == old.pid and p.signature == old.signature and p.inside for p in processes)
 
@@ -128,6 +166,7 @@ def _signature(closure: Closure, pid: int) -> str | None:
 
 
 def _snapshot(closure: Closure) -> None:
+    assert closure.old is not None
     parents: dict[int, list[int]] = {}
     try:
         for pid, parent in inventory.parents().items():
@@ -191,6 +230,7 @@ def close(launch: Launch, *, caller: Process | None = None) -> None:
     # A shutdown matches its caller below, while a recovery names only the tool it expects.
     tools = {launch.tool, closure.old.kind} if closure.old and caller is None else set()
     if tools & set(SEPARATE_TOOLS) and len(tools) > 1:
+        assert closure.old is not None
         raise fail(closure, f"a {closure.old.kind} process occupies the {launch.tool} workspace")
     if caller is not None and (
         closure.old is None

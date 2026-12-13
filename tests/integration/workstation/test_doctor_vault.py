@@ -13,6 +13,7 @@ from tests.support.workstation import machine, workstation
 @pytest.fixture
 def plain_vault(tmp_path):
     home, bin_dir = machine(tmp_path)
+    (bin_dir / "rclone").unlink(missing_ok=True)
     vault = tmp_path / "vault"
     (vault / "_system").mkdir(parents=True)
     (vault / "note.md").write_text("# Local note\n")
@@ -30,11 +31,11 @@ def report(plain_vault, platform, **env):
 
 @pytest.mark.parametrize("platform", ("linux", "darwin"))
 def test_plain_vault_needs_only_readable_local_notes(plain_vault, platform):
-    found = report(plain_vault, platform)
+    found = report(plain_vault, platform, PATH=str(plain_vault[1]))
     rows = {name: row for name, row in found.items() if name.startswith("vault")}
     assert set(rows) == {"vault", "vault-local"}
     assert all(row["status"] == "ok" for row in rows.values())
-    assert "tool:rclone" not in found and "documents-sync" not in found
+    assert found["tool:rclone"]["status"] == "optional" and "documents-sync" not in found
     assert f"launchd:{manifest.VAULT_LABEL}" not in found
     assert "drive-sync" not in json.dumps(found)
 
@@ -83,10 +84,10 @@ def test_partial_history_configuration_remains_a_problem(plain_vault, platform, 
     path = plain_vault[0] / marker
     path.parent.mkdir(parents=True, exist_ok=True)
     path.mkdir() if marker == manifest.VAULT_REPOSITORY else path.write_text("fixture\n")
-    found = report(plain_vault, platform)
+    found = report(plain_vault, platform, PATH=str(plain_vault[1]))
     assert found["vault-repository"]["status"] == "problem"
     assert found["vault-history"]["status"] == "problem"
-    assert "tool:rclone" not in found and "vault-sync" not in found
+    assert found["tool:rclone"]["status"] == "optional" and "vault-sync" not in found
     name = "vault-sweep" if platform == "linux" else f"launchd:{manifest.VAULT_LABEL}"
     assert name in found
     if platform == "linux":

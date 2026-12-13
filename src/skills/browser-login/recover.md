@@ -12,9 +12,10 @@ The [skill](SKILL.md) owns the procedure. This file says what a failure means an
 | `BROWSER_TAB_LOST` | This session's own tab is gone, for example because the page closed itself | Close the state and report the result, the address and the time. The start limit applies |
 | `BROWSER_PAGE_NOT_REACHED` | `start` opened a tab, but no page arrived at the end. The reason follows the result | Close the state. Start once more only if the reason names a passing fault such as a network error |
 | `BROWSER_START_FAILED` | A start step failed. The result carries the page tool's error and says whether the state is closed. "Chrome did not open the profile" can mean another Chrome already holds the profile | Close a retained state. The start limit applies |
-| `BROWSER_PAGE_REFUSED: the current tab is not this session's own page` | The page tool's current tab moved to another session's tab, for example after a popup closed itself. The output is withheld | Run `tab-list` and `tab-select` an own tab. If the command could have changed another session's page, report it |
+| `BROWSER_STATE_OUTDATED: close the state and start again` | The state was started by an earlier release, so its page tool can reach other sessions' tabs | Close the state and start again |
 | `BROWSER_CONNECTION_LOST` | The session ended. No credential field is involved | Close the state. The start limit applies |
-| `BROWSER_PAGE_REFUSED: the page does not answer` | The guard could not read the page, so it refused the page tool | Repeat once. If it persists, close the state and report it |
+| `BROWSER_PAGE_REFUSED: the page does not answer` | The guard could not read the page, so it refused the page tool | Repeat once. If the page can have opened an alert by itself, run `dialog-dismiss` as that one repeat. Never repeat an answer that the result says the page already got. If it persists, close the state and report it |
+| `BROWSER_PAGE_REFUSED: an alert is open` | The last command opened an alert or confirm box, so its output is withheld and the alert's text is never shown | Keep the state. Run `dialog-dismiss`, or `dialog-accept` only when you know what the control you used asks and the task covers it. Then read the page. When the result adds that the page already got your answer, this is a new alert |
 | `BROWSER_PAGE_REFUSED: a credential field holds a value` | A field really holds a value | Use `fill`, or close the state and report it |
 
 ## Lost tabs

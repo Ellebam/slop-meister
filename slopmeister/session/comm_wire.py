@@ -11,7 +11,6 @@ from slopmeister.session import launch_identity, prompt_record, remote_ssh, work
 
 HANDLE = re.compile(r"term_[A-Za-z0-9_-]{1,128}")
 RUN_ID = re.compile(r"run_[A-Za-z0-9_-]{1,128}")
-BOT_TARGET = re.compile(r"(?:([a-z0-9][a-z0-9-]*):)?(bot:[A-Za-z][A-Za-z0-9_-]{0,63})")
 RUN_TARGET = re.compile(r"run:(run_[A-Za-z0-9_-]{1,128})")
 TERM_TARGET = re.compile(r"([a-z0-9][a-z0-9-]*):(term_[A-Za-z0-9_-]{1,128})")
 RETRY_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -32,8 +31,8 @@ def orca_binary() -> str:
 
 def parse_target(target: str) -> tuple[list[str], str, bool]:
     """Return (route_flags, to_arg, is_bot) for a validated target string."""
-    if match := BOT_TARGET.fullmatch(target):
-        env_alias, bot = match[1], match[2]
+    if parsed := prompt_record.parse_route(target):
+        env_alias, bot = parsed
         if env_alias and not remote_ssh.ALIAS.fullmatch(env_alias):
             raise CommError("invalid paired environment alias")
         return (["--on", env_alias] if env_alias else []), bot, True
@@ -54,7 +53,8 @@ def read_body(body: str | None, body_file: str | None) -> str:
         if len(body.encode()) > MAX_BODY_BYTES:
             raise CommError("message body exceeds size limit")
         return body
-    assert body_file is not None
+    if body_file is None:
+        raise CommError("provide exactly one of --body or --body-file")
     if body_file == "-":
         raw = sys.stdin.buffer.read(MAX_BODY_BYTES + 1)
     else:

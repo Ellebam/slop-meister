@@ -214,7 +214,12 @@ def _halfway_worktree(tmp_path, monkeypatch):
     (worktree / ".git").write_text("gitdir: elsewhere\n")
     (worktree / allocation.ALLOCATION).unlink()
     record = {"allocation": allocation.ALLOCATION, "plot": "scratch"}
-    monkeypatch.setattr(down.repositories, "read", lambda path: record)
+
+    def read_record(path):
+        assert path == worktree
+        return record
+
+    monkeypatch.setattr(down.repositories, "read", read_record)
     return worktree, tmp_path / "slots/scratch-slot1"
 
 
@@ -237,11 +242,23 @@ def test_halfway_recovery_refuses_occupant_missing_slot_and_self(tmp_path, monke
 
 
 def test_halfway_recovery_requires_a_matching_launch_record(tmp_path, monkeypatch):
+    """Bug: halfway recovery must refuse missing, unreadable, wrong-plot and non-slot records."""
     worktree, state = _halfway_worktree(tmp_path, monkeypatch)
     record = down.repositories.read(worktree)
     for plot, entry in (("other", allocation.ALLOCATION), ("scratch", None)):
         record.update(plot=plot, allocation=entry)
         with pytest.raises(SlopmeisterError, match="for this plot"):
+            down._worktree_slot(FORCED, tmp_path / "repo", worktree)
+        assert worktree.is_dir() and state.is_dir()
+    for failure in (
+        FileNotFoundError("missing"),
+        ValueError("saved repository location differs"),
+        subprocess.CalledProcessError(128, ["git"]),
+    ):
+        monkeypatch.setattr(
+            down.repositories, "read", lambda path, exc=failure: (_ for _ in ()).throw(exc)
+        )
+        with pytest.raises(SlopmeisterError, match="has no valid slot record"):
             down._worktree_slot(FORCED, tmp_path / "repo", worktree)
         assert worktree.is_dir() and state.is_dir()
 

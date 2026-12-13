@@ -90,6 +90,29 @@ def test_diff_after_install_reports_zero_and_writes_nothing(tmp_path):
     assert sorted((p, p.stat().st_mtime_ns) for p in home.rglob("*")) == before
 
 
+def test_mac_launcher_services_include_usr_sbin_on_path(tmp_path):
+    """Escaping bug: local.host-meter lacked /usr/sbin so occupants.census failed on lsof."""
+    home, bin_dir = machine(tmp_path)
+    assert workstation(home, bin_dir, "install", "--all").returncode == 0
+    assert (
+        workstation(
+            home, bin_dir, "install", "Library/LaunchAgents/local.host-meter.plist"
+        ).returncode
+        == 0
+    )
+    launcher_labels = set()
+    for agent_path in sorted((home / "Library/LaunchAgents").glob("*.plist")):
+        job = plistlib.loads(agent_path.read_bytes())
+        argv = " ".join(job.get("ProgramArguments", ()))
+        if "bin/slopmeister" not in argv and "slopmeister-weekly" not in argv:
+            continue
+        launcher_labels.add(job["Label"])
+        entries = job.get("EnvironmentVariables", {}).get("PATH", "").split(":")
+        assert "/usr/sbin" in entries, f"{job['Label']} PATH lacks /usr/sbin"
+        assert "/sbin" in entries, f"{job['Label']} PATH lacks /sbin"
+    assert launcher_labels >= {"local.glean", "local.weekly", "local.host-meter"}
+
+
 def test_install_backs_up_a_replaced_file(tmp_path):
     home, bin_dir = machine(tmp_path)
     (home / ".claude").mkdir()

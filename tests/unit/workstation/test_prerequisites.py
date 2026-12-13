@@ -289,25 +289,28 @@ def test_a_linked_profile_is_a_problem_that_names_the_link(browser):
 
 
 def test_missing_browser_meter_and_tokens_are_optional(browser, tmp_path):
-    """Bug: a fresh machine reported optional parts nobody chose as problems."""
+    """Bug: a fresh machine reported optional parts nobody chose as problems or ok."""
     (browser / "cli.js").unlink()
     shutil.rmtree(browser / "browsers/plot")
     (browser / "browsers/.DS_Store").touch()
     for found in (
         prerequisites.agent_browser(),
         prerequisites.context_meter(tmp_path),
-        prerequisites.op_tokens(tmp_path),
     ):
-        assert (found.status, found.fix) == ("ok", "none")
-        assert found.evidence.endswith(prerequisites.NOT_SET_UP)
+        assert found.status == "optional" and "off:" in found.evidence
+        assert found.fix.startswith("optional;")
+    tokens = prerequisites.op_tokens(tmp_path)
+    assert (tokens.status, tokens.fix) == ("ok", "none")
+    assert tokens.evidence.endswith(prerequisites.NOT_SET_UP)
     # Orca on Linux keeps plugins under ~/.config, where the reader must be found too.
     for folder in ("Library/Application Support/orca/plugins", ".config/orca/plugins"):
         reader = tmp_path / folder / prerequisites.meter.PLUGIN / "1.0.0/src/reader.mjs"
         reader.parent.mkdir(parents=True)
+        assert prerequisites.context_meter(tmp_path).status == "problem"
         reader.touch()
         assert prerequisites.context_meter(tmp_path).status == "ok"
         assert prerequisites.meter.reader(tmp_path) == reader
-        reader.unlink()
+        shutil.rmtree(tmp_path / folder / prerequisites.meter.PLUGIN)
 
 
 def test_linux_reports_the_meter_without_the_mac_power_row(tmp_path, monkeypatch):

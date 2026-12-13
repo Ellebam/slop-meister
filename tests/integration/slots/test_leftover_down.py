@@ -1,5 +1,6 @@
 """Public slot teardown removes read-only content and releases a directory Git let go of."""
 
+import json
 from pathlib import Path
 import re
 import shlex
@@ -300,7 +301,7 @@ def test_halfway_recovery_handles_initialized_submodule_and_keeps_nested_guards(
 
 def test_halfway_recovery_keeps_a_same_named_worktree_in_another_repository(tmp_path):
     """A session name alone cannot identify the slot's repository."""
-    _, owner, env, state = _started_slot(tmp_path)
+    repository, owner, env, state = _started_slot(tmp_path)
     data = state / "keep.txt"
     data.write_text("slot data")
     other = scratch_repo(tmp_path / "other")
@@ -308,6 +309,24 @@ def test_halfway_recovery_keeps_a_same_named_worktree_in_another_repository(tmp_
     git(other, "worktree", "add", "-q", "-b", NAME, str(worktree))
     for flags in ([], ["--force"]):
         refused = _down(env, other, "--slot", "1", *flags)
-        assert refused.returncode != 0 and "carries no .slot.env" in refused.stderr
+        assert refused.returncode != 0 and "has no valid slot record" in refused.stderr
         assert worktree.is_dir() and (owner / ".slot.env").is_file()
         assert data.read_text() == "slot data"
+    record = other / ".git/worktrees" / NAME / "slopmeister-config/state.json"
+    record.parent.mkdir(parents=True)
+    for payload, expected in (
+        ({"worktree": str(worktree.resolve()), "plot": "slopmeister", "allocation": None}, "plot"),
+        (
+            {"worktree": str(owner.resolve()), "plot": "slopmeister", "allocation": ".slot.env"},
+            "has no valid slot record",
+        ),
+    ):
+        record.write_text(json.dumps(payload))
+        record.chmod(0o600)
+        refused = _down(env, other, "--slot", "1", "--force")
+        assert refused.returncode != 0 and expected in refused.stderr
+        assert worktree.is_dir() and (owner / ".slot.env").is_file()
+        assert data.read_text() == "slot data"
+    finished = _down(env, repository)
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert not owner.exists() and not state.exists() and worktree.is_dir()

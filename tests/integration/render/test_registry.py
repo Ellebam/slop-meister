@@ -334,6 +334,9 @@ def test_every_rendered_bot_soul_carries_the_shared_part_and_its_hard_limits():
     ):
         assert limit in shared
     assert "such as an account security setting or a Hypergrowth grant" in shared
+    # Bug: without a board the question went to chat, which the owner's phone did not show.
+    assert "So does a question no board takes or shows in one `list`" in shared
+    assert "Put no other question there, only its number and link" in shared
     # Bug: a renamed dispatcher bot loses the relay trust that workers give `bot:Dispatcher`.
     assert "Your address is `bot:Dispatcher`" in (souls[0]).read_text()
 

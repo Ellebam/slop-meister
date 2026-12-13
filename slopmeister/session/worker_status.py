@@ -2,9 +2,15 @@
 
 import argparse
 import json
+import shutil
 import sys
 
 from slopmeister.session import prompt_record, worker_status_read, worker_status_watch
+
+MISSING_NODE = (
+    "worker_status: node is not on PATH, so Claude and Codex compaction counts are unknown. "
+    "Use --environment <host> instead."
+)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -34,14 +40,17 @@ def execute(args: argparse.Namespace) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    args = parser().parse_args(argv)
     try:
-        output = execute(parser().parse_args(argv))
+        output = execute(args)
     except worker_status_read.ReadError as error:
         print(json.dumps({"error": str(error)}))
         return 1
     except OSError, ValueError, RecursionError:
         print(json.dumps({"error": "worker status runtime unavailable or invalid"}))
         return 1
+    if args.operation == "status" and args.environment == "local" and shutil.which("node") is None:
+        print(MISSING_NODE, file=sys.stderr)
     print(json.dumps(output))
     return 0
 

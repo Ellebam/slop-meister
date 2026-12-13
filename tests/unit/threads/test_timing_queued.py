@@ -230,3 +230,29 @@ def test_no_declared_owner_shows_no_ticket(setup_live, monkeypatch):
     bots(monkeypatch, ("Lead", "id-lead"))
     (row,) = queued(live.rows("Linux", with_queue=True))
     assert row["ticket"] is None and row["position"] == 1
+
+
+def test_display_name_bot_uses_canonical_id_and_skips_invalid_rows(setup_live, monkeypatch):
+    home, _, _ = setup_live
+    uid = "8a94d1db-2183-4bd3-abdf-4ff3af615b50"
+    folder(home, "build-manager", uid, [lane("a", "ourco/demo#3")])
+    folder(home, "bad-id", "bad id", [lane("b", "ourco/demo#4")])
+    folder(home, "bad-name", "id-bad", [lane("c", "ourco/demo#5")])
+    monkeypatch.setattr(
+        live,
+        "bot_listing",
+        lambda: {
+            "bots": [
+                {"id": "", "name": "EmptyId"},
+                {"id": 123, "name": "IntId"},
+                {"id": "id-noname", "name": 456},
+                {"id": "bad id", "name": "Bad | Id"},
+                {"id": "id-bad", "name": "Bad:Name"},
+                {"id": uid, "name": "Build | Manager"},
+            ]
+        },
+    )
+    rows = queued(live.rows("Linux", with_queue=True))
+    assert [(r["manager"], r["ticket"], r["state"]) for r in rows] == [
+        (f"bot:{uid}", "ourco/demo#3", "known")
+    ]

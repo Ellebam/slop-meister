@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import secrets
@@ -11,6 +12,7 @@ import subprocess
 
 from slopmeister import paths
 from slopmeister.errors import SlopmeisterError, UsageError
+from slopmeister.session import codex_plugin_hooks, codex_plugin_sync
 from slopmeister.session.launch_identity import replace_bytes
 from slopmeister.workstation import (
     agy_hooks,
@@ -254,6 +256,17 @@ def _validate(
         agy_hooks.validate(home)
 
 
+def _sync_codex_plugin_hooks(home: Path, chosen: set[str]) -> None:
+    if chosen & {CODEX_CONFIG, codex_hooks.NAME}:
+        approved, clean = codex_plugin_sync.sync_home(home)
+        for line in approved:
+            print(line)
+        if not clean:
+            row = codex_plugin_hooks.check(home)
+            if row.status == "problem":
+                print(json.dumps(row._asdict()))
+
+
 def install(home: Path, chosen: set[str]) -> int:
     """Install the chosen pending entries. Returns the number written."""
     if not checkout.usable(home / checkout.NAME):
@@ -280,5 +293,6 @@ def install(home: Path, chosen: set[str]) -> int:
             "The VaultCommit applet is still absent, the launchd job cannot reach the vault "
             "without it, build it by hand per docs/vault-history-macos.md."
         )
+    _sync_codex_plugin_hooks(home, chosen)
     _report(stopped, kept)
     return written

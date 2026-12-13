@@ -355,17 +355,9 @@ def check_proof(launch: Launch) -> None:
         )
     # Only an Orca bot manages a worker. An optional paired Orca environment comes first, so a bot
     # on another host is named. Orca reserves `local` for this host and `bot` for an Orca bot.
-    named = launch.managed_by
-    environment, colon, name = named.partition(":")
-    paired = bool(colon) and not prompt_record.BOT.fullmatch(named)
-    if not paired:
-        name = named
-    host = not paired or (
-        SESSION_NAME.fullmatch(environment) and environment not in ("local", "bot")
-    )
-    if named and not (host and prompt_record.BOT.fullmatch(name)):
+    if launch.managed_by and not prompt_record.parse_route(launch.managed_by, allow_display=True):
         raise die(
-            f"--managed-by '{named}' must match {prompt_record.BOT.pattern}, optionally after a "
+            f"--managed-by '{launch.managed_by}' must match bot:<name-or-id>, optionally after a "
             "paired Orca environment other than local or bot and a colon"
         )
     if not launch.proof_for:

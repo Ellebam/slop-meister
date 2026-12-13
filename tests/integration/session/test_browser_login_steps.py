@@ -146,8 +146,10 @@ const button={matches(s){return s===':disabled'&&!!this.disabled},
 global.location={origin:'https://example.com',pathname:'/login'};
 const nodes={'*':[name,pass,button],'#name':[name],'#pass':[pass],'#go':[button]};
 global.document={querySelectorAll:s=>nodes[s]||[],elementFromPoint:x=>x>=40?pass:x>=20?button:name};
-const cdp={send:async()=>({targetInfo:{targetId:'T1'}}),detach:async()=>{}};
-const page={on(){},off(){},mainFrame(){return this},context:()=>({newCDPSession:async()=>cdp}),url:()=>'https://example.com/login',evaluateHandle:async()=>({evaluate:async(fn,step)=>
+const own={targetId:'T1'};
+const cdp={send:async()=>({targetInfo:own,targetInfos:[own]}),detach:async()=>{}};
+const browser=()=>({newBrowserCDPSession:async()=>cdp});
+const page={on(){},off(){},mainFrame(){return this},context:()=>({browser,newCDPSession:async()=>cdp}),url:()=>'https://example.com/login',evaluateHandle:async()=>({evaluate:async(fn,step)=>
  phase==='pass'&&step.mode!=='clear'?new Promise(()=>{}):fn(document,step)})};
 process.on('exit',()=>fs.writeFileSync(__dirname+'/out.json',JSON.stringify({phase,nameLeft:!!name.stored})));
 module.exports={chromium:{connect:async()=>({contexts:()=>[{pages:()=>[page]}]})}};

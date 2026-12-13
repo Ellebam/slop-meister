@@ -17,6 +17,7 @@ Test paths name their layer and subsystem. Names describe stable behavior and th
 | Optional Linux host layer | `task host:lint`, `task host:syntax`, `task host:test`, `task host:ha:check` | Ansible lint/syntax, synthetic role tests, Chromium panel and Ikarus tests and pinned-image HA configuration validation |
 | The command inventory | `bin/slopmeister check --list` | every check with its layer, kind and phase, no execution |
 | The real-session smoke | `task test:live` | one `sow` session per tool, only with the operator's consent, see [session testing](testing-sessions.md#run-real-session-qa) |
+| Board-fallback live eval | `.venv/bin/python -m pytest -q tests/live/test_board_fallback.py` | opt-in `light`-tier bot eval, two sessions per tool, with a fake Orca item command and a board address that does not exist |
 
 `--jobs` controls process concurrency. `task check -- --jobs 2` reduces machine load, `--jobs 1` serialises for diagnosis. `task check -- --report <report-path>` in the Git-ignored scratch directory in the task worktree keeps the JSON report and logs as evidence.
 

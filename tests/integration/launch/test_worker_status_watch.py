@@ -217,3 +217,42 @@ def test_one_stalled_worker_wakes_its_bot_twice_until_it_moves(tmp_path, monkeyp
     assert wake(2, agentWait={"source": "hook", "since": clock[0]}) == []
     assert wake(2) == []
     assert len(wake(16)) == 1
+
+
+def test_watch_owner_matches_display_name_with_spaces_ids_and_refuses_ambiguity(
+    tmp_path, monkeypatch
+):
+    """Stall watch accepts spaces/signs and digit/letter IDs, refusing duplicates."""
+    import pytest
+
+    from slopmeister.session import worker_status_watch as watch
+
+    bot_dir = tmp_path / ".orca/bots/build-manager"
+    bot_dir.mkdir(parents=True)
+    digit_id = "8a94d1db-2183-4bd3-abdf-4ff3af615b50"
+    letter_id = "ba1d1540-5ad4-4aa4-8c44-f7578e3bb698"
+    (bot_dir / "bot.json").write_text(json.dumps({"id": digit_id, "name": "Build | Manager"}))
+    bots = [
+        {"id": digit_id, "name": "Build | Manager"},
+        {"id": letter_id, "name": "Letter Bot"},
+        {"id": "dup-1", "name": "Same Name"},
+        {"id": "dup-2", "name": "Same Name"},
+    ]
+
+    def fake_read(argv):
+        if argv[1:3] == ["bot", "list"]:
+            return {"ok": True, "result": {"bots": bots}}
+        return {"ok": True, "result": {"bot": "Build | Manager", "chats": [{"self": True}]}}
+
+    monkeypatch.setattr(status, "read_json", fake_read)
+    assert watch.Owner(str(bot_dir), "chat-1", "bot:Build | Manager").current("orca") is True
+    assert watch.Owner(str(bot_dir), "chat-1", f"bot:{digit_id}").current("orca") is True
+    assert watch.Owner(str(bot_dir), "chat-1", f"bot:{letter_id}").current("orca") is False
+    assert watch.Owner(str(bot_dir), "chat-1", "bot:Same Name").current("orca") is False
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv(watch.reminder.CHAT, "chat-1")
+    monkeypatch.chdir(bot_dir)
+    with pytest.raises(status.ReadError) as refused:
+        watch.attached_owner("orca", "bot:Same Name", verify=True)
+    assert "bot:dup-1" in str(refused.value) and "bot:dup-2" in str(refused.value)
+    assert watch.attached_owner("orca", f"bot:{digit_id}", verify=True).run == f"bot:{digit_id}"

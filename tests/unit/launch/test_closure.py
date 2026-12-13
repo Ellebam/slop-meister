@@ -1,11 +1,13 @@
 """Closing a predecessor signals only what its workspace owns, or stops with its closure state."""
 
 from dataclasses import replace
+import uuid
 
 import pytest
 
 from slopmeister.launch import closure
 from slopmeister.launch.model import Launch, Stop
+from slopmeister.session import launch_identity
 from tests.unit.launch.closure_helpers import box_launch, make_box
 
 CLAUDE, CODEX = ("claude", ".", False), ("codex", ".", False)
@@ -33,6 +35,7 @@ ROWS = {
         "captured PID 4000 did not stop",
         ["term", *POLLED],
     ),
+    "wrong-tool": (([("agy", ".", False)], True, ""), "process occupies", []),
     "codex-standalone": (([CODEX], True, ""), CLOSED, TERM),
     "terminal-error": (([CLAUDE], True, "close"), "old-terminal did not close", [*TERM, *POLLED]),
     "already-closed": (([CLAUDE], False, ""), CLOSED, ["term"]),
@@ -237,3 +240,109 @@ def test_self_shutdown_failure_keeps_workspace_without_a_redispatch_retry(tmp_pa
     assert "workspace kept" in refusal.value.text
     assert "inspect" in refusal.value.text and "--redispatch" not in refusal.value.text
     assert box.wt.is_dir() and "old-terminal" in box.terminals
+
+
+def _stale_job(tmp_path, monkeypatch, fault):
+    box = make_box(tmp_path, monkeypatch, ([CODEX], True, "close"))
+    box.wt = tmp_path / "example-client-old"
+    (box.wt / ".slopmeister-tmp").mkdir(mode=0o700, parents=True)
+    monkeypatch.setenv("CODEX_THREAD_ID", str(uuid.uuid4()))
+    box.alive[4000] = ("codex", str(box.wt), False)
+    box.alive[4001] = ("sleep", str(box.wt), False)
+    box.parents[4001] = 4000
+    box.terminals.update({"old-terminal": str(box.wt), "global": ""})
+    launch = replace(box_launch(box), redispatch=True, directory_requested=True, tool="codex")
+    notes = box.wt / "example-client-old-NOTES.md"
+    notes.write_text("Resume here.")
+    tool = "claude" if fault == "tool" else "codex"
+    identity = launch_identity.write(box.wt, (launch.name, tool, str(uuid.uuid4())))
+
+    if fault == "notes":
+        notes.unlink()
+    if fault == "identity":
+        identity.unlink()
+    if fault == "scratch":
+        (box.wt / ".slopmeister-tmp").rmdir()
+    if fault == "second":
+        box.terminals["new"] = str(box.wt)
+    if fault == "path":
+        monkeypatch.setattr(closure.worker_status_activity, "own_folder", lambda root: False)
+    if fault == "abandon":
+        launch = replace(launch, redispatch=False, abandon=True)
+    return box, launch, notes
+
+
+def _during_close(box, launch, fault):
+    def close(handle, **kwargs):
+        assert kwargs["timeout"] == 10
+        box.close_terminal(handle, **kwargs)
+        if fault == "worker":
+            box.alive[5000] = ("codex", str(box.wt), False)
+        if fault == "child":
+            box.alive[4001] = ("sleep", str(box.wt), False)
+        if fault == "census":
+            box.fault = "ps"
+        if fault == "inspect":
+            box.fault = "stale-read"
+        if fault == "record":
+            launch.orca_file.write_text("replacement")
+        if fault == "unknown":
+            box.terminals["other"] = None
+        if fault == "moved":
+            box.terminals[handle] = "elsewhere"
+        if fault == "resume":
+            launch.resume = "existing"
+        return fault != "unconfirmed"
+
+    return close
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "none",
+        "unconfirmed",
+        "worker",
+        "child",
+        "census",
+        "inspect",
+        "notes",
+        "identity",
+        "record",
+        "moved",
+        "unknown",
+        "second",
+        "scratch",
+        "path",
+        "abandon",
+        "resume",
+        "tool",
+        "repository",
+        "branch",
+    ],
+)
+def test_stale_listing_rechecks_the_stopped_job_once(tmp_path, monkeypatch, capsys, fault):
+    """Only the killed terminal may remain. A second stop could kill a new worker."""
+    box, launch, notes = _stale_job(tmp_path, monkeypatch, fault)
+    if fault in {"repository", "branch"}:
+        launch.directory_requested = False
+
+        def members(root):
+            assert root == box.wt
+            return [{"branch": "other" if fault == "branch" else launch.name}]
+
+        monkeypatch.setattr(closure.repositories, "members", members)
+    monkeypatch.setattr(closure.terminal, "close", _during_close(box, launch, fault))
+    if fault in {"none", "repository"}:
+        closure.close(launch)
+        assert capsys.readouterr().out.count("retry") == 1
+        assert not launch.orca_file.exists() and notes.read_text() == "Resume here."
+    else:
+        with pytest.raises(Stop, match="no replacement started") as refusal:
+            closure.close(launch)
+        if fault not in {"census", "inspect"}:
+            expected = "close unconfirmed" if fault == "unconfirmed" else "close confirmed"
+            assert f"({expected})" in refusal.value.text
+        assert launch.orca_file.exists()
+    assert box.events.count("close") == 1 and box.signals == [4001, 4000]
+    assert "old-terminal" in box.terminals

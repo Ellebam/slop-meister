@@ -99,7 +99,11 @@ KICKOFF_MODE = re.compile(r"^Mode:\s*(spine|freeform)\s*$", re.M)
 MANAGER = re.compile(
     r"^- Manager(?:(?:[ ,]+[A-Za-z][A-Za-z' ,]*)?:| is) ([^\n]*?)(?:\.(?:\s|$)|$)", re.M
 )
-MANAGER_ADDRESS = re.compile(r"\brun:(run_[A-Za-z0-9_-]{1,128})|\b(bot:[A-Za-z][A-Za-z0-9_-]*)")
+MANAGER_ADDRESS = re.compile(
+    r"\brun:(run_[A-Za-z0-9_-]{1,128})"
+    r"|\b(bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63})"
+    r"(?=$|[.,;:)\]`'\"]|\s+(?:\(|host\b|on\b|is\b|the\b|and\b|or\b|for\b|with\b))"
+)
 # A bare host after a comma is a capitalized name, so a following role description is not one.
 MANAGER_HOST = re.compile(
     r"\bhost ([A-Za-z][\w-]*)|\(([A-Za-z][\w-]*)\)|, (?!host )([A-Z][\w-]*)(?:[, ]|$)"

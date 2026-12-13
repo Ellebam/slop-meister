@@ -16,7 +16,7 @@ class Box:
     wt: Path
     fault: str
     alive: dict[int, tuple[str, str, bool]] = field(default_factory=dict)
-    terminals: dict[str, str] = field(default_factory=dict)
+    terminals: dict[str, str | None] = field(default_factory=dict)
     parents: dict[int, int] = field(default_factory=dict)
     unsignallable: set[int] = field(default_factory=set)
     signals: list[int] = field(default_factory=list)
@@ -85,6 +85,7 @@ class Box:
             del self.terminals[handle]
 
     def sleep(self, seconds):
+        assert self.events.count("sleep") < 20, "polling exceeded its deadline"
         self.clock += seconds
         self.events.append("sleep")
 
@@ -93,6 +94,8 @@ class Box:
         if self.fault == "late-permission" and sig == signal.SIGTERM:
             raise PermissionError(pid)
         if pid in self.unsignallable:
+            raise PermissionError(pid)
+        if self.fault == "stale-read":
             raise PermissionError(pid)
         if pid not in self.alive:
             raise ProcessLookupError(pid)

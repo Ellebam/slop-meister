@@ -9,6 +9,7 @@ import pytest
 from slopmeister.slots import leftover
 from tests.support.sow_opening import (
     claude_environment,
+    cut_off_board,
     environment,
     git,
     opening_faults,
@@ -114,7 +115,14 @@ def prepare(root):
     git(root, repo, ["worktree", "add", "-q", "-b", "smoke-1", str(workspace)])
     argv = [str(ROOT / "bin/slopmeister"), "install", "--prepare", "slopmeister", str(workspace)]
     run(Command(argv, root, environment(), root / "prepare"))
+    git_dir = Path(git(root, workspace, ["rev-parse", "--absolute-git-dir"]).strip())
+    cut_off_board(root, git_dir / "slopmeister-config/snapshot")
     return workspace
+
+
+def _no_local_board(root):
+    """`cut_off_board` covers the remote board only, the local one lives in the state directory."""
+    return environment() | {"XDG_STATE_HOME": str(root / "xdg-state")}
 
 
 def claude(root, workspace, prompt="/sow " + TASK):
@@ -137,7 +145,7 @@ def claude(root, workspace, prompt="/sow " + TASK):
     if EFFORT:
         argv += ["--effort", EFFORT]
     argv += ["--", prompt]
-    env = claude_environment(workspace)
+    env = claude_environment(workspace, _no_local_board(root))
     out = run(Command(argv, workspace, env, root / "claude", SESSION_SECONDS))
     result = json.loads(out)
     if MODEL:
@@ -155,5 +163,5 @@ def codex(root, workspace, prompt="$sow " + TASK):
     if EFFORT:
         argv += ["-c", f'model_reasoning_effort="{EFFORT}"']
     argv += ["--output-last-message", str(last), prompt]
-    run(Command(argv, workspace, environment(), root / "codex", SESSION_SECONDS))
+    run(Command(argv, workspace, _no_local_board(root), root / "codex", SESSION_SECONDS))
     return last.read_text()

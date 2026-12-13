@@ -39,12 +39,9 @@ class Owner:
     def lease(self) -> str:
         return f"timer-{self.handle}"
 
-    def current(self, binary: str) -> bool | None:
-        """The one local bot of that name must own the record in this folder, because Orca can
-        give a bot a suffixed folder and keep a removed bot's folder. Orca must also name it as
-        the bot of the calling chat, so another chat cannot arm a reminder for it. None means the
-        ownership check was unavailable."""
-        name = self.run.removeprefix("bot:")
+    def current(self, binary: str, *, explain_ambiguous: bool = False) -> bool | None:
+        """Whether this bot still owns its folder record and calling chat, or None if unreadable."""
+        selector = self.run.removeprefix("bot:")
         try:
             response = status.read_json([binary, "bot", "list", "--environment", "local", "--json"])
             chats = status.read_json(
@@ -54,23 +51,27 @@ class Owner:
             return None
         result = response.get("result")
         bots = prompt_record.local_bots(result) if isinstance(result, dict) else None
-        listing = chats.get("result")
-        listing = listing if isinstance(listing, dict) else {}
-        # Only a successful chat listing that names its bot can show that another bot owns it.
-        chats_read = chats.get("ok") is True and isinstance(chat_rows := listing.get("chats"), list)
-        chats_read = chats_read and _named(listing.get("bot")) and all(map(_chat, chat_rows))
-        # A bot row without its name or ID cannot show which bot owns the folder record.
+        listing = raw if isinstance((raw := chats.get("result")), dict) else {}
+        chats_read = (
+            chats.get("ok") is True
+            and isinstance(chat_rows := listing.get("chats"), list)
+            and _named(listing.get("bot"))
+            and all(map(_chat, chat_rows))
+        )
         listed = bots is not None and all(_complete(bot) for bot in bots)
         if response.get("ok") is not True or not listed or not chats_read:
             return None
-        named = [bot.get("id") for bot in bots if bot.get("name") == name]
+        matched = prompt_record.match_bots(bots, selector)
+        if explain_ambiguous and len(matched) > 1:
+            hint = prompt_record.ambiguous_hint(matched)
+            raise status.ReadError(
+                f"multiple Orca bots match {selector!r}, pass bot:<id> instead{hint}"
+            )
+        named = [bot.get("id") for bot in matched]
         record = reminder.bot_record(Path(self.workspace))
-        # An unreadable record, such as one Orca is rewriting, shows no change of owner while
-        # Orca still lists the bot.
         if record is None and named:
             return None
-        owned = named == [record]
-        return owned and reminder.own_chat(chats, name)
+        return named == [record] and reminder.own_chat(chats, matched[0]["name"])
 
 
 def _complete(bot: dict) -> bool:
@@ -107,7 +108,7 @@ def member(values: list[str], now: int) -> Worker:
 
 def attached_owner(binary: str, run: str, *, verify: bool = True) -> Owner:
     workspace = Path.cwd().resolve()
-    if not prompt_record.BOT.fullmatch(run):
+    if not prompt_record.BOT_INPUT.fullmatch(run):
         raise status.ReadError("watch requires a bot address as its owner")
     # A bot has no terminal or Run, so its own folder and Orca's bot list bind it.
     if workspace.parent != (Path.home() / BOTS).resolve():
@@ -117,7 +118,7 @@ def attached_owner(binary: str, run: str, *, verify: bool = True) -> Owner:
         raise status.ReadError("watch requires the bot's own chat")
     owner = Owner(str(workspace), chat, run)
     # The armed timer verifies in its loop, which retries a lookup that Orca cannot answer yet.
-    if verify and not owner.current(binary):
+    if verify and not owner.current(binary, explain_ambiguous=True):
         raise status.ReadError("bot did not verify")
     return owner
 

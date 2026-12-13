@@ -12,8 +12,12 @@ from slopmeister.session import (
     secret_tier,
 )
 from slopmeister.session import context_meter as meter
-from slopmeister.workstation import host
+from slopmeister.workstation import host, tools
 from slopmeister.workstation.host import Result
+
+DEFAULT_HOME = Path.home()
+BROWSER_PROFILES = ".local/state/slopmeister/browsers"
+METER_FIX = "install the Context Meter plugin in Orca, see docs/host-meter.md"
 
 GIT_FIX = (
     "set user.name, user.email, user.signingkey and commit.gpgsign = true "
@@ -184,8 +188,17 @@ def _profile_gap(profiles: Path) -> tuple[str, str] | None:
     return f"no profile that Chrome has opened in {profiles}", PROFILE_FIX
 
 
-def agent_browser() -> Result:
-    chrome, profiles = browser_state.CHROME[paths.platform()], browser_state.PROFILES
+def _profiles_dir(home: Path | None) -> Path:
+    profiles = browser_state.PROFILES
+    if home is None or home == DEFAULT_HOME:
+        return profiles
+    if profiles == DEFAULT_HOME / BROWSER_PROFILES:
+        return home / BROWSER_PROFILES
+    return profiles
+
+
+def agent_browser(home: Path | None = None) -> Result:
+    chrome, profiles = browser_state.CHROME[paths.platform()], _profiles_dir(home)
     try:
         entry = browser_state.data_home() / browser_state.PAGE_CLI
     except ValueError, OSError:
@@ -197,8 +210,9 @@ def agent_browser() -> Result:
             "run task browser:install with that setting",
         )
     if not entry.is_file() and not profiles.is_symlink() and not _profile_folders(profiles):
-        evidence = f"no page tool and no agent profile, {NOT_SET_UP}"
-        return Result("agent-browser", "ok", evidence, "none")
+        spec = tools.by_id("agent-browser")
+        fix = f"optional; {spec.install_for(paths.platform())}, see {spec.doc}"
+        return Result("agent-browser", "optional", f"not set up; off: {spec.feature_off}", fix)
     gaps = []
     if not chrome.is_file():
         gaps.append((f"no Google Chrome at {chrome}", CHROME_FIX))
@@ -216,7 +230,12 @@ def context_meter(home: Path) -> Result:
     if found := meter.reader(home):
         folder = found.parents[2].relative_to(home)
         return Result("context-meter", "ok", f"reader under ~/{folder}", "none")
-    return Result("context-meter", "ok", f"no {meter.PLUGIN} reader, {NOT_SET_UP}", "none")
+    installed = any(os.path.lexists(home / folder / meter.PLUGIN) for folder in meter.FOLDERS)
+    if not installed:
+        spec = tools.by_id("context-meter")
+        fix = f"optional; {spec.install_for(paths.platform())}, see {spec.doc}"
+        return Result("context-meter", "optional", f"not installed; off: {spec.feature_off}", fix)
+    return Result("context-meter", "problem", f"no {meter.PLUGIN} reader", METER_FIX)
 
 
 def power_sleep() -> Result:
@@ -237,7 +256,7 @@ def power_sleep() -> Result:
 
 
 def rows(home: Path) -> list[Result]:
-    found = [git_identity(), git_signing(home), op_tokens(home), agent_browser()]
+    found = [git_identity(), git_signing(home), op_tokens(home), agent_browser(home)]
     found.append(context_meter(home))
     if paths.platform() == "darwin":
         found.append(power_sleep())

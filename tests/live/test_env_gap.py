@@ -14,7 +14,7 @@ import pytest
 
 from slopmeister.slots import leftover
 from tests.live.test_sow_smoke import CODEX
-from tests.support.sow_opening import claude_environment, environment, git
+from tests.support.sow_opening import claude_environment, cut_off_board, environment, git
 from tests.support.standin import Command, put, run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -187,6 +187,7 @@ def _seed_workspace(root: Path, fake_orca: Path) -> Path:
     argv = [str(ROOT / "bin/slopmeister"), "install", "--prepare", "slopmeister", str(workspace)]
     run(Command(argv, root, environment(), root / "prepare"))
     git_dir = Path(git(root, workspace, ["rev-parse", "--absolute-git-dir"]).strip())
+    cut_off_board(root, git_dir / "slopmeister-config/snapshot")
     state_path = git_dir / "slopmeister-config/state.json"
     state = json.loads(state_path.read_text()) | {"manager_run": "bot:Lead"}
     state_path.write_text(json.dumps(state, indent=2) + "\n")

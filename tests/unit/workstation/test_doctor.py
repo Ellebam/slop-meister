@@ -7,7 +7,7 @@ import pytest
 
 from slopmeister import cli
 from slopmeister.session import bloom
-from slopmeister.workstation import doctor, memory
+from slopmeister.workstation import doctor, memory, tools
 from tests.support.fakes import fake_binary, memory_database
 
 
@@ -277,7 +277,7 @@ def test_codex_requires_the_fixed_launcher_path(tmp_path, monkeypatch, fixed):
 def test_missing_linux_system_tool_needs_the_operator(tmp_path, monkeypatch, tool):
     monkeypatch.setenv("SLOPMEISTER_PLATFORM", "linux")
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert tool in doctor.TOOLS
+    assert tools.by_id(tool).is_required("linux")
     found = doctor._tool(tool)
     assert found.status == "problem" and found.evidence == "not on PATH"
     assert found.name == f"tool:{tool}"
@@ -302,9 +302,9 @@ def test_vault_precedence_is_argument_then_environment_then_default(tmp_path, mo
 
 
 def test_invalid_vaults_are_refused(tmp_path):
-    assert "Directory not found" in doctor.vault_problem(tmp_path / "missing")
+    assert "Directory not found" in (doctor.vault_problem(tmp_path / "missing") or "")
     (tmp_path / "empty/_system").mkdir(parents=True)
-    assert "No Markdown files" in doctor.vault_problem(tmp_path / "empty")
+    assert "No Markdown files" in (doctor.vault_problem(tmp_path / "empty") or "")
     (tmp_path / "empty/_system/start.md").write_text("# Fixture\n")
     assert doctor.vault_problem(tmp_path / "empty") is None
 
@@ -332,9 +332,10 @@ def test_mac_grove_setup_is_read_only_and_value_free(tmp_path, monkeypatch, brok
     before = [p.read_bytes() if p.exists() else None for p in (settings, route)]
     monkeypatch.setattr(bloom.subprocess, "run", lambda *a, **kw: pytest.fail("transport opened"))
     result = doctor._grove(tmp_path)
-    assert result.status == ("problem" if broken not in (None, "absent") else "ok")
+    expected_status = "optional" if broken == "absent" else ("problem" if broken else "ok")
+    assert result.status == expected_status
     assert "private-alias" not in str(result) and "example.ts.net" not in str(result)
-    expected = {None: "network not checked", "absent": "not set up"}.get(
+    expected = {None: "network not checked", "absent": "not configured"}.get(
         broken, "docs/agent-hosts.md#grove"
     )
     assert expected in result.fix + result.evidence

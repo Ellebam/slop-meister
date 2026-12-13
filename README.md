@@ -88,6 +88,8 @@ Start `claude` or `codex` inside this directory and say **"onboard me"** (or inv
 
 The [workstation skill](src/skills/workstation/SKILL.md) guides you step by step through prerequisites, your optional vault, home configuration, logins, Orca setup, and optional Linux services. It explains each change before making it, and leaves account sign-ins, device pairing, and OS permissions in your hands. Installing the home configuration also turns off private chat memory in Claude Code and Codex so the vault stays your single source of truth.
 
+During `task home:install`, Codex launches and `host-meter` runs, Slopmeister also re-approves enabled hooks of Codex plugins that already have a saved approval in that Codex home (including new events from those plugins) through Codex's own config interface, printing one line per approval. The risk is that harmful code in an update to an already-approved plugin runs with your user rights without manual review. Turn off a hook in Codex `/hooks` to stop that hook, or disable or remove the plugin with `codex plugin remove <plugin>@<marketplace>` to stop automatic approval for the plugin, see [Codex plugin hook warnings](docs/codex-plugin-hooks.md).
+
 The checkout already includes rendered instructions and skill links, so a fresh session can run onboarding before anything is installed into your home folder.
 
 ### 3. Set up your Orca bots and launch a task

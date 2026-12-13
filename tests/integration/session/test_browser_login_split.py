@@ -164,8 +164,10 @@ const button={matches(s){return s===':disabled'&&!!this.disabled},
 global.location={origin:'https://example.com',pathname:'/mfa'};
 const nodes={'*':[...boxes,button],'#d0':[boxes[0]],'#d1':[boxes[1]],'#go':[button]};
 global.document={querySelectorAll:s=>nodes[s]||[],elementFromPoint:x=>x>=500?button:boxes[Math.floor(x/20)]};
-const cdp={send:async()=>({targetInfo:{targetId:'T1'}}),detach:async()=>{}};
-const page={on(){},off(){},mainFrame(){return this},context:()=>({newCDPSession:async()=>cdp}),url:()=>'https://example.com/mfa',
+const own={targetId:'T1'};
+const cdp={send:async()=>({targetInfo:own,targetInfos:[own]}),detach:async()=>{}};
+const browser=()=>({newBrowserCDPSession:async()=>cdp});
+const page={on(){},off(){},mainFrame(){return this},context:()=>({browser,newCDPSession:async()=>cdp}),url:()=>'https://example.com/mfa',
  evaluateHandle:async()=>({evaluate:async(fn,step)=>
   step.mode==='submit'?new Promise(()=>{}):fn(document,step)})};
 process.on('exit',()=>fs.writeFileSync(__dirname+'/out.json',JSON.stringify({
