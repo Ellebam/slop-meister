@@ -61,7 +61,7 @@ def test_missing_login_tool_is_unknown_not_a_second_problem(tmp_path, monkeypatc
     """Bug: a missing gh or glab is blamed twice, once as a tool and once as a login."""
     monkeypatch.setenv("PATH", str(tmp_path))
     assert doctor.cli_login("gh").status == "unknown"
-    assert doctor.cli_login("glab").status == "unknown"
+    assert doctor.cli_login("glab").status == "optional"
     assert doctor.claude_login().status == "unknown"
 
 
@@ -74,3 +74,18 @@ def test_glab_is_logged_in_when_one_host_is_despite_the_unused_default_host(tmp_
     assert found.evidence == "glab auth status exited 1, one host is logged in"
     fake_binary(tmp_path, "gh", "echo 'Logged in to h as u'; exit 1")
     assert doctor.cli_login("gh").status == "problem"
+
+
+def test_agy_and_tailscale_login_probes_run_read_only_and_hide_output(tmp_path, monkeypatch):
+    fake_binary(tmp_path, "agy", "echo 'secret-account@example.invalid'; exit 0")
+    fake_binary(
+        tmp_path,
+        "tailscale",
+        'printf \'{"BackendState":"Running","Self":{"DNSName":"secret.ts.net"}}\\n\'',
+    )
+    monkeypatch.setenv("PATH", path_with(tmp_path))
+    agy_found = doctor.agy_login()
+    assert agy_found.status == "ok" and "secret-account" not in agy_found.evidence
+    ts_found = doctor.tailscale_login()
+    assert ts_found.status == "ok" and ts_found.evidence == "BackendState=Running"
+    assert "secret.ts.net" not in ts_found.evidence

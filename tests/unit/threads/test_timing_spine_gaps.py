@@ -37,6 +37,10 @@ from tests.support.timing_live import setup_live as setup_live
         ("- Manager is bot:Lead (Mac).", ("Mac", "bot:Lead")),
         ("- Manager: run:run_ABC-123, host Mac.", ("Mac", "run_ABC-123")),
         ("- Manager: bot:Lead, the recovery owner.", (None, "bot:Lead")),
+        (
+            "- Manager: bot:8a94d1db-2183-4bd3-abdf-4ff3af615b50 (Mac).",
+            ("Mac", "bot:8a94d1db-2183-4bd3-abdf-4ff3af615b50"),
+        ),
     ],
 )
 def test_prose_manager_lines_name_their_manager(line, expected):
@@ -44,7 +48,13 @@ def test_prose_manager_lines_name_their_manager(line, expected):
 
 
 @pytest.mark.parametrize(
-    "line", ["- Managers first. Ask run:run_abc123.", "- Manager mail 2026-11-25: run:run_abc123"]
+    "line",
+    [
+        "- Managers first. Ask run:run_abc123.",
+        "- Manager mail 2026-11-25: run:run_abc123",
+        "- Manager: bot:Build | Manager.",
+        "- Manager: `bot:Build | Manager`.",
+    ],
 )
 def test_other_manager_text_names_no_manager(line):
     assert not list(filter(None, map(manager, MANAGER.findall(line))))

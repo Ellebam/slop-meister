@@ -83,21 +83,23 @@ def test_empty_diff_skips_without_invoking_ty(tmp_path: Path, monkeypatch, capsy
     assert "0 changed Python files (skipped)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("codes", [(0, 1, 1), (2, 0, 2), (0, 0, 0)])
 def test_run_typecheck_passes_strict_flags_and_prints_count(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch, capsys, codes: tuple[int, int, int]
 ) -> None:
+    linux_rc, darwin_rc, expected_rc = codes
     seen: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         seen.append(cmd)
-        return _completed(1)
+        return _completed(darwin_rc if "darwin" in cmd else linux_rc)
 
     monkeypatch.setattr(typecheck.subprocess, "run", fake_run)
     rc = typecheck.run_typecheck(tmp_path, ["slopmeister/a.py", "slopmeister/b.py"])
-    assert rc == 1
+    assert rc == expected_rc
     out = capsys.readouterr().out
     assert "checking 2 changed Python file(s)" in out
-    assert "fix each file:line error above" in out
+    assert ("fix each file:line error above" in out) is (expected_rc != 0)
     assert seen == [
         [
             str(tmp_path / ".venv/bin/ty"),
@@ -105,12 +107,15 @@ def test_run_typecheck_passes_strict_flags_and_prints_count(
             "--error-on-warning",
             "--output-format",
             "concise",
+            "--python-platform",
+            platform,
             "--python",
             str(tmp_path / ".venv"),
             "--",
             "slopmeister/a.py",
             "slopmeister/b.py",
         ]
+        for platform in ("linux", "darwin")
     ]
 
 

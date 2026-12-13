@@ -2,15 +2,19 @@
 
 from collections.abc import Iterable
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import secrets
 import shutil
 import stat
 import subprocess
+import time
+import tomllib
 
 from slopmeister import paths
 from slopmeister.errors import SlopmeisterError, UsageError
+from slopmeister.session import codex_plugin_hooks, codex_plugin_sync
 from slopmeister.session.launch_identity import replace_bytes
 from slopmeister.workstation import (
     agy_hooks,
@@ -29,8 +33,8 @@ BACKUP_ROOT = ".slopmeister-backup"
 STOPPED = {"darwin": "launchd job(s) not running", "linux": "systemd unit(s) not set up"}
 SERVICE_TIMEOUT = 30
 APPLET_TIMEOUT = 120
-
-
+BOOTOUT_WAIT = 5.0
+BOOTOUT_STEP = 0.1
 SAVE_TEXT = "src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot"
 
 
@@ -39,7 +43,7 @@ class UnsavedText(SlopmeisterError):
 
 
 def _run(
-    command: list[str], *, seconds: int = SERVICE_TIMEOUT, capture: bool = False
+    command: list[str], *, seconds: float = SERVICE_TIMEOUT, capture: bool = False
 ) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(command, capture_output=capture, check=False, timeout=seconds)
@@ -52,11 +56,20 @@ def backup_dir(home: Path) -> Path:
 
 
 def select(names: Iterable[str]) -> set[str]:
-    chosen, known = set(names), set(manifest.names())
-    unknown = sorted(chosen - known)
+    groups, known = manifest.groups(), set(manifest.names())
+    chosen, unknown = set(), set()
+    for name in names:
+        if name in groups:
+            chosen.update(groups[name])
+        elif name in known:
+            chosen.add(name)
+        else:
+            unknown.add(name)
     if unknown:
+        group_list = ", ".join(groups)
         raise UsageError(
-            f"unknown entries {', '.join(unknown)}, choose from {', '.join(sorted(known))}"
+            f"unknown entries {', '.join(sorted(unknown))}, "
+            f"choose groups ({group_list}) or entries from {', '.join(sorted(known))}"
         )
     return chosen
 
@@ -77,12 +90,28 @@ def _systemd(unit: str) -> bool:
     return True
 
 
+def _wait_bootout(domain: str, label: str) -> None:
+    """Wait up to BOOTOUT_WAIT seconds for launchd to drop the old service before bootstrap."""
+    deadline = time.monotonic() + BOOTOUT_WAIT
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            probe = _run(
+                ["launchctl", "print", f"{domain}/{label}"], seconds=remaining, capture=True
+            )
+        except SlopmeisterError:
+            return
+        if probe.returncode != 0 or (remaining := deadline - time.monotonic()) <= 0:
+            return
+        time.sleep(min(BOOTOUT_STEP, remaining))
+
+
 def _reload(destination: Path, label: str) -> bool:
     """A failed bootstrap leaves the job stopped, so it is named, never counted as installed."""
     if paths.platform() == "linux":
         return _systemd(destination.name)
     domain = f"gui/{os.getuid()}"
-    _run(["launchctl", "bootout", f"{domain}/{label}"], capture=True)
+    if _run(["launchctl", "bootout", f"{domain}/{label}"], capture=True).returncode == 0:
+        _wait_bootout(domain, label)
     if _run(["launchctl", "bootstrap", domain, str(destination)]).returncode == 0:
         print("  launchd job reloaded")
         return True
@@ -157,33 +186,78 @@ def _orca(home: Path, backups: Path) -> bool:
     return sent
 
 
-def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str]:
-    if item.status == state.UNSAFE:
-        raise SlopmeisterError(f"symlink refused: {item.name}")
-    line = state.skipped(item)
-    if line:
-        print(line)
-        return 0, ""
+def _codex_config_unchanged(home: Path) -> str | None:
+    """Return the existing config text when computed bytes match it, else None."""
+    try:
+        original = rules._read(home / CODEX_CONFIG)
+        if original is None:
+            return None
+        text = original.decode()
+        updated = codex_config._updated(text, codex_config._wanted(), codex_hooks.trust(home))
+        return text if updated.encode() == original else None
+    except OSError, ValueError:
+        return None
+
+
+def _codex_config_install(home: Path, backups: Path) -> int:
+    """Skip backup and write when Codex config already matches the computed bytes."""
+    if (text := _codex_config_unchanged(home)) is not None:
+        if codex_config._trust(tomllib.loads(text), home) == "disabled":
+            print("  disabled in /hooks: a Slopmeister hook")
+        print(f"  unchanged: {CODEX_CONFIG}")
+        return 0
+    codex_config.install(home, backups)
+    print(f"  installed: {CODEX_CONFIG}")
+    return 1
+
+
+def _apply_merged(name: str, home: Path, backups: Path) -> bool:
     merged = {
         checkout.NAME: checkout.install,
-        CODEX_CONFIG: codex_config.install,
         codex_hooks.NAME: codex_hooks.install,
         agy_hooks.NAME: agy_hooks.install,
     }
-    if item.name in rules.NAMES or item.name in bot_reads.names() or item.name in merged:
-        if item.name in rules.NAMES:
-            rules.install(home, backups, item.name)
-        elif item.name in bot_reads.names():
-            bot_reads.install(home, backups, item.name)
-        else:
-            merged[item.name](home, backups)
-        print(f"  installed: {item.name}")
-        return 1, ""
+    if name in rules.NAMES:
+        rules.install(home, backups, name)
+    elif name in bot_reads.names():
+        bot_reads.install(home, backups, name)
+    elif name in merged:
+        merged[name](home, backups)
+    else:
+        return False
+    print(f"  installed: {name}")
+    return True
+
+
+def _apply(item: state.Item, home: Path, backups: Path) -> tuple[int, str, bool]:
+    if item.status == state.UNSAFE:
+        raise SlopmeisterError(f"symlink refused: {item.name}")
+    if line := state.skipped(item):
+        print(line)
+        return 0, "", False
+    if item.name == CODEX_CONFIG:
+        count = _codex_config_install(home, backups)
+        return count, "", count == 0
+    if _apply_merged(item.name, home, backups):
+        return 1, "", False
     if item.entry is None:
-        return int(_orca(home, backups) if item.name == orca.NAME else _applet(home)), ""
-    stopped = _write(item.entry, home, backups)
-    print(f"  installed: {item.name}")
-    return 1, stopped
+        count = int(_orca(home, backups) if item.name == orca.NAME else _applet(home))
+        stopped = ""
+    else:
+        count, stopped = 1, _write(item.entry, home, backups)
+        print(f"  installed: {item.name}")
+    return count, stopped, False
+
+
+def _apply_one(
+    item: state.Item, home: Path, backups: Path
+) -> tuple[str | None, str, bool, str | None]:
+    try:
+        count, label, unchanged = _apply(item, home, backups)
+    except UnsavedText as error:
+        print(error)
+        return None, "", False, Path(item.name).parent.name
+    return (item.name if count else None), label, unchanged, None
 
 
 def _preflight(home: Path, items: list[state.Item], backups: Path) -> None:
@@ -203,25 +277,24 @@ def _preflight(home: Path, items: list[state.Item], backups: Path) -> None:
 
 def _install_items(
     items: list[state.Item], home: Path, backups: Path
-) -> tuple[int, list[str], list[str]]:
-    installed, stopped, kept = [], [], []
+) -> tuple[int, list[str], list[str], int]:
+    installed, stopped, kept, same = [], [], [], 0
     try:
         for item in items:
-            try:
-                count, label = _apply(item, home, backups)
-            except UnsavedText as error:
-                print(error)
-                kept.append(Path(item.name).parent.name)
-                continue
-            if count:
-                installed.append(item.name)
+            added, label, unchanged, kept_name = _apply_one(item, home, backups)
+            if added:
+                installed.append(added)
+            if unchanged:
+                same += 1
             if label:
                 stopped.append(label)
+            if kept_name:
+                kept.append(kept_name)
     except (OSError, ValueError, SlopmeisterError) as error:
         if installed:
             print("Installed before failure: " + ", ".join(installed))
         raise SlopmeisterError(f"cannot install {item.name}: {error}") from error
-    return len(installed), stopped, kept
+    return len(installed), stopped, kept, same
 
 
 def _report(stopped: list[str], kept: list[str]) -> None:
@@ -254,8 +327,43 @@ def _validate(
         agy_hooks.validate(home)
 
 
+def _sync_codex_plugin_hooks(home: Path, chosen: set[str]) -> None:
+    if chosen & {CODEX_CONFIG, codex_hooks.NAME}:
+        approved, clean = codex_plugin_sync.sync_home(home)
+        for line in approved:
+            print(line)
+        if not clean:
+            row = codex_plugin_hooks.check(home)
+            if row.status == "problem":
+                print(json.dumps(row._asdict()))
+
+
+def _print_summary(
+    home: Path, chosen: set[str], items: list[state.Item], counts: tuple[int, int], backups: Path
+) -> None:
+    written, same = counts
+    unchanged = sum(1 for item in items if item.status == state.UNCHANGED) + same
+    pending = sum(1 for item in items if item.pending) - same
+    bot_group = set(manifest.groups()["bots"])
+    if bot_group and bot_group <= chosen:
+        for name in state.without_job(home):
+            print(f"  stayed (no job file): {name}")
+    print()
+    if written:
+        stayed = f", {unchanged} unchanged" if unchanged else ""
+        backup_note = f" Backups in {backups}" if backups.exists() else ""
+        print(f"Installed {written} file(s){stayed}.{backup_note}")
+    elif pending > 0:
+        print("Nothing installed.")
+    else:
+        print("Everything already up to date.")
+
+
 def install(home: Path, chosen: set[str]) -> int:
     """Install the chosen pending entries. Returns the number written."""
+    if not chosen:
+        print("\nEverything already up to date.")
+        return 0
     if not checkout.usable(home / checkout.NAME):
         chosen = chosen | {checkout.NAME}
     available = state.items(home, include_meter=bool(chosen & manifest.METER_ENTRIES))
@@ -263,22 +371,17 @@ def install(home: Path, chosen: set[str]) -> int:
     backups = backup_dir(home)
     _preflight(home, items, backups)
     _validate(home, items, available, chosen)
-    written, stopped, kept = _install_items(items, home, backups)
+    written, stopped, kept, same = _install_items(items, home, backups)
     changed = {item.name for item in items if item.pending} & manifest.METER_ENTRIES
     service = f".config/systemd/user/{manifest.HOST_METER_UNIT}.service"
     if changed == {service} and _run(["systemctl", "--user", "daemon-reload"]).returncode:
         stopped.append(service)
-    print()
-    if written:
-        print(f"Installed {written} file(s). Backups in {backups}")
-    elif any(item.pending for item in items):
-        print("Nothing installed.")
-    else:
-        print("Everything already up to date.")
+    _print_summary(home, chosen, items, (written, same), backups)
     if APPLET in chosen and not (home / APPLET).exists():
         print(
             "The VaultCommit applet is still absent, the launchd job cannot reach the vault "
             "without it, build it by hand per docs/vault-history-macos.md."
         )
+    _sync_codex_plugin_hooks(home, chosen)
     _report(stopped, kept)
     return written

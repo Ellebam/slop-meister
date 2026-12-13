@@ -1,5 +1,17 @@
 # Releases
 
+## Upgrading to 0.17.0
+
+This release focuses on macOS setup and upgrade fixes across home install, doctor checks, Codex plugin hooks, bot names and worker launches.
+
+Named install groups replace the long entry list in [home install](https://github.com/Ellebam/slop-meister/blob/v0.17.0/docs/home-install.md). Run `task home:install -- core policy bots` for the common setup, and add `services` or `orca` when you use them. Repeat installs skip unchanged files without creating new backups, custom bots without job files stay untouched, and macOS `launchd` reloads wait for the old service to exit before calling `bootstrap`. Run `claude` once during fresh setup to finish its first-time prompts.
+
+`bin/slopmeister workstation doctor` reads its tool list from `src/workstation-tools.toml`, separates optional tools from required ones, and reports dedicated `session-permissions` and `context-meter` rows. When a Codex plugin that you approved before changes, Slopmeister now approves its changed and new hooks again during `task home:install`, at Codex launches and in `host-meter`. Harmful code in an update to such a plugin would run without your review. Plugins you never approved and hooks you turned off stay untouched. See [Codex plugin hook warnings](https://github.com/Ellebam/slop-meister/blob/v0.17.0/docs/codex-plugin-hooks.md) for how to stop this for a plugin.
+
+Bot helpers support display names with spaces and custom IDs. Slow worker starts accept `SLOPMEISTER_LAUNCH_WAIT_SECONDS` to raise the startup wait and `plot-session --confirm` to record a worker that finished starting after the launcher returned, see [launcher recovery](https://github.com/Ellebam/slop-meister/blob/v0.17.0/docs/launcher-recovery.md). Worker restarts clear stale terminals and recover missing listeners cleanly. `browser-login` keeps its own tab and handles JavaScript dialogs. Type checks now cover both Linux and macOS targets.
+
+To update, pull `v0.17.0`, run `task tools`, review `task home:diff`, reinstall your chosen groups, run `bin/slopmeister workstation doctor` and start fresh sessions. Full permission stays off by default.
+
 ## Upgrading to 0.16.0
 
 You can keep your Slopmeister clone in any folder. To update installed commands, open your main checkout and repeat the [home install](https://github.com/Ellebam/slop-meister/blob/v0.16.0/docs/home-install.md) for the entries you use. If you move the checkout later, run `task home:install -- .slopmeister/checkout` from the new folder.

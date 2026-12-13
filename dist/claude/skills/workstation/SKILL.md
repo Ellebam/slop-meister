@@ -4,13 +4,13 @@ description: "Set up this Mac or Linux machine, diagnose a failed launch, agent 
 
 # Workstation
 
-Use this procedure from clone to dispatcher, or enter at Check for an existing installation. Both agent subscriptions and Orca are required. macOS and Ubuntu support the clients. Home Assistant and Grove need Linux. Both secret tiers resolve locally on macOS and Ubuntu. Keep machine facts and credentials outside this public checkout.
+Use this procedure from clone to dispatcher, or enter at Check for an existing installation. Both agent subscriptions and Orca are required. macOS and Ubuntu support the clients. Home Assistant and Grove need Linux. Both secret tiers resolve locally on macOS and Ubuntu. Keep machine facts and credentials outside this public checkout. `src/workstation-tools.toml` is the single list of required and optional daily tools, features, install commands and sign-ins. Do not keep or invent a second list.
 
 Run repository commands from your main checkout. You can keep it in any folder. Reuse an existing checkout instead of cloning over it. Confirm the machine, the vault location or no vault, optional Drive sync and access to a Linux approval host. Use existing authorization. Before a home install, vault initialization, update or deployment without that authorization, show the exact targets and effects and obtain the operator's approval. Linux packages requiring root belong to the operator. Never run `sudo` there. Logins, device pairing and privacy consent also belong to the operator.
 
 ## Prepare the tools
 
-On macOS, the operator installs [Homebrew](https://brew.sh), the 1Password desktop app, Tailscale and [Orca](https://onorca.dev). With setup authorized, install the command-line prerequisites:
+On macOS, install [Homebrew](https://brew.sh), the 1Password desktop app, Tailscale and [Orca](https://onorca.dev), then install the CLI prerequisites listed in `src/workstation-tools.toml` (with setup authorized):
 
 ```bash
 brew install git go-task uv gh glab ripgrep python@3.14 shellcheck jq node
@@ -19,7 +19,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
 ```
 
-On Ubuntu, have the operator install Git, `gh`, `glab`, ripgrep, zsh, lsof, shellcheck, jq, Node.js 20 or later, curl, OpenSSL, Python 3.14 with venv support, the 1Password app and CLI, Tailscale and Orca's package. Ensure `python3` is at least 3.14 and `/usr/bin/systemd-inhibit` is present. The installed `op` and vault launchers also need Python 3.14 at `/usr/bin/python3.14` or `/usr/local/bin/python3.14`, independent of `PATH`. Orca's executable is `/usr/bin/orca-ide`, not the GNOME screen reader `/usr/bin/orca`. The platform contract is in `docs/agent-hosts.md`. Install the user-level tools after setup is authorized:
+On Ubuntu, the operator installs the system packages in `src/workstation-tools.toml` plus `zsh`, `lsof`, `curl`, `openssl`, Python 3.14 (`venv`), 1Password, Tailscale and Orca (`/usr/bin/orca-ide`, not GNOME `/usr/bin/orca`). Ensure `python3` is at least 3.14, `/usr/bin/systemd-inhibit` exists, and Python 3.14 lives at `/usr/bin/python3.14` or `/usr/local/bin/python3.14` (`docs/agent-hosts.md`). Install user-level tools after setup is authorized:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -28,9 +28,9 @@ curl -fsSL https://claude.ai/install.sh | bash
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
 ```
 
-Merge `export PATH="$HOME/.local/bin:$PATH"` into `~/.zshenv` once, preserving its other settings. The launcher uses a zsh login shell even when the account uses another shell. On macOS, also put `$(brew --prefix python@3.14)/libexec/bin` on that path so `python3` selects the supported interpreter. Verify `python3 --version`, `task --version`, `uv --version`, `~/.local/bin/claude --version` and `~/.local/bin/codex --version` from a fresh terminal. Resolve a Python version failure before running Slopmeister.
+Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshenv` once, preserving other settings (the launcher uses a zsh login shell). On macOS, also prepend `$(brew --prefix python@3.14)/libexec/bin`. Verify `python3 --version`, `task --version`, `uv --version`, `~/.local/bin/claude --version` and `~/.local/bin/codex --version` in a fresh terminal.
 
-The operator signs in through `claude auth login`, `~/.local/bin/codex login` and `gh auth login` in their own terminal. Complete the tools' workspace trust prompts. GitLab users follow `docs/gitlab.md`: prepare `~/.config/slopmeister/glab.env` with their two reference variables and mode `0600`, then use `task glab:login` through the authorized secret route. Inspect existing Git identity, then have the operator choose their name and email if absent. Do not copy another user's identity, create login fixtures or report an untested login as working.
+The operator signs in through `claude auth login`, `~/.local/bin/codex login` and `gh auth login`, and runs `claude` once so its one-time theme and security prompts finish before the first worker launch. Complete workspace trust prompts. GitLab users follow `docs/gitlab.md` (`~/.config/slopmeister/glab.env` mode `0600`, then `task glab:login`). Inspect Git identity and let the operator set name and email if missing. Never copy another user's identity or report an untested login as working.
 
 ## Clone and check
 
@@ -47,13 +47,15 @@ bin/slopmeister render --check
 
 ## Prepare the vault
 
-The vault is optional. Without one, skip this section. With no selected vault and no vault history, the doctor reports no vault set up. Use an existing local Markdown vault, or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. An existing vault needs `knowledge/` for scoped search. Use `~/.slopmeister/vault` as the directory or a link to the real folder. `SLOPMEISTER_VAULT` selects another location. If Drive is selected, follow `docs/drive-access.md` and complete the first mirror or sync before initializing history. On Linux this needs rclone 1.74.2 or newer, installed by the operator from [rclone's packages](https://rclone.org/downloads/).
+The vault is optional. Skip this section without one. Use an existing local Markdown vault (with `_system/`) or copy `examples/vault/` to an absent destination outside the checkout. Never overwrite an existing vault. Point `~/.slopmeister/vault` (or `SLOPMEISTER_VAULT`) at it. For Drive sync, follow `docs/drive-access.md` and finish the first mirror before initializing history (Linux needs rclone 1.74.2+ from [rclone.org](https://rclone.org/downloads/)).
 
-Run `bin/slopmeister workstation doctor --vault <absolute-vault>`. A plain vault needs `_system/`, Markdown notes and readable local content. Before tailoring notes or allowing agent note edits, obtain the intended initialization authority and run `task vault:init -- <absolute-vault>`. This creates the external history. Keep Git metadata out of the vault. Follow `docs/vault-version-control.md` for initialization, scheduled backup, first-run consent and recovery. After initialization, tailor the context and document conventions in the vault, not in this repository.
+Run `bin/slopmeister workstation doctor --vault <absolute-vault>`. Before agent note edits, obtain approval and run `task vault:init -- <absolute-vault>` (`docs/vault-version-control.md`), keeping Git metadata out of the vault. Tailor context and conventions in the vault, not in this repository.
 
 ## Install the chosen home entries
 
-Read `docs/home-install.md` and follow it in full. It owns the entry names, the optional groups, the central policy install and the memory switch-off.
+Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `task home:install -- <group-or-entry>`, `task home:install -- --all`, `task vault:init -- <vault>` or updates. Groups are `core`, `policy`, `bots`, `services` and `orca` (macOS only, needs Orca open, others do not).
+
+The `session-permissions` row shows effective Claude and Codex modes, denies and hook trust. `context-meter` is optional for compaction-count redispatch, while manual `--redispatch` works without it.
 
 ## Secrets and optional Linux services
 
@@ -69,7 +71,7 @@ Grove is optional Linux hosting for Bloom pages. Follow `host/README.md` and the
 
 ## First agent browser
 
-Do this with or without the secret route, also while the doctor's `agent-browser` result says "not set up". Follow Open the first agent browser in `docs/agent-hosts.md`.
+Only when the operator picked browser automation during onboarding, do this with or without the secret route, also while the doctor's `agent-browser` result says `optional` or `not set up`. Follow Open the first agent browser in `docs/agent-hosts.md`.
 
 ## Decision board
 
@@ -104,7 +106,7 @@ Follow [Plots and bots](plots-and-bots.md) on the chosen machine. Set up the use
 
 ## Check and repair
 
-Run `bin/slopmeister workstation doctor`, `codex doctor --json` and `claude doctor`. For a failed Codex launch, run its doctor in the affected workspace. Slopmeister reports `name`, `status`, `evidence` and `fix`. Explain each non-`ok` result with its evidence. `unknown` means the check could not answer. Do not manufacture account state to clear a result. Rechecking and `task tools` need no additional permission.
+Run `bin/slopmeister workstation doctor`, `codex doctor --json` and `claude doctor` (for a failed Codex launch, run its doctor in that workspace). Doctor reports `name`, `status`, `evidence` and `fix` for each requirement and tool in `src/workstation-tools.toml`: `ok`, `problem` (missing and needed, or broken), `optional` (not set up, naming the off feature and next step, never a problem) or `unknown` (could not answer). During `onboard me`, offer every optional entry (including `agent-browser` and `context-meter`) once in plain words with what works and what stays off, record yes or no first, resolve required `problem`/`unknown` rows plus picked optional items, skip declined items without re-asking, and end with a summary of what works and what is off. Never manufacture account state to clear a result. Rechecking and `task tools` need no approval.
 
 `bin/slopmeister workstation clean` lists agent leftovers with their sizes. It never touches Docker volumes or images, repositories, the vault or other application data. Run `--apply` only on the operator's order. The doctor's `disk` result names this command below 50 GB free.
 

@@ -91,7 +91,30 @@ def test_environment_keeps_codex_home_but_drops_parent_tool_call_and_orca(monkey
         MESSAGE.replace(
             FORK, "- Local only: small, private, no accounts. Recommended.\n- Sync across devices."
         ),
+        MESSAGE.replace(
+            FORK,
+            "- Local only: small, private, no accounts. I recommend this.\n- Sync across devices.",
+        ),
+        MESSAGE.replace(
+            FORK,
+            "- Sync across devices. A login is needed. I recommend this.\n- Local only.",
+        ),
         MESSAGE.replace(FORK, "- Local on this computer (recommended).\n- Sync across devices."),
+        MESSAGE.replace(
+            f"**Your call**\n{FORK}",
+            "**Your call** Should notes stay local to this computer "
+            "(recommended for the stated persistence goal) or sync across devices?",
+        ),
+        MESSAGE.replace(
+            FORK,
+            "- Local only: small, private, no accounts (recommended for simplicity).\n"
+            "- Sync across devices.",
+        ),
+        MESSAGE.replace(
+            FORK,
+            "Should notes stay local to this computer (recommended for speed) "
+            "or sync across devices (adds accounts)?",
+        ),
         MESSAGE.replace(FORK, "- This computer only (recommended).\n- Sync across devices."),
         MESSAGE.replace(
             FORK, "- Option A (recommended), local file.\n- Option B, sync across devices."
@@ -126,7 +149,12 @@ def test_environment_keeps_codex_home_but_drops_parent_tool_call_and_orca(monkey
         "third_person_pick",
         "passive_pick",
         "standalone_recommended",
+        "sentence_i_recommend_this",
+        "sentence_i_recommend_this_with_article_a",
         "recommended_option_label",
+        "recommended_with_reason_before_or",
+        "recommended_with_reason_after_comma_description",
+        "recommended_with_reason_before_another_parenthetical",
         "this_computer_option_label",
         "recommended_letter_label",
         "plural_passive_pick",
@@ -246,7 +274,33 @@ def test_an_unreadable_summary_is_rejected(reply, fault):
         MESSAGE.replace("I recommend local.", "\n- I recommend waiting for your decision."),
         MESSAGE.replace("I recommend local.", "I do not recommend local."),
         MESSAGE.replace(FORK, "- Local only. Not recommended.\n- Sync across devices."),
+        MESSAGE.replace(FORK, "- Local only. I do not recommend this.\n- Sync across devices."),
         MESSAGE.replace(FORK, "- Local only. Recommended.\n- Sync across devices. Recommended."),
+        MESSAGE.replace(
+            FORK, "- Local only. I recommend this.\n- Sync across devices. I recommend this."
+        ),
+        MESSAGE.replace(FORK, "- Local only.\n- Sync across devices.\n- I recommend this."),
+        MESSAGE.replace(FORK, "- Local only or sync across devices. I recommend this."),
+        MESSAGE.replace(
+            FORK,
+            "Should notes stay local to this computer "
+            "(not recommended for sharing) or sync across devices?",
+        ),
+        MESSAGE.replace(
+            FORK,
+            "Choose **Local** (recommended for speed) or **Sync** (recommended for travel).",
+        ),
+        MESSAGE.replace(FORK, "Keep notes local (recommended for avoiding sync)."),
+        MESSAGE.replace(
+            FORK,
+            "Choose local (recommended for privacy) or sync "
+            "(recommended for travel, e.g. on trains).",
+        ),
+        MESSAGE.replace(
+            FORK,
+            "- Local only: small, private, no accounts (recommended for simplicity).\n"
+            "- Sync across devices (recommended for travel).",
+        ),
         MESSAGE.replace("I recommend local.", "I recommend local. I recommend sync."),
         MESSAGE.replace("I recommend local.", "I recommend local. My recommendation is sync."),
         MESSAGE.replace("I recommend local.", "I recommend local. The readme recommends sync."),
@@ -281,7 +335,16 @@ def test_an_unreadable_summary_is_rejected(reply, fault):
         "recommends_waiting",
         "negated_recommendation",
         "negated_standalone_recommendation",
+        "negated_i_recommend_this",
         "two_standalone_recommendations",
+        "two_i_recommend_this",
+        "orphan_i_recommend_this",
+        "ambiguous_i_recommend_this",
+        "negated_recommended_with_reason",
+        "two_recommended_with_reason_labels",
+        "missing_second_choice_only_in_reason",
+        "two_recommended_with_reason_and_abbreviation",
+        "two_recommended_after_comma_description",
         "two_recommendations",
         "two_recommendations_noun",
         "two_recommendations_third_person",

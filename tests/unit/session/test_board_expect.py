@@ -109,9 +109,11 @@ def test_body_file_another_account_can_change_is_refused(
 
 def test_body_file_below_folders_of_the_own_private_group_is_read(monkeypatch, tmp_path):
     """Bug: under umask 002 each folder above the scratch folder is 775, so pickup was refused."""
-    monkeypatch.setattr(remote_ssh, "_private_group", lambda gid: gid == os.getgid())
     folder = tmp_path / "dev" / "scratch"
     folder.mkdir(parents=True)
+    # On macOS, /private/tmp creates directories under gid 0 rather than os.getgid().
+    parent_gid = (tmp_path / "dev").stat().st_gid
+    monkeypatch.setattr(remote_ssh, "_private_group", lambda gid: gid == parent_gid)
     (tmp_path / "dev").chmod(0o775)
     folder.chmod(0o700)
     body = folder / "body.md"

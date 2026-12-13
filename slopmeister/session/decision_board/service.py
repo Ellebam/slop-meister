@@ -108,7 +108,10 @@ class PeerServer(socketserver.ThreadingUnixStreamServer):
         # A stream server only receives sockets, the pair type belongs to datagram servers.
         if not isinstance(request, socket.socket):
             return False
-        peer = request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        peercred: object = getattr(socket, "SO_PEERCRED", None)
+        if not isinstance(peercred, int):
+            return False
+        peer = request.getsockopt(socket.SOL_SOCKET, peercred, struct.calcsize("3i"))
         return struct.unpack("3i", peer)[1] == self.uid
 
     def handle_error(self, request: object, client_address: object) -> None:

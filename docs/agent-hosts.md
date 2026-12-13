@@ -77,7 +77,7 @@ python3 src/skills/browser-login/scripts/browser.py close <state>
 
 `start` prints the `state` that `close` takes. On a Linux desktop with no monitor, add `--private-display` before the address. Agents need no Chrome extension for this route, so install none for them.
 
-The doctor's `agent-browser` result is then `ok`. It also reads `ok` (not set up, optional) while the page tool and every agent profile are missing. Once one of them exists, each missing part is a `problem` with its fix.
+The doctor's `agent-browser` result is then `ok`. While the page tool and every agent profile are missing, it reports `optional` and names the feature that stays off. Once one of them exists, each missing part is a `problem` with its fix.
 
 `start` and the doctor refuse a browser folder that other users can read, and a link in its place. Check the folder named in the result, replace a link with the real folder, run `chmod 700 <folder>` yourself and repeat the step.
 

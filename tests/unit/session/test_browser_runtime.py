@@ -65,7 +65,7 @@ def test_page_tool_keeps_its_files_in_the_state_and_its_lists_in_the_profile(
 ):
     monkeypatch.setenv("BROWSER_LOGIN_PASSWORD", "dummy-private-value")
     runtime.page(root, ["goto", "https://example.com/"])
-    argv, options = chrome.calls[1]
+    argv, options = chrome.calls[0]
     assert argv == ["-s=" + runtime.SESSION, "goto", "https://example.com/"]
     profile = state.RUNTIME / "test"
     assert options["cwd"] == root / "playwright"
@@ -81,7 +81,10 @@ def test_page_tool_keeps_its_files_in_the_state_and_its_lists_in_the_profile(
     assert config == {"console": {"level": "none"}}, "page console capture must stay off"
 
 
-@pytest.mark.parametrize("command", [["snapshot"], ["click", "e3"]])
+ANSWERS = ["dialog-accept", "dialog-dismiss"]
+
+
+@pytest.mark.parametrize("command", [[name] for name in sorted(runtime.COMMANDS - {*ANSWERS})])
 @pytest.mark.parametrize("reply", ["FILLED", "PAGE_OPERATION_FAILED"])
 def test_no_page_command_runs_while_a_password_field_holds_a_value_even_before_any_fill(
     root, chrome, command, reply
@@ -90,46 +93,68 @@ def test_no_page_command_runs_while_a_password_field_holds_a_value_even_before_a
     chrome.answers["filled"] = {"result": reply}
     with pytest.raises(ValueError, match="PAGE_REFUSED"):
         runtime.page(root, command)
-    assert commands(chrome.calls) == ["tab-list"], "the page tool saves a snapshot"
+    assert chrome.calls == [], "the page tool saves a snapshot"
     assert chrome.helper == [
         {
             "action": "filled",
             "selectors": ["input[type=password]", 'input[autocomplete="one-time-code"]', "#user"],
-            "current": 1,
         }
     ]
 
 
 def test_a_password_revealed_by_an_action_withholds_its_output_and_snapshot(root, chrome):
     chrome.replies["click"] = (0, "### Page\nprivate output\n")
-    chrome.answers["filled"] = [{"result": "EMPTY", "owned": [1]}, {"result": "FILLED"}]
+    chrome.answers["filled"] = [{"result": "EMPTY"}, {"result": "FILLED"}]
     saved = root / SAVED
     saved.parent.mkdir(mode=0o700, exist_ok=True)
     saved.mkdir(mode=0o700)
     (saved / "page.yml").write_text("revealed password")
     with pytest.raises(ValueError, match="PAGE_REFUSED: a credential field holds a value"):
         runtime.page(root, ["click", "e1"])
-    assert commands(chrome.calls) == ["tab-list", "click", "tab-list"] and not saved.exists()
+    assert commands(chrome.calls) == ["click"] and not saved.exists()
 
 
-def test_a_current_tab_of_another_session_runs_nothing(root, chrome):
-    chrome.tabs = OTHER.replace("- 0:", "- 0: (current)") + "- 1: [Page](https://a.example/)\n"
-    chrome.answers["filled"] = {"result": "FOREIGN"}
-    with pytest.raises(ValueError, match="not this session's own page"):
-        runtime.page(root, ["press", "Enter"])
-    assert commands(chrome.calls) == ["tab-list"] and chrome.helper[0]["current"] == 0
+@pytest.mark.parametrize("command", ANSWERS)
+@pytest.mark.parametrize("code", [0, 1])
+def test_an_answer_runs_unchecked_but_its_output_waits_for_the_check(root, chrome, command, code):
+    """An open alert stops the page, so the check before the answer could never end."""
+    chrome.replies[command] = (code, "private output")
+    chrome.answers["filled"] = {"result": "FILLED"}
+    with pytest.raises(ValueError) as error:
+        runtime.page(root, [command])
+    assert commands(chrome.calls) == [command] and len(chrome.helper) == 1
+    # Without this sentence the session could answer the next alert by mistake.
+    assert str(error.value) == runtime.FILLED + ("" if code else runtime.ANSWERED)
 
 
-def test_an_action_that_lands_on_another_sessions_tab_withholds_its_output(root, chrome):
-    chrome.replies["click"] = (0, "### Page\nanother plot's page\n")
-    chrome.answers["filled"] = [{"result": "EMPTY", "owned": [1]}, {"result": "FOREIGN"}]
+@pytest.mark.parametrize("command", ANSWERS)
+def test_an_answer_never_reaches_the_tabs_of_an_earlier_release(root, chrome, command):
+    record = runtime.metadata(root)
+    del record["filtered"]
+    runtime.save(root, record)
+    with pytest.raises(ValueError, match="BROWSER_STATE_OUTDATED"):
+        runtime.page(root, [command])
+    assert chrome.calls == []
+
+
+def modal(state):
+    return f"### Page\n### Modal state\n- [{state}]: can be handled by a command\n"
+
+
+def test_an_action_that_opens_an_alert_is_refused_without_its_text(root, chrome):
+    chrome.replies["click"] = (0, modal('"confirm" dialog with message "private\ntext"'))
     saved = root / SAVED
     saved.parent.mkdir(mode=0o700, exist_ok=True)
     saved.mkdir(mode=0o700)
-    (saved / "page.yml").write_text("another plot's page")
-    with pytest.raises(ValueError, match="may have reached another session's page"):
+    with pytest.raises(ValueError) as error:
         runtime.page(root, ["click", "e1"])
-    assert not saved.exists()
+    assert str(error.value) == runtime.ALERT
+    assert not saved.exists() and len(chrome.helper) == 1
+
+
+def test_an_open_file_chooser_is_no_alert(root, chrome):
+    chrome.replies["click"] = (0, modal("File chooser"))
+    assert "File chooser" in runtime.page(root, ["click", "e1"]).stdout
 
 
 def test_every_reply_drops_the_open_tabs_of_other_sessions(root, chrome):
@@ -142,71 +167,65 @@ def test_every_reply_drops_the_open_tabs_of_other_sessions(root, chrome):
     assert "Page Title: Mine" in output
 
 
-def test_the_tab_list_shows_only_own_tabs(root, chrome):
-    chrome.tabs = (
-        f"{OTHER}- 1: (current) [Mine](https://a.example/)\n- 2: [Popup](https://c.example/)\n"
-    )
-    chrome.answers["filled"] = {"result": "EMPTY", "main": 1, "owned": [1, 2]}
-    output = runtime.page(root, ["tab-list"]).stdout
-    assert "other.example" not in output and "Other plot" not in output
-    assert "[Mine](https://a.example/)" in output and "[Popup](https://c.example/)" in output
+POPUP = "- 0: [Mine](https://a.example/)\n- 1: (current) [Popup](https://c.example/)\n"
 
 
-def test_the_tab_list_finds_the_way_back_from_another_sessions_current_tab(root, chrome):
-    chrome.tabs = f"{OTHER.replace('- 0:', '- 0: (current)')}- 1: [Mine](https://a.example/)\n"
-    chrome.answers["filled"] = {"result": "EMPTY", "main": 1, "owned": [1]}
-    output = runtime.page(root, ["tab-list"]).stdout
-    assert "[Mine](https://a.example/)" in output and "other.example" not in output
-    assert [p["current"] for p in chrome.helper] == [None, None]
-
-
-def test_tab_select_reaches_only_an_own_tab(root, chrome):
-    chrome.tabs = (
-        f"{OTHER}- 1: (current) [Mine](https://a.example/)\n- 2: [Popup](https://c.example/)\n"
-    )
-    chrome.answers["filled"] = {"result": "EMPTY", "main": 1, "owned": [1, 2]}
-    with pytest.raises(ValueError, match="select one of this session's own tabs"):
-        runtime.page(root, ["tab-select", "0"])
-    assert commands(chrome.calls) == ["tab-list"]
-    assert chrome.helper[0]["current"] is None, "a peer's current tab must not block a return"
-    runtime.page(root, ["tab-select", "2"])
-    assert chrome.calls[-2][0] == ["-s=" + runtime.SESSION, "tab-select", "2"]
-
-
-@pytest.mark.parametrize("index", ["0", "1"])
-def test_tab_close_refuses_the_main_tab_and_other_sessions_tabs(root, chrome, index):
-    chrome.tabs = (
-        f"{OTHER}- 1: (current) [Mine](https://a.example/)\n- 2: [Popup](https://c.example/)\n"
-    )
-    chrome.answers["filled"] = {"result": "EMPTY", "main": 1, "owned": [1, 2]}
+@pytest.mark.parametrize("index", ["0", "2", "-1", "none", ""])
+def test_tab_close_refuses_the_main_tab_and_a_number_that_names_no_popup(root, chrome, index):
+    chrome.tabs = POPUP
     with pytest.raises(ValueError, match="close one of this session's own popups"):
         runtime.page(root, ["tab-close", index])
     assert commands(chrome.calls) == ["tab-list"]
 
 
-def test_tab_close_closes_an_own_popup_by_its_target_and_returns_to_the_own_tab(root, chrome):
-    chrome.tabs = "- 1: [Mine](https://a.example/)\n- 2: (current) [Popup](https://c.example/)\n"
-    chrome.answers["filled"] = {"result": "EMPTY", "main": 1, "owned": [1, 2]}
-    runtime.page(root, ["tab-close"])
-    assert chrome.helper[1] == {"action": "close", "index": 2}
-    assert "tab-close" not in commands(chrome.calls), "a shifted index could close a peer's tab"
-    assert chrome.calls[-2][0] == ["-s=" + runtime.SESSION, "tab-select", "1"]
+@pytest.mark.parametrize("index", [[], ["1"]])
+def test_tab_close_closes_the_current_or_named_popup(root, chrome, index):
+    chrome.tabs = POPUP
+    runtime.page(root, ["tab-close", *index])
+    assert chrome.calls[-1][0] == ["-s=" + runtime.SESSION, "tab-close", "1"]
+
+
+def test_tab_close_without_a_number_keeps_the_main_tab(root, chrome):
+    with pytest.raises(ValueError, match="close one of this session's own popups"):
+        runtime.page(root, ["tab-close"])
+    assert commands(chrome.calls) == ["tab-list"]
 
 
 def test_negative_numbers_are_data_not_options(root, chrome):
     runtime.page(root, ["mousewheel", "0", "-500"])
-    assert chrome.calls[1][0][1:] == ["mousewheel", "0", "-500"]
+    assert chrome.calls[0][0][1:] == ["mousewheel", "0", "-500"]
 
 
-def test_every_helper_request_names_the_own_tab(root, monkeypatch, profiles):
+@pytest.fixture
+def sent(root, monkeypatch, profiles):
+    """The requests that reach the page helper, with the profile's socket in place."""
     sockets = state.runtime("test") / "sockets/browser"
     sockets.mkdir()
     (sockets / "a.sock").touch()
     sent = []
     monkeypatch.setattr(runtime, "node", lambda: "node")
     monkeypatch.setattr(runtime, "protocol_request", lambda _r, _n, p: sent.append(p) or {})
+    return sent
+
+
+def test_every_helper_request_names_the_own_tab(root, sent):
     runtime.request(root, {"action": "fill", "steps": []})
-    assert sent[0]["own"] == "T1" and sent[0]["socket"] == str(sockets / "a.sock")
+    assert sent[0]["own"] == "T1" and sent[0]["socket"].endswith("/sockets/browser/a.sock")
+
+
+@pytest.mark.parametrize("action", ["filled", "fill", "check", "load"])
+def test_a_state_without_a_proven_tab_filter_reaches_no_page_but_closes(root, sent, action):
+    """A state of an earlier release has a page tool that holds every session's tabs."""
+    record = runtime.metadata(root)
+    del record["filtered"]
+    runtime.save(root, record)
+    with pytest.raises(ValueError, match="BROWSER_STATE_OUTDATED: close the state and start"):
+        runtime.request(root, {"action": action})
+    assert sent == []
+    # A new state opens its own tab before its filter is proven.
+    for exempt in ("open", "close"):
+        runtime.request(root, {"action": exempt})
+    assert [payload["action"] for payload in sent] == ["open", "close"]
 
 
 def test_a_lost_connection_is_named(root, profiles):

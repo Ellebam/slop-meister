@@ -11,14 +11,13 @@ import time
 import pytest
 
 from slopmeister import paths
-from slopmeister.workstation import doctor, manifest, rules
+from slopmeister.workstation import doctor, manifest, rules, tools
 from tests.support.fakes import fake_binary, memory_database
 from tests.support.workstation import (
     AGENT_TOOLS,
     HOST_BOUND,
     MAC_BUNDLE,
     RUNNING,
-    TOOLS,
     healthy,
     machine,
     results,
@@ -56,34 +55,36 @@ def test_machine_reports_every_requirement_and_missing_grove_setup(tmp_path):
     """Bug: a requirement silently drops out of the report or reads ok with no evidence."""
     found = results(*healthy(tmp_path))
     problems = {name for name, item in found.items() if item["status"] != "ok"}
-    assert problems <= HOST_BOUND
-    assert "not set up" in found["grove"]["evidence"]
-    expected = {f"tool:{tool}" for tool in ("git", "jq", *TOOLS)} | {
-        "login:gh",
-        "login:glab",
-        "login:claude",
-        "login:codex",
-        f"launchd:{manifest.VAULT_LABEL}",
-        f"launchd:{manifest.CLAUDE_LABEL}",
-        "orca:runtime",
-        "orca:hooks",
-        "home-install",
-        "bots",
-        "memory:claude",
-        "memory:codex",
-        "vault",
-        "vault-repository",
-        "vault-history",
-        "vault-local",
-        "grove",
-        "git:identity",
-        "git:signing",
-        "op:tokens",
-        "agent-browser",
-        "checkout",
-        "context-meter",
-        "power:sleep",
-    }
+    assert problems <= HOST_BOUND | {"grove"}
+    assert found["grove"]["status"] == "optional"
+    expected = (
+        {f"tool:{spec.id}" for spec in tools.checked("darwin")}
+        | {f"login:{spec.id}" for spec in tools.login_tools("darwin")}
+        | {
+            f"launchd:{manifest.VAULT_LABEL}",
+            f"launchd:{manifest.CLAUDE_LABEL}",
+            "orca:runtime",
+            "orca:hooks",
+            "home-install",
+            "codex:plugin-hooks",
+            "bots",
+            "memory:claude",
+            "memory:codex",
+            "vault",
+            "vault-repository",
+            "vault-history",
+            "vault-local",
+            "grove",
+            "git:identity",
+            "git:signing",
+            "op:tokens",
+            "agent-browser",
+            "checkout",
+            "session-permissions",
+            "context-meter",
+            "power:sleep",
+        }
+    )
     assert set(found) == expected | HOST_BOUND
 
 
@@ -231,7 +232,6 @@ def _live_rules_unreadable(home, bin_dir):
     [
         (_missing_tool, "tool:uv"),
         (_gh_logged_out, "login:gh"),
-        (_glab_logged_out, "login:glab"),
         (_claude_logged_out, "login:claude"),
         (_claude_agent_unloaded, f"launchd:{manifest.CLAUDE_LABEL}"),
         (_vault_agent_unloaded, f"launchd:{manifest.VAULT_LABEL}"),
@@ -255,7 +255,16 @@ def test_each_breakage_is_a_problem_with_evidence(tmp_path, breakage, name):
     assert found[name]["status"] == "problem"
     blamed = {key for key, item in found.items() if item["status"] == "problem"}
     # A closed Orca cannot answer the hooks question, which is unknown, not a problem.
-    assert blamed - HOST_BOUND - {"grove"} == {name}
+    assert blamed - HOST_BOUND == {name}
+
+
+def test_logged_out_optional_glab_is_optional_not_problem(tmp_path):
+    home, bin_dir = healthy(tmp_path)
+    _glab_logged_out(home, bin_dir)
+    found = results(home, bin_dir)
+    assert found["login:glab"]["status"] == "optional"
+    assert "off:" in found["login:glab"]["evidence"]
+    assert found["login:glab"]["fix"].startswith("optional;")
 
 
 def test_a_glab_login_report_never_carries_the_command_output(tmp_path):
@@ -337,3 +346,46 @@ def test_doctor_login_probes_run_only_the_stubs_of_a_bare_machine(tmp_path):
     found = {item["name"]: item for item in json.loads(run.stdout)}
     for name in AGENT_TOOLS:
         assert found[f"login:{name}"]["status"] != "unknown", found[f"login:{name}"]
+
+
+LINUX_SYSTEMCTL = (
+    'case "$2" in is-active) echo active;; is-enabled) echo enabled;; '
+    "is-failed) echo inactive; exit 1;; esac"
+)
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_doctor_without_optional_tools_reports_optional_not_problem(
+    tmp_path, monkeypatch, platform
+):
+    """Bug: a fresh machine without optional tools either hides them or marks them as problems."""
+    home, bin_dir = healthy(tmp_path, platform)
+    if platform == "linux":
+        fake_binary(bin_dir, "systemctl", LINUX_SYSTEMCTL)
+        fake_binary(bin_dir, "loginctl", "echo yes")
+    (bin_dir / "git").symlink_to(shutil.which("git") or "/usr/bin/git")
+    optional = [spec for spec in tools.checked(platform) if not spec.is_required(platform)]
+    for spec in optional:
+        if spec.binary:
+            (bin_dir / spec.binary).unlink(missing_ok=True)
+    for folder in (
+        home / "Library/CloudStorage",
+        home / "Library/Application Support/orca/plugins",
+    ):
+        shutil.rmtree(folder, ignore_errors=True)
+    (home / ".config/opencode/opencode.json").unlink(missing_ok=True)
+    monkeypatch.setattr(tools, "macos_app", lambda _path: None)
+    run = workstation(home, bin_dir, "doctor", SLOPMEISTER_PLATFORM=platform, PATH=str(bin_dir))
+    assert run.returncode == 0, run.stderr
+    found = {item["name"]: item for item in json.loads(run.stdout)}
+    for spec in optional:
+        if platform == "linux" and spec.id == "rclone":
+            continue
+        row = found[f"tool:{spec.id}"]
+        assert row["status"] == "optional" and "off:" in row["evidence"]
+        assert row["fix"].startswith("optional;")
+        if spec.login_check and not spec.login_check.startswith("external:"):
+            assert found[f"login:{spec.id}"]["status"] == "optional"
+    assert found["agent-browser"]["status"] == found["context-meter"]["status"] == "optional"
+    problems = {name for name, item in found.items() if item["status"] == "problem"}
+    assert problems - HOST_BOUND - ({"tool:rclone"} if platform == "linux" else set()) == set()

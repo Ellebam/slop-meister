@@ -8,6 +8,7 @@ const DEADLINE = 55000;
 const OPEN_BY = 50000;
 const LOAD_WAIT = 5000;
 const CLEAR_DELAY = 2000;
+const CLOSE_WAIT = 5000;
 // How long a later step waits for its page after the previous step was submitted.
 const STEP_WAIT = 15000;
 const POLL = 250;
@@ -253,84 +254,80 @@ async function clear(document, step) {
   catch { /* A replaced document no longer holds the step's fields. */ }
 }
 
-// Chrome's own ID of a page and of the page that opened it, the same in every connection.
+// Chrome's own ID of a page, the same in every connection.
 async function identity(page) {
   const session = await page.context().newCDPSession(page);
-  try { return (await session.send('Target.getTargetInfo')).targetInfo; }
-  finally { await session.detach().catch(() => {}); }
+  try { return (await session.send('Target.getTargetInfo')).targetInfo.targetId; }
+  // Chrome leaves a detach unanswered while the page shows an alert.
+  finally { session.detach().catch(() => {}); }
+}
+
+// Chrome's own list of the open tabs. It needs no answer from a tab.
+async function targets(page) {
+  const session = await page.context().browser().newBrowserCDPSession();
+  return (await session.send('Target.getTargets')).targetInfos;
 }
 
 // Other sessions share this Chrome. Their pages are never read or filled, only this session's tab
 // and the popups whose opener chain leads to it.
-async function owned(pages, own) {
-  const infos = await Promise.all(pages.map(page => identity(page).catch(() => null)));
-  const opener = new Map(infos.filter(Boolean).map(info => [info.targetId, info.openerId]));
-  const mine = id => {
+function family(infos, own) {
+  const opener = new Map(infos.map(info => [info.targetId, info.openerId]));
+  return [...opener.keys()].filter(id => {
     for (const seen = new Set(); id && !seen.has(id); id = opener.get(id)) {
       if (id === own) return true;
       seen.add(id);
     }
     return false;
-  };
-  return infos.map(info => typeof own === 'string' && !!info && mine(info.targetId)
-    ? (info.targetId === own ? 'main' : 'popup') : null);
+  });
+}
+
+// A popup that still waits for its first response is no page yet, so the tabs are closed by ID.
+async function end(page, ids) {
+  const session = await page.context().browser().newBrowserCDPSession();
+  for (const targetId of ids) await session.send('Target.closeTarget', {targetId}).catch(() => {});
+  const deadline = Date.now() + CLOSE_WAIT;
+  while ((await targets(page)).some(info => ids.includes(info.targetId))) {
+    if (Date.now() >= deadline) throw new Error('PAGE_OPERATION_FAILED');
+    await sleep(POLL);
+  }
 }
 
 // The open call hands over the tab itself, so no later step can mistake another tab for it.
-async function open(context, {url, viewport}) {
-  let closed = 'PAGE_LOST', page;
+async function open(context, {viewport}) {
+  const page = await context.newPage();
+  const target = await identity(page);
+  await page.setViewportSize(viewport);
+  return {target};
+}
+
+async function load(page, url) {
+  const left = () => Math.max(1, OPEN_BY - process.uptime() * 1000);
   try {
-    page = await context.newPage();
-    const {targetId} = await identity(page);
-    await page.setViewportSize(viewport);
-    const left = () => Math.max(1, OPEN_BY - process.uptime() * 1000);
     await page.goto(url, {waitUntil: 'domcontentloaded', timeout: left()});
-    const timeout = Math.min(LOAD_WAIT, left());
-    await page.waitForLoadState('load', {timeout}).catch(() => {});
-    const index = context.pages().indexOf(page);
-    if (index >= 0) return {target: targetId, index};
+    await page.waitForLoadState('load', {timeout: Math.min(LOAD_WAIT, left())}).catch(() => {});
+    return page.isClosed() ? {result: 'PAGE_LOST'} : {result: 'LOADED'};
   } catch (error) {
-    // Without a page object, only this text says that the new tab is gone.
-    if (!page && !/has been closed/.test(error?.message)) throw error;
+    if (page.isClosed()) return {result: 'PAGE_LOST'};
     // The rest of the driver's text can hold the address, and its query can look like a code.
-    if (page && !page.isClosed())
-      closed = /^page\.goto: (net::ERR_\w+)/.exec(error?.message)?.[1] ?? 'the page did not load';
+    return {result: /^page\.goto: (net::ERR_\w+)/.exec(error?.message)?.[1] ?? 'the page did not load'};
   }
-  // The answer says the tab is gone, so a failed close must throw. A lost connection marks the page
-  // closed too while its tab stays open, so the browser must still answer.
-  await page?.close();
-  await context.browser().newBrowserCDPSession();
-  return {closed};
 }
 
-// A page that did not answer has no role, so the browser must confirm that the own tab is gone.
-async function ended(browser, own) {
-  const {targetInfos} = await (await browser.newBrowserCDPSession()).send('Target.getTargets');
-  if (targetInfos.some(info => info.targetId === own)) throw new Error('PAGE_OPERATION_FAILED');
-}
-
-// Indexes are the page tool's tab numbers, which follow the same page order.
 async function route(pages, request) {
-  const index = request.index;
-  const roles = await owned(pages, request.own);
-  if (request.action === 'close') {
-    // One popup by index, or at close the whole session, popups first.
-    const chosen = index === undefined ? roles.map((role, i) => role && i).filter(i => i !== null)
-      : [index];
-    if (index !== undefined && roles[index] !== 'popup') throw new Error('PAGE_OPERATION_FAILED');
-    chosen.sort((a, b) => (roles[a] === 'main') - (roles[b] === 'main'));
-    for (const i of chosen) await pages[i].close();
-    if (index === undefined && pages.length) await ended(pages[0].context().browser(), request.own);
+  const {own, action} = request;
+  const ids = await Promise.all(pages.map(page => identity(page).catch(() => null)));
+  const mine = pages.length ? family(await targets(pages[0]), own) : [];
+  const main = mine.includes(own) ? pages[ids.indexOf(own)] : undefined;
+  const popups = pages.filter((_, i) => ids[i] !== own && mine.includes(ids[i]));
+  if (action === 'close') {
+    if (mine.length) await end(pages[0], mine);
     return {result: 'CLOSED'};
   }
-  const main = roles.indexOf('main');
-  if (main < 0) return ['check', 'fill'].includes(request.action) ? refused(0, 'PAGE_LOST') : {result: 'PAGE_LOST'};
-  if (request.current !== null && request.current !== undefined && !roles[request.current])
-    return {result: 'FOREIGN'};
-  const own = [pages[main], ...pages.filter((_, i) => roles[i] === 'popup')];
-  const result = await operate(own, request);
-  if (request.action !== 'filled' || result.result === 'PAGE_LOST') return result;
-  return {...result, main, owned: roles.map((role, i) => role && i).filter(i => i !== null)};
+  // A tab that does not answer stops the step only when it can be this session's own.
+  if (ids.includes(null) && mine.some(id => !ids.includes(id))) throw new Error('PAGE_UNKNOWN');
+  if (!main) return ['check', 'fill'].includes(action) ? refused(0, 'PAGE_LOST') : {result: 'PAGE_LOST'};
+  if (action === 'load') return load(main, request.url);
+  return operate([main, ...popups], request);
 }
 
 async function main() {

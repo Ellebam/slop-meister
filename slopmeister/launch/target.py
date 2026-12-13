@@ -46,16 +46,18 @@ def _shape(launch: Launch, default: str) -> None:
     prior_directory = session_root() / launch.name
     directory_used = prior_directory.exists() or prior_directory.is_symlink()
     if not launch.repo_arg and not launch.directory_requested:
-        if launch.redispatch and directory_used and worktree_used:
+        adopt = launch.redispatch or launch.confirm
+        flag = "--confirm" if launch.confirm else "--redispatch"
+        if adopt and directory_used and worktree_used:
             raise die(
                 f"both directory and worktree use session name '{launch.name}'; "
-                "pass --directory or the repository path with --redispatch"
+                f"pass --directory or the repository path with {flag}"
             )
-        if launch.redispatch and directory_used:
+        if adopt and directory_used:
             launch.directory_requested = True
         else:
             launch.repo_arg = default
-    if not (launch.redispatch or launch.abandon):
+    if not (launch.redispatch or launch.abandon or launch.confirm):
         if not launch.directory and directory_used:
             raise die(f"directory session already uses name '{launch.name}'")
         if launch.directory and worktree_used:
@@ -175,7 +177,12 @@ def declaration(launch: Launch) -> None:
     """The declared task source gates the fetch flags, so a dispatcher never guesses."""
     launch.delivery = query.query(plot_declarations(), launch.plot, None)
     launch.tasks = query.query(plot_declarations(), launch.plot, "tasks")
-    if not (launch.redispatch or launch.abandon or launch.name.startswith(launch.plot + "-")):
+    if not (
+        launch.redispatch
+        or launch.abandon
+        or launch.confirm
+        or launch.name.startswith(launch.plot + "-")
+    ):
         raise die(f"session name must begin with '{launch.plot}-'")
     if not launch.directory and launch.delivery == "-":
         raise die(f"plot '{launch.plot}' has no repository section and takes no repository path")
@@ -200,6 +207,8 @@ def saved_tool(launch: Launch) -> None:
         return
     if launch.tool != saved:
         raise die(f"the saved worker runs {saved}, so its recovery needs --tool {saved}")
+    if root is None:
+        return
     try:
         census = occupants.census(os.path.realpath(root / launch.name), launch.name)
     except occupants.CensusError as error:

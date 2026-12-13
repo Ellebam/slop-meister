@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 from slopmeister import paths
-from slopmeister.workstation import doctor, manifest, orca
+from slopmeister.workstation import doctor, manifest, orca, tools
 from tests.support.fakes import fake_binary
 from tests.support.in_process import run_cli
 from tests.support.orca_runtime import profile
@@ -15,7 +15,7 @@ APPLET = ".vault-git/VaultCommit.app"
 ORCA_STORE = orca.NAME
 MAC_BUNDLE = "Backups/vault-history-mac.bundle"
 BUILD = 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { mkdir -p "$2"; exit 0; }; shift; done; exit 1'
-AGENT_TOOLS = ("gh", "glab", "claude", "codex")
+AGENT_TOOLS = ("gh", "glab", "claude", "codex", "agy", "tailscale")
 
 
 def machine(tmp_path: Path, bots: tuple[str, ...] = manifest.BOT_NAMES) -> tuple[Path, Path]:
@@ -24,7 +24,11 @@ def machine(tmp_path: Path, bots: tuple[str, ...] = manifest.BOT_NAMES) -> tuple
     for name in bots:
         (home / manifest.BOTS / name).mkdir(parents=True)
         (home / manifest.BOTS / name / manifest.BOT_RECORD).write_text("{}\n")
-    fake_binary(bin_dir, "launchctl", f'echo "$*" >> {tmp_path}/launchctl.log')
+    fake_binary(
+        bin_dir,
+        "launchctl",
+        f'echo "$*" >> {tmp_path}/launchctl.log\n[ "$1" = print ] && exit 113\nexit 0',
+    )
     fake_binary(bin_dir, "osacompile", BUILD)
     for name in ("systemctl", "loginctl"):
         fake_binary(bin_dir, name, f'echo "{name} $*" >> {tmp_path}/service.log')
@@ -35,9 +39,11 @@ def machine(tmp_path: Path, bots: tuple[str, ...] = manifest.BOT_NAMES) -> tuple
         '\'{"ok":true,"result":{"app":{"running":false},"runtime":{"reachable":false}}}\'',
     )
     # The doctor probes these. A real one on /usr/bin would reach the host's own login.
-    for name in ("gh", "glab", "codex"):
+    for name in ("gh", "glab", "codex", "agy", "docker"):
         fake_binary(bin_dir, name, "exit 0")
+    fake_binary(bin_dir, "rclone", "printf 'drive:\\n'")
     fake_binary(bin_dir, "claude", "printf '{\"loggedIn\": true}\\n'")
+    fake_binary(bin_dir, "tailscale", 'printf \'{"BackendState": "Running"}\\n\'')
     fake_binary(home / ".local/bin", "codex", "exit 0")
     # Orca already holds the managed settings, so an install sends nothing to its runtime.
     profile(home, orca._wanted())
@@ -71,12 +77,9 @@ def workstation(
     return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
 
 
-TOOLS = (
-    "task", "uv", "gh", "glab", "claude", "codex", "rg", "op", "zsh", "lsof", "shellcheck", "node"
-)  # fmt: skip
 # These read fixed system paths or the free space of the volume the scratch home sits on,
 # which no scratch home can stand in for, the unit tests own them.
-HOST_BOUND = {"sleep-guard", "service-actions", "tool:python3.14", "disk"}
+HOST_BOUND = {"sleep-guard", "service-actions", "tool:python3.14", "disk", "agent-browser"}
 RUNNING = "printf 'state = running\\n'"
 ORCA_UP = (
     "case \"$1\" in status) printf '%s\\n' "
@@ -103,9 +106,18 @@ def healthy(tmp_path: Path, platform: str = "darwin") -> tuple[Path, Path]:
     bundle = vault.parent / (MAC_BUNDLE if platform == "darwin" else doctor.BUNDLE)
     bundle.parent.mkdir()
     bundle.write_bytes(b"bundle")
-    for tool in TOOLS:
-        if not (bin_dir / tool).exists():
-            fake_binary(bin_dir, tool, "exit 0")
+    for spec in tools.checked(platform):
+        if (
+            spec.binary
+            and spec.id not in ("git", "python3.14")
+            and not (bin_dir / spec.binary).exists()
+        ):
+            fake_binary(bin_dir, spec.binary, "exit 0")
+    opencode_cfg = home / ".config/opencode/opencode.json"
+    opencode_cfg.parent.mkdir(parents=True, exist_ok=True)
+    opencode_cfg.write_text("{}\n")
+    if platform == "darwin":
+        (home / "Library/CloudStorage/GoogleDrive-fixture").mkdir(parents=True, exist_ok=True)
     fake_binary(bin_dir, "launchctl", RUNNING)
     fake_binary(bin_dir, "orca", ORCA_UP)
     prerequisites(home, bin_dir)

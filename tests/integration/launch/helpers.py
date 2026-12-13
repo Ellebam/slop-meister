@@ -325,9 +325,9 @@ def live_tool(tmp_path: Path, cwd: Path, kind: str) -> subprocess.Popen:
     sleeper = tmp_path / "live" / kind
     if not sleeper.exists():
         sleeper.parent.mkdir(exist_ok=True)
-        if sys.platform == "darwin":
-            sleeper.symlink_to("/bin/sleep")  # a copied system binary fails its signature check
-        else:
-            # Linux names a script after its file, and a multi-call sleep refuses another name.
-            executable(sleeper, '#!/bin/sh\nsleep "$1"\n')
-    return subprocess.Popen([str(sleeper), "60"], cwd=cwd, start_new_session=True)
+        # macOS checks copied binary signatures, Linux multi-call sleep rejects another name,
+        # and a shell script forks a child carrying the tool name before sleep execs.
+        binary = "/bin/sleep" if sys.platform == "darwin" else os.path.realpath(sys.executable)
+        sleeper.symlink_to(binary)
+    args = ["60"] if sys.platform == "darwin" else ["-I", "-S", "-c", "import time; time.sleep(60)"]
+    return subprocess.Popen([str(sleeper), *args], cwd=cwd, start_new_session=True)

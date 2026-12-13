@@ -1,15 +1,17 @@
 """A recorded page tool and page helper for one Chrome profile, shared by the browser tests."""
 
+import json
 import subprocess
 
 from slopmeister.session.browser_runtime import KEEPER, SESSION
 
-OWN_TAB = "- 1: (current) [Page](https://a.example/)\n"
+OWN_TAB = "- 0: (current) [Page](https://a.example/)\n"
 OPEN = "  - status: open\n"
 HELPER = {
-    "open": {"target": "T1", "index": 1},
+    "open": {"target": "T1"},
     "close": {"result": "CLOSED"},
-    "filled": {"result": "EMPTY", "main": 1, "owned": [1], "address": "https://a.example/"},
+    "load": {"result": "LOADED"},
+    "filled": {"result": "EMPTY", "address": "https://a.example/"},
 }
 
 
@@ -51,6 +53,10 @@ class Chrome:
             self.keeper = command == "open"
         if command in {"attach", "detach"}:
             (self.attached.add if command == "attach" else self.attached.discard)(work)
+        if command == "attach":
+            # The next command writes its own settings over these.
+            settings = options["cwd"] / ".playwright/cli.config.json"
+            self.attach_settings = json.loads(settings.read_text())
         if command == "tab-list":
             return self.tabs
         if command == "list" and "--all" in arguments:

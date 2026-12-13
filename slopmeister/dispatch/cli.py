@@ -18,6 +18,7 @@ from slopmeister.install.trust import TrustRequest, trust
 from slopmeister.launch import terminal
 from slopmeister.launch.model import CLAUDE_PROCESS, shq
 from slopmeister.paths import ROOT
+from slopmeister.session import codex_plugin_sync
 from slopmeister.session.remote_ssh import ALIAS as NAME
 from slopmeister.threads import occupants
 
@@ -76,6 +77,11 @@ def _install(tool: str, store: Path, roots: tuple[Path, Path | None]) -> None:
             )
         )
         trust(TrustRequest("write", store, str(workspace)), tool)
+        if tool == "codex":
+            for line in codex_plugin_sync.approve_known(
+                Path.home(), [store.parent], use_cache=True
+            ):
+                print(line)
     except (ValueError, OSError, KeyError, TypeError, SystemExit) as error:
         raise SlopmeisterError(f"config-install: {error}") from error
 

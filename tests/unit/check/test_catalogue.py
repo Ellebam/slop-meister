@@ -1,10 +1,12 @@
 """The catalogue selects each declared check in the correct execution layer."""
 
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 
 from slopmeister.check import catalogue
+from slopmeister.session import launch_identity
 from tests.support.trees import write
 
 
@@ -59,10 +61,22 @@ def test_shellcheck_uses_all_inventory_bash_paths_and_excludes_non_bash(tmp_path
         assert "--tb=short" in item.argv, item.id
 
 
-def test_unit_databases_never_wait_for_the_disk(tmp_path: Path) -> None:
-    """Escaping bug: a slow runner disk took board store tests past the unit phase limit."""
+def test_unit_writes_never_wait_for_the_disk(tmp_path: Path, monkeypatch) -> None:
+    """Escaping bug: a slow runner disk took SQLite and fsync unit tests past the phase limit."""
     with closing(sqlite3.connect(tmp_path / "store.db")) as database:
         assert database.execute("PRAGMA synchronous").fetchone() == (0,)
+    # Real os.fsync rejects a negative descriptor with ValueError.
+    assert os.fsync(-1) is None
+    synced: list[int] = []
+    current = os.fsync
+
+    def record(fd: int) -> None:
+        synced.append(fd)
+        current(fd)
+
+    monkeypatch.setattr(os, "fsync", record)
+    launch_identity.replace_bytes(tmp_path / "state.json", b"{}\n")
+    assert len(synced) == 1
 
 
 def _xdist_groups(root: Path, rel: str) -> set[str]:

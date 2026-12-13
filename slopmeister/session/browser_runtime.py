@@ -57,9 +57,10 @@ COMMANDS = frozenset(
         "tab-close", "tab-select",
     }
 )  # fmt: skip
-TAB_COMMANDS = frozenset({"tab-list", "tab-close", "tab-select"})
+# The page tool refuses these two unless an alert is open, and saves no snapshot for them.
+ANSWERS = frozenset({"dialog-accept", "dialog-dismiss"})
 # Output names stay generated inside the state, so no option may choose a file or a session.
-# JSON output carries the tab list as one string, which the per-line tab filter cannot cut.
+# JSON output carries the open tabs as one string, which the OPEN_TABS cut cannot reach.
 OPTIONS = frozenset(
     {"--modifiers", "--submit", "--depth", "--boxes", "--type", "--full-page", "--hires",
      "--regex", "--raw"}
@@ -69,14 +70,14 @@ OPTIONS = frozenset(
 CONFIG = {"console": {"level": "none"}}
 # One line of the page tool's tab list, such as "- 2: (current) [Title](https://...)".
 TAB_LINE = re.compile(r"^- (\d+):( \(current\))? .*$", re.MULTILINE)
+# The page tool's report of an open alert. A page that imitates it only gets its output refused.
+DIALOG = re.compile(r'^- \["\w+" dialog with message "', re.MULTILINE)
 ATTACHED = re.compile(r"^- [^\n]+:\n  - status: open\n  - browser-type: \w+ \(attached\)$", re.M)
 FILLED = "BROWSER_PAGE_REFUSED: a credential field holds a value"
 UNANSWERED = "BROWSER_PAGE_REFUSED: the page does not answer"
-FOREIGN = (
-    "BROWSER_PAGE_REFUSED: the current tab is not this session's own page, so the output is "
-    "withheld and the command may have reached another session's page. Find an own tab with "
-    "tab-list and select it with tab-select"
-)
+ALERT = "BROWSER_PAGE_REFUSED: an alert is open. Answer it with dialog-accept or dialog-dismiss"
+ANSWERED = ". The page already got your answer to the last alert"
+UNFILTERED = "BROWSER_STATE_OUTDATED: close the state and start again"
 TAB_LOST = "BROWSER_TAB_LOST: this session's own tab is gone. Close the state and start again"
 
 
@@ -86,24 +87,22 @@ def start(url: str, profile: str, private_display: bool = False) -> dict:
         raise ValueError("BROWSER_PREREQUISITE: run task browser:install")
     node()
     runtime = state.runtime(profile)
-    with lock.locked(runtime):
-        # Two first starts of one profile would otherwise seed it at the same time.
-        folder = state.profile(profile)
-        root = Path(tempfile.mkdtemp(prefix=PREFIX, dir=TEMP_ROOT)).resolve()
-        address = (origin + path)[:ADDRESS_LIMIT]
-        save(root, {"worktree": str(workspace()), "address": address, "profile": profile})
-        try:
+    root = None
+    try:
+        with lock.locked(runtime):
+            # Two first starts of one profile would otherwise seed it at the same time.
+            folder = state.profile(profile)
+            root = Path(tempfile.mkdtemp(prefix=PREFIX, dir=TEMP_ROOT)).resolve()
+            address = (origin + path)[:ADDRESS_LIMIT]
+            save(root, {"worktree": str(workspace()), "address": address, "profile": profile})
             open_keeper(runtime, folder, private_display)
-            attach(root, url)
-        except (ValueError, OSError) as error:
-            try:
-                discard(root, runtime)
-            except ValueError, OSError:
-                raise ValueError(f"{error}; retain state {root} for cleanup") from None
-            finally:
-                # The attach, tab and teardown output can name another session's page.
-                shutil.rmtree(root / SNAPSHOTS, ignore_errors=True)
-            raise ValueError(f"{error}; the state is closed") from None
+            attach(root)
+        # The attached session keeps Chrome open, so a slow page holds no other session.
+        load(root, url)
+    except (ValueError, OSError) as error:
+        if root is None:
+            raise
+        raise ValueError(f"{error}; {abandon(root, runtime)}") from None
     return {
         "result": "BROWSER_READY",
         "state": str(root),
@@ -132,53 +131,73 @@ def open_keeper(runtime: Path, folder: Path, private_display: bool) -> None:
         raise ValueError(f"BROWSER_START_FAILED: Chrome did not open the profile: {failure(done)}")
 
 
-def attach(root: Path, url: str) -> None:
-    done = page_tool(root, ["attach", KEEPER, "--session=" + SESSION])
-    if done.returncode:
-        raise ValueError(f"BROWSER_START_FAILED: {failure(done)}")
+def attach(root: Path) -> None:
+    """Open the session's own tab and attach a page tool session that holds only this tab."""
     data = {**metadata(root), "tab_unproven": True}
     save(root, data)
-    # The helper names the tab it opened or says that this tab is closed. After any other end the
-    # tab stays unproven.
-    opened = request(root, {"action": "open", "url": url, "viewport": VIEWPORT})
-    closed = opened.get("closed")
-    if closed is None:
-        data["own"] = opened["target"]
+    data["own"] = request(root, {"action": "open", "viewport": VIEWPORT})["target"]
     del data["tab_unproven"]
     save(root, data)
-    if closed is not None:
-        reason = TAB_LOST if closed == "PAGE_LOST" else closed
-        raise ValueError(f"BROWSER_START_FAILED: {reason}")
-    # The index can have shifted since, so only the guard below proves the selected tab.
-    session(root, ["tab-select", str(opened["index"])])
+    config = {**CONFIG, "browser": {"initPage": [str(state.script("own-tabs.cjs"))]}}
+    arguments = ["attach", KEEPER, "--session=" + SESSION]
+    env = {"BROWSER_OWN_TAB": data["own"]}
+    done = tool(root / "playwright", runtime_of(root), arguments, env, config)
+    if done.returncode:
+        raise ValueError(f"BROWSER_START_FAILED: {failure(done)}")
+    # The keeper's first tab belongs to no session, so a single tab proves that the filter works.
+    if len(tabs(root)) != 1:
+        raise ValueError("BROWSER_START_FAILED: the page tool still holds other tabs")
+    save(root, {**data, "filtered": True})
+
+
+def load(root: Path, url: str) -> None:
+    result = request(root, {"action": "load", "url": url}).get("result")
+    if result != "LOADED":
+        raise ValueError(f"BROWSER_START_FAILED: {TAB_LOST if result == 'PAGE_LOST' else result}")
     shutil.rmtree(root / SNAPSHOTS, ignore_errors=True)
     try:
-        guard(root, data)
+        guard(root, metadata(root))
     except ValueError as error:
         raise ValueError(f"BROWSER_PAGE_NOT_REACHED: {error}") from None
 
 
-def current_tab(done: subprocess.CompletedProcess) -> int | None:
-    found = [int(m.group(1)) for m in TAB_LINE.finditer(done.stdout) if m.group(2)]
-    return found[0] if not done.returncode and len(found) == 1 else None
+def tabs(root: Path) -> dict[int, bool]:
+    """The page tool's tab numbers, each with whether it is the current tab."""
+    done = session(root, ["tab-list"])
+    if done.returncode:
+        raise ValueError(UNANSWERED)
+    return {int(m.group(1)): bool(m.group(2)) for m in TAB_LINE.finditer(done.stdout)}
+
+
+def filtered(data: dict) -> None:
+    """Refuse a state of an earlier release, whose page tool holds every session's tabs."""
+    if data.get("filtered") is not True:
+        raise ValueError(UNFILTERED)
 
 
 def request(root: Path, payload: dict) -> dict:
     """Ask the page helper, which acts only on the state's own tab and its popups."""
-    full = {"own": metadata(root).get("own"), **payload}
+    data = metadata(root)
+    if payload["action"] not in {"open", "close"}:
+        filtered(data)
+    full = {"own": data.get("own"), **payload}
     full.update(socket=socket(root), library=str(LIBRARY))
     return protocol_request(root, node(), full)
 
 
 def tool(
-    work: Path, runtime: Path, arguments: list[str], extra: dict[str, str] | None = None
+    work: Path,
+    runtime: Path,
+    arguments: list[str],
+    extra: dict[str, str] | None = None,
+    config: dict = CONFIG,
 ) -> subprocess.CompletedProcess:
     """Run the pinned page tool with the profile's sockets and lists and output in work."""
     if not PAGE_ENTRY.is_file():
         raise ValueError("BROWSER_PREREQUISITE: run task browser:install")
     for directory in (work, work / "tmp", work / ".playwright"):
         private_directory(directory)
-    _configuration(work / ".playwright/cli.config.json", CONFIG)
+    _configuration(work / ".playwright/cli.config.json", config)
     env = {
         **environment(work),
         "TMPDIR": str(work / "tmp"),
@@ -249,58 +268,48 @@ def page(root: Path, arguments: list[str]) -> subprocess.CompletedProcess:
     # The page tool saves a snapshot after every action, so it never runs while a credential
     # field holds a value. The check uses the page helper, not the page tool.
     data = metadata(root)
-    # A tab command reads no page and shows only own tabs, so it finds the way back to one.
-    reply = guard(root, data, foreign=command in TAB_COMMANDS)
-    if command == "tab-close":
-        done = close_tab(root, data, reply, arguments[1:])
+    if command in ANSWERS:
+        # An open alert stops the page, so this check could only time out.
+        filtered(data)
     else:
-        if command == "tab-select" and tab_index(arguments[1:]) not in reply["owned"]:
-            raise ValueError("BROWSER_COMMAND_REFUSED: select one of this session's own tabs")
-        done = session(root, arguments)
-    # An action can make Chrome reveal a saved password or move to another session's tab, so
-    # its snapshot and output are withheld.
+        guard(root, data)
+    if command == "tab-close":
+        arguments = ["tab-close", str(popup(root, arguments[1:]))]
+    done = session(root, arguments)
+    # An action can make Chrome reveal a saved password, so its snapshot and output are withheld.
     try:
-        reply = guard(root, data, foreign=command == "tab-list")
-    except ValueError, OSError:
+        if DIALOG.search(done.stdout):
+            raise ValueError(ALERT)
+        guard(root, data)
+    except (ValueError, OSError) as error:
         shutil.rmtree(root / SNAPSHOTS, ignore_errors=True)
+        if command in ANSWERS and not done.returncode:
+            raise ValueError(f"{error}{ANSWERED}") from None
         raise
-    text = OPEN_TABS.sub("", done.stdout)
-    if command in TAB_COMMANDS:
-        text = TAB_LINE.sub(lambda m: m.group() if int(m.group(1)) in reply["owned"] else "", text)
-    done.stdout = hide(text)
+    done.stdout = hide(OPEN_TABS.sub("", done.stdout))
     if done.returncode:
         done.stdout += hide(OPEN_TABS.sub("", done.stderr))
     return done
 
 
-def tab_index(arguments: list[str]) -> int | None:
-    return int(arguments[0]) if arguments and arguments[0].isdigit() else None
-
-
-def close_tab(
-    root: Path, data: dict, reply: dict, arguments: list[str]
-) -> subprocess.CompletedProcess:
-    """Close an own popup by its Chrome target, so a shifted tab index cannot reach a peer's tab."""
-    index = tab_index(arguments) if arguments else reply["current"]
-    if index not in reply["owned"] or index == reply["main"]:
+def popup(root: Path, arguments: list[str]) -> int:
+    """The named or current popup. The own tab is always the first one and ends with the state."""
+    listed = tabs(root)
+    if arguments:
+        number = int(arguments[0]) if arguments[0].isdecimal() else 0
+    else:
+        number = next((i for i, selected in listed.items() if selected), 0)
+    if not number or number not in listed:
         raise ValueError("BROWSER_COMMAND_REFUSED: close one of this session's own popups")
-    request(root, {"action": "close", "index": index})
-    # The page tool moves its current tab to a neighbour, which can be another session's tab.
-    main = guard(root, data, foreign=True)["main"]
-    return session(root, ["tab-select", str(main)])
+    return number
 
 
-def guard(root: Path, data: dict, foreign: bool = False) -> dict:
-    """Refuse the page tool unless its current tab is an own live page with no credential value."""
-    tabs = session(root, ["tab-list"])
-    current = current_tab(tabs)
-    if current is None and not foreign:
-        raise ValueError(UNANSWERED)
+def guard(root: Path, data: dict) -> None:
+    """Refuse the page tool unless the own pages answer and hold no credential value."""
     fields = ['input[autocomplete="one-time-code"]', *data.get("credential_fields", [])]
     selectors = ["input[type=password]", *fields]
-    payload = {"action": "filled", "selectors": selectors}
     try:
-        reply = request(root, {**payload, "current": None if foreign else current})
+        reply = request(root, {"action": "filled", "selectors": selectors})
     except ValueError as error:
         if "OPERATION_FAILED" in str(error):
             raise ValueError(UNANSWERED) from None
@@ -308,14 +317,11 @@ def guard(root: Path, data: dict, foreign: bool = False) -> dict:
     result = reply.get("result")
     if result == "PAGE_LOST":
         raise ValueError(TAB_LOST)
-    if result == "FOREIGN":
-        raise ValueError(FOREIGN)
     if result != "EMPTY":
         raise ValueError(FILLED if result == "FILLED" else UNANSWERED)
     if "address" in reply:
         data["address"] = reply["address"]
         save(root, data)
-    return {**reply, "current": current}
 
 
 def attached(runtime: Path) -> int | None:
@@ -354,11 +360,19 @@ def teardown(root: Path, data: dict, runtime: Path) -> bool:
     return left
 
 
-def discard(root: Path, runtime: Path) -> None:
-    """Remove the state of a failed start, unless its tab may still be open."""
-    if teardown(root, metadata(root), runtime):
-        raise ValueError("BROWSER_CLOSE_UNCONFIRMED")
-    remove(root)
+def abandon(root: Path, runtime: Path) -> str:
+    """Remove the state of a failed start, unless its tab may still be open, and say which."""
+    try:
+        with lock.locked(runtime):
+            if not teardown(root, metadata(root), runtime):
+                remove(root)
+                return "the state is closed"
+    except ValueError, OSError:
+        pass
+    finally:
+        # The attach, tab and teardown output can name another session's page.
+        shutil.rmtree(root / SNAPSHOTS, ignore_errors=True)
+    return f"retain state {root} for cleanup"
 
 
 def close(root: Path) -> dict:

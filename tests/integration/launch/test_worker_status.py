@@ -2,12 +2,15 @@
 
 import json
 import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
 
 import pytest
 
+from slopmeister.session import context_meter
 from tests.integration.install.installer_helpers import prepared
 from tests.support.repos import git, scratch_repo
 
@@ -139,3 +142,60 @@ def test_activity_counts_head_and_files_but_not_ignored_or_linked_data(tmp_path)
     _wait_past(moved)
     (workspace / "untracked.txt").touch()
     assert work_at() > moved
+
+
+def _write_meter_reader(home: Path, workspace: str, count: int) -> None:
+    row = {
+        "client": "claude",
+        "workspace": workspace,
+        "model": "example-model",
+        "context": {"current": 1, "peak": 2, "window": 10},
+        "compactions": {"count": count},
+    }
+    meter = dict(schema=1, available=True, complete=True, live=True, malformed=0, sessions=[row])
+    reader = home / context_meter.FOLDERS[0] / context_meter.PLUGIN / "1.0.0/src/reader.mjs"
+    reader.parent.mkdir(parents=True)
+    reader.write_text(f"console.log({json.dumps(json.dumps(meter))})\n")
+
+
+def test_delivered_status_explains_missing_node_on_stderr(tmp_path):
+    """Bug: plain ssh omits Homebrew from PATH, leaving compactions silently unknown."""
+    session = prepared(tmp_path)
+    workspace = tmp_path / "worker"
+    workspace.mkdir()
+    _write_meter_reader(Path(session.env["HOME"]), workspace.name, 2)
+    agent = {"agentType": "claude", "hasLivePty": True}
+    payload = {
+        "ok": True,
+        "result": {"truncated": False, "worktrees": [{"path": str(workspace), "agents": [agent]}]},
+    }
+    fake = tmp_path / "orca"
+    fake.write_text(f"#!/bin/sh\nprintf '%s\\n' '{json.dumps(payload)}'\n")
+    fake.chmod(0o700)
+    entry = session.workspace / ".agents/skills/plot-session/scripts/worker_status.py"
+    command = [sys.executable, str(entry), "status", "--environment", "local"]
+    base_env = session.env | {"PLOT_SESSION_ORCA": str(fake)}
+
+    with_node = subprocess.run(
+        command, env=base_env, cwd=tmp_path, capture_output=True, text=True, timeout=20, check=True
+    )
+    assert with_node.stderr == ""
+    assert json.loads(with_node.stdout)["workers"][0]["compactions"] == 2
+
+    no_node_bin = tmp_path / "no-node-bin"
+    no_node_bin.mkdir()
+    assert shutil.which("node", path=str(no_node_bin)) is None
+    without_node = subprocess.run(
+        command,
+        env=base_env | {"PATH": str(no_node_bin)},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    parsed = json.loads(without_node.stdout)
+    assert list(parsed) == ["host", "hostScope", "workers", "launchConfigurationMissing"]
+    assert parsed["workers"][0]["compactions"] == "unknown"
+    lines = without_node.stderr.splitlines()
+    assert len(lines) == 1 and "node" in lines[0] and "--environment <host>" in lines[0]

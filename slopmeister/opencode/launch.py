@@ -165,14 +165,16 @@ def _write(path: Path, found: dict, prompt: str) -> None:
         stream.write("".join(json.dumps(row) + "\n" for row in rows))
 
 
-def confirm(launch: Launch, delivery: Delivery, marker: float) -> None:
+def confirm(launch: Launch, delivery: Delivery, marker: float, wait: int = SESSION_POLL) -> None:
     since = int(marker * 1000)
-    for _ in range(SESSION_POLL):
+    last = "no OpenCode session read yet"
+    for step in (0.0, *model.poll_steps(wait)):
+        if step:
+            model.pause(step)
         try:
             _, found = native.find(_store(launch), launch.kickoff, since)
         except native.Blocked as blocked:
             last = str(blocked)
-            model.pause(1)
             continue
         _write(evidence_path(launch), found, launch.kickoff)
         delivery.evidence, delivery.session = str(evidence_path(launch)), found["session"]
@@ -180,8 +182,9 @@ def confirm(launch: Launch, delivery: Delivery, marker: float) -> None:
     raise Stop(
         1,
         f"plot-session: process {delivery.pid} is live in {launch.wt} but its kickoff is not "
-        f"proven after {SESSION_POLL}s: {last}\nNever relaunch over the live process, inspect "
-        f"it with: cd {shq(str(launch.wt))} && opencode session list",
+        f"proven after {wait}s: {last}\nNever relaunch over the live process, inspect "
+        f"it with: cd {shq(str(launch.wt))} && opencode session list, then confirm it with "
+        "--confirm once it starts.",
     )
 
 

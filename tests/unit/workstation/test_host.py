@@ -124,9 +124,9 @@ def test_a_missing_system_package_on_linux_points_at_provisioning(tmp_path, monk
     assert "ask the operator to install it" in doctor._tool("gh").fix
     assert "ask the operator to install it" in doctor._tool("rclone").fix
     assert "ask the operator to install it" in doctor._orca()[0].fix
-    assert doctor._tool("claude").fix == "install claude, see README.md"
+    assert "claude.ai/install.sh" in doctor._tool("claude").fix
     monkeypatch.setenv(paths.PLATFORM_VARIABLE, "darwin")
-    assert doctor._tool("gh").fix == "install gh, see README.md"
+    assert "brew install gh" in doctor._tool("gh").fix
     assert doctor._orca()[0].fix == "install Orca, then follow docs/orca.md"
 
 

@@ -23,20 +23,24 @@ def states(tmp_path):
 
 def test_start_opens_the_profile_chrome_and_an_own_tab_in_it(chrome, profiles, tmp_path):
     done = runtime.start(URL, "test")
-    assert commands(chrome.calls) == [
-        "list", "open", "attach", "tab-select", "tab-list"
-    ]  # fmt: skip
+    assert commands(chrome.calls) == ["list", "open", "attach", "tab-list"]
     keeper, options = chrome.calls[1]
     assert keeper == [
         "-s=" + runtime.KEEPER, "open", "--persistent", f"--profile={profiles / 'test'}",
         "--browser=chrome", "--headed", "about:blank",
     ]  # fmt: skip
     assert options["cwd"] == state.RUNTIME / "test/keeper"
-    assert chrome.calls[2][0] == ["attach", runtime.KEEPER, "--session=" + runtime.SESSION]
-    assert chrome.calls[3][0] == ["-s=" + runtime.SESSION, "tab-select", "1"]
-    assert chrome.helper[0] == {"action": "open", "url": URL, "viewport": runtime.VIEWPORT}
+    attach, options = chrome.calls[2]
+    assert attach == ["attach", runtime.KEEPER, "--session=" + runtime.SESSION]
+    assert options["env"]["BROWSER_OWN_TAB"] == "T1"
+    own_tabs = {"initPage": [str(state.script("own-tabs.cjs"))]}
+    assert chrome.attach_settings == {**runtime.CONFIG, "browser": own_tabs}
+    assert chrome.helper[:2] == [
+        {"action": "open", "viewport": runtime.VIEWPORT}, {"action": "load", "url": URL}
+    ]  # fmt: skip
     saved = json.loads((Path(done["state"]) / "owner.json").read_text())
     assert saved["own"] == "T1" and saved["profile"] == "test" and "tab_unproven" not in saved
+    assert saved["filtered"] is True
     assert saved["worktree"] == str(tmp_path.resolve())
     assert done == {
         "result": "BROWSER_READY",
@@ -97,59 +101,77 @@ def test_a_failed_start_that_cannot_close_keeps_what_close_needs_and_no_snapshot
 ):
     snapshots_after_every_run(chrome, monkeypatch)
     chrome.answers["open"] = ValueError("BROWSER_OPERATION_FAILED")
-    chrome.replies["detach"] = (1, "")
+    chrome.replies["close"] = (1, "")
     with pytest.raises(ValueError, match="BROWSER_OPERATION_FAILED; retain state") as refusal:
         runtime.start(URL, "test")
     root = Path(str(refusal.value).split("retain state ")[1].split()[0])
     assert not (root / runtime.SNAPSHOTS).exists()
     saved = runtime.metadata(root)
     assert saved["profile"] == "test" and saved["tab_unproven"] is True
+    assert saved["address"] == URL
 
 
 def test_a_disk_error_in_start_closes_the_state_and_removes_its_snapshots(
     chrome, monkeypatch, tmp_path
 ):
     snapshots_after_every_run(chrome, monkeypatch)
-
-    def full(_reply):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(runtime, "current_tab", full)
+    chrome.answers["load"] = OSError(errno.ENOSPC, "No space left on device")
     with pytest.raises(ValueError, match="No space left on device.*state is closed"):
         runtime.start(URL, "test")
     assert states(tmp_path) == [] and not chrome.keeper
 
 
-def test_a_new_profile_is_seeded_only_under_the_profile_lock(chrome, monkeypatch):
-    held = []
-    seed = state.profile
+def test_a_page_tool_that_still_holds_other_tabs_refuses_start(chrome, tmp_path):
+    chrome.tabs = "- 0: [Other](https://other.example/)\n- 1: (current) [](about:blank)\n"
+    with pytest.raises(ValueError, match="still holds other tabs; the state is closed"):
+        runtime.start(URL, "test")
+    assert [p["action"] for p in chrome.helper] == ["open", "close"] and states(tmp_path) == []
+
+
+def lock_held():
+    descriptor = os.open(state.runtime("test") / "lock", os.O_RDWR)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(descriptor)
+
+
+def test_only_the_seed_and_the_own_tab_hold_the_profile_lock(chrome, monkeypatch):
+    held = {}
+    seed, ask = state.profile, chrome.request
 
     def probe(name):
-        descriptor = os.open(state.runtime(name) / "lock", os.O_RDWR)
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            held.append(False)
-        except BlockingIOError:
-            held.append(True)
-        finally:
-            os.close(descriptor)
+        held["seed"] = lock_held()
         return seed(name)
 
+    def request(root, payload):
+        held[payload["action"]] = lock_held()
+        return ask(root, payload)
+
     monkeypatch.setattr(state, "profile", probe)
+    monkeypatch.setattr(runtime, "request", request)
     runtime.start(URL, "test")
-    assert held == [True], "two first starts would copy into one profile at once"
+    assert held["seed"], "two first starts would copy into one profile at once"
+    assert held["open"], "a closing peer could end Chrome before the session is attached"
+    assert not held["load"], "a page that does not load would block every other session"
 
 
 @pytest.mark.parametrize(
-    ("answer", "end"),
-    [({"closed": "net::ERR_FAILED"}, "state is closed"), (ValueError("lost"), "retain state")],
+    ("action", "answer", "end"),
+    [
+        ("load", {"result": "net::ERR_FAILED"}, "state is closed"),
+        ("open", ValueError("lost"), "retain state"),
+    ],
 )
 def test_a_failed_start_beside_a_peer_keeps_its_state_only_for_an_unproven_tab(
-    chrome, tmp_path, answer, end
+    chrome, tmp_path, action, answer, end
 ):
     chrome.keeper = True
     chrome.attached.add(PEER)
-    chrome.answers["open"] = answer
+    chrome.answers[action] = answer
     with pytest.raises(ValueError, match=end):
         runtime.start(URL, "test")
     assert chrome.keeper and chrome.attached == {PEER} and chrome.units == []

@@ -64,7 +64,7 @@ def orca(
                 reason = "execution_failed"
             raise SlopmeisterError(reason) from None
         return None
-    if not isinstance(reply, dict) or not reply.get("ok"):
+    if not isinstance(reply, dict) or reply.get("ok") is not True:
         if checked:
             error = reply.get("error") if isinstance(reply, dict) else None
             code = error.get("code") if isinstance(error, dict) else None
@@ -154,13 +154,31 @@ def name(workspace: Path, display: str, issue: str) -> bool:
     return orca("worktree", "set", *args) is not None
 
 
-def terminals(*, timeout: float = TIMEOUT) -> dict[str, str] | None:
-    """Handle to workspace path. `terminal show` still answers for a closed handle, the list not."""
+def terminals(*, timeout: float = TIMEOUT) -> dict[str, str | None] | None:
+    """A handle alone protects a live name. Closure also needs unambiguous workspace paths."""
     listed = orca("terminal", "list", "--limit", LIST_LIMIT, timeout=timeout)
     if listed is None or listed.get("truncated") is not False:
         return None
-    return {entry.get("handle"): entry.get("worktreePath") for entry in listed.get("terminals", [])}
+    entries = listed.get("terminals")
+    if not isinstance(entries, list):
+        return None
+    paths: dict[str, str | None] = {}
+    for entry in entries:
+        match entry:
+            case {"handle": str(handle)} if handle:
+                # Orca uses an empty string for terminals outside worktrees.
+                path = entry.get("worktreePath")
+                paths[handle] = path if isinstance(path, str) and handle not in paths else None
+            case _:
+                return None
+    return paths
 
 
-def close(handle: str, *, timeout: float = TIMEOUT) -> None:
-    orca("terminal", "close", "--terminal", handle, timeout=timeout)
+def close(handle: str, *, timeout: float = TIMEOUT) -> bool:
+    result = orca("terminal", "close", "--terminal", handle, timeout=timeout)
+    closed = result.get("close") if result else None
+    return (
+        isinstance(closed, dict)
+        and closed.get("handle") == handle
+        and closed.get("ptyKilled") is True
+    )

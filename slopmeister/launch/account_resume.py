@@ -192,11 +192,11 @@ def owner(manager_run: object) -> tuple[str | None, str]:
     """The recovery owner: the worker's manager on its saved route, or for a worker without one
     the dispatcher bot on the machine the hosts file's `bots` group names. None is this machine."""
     if manager_run not in (None, ""):
-        found = prompt_record.ROUTE.fullmatch(manager_run) if isinstance(manager_run, str) else None
+        found = prompt_record.parse_route(manager_run)
         if not found:
             # A route this version cannot read, such as an earlier Run, still names a manager.
             raise ValueError(f"unrecognized manager route {manager_run!r}")
-        return found[1], found[2]
+        return found
     home = Path.home()
     try:
         (home / hosts.HOSTS).lstat()

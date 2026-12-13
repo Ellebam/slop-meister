@@ -318,3 +318,49 @@ def test_weekly_update_is_a_first_dispatch_claude_worker_in_a_repository(argv):
 def test_proof_owner_name_and_tool_are_checked(argv):
     """Bug: an unsafe owner name or a tool without native approval reaches the installer."""
     assert "proof" in _refusal([*REPOSITORY, *argv])
+
+
+@pytest.mark.parametrize("raw", ["0", "-5", "3601", "abc", "12.5", "", "9" * 5000])
+def test_confirm_timeout_bounds_are_refused(raw):
+    """Bug: an invalid or oversized --confirm-timeout reaches polling or raises ValueError."""
+    with pytest.raises(Stop, match="--confirm-timeout"):
+        arguments.parse([*REPOSITORY, "--confirm-timeout", raw])
+
+
+def test_confirm_timeout_accepts_valid_and_refuses_duplicate_or_abandon():
+    """Valid --confirm-timeout parses once and is refused with --abandon."""
+    assert arguments.parse([*REPOSITORY, "--confirm-timeout", "180"]).confirm_timeout == 180
+    with pytest.raises(Stop, match="only once"):
+        arguments.parse([*REPOSITORY, "--confirm-timeout", "30", "--confirm-timeout", "60"])
+    assert "--confirm-timeout cannot be combined with --abandon" in _refusal(
+        [*REPOSITORY, "--abandon", "--handoff", "/notes.md", "--confirm-timeout", "30"]
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--redispatch"],
+        ["--reload"],
+        ["--abandon", "--handoff", "/notes.md"],
+        ["--tool", "claude"],
+        ["--tool", "codex"],
+        ["--issue", "7"],
+        ["--note", "n.md"],
+        ["--model", "x"],
+        ["--", "--effort", "high"],
+    ],
+)
+def test_confirm_mode_refuses_launch_only_options(extra):
+    """Bug: --confirm accepts launch flags (including explicit --tool claude)."""
+    launch = arguments.parse([*REPOSITORY, "--confirm", *extra])
+    with pytest.raises(Stop, match="--confirm takes only"):
+        arguments.check_confirm(launch)
+
+
+def test_confirm_accepts_timeout_and_reload_refuses_timeout():
+    ok = arguments.parse([*REPOSITORY, "--confirm", "--confirm-timeout", "90"])
+    arguments.check_confirm(ok)
+    assert ok.confirm and ok.confirm_timeout == 90
+    with pytest.raises(Stop, match="--reload takes only"):
+        arguments.check_reload(arguments.parse([*REPOSITORY, "--reload", "--confirm-timeout", "9"]))

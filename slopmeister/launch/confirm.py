@@ -9,10 +9,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 from slopmeister.agy import launch as agy
 from slopmeister.launch import model
-from slopmeister.launch.model import NC, RED, Delivery, Launch, Stop
+from slopmeister.launch.model import NC, RED, Delivery, Launch, Stop, die, shq
 from slopmeister.opencode import launch as opencode
 from slopmeister.threads import occupants
 
@@ -21,6 +22,9 @@ PROCESS_POLL = 20
 REGISTRATION_POLL = 15
 TRANSCRIPT_POLL = 60
 ROLLOUT_POLL = 120
+WAIT_ENV = "SLOPMEISTER_LAUNCH_WAIT_SECONDS"
+MIN_WAIT = 1
+MAX_WAIT = 3600
 
 
 def _lines(*messages: str) -> Stop:
@@ -42,6 +46,29 @@ def inspect(message: str, hint: str) -> Stop:
     return _lines(message, f"A session may already be live, inspect before anything else: {hint}")
 
 
+def parse_wait(raw: str, label: str) -> int:
+    """Parse a bounded confirmation wait in seconds without risking huge-int ValueError."""
+    text = raw.strip()
+    if not re.fullmatch(r"[0-9]{1,4}", text) or not MIN_WAIT <= (seconds := int(text)) <= MAX_WAIT:
+        raise die(f"{label} must be an integer between {MIN_WAIT} and {MAX_WAIT}")
+    return seconds
+
+
+def wait_budget(launch: Launch, default: int) -> int:
+    """Confirmation wait budget in seconds: CLI flag > SLOPMEISTER_LAUNCH_WAIT_SECONDS > default."""
+    if launch.confirm_timeout is not None:
+        return launch.confirm_timeout
+    raw = os.environ.get(WAIT_ENV, "").strip()
+    return parse_wait(raw, WAIT_ENV) if raw else default
+
+
+def _confirm_command(launch: Launch) -> str:
+    if launch.directory:
+        return f"bin/slopmeister plot-session {launch.plot} {launch.name} --confirm --directory"
+    repo = shq(str(launch.repo or launch.repo_arg))
+    return f"bin/slopmeister plot-session {repo} {launch.plot} {launch.name} --confirm"
+
+
 def undelivered(launch: Launch, record: str, seconds: int) -> Stop:
     lines = [
         "kickoff undelivered, no user message equal to the kickoff appeared in "
@@ -49,6 +76,8 @@ def undelivered(launch: Launch, record: str, seconds: int) -> Stop:
         "The process is live in its directory. A folder trust prompt means the launcher's "
         "pre-trust entry did not take, so look at the tab first. Never relaunch over the live "
         f"process. The kickoff is at {launch.kickoff_file}",
+        "Once the session starts in its tab, confirm it without relaunching: "
+        f"{_confirm_command(launch)} (raise the wait with --confirm-timeout or {WAIT_ENV}).",
     ]
     if launch.tool == "codex":
         lines.append("For Codex, also check the tab for a repository hooks consent prompt.")
@@ -87,7 +116,7 @@ def _hint(launch: Launch) -> str:
 
 
 def _one_pid(launch: Launch) -> int:
-    polls = PROCESS_POLL
+    polls = wait_budget(launch, PROCESS_POLL)
     steps = [0.0, *model.poll_steps(polls)]
     for wait in steps:
         if wait:
@@ -119,7 +148,7 @@ def process(launch: Launch) -> Delivery:
     return Delivery(pid)
 
 
-def _registered(launch: Launch, pid: int) -> bool:
+def _registered(launch: Launch, pid: int, timeout: float = REGISTRATION_TIMEOUT) -> bool:
     env = dict(os.environ)
     if launch.claude_root:
         env["CLAUDE_CONFIG_DIR"] = str(launch.claude_root)
@@ -127,14 +156,16 @@ def _registered(launch: Launch, pid: int) -> bool:
         env.pop("CLAUDE_CONFIG_DIR", None)
     try:
         listed = subprocess.run(
-            [launch.claude_bin, "agents", "--json"],
+            [str(launch.claude_bin), "agents", "--json"],
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=REGISTRATION_TIMEOUT,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired as error:
+        if timeout < REGISTRATION_TIMEOUT:
+            return False
         raise inspect("claude registration timed out", _hint(launch)) from error
     try:
         return any(agent.get("pid") == pid for agent in json.loads(listed.stdout))
@@ -188,46 +219,89 @@ def _claude_transcript(launch: Launch) -> Path | None:
     return next(launch.claude_projects.rglob(filename), None)
 
 
-def claude(launch: Launch, delivery: Delivery) -> None:
-    for wait in (0.0, *model.poll_steps(REGISTRATION_POLL * 2)):
-        if wait:
-            model.pause(wait)
-        if _registered(launch, delivery.pid):
+def _wait_registered(launch: Launch, pid: int, budget: int) -> bool:
+    deadline = time.monotonic() + budget
+    steps = iter(model.poll_steps(budget))
+    while (remaining := deadline - time.monotonic()) > 0:
+        if _registered(launch, pid, min(float(REGISTRATION_TIMEOUT), remaining)):
+            return True
+        remaining = deadline - time.monotonic()
+        step = next(steps, None)
+        if step is None or remaining <= 0:
             break
-    else:
+        model.pause(min(step, remaining))
+    return False
+
+
+def claude(launch: Launch, delivery: Delivery) -> None:
+    reg_budget = wait_budget(launch, REGISTRATION_POLL * 2)
+    if not _wait_registered(launch, delivery.pid, reg_budget):
         raise Stop(
             1,
             f"{RED}plot-session: process {delivery.pid} is live in its directory but not yet "
-            f"registered in 'claude agents' after ~45s.{NC}\nRegistration lag is possible. If the "
-            "tab shows a folder trust prompt, the launcher's pre-trust entry did not take, so "
-            "inspect it there. Never relaunch over the live process.",
+            f"registered in 'claude agents' after ~{reg_budget}s.{NC}\nRegistration lag or a "
+            "first-run Claude theme/security or folder trust prompt is possible, so inspect the "
+            "tab first. Never relaunch over the live process. Once it starts, confirm it without "
+            f"relaunching: {_confirm_command(launch)} (or raise --confirm-timeout / {WAIT_ENV}).",
         )
-    for wait in (0.0, *model.poll_steps(TRANSCRIPT_POLL)):
-        if wait:
-            model.pause(wait)
+    transcript_budget = wait_budget(launch, TRANSCRIPT_POLL)
+    deadline = time.monotonic() + transcript_budget
+    steps = iter(model.poll_steps(transcript_budget))
+    while True:
         found = _claude_transcript(launch)
         if found and _claude_record(found, launch.kickoff):
             delivery.evidence, delivery.session = str(found), launch.session_id
             return
+        remaining = deadline - time.monotonic()
+        step = next(steps, None)
+        if step is None or remaining <= 0:
+            break
+        model.pause(min(step, remaining))
     record = f"the transcript {launch.claude_projects}/*/{launch.session_id}.jsonl"
-    raise undelivered(launch, record, TRANSCRIPT_POLL)
+    raise undelivered(launch, record, transcript_budget)
 
 
-def _codex_record(path: Path, launch: Launch) -> bool:
+def _record_time(record: dict) -> float | None:
+    payload = record.get("payload")
+    raw = record.get("timestamp") or (
+        payload.get("timestamp") if isinstance(payload, dict) else None
+    )
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return -1.0
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
+
+
+def _codex_user_match(record: dict, kickoff: str, marker: float | None, missing_ok: bool) -> bool:
+    payload = record.get("payload") or {}
+    if record.get("type") != "response_item" or payload.get("type") != "message":
+        return False
+    if payload.get("role") != "user" or not model.delivered(
+        _text(payload.get("content"), "input_text"), kickoff
+    ):
+        return False
+    msg_ts = _record_time(record)
+    if marker is not None and msg_ts is not None and msg_ts < marker:
+        return False
+    return marker is None or msg_ts is not None or missing_ok
+
+
+def _codex_record(path: Path, launch: Launch, marker: float | None = None) -> bool:
     records = list(_records(path))
     meta = records[0] if records else None
+    cwd = (meta.get("payload") or {}).get("cwd") if meta else None
     if not meta or meta.get("type") != "session_meta":
         return False
-    cwd = (meta.get("payload") or {}).get("cwd")
     if cwd not in (str(launch.wt), os.path.realpath(launch.wt)):
         return False
-    return any(
-        record.get("type") == "response_item"
-        and (record.get("payload") or {}).get("type") == "message"
-        and record["payload"].get("role") == "user"
-        and model.delivered(_text(record["payload"].get("content"), "input_text"), launch.kickoff)
-        for record in records
-    )
+    meta_ts = _record_time(meta)
+    if marker is not None and meta_ts is not None and meta_ts < marker:
+        return False
+    missing_ok = meta_ts is not None or not any(_record_time(r) is not None for r in records)
+    return any(_codex_user_match(r, launch.kickoff, marker, missing_ok) for r in records)
 
 
 def _recent_rollouts(paths, marker: float) -> list[Path]:
@@ -269,17 +343,46 @@ def _codex_candidates(sessions: Path, marker: float) -> Iterator[Path]:
 def codex(launch: Launch, delivery: Delivery, marker: float) -> None:
     """The rollout is tied to this launch by its cwd and its age, never by record order."""
     sessions = launch.codex_home / "sessions"
-    for wait in (0.0, *model.poll_steps(ROLLOUT_POLL)):
-        if wait:
-            model.pause(wait)
-        for path in _codex_candidates(sessions, marker):
-            if _codex_record(path, launch):
-                delivery.evidence = str(path)
-                delivery.session = path.stem.removeprefix("rollout-")[20:]
-                return
-    raise undelivered(
-        launch, f"a rollout under ~/.codex/sessions/ for cwd {launch.wt}", ROLLOUT_POLL
-    )
+    budget = wait_budget(launch, ROLLOUT_POLL)
+    deadline = time.monotonic() + budget
+    steps = iter(model.poll_steps(budget))
+    while True:
+        matches = [
+            path
+            for path in _codex_candidates(sessions, marker)
+            if _codex_record(path, launch, marker)
+        ]
+        if len(matches) > 1:
+            message = f"more than one Codex rollout matches {launch.wt} and kickoff, refusing"
+            raise inspect(message, _hint(launch))
+        if matches:
+            delivery.evidence = str(matches[0])
+            delivery.session = matches[0].stem.removeprefix("rollout-")[20:]
+            return
+        remaining = deadline - time.monotonic()
+        step = next(steps, None)
+        if step is None or remaining <= 0:
+            break
+        model.pause(min(step, remaining))
+    raise undelivered(launch, f"a rollout under ~/.codex/sessions/ for cwd {launch.wt}", budget)
+
+
+def _still_same_occupant(launch: Launch, pid: int) -> None:
+    """Confirm the exact worker observed before polling is still the sole live occupant."""
+    try:
+        pids = _pids(launch)
+        cwd = occupants.cwd(pid) if pids == [pid] else None
+    except occupants.CensusError as error:
+        raise inspect(str(error), _hint(launch)) from error
+    if pids != [pid]:
+        message = (
+            f"worker process {pid} exited or changed during confirmation "
+            f"(now {pids or 'none'}), refusing to confirm"
+        )
+        raise inspect(message, _hint(launch))
+    if cwd != os.path.realpath(launch.wt):
+        message = f"process {pid} is no longer in {launch.wt} (cwd '{cwd}'), refusing"
+        raise inspect(message, _hint(launch))
 
 
 def deliver(launch: Launch, marker: float) -> Delivery:
@@ -288,9 +391,10 @@ def deliver(launch: Launch, marker: float) -> Delivery:
     if launch.tool == "claude":
         claude(launch, delivery)
     elif launch.tool == "opencode":
-        opencode.confirm(launch, delivery, marker)
+        opencode.confirm(launch, delivery, marker, wait=wait_budget(launch, opencode.SESSION_POLL))
     elif launch.tool == "agy":
-        agy.confirm(launch, delivery, marker)
+        agy.confirm(launch, delivery, marker, wait=wait_budget(launch, agy.SESSION_POLL))
     else:
         codex(launch, delivery, marker)
+    _still_same_occupant(launch, delivery.pid)
     return delivery

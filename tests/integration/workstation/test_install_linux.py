@@ -168,3 +168,19 @@ def test_meter_requires_named_install_even_after_removal(tmp_path):
     timer.unlink()
     assert linux(home, bin_dir, "install", "--all").returncode == 0
     assert not service.exists() and not timer.exists()
+
+
+def test_linux_host_meter_service_includes_usr_sbin_on_path(tmp_path):
+    """Escaping bug: host-meter service PATH omitted /usr/sbin and /sbin."""
+    home, bin_dir = machine(tmp_path)
+    names = [f"{UNITS}/{manifest.HOST_METER_UNIT}.{ext}" for ext in ("service", "timer")]
+    assert linux(home, bin_dir, "install", *names).returncode == 0
+    unit = (home / UNITS / f"{manifest.HOST_METER_UNIT}.service").read_text().splitlines()
+    path_lines = [
+        line.removeprefix("Environment=PATH=")
+        for line in unit
+        if line.startswith("Environment=PATH=")
+    ]
+    assert len(path_lines) == 1
+    entries = path_lines[0].split(":")
+    assert "/usr/sbin" in entries and "/sbin" in entries

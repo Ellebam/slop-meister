@@ -73,7 +73,7 @@ def test_install_loads_a_weekly_agent_with_its_kickoff(tmp_path, label, weekday,
 def test_a_failed_launchd_load_is_named_and_fails_the_install(tmp_path):
     """Escaping bug, bootout stopped the job, bootstrap failed, and install reported success."""
     home, bin_dir = machine(tmp_path)
-    fake_binary(bin_dir, "launchctl", 'case "$1" in bootstrap) exit 1;; *) exit 0;; esac')
+    fake_binary(bin_dir, "launchctl", 'case "$1" in bootstrap|print) exit 1;; *) exit 0;; esac')
     result = workstation(home, bin_dir, "install", "--all")
     assert result.returncode != 0
     assert "NOT running, load it with: launchctl bootstrap" in result.stdout
@@ -88,6 +88,71 @@ def test_diff_after_install_reports_zero_and_writes_nothing(tmp_path):
     result = workstation(home, bin_dir, "diff")
     assert "0 file(s) differ. Nothing written." in result.stdout
     assert sorted((p, p.stat().st_mtime_ns) for p in home.rglob("*")) == before
+
+
+def test_install_without_args_lists_groups_and_repeat_install_writes_nothing(tmp_path):
+    """Bug: bare home:install dumped raw paths, leaked custom text, or rewrote on repeat."""
+    home, bin_dir = machine(tmp_path)
+    custom, sentinel = home / manifest.BOTS / "CustomBot", "PRIVATE-CUSTOM-BOT-TEXT"
+    custom.mkdir(parents=True)
+    (custom / manifest.BOT_RECORD).write_text("{}\n")
+    (custom / "SOUL.md").write_text(f"# CustomBot\n\n{sentinel}\n")
+    (home / ".claude").mkdir(exist_ok=True)
+    (home / ".claude/CLAUDE.md").write_bytes((ROOT / "dist/claude/CLAUDE.md").read_bytes())
+
+    bare = workstation(home, bin_dir, "install")
+    assert bare.returncode == 2 and all(g in bare.stdout for g in ("core:", "policy:", "bots:"))
+    assert len(bare.stdout.splitlines()) < 10
+
+    first = workstation(home, bin_dir, "install", "core", "policy")
+    assert first.returncode == 0 and "1 unchanged" in first.stdout
+    assert not (home / manifest.BOTS / manifest.BOT_NAMES[0] / "SOUL.md").exists()
+
+    single = workstation(
+        home, bin_dir, "install", f"{manifest.BOTS}/{manifest.BOT_NAMES[0]}/SOUL.md"
+    )
+    assert single.returncode == 0 and "CustomBot" not in single.stdout
+
+    bots = workstation(home, bin_dir, "install", "bots")
+    assert (
+        bots.returncode == 0 and "stayed (no job file): .orca/bots/CustomBot/SOUL.md" in bots.stdout
+    )
+    assert sentinel not in bots.stdout + bots.stderr
+    assert (custom / "SOUL.md").read_text() == f"# CustomBot\n\n{sentinel}\n"
+
+    before = (
+        sorted((home / ".slopmeister-backup").glob("*")),
+        sorted((p, p.stat().st_mtime_ns) for p in home.rglob("*")),
+    )
+    second = workstation(home, bin_dir, "install", "core", "policy", "bots")
+    assert second.returncode == 0 and "Everything already up to date." in second.stdout
+    assert (
+        sorted((home / ".slopmeister-backup").glob("*")),
+        sorted((p, p.stat().st_mtime_ns) for p in home.rglob("*")),
+    ) == before
+
+
+def test_mac_launcher_services_include_usr_sbin_on_path(tmp_path):
+    """Escaping bug: local.host-meter lacked /usr/sbin so occupants.census failed on lsof."""
+    home, bin_dir = machine(tmp_path)
+    assert workstation(home, bin_dir, "install", "--all").returncode == 0
+    assert (
+        workstation(
+            home, bin_dir, "install", "Library/LaunchAgents/local.host-meter.plist"
+        ).returncode
+        == 0
+    )
+    launcher_labels = set()
+    for agent_path in sorted((home / "Library/LaunchAgents").glob("*.plist")):
+        job = plistlib.loads(agent_path.read_bytes())
+        argv = " ".join(job.get("ProgramArguments", ()))
+        if "bin/slopmeister" not in argv and "slopmeister-weekly" not in argv:
+            continue
+        launcher_labels.add(job["Label"])
+        entries = job.get("EnvironmentVariables", {}).get("PATH", "").split(":")
+        assert "/usr/sbin" in entries, f"{job['Label']} PATH lacks /usr/sbin"
+        assert "/sbin" in entries, f"{job['Label']} PATH lacks /sbin"
+    assert launcher_labels >= {"local.glean", "local.weekly", "local.host-meter"}
 
 
 def test_install_backs_up_a_replaced_file(tmp_path):
@@ -197,7 +262,7 @@ def test_install_without_names_writes_nothing(tmp_path):
     home, bin_dir = machine(tmp_path)
     original_orca = (home / ORCA_STORE).read_bytes()
     result = workstation(home, bin_dir, "install")
-    assert result.returncode == 2 and "missing: .claude/CLAUDE.md" in result.stdout
+    assert result.returncode == 2 and "core:" in result.stdout and "policy:" in result.stdout
     assert not (home / ".claude").exists() and not (home / ".slopmeister-backup").exists()
     assert (home / ORCA_STORE).read_bytes() == original_orca
 
@@ -273,6 +338,8 @@ def test_mac_meter_is_an_optional_named_job(tmp_path):
     job = home / name
     assert workstation(home, bin_dir, "install", "--all").returncode == 0
     assert not job.exists()
+    assert workstation(home, bin_dir, "install", "services").returncode == 0
+    assert not job.exists()
     assert workstation(home, bin_dir, "install", name).returncode == 0
     original = job.read_bytes()
     assert plistlib.loads(original)["ProgramArguments"] == [
@@ -288,3 +355,22 @@ def test_mac_meter_is_an_optional_named_job(tmp_path):
     job.unlink()
     assert workstation(home, bin_dir, "install", "--all").returncode == 0
     assert not job.exists()
+    assert workstation(home, bin_dir, "install", "services").returncode == 0
+    assert not job.exists()
+
+
+def test_repeat_policy_install_does_not_rewrite_disabled_codex_hook(tmp_path):
+    """Bug: repeat policy install backed up and rewrote identical config.toml on disabled hooks."""
+    home, bin_dir = machine(tmp_path)
+    assert workstation(home, bin_dir, "install", "core", "policy").returncode == 0
+    cfg = home / ".codex/config.toml"
+    cfg.write_text(cfg.read_text().replace("trusted_hash =", "enabled = false\ntrusted_hash =", 1))
+    before_bytes = cfg.read_bytes()
+    before_backups = list((home / ".slopmeister-backup").glob("*"))
+
+    repeat = workstation(home, bin_dir, "install", "core", "policy")
+    assert repeat.returncode == 0
+    assert "disabled in /hooks: a Slopmeister hook" in repeat.stdout
+    assert "Everything already up to date." in repeat.stdout
+    assert cfg.read_bytes() == before_bytes
+    assert list((home / ".slopmeister-backup").glob("*")) == before_backups

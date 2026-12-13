@@ -13,7 +13,7 @@ from . import actions
 from .actions import Refused, field_text
 
 # A bot has no Run with a terminal coordinator, so Orca mail reaches it by its bot address.
-RUN = re.compile(r"run_[0-9a-f]{6,40}|bot:[A-Za-z][A-Za-z0-9_-]{0,63}")
+RUN = re.compile(r"run_[0-9a-f]{6,40}|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ENVIRONMENT = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,31})?")
 PLOT_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 MAX_OPTIONS = 6

@@ -86,6 +86,7 @@ Additional reference contracts cover [review consent](review-consent.md), [issue
 | Question | Read |
 |---|---|
 | Which Python modules own each command, and what can they import? | [Architecture](architecture.md) |
+| Which daily tools are required or optional, and how are they installed? | [Workstation tool catalog](../src/workstation-tools.toml) |
 | What does a worker receive, and how do bots and workers share work? | [Session walkthrough](session-walkthrough.md#what-the-worker-receives) and [Who works on a task](../README.md#who-works-on-a-task) |
 | What does each skill do, and who starts it? | [Skills index](skills.md) |
 | What rules does a Slopmeister worker load? | [Rendered agreement](../dist/codex/plots/slopmeister.md) |

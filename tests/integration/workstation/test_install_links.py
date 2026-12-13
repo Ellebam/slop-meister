@@ -143,13 +143,24 @@ def test_linked_backup_destination_refuses_before_either_file_changes(
     assert target.read_bytes() == b"foreign backup bytes\n" and link.is_symlink()
 
 
+def _expand(tokens: set[str]) -> set[str]:
+    groups = manifest.groups()
+    expanded = set()
+    for token in tokens:
+        if token in groups:
+            expanded.update(groups[token])
+        else:
+            expanded.add(token)
+    return expanded
+
+
 def test_the_documented_common_install_names_every_common_entry():
     """Bug: the common command omitted prompt_signal.py, so every prompt hook failed to import."""
     guide = (ROOT / "docs/home-install.md").read_text()
     command = re.search(r"```bash\ntask home:install -- (.*?)```", guide, re.S)
     later = re.search(r"\| History after initialization \|([^\n]*)", guide)
     assert command and later
-    named = set(command[1].split()) | set(re.findall(r"`([^`]+)`", later[1]))
+    named = _expand(set(command[1].split()) | set(re.findall(r"`([^`]+)`", later[1])))
     assert [entry.destination for entry in manifest.COMMON if entry.destination not in named] == []
 
 
@@ -158,8 +169,10 @@ def test_the_guide_names_every_entry_the_doctor_requires(tmp_path):
     guide = (ROOT / "docs/home-install.md").read_text()
     commands = re.findall(r"task home:install -- ([^`]*)", guide)
     rows = "".join(re.findall(r"\n\|[^|\n]+\|([^\n]*)", guide))
-    named = {word for command in commands for word in command.split()}
-    named |= set(re.findall(r"`([^`]+)`", rows))
+    named = _expand(
+        {word for command in commands for word in command.split()}
+        | set(re.findall(r"`([^`]+)`", rows))
+    )
     _, _, optional = host.home_setup(tmp_path)
     # docs/orca.md owns Orca's managed settings entry.
     required = {item.name for item in state.items(tmp_path)} - optional - {orca.NAME}

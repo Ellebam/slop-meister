@@ -13,6 +13,7 @@ from slopmeister.paths import ROOT
 INCLUDED_ROOTS = ("slopmeister/", "tests/")
 EXCLUDED_PREFIXES = ("tests/data/",)
 ZERO_SHA = "0" * 40
+PLATFORMS = ("linux", "darwin")
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -77,30 +78,35 @@ def changed_files(root: Path, base: str | None, env: Mapping[str, str]) -> list[
 
 
 def run_typecheck(root: Path, files: Sequence[str], ty_bin: Path | None = None) -> int:
-    """Run strict ty on explicit files; never invoke ty with zero paths."""
+    """Run strict ty on explicit files across Linux and Darwin; never invoke ty with zero paths."""
     if not files:
         print("typecheck: 0 changed Python files (skipped)")
         return 0
     print(f"typecheck: checking {len(files)} changed Python file(s)", flush=True)
     executable = str(ty_bin or root / ".venv" / "bin" / "ty")
-    command = [
-        executable,
-        "check",
-        "--error-on-warning",
-        "--output-format",
-        "concise",
-        "--python",
-        str(root / ".venv"),
-        "--",
-        *files,
-    ]
-    code = subprocess.run(command, cwd=root, check=False).returncode
-    if code != 0:
+    first_failure = 0
+    for platform in PLATFORMS:
+        command = [
+            executable,
+            "check",
+            "--error-on-warning",
+            "--output-format",
+            "concise",
+            "--python-platform",
+            platform,
+            "--python",
+            str(root / ".venv"),
+            "--",
+            *files,
+        ]
+        code = subprocess.run(command, cwd=root, check=False).returncode
+        first_failure = first_failure or code
+    if first_failure != 0:
         print(
             "typecheck: fix each file:line error above, then rerun "
             ".venv/bin/python -m slopmeister.check.typecheck <file>"
         )
-    return code
+    return first_failure
 
 
 def main(argv: Sequence[str] | None = None) -> int:

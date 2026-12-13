@@ -21,9 +21,12 @@ from slopmeister.session import launch_identity
 # Inherited Orca selectors would send the notice to another runtime. The op library holds only
 # this module and launch_identity, so this repeats REMOTE_SELECTORS of the launch terminal module.
 REMOTE_SELECTORS = ("ORCA_ENVIRONMENT", "ORCA_PAIRING_CODE")
-# A manager is an Orca bot, and one on a paired host carries that Orca environment before a colon.
-BOT = re.compile(r"bot:[A-Za-z][A-Za-z0-9_-]{0,63}")
-ROUTE = re.compile(rf"(?:([a-z0-9][a-z0-9-]*):)?({BOT.pattern})")
+# Canonical bot address stored in routes, hooks and board (safe id or simple name; digit IDs ok).
+BOT = re.compile(r"bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+# Human-facing bot selector accepted before live Orca resolution (spaces/signs ok, no colons).
+BOT_INPUT = re.compile(r"bot:[^\x00-\x1f\x7f:\s-](?:[^\x00-\x1f\x7f:]{0,126}[^\x00-\x1f\x7f:\s])?")
+ENVIRONMENT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+ROUTE = re.compile(rf"(?:({ENVIRONMENT.pattern}):)?({BOT.pattern})")
 # The launcher sets it only for launches whose prompts wait for a person, never for Codex's
 # automatic reviewer, because the hook runs before that reviewer and would mail every action.
 ROUTE_VARIABLE = "SLOPMEISTER_PROMPT_ROUTE"
@@ -50,10 +53,38 @@ def local_bots(listing: dict) -> list[dict] | None:
     return [bot for bot in bots if "server" not in bot]
 
 
+def parse_route(value: object, *, allow_display: bool = False) -> tuple[str | None, str] | None:
+    """Split `[<environment>:]bot:<name-or-id>`, checking local `bot:` before any paired prefix."""
+    if not isinstance(value, str):
+        return None
+    pattern = BOT_INPUT if allow_display else BOT
+    if pattern.fullmatch(value):
+        return None, value
+    environment, colon, address = value.partition(":")
+    if (
+        colon
+        and environment not in ("local", "bot")
+        and ENVIRONMENT.fullmatch(environment)
+        and pattern.fullmatch(address)
+    ):
+        return environment, address
+    return None
+
+
+def match_bots(bots: list[dict], selector: str) -> list[dict]:
+    """Every bot row whose exact id or display name matches `selector`."""
+    return [bot for bot in bots if bot.get("id") == selector or bot.get("name") == selector]
+
+
+def ambiguous_hint(matches: list[dict]) -> str:
+    """Candidate `bot:<id>` list for an ambiguity refusal, or empty when no valid IDs exist."""
+    ids = [bot["id"] for bot in matches if isinstance(bot.get("id"), str) and bot["id"]]
+    return f" ({', '.join(f'bot:{i}' for i in ids)})" if ids else ""
+
+
 def route() -> tuple[str | None, str] | None:
     """The manager bot's paired environment, None on this host, and its bot address."""
-    found = ROUTE.fullmatch(os.environ.get(ROUTE_VARIABLE, ""))
-    return (found[1], found[2]) if found else None
+    return parse_route(os.environ.get(ROUTE_VARIABLE, ""))
 
 
 def orca() -> str | None:

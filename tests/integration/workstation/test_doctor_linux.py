@@ -14,7 +14,6 @@ SYSTEMCTL = (
 
 def machine(tmp_path, enabled="enabled", linger="yes", failed=""):
     home, bin_dir = healthy(tmp_path, "linux")
-    fake_binary(bin_dir, "rclone", "exit 0")
     fake_binary(bin_dir, "systemctl", SYSTEMCTL.format(enabled=enabled, failed=failed))
     fake_binary(bin_dir, "loginctl", f"echo {linger}")
     return home, bin_dir
@@ -28,7 +27,10 @@ def test_healthy_linux_reports_every_vault_row_from_its_own_evidence(tmp_path):
     """Bug: a vault row of the contract has no result on Linux, or the doctor blames launchd."""
     found = results(*machine(tmp_path), "linux")
     assert problems(found) == set()
-    assert {UNIT, "linger", "sleep-guard", "login:codex", "tool:zsh", "tool:lsof"} <= set(found)
+    assert {UNIT, "linger", "sleep-guard", "login:codex", "login:agy", "login:tailscale"} <= set(
+        found
+    )
+    assert {"tool:zsh", "tool:lsof", "tool:jq", "tool:docker", "tool:xvfb-run"} <= set(found)
     assert {*TIMERS, "vault-delete-guard", "vault-history", "tool:rclone"} <= set(found)
     assert found["tool:shellcheck"]["status"] == "ok"
     assert found["vault-sync"]["evidence"] == "active, enabled, inactive"

@@ -6,13 +6,15 @@ configuration after launch, as the launch itself would have done."""
 from dataclasses import dataclass
 from pathlib import Path
 import subprocess
+import uuid
 
 import pytest
 
-from slopmeister.launch import closure, native_check
+from slopmeister.launch import cli, closure, native_check
 from slopmeister.launch import workspace as launch_workspace
 from slopmeister.launch.model import Stop
 from slopmeister.removal import remove_tree
+from slopmeister.session import launch_identity
 from tests.integration.launch.helpers import (
     CLI,
     Machine,
@@ -280,3 +282,49 @@ def test_failed_preflight_leaves_the_predecessor_running(tmp_path, monkeypatch, 
     assert "the earlier session keeps running" in stderr
     assert closed == []
     assert [request.refresh for request in requests] == [True]
+
+
+@pytest.mark.parametrize("lose_branch", [False, True])
+def test_stale_listing_rechecks_the_prepared_repository(tmp_path, monkeypatch, capfd, lose_branch):
+    """The worktree can switch branches while the old terminal closes."""
+    scene = _prepared(tmp_path, "committed", "codex")
+    root = scene.wt
+    notes = root / f"{root.name}-NOTES.md"
+    notes.write_text("Resume this job.")
+    handle = scene.world.root / "state" / f"{root.name}.orca"
+    handle.write_text("old")
+    delivered = []
+    monkeypatch.setattr(cli, "_deliver_open", lambda launch: delivered.append(launch.wt))
+    _stopped_process(root, monkeypatch)
+
+    def close(*_, **kwargs):
+        launch_identity.write(root, (root.name, "codex", str(uuid.uuid4())))
+        if lose_branch:
+            git(root, "switch", "-qc", "other")
+        return True
+
+    monkeypatch.setattr(closure.terminal, "close", close)
+    code = launch_here(
+        monkeypatch, scene.world, *scene.args, "--redispatch", PLOT_SESSION_NO_LAUNCH="0"
+    )
+    output = capfd.readouterr()
+    if lose_branch:
+        assert code == 1 and "no replacement started" in output.err
+        assert handle.read_text() == "old" and not delivered
+    else:
+        assert code == 0 and "retrying redispatch" in output.out
+        assert delivered == [root] and not handle.exists()
+    assert notes.read_text() == "Resume this job."
+
+
+def _stopped_process(root, monkeypatch):
+    monkeypatch.setattr(native_check, "check", lambda launch: None)
+    monkeypatch.setattr(closure.terminal, "ready", lambda: True)
+    monkeypatch.setattr(closure.terminal, "terminals", lambda **_: {"old": str(root)})
+    monkeypatch.setattr(closure, "POLL_ATTEMPTS", 0)
+    old = [closure.Process(4000, "codex", "tty", "birth", str(root), True, False)]
+    monkeypatch.setattr(closure, "census", lambda _: old.copy())
+    monkeypatch.setattr(closure.inventory, "parents", dict)
+    monkeypatch.setattr(closure, "_preflight_signals", lambda _: None)
+    monkeypatch.setattr(closure, "_terminate", lambda *_: old.clear())
+    monkeypatch.setattr(closure, "_signature", lambda *_: None)

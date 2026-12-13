@@ -46,7 +46,7 @@ ADDRESS_RUN = re.compile(r"[^\s\"'<>]+")
 ADDRESS_TAIL = re.compile(r"[?#]")
 WORKSPACE = "SLOPMEISTER_SESSION_WORKSPACE"
 # A program started from the checkout has no skill entry beside it.
-CHECKOUT_HELPER = Path(__file__).resolve().parents[2] / "src/skills/browser-login/scripts/input.cjs"
+CHECKOUT_SCRIPTS = Path(__file__).resolve().parents[2] / "src/skills/browser-login/scripts"
 # Files the page tool creates inside the state, all removed at close.
 OWNED = ("playwright",)
 # Every reply lists all tabs of the profile, and another session's titles and addresses stay out.
@@ -225,13 +225,17 @@ def execute(root: Path, argv: list[str], payload: dict | None = None) -> dict:
     return data
 
 
-def request(root: Path, engine: Path, payload: dict) -> dict:
-    helper = Path(sys.argv[0]).resolve().with_name("input.cjs")
-    if not helper.is_file():
-        helper = CHECKOUT_HELPER
-    if not helper.is_file():
+def script(name: str) -> Path:
+    found = Path(sys.argv[0]).resolve().with_name(name)
+    if not found.is_file():
+        found = CHECKOUT_SCRIPTS / name
+    if not found.is_file():
         raise ValueError("BROWSER_HELPER_UNAVAILABLE")
-    return execute(root, [str(engine), str(helper)], payload)
+    return found
+
+
+def request(root: Path, engine: Path, payload: dict) -> dict:
+    return execute(root, [str(engine), str(script("input.cjs"))], payload)
 
 
 def remove(root: Path) -> None:

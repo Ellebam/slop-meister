@@ -2,11 +2,12 @@
 
 from dataclasses import asdict
 import json
+import shutil
 import subprocess
 
 import pytest
 
-from slopmeister.session import launch_identity
+from slopmeister.session import launch_identity, worker_status
 from slopmeister.session import worker_status_progress as monitor
 from slopmeister.session import worker_status_read as status
 from slopmeister.session import worker_status_watch as watch
@@ -362,3 +363,22 @@ def test_activity_for_a_path_that_status_did_not_ask_for_adds_no_worker(monkeypa
     monkeypatch.setattr(status, "activity", lambda *_a, **_kw: everything)
     rows, _ = status.observe("orca", "agent-host", None, ["/opt/gone-2", "/opt/gone-1"])
     assert [row["workspace"] for row in rows if row["state"] == status.ORPHAN] == ["/opt/gone-1"]
+
+
+def test_status_explains_missing_node_on_stderr_only_for_local_reads(monkeypatch, capsys, tmp_path):
+    """Bug: plain ssh omits Homebrew from PATH, leaving local compactions silently unknown."""
+    monkeypatch.setattr(worker_status.prompt_record, "orca", lambda: "orca")
+    monkeypatch.setattr(status, "status", lambda _b, host, _c: {"host": host, "workers": []})
+    monkeypatch.setattr(status, "local_activity", lambda *_a, **_k: {})
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert worker_status.main(["status"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"host": "local", "workers": []}
+    lines = captured.err.splitlines()
+    assert len(lines) == 1 and "node" in lines[0] and "--environment <host>" in lines[0]
+    for argv in (["status", "--environment", "agent-host"], ["activity", str(tmp_path)]):
+        assert worker_status.main(argv) == 0
+        assert capsys.readouterr().err == ""
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
+    assert worker_status.main(["status"]) == 0
+    assert capsys.readouterr().err == ""

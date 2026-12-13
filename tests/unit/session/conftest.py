@@ -86,7 +86,8 @@ def root(tmp_path, profiles):
     """A started state of the profile "test" whose own tab is the Chrome target T1."""
     path = tmp_path / "slopmeister-browser-test"
     path.mkdir(mode=0o700)
-    browser_runtime.save(path, {"worktree": str(tmp_path), "profile": "test", "own": "T1"})
+    record = {"worktree": str(tmp_path), "profile": "test", "own": "T1", "filtered": True}
+    browser_runtime.save(path, record)
     return path
 
 

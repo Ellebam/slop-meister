@@ -207,6 +207,18 @@ def test_terminals_maps_handles_to_workspaces(orca):
     assert terminal.terminals() == {"term_1": "/w"}
 
 
+def test_live_handles_survive_missing_or_conflicting_paths(orca):
+    """Losing a live handle would allow another launch under the same name."""
+    entries = [
+        {"handle": "owner"},
+        {"handle": "global", "worktreePath": ""},
+        {"handle": "old", "worktreePath": "/w"},
+        {"handle": "old", "worktreePath": "/other"},
+    ]
+    orca(**{"terminal list": [{"terminals": entries, "truncated": False}]})
+    assert terminal.terminals() == {"owner": None, "global": "", "old": None}
+
+
 def test_shutdown_calls_pass_the_remaining_budget_to_the_subprocess(monkeypatch):
     """The closure deadline must bound the real Orca calls, not just the polling sleeps."""
     budgets = []
@@ -222,9 +234,18 @@ def test_shutdown_calls_pass_the_remaining_budget_to_the_subprocess(monkeypatch)
     assert budgets == [0.75, 0.25]
 
 
-def test_truncated_list_is_unreadable(orca):
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"terminals": [], "truncated": True},
+        {"truncated": False},
+        {"terminals": [{"worktreePath": "/w"}], "truncated": False},
+        ["invalid result"],
+    ],
+)
+def test_incomplete_list_is_unreadable(orca, reply):
     """Bug: a handle beyond the list limit looked closed and closure reported success."""
-    orca(**{"terminal list": [{"terminals": [], "truncated": True}]})
+    orca(**{"terminal list": [reply]})
     assert terminal.terminals() is None
 
 
@@ -283,7 +304,7 @@ def test_a_closed_orca_on_linux_is_opened_with_the_desktop_session(monkeypatch):
     seen: dict[str, str] = {}
 
     def run(args, env=None, **_):
-        if args[1] == "open":
+        if args[1] == "open" and env is not None:
             seen.update(env)
         reply = {"ok": True, "result": DOWN if args[1] == "status" else {}}
         return subprocess.CompletedProcess(args, 0, json.dumps(reply), "")
@@ -299,3 +320,22 @@ def test_a_closed_orca_on_linux_is_opened_with_the_desktop_session(monkeypatch):
     monkeypatch.setenv("SLOPMEISTER_PLATFORM", "darwin")
     assert not terminal.ready()
     assert "HOME" in seen and not set(DESKTOP) & set(seen)
+
+
+@pytest.mark.parametrize(
+    ("reply", "confirmed"),
+    [
+        ({"close": {"handle": "old", "ptyKilled": True}}, True),
+        ({"close": {"handle": "other", "ptyKilled": True}}, False),
+        ({"close": {"handle": "old", "ptyKilled": False}}, False),
+        ({"close": {"handle": "old", "ptyKilled": 1}}, False),
+        ({"close": {"handle": "old"}}, False),
+        ({}, False),
+        (None, False),
+        (subprocess.TimeoutExpired("orca", 1), False),
+    ],
+)
+def test_only_a_matching_killed_terminal_can_confirm_a_stale_listing(orca, reply, confirmed):
+    fake = orca(**{"terminal close": [reply]})
+    assert terminal.close("old") is confirmed
+    assert fake.calls == [["terminal", "close", "--terminal", "old"]]

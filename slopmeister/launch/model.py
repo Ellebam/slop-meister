@@ -115,6 +115,10 @@ class Launch:
     model: str = ""
     redispatch: bool = False
     reload: bool = False
+    confirm: bool = False
+    confirm_timeout: int | None = None
+    tool_set: bool = False
+    codex_root: Path | None = None
     resume: str | None = None
     abandon: bool = False
     weekly_update: bool = False
@@ -167,7 +171,7 @@ class Launch:
 
     @property
     def codex_home(self) -> Path:
-        return codex_home()
+        return self.codex_root if self.codex_root is not None else codex_home()
 
     @property
     def codex_bin(self) -> Path:

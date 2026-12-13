@@ -10,31 +10,21 @@ import stat
 
 from slopmeister import paths
 from slopmeister.errors import SlopmeisterError
-from slopmeister.session import bloom, remote_ssh
+from slopmeister.session import bloom, codex_plugin_hooks, remote_ssh
 from slopmeister.session.service_actions import runtime
-from slopmeister.workstation import checkout, host, manifest, memory, orca, prerequisites, state
+from slopmeister.workstation import (
+    checkout,
+    host,
+    manifest,
+    memory,
+    orca,
+    prerequisites,
+    probes,
+    state,
+    tools,
+)
 from slopmeister.workstation.host import INSTALL, Result
 
-TOOLS = (
-    "git",
-    "task",
-    "uv",
-    "gh",
-    "glab",
-    "claude",
-    "codex",
-    "rg",
-    "op",
-    "zsh",
-    "lsof",
-    "shellcheck",
-    "jq",
-    "node",
-)
-LOGIN_FIX = {
-    "gh": "ask the operator to run gh auth login",
-    "glab": "ask the operator to run task glab:login, see docs/gitlab.md",
-}
 GLAB_LOGGED_IN = "Logged in to "
 # Agent leftovers can fill a machine to a few gigabytes before anyone notices.
 DISK_FLOOR = 50 * 10**9
@@ -59,39 +49,65 @@ HISTORY_FIX = (
 )
 ONLINE_ONLY_FIX = "set the sync client to mirror the vault, see docs/vault-version-control.md"
 # On Linux the operator installs a package that needs root, an agent never does.
-SYSTEM_TOOLS = (
-    "git", "gh", "glab", "rg", "op", "zsh", "lsof", "rclone", "shellcheck", "jq", "node"
-)  # fmt: skip
 SYSTEM_INSTALL = "a system package that needs root, ask the operator to install it, see README.md"
 
 
-def _tool(name: str) -> Result:
-    if name == "codex":
-        fixed = Path.home() / paths.CODEX_BINARY
-        if fixed.is_file() and os.access(fixed, os.X_OK):
-            return Result("tool:codex", "ok", str(fixed), "none")
-        evidence = f"not executable: ~/{paths.CODEX_BINARY}"
-        fix = f"install codex at ~/{paths.CODEX_BINARY}, see README.md"
-        return Result("tool:codex", "problem", evidence, fix)
-    path = shutil.which(name)
-    if path:
-        return Result(f"tool:{name}", "ok", path, "none")
-    needs_root = paths.platform() == "linux" and name in SYSTEM_TOOLS
-    fix = SYSTEM_INSTALL if needs_root else f"install {name}, see README.md"
-    return Result(f"tool:{name}", "problem", "not on PATH", fix)
+def _codex_tool(spec: tools.ToolSpec, platform: str) -> Result:
+    fixed = Path.home() / paths.CODEX_BINARY
+    if fixed.is_file() and os.access(fixed, os.X_OK):
+        return Result("tool:codex", "ok", str(fixed), "none")
+    evidence = f"not executable: ~/{paths.CODEX_BINARY}"
+    fix = f"install codex at ~/{paths.CODEX_BINARY} ({spec.install_for(platform)}), see {spec.doc}"
+    return Result("tool:codex", "problem", evidence, fix)
+
+
+def _special_tool(spec: tools.ToolSpec, platform: str, home: Path) -> Result | None:
+    handlers = {
+        "python": lambda: host.python(SYSTEM_INSTALL),
+        "codex": lambda: _codex_tool(spec, platform),
+        "docker": lambda: probes.docker_tool(spec, platform, SYSTEM_INSTALL),
+        "google-drive": lambda: probes.google_drive_tool(spec, home, SYSTEM_INSTALL),
+    }
+    handler = handlers.get(spec.check)
+    return handler() if handler else None
+
+
+def _tool(name: str, home: Path | None = None, *, required_override: bool | None = None) -> Result:
+    spec = tools.by_id(name)
+    platform = paths.platform()
+    if special := _special_tool(spec, platform, home or Path.home()):
+        return special
+    path = tools.find_binary(spec, platform)
+    needed = spec.is_required(platform) if required_override is None else required_override
+    return (
+        Result(f"tool:{spec.id}", "ok", path, "none")
+        if path
+        else tools.missing_result(spec, platform, needed, SYSTEM_INSTALL)
+    )
 
 
 def cli_login(tool: str) -> Result:
     """The exit code only, the status output of gh and glab names hosts and accounts."""
-    name, fix = f"login:{tool}", LOGIN_FIX[tool]
+    spec = tools.by_id(tool)
+    platform = paths.platform()
+    needed = spec.is_required(platform)
+    name, fix = f"login:{tool}", spec.login if needed else f"optional; {spec.login}"
+    if not needed and tools.find_binary(spec, platform) is None:
+        return tools.optional_login_skipped(spec)
     code, output = host.run(tool, "auth", "status")
     if code is None:
         return Result(name, "unknown", output, fix)
     evidence = f"{tool} auth status exited {code}"
     # glab always lists gitlab.com and fails it without a token, so one working host is a login.
-    if code and tool == "glab" and GLAB_LOGGED_IN in output:
-        return Result(name, "ok", f"{evidence}, one host is logged in", fix)
-    return Result(name, "ok" if code == 0 else "problem", evidence, fix)
+    if code == 0 or (tool == "glab" and GLAB_LOGGED_IN in output):
+        return Result(
+            name, "ok", f"{evidence}, one host is logged in" if code else evidence, "none"
+        )
+    return (
+        Result(name, "problem", evidence, fix)
+        if needed
+        else Result(name, "optional", f"{evidence}; off: {spec.feature_off}", fix)
+    )
 
 
 def claude_login() -> Result:
@@ -100,7 +116,7 @@ def claude_login() -> Result:
         env = paths.claude_env(Path.cwd())
     except SlopmeisterError as error:
         return Result("login:claude", "problem", str(error), "select an account in Orca")
-    fix = "ask the operator to run claude auth login"
+    fix = tools.by_id("claude").login
     if paths.CLAUDE_INJECTED in env:
         # A plain sign-in from a shell outside Orca would sign in the system login instead.
         fix = (
@@ -117,17 +133,44 @@ def claude_login() -> Result:
     evidence = f"claude auth status exited {code}, loggedIn={logged_in}"
     if logged_in and code != 0:
         return Result("login:claude", "unknown", evidence, fix)
-    return Result("login:claude", "ok" if logged_in else "problem", evidence, fix)
+    return Result(
+        "login:claude", "ok" if logged_in else "problem", evidence, "none" if logged_in else fix
+    )
 
 
 def codex_login() -> Result:
     """The exit code only, the status output names the account."""
-    fix = f"ask the operator to run ~/{paths.CODEX_BINARY} login"
+    fix = tools.by_id("codex").login
     code, output = host.run(str(Path.home() / paths.CODEX_BINARY), "login", "status")
     if code is None:
         return Result("login:codex", "unknown", output, fix)
     evidence = f"codex login status exited {code}"
-    return Result("login:codex", "ok" if code == 0 else "problem", evidence, fix)
+    return Result(
+        "login:codex", "ok" if code == 0 else "problem", evidence, "none" if code == 0 else fix
+    )
+
+
+def agy_login() -> Result:
+    return probes.agy_login()
+
+
+def tailscale_login() -> Result:
+    return probes.tailscale_login()
+
+
+def _login(spec: tools.ToolSpec, home: Path, *, drive: bool = False) -> Result:
+    dispatch = {
+        "gh": lambda: cli_login("gh"),
+        "glab": lambda: cli_login("glab"),
+        "claude": claude_login,
+        "codex": codex_login,
+        "agy": agy_login,
+        "tailscale": tailscale_login,
+        "rclone": lambda: probes.rclone_login(needed=drive),
+        "opencode": lambda: probes.opencode_login(home),
+        "google-drive": lambda: probes.google_drive_login(spec, home),
+    }
+    return dispatch[spec.login_check]()
 
 
 def _service_actions() -> Result:
@@ -292,7 +335,13 @@ def _vault(home: Path, given: str | None, history: bool) -> list[Result]:
 def _grove(home: Path) -> Result:
     settings = home / ".config/slopmeister/grove.json"
     if not os.path.lexists(settings):
-        return Result("grove", "ok", f"Mac Grove {prerequisites.NOT_SET_UP}", "none")
+        spec = tools.by_id("grove")
+        return Result(
+            "grove",
+            "optional",
+            f"not configured; off: {spec.feature_off}",
+            f"optional; {bloom.MAC_SETUP}",
+        )
     try:
         config = bloom._config(settings)
         remote_ssh.argv(home, config.get("host", ""), "")
@@ -311,26 +360,28 @@ def _disk(home: Path) -> Result:
 
 
 def doctor(home: Path, vault_arg: str | None = None) -> list[Result]:
+    platform = paths.platform()
     history, drive, optional = host.home_setup(home)
-    sync_tools = ("rclone",) if drive else ()
     return [
-        *(_tool(name) for name in (*TOOLS, *sync_tools)),
-        cli_login("gh"),
-        cli_login("glab"),
-        claude_login(),
-        codex_login(),
+        *(
+            _tool(
+                spec.id, home, required_override=(True if spec.id == "rclone" and drive else None)
+            )
+            for spec in tools.checked(platform)
+        ),
+        *(_login(spec, home, drive=drive) for spec in tools.login_tools(platform)),
         *host.services(home, history, drive),
         host.sleep_guard(),
-        host.python(SYSTEM_INSTALL),
         _service_actions(),
-        *([_grove(home)] if paths.platform() == "darwin" else []),
+        *([_grove(home)] if platform == "darwin" else []),
         *_orca(),
         _checkout(home),
         _home_install(home, optional),
+        Result(*codex_plugin_hooks.check(home)),
         _bots(home),
         _disk(home),
         *prerequisites.rows(home),
         *(memory.check(home, tool) for tool in ("claude", "codex")),
         *_vault(home, vault_arg, history),
-        *(host.vault_rows(history, drive) if paths.platform() == "linux" else []),
+        *(host.vault_rows(history, drive) if platform == "linux" else []),
     ]
