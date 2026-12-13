@@ -92,3 +92,42 @@ test('a command and a file give fixed flavour words, and nothing of their text l
       ['command', 'git', 'push', true, null], ['file edit', null, null, false, 'document']]);
   assert.ok(!JSON.stringify([events, checked]).includes('PRIVATE_CANARY'));
 });
+
+test('Antigravity PLANNER_RESPONSE and GENERIC records project commands, edits, reads, subagents and model calls without private payloads', () => {
+  const pending = new Map();
+  const plan = {type: 'PLANNER_RESPONSE', step_index: 1, status: 'DONE', created_at: '2026-12-10T22:57:49Z',
+    model: 'gemini-4-neon-high', output_tokens: 1005, content: 'PRIVATE_CANARY', thinking: 'PRIVATE_CANARY', tool_calls: [
+      {name: 'run_command', args: {CommandLine: 'pytest PRIVATE_CANARY', WaitMsBeforeAsync: '5000'}},
+      {name: 'edit_file', args: {Path: '/fixture/work/PRIVATE_CANARY.test.mjs', Target: 'PRIVATE_CANARY', Replacement: 'PRIVATE_CANARY'}},
+      {name: 'write_file', args: {Path: '/fixture/vault/PRIVATE_CANARY.md', Content: 'PRIVATE_CANARY'}},
+      {name: 'read_file', args: {Path: '/fixture/work/PRIVATE_CANARY.mjs'}},
+      {name: 'search_web', args: {query: 'PRIVATE_CANARY'}},
+      {name: 'invoke_subagent', args: {Prompt: 'PRIVATE_CANARY', Role: 'PRIVATE_CANARY'}},
+      {name: 'update_steps', args: {steps: '[{"title":"PRIVATE_CANARY","status":"done"}]'}}]};
+  const start = projectActivity(plan, actor, '/fixture/vault', pending);
+  assert.deepEqual(start.map(e => [e.kind, e.receiver, e.status, e.rawType, e.program ?? null, e.fileClass ?? null]), [
+    ['model call', 'spruce:model', 'completed', 'planner_response', null, null],
+    ['command', 'spruce', 'requested', 'tool_use', 'pytest', null],
+    ['file edit', 'spruce:term-fixture:workspace', 'requested', 'tool_use', null, 'test'],
+    ['vault edit', 'spruce:vault', 'requested', 'tool_use', null, null],
+    ['file read', 'spruce:term-fixture:workspace', 'requested', 'tool_use', null, 'code'],
+    ['external tool', 'spruce:tool:web', 'requested', 'tool_use', null, null],
+    ['subagent', 'spruce', 'requested', 'tool_use', null, null],
+    ['tool', 'spruce', 'requested', 'tool_use', null, null]]);
+  assert.equal(start[0].tokens, 1005);
+  assert.equal(start[0].model, 'gemini-4-neon-high');
+  // Unindexed GENERIC (no step_index) must be ignored; skip step_index 2 and deliver 3 and 4 without shifting onto call 0.
+  assert.deepEqual(projectActivity({type: 'GENERIC', status: 'ERROR', created_at: '2026-12-10T22:57:50Z'}, actor, '/fixture/vault', pending), []);
+  const res = [[3, 'ERROR'], [4, 'RUNNING'], [99, 'DONE']].flatMap(([step_index, status], idx) =>
+    projectActivity({type: 'GENERIC', step_index, status, created_at: `2026-12-10T22:57:5${idx}Z`, content: 'PRIVATE_CANARY'}, actor, '/fixture/vault', pending));
+  assert.deepEqual(res.map(e => [e.id, e.kind, e.status, e.rawType]), [
+    ['spruce:term-fixture:agy-1-1', 'file edit', 'failed', 'tool_result'],
+    ['spruce:term-fixture:agy-1-2', 'vault edit', 'running', 'tool_result']]);
+  assert.ok(!JSON.stringify([...start, ...res]).includes('PRIVATE_CANARY'));
+  const checked = validateSnapshot({version: 2, epoch: 'fixture', sequence: 0, sessions: [], contexts: [], aliases: {}, events: [...start, ...res,
+    {id: 'spruce:proc-1', host: 'spruce', sender: actor.id, receiver: 'spruce', kind: 'command', program: 'slopmeister', rawType: 'process', status: 'requested', time: '2026-12-10T22:57:55Z', observedAt: '2026-12-10T22:57:55Z'}], host: {id: 'spruce', status: 'live'}}, 'spruce');
+  assert.equal(checked.events[0].rawType, 'planner_response');
+  assert.equal(checked.events[0].model, 'gemini-4-neon-high');
+  assert.equal(checked.events[1].program, 'pytest');
+  assert.deepEqual([checked.events.at(-1).rawType, checked.events.at(-1).program], ['process', 'slopmeister']);
+});

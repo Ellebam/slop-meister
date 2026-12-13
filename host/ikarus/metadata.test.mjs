@@ -32,7 +32,7 @@ test('null delivered metadata stays unknown without rejecting the host sample',a
     await mkdir(join(root,'.git-meta/slopmeister-config'),{recursive:true});
     await writeFile(join(root,'.git'),'gitdir: .git-meta\n');
     await writeFile(join(root,'.git-meta/slopmeister-config/state.json'),'null');
-    const result=await readMetadata(process.platform==='linux'?'spruce':'mac',[root]);
+    const result=await readMetadata('spruce',[root]);
     assert.equal(result.items.length,1);assert.equal(result.items[0].plot,'unknown');
   }finally{process.env.HOME=saved;await rm(home,{recursive:true});}
 });
@@ -86,5 +86,9 @@ test('a bot route in the launch state names the manager only under a valid host 
     // a state that names another worktree is not this session's
     await writeFile(join(root,'.git-meta/slopmeister-config/state.json'),JSON.stringify({worktree:join(home,'other'),manager_run:'mac:bot:Emery'}));
     assert.equal((await metadata(root)).manager,undefined);
+    const {createHash}=await import('node:crypto'),key=createHash('sha256').update(root).digest('hex');
+    await mkdir(join(home,'.local/state/slopmeister/launch'),{recursive:true});
+    await writeFile(join(home,'.local/state/slopmeister/launch',`${key}.json`),JSON.stringify({state:'confirmed',workspace:root,tool:'agy',session_id:'11111111-2222-3333-4444-555555555555'}));
+    assert.equal((await metadata(root)).tool,'Antigravity');
   }finally{process.env.HOME=saved;await rm(home,{recursive:true});}
 });

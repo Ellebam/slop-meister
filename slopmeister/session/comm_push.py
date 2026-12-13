@@ -15,7 +15,7 @@ SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 GIT_REF = re.compile(r"[A-Za-z0-9_./-]{1,128}")
 CHECK_TIMEOUT = 45
 SKIPPED_SCAN_MARKER = "private identifiers not checked"
-TRUSTED_BIN_REL = Path("dev/slop-meister/bin/slopmeister")
+TRUSTED_BIN_REL = Path(".slopmeister/checkout/bin/slopmeister")
 DEFAULT_PATTERNS_REL = Path(".config/slopmeister/private-patterns")
 
 
@@ -113,7 +113,7 @@ def _remote_probe_script(workspace: str, head: str, base: str | None, check_leak
             f'case "$head_lc" in {head_lc}*) '
             f'if [ "$dirty" = "0" ]{base_guard}; then git_ok=1; fi ;; esac; '
             'if [ "$git_ok" = "1" ]; then '
-            'trusted="$HOME/dev/slop-meister/bin/slopmeister"; '
+            'trusted="$HOME/.slopmeister/checkout/bin/slopmeister"; '
             'patterns="${SLOPMEISTER_PRIVATE_PATTERNS:-'
             '$HOME/.config/slopmeister/private-patterns}"; '
             'if [ -x "$trusted" ] && '

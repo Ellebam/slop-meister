@@ -41,7 +41,7 @@ def test_install_loads_the_claude_agent_with_a_substituted_home(tmp_path):
     assert workstation(home, bin_dir, "install", "--all").returncode == 0
     agent = (home / CLAUDE_AGENT).read_text()
     assert f"<string>{home}/.local/bin/claude</string><string>remote-control</string>" in agent
-    assert f"<key>WorkingDirectory</key><string>{home}/dev/slop-meister</string>" in agent
+    assert f"<key>WorkingDirectory</key><string>{home}/.slopmeister/checkout</string>" in agent
     assert "<key>KeepAlive</key><true/>" in agent and "$HOME" not in agent
     assert agent.count("<string>/dev/null</string>") == 2
     assert "<key>ThrottleInterval</key><integer>60</integer>" in agent
@@ -276,7 +276,7 @@ def test_mac_meter_is_an_optional_named_job(tmp_path):
     assert workstation(home, bin_dir, "install", name).returncode == 0
     original = job.read_bytes()
     assert plistlib.loads(original)["ProgramArguments"] == [
-        str(ROOT / "bin/slopmeister"),
+        str(home / ".slopmeister/checkout/bin/slopmeister"),
         "host-meter",
         "run",
     ]

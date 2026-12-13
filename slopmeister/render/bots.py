@@ -5,12 +5,13 @@ from pathlib import Path
 import tomllib
 
 from slopmeister.errors import SlopmeisterError
+from slopmeister.paths import CHECKOUT, DEFAULT_VAULT
 from slopmeister.paths import PLOTS as PLOT_SOURCES
 from slopmeister.render.settings import helper_rules, without_menus
 
 SETTINGS = "bot-settings.json.tmpl"
 # A bot reads the vault and runs the launcher from the main checkout, as its SOUL.md says.
-DIRECTORIES = ("$HOME/.slopmeister/vault", "$HOME/dev/slop-meister")
+DIRECTORIES = (f"$HOME/{DEFAULT_VAULT}", f"$HOME/{CHECKOUT}")
 # The vault commit and read-only status every launched session runs, see payload.py.
 VAULT_COMMIT = ".vault-git/bin/slopmeister-vault"
 VAULT_CHECK = ".vault-git/bin/vaultgit status --porcelain --untracked-files=all --"

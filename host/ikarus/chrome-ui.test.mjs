@@ -48,8 +48,9 @@ test('top-bar chips and controls bar use borderless fleet-heart glow and adapt c
       const errors = [];
       page.on('pageerror', err => errors.push(String(err)));
       await page.goto(config.origin + '/', {waitUntil: 'domcontentloaded'});
-      await page.waitForFunction(() => !document.getElementById('g-dz').hidden && window.__ikarus?.W?.agents?.length === 1, null, {timeout: 20000});
-      await page.waitForTimeout(300);
+      await page.waitForFunction(() => !document.getElementById('g-dz').hidden && window.__ikarus?.W?.agents?.length === 1 && window.__ikarus?.R?.gl, null, {timeout: 20000});
+      const f0 = await page.evaluate(() => { const E = window.__ikarus, {gl} = E.R; E.R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; return E.frames; });
+      await page.waitForFunction(n => window.__ikarus.frames > n, f0);
 
       const layout = await page.evaluate(() => {
         const box = el => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height}; };

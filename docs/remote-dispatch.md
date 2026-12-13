@@ -48,14 +48,14 @@ ssh -F ~/.ssh/slopmeister-remote.conf agent-host true
 
 ## Launching remote workers
 
-Complete [workstation setup](../src/skills/workstation/SKILL.md) on the target machine first (repositories, logins, `zsh`, optional vault, and a Slopmeister checkout at `~/dev/slop-meister`). Admit your controller to the target's SSH port in your Tailscale policy ([host HTTPS policy](../host/README.md#home-assistant-and-private-https) does not grant SSH). The remote checkout supplies each worker's fixed configuration, delivery evidence, and claim records.
+Complete [workstation setup](../src/skills/workstation/SKILL.md) on the target machine first (repositories, logins, `zsh`, optional vault, and a Slopmeister checkout with its [home link](home-install.md) installed). Admit your controller to the target's SSH port in your Tailscale policy ([host HTTPS policy](../host/README.md#home-assistant-and-private-https) does not grant SSH). The remote checkout supplies each worker's fixed configuration, delivery evidence, and claim records.
 
 Hidden external worktrees prevent Orca from showing agent status rows. The launcher enables visibility automatically when it registers a repo. For pre-existing repos, run `orca-ide repo set --repo path:<absolute-repository> --external-worktree-visibility show` on the remote host.
 
 Your manager bot (or a direct launch) passes `--host <alias>` and quotes remote `~` paths so the local shell does not expand them. A bot's `--managed-by bot:<name>` resolves automatically across paired Orca environments when the bot lives on one paired host:
 
 ```bash
-task plot-session -- '~/dev/slop-meister' slopmeister slopmeister-123-example \
+task plot-session -- '~/.slopmeister/checkout' slopmeister slopmeister-123-example \
   --host agent-host --managed-by bot:Lead --tool codex --issue-id 123 < kickoff.md
 
 task slot:up -- '<remote-repository>' <plot> <name> \
@@ -108,7 +108,7 @@ You can always open `agent-host` directly in Orca Mobile or at its desktop and w
 If you run a standalone dispatcher directly on `agent-host` without bots, use its Quick Command or run:
 
 ```bash
-cd ~/dev/slop-meister
+cd ~/.slopmeister/checkout
 task dispatch -- --open claude --host-name
 ```
 

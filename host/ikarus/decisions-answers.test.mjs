@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {crc32, deflateSync} from 'node:zlib';
 import {standInBoard, startIkarus, question} from './decisions-board.fixture.mjs';
+
+// A real PNG of one colour as base64, so the browser decodes it as a screenshot.
+const png = (width, height, rgb) => {
+  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), size = Buffer.alloc(4), sum = Buffer.alloc(4); size.writeUInt32BE(data.length); sum.writeUInt32BE(crc32(body)); return Buffer.concat([size, body, sum]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.from([0, ...Array.from({length: width}, () => rgb).flat()]);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(height).fill(row)))), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+};
 
 // Every text of a question can come from an agent that read something hostile, so each one carries markup that must show as text.
 const BAD = '<img src=x onerror="window.hacked=1">';
@@ -106,4 +115,80 @@ test('long unbroken text wraps inside the pane without clipping badges, and Send
       assert.deepEqual(ikarus.errors, []);
     } finally { await ikarus.stop(); await board.stop(); }
   }
+});
+
+test('a question shows its screenshots as small pictures above its recommendation at phone and desktop size, a tap shows one whole, and a screenshot of another type shows nothing', {timeout: 240000}, async () => {
+  const wide = png(1200, 700, [40, 120, 200]), tall = png(390, 800, [200, 80, 40]);
+  const ikarus = await startIkarus(), board = await standInBoard([
+    question(7, {title: 'Which layout ships?', context: 'Both layouts are ready.', recommendation: 'Take A, it reads faster.', options: ['A', 'B'], images: [wide, tall, wide, tall].map((data, i) => ({position: i + 1, type: 'image/png', bytes: 1, data}))}),
+    // the list names an SVG, and the board sends text that is no base64 for a PNG: the page shows neither
+    question(8, {title: 'A question with bad screenshots', images: [{position: 1, type: 'image/svg+xml', bytes: 1, data: wide}, {position: 2, type: 'image/png', bytes: 1, data: '<svg onload=alert(1)>'}]}),
+  ], [ikarus.origin]);
+  ikarus.config.board = board.origin;
+  try {
+    for (const viewport of [{width: 1440, height: 900}, {width: 390, height: 844}]) {
+      const page = await ikarus.open(viewport), shots = '#dq-scroll .b-img img';
+      await page.locator('#g-dz').waitFor(); await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '2');
+      await page.locator('#g-dz').click();
+      assert.equal(await page.locator('#dq-title').innerText(), 'Which layout ships?');
+      await page.waitForFunction(s => { const l = [...document.querySelectorAll(s)]; return l.length === 4 && l.every(i => i.complete && i.naturalWidth > 0); }, shots);
+      assert.deepEqual(await page.locator(shots).evaluateAll(l => l.map(i => i.alt)), [1, 2, 3, 4].map(n => `Screenshot ${n} of 4`));
+      // before any scroll, the row stands whole in the pane, above the context and the recommendation, in both sizes of the panel
+      for (const full of [false, true]) {
+        if (full) await page.locator('#dz-full').click();
+        const row = await page.evaluate(s => { const pane = document.querySelector('#dq-scroll'), box = e => { const {left, right, top, bottom, width} = e.getBoundingClientRect(); return {left, right, top, bottom, width}; };
+          return {pane: box(pane), sideways: pane.scrollWidth > pane.clientWidth, scrolled: pane.scrollTop, title: box(document.querySelector('#dq-title')), rec: box(pane.querySelector('.b-rec')), ctx: box(pane.querySelector('.b-ctx')), shots: [...document.querySelectorAll(s)].map(box)}; }, shots);
+        const label = JSON.stringify({viewport, full, row}), [head] = row.shots;
+        assert.ok(!row.sideways && row.scrolled === 0, label);
+        for (const [i, shot] of row.shots.entries()) {
+          assert.ok(shot.width >= 60 && shot.width <= 120 && shot.top === head.top && (!i || shot.left >= row.shots[i - 1].right), label);
+          assert.ok(shot.left >= row.pane.left && shot.right <= row.pane.right && shot.top >= row.title.bottom && shot.bottom <= Math.min(row.pane.bottom, row.rec.top, row.ctx.top), label);
+        }
+      }
+      // a tap shows the screenshot whole over the page. A tap closes it on the phone, Escape on the desktop, and Decisions stays open.
+      await page.locator('#dq-scroll .shot').first().click();
+      const whole = page.locator('#dz-shot img');
+      await whole.waitFor();
+      assert.match(await whole.getAttribute('src'), /^data:image\/png;base64,/);
+      const box = await whole.boundingBox();
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `the whole screenshot fits the screen: ${JSON.stringify(box)}`);
+      if (viewport.width < 720) await page.locator('#dz-shot').click(); else await page.keyboard.press('Escape');
+      await page.locator('#dz-shot').waitFor({state: 'detached'});
+      assert.equal(await page.locator('#dz').isHidden(), false);
+      // the other question shows no screenshot that the board could not prove to be a PNG or JPEG
+      await page.locator('#dz [data-nav="1"]').click();
+      await page.locator('#dq-scroll', {hasText: 'Screenshot 1 of 1 did not load from the board.'}).waitFor();
+      assert.equal(await page.locator(shots).count(), 0);
+      await page.close();
+    }
+    // the page asked for each screenshot once per page load, never for the SVG, and a look at a screenshot sends no answer
+    const reads = board.requests.filter(r => r.path.startsWith('/api/image/')).map(r => r.path).sort();
+    assert.deepEqual(reads, ['7/1', '7/2', '7/3', '7/4', '8/2'].flatMap(key => [`/api/image/${key}`, `/api/image/${key}`]));
+    assert.equal(board.answers.size, 0);
+    assert.deepEqual(ikarus.errors, []);
+  } finally { await ikarus.stop(); await board.stop(); }
+});
+
+test('a screenshot that failed to load tries again on the next view, and one of a question that left the board goes from the page', {timeout: 120000}, async () => {
+  const ikarus = await startIkarus(), board = await standInBoard([question(7, {title: 'Which layout ships?', options: ['A', 'B'], images: [{position: 1, type: 'image/png', bytes: 1, data: png(390, 300, [40, 120, 200])}]})], [ikarus.origin]);
+  ikarus.config.board = board.origin;
+  try {
+    const page = await ikarus.open({width: 390, height: 844}), img = '#dq-scroll .b-img img', chip = page.locator('#g-dz');
+    let cut = true; // the phone loses its connection during the first load only
+    await page.route('**/api/image/**', route => { if (cut) { cut = false; return route.abort(); } return route.continue(); });
+    await chip.waitFor(); await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '1');
+    await chip.click();
+    await page.locator('#dq-scroll', {hasText: 'Screenshot 1 of 1 did not load from the board.'}).waitFor();
+    await chip.click(); await page.locator('#dz').waitFor({state: 'hidden'}); await chip.click();
+    await page.waitForFunction(s => document.querySelector(s)?.naturalWidth > 0, img);
+    await page.locator('#dq-scroll .shot').click(); await page.locator('#dz-shot img').waitFor();
+    // another view answers the question: the whole view closes and the closed question shows no screenshot
+    board.open.delete(7); board.closed.set(7, 'taken');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator('#dz-shot').waitFor({state: 'detached'});
+    await page.locator('#dq-scroll', {hasText: 'This question is no longer open on the board.'}).waitFor();
+    assert.equal(await page.locator('#dq-scroll .b-img, #dq-scroll img').count(), 0);
+    assert.equal(board.requests.filter(r => r.path === '/api/image/7/1').length, 1); // the cut load never reached the board
+    assert.deepEqual(ikarus.errors, ['Failed to load resource: net::ERR_FAILED']);
+  } finally { await ikarus.stop(); await board.stop(); }
 });

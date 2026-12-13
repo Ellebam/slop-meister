@@ -31,10 +31,11 @@ test('agents circle their plot slowly and stay tappable, a bot with crew sits wi
       const page = await browser.newPage({viewport, hasTouch, reducedMotion}), errors = []; page.setDefaultTimeout(120000);
       page.on('pageerror', error => errors.push(error.message)); page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
       await page.goto(config.origin + '/');
+      // Clear the slow software-WebGL 3D layer as soon as the first frame renders, before waiting for orbit settle.
+      await page.waitForFunction(() => window.__ikarus?.frames > 0 && window.__ikarus?.R?.gl);
+      await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
       // The fixture is settled when every agent and plot has reached its place and frames advance.
       await page.waitForFunction(() => { const E = window.__ikarus; return E && E.W.agents.length === 8 && E.frames > 60 && E.W.objs.every(o => Math.hypot(o.x - o.tx, o.y - o.ty, o.z - o.tz) < .3); });
-      // Software rendering is slow. Clear the 3D layer, as the other page check does.
-      await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
       return {page, errors};
     };
     // Each agent's place around its plot core, which a glide of the plot cannot fake.

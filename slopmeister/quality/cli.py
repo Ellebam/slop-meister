@@ -109,7 +109,7 @@ def main(argv: Sequence[str]) -> int:
     for note in notes:
         print(note)
     # Writing rules remain outside the numeric budget allowlist.
-    rules = style.findings(root)
+    rules = style.findings(root, paths)
     for finding in rules:
         print(finding)
     if remaining or notes or rules:

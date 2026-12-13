@@ -7,9 +7,9 @@ import subprocess
 import pytest
 
 from slopmeister.errors import SlopmeisterError
-from slopmeister.slots import allocation, down, leftover
+from slopmeister.slots import allocation, down, leftover, rollback
 from slopmeister.threads import occupants
-from tests.support.slot_claims import slot_identity
+from tests.support.slot_claims import claim, slot_identity
 
 FORCED = down.Request("repo", "scratch", "scratch-one", True, "1")
 
@@ -141,3 +141,144 @@ def test_slot_release_deletes_the_saved_inbox_of_its_worker(tmp_path, monkeypatc
     (state / "scratch-one.run").write_text("run_old\n")
     assert down._release(FORCED) == 0
     assert not (state / "scratch-one.run").exists()
+
+
+def test_worktree_removal_uses_remove_timeout_while_other_commands_keep_default(
+    tmp_path, monkeypatch
+):
+    """Bug: deleting a large workspace was stopped by the 90-second command limit."""
+    worktree = _slot(tmp_path, monkeypatch)
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append((argv, kwargs))
+        code = 128 if "remove" in argv else 0
+        return subprocess.CompletedProcess(argv, code, "", "")
+
+    monkeypatch.setattr(allocation, "run", run)
+    expected = ["git", "-C", str(tmp_path / "repo"), "worktree", "remove", "--force", str(worktree)]
+    leftover.remove(worktree, "rerun")
+    assert seen[0] == (
+        expected,
+        {"capture": True, "ok": False, "timeout": allocation.REMOVE_TIMEOUT},
+    )
+    assert allocation.REMOVE_TIMEOUT > allocation.COMMAND_TIMEOUT
+    assert "timeout" not in seen[1][1]
+    seen.clear()
+    worktree.mkdir(parents=True)
+    rollback.run(claim(worktree, tmp_path / "slots/scratch-slot1", compose=False), "")
+    assert seen[0] == (expected, {"ok": False, "timeout": allocation.REMOVE_TIMEOUT})
+    assert "timeout" not in seen[1][1]
+
+
+def test_run_distinguishes_timeout_from_start_failure_and_keeps_default_limit(monkeypatch):
+    """Bug: timeout and start failure shared 'cannot run', hiding why git stopped."""
+    calls = []
+
+    def timed_out(argv, **kwargs):
+        calls.append(kwargs)
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(allocation.subprocess, "run", timed_out)
+    with pytest.raises(SlopmeisterError, match=r"^git timed out after 90s$"):
+        allocation.run(["/usr/bin/git", "status"])
+    with pytest.raises(SlopmeisterError, match=r"^git timed out after 600s$"):
+        allocation.run(["/usr/bin/git", "worktree", "remove"], timeout=allocation.REMOVE_TIMEOUT)
+    assert calls == [
+        {"capture_output": False, "text": True, "timeout": 90},
+        {"capture_output": False, "text": True, "timeout": 600},
+    ]
+    monkeypatch.setattr(
+        allocation.subprocess,
+        "run",
+        lambda argv, **kwargs: (_ for _ in ()).throw(
+            FileNotFoundError(2, "No such file or directory", argv[0])
+        ),
+    )
+    with pytest.raises(SlopmeisterError, match=r"^cannot start git:.*No such file"):
+        allocation.run(["/usr/bin/git", "status"])
+    monkeypatch.setattr(
+        allocation.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 1, "", "boom\n"),
+    )
+    with pytest.raises(SlopmeisterError, match=r"^git failed$"):
+        allocation.run(["/usr/bin/git", "status"])
+    with pytest.raises(SlopmeisterError, match=r"^boom$"):
+        allocation.run(["/usr/bin/git", "status"], capture=True)
+
+
+def _halfway_worktree(tmp_path, monkeypatch):
+    worktree = _slot(tmp_path, monkeypatch)
+    monkeypatch.setattr(down.claimed, "refuse", lambda path: None)
+    (worktree / ".git").write_text("gitdir: elsewhere\n")
+    (worktree / allocation.ALLOCATION).unlink()
+    record = {"allocation": allocation.ALLOCATION, "plot": "scratch"}
+    monkeypatch.setattr(down.repositories, "read", lambda path: record)
+    return worktree, tmp_path / "slots/scratch-slot1"
+
+
+def test_halfway_recovery_refuses_occupant_missing_slot_and_self(tmp_path, monkeypatch):
+    """Bug: halfway recovery must keep occupant, --slot and --self guards."""
+    worktree, state = _halfway_worktree(tmp_path, monkeypatch)
+    worker = occupants.Process(42, "claude", "??", "birth", str(worktree), True, False)
+    monkeypatch.setattr(occupants, "census", lambda root: [worker])
+    with pytest.raises(SlopmeisterError, match="worker still occupies"):
+        down._release(down.Request("repo", "scratch", "scratch-one", False, "1"))
+    assert worktree.is_dir() and state.is_dir()
+
+    monkeypatch.setattr(occupants, "census", lambda root: [])
+    for request in (
+        down.Request("repo", "scratch", "scratch-one", False, ""),
+        down.Request("repo", "scratch", "scratch-one", False, "1", own=True),
+    ):
+        with pytest.raises(SlopmeisterError, match=r"carries no \.slot\.env"):
+            down._worktree_slot(request, tmp_path / "repo", worktree)
+
+
+def test_halfway_recovery_requires_a_matching_launch_record(tmp_path, monkeypatch):
+    worktree, state = _halfway_worktree(tmp_path, monkeypatch)
+    record = down.repositories.read(worktree)
+    for plot, entry in (("other", allocation.ALLOCATION), ("scratch", None)):
+        record.update(plot=plot, allocation=entry)
+        with pytest.raises(SlopmeisterError, match="for this plot"):
+            down._worktree_slot(FORCED, tmp_path / "repo", worktree)
+        assert worktree.is_dir() and state.is_dir()
+
+
+def test_halfway_recovery_refuses_missing_or_symlinked_state(tmp_path, monkeypatch):
+    """Bug: halfway recovery must refuse missing or symlinked slot state."""
+    worktree, state = _halfway_worktree(tmp_path, monkeypatch)
+    request = down.Request("repo", "scratch", "scratch-one", False, "1")
+    real = (state / allocation.ALLOCATION).read_text()
+    outside = tmp_path / "outside.env"
+    outside.write_text(real)
+    (state / allocation.ALLOCATION).unlink()
+    with pytest.raises(SlopmeisterError, match=r"carries no \.slot\.env"):
+        down._worktree_slot(request, tmp_path / "repo", worktree)
+    (state / allocation.ALLOCATION).symlink_to(outside)
+    with pytest.raises(SlopmeisterError, match="is a symlink"):
+        down._worktree_slot(request, tmp_path / "repo", worktree)
+    (state / allocation.ALLOCATION).unlink()
+    state.rmdir()
+    outside_dir = tmp_path / "outside-slot"
+    outside_dir.mkdir()
+    (outside_dir / allocation.ALLOCATION).write_text(real)
+    state.symlink_to(outside_dir, target_is_directory=True)
+    with pytest.raises(SlopmeisterError, match="is a symlink"):
+        down._worktree_slot(request, tmp_path / "repo", worktree)
+
+
+def test_halfway_recovery_passes_allow_missing_and_refuses_non_file_env(tmp_path, monkeypatch):
+    """Bug: halfway recovery must pass allow_missing and refuse a directory at .slot.env."""
+    worktree, _ = _halfway_worktree(tmp_path, monkeypatch)
+    request = down.Request("repo", "scratch", "scratch-one", False, "1")
+    cleaned, walked = [], []
+    monkeypatch.setattr(down, "clean", lambda *args, **kwargs: cleaned.append((args, kwargs)))
+    monkeypatch.setattr(down, "nested", lambda *args, **kwargs: walked.append((args, kwargs)))
+    assert down._worktree_slot(request, tmp_path / "repo", worktree) == 1
+    assert cleaned == [((worktree, (tmp_path / "repo").resolve(), False), {"allow_missing": True})]
+    assert walked == [((worktree, frozenset(), False, frozenset()), {"allow_missing": True})]
+    (worktree / allocation.ALLOCATION).mkdir()
+    with pytest.raises(SlopmeisterError, match=r"carries no \.slot\.env"):
+        down._worktree_slot(request, tmp_path / "repo", worktree)

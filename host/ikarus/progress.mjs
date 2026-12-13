@@ -1,9 +1,9 @@
 import {spawn} from 'node:child_process';
 import {isAbsolute} from 'node:path';
 import {STAGES, SAMPLE_LIMIT, isHost} from './snapshot.mjs';
+import {PLOT} from './metadata.mjs';
 
 // The Slopmeister timing reading says where each session stands in its task. It only reads, and it is slow, so one reading serves a minute.
-// A reading took up to 16 s on a loaded host, so each one gets 20 s. A progress and a history reading together end inside the deadline, before the next reading is due.
 export const INTERVAL = 60000, RUN_LIMIT = 20000, OUTPUT_LIMIT = 256 * 1024, ROW_LIMIT = 200;
 // The progress and history readings of one collection share this deadline.
 export const DEADLINE = 2 * RUN_LIMIT;
@@ -13,29 +13,44 @@ const SHORTEST = 1000, TIME_LIMIT = 1e11;
 const name = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) ? value : null;
 const whole = (value, maximum) => Number.isSafeInteger(value) && value >= 0 && value <= maximum ? value : null;
 
+const sameRow = (a, b) => a.state === b.state && a.stage === b.stage && a.stepStartedAt === b.stepStartedAt &&
+  a.expectedFinishAt === b.expectedFinishAt && a.extraRounds === b.extraRounds && a.startedAt === b.startedAt &&
+  a.estimateSessions === b.estimateSessions && a.stepUsualSeconds === b.stepUsualSeconds &&
+  a.stepUsualSessions === b.stepUsualSessions && a.manager === b.manager && a.managerHost === b.managerHost;
+
 // The timing source can withhold a name. That row cannot bind a stage. A malformed row is left out, so one bad row cannot hide the others.
 // Output with rows but none that passes reads unavailable, so it cannot pass for a host without tasks.
-export function parseProgress(output) {
+export function parseProgress(output, meta = null) {
   const lines = output.split('\n').filter(line => line.trim());
   if (lines.length > ROW_LIMIT) throw Error('Progress row limit');
-  const rows = new Map(), twice = new Set(); let valid = 0;
+  const rows = new Map(), twice = new Set(), rowPlots = new Map(); let valid = 0;
   for (const line of lines) {
     let row; try { row = JSON.parse(line); } catch { continue; }
-    if (row === null || typeof row !== 'object' || !['claude', 'codex'].includes(row.tool)) continue;
+    if (row === null || typeof row !== 'object' || !['claude', 'codex', 'agy'].includes(row.tool)) continue;
     if (row.name === null) { valid++; continue; }
     if (!name(row.name) || (row.stage != null && typeof row.stage !== 'string')) continue;
     valid++;
     const key = row.tool + ':' + row.name, stage = STAGES.includes(row.stage) ? row.stage : null;
-    if (rows.has(key)) twice.add(key);
-    rows.set(key, {name: row.name, tool: row.tool, state: row.state === 'known' && stage ? 'known' : 'unknown', stage,
+    const plot = typeof row.plot === 'string' && PLOT.test(row.plot) ? row.plot : null;
+    const entry = {name: row.name, tool: row.tool, state: row.state === 'known' && stage ? 'known' : 'unknown', stage,
       stepStartedAt: whole(row.step_started_at, TIME_LIMIT), expectedFinishAt: whole(row.expected_finish_at, TIME_LIMIT),
       extraRounds: whole(row.extra_rounds, 1000), startedAt: whole(row.started_at, TIME_LIMIT), estimateSessions: whole(row.estimate_sessions, SAMPLE_LIMIT),
+      stepUsualSeconds: whole(row.step_usual_seconds, TIME_LIMIT), stepUsualSessions: whole(row.step_usual_sessions, SAMPLE_LIMIT),
       manager: name(row.manager),
-      managerHost: isHost(row.manager_host) ? row.manager_host : null});
+      managerHost: isHost(row.manager_host) ? row.manager_host : null};
+    // Identical rows (e.g. a second terminal tab open in the same worktree) collapse to one; conflicting rows stay ambiguous.
+    if (rows.has(key)) { if (!sameRow(rows.get(key), entry) || (rowPlots.get(key) ?? null) !== plot) twice.add(key); continue; }
+    if (plot) rowPlots.set(key, plot);
+    rows.set(key, entry);
   }
   if (lines.length && !valid) throw Error('No valid progress row');
   // Two rows with one name cannot be told apart. Both read unknown.
-  for (const key of twice) rows.delete(key);
+  for (const key of twice) { rows.delete(key); rowPlots.delete(key); }
+  if (meta) for (const [key, entry] of rows) if (rowPlots.has(key)) {
+    const plot = rowPlots.get(key); meta.plots.set(key, plot);
+    if (entry.state === 'known') meta.medians.set(plot + ':' + entry.stage, {toFinish: entry.expectedFinishAt !== null && entry.stepStartedAt !== null ? entry.expectedFinishAt - entry.stepStartedAt : null,
+      estimateSessions: entry.estimateSessions, stepUsualSeconds: entry.stepUsualSeconds, stepUsualSessions: entry.stepUsualSessions});
+  }
   return [...rows.values()];
 }
 
@@ -88,7 +103,7 @@ export async function readProgress(previous, options = {}) {
   // Too little time is left in this collection. The next one tries again.
   if (limit < SHORTEST) return {at: previous?.at ?? 0, status: 'unavailable', rows: []};
   const output = await (options.run ?? runProgress)(program, limit, options.signal);
-  try { if (output === null) throw Error('Progress reading failed'); return {at: now, status: 'read', rows: parseProgress(output)}; }
+  try { if (output === null) throw Error('Progress reading failed'); return {at: now, status: 'read', rows: parseProgress(output, options.meta)}; }
   catch { return {at: now, status: 'unavailable', rows: []}; }
 }
 
@@ -99,7 +114,7 @@ export const HISTORY_INTERVAL = 300000, HISTORY_OUTPUT_LIMIT = 1024 * 1024, HIST
 // The next reading waits for the first progress read after the interval and then runs for at most the run limit.
 export const HISTORY_AGE = HISTORY_INTERVAL + INTERVAL + 2 * RUN_LIMIT;
 // Slopmeister's own working time: the operator's waits are left out.
-const WORKING = ['model', 'tool', 'gate', 'wait_process', 'approval'], TOOLS = {claude: 'Claude Code', codex: 'Codex'};
+const WORKING = ['model', 'tool', 'gate', 'wait_process', 'approval'], TOOLS = {claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity'};
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 // Fragments of one task share its tool and folder name. Slopmeister withholds a private name or repository as null; a name it cannot prove safe stays withheld here too.
@@ -153,7 +168,7 @@ export async function readFinished(previous, options = {}) {
 export function finishedFor(reading, result, now) {
   const unavailable = {status: reading?.status === 'off' ? 'off' : 'unavailable', tasks: []};
   if (reading?.status !== 'read' || now < reading.at || now - reading.at >= HISTORY_AGE || !result.inventoryComplete) return unavailable;
-  if (reading.tasks.some(task => !task.name) && result.sessions.some(session => !session.nativeId)) return unavailable;
+  if (reading.tasks.some(task => !task.name) && result.sessions.some(session => session.status !== 'orphaned' && !session.nativeId)) return unavailable;
   const ids = new Set(result.sessions.map(session => session.nativeId)), names = new Set(result.sessions.map(session => session.tool + ':' + session.name));
   return {status: 'read', tasks: reading.tasks.filter(task => !task.sessions.some(id => ids.has(id)) && !(task.name && names.has(TOOLS[task.tool] + ':' + task.name)))
     .map(({sessions, tool, ...task}) => ({...task, tool: TOOLS[tool]}))};

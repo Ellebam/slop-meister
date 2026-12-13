@@ -11,6 +11,7 @@ from slopmeister.paths import ROOT
 from slopmeister.workstation import (
     agy_hooks,
     bot_reads,
+    checkout,
     codex_config,
     codex_hooks,
     manifest,
@@ -37,7 +38,7 @@ BLOCKED = "waiting for the vault repository"
 INVALID = "profile invalid"
 WAITING = "waiting for its Orca bot"
 UNSAVED = "holds text its job file lacks"
-PENDING = (MISSING, DIFFERS, UNSAFE, INVALID, UNSAVED)
+PENDING = (MISSING, DIFFERS, UNSAFE, INVALID, UNSAVED, checkout.REFUSED)
 SOUL = "SOUL.md"
 # What Orca writes into a new bot. An edited heading or last line is the operator's own text.
 STARTER = re.compile(
@@ -170,6 +171,7 @@ def items(home: Path, *, include_meter: bool = False) -> list[Item]:
         for entry in manifest.entries()
         if meter or entry.destination not in manifest.METER_ENTRIES
     ]
+    found.insert(0, Item(checkout.NAME, checkout.status(home)))
     found.append(
         Item(
             codex_hooks.NAME,
@@ -207,7 +209,7 @@ def skipped(item: Item) -> str | None:
         return f"  no Orca bot yet, create it in Orca first, skipping: {item.name}"
     if item.status == UNSAFE:
         return f"  {UNSAFE}: {item.name}, resolve the link before installing"
-    show = item.status == INVALID or not item.pending
+    show = item.status in (INVALID, checkout.REFUSED) or not item.pending
     return f"  {item.status}: {item.name}" if show else None
 
 

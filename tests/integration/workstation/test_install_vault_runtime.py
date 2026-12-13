@@ -79,7 +79,7 @@ def linked_vault(tmp_path: Path, home: Path) -> Path:
     vault = tmp_path / "My Drive/obsidian"
     (vault / "_system").mkdir(parents=True)
     (vault / "_system/start.md").write_text("# Start\n")
-    (home / ".slopmeister").mkdir()
+    (home / ".slopmeister").mkdir(exist_ok=True)
     (home / ".slopmeister/vault").symlink_to(vault)
     return vault
 
@@ -257,7 +257,7 @@ def test_other_mac_bundle_cannot_cover_missing_local_run(tmp_path):
         machines.append((home, bin_dir))
     first, second = machines
     vault = linked_vault(tmp_path, first[0])
-    (second[0] / ".slopmeister").mkdir()
+    (second[0] / ".slopmeister").mkdir(exist_ok=True)
     (second[0] / ".slopmeister/vault").symlink_to(vault)
     assert "bundle written" in scheduled_job(*first, tmp_path, SLOPMEISTER_PLATFORM="darwin")
     assert results(*first)["vault-history"]["status"] == "ok"

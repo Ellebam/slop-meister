@@ -103,7 +103,7 @@ def git(root: Path, *args: str) -> str:
     return os.fsdecode(result.stdout)
 
 
-def clean(path: Path, repo: Path, force: bool) -> None:
+def clean(path: Path, repo: Path, force: bool, *, allow_missing: bool = False) -> None:
     if (path / ".git").is_symlink() or not (path / ".git").is_file():
         repair = shlex.join(["git", "-C", str(repo), "worktree", "repair"])
         raise SlopmeisterError(f"registered worktree has no valid Git link; repair with: {repair}")
@@ -117,20 +117,24 @@ def clean(path: Path, repo: Path, force: bool) -> None:
         raise SlopmeisterError("locked worktree, unlock it before workspace removal")
     if not git(path, "branch", "--show-current").strip() and not force:
         raise SlopmeisterError("detached HEAD may lose commits, pass --force to confirm deletion")
-    if not force and (changed := tracked_changes(path)):
+    if not force and (changed := tracked_changes(path, allow_missing=allow_missing)):
         names = listed(changed)
         raise SlopmeisterError(f"uncommitted work: {names}; pass --force to confirm deletion")
 
 
-def tracked_changes(path: Path) -> list[str]:
+def tracked_changes(path: Path, *, allow_missing: bool = False) -> list[str]:
     """Uncommitted tracked work, also where an index flag or a submodule's ignore setting hides
     it from Git status."""
     metadata = Path(git(path, "rev-parse", "--absolute-git-dir").strip())
     saved = delivery(metadata / "slopmeister-config/state.json")
-    return _changes(path, *saved, path) + local_only(metadata, whole=True)
+    return _changes(path, *saved, path, allow_missing=allow_missing) + local_only(
+        metadata, whole=True
+    )
 
 
-def _changes(path: Path, roots: list[str], files: dict, top: Path) -> list[str]:
+def _changes(
+    path: Path, roots: list[str], files: dict, top: Path, *, allow_missing: bool = False
+) -> list[str]:
     """A parent's status sees neither an index flag inside a submodule nor an edit that a
     submodule's own ignore setting hides in its child, so each initialized level checks itself.
     Removal of workspace top deletes each submodule database inside it, and tracked_changes
@@ -146,15 +150,34 @@ def _changes(path: Path, roots: list[str], files: dict, top: Path) -> list[str]:
         inner = path / name
         if mode != GITLINK or inner.is_symlink() or not (inner / ".git").exists():
             continue
-        changed += [f"{name}/{item}" for item in _changes(inner, [], {}, top)]
+        changed += [
+            f"{name}/{item}" for item in _changes(inner, [], {}, top, allow_missing=allow_missing)
+        ]
         if (database := submodule_database(inner)) and database.is_relative_to(top):
             changed += local_only(database, name)
     # Status enters each initialized submodule, so it runs only after each level checked its
-    # own filters above.
-    status = git(
-        path, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked"
-    ).splitlines()
-    return [line[3:] for line in status] + hidden_changes(path, roots, files) + changed
+    # own filters above. Without optional locks it writes no index, whose write would run a
+    # nested repository's post-index-change hook.
+    ignore = "--ignore-submodules=dirty" if allow_missing else "--ignore-submodules=untracked"
+    output = git(
+        path, "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "-uno", ignore
+    )
+    return (
+        status_entries(path, output, allow_missing)
+        + hidden_changes(path, roots, files, allow_missing=allow_missing)
+        + changed
+    )
+
+
+def status_entries(checkout: Path, output: str, allow_missing: bool) -> list[str]:
+    entries = [entry for entry in output.split("\0") if entry]
+    if allow_missing:
+        entries = [
+            entry
+            for entry in entries
+            if not (entry.startswith(" D ") and not _present(checkout / entry[3:]))
+        ]
+    return [entry[3:] for entry in entries]
 
 
 def unlinked_submodules(checkout: Path, *where: str) -> list[str]:
@@ -265,7 +288,9 @@ def submodule_database(folder: Path) -> Path | None:
     return (folder / target).resolve() if target != value else None
 
 
-def hidden_changes(path: Path, roots: list[str], files: dict) -> list[str]:
+def hidden_changes(
+    path: Path, roots: list[str], files: dict, *, allow_missing: bool = False
+) -> list[str]:
     """Git status skips tracked files flagged assume-unchanged or skip-worktree, so compare
     each such file with its index entry. Under a delivered root, the launcher's skip-worktree
     file may instead match what it recorded, or be absent where it recorded nothing."""
@@ -285,6 +310,8 @@ def hidden_changes(path: Path, roots: list[str], files: dict) -> list[str]:
         # Sparse checkout leaves every path outside its patterns absent and flagged skip-worktree,
         # which Git shows lowercase when the file is also flagged assume-unchanged.
         if flags in ("S", "s") and name in excluded:
+            continue
+        if allow_missing and name in absent:
             continue
         delivered = skip and any(name == root or name.startswith(root + "/") for root in roots)
         if delivered and (

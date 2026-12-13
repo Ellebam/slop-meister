@@ -113,3 +113,20 @@ test('the Bosses view reads operator, Bobbin, the manager bots, then their worke
   assert.deepEqual(W.directs.map(a => a.name), ['solo']); assert.ok(agent('bot:Emery').bot && agent('bot:Bobbin').bot && !agent('w1').bot);
   assert.equal(W.countText(W.agents.filter(a => a.bot)), '3 managers');
 });
+
+test('confirmed freeform sessions without a checklist leave the unknown count while spine and unknown-mode sessions stay counted', () => {
+  const {W, run, agent} = world(), worker = (id, extra) => session(id, {manager: 'lead', managerHost: 'spruce', ...extra});
+  W.apply(state([session('lead', {role: 'manager'}),
+    worker('free-empty', {mode: 'freeform'}),
+    worker('free-list', {mode: 'freeform', todoDone: 2, todoTotal: 4}),
+    worker('spine-dark', {mode: 'spine'}),
+    worker('untyped', {mode: 'unknown'})], []));
+  run(.05);
+  assert.equal(W.countText(W.agents), '1 manager, 2 unknown');
+  assert.equal(W.waveText(agent('lead')), '2 unknown');
+  const at = START / 1000;
+  W.apply(state([session('free-timed', {mode: 'freeform', startedAt: at - 600, expectedFinishAt: at + 1200, estimateSessions: 4})], []));
+  run(.05);
+  assert.match(W.finishText(agent('free-timed')), /^done about \d\d:\d\d · 4 earlier sessions$/);
+  assert.match(W.metaText(agent('free-timed')), /^freeform · 10 min · done about \d\d:\d\d · 4 earlier sessions · fixture$/);
+});

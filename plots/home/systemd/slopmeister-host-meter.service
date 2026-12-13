@@ -5,4 +5,4 @@ Description=Slopmeister per-host context meter and redispatch
 [Service]
 Type=oneshot
 Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart="%h/dev/slop-meister/bin/slopmeister" host-meter run
+ExecStart="%h/.slopmeister/checkout/bin/slopmeister" host-meter run

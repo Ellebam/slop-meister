@@ -68,12 +68,12 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
     if ('many' in ds) { const i = +ds.many, at = d.many.indexOf(i); if (t.checked && at < 0) d.many.push(i); else if (!t.checked && at >= 0) d.many.splice(at, 1); d.many.sort((a, b) => a - b); return refoot(q); }
     if ('num' in ds) { d.num = +t.value; return live(q, d); }
     if ('r' in ds) { d.lo ??= q.min; d.hi ??= q.max; d[ds.r] = +t.value; if (d.lo > d.hi) ds.r === 'lo' ? d.lo = d.hi : d.hi = d.lo; return live(q, d); }
-    if ('note' in ds || 'text' in ds) { d['note' in ds ? 'note' : 'text'] = t.value; D.grow(t); t.nextElementSibling.outerHTML = count(t.value.length, S.cut[q.n], 'text' in ds); refoot(q); }
+    if ('note' in ds || 'text' in ds) { d['note' in ds ? 'note' : 'text'] = t.value; D.grow(t); t.nextElementSibling.outerHTML = count(t.value.length, S.cut[q.n], 'text' in ds); refoot(q); D.reveal(t); }
   });
   // a paste that does not fit is cut at the limit, and the count line says so
   dq.addEventListener('paste', e => { const t = e.target, q = D.shown(); if (q && t.tagName === 'TEXTAREA') S.cut[q.n] = (e.clipboardData?.getData('text') || '').length > LIMIT - t.value.length + t.selectionEnd - t.selectionStart; });
   // the key line names the keys of the place where the focus is
-  dq.addEventListener('focusin', D.hint); dq.addEventListener('focusout', () => setTimeout(D.hint));
+  dq.addEventListener('focusin', e => { D.hint(); if (e.target.tagName === 'TEXTAREA') D.reveal(e.target); }); dq.addEventListener('focusout', () => setTimeout(D.hint));
   // a scroll of the question, or the mouse pointer on its text, is an act. A pointer that rests on the Send button is none.
   // A sideways swipe or a sideways wheel reads nothing, so it is no act. The pointer counts by its distance from where it was, so a hand that trembles on the mouse is no act.
   let touch = null;

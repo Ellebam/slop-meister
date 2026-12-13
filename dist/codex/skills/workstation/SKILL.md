@@ -7,7 +7,7 @@ description: "Set up this Mac or Linux machine, diagnose a failed launch, agent 
 
 Use this procedure from clone to dispatcher, or enter at Check for an existing installation. Both agent subscriptions and Orca are required. macOS and Ubuntu support the clients. Home Assistant and Grove need Linux. Both secret tiers resolve locally on macOS and Ubuntu. Keep machine facts and credentials outside this public checkout.
 
-Run repository commands from `~/dev/slop-meister`. Reuse an existing checkout instead of cloning over it. Confirm the machine, the vault location or no vault, optional Drive sync and access to a Linux approval host. Use existing authorization. Before a home install, vault initialization, update or deployment without that authorization, show the exact targets and effects and obtain the operator's approval. Linux packages requiring root belong to the operator. Never run `sudo` there. Logins, device pairing and privacy consent also belong to the operator.
+Run repository commands from your main checkout. You can keep it in any folder. Reuse an existing checkout instead of cloning over it. Confirm the machine, the vault location or no vault, optional Drive sync and access to a Linux approval host. Use existing authorization. Before a home install, vault initialization, update or deployment without that authorization, show the exact targets and effects and obtain the operator's approval. Linux packages requiring root belong to the operator. Never run `sudo` there. Logins, device pairing and privacy consent also belong to the operator.
 
 ## Prepare the tools
 
@@ -35,11 +35,11 @@ The operator signs in through `claude auth login`, `~/.local/bin/codex login` an
 
 ## Clone and check
 
-For a new checkout:
+For a new checkout, open the parent folder you want and run
 
 ```bash
-git clone https://github.com/Ellebam/slop-meister.git ~/dev/slop-meister
-cd ~/dev/slop-meister
+git clone https://github.com/Ellebam/slop-meister.git
+cd slop-meister
 task tools
 bin/slopmeister render --check
 ```
@@ -93,7 +93,7 @@ For answers from the phone too, set up a remote board and Ikarus on Linux. Ikaru
 
 Choose either or both phone routes in `docs/phone-access.md`. The Claude app uses the named phone-service entry above, after interactive Remote Control consent. Orca Mobile uses the pairing steps in Orca setup, with Relay and the optional faster tailnet path. Verify the phone away from Wi-Fi and record what remains unproven. Desktop login is still needed for Orca on either system.
 
-Open Orca and add `~/dev/slop-meister` as a repository through its UI. Do not register `~/.slopmeister/sessions/` in Orca, because the launcher registers each directory session as its own folder, as the Orca guide says. Run Check and resolve launcher requirements before starting a dispatcher. A pending optional device check is not a verified feature. From an Orca terminal in the checkout:
+Open Orca and add your main checkout as a repository through its UI. Do not register `~/.slopmeister/sessions/` in Orca, because the launcher registers each directory session as its own folder, as the Orca guide says. Run Check and resolve launcher requirements before starting a dispatcher. A pending optional device check is not a verified feature. From an Orca terminal in the checkout:
 
 ```bash
 task dispatch -- claude slopmeister-dispatcher

@@ -8,7 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {readHost, sourceReader, dispatcherName} from './source.mjs';
 import {validateSnapshot, publishSnapshot, SNAPSHOT_VERSION, SNAPSHOT_LIMIT, SESSION_LIMIT, localHost, hostLabel, hostLabels} from './snapshot.mjs';
 import {CURSOR_AGE, EVENT_LIMIT, READ_LIMIT} from './native-reader.mjs';
-import {readProgress, readFinished, finishedFor, INTERVAL, RUN_LIMIT, KEEP, HISTORY_INTERVAL} from './progress.mjs';
+import {readProgress, readFinished, finishedFor, INTERVAL, HISTORY_INTERVAL} from './progress.mjs';
+import {createProgressPoller} from './progress-cache.mjs';
 import {joinProgress, compareInventory} from './facts.mjs';
 import {PLOT} from './metadata.mjs';
 import {createSender, sending, sendTarget} from './send.mjs';
@@ -60,7 +61,7 @@ export async function collectOnce(host, previous = {}, options = {}) {
     result.cursors = Object.fromEntries([...retained].slice(-200));
   }
   const progress = options.progressFor ? options.progressFor(result) : await readProgress(previous.progress, options.progress);
-  joinProgress(result.sessions, progress.rows);
+  joinProgress(result.sessions, progress.rows, progress.freeform);
   const history = options.finishedFor ? null : await readFinished(previous.history, {...options.progress, elapsed: Date.now() - started});
   const finished = options.finishedFor ? options.finishedFor(result) : finishedFor(history, result, Date.now());
   const sample = hostResources(previous.cpu), now = Date.now();
@@ -90,8 +91,9 @@ export async function collectOnce(host, previous = {}, options = {}) {
     return collectOnce(host, previous, {...options, budget, nativeEvents: Math.max(1, Math.floor(limit / 2)),
       metadataCache: result.metadataCache, progressFor: options.progressFor ?? (() => progress), finishedFor: options.finishedFor ?? (() => finished)});
   }
+  const cursorProgress = {at: progress.at, status: progress.status, rows: progress.rows};
   return {snapshot: value, cursor: {at: now, epoch: value.epoch, sequence: value.sequence, cpu: sample.sample,
-    messageIds, metadataCache:result.metadataCache, cursors: result.cursors, progress, ...(history && {history}), inventory: changes.inventory}};
+    messageIds, metadataCache:result.metadataCache, cursors: result.cursors, progress: cursorProgress, ...(history && {history}), inventory: changes.inventory}};
 }
 
 export async function readCursor(path) {
@@ -133,8 +135,8 @@ export async function runCollector(host, previous = {}, options = {}) {
   // A host with a send target sends each snapshot before it publishes its own copy.
   const sends = Boolean(options.send) || sending(), sender = sends && !options.send ? createSender() : null;
   const workspaceMetadataCache = new Map();
-  let identity = new Map(), inventoryReady = false, progressIdentity = new Map(), progress = {at: 0, status: 'unavailable', rows: []}, progressAt = -Infinity;
-  let history = {at: 0, status: 'unavailable', tasks: []}, historyAt = -Infinity;
+  let identity = new Map(), inventoryReady = false, history = {at: 0, status: 'unavailable', tasks: []}, historyAt = -Infinity;
+  const poller = createProgressPoller({...options.progress, directory: options.progress?.directory ?? options.directory, home: options.home, agyHome: options.agyHome, codexHome: options.codexHome, claudeHome: options.claudeHome, clock, signal});
   let cursor = {...previous, at: 0}, pending = null, publishedAt = -Infinity, published = '';
   let lastFailedStage = null, lastLoggedAt = 0, stage = 'collect', watchdog;
   const log = line => process.stderr.write(`${new Date(clock()).toISOString()} ${line}\n`);
@@ -158,28 +160,17 @@ export async function runCollector(host, previous = {}, options = {}) {
   })() : Promise.resolve();
   const progressLoop = (async () => {
     while (!signal.aborted) {
-      if (sources.initialized && inventoryReady && clock() - progressAt >= INTERVAL) {
-        progressAt = clock(); const key = new Map(identity);
-        const reading = await readProgress(null, {...options.progress, now: clock(), signal});
-        // A failed reading keeps the last good rows with their own time and identity, so a rebound terminal cannot take an older session's stage. An orphan takes no row, so it cannot pass one to its replacement.
-        if (reading.status === 'unavailable' && ['read', 'kept'].includes(progress.status) && clock() - progress.at < KEEP) progress = {...progress, status: 'kept'};
-        else { progress = reading; progressIdentity = key; }
+      if (sources.initialized && inventoryReady && clock() - poller.at >= INTERVAL) {
+        await poller.poll(identity);
         // The history read follows a progress read and ends inside the shared deadline, long before the next progress read is due.
         if (!signal.aborted && clock() - historyAt >= HISTORY_INTERVAL) {
-          historyAt = clock(); history = await readFinished(null, {...options.progress, now: clock(), elapsed: clock() - progressAt, signal});
+          historyAt = clock(); history = await readFinished(null, {...options.progress, now: clock(), elapsed: clock() - poller.at, signal});
         }
       }
       await sleep(100, signal);
     }
   })();
-  const progressFor = result => {
-    identity = binding(result);
-    inventoryReady = result.host.sources.terminals;
-    if (clock() < progress.at || clock() - progress.at >= (progress.status === 'kept' ? KEEP : INTERVAL + RUN_LIMIT))
-      return {at: progressAt, status: progress.status === 'off' ? 'off' : 'unavailable', rows: []};
-    return {...progress, rows: progress.rows.filter(row => result.sessions.some(s => s.status !== 'orphaned' && identity.has(s.id) &&
-      identity.get(s.id) === progressIdentity.get(s.id) && s.name === row.name && s.tool === {claude: 'Claude Code', codex: 'Codex'}[row.tool]))};
-  };
+  const progressFor = result => { identity = binding(result); inventoryReady = result.host.sources.terminals; return poller.forResult(result, identity); };
   const finishedNow = result => finishedFor(history, result, clock());
   try {
     while (!signal.aborted) {
@@ -221,7 +212,7 @@ export async function runCollector(host, previous = {}, options = {}) {
       await pause(SCAN, signal);
     }
   } finally {
-    clearTimeout(watchdog); stop(); sender?.close(); await Promise.all([sourceLoop, botLoop, progressLoop]);
+    clearTimeout(watchdog); stop(); sender?.close(); await Promise.all([sourceLoop, botLoop, progressLoop, poller.flush?.()]);
     options.signal?.removeEventListener('abort', stop);
   }
 }

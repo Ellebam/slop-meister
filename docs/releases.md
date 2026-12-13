@@ -1,5 +1,17 @@
 # Releases
 
+## Upgrading to 0.16.0
+
+You can keep your Slopmeister clone in any folder. To update installed commands, open your main checkout and repeat the [home install](https://github.com/Ellebam/slop-meister/blob/v0.16.0/docs/home-install.md) for the entries you use. If you move the checkout later, run `task home:install -- .slopmeister/checkout` from the new folder.
+
+If a slot release stops after removing `.slot.env` but leaves `.git`, rerun the logged `slot:down` command with the slot number and without `--force`. It checks that the saved slot belongs to the same workspace. Edited or staged files and active workers still stop removal.
+
+In Ikarus Decisions, you can see your answer above the phone keyboard and tap a screenshot to enlarge it. Screenshots appear before the question details. When Ikarus reconnects after an update, it waits for a pause in typing and for pending answers to settle before it reloads. Your draft returns in the same tab.
+
+Agent cards show token totals by tool when counts are available. Progress bars use checklists and timing from earlier sessions. The live view also shows activity from child sessions and reviewers.
+
+If you run Ikarus, [update the viewer and collectors](https://github.com/Ellebam/slop-meister/blob/v0.16.0/host/README.md#ikarus) together. [Mac sender instructions](https://github.com/Ellebam/slop-meister/blob/v0.16.0/docs/agent-hosts.md#ikarus-on-one-machine-or-two) cover the separate Mac install. Full permission stays off by default.
+
 ## Upgrading to 0.15.0
 
 This release fixes the restricted Claude review limitation in 0.14.0. The reviewer now gets the deny rules and classifier guidance from the checkout that runs the review. It keeps Claude’s built-in rules and skips home hooks. Full permission remains off by default.

@@ -57,7 +57,7 @@ export async function metadata(path,budget={remaining:1024*1024}){
     role:delivered.match(/^(?:Session role|Role):\s*(manager|worker)\s*$/im)?.[1].toLowerCase()||
       (/^This session is a manager\./m.test(delivered)?'manager':confirmed&&delivered?'worker':'unknown'),
     model:confirmed?clean(identity.tool==='claude'?claude.model:identity.tool==='codex'?config.match(/^model\s*=\s*"([^"\n]+)"/m)?.[1]:'')||'unknown':'unknown',
-    tool:confirmed?(identity.tool==='claude'?'Claude Code':identity.tool==='codex'?'Codex':'unknown'):'unknown',
+    tool:confirmed?(identity.tool==='claude'?'Claude Code':identity.tool==='codex'?'Codex':identity.tool==='agy'?'Antigravity':'unknown'):'unknown',
     metadata:confirmed?'Delivered session files and confirmed launcher identity; model is configured, not runtime-observed':'Delivered files only; launcher identity unconfirmed'};
 }
 

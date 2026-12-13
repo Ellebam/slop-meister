@@ -7,15 +7,17 @@ import sys
 
 from slopmeister.errors import SlopmeisterError, UsageError
 from slopmeister.launch.model import shq
+from slopmeister.paths import CHECKOUT as LINK
 from slopmeister.session import remote_ssh
 
 PREFLIGHT_TIMEOUT = 45
 # The remote shell supplies its own tool paths and desktop runtime, never the Mac's environment.
-CHECKOUT = 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"; cd "$HOME/dev/slop-meister"'
+CHECKOUT = f'export XDG_RUNTIME_DIR="/run/user/$(id -u)"; cd "$HOME/{LINK}"'
 CHECK = (
-    CHECKOUT + ' || { echo "remote checkout is unavailable" >&2; exit 78; }; '
-    'test -x bin/slopmeister || { echo "remote launcher is unavailable" >&2; exit 78; }; '
-    "python3 -c "
+    f'[ -x "$HOME/{LINK}/bin/slopmeister" ] || {{ '
+    f'echo "~/{LINK} leads to no checkout, run task home:install on that host" >&2; exit 78; }}; '
+    + CHECKOUT
+    + " && python3 -c "
     + shq(
         "from slopmeister.launch import terminal; import sys; "
         "sys.exit(0 if terminal._usable() else 69)"

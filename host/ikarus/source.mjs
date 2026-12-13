@@ -2,6 +2,7 @@ import {runChild} from './progress.mjs';
 import {basename} from 'node:path';
 import {readMetadata} from './metadata.mjs';
 import {readActivities, READ_LIMIT} from './native-reader.mjs';
+import {createTokenCache, readSessionTokens} from './token-reader.mjs';
 import {messageTypes, id, isHost, localHost} from './snapshot.mjs';
 import {dispatcherName, BOT_NAME, AGENT_TOOLS, botRows, botIcon, botIcons, chatActivity, botSessions} from './source-bots.mjs';
 
@@ -86,7 +87,7 @@ export async function readHost(host, cursors = {}, options = {}) {
   const r = runs.status === 'fulfilled' ? runs.value : null;
   const m = messages.status === 'fulfilled' ? messages.value : null;
   const terminalsWithAgents = rows(t?.terminals).filter(terminal => typeof terminal.handle === 'string' && terminal.handle && typeof terminal.agentIdentity === 'string' && terminal.agentIdentity.trim()).slice(0,200);
-  const scanTerminals = terminalsWithAgents.length ? terminalsWithAgents : rows(options.retainedTerminals?.terminals).filter(terminal => typeof terminal.handle === 'string' && terminal.handle && typeof terminal.agentIdentity === 'string' && terminal.agentIdentity.trim()).slice(0,200);
+  const scanTerminals = t ? terminalsWithAgents : rows(options.retainedTerminals?.terminals).filter(terminal => typeof terminal.handle === 'string' && terminal.handle && typeof terminal.agentIdentity === 'string' && terminal.agentIdentity.trim()).slice(0,200);
   const budget=options.budget ?? {remaining:READ_LIMIT};
   budget.events=options.nativeEvents; budget.eventBytes=undefined;
   const details = await readMetadata(host, scanTerminals.map(terminal => terminal.worktreePath), budget, options.workspaceMetadataCache);
@@ -99,12 +100,16 @@ export async function readHost(host, cursors = {}, options = {}) {
       observedAt: sampledAt};
   });
   const scanSessions = buildSessions(scanTerminals);
-  const sessions = t ? scanSessions : [];
+  // Keep the last good terminal list across transient orca-ide failures for the existing 90 s retain window; host.sources.terminals still reports false.
+  const sessions = t || options.retainedTerminals ? scanSessions : [];
   const ownedRuns = rows(r?.runs).filter(run => typeof run.coordinator_handle === 'string' && run.coordinator_handle);
   const aliases = Object.fromEntries(ownedRuns.map(run => [`${host}:run:${text(run.id)}`, `${host}:${text(run.coordinator_handle)}`]));
   const activity = await readActivities(scanSessions, cursors, {...options,budget});
   for (const session of sessions) { const fact = activity.facts[session.id]; if (!fact) continue;
-    session.nativeId = fact.nativeId; session.turn = fact.turn; if (fact.model) { session.model = fact.model; session.metadata = OBSERVED; } }
+    session.nativeId = fact.nativeId; session.turn = fact.turn; if (fact.mode && session.mode === 'unknown') session.mode = fact.mode;
+    if (Number.isSafeInteger(fact.startedAt) && fact.startedAt > 0) session.startedAt = fact.startedAt;
+    if (fact.todoTotal > 0) { session.todoDone = fact.todoDone; session.todoTotal = fact.todoTotal; }
+    if (fact.model) { session.model = fact.model; session.metadata = OBSERVED; } }
   const inbox = options.messageEvents ? {events: options.messageEvents, dropped: options.messageDropped ?? 0} : projectMessages(m?.messages, host);
   const events = [...inbox.events, ...activity.events];
   activity.coverage.dropped += inbox.dropped;
@@ -116,7 +121,11 @@ export async function readHost(host, cursors = {}, options = {}) {
     runs:{runs:rows(r.runs).slice(0,200).map(run=>({id:run.id,...(Object.hasOwn(run,'coordinator_handle')?{coordinator_handle:run.coordinator_handle}:{})})),nextCursor:r.nextCursor},
     bots:botRows(botList.status==='fulfilled'?botList.value:null)}:null;
   // A failed bot read only leaves the bots out. Bots are no source of work.
-  const botValue = botList.status === 'fulfilled' ? botList.value : null, bots = botSessions(botValue, host, sampledAt, await botIcons(botValue, options), options.botActivity);
+  const botValue = botList.status === 'fulfilled' ? botList.value : null;
+  const tok = await readSessionTokens(sessions, botValue, {...options, budget, cursors: activity.cursors});
+  for (const session of sessions) { const u = tok.sessions.get(session.id); if (u) session.tokenUse = u; }
+  activity.coverage.bytesRead += tok.bytesRead;
+  const bots = botSessions(botValue, host, sampledAt, await botIcons(botValue, options), options.botActivity, undefined, tok.bots);
   return {sessions, bots, events, aliases, cursors: activity.cursors, metadataCache, inventoryComplete: Boolean(t) && t.truncated !== true && rows(t.terminals).length <= 200, host: {id: host, status: failed.length ? 'partial' : 'live', sampledAt,inventoryAt:new Date(options.inventoryAt??metadataCache?.at??now).toISOString(),
     sources: {terminals: Boolean(t), runs: Boolean(r), inbox: Boolean(m)},
     activity: activity.coverage,
@@ -128,7 +137,7 @@ export async function readHost(host, cursors = {}, options = {}) {
 
 // Keep only the same checked inventory fields as the one-shot cache, and projected message events.
 export function sourceReader(host, options = {}) {
-  const cache = new Map(), retained = new Map(), attempted = new Map(), inFlight = new Set();
+  const cache = new Map(), retained = new Map(), attempted = new Map(), inFlight = new Set(), tokenCache = createTokenCache();
   const order = ['terminals', 'runs', 'messages', 'bots', 'chats'], coreOrder = ['terminals', 'runs', 'messages'], botOrder = ['bots', 'chats'], activity = new Map();
   let next = 0, coreNext = 0, botNext = 0, chatNext = 0;
   const clock = options.clock ?? Date.now;
@@ -183,7 +192,7 @@ export function sourceReader(host, options = {}) {
       try { messages = current('messages').data; } catch { /* Missing input remains unavailable. */ }
       try { inventoryAt = current('terminals').at; } catch { /* No confirmed inventory. */ }
       const botActivity = new Map([...activity].filter(([, item]) => clock() - item.at >= 0 && clock() - item.at < ACTIVITY_KEEP).map(([name, item]) => [name, item.activeAt]));
-      return {metadataCache: null, messageEvents: messages.events, messageDropped: messages.dropped, inventoryAt, botActivity,
+      return {metadataCache: null, messageEvents: messages.events, messageDropped: messages.dropped, inventoryAt, botActivity, tokenCache,
         retainedTerminals: retainedTerminals(),
         query: async (_host, source) => {
           let item;

@@ -5,6 +5,7 @@ import tempfile
 
 from hypothesis import example, given
 from hypothesis import strategies as st
+import pytest
 
 from slopmeister.quality import style
 
@@ -45,3 +46,52 @@ def test_findings_reports_plot_style_and_at_token_violations() -> None:
 
         target.write_text("use `@user` here and `a; b` clean\n")
         assert style.findings(root) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd ~/dev/slop-meister",
+        'cd "$HOME/development/slop-meister"',
+        'cd "$HOME/my tools/slopmeister"',
+        "WorkingDirectory=%h/src/slopmeister",
+        "task --dir <home>/dev/slop-meister plot-session",
+        "/Users/someone/code/slopmeister/bin/slopmeister",
+        'Path("dev/slop-meister/bin/slopmeister")',
+    ],
+)
+def test_a_fixed_checkout_folder_is_refused_outside_the_example_guide(
+    tmp_path: Path, line: str
+) -> None:
+    """Bug: a delivered file names one checkout folder and breaks on every other machine."""
+    names = [
+        "README.md",
+        "slopmeister/__pycache__/x.pyc",
+        "plots/home/x.service",
+        "slopmeister/x.py",
+        "taskfiles/x.yml",
+    ]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"\xff\n" + line.encode() + b"\n")
+    found = style.findings(tmp_path, names)
+    assert [item.split(" ")[0] for item in found] == [f"{name}:2" for name in names[2:]]
+    assert all(item.endswith("use ~/.slopmeister/checkout") for item in found)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cd ~/.slopmeister/checkout",
+        "%h/.slopmeister/checkout/bin/slopmeister host-meter run",
+        "~/.config/slopmeister/host",
+        "git clone https://github.com/Ellebam/slop-meister.git",
+        "~/dev/sample-app",
+        "tail ~/Library/Logs/slopmeister.log",
+        "slopmeister/paths.py",
+    ],
+)
+def test_the_link_and_other_slopmeister_paths_pass(tmp_path: Path, line: str) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/x.md").write_text(line + "\n")
+    assert style.findings(tmp_path, ["docs/x.md"]) == []

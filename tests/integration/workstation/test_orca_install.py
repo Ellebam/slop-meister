@@ -88,8 +88,12 @@ def test_key_without_a_route_is_named_and_never_claimed(tmp_path, monkeypatch, c
     profile(home, live)
     line = f"  set by hand in Orca's Settings: {key} = {managed}"
     with Runtime(home, live) as runtime:
-        assert install.install(home, {orca.NAME, ".claude/CLAUDE.md"}) == 1
-        assert capsys.readouterr().out.splitlines()[:2] == ["  installed: .claude/CLAUDE.md", line]
+        assert install.install(home, {orca.NAME, ".claude/CLAUDE.md"}) == 2
+        assert capsys.readouterr().out.splitlines()[:3] == [
+            "  installed: .slopmeister/checkout",
+            "  installed: .claude/CLAUDE.md",
+            line,
+        ]
         assert install.install(home, {orca.NAME}) == 0
         assert capsys.readouterr().out.splitlines() == [line, "", "Nothing installed."]
         assert not [method for method in runtime.methods() if "update" in method]
@@ -129,7 +133,8 @@ def test_named_global_install_works_while_orca_runs(tmp_path):
     )
     result = workstation(home, bin_dir, "install", ".claude/CLAUDE.md", ".codex/AGENTS.md")
     assert result.returncode == 0, result.stderr
-    assert "Installed 2 file(s)" in result.stdout
+    assert "Installed 3 file(s)" in result.stdout
+    assert (home / ".slopmeister/checkout").is_symlink()
     for name, source in (
         (".claude/CLAUDE.md", "dist/claude/CLAUDE.md"),
         (".codex/AGENTS.md", "dist/codex/AGENTS.md"),

@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape
 from slopmeister import paths
 from slopmeister.paths import ROOT
 from slopmeister.render.bots import NAMES as BOT_NAMES
-from slopmeister.workstation import agy_hooks, bot_reads, codex_hooks, orca, rules
+from slopmeister.workstation import agy_hooks, bot_reads, checkout, codex_hooks, orca, rules
 
 EXEC = "exec"
 # A service is reloaded on install, a launchd job on the Mac and a systemd user unit on Linux.
@@ -67,17 +67,8 @@ class Entry:
     def expected(self, home: Path, root: Path = ROOT) -> bytes:
         """The source bytes, with $HOME substituted in a template the way launchd needs it."""
         data = (root / self.source).read_bytes()
-        if self.destination in METER_ENTRIES:
-            if self.template:
-                return data.replace(b"$HOME", escape(str(home)).encode()).replace(
-                    b"$CHECKOUT", escape(str(root)).encode()
-                )
-            # systemd parses specifiers and quoted C escapes even without a shell.
-            directory = str(root).replace("%", "%%").replace("$", "$$")
-            if not directory.isprintable():
-                raise ValueError("the timer needs a printable checkout path")
-            directory = directory.replace("\\", "\\\\").replace('"', '\\"')
-            return data.replace(b"%h/dev/slop-meister", directory.encode())
+        if self.destination in METER_ENTRIES and self.template:
+            return data.replace(b"$HOME", escape(str(home)).encode())
         return data.replace(b"$HOME", str(home).encode()) if self.template else data
 
     @property
@@ -236,6 +227,7 @@ def mac_only() -> tuple[str, ...]:
 
 def names() -> tuple[str, ...]:
     return (
+        checkout.NAME,
         *(entry.destination for entry in entries()),
         CODEX_CONFIG,
         codex_hooks.NAME,

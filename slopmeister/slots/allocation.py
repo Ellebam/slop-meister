@@ -17,6 +17,8 @@ from slopmeister.session.remote_ssh import ALIAS
 
 ALLOCATION = ".slot.env"
 TESTER_RECORD = "tester.json"
+COMMAND_TIMEOUT = 90
+REMOVE_TIMEOUT = 600
 RESOURCE_QUERIES = (
     ("container", ("ps", "-a"), "{{.ID}}\t{{.Names}}\t{{.Status}}"),
     ("volume", ("volume", "ls"), "{{.Name}}\t{{.Name}}"),
@@ -100,14 +102,23 @@ def expand(slots: dict, number: int) -> dict[str, int]:
     return dict(sorted((name, port + number) for name, port in slots.get("ports", {}).items()))
 
 
-def run(argv: list[str], *, capture: bool = False, ok: bool = True) -> subprocess.CompletedProcess:
+def run(
+    argv: list[str],
+    *,
+    capture: bool = False,
+    ok: bool = True,
+    timeout: float = COMMAND_TIMEOUT,
+) -> subprocess.CompletedProcess:
+    name = Path(argv[0]).name
     try:
-        result = subprocess.run(argv, capture_output=capture, text=True, timeout=90)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise SlopmeisterError(f"cannot run {Path(argv[0]).name}") from error
+        result = subprocess.run(argv, capture_output=capture, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise SlopmeisterError(f"{name} timed out after {timeout}s") from error
+    except OSError as error:
+        raise SlopmeisterError(f"cannot start {name}: {error}") from error
     if ok and result.returncode:
         detail = result.stderr.strip() if capture else ""
-        raise SlopmeisterError(detail or f"{Path(argv[0]).name} failed")
+        raise SlopmeisterError(detail or f"{name} failed")
     return result
 
 

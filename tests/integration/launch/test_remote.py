@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 import pytest
 
@@ -36,7 +35,7 @@ sys.exit(subprocess.run(shell, env=env).returncode)
 @pytest.fixture
 def remote_world(tmp_path):
     host = tmp_path / "host"
-    checkout = host / "dev/slop-meister"
+    checkout = host / ".slopmeister/checkout"
     package = checkout / "slopmeister/launch"
     package.mkdir(parents=True)
     (checkout / "slopmeister/__init__.py").touch()
@@ -44,7 +43,7 @@ def remote_world(tmp_path):
     (package / "terminal.py").write_text(
         'import os\ndef _usable():\n    return os.environ.get("FAKE_ORCA") != "down"\n'
     )
-    executable(checkout / "bin/slopmeister", f"#!{sys.executable}\n" + LAUNCHER)
+    executable(checkout / "bin/slopmeister", "#!/usr/bin/env python3\n" + LAUNCHER)
     config = tmp_path / "client/.ssh/slopmeister-remote.conf"
     config.parent.mkdir(parents=True)
     for private in (config.parent.parent, config.parent):
@@ -52,7 +51,7 @@ def remote_world(tmp_path):
     config.write_text("Host remote-box\n")
     config.chmod(0o600)
     binary = tmp_path / "bin"
-    executable(binary / "ssh", f"#!{sys.executable}\n" + SSH)
+    executable(binary / "ssh", "#!/usr/bin/env python3\n" + SSH)
     env = dict(
         os.environ,
         HOME=str(tmp_path / "client"),
@@ -130,6 +129,19 @@ def test_unreachable_host_or_orca_never_invokes_remote_launcher(
     assert result.returncode != 0 and cause in result.stderr
     assert not request.exists()
     assert len(Path(remote_world[1]["SSH_CALLS"]).read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("command", [["plot-session"], ["slots", "up"]])
+def test_a_host_without_the_checkout_link_stops_with_one_line(remote_world, command):
+    """Bug: the launch fails on a shell error that does not name the missing install."""
+    checkout, _ = remote_world
+    checkout.rename(checkout.with_name("elsewhere"))
+    result, request = invoke(remote_world, command)
+    (line,) = result.stderr.splitlines()
+    assert "remote-box" in line and line.endswith(
+        "~/.slopmeister/checkout leads to no checkout, run task home:install on that host"
+    )
+    assert result.returncode != 0 and not request.exists()
 
 
 @pytest.mark.parametrize("command", [["plot-session"], ["slots", "up"]])

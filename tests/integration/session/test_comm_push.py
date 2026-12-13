@@ -175,7 +175,7 @@ def test_bot_clear_push_refuses_dirty_tree_and_unreadable_git_index(tmp_path: Pa
 
 
 def _write_trusted_verifier(home: Path, body: str) -> Path:
-    trusted = home / "dev" / "slop-meister" / "bin" / "slopmeister"
+    trusted = home / ".slopmeister" / "checkout" / "bin" / "slopmeister"
     trusted.parent.mkdir(parents=True, exist_ok=True)
     trusted.write_text("#!/bin/sh\n" + body)
     trusted.chmod(0o755)
@@ -270,7 +270,7 @@ def test_bot_clear_push_paired_ssh_uses_real_remote_ssh_argv(tmp_path: Path, mon
     }
     assert len(seen) == 1 and seen[0][0] == "ssh" and "ControlMaster=no" in seen[0]
     remote_cmd = seen[0][-1]
-    assert "$HOME/dev/slop-meister/bin/slopmeister" in remote_cmd
+    assert "$HOME/.slopmeister/checkout/bin/slopmeister" in remote_cmd
     assert "./bin/slopmeister" not in remote_cmd and "wc -l" not in remote_cmd
 
     monkeypatch.setattr(

@@ -80,7 +80,7 @@ test('pending inventory reads do not hold the scan, and failed or expired inputs
 });
 
 test('inventory caching removes repeated CLI work without persisting private terminal fields',async()=>{
-  const calls=[],local=process.platform==='linux'?'spruce':'mac';
+  const calls=[],local='spruce';
   const query=async(_host,source)=>{calls.push(source);return source==='terminals'?{terminals:[{handle:'term-fixture',agentIdentity:'codex',worktreePath:'/nonexistent/fixture',connected:true,preview:'PRIVATE_CANARY',title:'PRIVATE_CANARY'}]}:source==='runs'?{runs:[]}:{messages:[]};};
   const first=await readHost(local,{}, {query});
   assert.deepEqual(calls,['terminals','runs','messages','bots']);
@@ -90,7 +90,7 @@ test('inventory caching removes repeated CLI work without persisting private ter
 });
 
 test('full Run metadata survives both concise CLI versions and older unsupported-flag responses',async()=>{
-  const local=process.platform==='linux'?'spruce':'mac',calls=[];
+  const local='spruce',calls=[];
   const runner=async(_binary,args)=>{calls.push(args);return {stdout:JSON.stringify(calls.length===1?{ok:false,error:{code:'invalid_argument',message:'Unknown flag --full'}}:{ok:true,result:{runs:[{id:'run-fixture',coordinator_handle:'term-fixture'}]}})};};
   const result=await query(local,'runs',runner);assert.equal(result.runs[0].coordinator_handle,'term-fixture');
   assert.ok(calls[0].includes('--full'));assert.ok(!calls[1].includes('--full'));

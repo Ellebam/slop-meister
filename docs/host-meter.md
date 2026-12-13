@@ -6,7 +6,7 @@ The host meter is **off by default**. When enabled it checks local workers every
 
 Set up Context Meter for Claude and Codex. The agy client uses its own local store. Run `bin/slopmeister host-meter run --dry-run` from the checkout to see the action list without starting workers. Check the reported worker, owner and outstanding questions first.
 
-Use the same named install to enable or update the job from this checkout. The installed command points to this checkout, so keep it in place. A full install with `--all` never installs, updates, disables or restores these files. The doctor checks the job only when its files are present.
+Use the same named install to enable or update the job from this checkout. The job uses `~/.slopmeister/checkout`. If you move the checkout, [repair the link](home-install.md) from the new folder. A full install with `--all` never installs, updates, disables or restores these files. The doctor checks the job only when its files are present.
 
 On Linux run
 

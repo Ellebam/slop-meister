@@ -110,10 +110,11 @@ export function makeMix() {
         }
         if (a.state === 'wait') E.beacon(G, rad * 2.3); },
       // from Crystal: one clear form per target
-      hub(E, o) { const A = o.vis, C = E.C, t = E.ta, id = o.key, k = 1 + o.kick * .4, c = id === 'you' ? C.you : id === 'vault' ? C.files : id === 'claude' || id === 'gpt' ? C.model : C.world, y = o.y;
+      hub(E, o) { const A = o.vis, C = E.C, t = E.ta, id = o.key, k = 1 + o.kick * .4, c = id === 'you' ? C.you : id === 'vault' ? C.files : id === 'claude' || id === 'gpt' || id === 'gemini' ? C.model : C.world, y = o.y;
         E.sp(o.x, y, o.z, o.r * 2.6 * k, c, .18 * A, 0); E.sp(o.x, y, o.z, o.r * .3, WHITE, 1.3 * A, 1);
         if (id === 'claude') gem(E, o.x, y, o.z, o.r * 1.5, o.r * 1.5, o.r * .85, c, .9 * A, .16 * A, t * .6, 4);
         else if (id === 'gpt') gem(E, o.x, y, o.z, o.r * 1.2, o.r * 1.2, o.r, c, .9 * A, .16 * A, -t * .5, 6);
+        else if (id === 'gemini') gem(E, o.x, y, o.z, o.r * 1.4, o.r * 1.4, o.r * .9, c, .9 * A, .16 * A, t * .55, 4);
         else if (id === 'vault') shard(E, o.x, y - o.r * .8, o.z, 0, 1, 0, o.r * 1.7, o.r * .8, c, .9 * A, .14 * A, t * .3, 4);
         else if (id === 'github') shard(E, o.x, y - o.r * .9, o.z, 0, 1, 0, o.r * 2, o.r * .62, c, .9 * A, .14 * A, t * .3, 6);
         else if (id === 'web') gem(E, o.x, y, o.z, o.r * 1.1, o.r * 1.1, o.r * .9, c, .9 * A, .14 * A, t * .7, 3);

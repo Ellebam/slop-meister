@@ -104,9 +104,9 @@ test('an open turn reads quiet after five minutes without a record, unless a too
 test('a timing row belongs to the one session with its folder name and tool, and every other case reads unknown', () => {
   const session = (name, tool = 'Claude Code') => ({id: 'spruce:' + name + tool.length, name, tool, mode: 'unknown'});
   const sessions = [session('work'), session('work', 'Codex'), session('twin'), session('twin'), session('alone'), session('free')];
-  const row = (name, tool, extra = {}) => ({name, tool, state: 'known', stage: 'proof', stepStartedAt: 100, expectedFinishAt: 900, extraRounds: 2, startedAt: 50, estimateSessions: 6, manager: 'lead', managerHost: 'mac', ...extra});
+  const row = (name, tool, extra = {}) => ({name, tool, state: 'known', stage: 'proof', stepStartedAt: 100, expectedFinishAt: 900, extraRounds: 2, startedAt: 50, estimateSessions: 6, stepUsualSeconds: 240, stepUsualSessions: 5, manager: 'lead', managerHost: 'mac', ...extra});
   joinProgress(sessions, [row('work', 'claude'), row('work', 'codex', {state: 'unknown', stage: null}), row('twin', 'claude'), row('ghost', 'claude')]);
-  assert.deepEqual(sessions[0], {id: 'spruce:work11', name: 'work', tool: 'Claude Code', mode: 'spine', manager: 'lead', managerHost: 'mac', stage: 'proof', stepStartedAt: 100, expectedFinishAt: 900, rounds: 2, startedAt: 50, estimateSessions: 6});
+  assert.deepEqual(sessions[0], {id: 'spruce:work11', name: 'work', tool: 'Claude Code', mode: 'spine', manager: 'lead', managerHost: 'mac', stage: 'proof', stepStartedAt: 100, expectedFinishAt: 900, rounds: 2, startedAt: 50, estimateSessions: 6, stepUsualSeconds: 240, stepUsualSessions: 5});
   // a row without a known state names the manager only
   assert.deepEqual(sessions[1], {id: 'spruce:work5', name: 'work', tool: 'Codex', mode: 'unknown', manager: 'lead', managerHost: 'mac'});
   for (const untouched of sessions.slice(2)) assert.deepEqual(Object.keys(untouched), ['id', 'name', 'tool', 'mode']);
@@ -146,4 +146,48 @@ test('a session starts or ends only between two complete inventories, and an end
   const many = Array.from({length: CHANGE_LIMIT + 10}, (_, index) => session('s' + index));
   assert.equal(compareInventory({}, many, [], true, 'spruce', NOW).events.length, CHANGE_LIMIT);
   assert.equal(compareInventory(Object.fromEntries(many.map(item => [item.id, 'open'])), [], [], true, 'spruce', NOW).events.length, CHANGE_LIMIT);
+});
+
+test('TodoWrite and Codex update_plan record only bounded integer counts and keep step text out', () => {
+  const todo = (ms, todos) => ({type: 'assistant', timestamp: at(ms), message: {stop_reason: 'tool_use', content: [
+    {type: 'tool_use', id: 'tu1', name: 'TodoWrite', input: {todos}}]}});
+  const facts = read([todo(-5000, [
+    {content: 'PRIVATE_CANARY step 1', status: 'completed', activeForm: 'PRIVATE_CANARY'},
+    {content: 'PRIVATE_CANARY step 2', status: 'in_progress'},
+    {content: 'PRIVATE_CANARY step 3', status: 'pending'}])]);
+  assert.deepEqual([facts.todoDone, facts.todoTotal], [1, 3]);
+  // Subagent TodoWrite and empty/oversized lists must not overwrite the main session checklist.
+  read([todo(-4000, [{content: 'PRIVATE_CANARY', status: 'completed'}])], facts, false);
+  read([todo(-3000, []), todo(-2900, Array.from({length: 201}, () => ({content: 'x', status: 'pending'})))], facts);
+  assert.deepEqual([facts.todoDone, facts.todoTotal], [1, 3]);
+  assert.ok(!JSON.stringify(facts).includes('PRIVATE_CANARY'));
+  // Codex response_item function_call update_plan and event_msg plan_update.
+  const codexCall = read([{type: 'response_item', timestamp: at(-2000), payload: {type: 'function_call', name: 'update_plan',
+    arguments: JSON.stringify({explanation: 'PRIVATE_CANARY', plan: [{step: 'PRIVATE_CANARY a', status: 'completed'}, {step: 'PRIVATE_CANARY b', status: 'completed'}, {step: 'PRIVATE_CANARY c', status: 'pending'}]})}}]);
+  assert.deepEqual([codexCall.todoDone, codexCall.todoTotal], [2, 3]);
+  read([{type: 'event_msg', timestamp: at(-1000), payload: {type: 'plan_update', explanation: 'PRIVATE_CANARY',
+    plan: [{step: 'PRIVATE_CANARY', status: 'completed'}, {step: 'PRIVATE_CANARY', status: 'completed'}]}}], codexCall);
+  assert.deepEqual([codexCall.todoDone, codexCall.todoTotal], [2, 2]);
+  assert.ok(!JSON.stringify(codexCall).includes('PRIVATE_CANARY'));
+});
+
+test('Antigravity records set model, turn and string-encoded update_steps counts from created_at without private text', () => {
+  const agyPlan = (ms, content, toolCalls = [], model = 'gemini-4-neon-high') => ({
+    type: 'PLANNER_RESPONSE', step_index: 1, status: 'DONE', created_at: at(ms), model, content, tool_calls: toolCalls});
+  const steps = JSON.stringify([
+    {title: 'PRIVATE_CANARY one', status: 'done'},
+    {title: 'PRIVATE_CANARY two', status: 'in_progress'},
+    {title: 'PRIVATE_CANARY three', status: 'pending'}]);
+  const facts = read([
+    {type: 'USER_INPUT', created_at: at(-5000), status: 'DONE', content: 'PRIVATE_CANARY'},
+    agyPlan(-4000, 'PRIVATE_CANARY working', [{name: 'update_steps', args: {steps}}]),
+    {type: 'GENERIC', created_at: at(-3000), status: 'DONE', content: 'PRIVATE_CANARY'}]);
+  assert.deepEqual([facts.model, facts.turn, facts.todoDone, facts.todoTotal], ['gemini-4-neon-high', 'open', 1, 3]);
+  assert.equal(read([agyPlan(-2000, 'PRIVATE_CANARY done.')], facts).turn, 'ended');
+  assert.equal(read([agyPlan(-1000, 'PRIVATE_CANARY\n\n**Your call**\n\nReply go.')], facts).turn, 'asks');
+  assert.equal(read([{type: 'SYSTEM_MESSAGE', created_at: at(-500), status: 'DONE', content: 'PRIVATE_CANARY'}], facts).turn, 'open');
+  // Subagent agy record updates at only, never main turn or checklist.
+  read([agyPlan(-100, 'PRIVATE_CANARY?', [{name: 'update_steps', args: {steps: '[{"title":"x","status":"done"}]'}}], 'gemini-sub-1')], facts, false);
+  assert.deepEqual([facts.model, facts.turn, facts.todoDone, facts.todoTotal, facts.at], ['gemini-4-neon-high', 'open', 1, 3, NOW - 100]);
+  assert.ok(!JSON.stringify(facts).includes('PRIVATE_CANARY'));
 });

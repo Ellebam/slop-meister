@@ -70,6 +70,7 @@ ${s.ans ? `<h3>${h?.going ? 'Your answer' : h ? 'Your answer, held' : 'You sent'
 <p class="sub">${h?.going ? `${s.how === 'removed' ? 'The removal' : 'The answer'} is on its way to the board.` : h ? `Nothing left this page yet. ${s.how === 'removed' ? 'The removal' : 'The answer'} leaves 5 s after your press. Undo No. ${q.n} above takes it back.` : s.how === 'removed' ? `No answer was sent. ${who} gets a notice that you removed the question.` : `Sent from ${device}. ${who} picks the answer up.`}</p>`, foot(D, q)];
     const d = D.draft(q), why = S.why[q.n];
     return [`${from}${title}${why ? `<p class="st fail" role="alert">${esc(why)}</p>` : ''}
+${q.shots.length ? `<div class="blk b-img">${q.shots.map((p, i) => `<button type="button" class="shot" data-shot aria-label="Show screenshot ${i + 1} whole"><img alt="Screenshot ${i + 1} of ${q.shots.length}" data-img="${q.n}/${p}"></button>`).join('')}</div>` : ''}
 ${q.ctx ? `<div class="blk b-ctx md">${md(q.ctx)}</div>` : ''}
 ${q.rec ? `<div class="blk b-rec"><h3>Recommendation</h3><div class="md">${md(q.rec)}</div></div>` : ''}
 ${q.table ? `<div class="blk b-tab">${table(q.table)}</div>` : ''}
@@ -82,7 +83,20 @@ ${q.closed ? '' : `<p class="sub src"><span>${a ? '' : 'The agent that asks has 
     if (o.type === 'core' || o === W.hubs.you) return all.length ? `<h3>Decisions</h3><p>${all.length === 1 ? 'One question waits' : all.length + ' questions wait'} for your decision. The oldest waits for ${age(all[0])}.</p><button type="button" class="da" data-dz>Open Decisions</button>` : '';
     const l = all.filter(q => D.agent(q) === o); return l.length ? `<h3>Decisions</h3><p>${l.length === 1 ? 'One question' : l.length + ' questions'} of ${esc(o.name)} wait${l.length === 1 ? 's' : ''} for your decision, for ${age(l[0])}.</p><button type="button" class="da" data-q="${l[0].n}">Answer</button>` : ''; }
 
-  D.grow = t => { t.style.height = 'auto'; t.style.height = min(t.scrollHeight + 2, max(120, round(innerHeight * .4))) + 'px'; }; // a field is as high as its text, up to a part of the screen
+  const vv = visualViewport, root = document.documentElement;
+  D.grow = t => { t.style.height = 'auto'; t.style.height = min(t.scrollHeight + 2, max(120, round(vv.height * .4))) + 'px'; }; // a field is as high as its text, up to a part of the visible screen
+  // iOS lays the keyboard and its input bar over the page and shrinks only the visual viewport. While it is open, the sheet fits into the visible part (decisions.css).
+  let seenK = 0;
+  function fit() { const kh = max(0, round(root.clientHeight - vv.height * vv.scale)), s = dz.style; // a pinch zoom shrinks the visible part too, but no keyboard covers the screen
+    dz.toggleAttribute('data-kb', kh > 0);
+    if (kh) for (const [k, v] of [['--kb', root.clientHeight - vv.height - vv.offsetTop], ['--vt', vv.offsetTop], ['--vh', vv.height]]) s.setProperty(k, max(0, v) + 'px');
+    else for (const k of ['--kb', '--vt', '--vh']) s.removeProperty(k);
+    if (kh !== seenK) { scroll.querySelectorAll('textarea').forEach(D.grow); if (!kh) dispatchEvent(new Event('resize')); seenK = kh; } // the sheet height and the scene margins measure again
+    const t = document.activeElement; if (t?.tagName === 'TEXTAREA' && scroll.contains(t)) D.reveal(t); }
+  // Only the text of the question scrolls, never the page, while the keyboard is open, until the whole field is clear of the fades. A field higher than the text area keeps its last line in view.
+  D.reveal = t => { if (!dz.hasAttribute('data-kb')) return; const a = scroll.getBoundingClientRect(), b = t.getBoundingClientRect(), down = b.bottom - (a.bottom - 48), up = b.top - (a.top + 12);
+    if (down > 0) scroll.scrollTop += down; else if (up < 0) scroll.scrollTop += max(up, down); D.fade(); };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
   D.hint = () => { const q = D.shown(), p = D.foot.querySelector('.keys'); if (q && p) p.textContent = keys(D, q); }; // only the text changes, so a press on a button is never lost
   // Decisions as a part of the screen leaves the rest to the scene: the camera and the scene hint keep clear of it
   let edge = -1;
@@ -106,7 +120,7 @@ ${q.closed ? '' : `<p class="sub src"><span>${a ? '' : 'The agent that asks has 
   D.fade = () => scroll.classList.toggle('more', scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 4); scroll.addEventListener('scroll', D.fade, {passive: true});
   function render() { const q = D.shown(), [body, ft] = pane(q);
     scroll.classList.toggle('in', (q ? q.n : 0) !== seenN); seenN = q ? q.n : 0; // a new question comes in softly, a new render of the same one does not
-    scroll.innerHTML = body; D.foot.innerHTML = ft; paint(scroll); D.hint(); scroll.querySelectorAll('textarea').forEach(D.grow); frame(); D.fade(); }
+    scroll.innerHTML = body; D.foot.innerHTML = ft; paint(scroll); D.fill(scroll); D.hint(); scroll.querySelectorAll('textarea').forEach(D.grow); frame(); D.fade(); }
   // the keyboard focus goes into the question, or into the queue where the queue stands in its place
   D.auto = false; // a focus that the page sets by itself says nothing about where the operator works
   D.into = () => { const t = D.oneColumn() ? dz.querySelector('#dz-body .qrow[aria-current=true]') || $('dz-queue') : $('dq-title'); if (t) { D.auto = true; t.focus({preventScroll: true}); D.auto = false; } };

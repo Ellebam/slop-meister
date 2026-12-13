@@ -1,5 +1,5 @@
 import {resolve, sep,basename} from 'node:path';
-import {programNames, fileClasses, isHost} from './snapshot.mjs';
+import {programNames, fileClasses, isHost, modelName} from './snapshot.mjs';
 
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 const identifier = value => typeof value === 'string' && /^[\w:.-]{1,200}$/.test(value) ? value : '';
@@ -7,11 +7,14 @@ const webKinds = new Set(['web.search', 'web.open', 'web.find', 'web.screenshot'
 // Every Claude Code tool call gets one of these fixed kinds. A tool outside this list reads as the kind 'tool'.
 const claudeTools = {Bash: 'command', Read: 'file read', Grep: 'file read', Glob: 'file read', LS: 'file read', Write: 'file edit', Edit: 'file edit',
   MultiEdit: 'file edit', NotebookEdit: 'file edit', WebFetch: 'external tool', WebSearch: 'external tool', Agent: 'subagent', Task: 'subagent'};
+// Every Antigravity tool call gets one of these fixed kinds. Any other tool reads as 'tool'.
+const agyTools = {run_command: 'command', read_file: 'file read', edit_file: 'file edit', write_file: 'file edit', search_web: 'external tool',
+  invoke_subagent: 'subagent', manage_subagents: 'subagent', swarm: 'subagent'};
 const tokens = value => Number.isSafeInteger(value) && value >= 0 && value <= 1e9 ? value : null;
-// One answer of a model. Only the count of its output tokens is exported.
-const modelCall = (session, sourceId, time, count, rawType) => ({id: `${session.id}:${sourceId}`, sourceId, host: session.host, sender: session.id,
+// One answer of a model. Only the count of its output tokens and validated model identifier are exported.
+const modelCall = (session, sourceId, time, count, rawType, model = '') => ({id: `${session.id}:${sourceId}`, sourceId, host: session.host, sender: session.id,
   receiver: `${session.host}:model`, kind: 'model call', subject: 'Model call', time, observedAt: new Date().toISOString(), status: 'completed',
-  tokens: tokens(count), rawType, provenance: 'Native usage record; token count only, private payload omitted'});
+  tokens: tokens(count), rawType, ...(modelName(model) ? {model: modelName(model)} : {}), provenance: 'Native usage record; token count only, private payload omitted'});
 
 // A command gives fixed words only: its program, a harvest step and whether it talks to the code host.
 // Only the first words of a plain command are read. A wrapped command stays generic.
@@ -38,6 +41,7 @@ export function fileClass(path) {
 export function projectActivity(record, session, vault, pending = new Map()) {
   if (!isHost(session.host) || !identifier(session.id)) return [];
   if (['assistant', 'user'].includes(record?.type)) return projectClaude(record, session, vault, pending);
+  if (['PLANNER_RESPONSE', 'GENERIC'].includes(record?.type)) return projectAgy(record, session, vault, pending);
   const payload = record?.payload, item = payload?.item;
   if (record?.type === 'event_msg' && payload?.type === 'token_count') {
     const time = stamp(record.timestamp), usage = payload.info?.last_token_usage;
@@ -81,7 +85,7 @@ function projectClaude(record, session, vault, pending) {
   const events = [], answer = identifier(record.message.id);
   // One answer is stored as one record per content block. Only its first record counts.
   if (record.type === 'assistant' && answer && record.message.usage && !(record.apiBlockIndex > 0))
-    events.push(modelCall(session, answer, time, record.message.usage.output_tokens, 'usage'));
+    events.push(modelCall(session, answer, time, record.message.usage.output_tokens, 'usage', record.message.model));
   for (const block of blocks.slice(0, 100)) {
     if (block?.type === 'tool_use' && record.type === 'assistant') {
       const sourceId = identifier(block.id); if (!sourceId) continue;
@@ -105,6 +109,45 @@ function projectClaude(record, session, vault, pending) {
         status: background ? 'running' : block.is_error === true ? 'failed' : 'completed',
         provenance: 'Native matching tool result; reported outcome, private output omitted'});
     }
+    while (pending.size > 100) pending.delete(pending.keys().next().value);
+  }
+  return events;
+}
+
+function projectAgy(record, session, vault, pending) {
+  const time = stamp(record.created_at), prefix = identifier(session.scope) ? `agy-${session.scope}` : 'agy';
+  if (!time) return [];
+  if (record.type === 'GENERIC') {
+    const idx = Number.isSafeInteger(record.step_index) && record.step_index >= 0 ? record.step_index : null;
+    // Require exact result step_index (planner.step_index + 1 + callIndex) so an unindexed or lost result never shifts pending calls.
+    if (idx === null) return [];
+    const key = `${prefix}:${idx}`;
+    if (!pending.has(key)) return [];
+    const event = pending.get(key); pending.delete(key);
+    const status = record.status === 'RUNNING' ? 'running' : record.status === 'ERROR' ? 'failed' : 'completed';
+    return [{...event, time, observedAt: new Date().toISOString(), rawType: 'tool_result', status,
+      provenance: 'Native matching tool result; reported outcome, private output omitted'}];
+  }
+  const step = Number.isSafeInteger(record.step_index) && record.step_index >= 0 ? record.step_index : null;
+  if (step === null) return [];
+  const events = [];
+  if (tokens(record.output_tokens) !== null)
+    events.push(modelCall(session, `${prefix}-${step}:model`, time, record.output_tokens, 'planner_response', record.model));
+  const calls = Array.isArray(record.tool_calls) ? record.tool_calls.slice(0, 100) : [];
+  for (const [index, call] of calls.entries()) {
+    if (!call || typeof call.name !== 'string') continue;
+    const args = call.args && typeof call.args === 'object' ? call.args : {};
+    const path = typeof args.Path === 'string' ? args.Path : null;
+    const isVault = Boolean(path && vault && session.workspace && resolve(session.workspace, path).startsWith(resolve(vault) + sep));
+    let kind = Object.hasOwn(agyTools, call.name) ? agyTools[call.name] : 'tool', receiver = session.host;
+    if (kind.startsWith('file ')) { if (isVault) kind = kind.replace('file', 'vault'); receiver = isVault ? `${session.host}:vault` : `${session.id}:workspace`; }
+    else if (kind === 'external tool') receiver = `${session.host}:tool:web`;
+    const sourceId = `${prefix}-${step}-${index}`;
+    const event = {id: `${session.id}:${sourceId}`, sourceId, host: session.host, sender: session.id, receiver, kind,
+      subject: kind[0].toUpperCase() + kind.slice(1), time, observedAt: new Date().toISOString(), status: 'requested', rawType: 'tool_use',
+      provenance: 'Native typed tool call; intent only until a matching result, private payload omitted',
+      ...(call.name === 'run_command' ? commandWords(args.CommandLine) : {}), fileClass: kind.startsWith('file ') ? fileClass(path) : null};
+    pending.set(`${prefix}:${step + 1 + index}`, event); events.push(event);
     while (pending.size > 100) pending.delete(pending.keys().next().value);
   }
   return events;

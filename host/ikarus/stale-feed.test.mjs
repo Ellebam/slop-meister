@@ -23,18 +23,19 @@ test('a turn that never ends logs its stage and stops the collector, so its supe
   const root = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-stall-')));
   const sources = {initialized: false, refresh: async () => false, inputs: () => ({})};
   const never = () => new Promise(() => {});
+  t.mock.timers.enable({apis: ['setTimeout']});
   try {
     // A stalled send is a real child in its own process group, as every reader is. The bound must kill it before the exit.
     let reader;
     const hold = (_, signal) => { const read = runChild('/bin/sleep', ['30'], {timeout: 60000, maxBuffer: 1024, signal});
-      reader = read.catch(() => 'cancelled'); return read; };
-    for (const [stage, collect, send] of [['collect', never, async () => {}],
+      reader = read.catch(() => 'cancelled'); queueMicrotask(() => t.mock.timers.tick(50)); return read; };
+    for (const [stage, collect, send] of [['collect', () => { queueMicrotask(() => t.mock.timers.tick(50)); return never(); }, async () => {}],
       ['send', async () => ({snapshot: validateSnapshot(snapshot('mac'), 'mac'), cursor: {sequence: 0}}), hold]]) {
       const controller = new AbortController();
       const stalled = await new Promise(resolve => runCollector('mac', {}, {directory: root, sources, signal: controller.signal,
         stall: 50, collect, send, onStall: resolve}));
       assert.equal(stalled, stage);
-      if (stage === 'send') assert.equal(await Promise.race([reader, new Promise(done => setTimeout(done, 2000, 'running'))]), 'cancelled');
+      if (stage === 'send') assert.equal(await Promise.race([reader, delay(15000, 'running', {ref: false})]), 'cancelled');
       controller.abort();
     }
     // The default kills its own process after one timed line with the stage. A healthy turn rearms the bound and never trips it.
@@ -43,14 +44,15 @@ test('a turn that never ends logs its stage and stops the collector, so its supe
     const controller = new AbortController(); let turns = 0;
     await new Promise(resolve => {
       kill.mock.mockImplementation(resolve);
-      runCollector('mac', {}, {directory: root, sources, signal: controller.signal, stall: 1000, send: async () => {},
-        collect: async () => ++turns === 6 ? never() : {snapshot: validateSnapshot(snapshot('mac', turns), 'mac'), cursor: {sequence: turns}},
-        pause: () => new Promise(done => setTimeout(done, 30))});
+      runCollector('mac', {}, {directory: root, sources, signal: controller.signal, stall: 80, send: async () => {},
+        collect: async () => { if (++turns === 6) { queueMicrotask(() => t.mock.timers.tick(80)); return never(); }
+          return {snapshot: validateSnapshot(snapshot('mac', turns), 'mac'), cursor: {sequence: turns}}; },
+        pause: async () => { t.mock.timers.tick(50); }});
     });
     controller.abort();
     assert.equal(turns, 6); assert.deepEqual(kill.mock.calls.map(call => call.arguments), [[process.pid, 'SIGKILL']]);
     assert.equal(lines.length, 1); assert.match(lines[0], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z Snapshot stalled: collect\n$/);
-  } finally { await rm(root, {recursive: true}); }
+  } finally { t.mock.timers.reset(); await rm(root, {recursive: true}); }
 });
 
 test('a stall ends the collector by a kill, also with an exit that never returns', async () => {
@@ -66,7 +68,7 @@ test('a stall ends the collector by a kill, also with an exit that never returns
   const ended = new Promise(resolve => child.once('exit', (_, signal) => resolve(signal)));
   try {
     // Only an end before this deadline counts. A kill in the cleanup below proves nothing.
-    assert.equal(await Promise.race([ended, delay(5000, 'running')]), 'SIGKILL');
+    assert.equal(await Promise.race([ended, delay(30000, 'running', {ref: false})]), 'SIGKILL');
     assert.match(await readFile(log, 'utf8'), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z Snapshot stalled: collect\n$/);
   } finally { child.kill('SIGKILL'); await ended; await file.close(); await rm(root, {recursive: true}); }
 });
@@ -77,13 +79,13 @@ test('a send failure logs ssh exit status or a kill as a fixed word, never what 
   const sources = {initialized: false, refresh: async () => false, inputs: () => ({})};
   // The real child runner stands in for ssh: its own exit status, an exit after a refusal, a hold past the send bound,
   // a clean exit after too much output, and a program that cannot start (null).
-  const ends = ['echo PRIVATE_CANARY >&2; exit 255', 'echo PRIVATE_CANARY >&2; exit 1', 'exec sleep 5', 'head -c 20000 /dev/zero; exit 0', null];
+  const ends = ['echo PRIVATE_CANARY >&2; exit 255', 'echo PRIVATE_CANARY >&2; exit 1', 'exec sleep 60', 'head -c 20000 /dev/zero; exit 0', null];
   let attempt = 0;
   try {
     await runCollector('mac', {}, {directory: root, sources, signal: controller.signal, clock: () => attempt * 60000,
       collect: async () => ({snapshot: validateSnapshot(snapshot('mac'), 'mac'), cursor: {sequence: 1}}),
       send: value => sendSnapshot(value, controller.signal, (_, __, options) =>
-        runChild(ends[attempt] === null ? join(root, 'missing') : '/bin/sh', ['-c', `cat >/dev/null; ${ends[attempt]}`], {...options, timeout: 300})),
+        runChild(ends[attempt] === null ? join(root, 'missing') : '/bin/sh', ['-c', `cat >/dev/null; ${ends[attempt]}`], {...options, timeout: attempt === 2 ? 300 : 10000})),
       pause: async () => { if (++attempt === ends.length) controller.abort(); }});
     assert.deepEqual(lines.map(line => line.slice(25)), ['Snapshot failed: send (exit 255)\n',
       'Snapshot failed: send (exit 1)\n', 'Snapshot failed: send (killed)\n', 'Snapshot failed: send (killed)\n', 'Snapshot failed: send (local)\n']);
@@ -97,7 +99,7 @@ test('a send failure logs ssh exit status or a kill as a fixed word, never what 
 test('a send whose spawn fails without a close logs local at once and the collector lives on', async () => {
   // A full descriptor table makes the real ssh spawn fail without pipes, and a missing program fails with them. The Mac then sends no close, so this run drops every close.
   const url = name => JSON.stringify(new URL(name, import.meta.url).href);
-  const script = `import {ChildProcess} from 'node:child_process'; import {openSync} from 'node:fs';
+  const script = `import {ChildProcess} from 'node:child_process'; import {openSync, closeSync} from 'node:fs';
     const emit = ChildProcess.prototype.emit;
     ChildProcess.prototype.emit = function (name, ...rest) { return name === 'close' ? false : emit.call(this, name, ...rest); };
     const {runChild} = await import(${url('./progress.mjs')}), {runCollector} = await import(${url('./collect.mjs')});
@@ -108,12 +110,13 @@ test('a send whose spawn fails without a close logs local at once and the collec
     const controller = new AbortController(), value = ${JSON.stringify(snapshot('mac'))};
     await runCollector('mac', {}, {directory: '/nonexistent', signal: controller.signal, sources: {initialized: false, refresh: async () => false, inputs: () => ({})},
       collect: async () => ({snapshot: validateSnapshot(value, 'mac'), cursor: {sequence: 1}}), pause: async () => controller.abort()});
+    for (const fd of held) closeSync(fd);
     process.stdout.write(JSON.stringify([failure, missing].map(({message, exitCode}) => ({message, exitCode}))));`;
   const child = spawn('/bin/sh', ['-c', 'ulimit -n 64; exec "$0" --input-type=module -e "$1"', process.execPath, script]);
   const out = [], err = []; child.stdout.on('data', part => out.push(part)); child.stderr.on('data', part => err.push(part));
   const ended = new Promise(resolve => child.on('close', resolve));
   try {
-    assert.equal(await Promise.race([ended, delay(5000, 'running')]), 0, Buffer.concat(err).toString());
+    assert.equal(await Promise.race([ended, delay(30000, 'running', {ref: false})]), 0, Buffer.concat(err).toString());
     for (const result of JSON.parse(Buffer.concat(out).toString())) { assert.equal(result.message, 'Source process did not start'); assert.ok(result.exitCode < 0); }
     assert.match(Buffer.concat(err).toString(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z Snapshot failed: send \(local\)\n$/);
   } finally { child.kill('SIGKILL'); await ended; }

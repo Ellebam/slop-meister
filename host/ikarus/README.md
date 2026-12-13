@@ -2,7 +2,7 @@
 
 Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
-Ikarus only watches. It never sends a message, approves a prompt or starts work. The page needs a browser with WebGL 2, and the server needs only Node.
+The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the server needs only Node.
 
 ## How it fits together
 
@@ -61,6 +61,10 @@ A fact that the feed does not carry reads `unknown`, never an invented value.
 
 The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the Ikarus server. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
 
+Tap a screenshot above the question details to see it full size. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
+
+When the live feed reconnects to an updated server, Ikarus checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.
+
 Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tells the page where the board is, and the board's `ikarus_origins` list names the Ikarus addresses it accepts answers from. Without `IKARUS_BOARD_ORIGIN` the page shows no Decisions. When Decisions cannot reach the board, it says so, and chat is the way to answer. A local board on `127.0.0.1` has its own page. It feeds only an Ikarus on the same machine that its `ikarus_origins` lists, because a hosted Ikarus needs an HTTPS board. The [board answers](../../docs/board-answers.md) and [board data](../../docs/board-data.md) documents describe what the board accepts.
 
 ## Settings
@@ -83,13 +87,15 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 ## Where the facts come from
 
-**Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. A tool that fits no kind reads `tool`, and its name stays on the machine.
+**Actions** come from the native session files of the sessions the launcher started. Each Claude Code tool call becomes a fixed kind: a command, a file read, a file edit, an external tool, a subagent or a model call. Codex records give commands, file changes, web use and model calls in the same kinds. Antigravity records, child sessions and reviewer processes can also supply actions. A tool that fits no kind reads `tool`, and its name stays on the machine.
 
 **Turn state** comes from the same file. A turn asks you when its last answer ends with a question mark or carries a plan or halt label. The collector keeps none of its text. A Claude Code permission prompt comes from the small signal file Slopmeister writes while the prompt waits.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
-**Progress** and **Done today** come from `slopmeister spine-timing`, at most once a minute. A session without a tracked ticket shows no bar, never an invented one, and a private task name reads `private session`.
+**Progress** uses checklists and timing from earlier sessions. The collector reads recent work with `slopmeister spine-timing` and keeps typical durations in an owner-only file called `progress-medians.json`. A freeform session can show a bar without a tracked ticket. Without enough data, the finish time stays unknown.
+
+**Token use** on an agent card adds up the available counts for Claude Code, Codex and Antigravity. For a worker, totals cover sessions in its worktree, including earlier runs. For a bot, they cover its latest session. The collector reads live activity first, so counts can take time to catch up. Missing counts stay off the card.
 
 Whatever the collector cannot see stays unknown, such as the effect of a shell command or the target of an SSH command.
 

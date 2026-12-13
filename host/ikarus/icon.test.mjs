@@ -177,6 +177,9 @@ test('the images of eight bots never cover each other and stay readable, on a ph
         // The page softens the rim of each image on a canvas of its own, so the canvas leads back to the loaded image.
         const sources = new Map(); CanvasRenderingContext2D.prototype.drawImage = function (image, x, y, side) { if (image.src) sources.set(this.canvas, image.src); else if (sources.has(image)) window.__circles.set(sources.get(image), [x + side / 2, y + side / 2, side / 2]); return draw.apply(this, arguments); }; });
       await page.goto(config.origin + '/');
+      // Software rendering is slow; clear the 3D layer after boot so the 2D icon layout checks run smoothly.
+      await page.waitForFunction(() => window.__ikarus?.frames > 0 && window.__ikarus?.R?.gl);
+      await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
       let moved = 0, tagged = 0;
       const check = async where => { let frames = 0;
         // Every one of several frames must hold, so one good frame cannot hide a later collision.

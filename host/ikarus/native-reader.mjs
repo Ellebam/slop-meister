@@ -5,6 +5,9 @@ import {createHash} from 'node:crypto';
 import {homedir} from 'node:os';
 import {projectActivity} from './activity.mjs';
 import {noteRecord, turnWord, liveTasks} from './facts.mjs';
+import {TODO_LIMIT} from './snapshot.mjs';
+import {resolveClaudeSession, readCheckOwners, readTranscriptHead, discoverAgyChildren, readAgyChildren, readSubagents} from './native-children.mjs';
+import {observeChildProcesses} from './child-procs.mjs';
 
 export const RECORD_LIMIT = 1024 * 1024;
 export const READ_LIMIT = 8 * 1024 * 1024;
@@ -13,9 +16,14 @@ export const CURSOR_AGE = 20000;
 export const TAIL = 512 * 1024, RECENT = 180000;
 // One collection sends at most this many events. When it is used up, the cursor waits at the next record.
 export const EVENT_LIMIT = 700, EVENT_BYTES = 256 * 1024;
-const DISCOVERY_LIMIT=5000, SUBAGENT_LIMIT = 200, FACT_TAIL = 256 * 1024;
-// Saved facts without this mark come from a collector that could not tell a question, so they are read again once from the end of the file.
-const FACTS_VERSION = 3;
+const DISCOVERY_LIMIT=5000, FACT_TAIL = 256 * 1024;
+// Saved facts without this mark come from a collector that could not tell a question, checklist, mode or start time, so they are read again once.
+const FACTS_VERSION = 6;
+const TIME_LIMIT = 1e11;
+const validMode = value => value === 'spine' || value === 'freeform' ? value : '';
+const validStart = value => Number.isSafeInteger(value) && value > 0 && value <= TIME_LIMIT ? value : null;
+const validTodo = f => Number.isSafeInteger(f?.todoTotal) && f.todoTotal > 0 && f.todoTotal <= TODO_LIMIT &&
+  Number.isSafeInteger(f?.todoDone) && f.todoDone >= 0 && f.todoDone <= f.todoTotal ? {todoDone: f.todoDone, todoTotal: f.todoTotal} : {};
 const uuid = value => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
 const inside = (path, root) => path.startsWith(resolve(root) + sep);
 
@@ -43,7 +51,7 @@ async function identity(workspace, home,budget) {
     if(bytesRead>limit)throw Error('Identity byte limit');
     const value = JSON.parse(buffer.subarray(0,bytesRead).toString('utf8'));
     if (value.state !== 'confirmed' || value.workspace !== workspace || !uuid(value.session_id) ||
-      !['codex', 'claude'].includes(value.tool)) throw Error('Unconfirmed native session');
+      !['codex', 'claude', 'agy'].includes(value.tool)) throw Error('Unconfirmed native session');
     return value;
   } finally { await file.close(); }
 }
@@ -156,23 +164,9 @@ async function tailFacts(path, root, facts, budget) {
   } finally { await file.close(); }
 }
 
-// The subagents of a Claude Code session write their own files beside the session file.
-async function readSubagents(path, root, previous, project, budget) {
-  const directory = join(path.slice(0, -'.jsonl'.length), 'subagents'), result = {events: [], cursors: {}, gaps: 0, dropped: 0}, names = [];
-  try { for await (const entry of await opendir(directory)) {
-    if (names.length === SUBAGENT_LIMIT) { result.gaps++; break; }
-    if (entry.isFile() && /^agent-[\w-]{1,80}\.jsonl$/.test(entry.name)) names.push(entry.name);
-  } } catch { return result; }
-  for (const name of names) {
-    try { const {events, cursor: {path: _, ...cursor}, gap, dropped} = await readNativeFile(join(directory, name), root, previous?.[name], project, {budget});
-      result.events.push(...events); result.cursors[name] = cursor; result.gaps += Number(gap); result.dropped += dropped;
-    } catch { result.gaps++; }
-  }
-  return result;
-}
-
 export async function readActivities(sessions, previous = {}, options = {}) {
   const home = options.home ?? homedir(), vault = options.vault ?? join(home, '.slopmeister/vault');
+  const agyHome = options.agyHome ?? join(home, '.gemini/antigravity-cli');
   const budget = options.budget||{remaining: READ_LIMIT}, cursors = {}, events = [], initial = budget.remaining, facts = {};
   const list = sessions.slice(0, 200), indexes = new Map(), outcomes = new Array(list.length);
   const lookup = async (root, sessionId) => {
@@ -182,40 +176,61 @@ export async function readActivities(sessions, previous = {}, options = {}) {
     if (!found) throw Error('Native session not found within discovery limit');
     return found;
   };
-  // Bound concurrent session file scans so cold starts and loaded disks finish faster without exhausting descriptors.
   let next = 0;
   const worker = async () => {
     while (next < list.length) {
       const i = next++, session = list[i];
+      if (session?.status === 'orphaned') { outcomes[i] = {skip: true}; continue; }
       try {
         const workspace = await realpath(session.workspace);
         if (!inside(workspace, home)) throw Error('Workspace outside home');
         const binding = await identity(workspace, home, budget), old = previous[binding.session_id];
         const root = binding.tool === 'codex' ? join(options.codexHome ?? join(home, '.codex'), 'sessions') :
-          join(options.claudeHome ?? join(home, '.claude'), 'projects');
-        const path = old?.path || await lookup(root, binding.session_id);
-        const pending = new Map(Array.isArray(old?.pending) ? old.pending.slice(-100) : []);
-        const known = old?.facts && typeof old.facts === 'object' && old.facts.version === FACTS_VERSION ?
-          {version: FACTS_VERSION, model: old.facts.model, turn: old.facts.turn, at: old.facts.at, main: old.facts.main, bg: liveTasks(old.facts.bg, Date.now())} : null, fact = known || {};
-        if (!known && await tailFacts(path, root, fact, budget)) fact.version = FACTS_VERSION;
-        const project = (record, main) => { noteRecord(record, fact, main); return projectActivity(record, {...session, workspace}, vault, pending); };
-        const result = await readNativeFile(path, root, old, record => project(record, true), {budget});
-        const agents = binding.tool === 'claude' ? await readSubagents(path, root, old?.agents, record => project(record, false), budget) : {events: [], cursors: {}, gaps: 0, dropped: 0};
+          binding.tool === 'agy' ? join(agyHome, 'brain') : join(options.claudeHome ?? join(home, '.claude'), 'projects');
+        let path = old?.path, dirMtime = old?.dirMtime, pendingForks = old?.pendingForks;
+        if (binding.tool === 'claude') {
+          const direct = await resolveClaudeSession(root, workspace, binding.session_id, old, budget);
+          if (direct) { path = direct.path; dirMtime = direct.dirMtime; pendingForks = direct.pendingForks; } else if (!path) path = await lookup(root, binding.session_id);
+        } else if (binding.tool === 'agy') path = join(root, binding.session_id, '.system_generated/logs/transcript.jsonl');
+        else if (!path) path = await lookup(root, binding.session_id);
+        const switched = Boolean(old?.path && path !== old.path);
+        const prevRead = switched ? null : old;
+        const pending = new Map(Array.isArray(prevRead?.pending) ? prevRead.pending.slice(-100) : []);
+        const known = prevRead?.facts && typeof prevRead.facts === 'object' && prevRead.facts.version === FACTS_VERSION ?
+          {version: FACTS_VERSION, model: prevRead.facts.model, mode: validMode(prevRead.facts.mode), startedAt: validStart(prevRead.facts.startedAt), turn: prevRead.facts.turn, at: prevRead.facts.at, main: prevRead.facts.main, bg: liveTasks(prevRead.facts.bg, Date.now()), ...validTodo(prevRead.facts)} : null;
+        const fact = known || (switched ? {mode: validMode(old?.facts?.mode), startedAt: validStart(old?.facts?.startedAt)} : {});
+        if (!known && await tailFacts(path, root, fact, budget)) {
+          const headRead = await readTranscriptHead(path, root, budget);
+          if (headRead.startedAt !== null && !fact.startedAt) fact.startedAt = headRead.startedAt;
+          if (headRead.ok) { fact.mode = headRead.mode || fact.mode || ''; fact.version = FACTS_VERSION; }
+        }
+        const project = (record, main, scope = '') => { noteRecord(record, fact, main); return projectActivity(record, {...session, workspace, scope}, vault, pending); };
+        const result = await readNativeFile(path, root, prevRead, record => project(record, true), {budget});
+        const agents = binding.tool === 'claude' ? await readSubagents(path, root, prevRead?.agents, readNativeFile, record => project(record, false), budget) : {events: [], cursors: {}, gaps: 0, dropped: 0};
         const waiting = binding.tool === 'claude' && await permissionWaiting(binding.session_id, home, budget);
-        outcomes[i] = {ok: true, session, binding, fact, waiting, pending, result, agents};
+        outcomes[i] = {ok: true, session, workspace, binding, old: prevRead, dirMtime, pendingForks, fact, waiting, pending, result, agents, project};
       } catch { outcomes[i] = {ok: false}; }
     }
   };
   await Promise.all(Array.from({length: Math.min(4, list.length)}, worker));
-  let gaps = 0, unavailable = 0, dropped = 0, pendingRemaining = 100;
+  const okItems = outcomes.filter(item => item?.ok), now = options.now ?? Date.now();
+  const checkOwners = okItems.length ? await readCheckOwners(home, now) : new Map();
+  const agyChildren = await discoverAgyChildren(agyHome, checkOwners, okItems, RECENT, now, options.loadSqlite);
+  const procScan = await observeChildProcesses(okItems, checkOwners, previous, {runPs: options.runPs, readArgv: options.readArgv, signal: options.signal, uid: options.uid, now});
+  let gaps = Number(procScan.gap), unavailable = 0, dropped = 0, pendingRemaining = 100;
   for (const item of outcomes) {
+    if (item?.skip) continue;
     if (!item?.ok) { unavailable++; continue; }
-    const {session, binding, fact, waiting, pending, result, agents} = item;
-    facts[session.id] = {nativeId: binding.session_id, model: fact.model || '', turn: waiting ? 'approval' : turnWord(fact, pending.size > 0)};
+    const {session, binding, old, dirMtime, pendingForks, fact, waiting, pending, result, agents, project} = item;
+    const extra = await readAgyChildren(agyChildren.get(binding.session_id), join(agyHome, 'brain'), old?.agents, readNativeFile, project, budget);
+    Object.assign(agents.cursors, extra.cursors);
+    const procEvents = procScan.eventsBySid.get(binding.session_id) || [], procs = procScan.procsBySid.get(binding.session_id) || {};
+    facts[session.id] = {nativeId: binding.session_id, model: fact.model || '', mode: validMode(fact.mode), ...(validStart(fact.startedAt) ? {startedAt: fact.startedAt} : {}), turn: waiting ? 'approval' : turnWord(fact, pending.size > 0 || Object.keys(procs).length > 0), ...validTodo(fact)};
     const retained = pendingRemaining === 0 ? [] : [...pending].slice(-pendingRemaining);
     dropped += Math.max(0, pending.size - retained.length); pendingRemaining -= retained.length;
-    cursors[binding.session_id] = {...result.cursor, pending: retained, agents: agents.cursors, facts: fact}; events.push(...result.events, ...agents.events);
-    gaps += Number(result.gap) + agents.gaps; dropped += result.dropped + agents.dropped;
+    cursors[binding.session_id] = {...result.cursor, ...(dirMtime !== undefined ? {dirMtime} : {}), ...(pendingForks?.length ? {pendingForks} : {}), pending: retained, agents: agents.cursors, procs, facts: fact};
+    events.push(...result.events, ...agents.events, ...extra.events, ...procEvents);
+    gaps += Number(result.gap) + agents.gaps + extra.gaps; dropped += result.dropped + agents.dropped + extra.dropped;
   }
   return {events, cursors, facts, coverage: {gaps, unavailable, dropped,
     bytesRead: initial - budget.remaining, supported: 'Typed native events only; arbitrary shell effects unavailable'}};
