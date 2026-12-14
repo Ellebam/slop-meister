@@ -1,0 +1,5 @@
+- Parity. Every change reaches both tools equally (identical text by default). Declare tool-specific blocks only inside skill bodies with `TOOL:claude` / `TOOL:codex` and `/TOOL`, plus `TOOL` and `FILL:<point>` placeholders (`docs/plot-shape.md` shows the exact double-brace syntax). Never add new placeholders or single-tool mechanisms. Keep the global source unnamed as a client instruction file.
+- Wrap any `@` token in backticks in the global source (Claude treats bare `@` as an import).
+- Rule growth. Any new or tighter rule that can block or slow a routine command needs operator approval on the board first, naming the incident and blocked command. Loosening needs no question.
+- Writing style. English, no em dashes, no mid-sentence semicolons, no colon-label openers, one paragraph per source line.
+- Ordinary checkouts symlink `.claude/skills` and `.agents/skills` into `dist/`. Launcher workspaces get fixed copies so `/sow` and `$sow` stay pinned.
