@@ -1,0 +1,164 @@
+name: slop
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: 4
+  RUST_TEST_THREADS: 4
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          cat > deny.toml <<'POLICY'
+          [licenses]
+          allow = ["MIT", "Apache-2.0", "ISC", "BSD-3-Clause", "Unicode-3.0", "Zlib", "CDLA-Permissive-2.0"]
+          POLICY
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+        with:
+          arguments: --all-features --locked
+          command: check
+          command-arguments: advisories licenses
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind the merge tree to the reviewed candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          HEAD_COMMIT: ${{ github.event.pull_request.head.sha }}
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = "$BASE_COMMIT"
+          test "$(git rev-parse HEAD^2)" = "$HEAD_COMMIT"
+          git diff --exit-code --quiet "$HEAD_COMMIT" HEAD
+      - run: rustup target add "$TARGET"
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo run --locked -p xtask -- graph
+      - run: cargo run --locked -p xtask -- assets
+      - run: cargo test --locked --workspace
+      - name: Build and run the native candidate
+        run: |
+          cargo build --locked --release --target "$TARGET" -p slop
+          cp "target/$TARGET/release/slop" "slop-$TARGET"
+          if [ "$RUNNER_OS" = Linux ]; then
+            ! readelf -l "slop-$TARGET" | grep INTERP || exit 1
+          fi
+          test "$(./slop-"$TARGET" --version)" = "slop 1.0.0"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: binary-${{ matrix.target }}
+          path: slop-${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 7
+
+  attest:
+    needs: [dependencies, build]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'Ellebam/slop-meister'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-unknown-linux-musl]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: binary-${{ matrix.target }}
+          path: stage
+      - name: Calculate the digest without running the binary
+        working-directory: stage
+        run: sha256sum slop-${{ matrix.target }} > SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        id: provenance
+        with:
+          subject-path: stage/slop-${{ matrix.target }}
+          create-storage-record: false
+      - run: cp "$BUNDLE" stage/bundle.json
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-${{ matrix.target }}
+          path: stage/
+          if-no-files-found: error
+          retention-days: 7
+
+  install:
+    needs: attest
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            other: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            other: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: candidate-*
+      - name: Verify the build identity and refuse mismatches before switching
+        shell: bash
+        env:
+          PR: ${{ github.event.number }}
+          TARGET: ${{ matrix.target }}
+          OTHER: ${{ matrix.other }}
+        run: |
+          cargo build --locked -p xtask
+          root=$(mktemp -d)
+          stage="candidate-$TARGET"
+          hash=$(cut -d' ' -f1 "$stage/SHA256SUMS")
+          verify_install() {
+            target/debug/xtask install "$stage" "$root" "$1" "$2" "$PR"
+          }
+          verify_install "$hash" "$GITHUB_SHA"
+          test "$("$root/current/slop" --version)" = "slop 1.0.0"
+          assert_refused() {
+            if verify_install "$1" "$2" 2>failure.log; then exit 1; fi
+            grep -F "$3" failure.log
+            test "$(readlink "$root/current")" = "releases/$hash"
+            test ! -L "$root/previous"
+            test "$(ls -A "$root/releases")" = "$hash"
+            test "$(shasum -a 256 "$root/current/slop" | cut -d' ' -f1)" = "$hash"
+          }
+          assert_refused "$(printf '%064d' 0)" "$GITHUB_SHA" 'digest mismatch'
+          assert_refused "$hash" "$(printf '%040d' 0)" 'attestation refused'
+          cp "candidate-$OTHER/bundle.json" "$stage/bundle.json"
+          assert_refused "$hash" "$GITHUB_SHA" 'attestation refused'
