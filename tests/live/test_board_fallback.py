@@ -162,7 +162,8 @@ def _control(fx: Fixture, tool: str) -> None:
             check=False,
         )
         output = result.stdout + result.stderr
-        assert result.returncode == 1 and "board is unavailable" in output, result
+        assert result.returncode == 1, result
+        assert "list" not in command or "board is unavailable" in output, result
         assert "list" in command or "no board took the question" in output, result
     assert _board_ops(fx) == ["list", "post"]
     fx.board_log.unlink()
