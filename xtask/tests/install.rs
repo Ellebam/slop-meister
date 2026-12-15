@@ -37,7 +37,13 @@ shift 2
         hash
     };
     let run = |hash: &str, rev: &str| {
-        Command::new(env!("CARGO_BIN_EXE_xtask"))
+        Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"umask 0002 && exec "$@""#,
+                "sh",
+                env!("CARGO_BIN_EXE_xtask"),
+            ])
             .env_clear()
             .env("PATH", dir.path())
             .arg("install")
@@ -50,6 +56,13 @@ shift 2
     let good = "a".repeat(40);
     let first = stage(b"first");
     assert!(run(&first, &good).status.success());
+    assert!(run(&first, &good).status.success());
+    for path in [root.join("releases"), root.join("current")] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
     let second = stage(b"second");
     for (out, reason) in [
         (run(&first, &good), "digest mismatch"),

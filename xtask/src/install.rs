@@ -2,7 +2,7 @@ use crate::Result;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 
@@ -66,9 +66,9 @@ pub fn install(args: &[String]) -> Result<()> {
     let root = Path::new(root);
     let uid = rustix::process::getuid().as_raw();
     owned_directory(root, uid)?;
-    let incoming = tempfile::Builder::new()
-        .prefix(".verify-")
-        .tempdir_in(root)?;
+    let mut staging = tempfile::Builder::new();
+    staging.permissions(Permissions::from_mode(0o700));
+    let incoming = staging.prefix(".verify-").tempdir_in(root)?;
     let binary = incoming.path().join("slop");
     let list = source.join("SHA256SUMS");
     let artifact = source.join(format!("slop-{platform}"));
@@ -112,7 +112,7 @@ pub fn install(args: &[String]) -> Result<()> {
     fs::set_permissions(&binary, Permissions::from_mode(0o755))?;
     let releases = root.join("releases");
     if !releases.try_exists()? {
-        fs::create_dir(&releases)?;
+        fs::DirBuilder::new().mode(0o700).create(&releases)?;
     }
     owned_directory(&releases, uid)?;
     let directory = releases.join(expected);
@@ -152,7 +152,7 @@ pub fn install(args: &[String]) -> Result<()> {
     }
     let next = Path::new("releases").join(expected);
     if old.as_ref() != Some(&next) {
-        let links = tempfile::tempdir_in(root)?;
+        let links = staging.tempdir_in(root)?;
         if let Some(old) = old {
             symlink(old, links.path().join("previous"))?;
             fs::rename(links.path().join("previous"), previous)?;
