@@ -246,6 +246,35 @@ fn process_caps_both_streams_and_times_out_a_group_holding_pipes() {
 }
 
 #[test]
+fn timeout_retains_output_after_group_exit() {
+    use std::os::unix::process::CommandExt;
+
+    if std::env::var_os("SLOP_PIPE_TEST_CHILD").is_some() {
+        // Keep a pipe open past the deadline without keeping the original group alive.
+        drop(
+            Command::new("/bin/sleep")
+                .arg("1")
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+        );
+        eprintln!("ready");
+        return;
+    }
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "timeout_retains_output_after_group_exit",
+            "--nocapture",
+        ])
+        .env("SLOP_PIPE_TEST_CHILD", "1");
+    let timed = process::run(&mut command, Duration::from_millis(400), 4096).unwrap();
+    assert_eq!(timed.code, 124);
+    assert_eq!(timed.stderr, b"ready\n");
+}
+
+#[test]
 fn descendant_cannot_keep_a_pipe_open_after_leader_exit() {
     let dir = tempdir().unwrap();
     let marker = dir.path().join("late");

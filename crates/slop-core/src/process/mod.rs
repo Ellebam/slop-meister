@@ -84,11 +84,14 @@ pub fn run(command: &mut Command, timeout: Duration, limit: usize) -> io::Result
             if killed.is_err() {
                 let _ = child.kill();
             }
-            child.wait()?;
-            // macOS may report EPERM for an already exited group. Preserve the read error.
+            let done = child.wait()?;
             status?;
+            // macOS may report EPERM while the leader is finishing a normal exit.
             if let Err(e) = killed
                 && e != rustix::io::Errno::SRCH
+                && !(cfg!(target_os = "macos")
+                    && e == rustix::io::Errno::PERM
+                    && done.code().is_some())
             {
                 return Err(e.into());
             }
