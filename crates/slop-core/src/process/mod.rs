@@ -81,17 +81,13 @@ pub fn run(command: &mut Command, timeout: Duration, limit: usize) -> io::Result
         }
         _ => {
             let killed = kill_process_group(group, Signal::KILL);
-            if killed.is_err() {
-                let _ = child.kill();
-            }
-            let done = child.wait()?;
+            let fallback = killed.is_err() && child.kill().is_ok();
+            child.wait()?;
             status?;
-            // macOS may report EPERM while the leader is finishing a normal exit.
+            // macOS may report EPERM for a group with only an unreaped leader.
             if let Err(e) = killed
                 && e != rustix::io::Errno::SRCH
-                && !(cfg!(target_os = "macos")
-                    && e == rustix::io::Errno::PERM
-                    && done.code().is_some())
+                && !(cfg!(target_os = "macos") && e == rustix::io::Errno::PERM && fallback)
             {
                 return Err(e.into());
             }

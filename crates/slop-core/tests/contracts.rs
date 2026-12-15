@@ -249,7 +249,7 @@ fn process_caps_both_streams_and_times_out_a_group_holding_pipes() {
 fn timeout_retains_output_after_group_exit() {
     use std::os::unix::process::CommandExt;
 
-    if std::env::var_os("SLOP_PIPE_TEST_CHILD").is_some() {
+    if let Ok(mode) = std::env::var("SLOP_PIPE_TEST_CHILD") {
         // Keep a pipe open past the deadline without keeping the original group alive.
         drop(
             Command::new("/bin/sleep")
@@ -259,19 +259,25 @@ fn timeout_retains_output_after_group_exit() {
                 .unwrap(),
         );
         eprintln!("ready");
+        if mode == "signal" {
+            rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM)
+                .unwrap();
+        }
         return;
     }
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command
-        .args([
-            "--exact",
-            "timeout_retains_output_after_group_exit",
-            "--nocapture",
-        ])
-        .env("SLOP_PIPE_TEST_CHILD", "1");
-    let timed = process::run(&mut command, Duration::from_millis(400), 4096).unwrap();
-    assert_eq!(timed.code, 124);
-    assert_eq!(timed.stderr, b"ready\n");
+    for mode in ["normal", "signal"] {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "timeout_retains_output_after_group_exit",
+                "--nocapture",
+            ])
+            .env("SLOP_PIPE_TEST_CHILD", mode);
+        let timed = process::run(&mut command, Duration::from_millis(400), 4096).unwrap();
+        assert_eq!(timed.code, 124);
+        assert_eq!(timed.stderr, b"ready\n");
+    }
 }
 
 #[test]
