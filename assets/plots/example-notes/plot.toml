@@ -1,0 +1,13 @@
+[plot]
+base = "freeform"
+
+[target]
+tasks = "vault"
+light_tier = "on"
+
+[target.repository]
+commit = "deny"
+default = "~/dev/example-notes"
+
+[slots]
+none = true

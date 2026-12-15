@@ -1,0 +1,20 @@
+[package]
+name = "slop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+slop-core.workspace = true
+slop-transcripts.workspace = true
+slop-policy.workspace = true
+slop-secrets.workspace = true
+slop-cellar.workspace = true
+slop-spine.workspace = true
+slop-session.workspace = true
+slop-setup.workspace = true
+slop-serve.workspace = true
+slop-tools.workspace = true
+clap.workspace = true
+serde_json.workspace = true

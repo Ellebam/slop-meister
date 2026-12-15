@@ -4,6 +4,8 @@ Select tests by [Test purpose](../src/skills/implement/SKILL.md#test-purpose). U
 
 Test paths name their layer and subsystem. Names describe stable behavior and the failure prevented. Follow [contributor setup](../CONTRIBUTING.md#set-up), including the Node or Orca runtime requirement for portable browser tests.
 
+Run the [Rust candidate checks](../CONTRIBUTING.md#rust-candidate) separately. The graph check compares resolved workspace dependencies with the allowed edges. The asset check names missing, changed and extra files. The local installer test uses a stand-in verifier. The Rust workflow verifies real signed bundles on both platforms and rejects a different digest, revision or binary.
+
 ## Which command
 
 | Need | Command | What runs |

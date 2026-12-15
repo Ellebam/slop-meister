@@ -1,0 +1,13 @@
+[package]
+name = "slop-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+slop-core.workspace = true
+slop-transcripts.workspace = true
+slop-policy.workspace = true
+slop-spine.workspace = true
+slop-cellar.workspace = true

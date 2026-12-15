@@ -1,0 +1,66 @@
+{
+  "settings": {
+    "telemetry": {"optedIn": false},
+    "agentStatusHooksEnabled": true,
+    "agentDefaultArgs": {
+      "aider": "",
+      "amp": "",
+      "ante": "",
+      "antigravity": "",
+      "autohand": "",
+      "claude": "",
+      "claude-agent-teams": "",
+      "cline": "",
+      "codebuddy": "",
+      "codex": "",
+      "command-code": "",
+      "continue": "",
+      "copilot": "",
+      "crush": "",
+      "cursor": "",
+      "devin": "",
+      "droid": "",
+      "grok": "",
+      "hermes": "",
+      "kimi": "",
+      "kiro": "",
+      "mistral-vibe": "",
+      "muse": "",
+      "openclaude": "",
+      "qoder": "",
+      "qoder-cn": "",
+      "qwen-code": "",
+      "rovo": "",
+      "trae": "",
+      "zcode": ""
+    },
+    "experimentalAgentHibernation": false,
+    "notifications": {"enabled": true, "agentTaskComplete": true},
+    "terminalQuickCommands": [
+      {
+        "id": "slopmeister-phone-claude",
+        "label": "Claude dispatcher",
+        "scope": {"type": "global"},
+        "action": "terminal-command",
+        "command": "/bin/zsh -lc 'cd \"$HOME/.slopmeister/checkout\" && task dispatch -- claude --host-name'",
+        "appendEnter": true
+      },
+      {
+        "id": "slopmeister-phone-codex",
+        "label": "Codex dispatcher",
+        "scope": {"type": "global"},
+        "action": "terminal-command",
+        "command": "/bin/zsh -lc 'cd \"$HOME/.slopmeister/checkout\" && env CODEX_HOME=\"$HOME/.codex\" task dispatch -- codex --host-name'",
+        "appendEnter": true
+      },
+      {
+        "id": "slopmeister-claude-sign-in",
+        "label": "Claude sign-in",
+        "scope": {"type": "global"},
+        "action": "terminal-command",
+        "command": "claude auth login --claudeai",
+        "appendEnter": true
+      }
+    ]
+  }
+}

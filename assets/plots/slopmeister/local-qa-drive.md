@@ -1,0 +1,1 @@
+Run `bin/slopmeister render`, read every changed file under `dist/` (reading changed plots or procedures top to bottom as a session would), run `task home:diff`, then run applicable checks in Local gates here. Exercise changed launcher scripts from the repo root against a scratch target. Run `task home:install` only when the operator asks.
