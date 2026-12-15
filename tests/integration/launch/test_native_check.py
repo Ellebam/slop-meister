@@ -1,5 +1,6 @@
 """The launch preflight starts the delivered write tools the way the worker's client will."""
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -178,13 +179,18 @@ sys.stdin.read() if "--exit-on-close" in sys.argv else time.sleep(60)
 def _gone(group: int) -> bool:
     """The killed tool server stays a group member until its new parent reaps it."""
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
+    while True:
         try:
             os.killpg(group, 0)
         except ProcessLookupError:
             return True
+        except PermissionError as error:
+            if error.errno != errno.EPERM or time.monotonic() >= deadline:
+                raise
+        else:
+            if time.monotonic() >= deadline:
+                return False
         time.sleep(0.05)
-    return False
 
 
 def _group(tmp_path: Path, *argv: str) -> tuple[list[str], Launch]:
@@ -210,6 +216,23 @@ def test_failed_selector_setup_stops_the_started_client(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="no selector"):
         native_check.Client(*_group(tmp_path))
     assert started[0].returncode == -signal.SIGKILL and _gone(started[0].pid)
+
+
+def test_cleanup_accepts_eperm_only_after_the_client_exits(tmp_path, monkeypatch):
+    """macOS can deny a group signal when only the unreaped client remains."""
+    launch = _launch(tmp_path, monkeypatch, "codex")
+    client = native_check.Client([str(launch.codex_bin)], launch)
+
+    def denied(pid, sig):
+        raise PermissionError(errno.EPERM, "group signal denied")
+
+    monkeypatch.setattr(os, "killpg", denied)
+    try:
+        with pytest.raises(PermissionError, match="group signal denied"):
+            client.stop(0)
+    finally:
+        client.close()
+    assert client.process.returncode == 0
 
 
 def test_cleanup_stops_the_tool_servers_before_it_reaps_the_client(tmp_path, monkeypatch):

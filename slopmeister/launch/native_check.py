@@ -7,6 +7,7 @@ the client's own integration protocol, without a model call, finds that before a
 from __future__ import annotations
 
 from contextlib import suppress
+import errno
 import json
 import os
 import selectors
@@ -50,6 +51,7 @@ class Client:
         )
         try:
             self.poll = selectors.DefaultSelector()
+            assert self.process.stdout is not None
             self.poll.register(self.process.stdout, selectors.EVENT_READ)
         except BaseException:
             self.stop(0)
@@ -57,10 +59,12 @@ class Client:
         self.pending = b""
 
     def send(self, message: dict) -> None:
+        assert self.process.stdin is not None
         self.process.stdin.write((json.dumps(message) + "\n").encode())
         self.process.stdin.flush()
 
     def ask(self, message: dict, matches) -> dict:
+        assert self.process.stdout is not None
         self.send(message)
         # One read can carry several lines, so lines are split here rather than by a buffered
         # reader whose leftovers the selector cannot see.
@@ -89,6 +93,7 @@ class Client:
 
     def close(self) -> None:
         self.poll.close()
+        assert self.process.stdin is not None
         with suppress(OSError):
             self.process.stdin.close()
         self.stop(EXIT_WAIT)
@@ -100,8 +105,14 @@ class Client:
         flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
         while time.monotonic() < end and os.waitid(os.P_PID, pid, flags) is None:
             time.sleep(EXIT_POLL)
-        with suppress(ProcessLookupError):
+        try:
             os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError as error:
+            # macOS can return EPERM when only the unreaped leader remains.
+            if error.errno != errno.EPERM or os.waitid(os.P_PID, pid, flags) is None:
+                raise
         self.process.wait()
 
 
