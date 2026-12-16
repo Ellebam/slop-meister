@@ -104,6 +104,9 @@ fn main() -> ExitCode {
     if let Some(name) = alias {
         args.insert(1, name.into());
     }
+    if let Some(code) = slop_cellar::api::run(&args[1..]) {
+        return code;
+    }
     if args.get(1).is_some_and(|a| a == "--json")
         && args.get(2).is_some_and(|a| a == "op" || a == "action")
     {

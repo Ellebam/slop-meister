@@ -1,0 +1,366 @@
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Output},
+};
+use tempfile::{TempDir, tempdir};
+
+struct Home(TempDir);
+fn checked(out: Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+// Run the real command handler with a private environment even under parallel cargo test.
+#[test]
+fn command() {
+    let Some(raw) = std::env::var_os("CELLAR_TEST_ARGS") else {
+        return;
+    };
+    let args: Vec<String> = serde_json::from_str(raw.to_str().unwrap()).unwrap();
+    let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
+    let expected = std::env::var("CELLAR_EXPECTED")
+        .unwrap()
+        .parse::<u8>()
+        .unwrap();
+    assert_eq!(slop_cellar::api::run(&args), Some(ExitCode::from(expected)));
+}
+
+impl Home {
+    fn new() -> Self {
+        Self(tempdir().unwrap())
+    }
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+    fn root(&self) -> PathBuf {
+        self.path().join(".slop/cellar")
+    }
+    fn dir(&self) -> PathBuf {
+        self.path().join(".local/share/slop/cellar.git")
+    }
+    fn tool(&self, prog: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut c = Command::new(prog);
+        c.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        for who in ["AUTHOR", "COMMITTER"] {
+            for (key, value) in [
+                ("NAME", "Test"),
+                ("EMAIL", "test@example.invalid"),
+                ("DATE", "2025-01-02T03:04:05Z"),
+            ] {
+                c.env(format!("GIT_{who}_{key}"), value);
+            }
+        }
+        c
+    }
+    fn call(&self, args: &[&str], code: u8) -> Command {
+        let mut c = self.tool(std::env::current_exe().unwrap());
+        c.args(["--exact", "command", "--nocapture"])
+            .env(
+                "CELLAR_TEST_ARGS",
+                serde_json::to_string(&[&["cellar"][..], args].concat()).unwrap(),
+            )
+            .env("CELLAR_EXPECTED", code.to_string());
+        c
+    }
+    fn expect(&self, args: &[&str], code: u8) -> String {
+        checked(self.call(args, code).output().unwrap())
+    }
+    fn run(&self, args: &[&str]) -> String {
+        self.expect(args, 0)
+    }
+    fn git(&self, args: &[&str]) -> String {
+        checked(
+            self.tool("git")
+                .current_dir(self.root())
+                .arg("--git-dir")
+                .arg(self.dir())
+                .arg("--work-tree")
+                .arg(self.root())
+                .args(args)
+                .output()
+                .unwrap(),
+        )
+    }
+    fn note(&self, name: &str, s: &str) {
+        fs::write(self.root().join(name), s).unwrap()
+    }
+    fn commit(&self, name: &str, s: &str) {
+        self.note(name, s);
+        self.run(&["commit", "Save note", "--", name]);
+    }
+    fn config(&self, text: &str) {
+        let dir = self.path().join(".config/slop");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), text).unwrap();
+        fs::set_permissions(dir.join("config.toml"), fs::Permissions::from_mode(0o600)).unwrap()
+    }
+}
+#[test]
+fn python_history_and_literal_names() {
+    let a = Home::new();
+    let b = Home::new();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let python = |args: &[&str]| {
+        checked(
+            b.tool("sh")
+                .args(["-c", r#"umask 002; exec python3 "$@""#, "python3"])
+                .current_dir(&source)
+                .env("SLOPMEISTER_VAULT", b.root())
+                .env("VAULT_GIT_DIR", b.dir())
+                .env("VAULTGIT", source.join("plots/vault/bin/vaultgit"))
+                .env("SLOPMEISTER_VAULT_LOCKED", "1")
+                .args(["-B", "-m", "slopmeister.vault.runtime"])
+                .args(args)
+                .output()
+                .unwrap(),
+        )
+    };
+    for h in [&a, &b] {
+        fs::create_dir_all(h.root().join("_system")).unwrap();
+        h.note("_system/start.md", "hello");
+    }
+    a.run(&["init"]);
+    python(&["init"]);
+    assert_eq!(
+        fs::read(a.dir().join("info/exclude")).unwrap(),
+        fs::read(b.dir().join("info/exclude")).unwrap()
+    );
+    assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
+    for h in [&a, &b] {
+        h.note("other", "index");
+        h.git(&["add", "other"]);
+        h.note("other", "local");
+        h.note("*.md", "exact");
+        h.note("unrelated.md", "ignore");
+    }
+    a.expect(&["commit", "Save note", "*.md"], 2);
+    a.expect(&["commit", "Bad", "--", "../file"], 2);
+    a.expect(&["commit", "Bad", "--", "_system"], 2);
+    let args = ["commit", "Save note", "--", "*.md"];
+    a.run(&args);
+    python(&args);
+    assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
+    assert_eq!(a.git(&["show", ":other"]), "index");
+    assert_eq!(
+        a.git(&["status", "--porcelain"]),
+        "AM other\n?? unrelated.md"
+    );
+    let mode = |value| fs::set_permissions(b.dir(), fs::Permissions::from_mode(value)).unwrap();
+    mode(0o775);
+    b.note("next", "shared");
+    let save = ["commit", "Rust save", "--", "next"];
+    let result = b.call(&save, 1).output().unwrap();
+    assert!(String::from_utf8_lossy(&result.stderr).contains("chmod go-w"));
+    checked(result);
+    mode(0o755);
+    b.run(&save);
+    assert_eq!(b.git(&["show", "HEAD:next"]), "shared");
+}
+#[test]
+fn shared_lease_and_recovery() {
+    let a = Home::new();
+    a.run(&["init"]);
+    a.commit("test.md", "original");
+    let path = a.dir().join("slopmeister-coordination/commit.lock");
+    assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let guard = slop_cellar::api::acquire(&a.dir()).unwrap();
+    let busy = a
+        .tool("python3")
+        .arg("../../plots/vault/bin/vault-lock.py")
+        .arg("--git-dir")
+        .arg(a.dir())
+        .args(["--kind", "manual", "--", "slopmeister-vault"])
+        .output()
+        .unwrap();
+    assert_eq!(busy.status.code(), Some(75), "{busy:?}");
+    drop(guard);
+    let mut python = a.tool("python3").args(["-c", "import fcntl,sys; f=open(sys.argv[1]); fcntl.flock(f,fcntl.LOCK_EX); print('ready',flush=True); sys.stdin.read()"]).arg(&path).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut ready = String::new();
+    use std::io::BufRead;
+    std::io::BufReader::new(python.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert_eq!(ready, "ready\n");
+    a.note("test.md", "new");
+    checked(
+        a.call(&["commit", "test", "--", "test.md"], 75)
+            .env("SLOPMEISTER_VAULT_LOCKED", "1")
+            .output()
+            .unwrap(),
+    );
+    assert!(a.run(&["sweep", "--kind", "scheduled"]).contains("busy"));
+    assert_eq!(a.git(&["show", "HEAD:test.md"]), "original");
+    assert!(python.wait().unwrap().success());
+    a.run(&["sweep"]);
+    let bundle = a.dir().parent().unwrap().join("vault-history.bundle");
+    let b = Home::new();
+    b.run(&["init", "--from-bundle", bundle.to_str().unwrap()]);
+    assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
+    assert_eq!(fs::read(b.root().join("test.md")).unwrap(), b"new");
+    assert_eq!(b.git(&["remote"]), "");
+    let wrong = a.call(&["commit", "Mix folders", "--", "foreign"], 1);
+    b.note("foreign", "other");
+    checked({
+        let mut c = wrong;
+        c.env("SLOP_CELLAR", b.root()).output().unwrap()
+    });
+    assert_eq!(a.git(&["status", "--porcelain"]), "");
+    fs::remove_file(a.root().join("test.md")).unwrap();
+    a.note("other", "staged");
+    a.git(&["add", "other"]);
+    assert!(a.run(&["sweep"]).contains("deletion"));
+    assert_eq!(a.git(&["show", ":other"]), "staged");
+    assert_eq!(a.git(&["show", "HEAD:test.md"]), "new");
+}
+#[test]
+fn sync_two_hosts() {
+    let a = Home::new();
+    let b = Home::new();
+    let remote = tempdir().unwrap();
+    checked(
+        a.tool("git")
+            .args(["init", "--bare", "-b", "main"])
+            .arg(remote.path())
+            .output()
+            .unwrap(),
+    );
+    a.run(&["init"]);
+    a.run(&["sweep"]);
+    b.run(&[
+        "init",
+        "--from-bundle",
+        a.dir()
+            .parent()
+            .unwrap()
+            .join("vault-history.bundle")
+            .to_str()
+            .unwrap(),
+    ]);
+    for h in [&a, &b] {
+        h.git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
+    }
+    a.commit("one", "1");
+    a.run(&["sync"]);
+    b.run(&["sync"]);
+    assert_eq!(b.git(&["show", "HEAD:one"]), "1");
+    a.commit("two", "2");
+    b.commit("three", "3");
+    a.run(&["sync"]);
+    b.note("staged", "index");
+    b.git(&["add", "staged"]);
+    b.note("staged", "edited");
+    b.run(&["sync"]);
+    a.run(&["sync"]);
+    assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
+    assert_eq!(b.git(&["show", ":staged"]), "index");
+    assert_eq!(fs::read(b.root().join("staged")).unwrap(), b"edited");
+    assert_eq!(a.git(&["show", "HEAD:three"]), "3");
+    a.commit("one", "left");
+    b.commit("one", "right");
+    a.run(&["sync"]);
+    let old = b.git(&["rev-parse", "HEAD"]);
+    b.expect(&["sync"], 1);
+    assert_eq!(b.git(&["rev-parse", "HEAD"]), old);
+    assert_eq!(fs::read(b.root().join("one")).unwrap(), b"right");
+}
+
+mod drive;
+
+#[test]
+fn notes_and_read_only_tools() {
+    let a = Home::new();
+    a.run(&["init"]);
+    a.note("other.md", "# Sample topic\n");
+    a.note("index.md", "[[other#Sample topic]]\n");
+    a.run(&["lint"]);
+    a.note("index.md", "[[other#Absent]]\n");
+    a.expect(&["lint"], 1);
+    a.expect(&["lint", "--area", "../other"], 2);
+    fs::create_dir(a.root().join("To-Do")).unwrap();
+    let tasks = "## Active\n- [ ] pending 📅 2020-01-01\n- [x] complete\n  detail\n## Done\n";
+    a.note("To-Do/demo.md", tasks);
+    a.run(&["todos", "--today", "2026-01-02"]);
+    let read = || fs::read_to_string(a.root().join("To-Do/demo.md")).unwrap();
+    assert_eq!(read(), tasks);
+    a.run(&[
+        "todos",
+        "--today",
+        "2026-01-02",
+        "--apply",
+        "--add",
+        "demo: new",
+    ]);
+    assert!(read().contains("pending 📅 2026-01-02\n## Done\n- [x] complete\n  detail"));
+    fs::create_dir_all(a.root().join("fields/demo/check")).unwrap();
+    a.note("fields/_INDEX.md", "## Engagements\n| Sample | sample |\n");
+    a.note("fields/demo/check/set.md","| id | field | kind | question | expect | reject | sources |\n|1|demo|one|Where?|here||other.md#Sample topic|\n");
+    a.run(&["questions", "check", "--set", "fields/demo/check/set.md"]);
+    a.expect(&["obsidian", "--", "delete"], 2);
+    let fake = a.path().join("obsidian");
+    fs::write(&fake, "#!/bin/sh\necho \"$@\"\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        checked(
+            a.call(&["obsidian", "--", "search", "--json"], 0)
+                .env("PATH", a.path())
+                .output()
+                .unwrap()
+        )
+        .contains("search --json")
+    );
+}
+
+#[test]
+fn keep_older_history_after_rebuild() {
+    let a = Home::new();
+    let b = Home::new();
+    a.run(&["init"]);
+    a.commit("old", "irreplaceable");
+    a.run(&["sweep"]);
+    b.run(&["init"]);
+    let bundle = |h: &Home| h.dir().parent().unwrap().join("vault-history.bundle");
+    let original = fs::read(bundle(&a)).unwrap();
+    let dest = bundle(&b);
+    fs::write(&dest, &original).unwrap();
+    fs::File::open(&dest)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let out = b.call(&["sweep"], 1).output().unwrap();
+    assert_eq!(fs::read(dest).unwrap(), original);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("older history kept"),
+        "{out:?}"
+    );
+    checked(out);
+}
+
+#[test]
+fn named_writes_reject_git_metadata_before_staging() {
+    let h = Home::new();
+    h.run(&["init"]);
+    let old = h.git(&["rev-parse", "HEAD"]);
+    h.config("[cellar]\nsync='drive'\nalias='test'\n");
+    for path in [".gitmodules", "_system/.GitModules", "_system/.git/info"] {
+        h.expect(&["adopt", "--", path], 2);
+        if !path.ends_with("/info") {
+            h.note(path, "metadata");
+        }
+        h.expect(&["commit", "Reject", "--", path], 2);
+    }
+    assert_eq!(h.git(&["rev-parse", "HEAD"]), old);
+    assert!(h.git(&["diff", "--cached", "--name-only"]).is_empty());
+}

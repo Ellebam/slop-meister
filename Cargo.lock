@@ -923,7 +923,11 @@ dependencies = [
 name = "slop-cellar"
 version = "1.0.0"
 dependencies = [
+ "regex",
+ "rustix",
+ "serde_json",
  "slop-core",
+ "tempfile",
 ]
 
 [[package]]

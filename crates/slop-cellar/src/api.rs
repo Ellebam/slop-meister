@@ -1,14 +1,122 @@
-use slop_core::api::{Unavailable, doctor::Check, units::Unit};
-use std::path::Path;
-
 pub use crate::COMMANDS;
-pub const CHECKS: &[Check] = &[];
-pub const UNITS: &[Unit] = &[];
+use crate::repo::{self, Error};
+use slop_core::api::{Unavailable, doctor::Check, units::Unit};
+use slop_core::{
+    doctor::Status,
+    hosts::Part,
+    units::{Account, Schedule},
+};
+use std::{ffi::OsString, path::Path, process::ExitCode};
+pub const CHECKS: &[Check] = &[Check {
+    name: "cellar-history",
+    run: |paths| {
+        let Ok(r) = repo::Repo::load(paths) else {
+            return Status::Problem("invalid cellar settings");
+        };
+        if !r.dir.is_dir() {
+            return Status::Disabled;
+        }
+        if crate::bundle::path(&r)
+            .ok()
+            .and_then(|p| p.symlink_metadata().ok())
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age.as_secs() <= 2 * 86400)
+        {
+            Status::Healthy
+        } else {
+            Status::Problem("missing or stale cellar bundle")
+        }
+    },
+}];
+pub const UNITS: &[Unit] = &[
+    Unit {
+        name: "slop-cellar",
+        args: &["cellar", "sweep", "--kind", "scheduled"],
+        part: Part::AgentHosts,
+        feature: "core",
+        account: Account::Agent,
+        schedule: Schedule::Daily(&[8, 20]),
+    },
+    #[cfg(target_os = "linux")]
+    Unit {
+        name: "slop-drive-cellar",
+        args: &["cellar", "drive-sync"],
+        part: Part::AgentHosts,
+        feature: "drive_sync",
+        account: Account::Agent,
+        schedule: Schedule::EverySeconds(300),
+    },
+];
 
 pub struct Lease {
     _lock: slop_core::api::lock::Lock,
 }
 
-pub fn acquire(_root: &Path) -> Result<Lease, Unavailable> {
-    Err(Unavailable)
+/// The root is the external Git directory shared by all writers.
+pub fn acquire(root: &Path) -> Result<Lease, Unavailable> {
+    crate::lease::lock(root)
+        .map(|_lock| Lease { _lock })
+        .map_err(|_| Unavailable)
+}
+
+// Preserve the literal -- boundary and provider flags before clap consumes them.
+pub fn run(argv: &[OsString]) -> Option<ExitCode> {
+    let mut args = argv
+        .iter()
+        .map(|a| a.to_str().unwrap_or_default())
+        .collect::<Vec<_>>();
+    let mut json = args.first() == Some(&"--json");
+    if json {
+        args.remove(0);
+    }
+    if args.first() != Some(&"cellar") || args.len() < 2 {
+        return None;
+    }
+    args.remove(0);
+    let mut literal = false;
+    args.retain(|a| {
+        if *a == "--" {
+            literal = true
+        }
+        if !literal && *a == "--json" {
+            json = true;
+            false
+        } else {
+            true
+        }
+    });
+    if args
+        .iter()
+        .take_while(|a| **a != "--")
+        .any(|a| matches!(*a, "--help" | "-h"))
+        || args.is_empty()
+    {
+        return None;
+    }
+    if args[0] == "obsidian" {
+        return Some(ExitCode::from(crate::obsidian::run(&args[1..])));
+    }
+    let result = if argv.iter().any(|a| a.to_str().is_none()) {
+        Err(Error(2, "expected UTF-8".into()))
+    } else {
+        repo::dispatch(args[0], &args[1..])
+    };
+    let (code, text) = match result {
+        Ok(s) => (0, s),
+        Err(Error(c, s)) => (c, s),
+    };
+    if json {
+        let key = if code == 0 { "result" } else { "error" };
+        println!(
+            "{}",
+            serde_json::json!({"v":1,"ok":code==0,"exit_code":code,(key):text})
+        );
+    } else if code == 0 {
+        print!("{text}")
+    } else {
+        eprintln!("{text}")
+    }
+    Some(ExitCode::from(code))
 }
