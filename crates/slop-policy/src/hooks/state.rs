@@ -228,6 +228,7 @@ fn launch(watch: &Observer) -> Option<()> {
     // The observer owns its own process group and no client pipe. It exits when the waiting
     // process ends, the signal changes, or the last outstanding call is rejected.
     let _reader = Command::new(env::current_exe().ok()?)
+        .arg0("slop")
         .args(["hook", "state", "observe"])
         .process_group(0)
         .stdin(input)
