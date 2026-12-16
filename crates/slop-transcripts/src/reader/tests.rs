@@ -1,0 +1,260 @@
+use crate::api::read;
+use std::fs;
+
+const CLAUDE: &str = concat!(
+    r#"{"type":"assistant","message":{"id":"m1","model":"sample","usage":{"input_tokens":11,"output_tokens":5,"cache_read_input_tokens":3,"cache_creation_input_tokens":2}}}"#,
+    "\n"
+);
+
+#[test]
+fn claude_record() {
+    let (_dir, path) = file(CLAUDE);
+    let batch = read(&path, &[], CLAUDE.len()).unwrap();
+    let u = batch.usage;
+    let counts = [u.input, u.output, u.cache_read, u.cache_write];
+    assert_eq!(counts, [Some(11), Some(5), Some(3), Some(2)]);
+    assert!(!batch.truncated);
+    println!("Claude {counts:?}");
+}
+
+fn file(data: impl AsRef<[u8]>) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("session.jsonl");
+    fs::write(&path, data).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn claude_stream_retry_append_and_rotation() {
+    let update = CLAUDE.replace(":5,", ":8,");
+    let other = CLAUDE.replace("m1", "m2");
+    let (_dir, path) = file(format!("{CLAUDE}{update}{other}"));
+    let first = read(&path, &[], CLAUDE.len() + 2).unwrap();
+    assert!(first.truncated);
+    assert_eq!(first.usage.output, Some(5));
+    assert_eq!(
+        read(&path, &[], CLAUDE.len() + 2).unwrap().cursor,
+        first.cursor
+    );
+    let next = read(&path, &first.cursor, 4096).unwrap();
+    assert_eq!((next.usage.input, next.usage.output), (Some(22), Some(13)));
+    assert_eq!(read(&path, &next.cursor, 0).unwrap().cursor, next.cursor);
+    fs::write(&path, CLAUDE).unwrap();
+    assert_eq!(
+        read(&path, &next.cursor, 4096).unwrap().usage.input,
+        Some(11)
+    );
+    assert!(read(&path, b"invalid", 4096).is_err());
+}
+
+#[test]
+fn claude_missing_zero_and_filters() {
+    let (_dir, path) = file(format!(
+        "{}{}{}{}",
+        CLAUDE.replace("sample", "<synthetic>"),
+        CLAUDE.replace("\"type\"", "\"isSidechain\":true,\"type\""),
+        CLAUDE
+            .replace("\"id\":\"m1\",", "")
+            .replace("\"type\"", "\"apiBlockIndex\":1,\"type\""),
+        "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n"
+    ));
+    let u = read(&path, &[], 4096).unwrap().usage;
+    assert_eq!((u.input, u.output), (Some(0), None));
+}
+
+const CODEX: &str = concat!(
+    r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":30,"output_tokens":9,"cached_input_tokens":4},"last_token_usage":{"input_tokens":30,"output_tokens":9,"total_tokens":39}}}}"#,
+    "\n"
+);
+const AGY: &str = concat!(
+    r#"{"type":"PLANNER_RESPONSE","step_index":0,"input_tokens":1000,"cache_read_tokens":2000,"output_tokens":100}"#,
+    "\n"
+);
+
+#[test]
+fn codex_and_orca_long_header_and_mirrored_totals() {
+    let header = format!(
+        "{{\"type\":\"session_meta\",\"payload\":{{\"cwd\":\"/work/demo\",\"instructions\":\"{}\"}}}}\n",
+        "x".repeat(65000)
+    );
+    let (dir, _) = file("");
+    for root in [".codex/sessions", ".orca/runtime/.codex/sessions"] {
+        let root = dir
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join(root)
+            .join("2026/12/16");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("rollout-example.jsonl");
+        fs::write(&path, format!("{header}{CODEX}{CODEX}")).unwrap();
+        let batch = read(&path, &[], usize::MAX).unwrap();
+        assert_eq!(
+            super::codex_workspace(&path, header.len()).unwrap(),
+            std::path::Path::new("/work/demo")
+        );
+        assert!(super::codex_workspace(&path, header.len() - 1).is_err());
+        let u = batch.usage;
+        assert_eq!(
+            (u.input, u.output, u.cache_read),
+            (Some(26), Some(9), Some(4))
+        );
+        assert!(!batch.truncated);
+        assert!(batch.cursor.len() < 1024);
+    }
+}
+
+#[test]
+fn agy_steps_survive_resume() {
+    let (_dir, path) = file(AGY.repeat(2));
+    let first = read(&path, &[], AGY.len()).unwrap();
+    let next = read(&path, &first.cursor, AGY.len()).unwrap();
+    let u = next.usage;
+    assert_eq!(
+        (u.input, u.output, u.cache_read),
+        (Some(1000), Some(100), Some(2000))
+    );
+    assert!(!next.truncated);
+}
+
+#[test]
+fn record_limit_and_one_over() {
+    let max = 1024 * 1024;
+    for extra in [0, 1] {
+        let data = format!(
+            "{}{}{}",
+            " ".repeat(max + extra + 1 - CLAUDE.len()),
+            CLAUDE,
+            CLAUDE.replace("m1", "m2")
+        );
+        let (_dir, path) = file(data);
+        let batch = read(&path, &[], usize::MAX).unwrap();
+        assert_eq!(batch.usage.input, Some(if extra == 0 { 22 } else { 11 }));
+        assert_eq!(batch.truncated, extra == 1);
+    }
+}
+
+#[test]
+fn pass_limit_and_one_over() {
+    let max = 8 * 1024 * 1024;
+    let line = format!("{}{}", " ".repeat(max / 8 - CLAUDE.len()), CLAUDE);
+    for extra in ["", "\n"] {
+        let (_dir, path) = file(line.repeat(8) + extra);
+        let batch = read(&path, &[], usize::MAX).unwrap();
+        assert_eq!(batch.truncated, !extra.is_empty());
+        assert_eq!(batch.usage.input, Some(11));
+        assert!(!read(&path, &batch.cursor, 1).unwrap().truncated);
+    }
+}
+
+#[test]
+fn no_links_parent_traversal_or_fifo() {
+    let (_dir, path) = file(CLAUDE);
+    let root = path.parent().unwrap();
+    std::os::unix::fs::symlink(&path, root.join("link")).unwrap();
+    std::os::unix::fs::symlink(root, root.join("dir")).unwrap();
+    fifo(&root.join("pipe"));
+    for bad in [
+        "link",
+        "dir/session.jsonl",
+        "pipe",
+        "dir/../session.jsonl",
+        ".",
+    ] {
+        assert!(read(&root.join(bad), &[], 1000).is_err());
+    }
+}
+
+#[test]
+fn tail_limit_and_one_over() {
+    let line = format!("{}{}", " ".repeat(512 * 1024 - CODEX.len()), CODEX);
+    let (_dir, path) = file(&line);
+    assert_eq!(
+        super::codex_tail(&path, usize::MAX).unwrap().input,
+        Some(26)
+    );
+    assert!(super::codex_tail(&path, line.len() - 1).is_err());
+    fs::write(&path, format!(" {line}")).unwrap();
+    assert!(super::codex_tail(&path, usize::MAX).is_err());
+    fs::write(&path, format!("{line}{CODEX}{{")).unwrap();
+    assert_eq!(
+        super::codex_tail(&path, usize::MAX).unwrap().output,
+        Some(9)
+    );
+}
+
+#[test]
+fn partial_prompt_and_context() {
+    use std::io::Write;
+    let first = CLAUDE.replace("sample", "private-canary");
+    let (_dir, path) = file(first.trim_end());
+    let partial = read(&path, &[], 4096).unwrap();
+    assert!(partial.truncated);
+    assert_eq!(partial.usage.input, None);
+    let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(f).unwrap();
+    let compact = r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":100,"postTokens":8}}"#;
+    writeln!(f, "{compact}").unwrap();
+    let r = super::report(&path, &partial.cursor, 4096).unwrap();
+    assert_eq!(
+        (r.requests, r.compactions, r.startup, r.peak, r.current),
+        (1, 1, Some(16), Some(100), Some(8))
+    );
+    assert!(!String::from_utf8_lossy(&r.batch.cursor).contains("private-canary"));
+}
+
+#[test]
+fn oversized_sparse_line_cannot_become_a_record_on_resume() {
+    use std::io::{Seek, SeekFrom, Write};
+    let (_dir, path) = file("");
+    let mut f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.seek(SeekFrom::Start(7 * (1024 * 1024 + 1))).unwrap();
+    f.write_all(format!("{CLAUDE}{}", CLAUDE.replace("m1", "m2")).as_bytes())
+        .unwrap();
+    let partial = read(&path, &[], 7 * (1024 * 1024 + 1)).unwrap();
+    assert!(partial.truncated);
+    let next = super::report(&path, &partial.cursor, usize::MAX).unwrap();
+    assert_eq!(next.requests, 1);
+    assert!(next.batch.truncated);
+    assert_eq!(next.batch.usage.input, Some(11));
+}
+
+mod sqlite;
+
+#[test]
+fn subagent_sidechain_and_untrusted_counts() {
+    let (dir, _) = file("");
+    let folder = dir.path().canonicalize().unwrap().join("subagents");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("agent-example.jsonl");
+    let row = CLAUDE.replace("\"type\"", "\"isSidechain\":true,\"type\"");
+    fs::write(&path, format!("bad\n{row}{row}")).unwrap();
+    let batch = read(&path, &[], 4096).unwrap();
+    assert!(batch.truncated);
+    assert_eq!(batch.usage.input, Some(11));
+    fs::write(
+        &path,
+        format!(
+            "{}{}",
+            CLAUDE,
+            CLAUDE
+                .replace("m1", "m2")
+                .replace(":11,", ":18446744073709551615,")
+        ),
+    )
+    .unwrap();
+    assert!(read(&path, &[], 4096).is_err());
+    fs::write(&path, CODEX.replace(":4}", ":40}")).unwrap();
+    assert!(read(&path, &[], 4096).is_err());
+}
+
+// rustix does not expose mkfifoat on macOS.
+fn fifo(path: &std::path::Path) {
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
