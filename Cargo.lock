@@ -1054,12 +1054,17 @@ dependencies = [
 name = "slop-tools"
 version = "1.0.0"
 dependencies = [
+ "base64",
  "clap",
+ "flate2",
  "regex",
  "rustix",
  "serde_json",
+ "sha2",
  "slop-core",
  "slop-secrets",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
