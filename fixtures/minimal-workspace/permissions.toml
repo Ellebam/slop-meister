@@ -1,0 +1,6 @@
+[repository]
+shipping = "deny"
+
+[commands]
+render = ["check"]
+check = ["kind", "skip", "report", "list", "inventory", "root", "mutate", "pr-text"]

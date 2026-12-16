@@ -1,0 +1,182 @@
+use super::*;
+use std::collections::BTreeSet;
+
+pub(super) fn dirs(path: &Path) -> io::Result<Vec<String>> {
+    if !path.try_exists()? {
+        return Ok(vec![]);
+    }
+    let mut names = vec![];
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| io::Error::other("non-UTF8 directory"))?;
+        if entry.file_type()?.is_dir() && !name.starts_with('.') {
+            names.push(name)
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn tool_body(text: &str, tool: &str, source: &Path) -> io::Result<String> {
+    let mut out = String::new();
+    let mut active = None;
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        let trimmed = line.trim_end_matches('\n');
+        let error = || {
+            io::Error::other(format!(
+                "{}:{}: invalid tool block",
+                source.display(),
+                i + 1
+            ))
+        };
+        if let Some(name) = trimmed
+            .strip_prefix("{{TOOL:")
+            .and_then(|s| s.strip_suffix("}}"))
+        {
+            if active.is_some() || !matches!(name, "claude" | "codex" | "agy" | "opencode") {
+                return Err(error());
+            }
+            active = Some(name);
+        } else if trimmed == "{{/TOOL}}" {
+            active.take().ok_or_else(error)?;
+        } else if active.is_none_or(|name| name == tool) {
+            out.push_str(line);
+        }
+    }
+    if active.is_some() {
+        return Err(io::Error::other(format!(
+            "{}: unclosed tool block",
+            source.display()
+        )));
+    }
+    Ok(out)
+}
+
+fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .find_map(|s| s.strip_prefix(key)?.strip_prefix(':').map(str::trim))
+}
+
+pub(super) fn skills(root: &Path, target: Option<&str>, out: &mut Output) -> io::Result<()> {
+    let shared = root.join("src/skills");
+    let (parent, base) = match target {
+        Some(t) => (
+            root.join("plots").join(t).join("skills"),
+            format!("targets/{t}/skills"),
+        ),
+        None => (shared.clone(), "skills".into()),
+    };
+    for name in dirs(&parent)? {
+        let dir = parent.join(&name);
+        let source = if target.is_some() && !dir.join("SKILL.md").is_file() {
+            shared.join(&name)
+        } else {
+            dir.clone()
+        };
+        let path = source.join("SKILL.md");
+        let text = fs::read_to_string(&path)?;
+        let (header, body) = text
+            .strip_prefix("---\n")
+            .and_then(|s| s.split_once("\n---\n"))
+            .ok_or_else(|| io::Error::other(format!("{}: invalid frontmatter", path.display())))?;
+        let meta = optional_text(&source.join("skill.meta.yaml"))?;
+        let mut payload = Tree::new();
+        read_tree(&source, &source, &mut payload)?;
+        if source != dir {
+            read_tree(&dir, &dir, &mut payload)?;
+        }
+        for &(tool, _, _) in out.clients {
+            let prefix = format!("{tool}/{base}/{name}");
+            let body = tool_body(body, tool, &path)?;
+            let rendered = if tool == "codex" {
+                let desc = field(&meta, "codex_description")
+                    .or_else(|| field(header, "description"))
+                    .unwrap_or_default();
+                let id = field(&meta, "codex_name").unwrap_or(&name);
+                let mut interface = String::new();
+                for key in ["display_name", "short_description", "default_prompt"] {
+                    if let Some(value) = field(&meta, &format!("codex_{key}")) {
+                        if interface.is_empty() {
+                            interface.push_str("interface:\n")
+                        }
+                        interface
+                            .push_str(&format!("  {key}: {}\n", serde_json::to_string(value)?));
+                    }
+                }
+                if field(header, "disable-model-invocation") == Some("true") {
+                    interface.push_str("policy:\n  allow_implicit_invocation: false\n")
+                }
+                if !interface.is_empty() {
+                    out.add(&format!("{prefix}/agents/openai.yaml"), interface)?;
+                }
+                format!(
+                    "---\nname: {id}\ndescription: {desc}\n---\n\n{}",
+                    body.trim_start_matches('\n')
+                )
+            } else {
+                format!("---\n{header}\n---\n{body}")
+            };
+            out.add(&format!("{prefix}/SKILL.md"), rendered)?;
+            for (file, value) in &payload {
+                if file == Path::new("SKILL.md")
+                    || file == Path::new("skill.meta.yaml")
+                    || file.components().any(|c| c.as_os_str() == "__pycache__")
+                {
+                    continue;
+                }
+                let dest = Path::new(&prefix).join(file);
+                if out.files.insert(dest, value.clone()).is_some() {
+                    return Err(io::Error::other("skill payload collision"));
+                }
+            }
+        }
+        if let Some(t) = target {
+            out.record("target-skill", &format!("{t}/{name}"), t)
+        } else {
+            out.record("skill", &name, "shared")
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn compose(plots: &Path, name: &str, depth: u8) -> io::Result<String> {
+    let dir = plots.join(name);
+    if depth > 2 || !safe_name(name) {
+        return Err(io::Error::other(format!(
+            "{}: invalid plot base",
+            dir.display()
+        )));
+    }
+    if dir.join("plot.md").is_file() {
+        return fs::read_to_string(dir.join("plot.md"));
+    }
+    let spec = table(&dir.join("plot.toml"))?;
+    let base = spec
+        .get("plot")
+        .and_then(|v| v.get("base"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| io::Error::other("missing plot base"))?;
+    let text = compose(plots, base, depth + 1)?;
+    let mut seen = BTreeSet::new();
+    let mut lines = vec![];
+    for line in text.lines() {
+        if let Some(key) = line
+            .strip_prefix("{{FILL:")
+            .and_then(|s| s.strip_suffix("}}"))
+        {
+            if !safe_name(key) || !seen.insert(key) {
+                return Err(io::Error::other("invalid plot marker"));
+            }
+            let fragment = fs::read_to_string(dir.join(format!("{key}.md")))?;
+            if !fragment.trim_end().is_empty() {
+                lines.push(fragment.trim_end().to_owned())
+            }
+        } else {
+            lines.push(line.to_owned())
+        }
+    }
+    Ok(format!("{}\n", lines.join("\n").trim_end_matches('\n')))
+}

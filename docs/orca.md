@@ -40,9 +40,15 @@ When you run `bin/slopmeister render`, Slopmeister compiles each job file into `
 ### Set up your bots in Orca
 
 1. Follow [Plots and bots](../src/skills/workstation/plots-and-bots.md). Pick plots first, then bots. Name the bot machine in the [hosts file](agent-hosts.md#the-hosts-file).
-2. Create missing bots in Orca. Home install waits until Orca creates each folder. If you installed first, repeat the selected install after creation. Link this checkout under **Bot settings → Skills**.
+2. Create missing bots in Orca. Home install waits until Orca creates each folder. If you installed first, repeat the selected install after creation. For the Python installer, link this checkout under **Bot settings → Skills**. The Rust candidate installs the links in each bot home.
 3. Render and install each job. [Save edits](../src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot) that exist only in Orca. Check each bot's job and plots in a new chat.
 4. Open the bot's chat and tell it which issues to tackle and which tool (`claude`, `codex`, or `agy`) to launch. Turn on [Hypergrowth](../src/skills/plot-session/hypergrowth.md) with `"hypergrowth on"` when you want the bot to settle routine plan answers and accept verified proof within your bounds.
+
+With the Rust candidate, run `slop render`, then `slop install --diff`. Review the paths and run `slop install`. Repeat after creating a bot. To select one bot, use `slop install --diff ".orca/bots/Build | Manager/skills"` and repeat without `--diff`. The default source is `dist/claude/skills`. Set `paths.skills` in `~/.config/slop/config.toml` to move it. Keep the new directory complete before applying. An empty directory retires all unchanged managed links in the selection. A missing directory stops cleanup.
+
+Use `slop doctor` to check linked, missing and duplicate skills. Check unknown project associations in Orca. The installer leaves project settings, foreign files and edited links alone. In a new chat, ask the bot to use a delivered skill. Repeat after moving the source.
+
+To prepare a job before or after bot creation, run `slop onboard --headless --step bots --bot "Build | Manager" example-app` from the rendered checkout. Replace the example with your bot and comma-separated plots. Use the exact name `Dispatcher` for the main bot. Inspect the preview before a selected reset of a custom job. Restore the last backup with `slop install --rollback ".orca/bots/Build | Manager/SOUL.md"`.
 
 > [!NOTE]
 > **Optional `bot:Dispatcher` and standalone `task dispatch`:** Slopmeister also ships [`dispatcher.md`](../plots/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.

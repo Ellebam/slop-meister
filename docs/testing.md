@@ -1,12 +1,14 @@
 # Testing Slopmeister
 
-Select tests by [Test purpose](../src/skills/implement/SKILL.md#test-purpose). Use the smallest check that observes behavior. Apply [behavior proof](../src/skills/local-qa/SKILL.md#3-the-break-it-pass) to distinct changes and boundaries. Absence claims need subject activity and a control when capture can hide execution. Follow [Local gates here](../plots/slopmeister/local-qa-gates.md) for full-gate applicability. Deterministic checks make no paid requests. Real sessions prove decisions those checks cannot establish. [Architecture](architecture.md) owns layers, [CONTRIBUTING.md](../CONTRIBUTING.md) owns placement.
+Choose the smallest [behavior check](../src/skills/implement/SKILL.md#test-purpose). [Prove each boundary](../src/skills/local-qa/SKILL.md#3-the-break-it-pass), including subject activity and controls for absence claims. Follow [local gates](../plots/slopmeister/local-qa-gates.md). Deterministic tests avoid paid requests. Prove decisions separately in real sessions. Name paths by [layer](architecture.md) and [subsystem](../CONTRIBUTING.md), tests by behavior and failure. Portable browser tests [require Node or Orca](../CONTRIBUTING.md#set-up).
 
-Test paths name their layer and subsystem. Names describe stable behavior and the failure prevented. Follow [contributor setup](../CONTRIBUTING.md#set-up), including the Node or Orca runtime requirement for portable browser tests.
+Run [Rust checks](../CONTRIBUTING.md#rust-candidate) separately. Linux CI signs candidates and rejects digest, revision or bundle mismatches. Build locally on Apple silicon. Run `cargo test -p slop-setup tart_twenty_reloads -- --ignored` only in Tart.
 
-Run the [Rust checks](../CONTRIBUTING.md#rust-candidate) separately. They verify dependency edges and asset contents. Local installer tests use a mock verifier. Run the Mac build and tests locally on Apple silicon and check the version in a disposable Tart guest. CI builds and tests Linux only. For pull requests from this repository, CI signs the Linux build and tests installation. A wrong digest, a wrong revision or a binary that differs from the signed bundle must leave the active release unchanged.
+From a trusted checkout, `slop update --local .` builds and runs your code with Cargo and selects it for new calls to `~/.local/bin/slop`. It requires an installed release. Use `slop update --rollback` to restore the previous version. Both binaries stay on disk. Time both switches with `python3 crates/slop-setup/tests/local.py target/debug/slop` after `cargo build --locked -p slop`.
 
-`cargo run --locked -p xtask -- record kickoff` records or confirms the synthetic fixture without overwriting differences. Compare both commands with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Set `SLOP_PARITY_BIN` to `python` or `slop` to select one. Only the [Rust stub response](../fixtures/kickoff/allowed.json) may differ.
+Run `cargo test --locked -p slop-setup` for render parity and `PYTHONPATH=. python3 crates/slop-setup/tests/doctor.py target/debug/slop` on both hosts. On Linux with bubblewrap, substitute `fixture.py` for [single faults](../fixtures/minimal-workspace) and run `slop check --mutate` with [external patterns](context-layer.md#private-identifier-patterns).
+
+`cargo run --locked -p xtask -- record kickoff` preserves differences. Compare with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Select one via `SLOP_PARITY_BIN=python` or `slop`. Only the [stub](../fixtures/kickoff/allowed.json) may differ.
 
 ## Which command
 
