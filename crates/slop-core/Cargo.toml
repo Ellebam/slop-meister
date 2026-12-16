@@ -8,7 +8,8 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-toml = { workspace = true, optional = true }
-rustix = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
+toml.workspace = true
+rustix.workspace = true
+sha2.workspace = true
 time = { workspace = true, optional = true }
+tempfile.workspace = true
