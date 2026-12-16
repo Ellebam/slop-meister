@@ -48,6 +48,7 @@ fn route(home: &Path, host: &str) -> Result<Command, String> {
         }
     }
     let mut declared = false;
+    let mut defaults = false;
     for line in fs::read_to_string(&path)
         .map_err(|_| "invalid SSH route")?
         .lines()
@@ -67,9 +68,15 @@ fn route(home: &Path, host: &str) -> Result<Command, String> {
             .is_some_and(|s| s.eq_ignore_ascii_case("host"))
         {
             let alias = fields.next().ok_or("missing SSH host")?;
-            if !crate::plots::name(alias) || fields.next().is_some() || (alias == host && declared)
-            {
+            if defaults || fields.next().is_some() || (alias == host && declared) {
                 return Err("need one explicit SSH alias per block".into());
+            }
+            if alias == "*" {
+                defaults = true;
+                continue;
+            }
+            if !crate::plots::name(alias) {
+                return Err("invalid SSH alias".into());
             }
             declared |= alias == host;
         }

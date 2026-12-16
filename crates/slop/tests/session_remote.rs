@@ -33,14 +33,20 @@ exec "$EXE" remote-stdio
         p=subprocess.run([sys.argv[1],'--json',*cmd,'--host','sample'],cwd=home,env=env,capture_output=True,timeout=10)
         return json.loads(p.stdout)
     assert run('slot','status',str(home))['ok']
+    config.write_text('Host sample\nHost *\n  AddressFamily inet\n  IdentitiesOnly yes\n')
+    assert run('slot','status',str(home))['ok']
+    calls=(home/'calls').read_text()
+    for bad in ['Host *', 'Host *\nHost sample', 'Host sample\nHost s*',
+                'Host sample\nHost *\nInclude extra', 'Host sample\nHost sample']:
+        config.write_text(bad+'\n')
+        assert not run('slot','status',str(home))['ok']
+        assert (home/'calls').read_text()==calls
+    config.write_text('Host sample\n')
     (local/'host').write_text('different')
     assert not run('slot','status',str(home))['ok']
     assert not run('claims','inspect','--workspace',str(home))['ok']
     calls=(home/'calls').read_text()
-    assert len(calls.splitlines())==3
-    config.write_text('Host *\nHost sample\n')
-    assert not run('slot','status',str(home))['ok']
-    assert (home/'calls').read_text()==calls
+    assert len(calls.splitlines())==4
 "###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
     assert!(
         output.status.success(),

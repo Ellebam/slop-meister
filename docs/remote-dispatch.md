@@ -8,7 +8,7 @@ The examples below use `agent-host` as the remote machine's [alias](agent-hosts.
 
 ## Access
 
-Remote commands use a dedicated, owner-only SSH config at `~/.ssh/slopmeister-remote.conf` (typically on your Mac or bots host). Every allowed target must have its own explicit `Host <alias>` block. Wildcards and `Include` directives are refused before SSH runs.
+Remote commands use a dedicated, owner-only SSH config at `~/.ssh/slopmeister-remote.conf` (typically on your Mac or bots host). Give each target its own explicit `Host <alias>` block. A final `Host *` block can supply shared defaults. It grants no target access. Keep all settings in this file. Both launchers refuse `Include` directives.
 
 Every Slopmeister client checks that no group or other user can write `~/.ssh/slopmeister-remote.conf` or any parent directory back to home (including through symlinks, which must belong to you or root, while root-owned sticky directories like `/tmp` are accepted). Keep `~/.ssh` at mode `700` and `~/.ssh/slopmeister-remote.conf` at mode `600`.
 
