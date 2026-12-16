@@ -25,11 +25,15 @@ jobs:
           [licenses]
           allow = ["MIT", "Apache-2.0", "ISC", "BSD-3-Clause", "Unicode-3.0", "Zlib", "CDLA-Permissive-2.0"]
           POLICY
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
-        with:
-          arguments: --all-features --locked
-          command: check
-          command-arguments: advisories licenses
+      - name: Check advisories and licenses
+        run: |
+          version=0.22.2
+          package="cargo-deny-$version-$TARGET"
+          dir=$(mktemp -d "$RUNNER_TEMP/cargo-deny.XXXXXX")
+          curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/$version/$package.tar.gz" -o "$dir/$package.tar.gz"
+          echo "9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf  $dir/$package.tar.gz" | sha256sum --check
+          tar -xzf "$dir/$package.tar.gz" -C "$dir" "$package/cargo-deny"
+          "$dir/$package/cargo-deny" --all-features --locked check advisories licenses
 
   build:
     runs-on: ubuntu-26.04
