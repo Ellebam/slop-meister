@@ -19,5 +19,5 @@ pub struct Batch {
 }
 
 pub fn read(_store: &Path, _cursor: &[u8], _byte_budget: usize) -> Result<Batch, Unavailable> {
-    Err(Unavailable)
+    crate::reader::read(_store, _cursor, _byte_budget)
 }
