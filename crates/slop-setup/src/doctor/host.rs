@@ -10,6 +10,16 @@ pub(super) fn row(name: &str, ok: bool, fix: &str) -> String {
     }
 }
 
+pub(super) fn drive_mirror(home: &Path) -> bool {
+    children(&home.join("Library/CloudStorage")).any(|p| {
+        p.is_dir()
+            && p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("GoogleDrive-")
+    })
+}
+
 pub(super) fn login(home: &Path, id: &str, required: bool, installed: bool) -> String {
     let optional = "optional, sign in to enable this feature";
     let failure = if required {
@@ -30,17 +40,7 @@ pub(super) fn login(home: &Path, id: &str, required: bool, installed: bool) -> S
             failure
         }
     } else if id == "google-drive" {
-        if children(&home.join("Library/CloudStorage")).any(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("GoogleDrive-")
-        }) {
-            "ok"
-        } else {
-            failure
-        }
+        if drive_mirror(home) { "ok" } else { failure }
     } else {
         let binary = home.join(".local/bin/codex");
         let (program, args): (&str, &[&str]) = match id {

@@ -42,15 +42,25 @@ def exercise(binary: Path, folder: Path) -> None:
     run("quality", fails="private identifier patterns")
     patterns.write_text("SYNTHETIC_99\n")
     patterns.chmod(0o600)
-    run("render")
-    before = snapshot(root / "dist")
-    run("render")
-    assert snapshot(root / "dist") == before
+    render(root, run)
     run("check")
     faults(root, run)
     outgoing(root, folder, env, run)
     installs(root, home, run)
     bots(home, run)
+
+
+def render(root, run):
+    run("render")
+    before = snapshot(root / "dist")
+    run("render")
+    assert snapshot(root / "dist") == before
+    output = root / "dist/codex/AGENTS.md"
+    output.chmod(0o600)
+    run("render", "--check")
+    output.chmod(0o700)
+    run("render", "--check", fails="dist/codex/AGENTS.md is stale")
+    output.chmod(before[Path("codex/AGENTS.md")][0])
 
 
 def faults(root, run):

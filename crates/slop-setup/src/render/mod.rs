@@ -5,10 +5,11 @@ pub const COMMANDS: &[Command] = &[Command {
     flags: &[("check", 0)],
 }];
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -39,6 +40,17 @@ fn read_tree(root: &Path, path: &Path, files: &mut Tree) -> io::Result<()> {
     Ok(())
 }
 
+// A private checkout can mask group and world reads. Keep checking executable bits.
+fn difference<'a>(files: &'a Tree, actual: &'a Tree) -> Option<&'a PathBuf> {
+    files
+        .keys()
+        .chain(actual.keys())
+        .find(|p| match (files.get(*p), actual.get(*p)) {
+            (Some((a, mode)), Some((b, other))) => a != b || (mode ^ other) & !0o044 != 0,
+            _ => true,
+        })
+}
+
 pub fn run(root: &Path, check: bool) -> io::Result<String> {
     let files = build(root, |client, source| {
         slop_policy::api::render(client, source)
@@ -52,15 +64,10 @@ pub fn run(root: &Path, check: bool) -> io::Result<String> {
     if dest.try_exists()? {
         read_tree(&dest, &dest, &mut actual)?;
     }
-    if files == actual {
+    let Some(path) = difference(&files, &actual) else {
         return Ok("dist/ is up to date".into());
-    }
+    };
     if check {
-        let path = files
-            .keys()
-            .chain(actual.keys())
-            .find(|p| files.get(*p) != actual.get(*p))
-            .unwrap();
         return Err(io::Error::other(format!(
             "dist/{} is stale",
             path.display()
@@ -81,8 +88,12 @@ pub fn run(root: &Path, check: bool) -> io::Result<String> {
     for (name, (bytes, mode)) in &files {
         let target = next.join(name);
         fs::create_dir_all(target.parent().unwrap())?;
-        fs::write(&target, bytes)?;
-        fs::set_permissions(&target, fs::Permissions::from_mode(*mode))?;
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(*mode)
+            .open(&target)?
+            .write_all(bytes)?;
     }
     let old = stage.path().join("old");
     if dest.try_exists()? {
@@ -312,12 +323,7 @@ fn render_recorded_policy_matches_python() {
         }))
     })
     .unwrap();
-    let differences: Vec<_> = expected
-        .keys()
-        .chain(result.keys())
-        .filter(|p| expected.get(*p) != result.get(*p))
-        .collect();
-    assert!(differences.is_empty(), "differences: {differences:?}");
+    assert_eq!(difference(&result, &expected), None);
 }
 
 #[test]

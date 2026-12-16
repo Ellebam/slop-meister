@@ -19,9 +19,14 @@ use std::{
 };
 
 fn service(program: &str, args: &[&str]) -> io::Result<i32> {
+    // A restart can wait for launchd's throttle interval before the job starts.
+    let timeout = match args {
+        ["kickstart", "-k", _] => Duration::from_secs(30),
+        _ => Duration::from_secs(5),
+    };
     let output = process::run(
         std::process::Command::new(program).args(args),
-        Duration::from_secs(5),
+        timeout,
         65536,
     )?;
     if output.code == 124 {

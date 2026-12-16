@@ -195,7 +195,17 @@ fn tools(home: &Path) -> io::Result<Vec<String>> {
                 .join(".local/bin/codex")
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0),
-            "google-drive" => Path::new("/Applications/Google Drive.app").is_dir(),
+            "google-drive" => {
+                host::drive_mirror(home)
+                    || tool
+                        .get("macos_app")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|app| {
+                            Path::new(app)
+                                .metadata()
+                                .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+                        })
+            }
             _ => commands.iter().all(|cmd| executable(cmd)),
         };
         let required = tool.get("required").and_then(|v| v.as_bool()) == Some(true)
