@@ -28,14 +28,19 @@ fn add(
         ("action", "jira-write" | "confluence-write") => Some("Native client only"),
         _ => None,
     };
-    let slot = parent.get_name() == "slot" && name == "up";
+    let parent_name = parent.get_name().to_owned();
     let node = parent.find_subcommand_mut(name).unwrap();
     if path.len() > 1 {
         return add(node, &path[1..], flags);
     }
+    let slot = parent_name == "slot" && name == "up";
+    let page = parent_name == "browser" && name == "run";
     let mut command = std::mem::take(node).subcommand_required(false).arg(
         Arg::new("operands")
             .num_args(0..)
+            .trailing_var_arg(page)
+            .allow_hyphen_values(page)
+            .allow_negative_numbers(parent_name == "desktop")
             .value_parser(clap::value_parser!(OsString)),
     );
     if let Some(help) = help {
