@@ -144,6 +144,7 @@ def after_write(process, seconds, cancelled):
         if lease.exit_status(process) is not None or lease.time.monotonic() >= deadline:
             raise RuntimeError('writer did not signal its first write')
         lease.time.sleep(0.01)
+    assert seconds == 0.2, seconds
     return watch(process, seconds, cancelled)
 lease.watch = after_write
 raise SystemExit(lease.main())
