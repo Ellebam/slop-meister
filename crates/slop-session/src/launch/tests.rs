@@ -26,7 +26,7 @@ fn launch_preflight_and_installed_replay() {
     let bin = home.join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
     for tool in ["codex", "claude"] {
-        symlink("/bin/true", bin.join(tool)).unwrap();
+        symlink("/usr/bin/true", bin.join(tool)).unwrap();
     }
     let ws = home.join(".slop/sessions/slopmeister-test");
     let test = std::env::current_exe().unwrap();

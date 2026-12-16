@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
     tools.mkdir(parents=True)
     env=dict(PATH=str(tools)+':/usr/bin:/bin',HOME=str(home),DISPATCH_NO_LAUNCH='1',DISPATCH_STATE_DIR=str(home/'records'))
     for tool in ('claude','codex'):
-        (tools/tool).symlink_to('/bin/true')
+        (tools/tool).symlink_to('/usr/bin/true')
     import hashlib
     digest=hashlib.sha256(b'pinned').hexdigest()
     data=home/'.local/share/slop'
