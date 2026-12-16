@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub(super) type Counts = [Option<u64>; 4];
-const MAX_IDENTITIES: usize = 65536;
+pub(super) const MAX_IDENTITIES: usize = 65536;
 
 pub(super) fn usage([input, output, cache_read, cache_write]: Counts) -> Usage {
     Usage {

@@ -153,7 +153,7 @@ fn no_links_parent_traversal_or_fifo() {
     let root = path.parent().unwrap();
     std::os::unix::fs::symlink(&path, root.join("link")).unwrap();
     std::os::unix::fs::symlink(root, root.join("dir")).unwrap();
-    rustix::fs::mkfifoat(rustix::fs::CWD, root.join("pipe"), rustix::fs::Mode::RUSR).unwrap();
+    fifo(&root.join("pipe"));
     for bad in [
         "link",
         "dir/session.jsonl",
@@ -246,4 +246,15 @@ fn subagent_sidechain_and_untrusted_counts() {
     assert!(read(&path, &[], 4096).is_err());
     fs::write(&path, CODEX.replace(":4}", ":40}")).unwrap();
     assert!(read(&path, &[], 4096).is_err());
+}
+
+// rustix does not expose mkfifoat on macOS.
+fn fifo(path: &std::path::Path) {
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
 }

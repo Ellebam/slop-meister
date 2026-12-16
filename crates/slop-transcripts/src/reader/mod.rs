@@ -10,7 +10,7 @@ use std::path::{Component, Path};
 
 mod records;
 mod sqlite;
-pub use sqlite::{agy_tree, codex_thread};
+pub use sqlite::{agy_tree, codex_thread, opencode_session};
 #[cfg(test)]
 mod tests;
 
@@ -110,7 +110,7 @@ pub(crate) fn read(store: &Path, cursor: &[u8], budget: usize) -> Result<Batch, 
         .extension()
         .is_some_and(|ext| ext == "db" || ext == "sqlite")
     {
-        return sqlite::opencode(store, cursor, budget).ok_or(Unavailable);
+        return sqlite::opencode(store, None, cursor, budget).ok_or(Unavailable);
     }
     Ok(report(store, cursor, budget)?.batch)
 }
@@ -120,7 +120,9 @@ pub(crate) fn read(store: &Path, cursor: &[u8], budget: usize) -> Result<Batch, 
 /// bytes for one whole record. No prompt fragments leave the reader.
 pub fn report(store: &Path, cursor: &[u8], budget: usize) -> Result<Report, Unavailable> {
     let mut budget = budget.min(PASS);
-    let (state, truncated) = scan(store, cursor, &mut budget)?;
+    let file = regular(store).map_err(|_| Unavailable)?;
+    let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
+    let (state, truncated) = scan(file, subagent, cursor, &mut budget)?;
     let batch = state.batch(truncated)?;
     let s = state.summary;
     Ok(Report {
@@ -134,11 +136,14 @@ pub fn report(store: &Path, cursor: &[u8], budget: usize) -> Result<Report, Unav
     })
 }
 
-fn scan(store: &Path, cursor: &[u8], budget: &mut usize) -> Result<(Cursor, bool), Unavailable> {
-    let mut file = regular(store).map_err(|_| Unavailable)?;
+fn scan(
+    mut file: File,
+    subagent: bool,
+    cursor: &[u8],
+    budget: &mut usize,
+) -> Result<(Cursor, bool), Unavailable> {
     let mut state = Cursor::load(&file, cursor)?;
     let len = file.metadata().map_err(|_| Unavailable)?.len();
-    let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
     file.seek(SeekFrom::Start(state.offset))
         .map_err(|_| Unavailable)?;
     let limit = len.saturating_sub(state.offset).min(*budget as u64);

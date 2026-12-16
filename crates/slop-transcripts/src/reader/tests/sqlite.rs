@@ -1,6 +1,11 @@
 use super::{AGY, CODEX, fs, read};
 use crate::reader::{agy_tree, codex_thread};
 
+const MESSAGES: &str = "CREATE TABLE message(
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL DEFAULT 'a',
+    time_created INTEGER, time_updated INTEGER NOT NULL DEFAULT 0, data TEXT);
+    CREATE INDEX by_session ON message(session_id);";
+
 const OPEN: &str =
     r#"{"role":"assistant","tokens":{"input":11,"output":5,"cache":{"read":3,"write":2}}}"#;
 
@@ -9,15 +14,22 @@ fn opencode_live_writer_and_equal_timestamps() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().canonicalize().unwrap().join("opencode.db");
     let writer = private_db(&path);
-    writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE message(id TEXT PRIMARY KEY, time_created INTEGER, data TEXT);").unwrap();
+    writer.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+    writer.execute_batch(MESSAGES).unwrap();
     writer
-        .execute("INSERT INTO message VALUES ('a',10,?1)", [OPEN])
+        .execute(
+            "INSERT INTO message(id,time_created,data) VALUES ('a',10,?1)",
+            [OPEN],
+        )
         .unwrap();
     let first = read(&path, &[], OPEN.len()).unwrap();
     assert_eq!(first.usage.output, Some(5));
     assert!(!first.truncated);
     writer
-        .execute("INSERT INTO message VALUES ('b',10,?1)", [OPEN])
+        .execute(
+            "INSERT INTO message(id,time_created,data) VALUES ('b',10,?1)",
+            [OPEN],
+        )
         .unwrap();
     let short = read(&path, &first.cursor, OPEN.len() - 1).unwrap();
     assert!(short.truncated);
@@ -38,20 +50,13 @@ fn sqlite_refuses_sidecar_links_and_fifos() {
     let root = dir.path().canonicalize().unwrap();
     let path = root.join("opencode.db");
     let writer = private_db(&path);
-    writer
-        .execute_batch("CREATE TABLE message(time_created INTEGER, data TEXT);")
-        .unwrap();
+    writer.execute_batch(MESSAGES).unwrap();
     drop(writer);
     assert!(read(&path, &[], 4096).is_ok());
     std::os::unix::fs::symlink(&path, root.join("opencode.db-shm")).unwrap();
     assert!(read(&path, &[], 4096).is_err());
     fs::remove_file(root.join("opencode.db-shm")).unwrap();
-    rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        root.join("opencode.db-wal"),
-        rustix::fs::Mode::RUSR,
-    )
-    .unwrap();
+    super::fifo(&root.join("opencode.db-wal"));
     assert!(read(&path, &[], 4096).is_err());
 }
 
@@ -130,6 +135,15 @@ fn agy_tree_depth_budget_and_resume() {
     assert_eq!(next.usage.output, Some(500));
     assert!(!next.truncated);
     assert!(agy_tree(&db, "../", &[], 4096).is_err());
+    writer
+        .execute(
+            "INSERT INTO conversation_summaries VALUES (?1,?2)",
+            [id(6), id(0)],
+        )
+        .unwrap();
+    let gap = agy_tree(&db, &id(0), &next.cursor, 4096).unwrap();
+    assert!(gap.truncated);
+    assert_eq!(gap.usage.output, Some(500));
 }
 
 #[test]
@@ -137,11 +151,10 @@ fn opencode_record_limit_and_one_over() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().canonicalize().unwrap().join("opencode.db");
     let db = private_db(&path);
-    db.execute_batch("CREATE TABLE message(time_created INTEGER, data TEXT)")
-        .unwrap();
+    db.execute_batch(MESSAGES).unwrap();
     let exactly = " ".repeat(1024 * 1024 - OPEN.len()) + OPEN;
     db.execute(
-        "INSERT INTO message VALUES (1,?1),(2,?2),(3,?3)",
+        "INSERT INTO message(time_created,data) VALUES (1,?1),(2,?2),(3,?3)",
         (&exactly, format!(" {exactly}"), OPEN),
     )
     .unwrap();
@@ -157,9 +170,8 @@ fn wal_sidecars_stay_private_and_locked_database_returns() {
     let root = dir.path().canonicalize().unwrap();
     let path = root.join("opencode.db");
     let writer = private_db(&path);
-    writer
-        .execute_batch("CREATE TABLE message(time_created INTEGER, data TEXT); BEGIN EXCLUSIVE;")
-        .unwrap();
+    writer.execute_batch(MESSAGES).unwrap();
+    writer.execute_batch("BEGIN EXCLUSIVE;").unwrap();
     assert!(read(&path, &[], 4096).is_err());
     writer
         .execute_batch("COMMIT; PRAGMA journal_mode=WAL;")
@@ -172,4 +184,53 @@ fn wal_sidecars_stay_private_and_locked_database_returns() {
             assert_eq!(sibling.metadata().unwrap().permissions().mode() & 0o077, 0);
         }
     }
+}
+
+#[test]
+fn opencode_in_place_update_replaces_old_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("opencode.db");
+    let db = private_db(&path);
+    db.execute_batch(MESSAGES).unwrap();
+    db.execute(
+        "INSERT INTO message(id,time_created,data) VALUES ('m1',1,?1)",
+        [OPEN],
+    )
+    .unwrap();
+    let first = read(&path, &[], 4096).unwrap();
+    db.execute(
+        "UPDATE message SET data=?1,time_updated=9 WHERE id='m1'",
+        [OPEN.replace(":11", ":500").replace(":5,", ":50,")],
+    )
+    .unwrap();
+    let resumed = read(&path, &first.cursor, 4096).unwrap();
+    assert_eq!(
+        (resumed.usage.input, resumed.usage.output),
+        (Some(500), Some(50))
+    );
+    assert_eq!(resumed.cursor, read(&path, &[], 4096).unwrap().cursor);
+}
+
+#[test]
+fn opencode_session_isolation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("opencode.db");
+    let db = private_db(&path);
+    db.execute_batch(MESSAGES).unwrap();
+    db.execute(
+        "INSERT INTO message(session_id,time_created,data) VALUES ('a',1,?1),('b',2,?1)",
+        [OPEN],
+    )
+    .unwrap();
+    assert!(read(&path, &[], 4096).is_err());
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200000)
+      INSERT INTO message(session_id,time_created,data) SELECT 'other', i, '{}' FROM n;",
+    )
+    .unwrap();
+    let result = crate::reader::opencode_session(&path, "a", &[], 4096).unwrap();
+    assert_eq!(result.usage.input, Some(11));
+    assert!(!result.truncated);
+    db.execute_batch("DROP INDEX by_session").unwrap();
+    assert!(crate::reader::opencode_session(&path, "a", &[], 4096).is_err());
 }

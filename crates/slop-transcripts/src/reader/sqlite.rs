@@ -72,81 +72,144 @@ fn database(path: &Path) -> Option<(Connection, [u64; 2])> {
 #[derive(Default, Serialize, Deserialize)]
 struct Messages {
     file: [u64; 2],
-    time: i64,
-    row: i64,
-    totals: records::Counts,
+    // The writer can finish a message after inserting it. Reuse its counters
+    // only while the stored revision is unchanged.
+    rows: BTreeMap<i64, (i64, records::Counts)>,
 }
 
-pub(super) fn opencode(path: &Path, cursor: &[u8], budget: usize) -> Option<Batch> {
-    if cursor.len() > 1024 {
+/// Select one session explicitly when a database holds multiple conversations.
+pub fn opencode_session(
+    path: &Path,
+    id: &str,
+    cursor: &[u8],
+    budget: usize,
+) -> Result<Batch, Unavailable> {
+    opencode(path, Some(id), cursor, budget).ok_or(Unavailable)
+}
+
+pub(super) fn opencode(
+    path: &Path,
+    session: Option<&str>,
+    cursor: &[u8],
+    budget: usize,
+) -> Option<Batch> {
+    if cursor.len() > PASS {
         return None;
     }
     let (db, file) = database(path)?;
-    let mut state: Messages = if cursor.is_empty() {
+    let single;
+    let id = if let Some(id) = session {
+        id
+    } else {
+        let mut ids = db
+            .prepare("SELECT DISTINCT session_id FROM message LIMIT 2")
+            .ok()?;
+        let mut rows = ids.query([]).ok()?;
+        single = match rows.next().ok()? {
+            Some(row) => row.get::<_, String>(0).ok()?,
+            None => {
+                return Some(Batch {
+                    cursor: Vec::new(),
+                    usage: records::usage([None; 4]),
+                    truncated: false,
+                });
+            }
+        };
+        if rows.next().ok()?.is_some() {
+            return None;
+        }
+        single.as_str()
+    };
+    if id.is_empty() || id.len() > 128 {
+        return None;
+    }
+    let previous: Messages = if cursor.is_empty() {
         Messages::default()
     } else {
         serde_json::from_slice(cursor).ok()?
     };
-    if state.file != file {
-        state = Messages {
-            file,
-            ..Messages::default()
-        };
+    let mut state = Messages {
+        file,
+        ..Messages::default()
+    };
+    const SQL: &str = "SELECT rowid,time_updated FROM message WHERE session_id=?1
+                    ORDER BY time_created,rowid LIMIT ?2";
+    let args = (id, (records::MAX_IDENTITIES + 1) as i64);
+    let plan: String = db
+        .query_row(&format!("EXPLAIN QUERY PLAN {SQL}"), args, |r| r.get(3))
+        .ok()?;
+    if !plan.starts_with("SEARCH message ") || !plan.contains("(session_id=?)") {
+        return None;
     }
-    // Sort only keys. Pull one body by rowid after its size fits the remaining budget.
-    let mut keys = db
-        .prepare(
-            "SELECT time_created,rowid FROM message
-         WHERE (time_created,rowid) > (?1,?2) ORDER BY time_created,rowid LIMIT ?3",
-        )
-        .ok()?;
-    let mut rows = keys
-        .query((state.time, state.row, (MAX_ROWS + 1) as i64))
-        .ok()?;
+    let mut keys = db.prepare(SQL).ok()?;
+    let mut rows = keys.query(args).ok()?;
     let mut sizes = db
         .prepare("SELECT octet_length(data) FROM message WHERE rowid=?1")
         .ok()?;
     let mut body = db.prepare("SELECT data FROM message WHERE rowid=?1").ok()?;
     let mut remaining = budget.min(PASS);
+    let mut totals = [None; 4];
     let mut truncated = false;
-    let mut count = 0;
+    let mut fetched = 0;
+    let mut seen = 0;
     while let Some(row) = rows.next().ok()? {
-        if count == MAX_ROWS {
-            truncated = true;
-            break;
+        seen += 1;
+        if seen > records::MAX_IDENTITIES {
+            return None;
         }
-        let key: i64 = row.get(1).ok()?;
-        let size = usize::try_from(sizes.query_row([key], |r| r.get::<_, i64>(0)).ok()?).ok()?;
-        if size > RECORD {
+        let key: i64 = row.get(0).ok()?;
+        let updated: i64 = row.get(1).ok()?;
+        let old = previous
+            .rows
+            .get(&key)
+            .filter(|_| previous.file == file)
+            .copied();
+        let entry = if old.is_some_and(|(stamp, _)| stamp == updated) {
+            old
+        } else if remaining == 0 || fetched == MAX_ROWS {
             truncated = true;
-        } else if size > remaining {
-            truncated = true;
-            break;
+            old
         } else {
-            remaining -= size;
-            let data: String = body.query_row([key], |r| r.get(0)).ok()?;
-            let message: serde_json::Value = serde_json::from_str(&data).ok()?;
-            if message["role"] == "assistant" {
+            let size =
+                usize::try_from(sizes.query_row([key], |r| r.get::<_, i64>(0)).ok()?).ok()?;
+            if size > RECORD {
+                truncated = true;
+                Some((updated, [None; 4]))
+            } else if size > remaining {
+                remaining = 0;
+                truncated = true;
+                old
+            } else {
+                remaining -= size;
+                fetched += 1;
+                let data: String = body.query_row([key], |r| r.get(0)).ok()?;
+                let message: serde_json::Value = serde_json::from_str(&data).ok()?;
                 let t = &message["tokens"];
-                records::add(
-                    &mut state.totals,
+                let counts = if message["role"] == "assistant" {
                     [
                         t["input"].as_u64(),
                         t["output"].as_u64(),
                         t["cache"]["read"].as_u64(),
                         t["cache"]["write"].as_u64(),
-                    ],
-                )
-                .ok()?;
+                    ]
+                } else {
+                    [None; 4]
+                };
+                Some((updated, counts))
             }
+        };
+        if let Some((stamp, counts)) = entry {
+            records::add(&mut totals, counts).ok()?;
+            state.rows.insert(key, (stamp, counts));
         }
-        state.time = row.get(0).ok()?;
-        state.row = key;
-        count += 1;
+    }
+    let cursor = serde_json::to_vec(&state).ok()?;
+    if cursor.len() > PASS {
+        return None;
     }
     Some(Batch {
-        cursor: serde_json::to_vec(&state).ok()?,
-        usage: records::usage(state.totals),
+        cursor,
+        usage: records::usage(totals),
         truncated,
     })
 }
@@ -278,7 +341,15 @@ pub fn agy_tree(
             Some(state) => serde_json::to_vec(&state).map_err(|_| Unavailable)?,
             None => Vec::new(),
         };
-        let (state, cut) = scan(&log, &bytes, &mut remaining)?;
+        let file = match regular(&log) {
+            Ok(file) => file,
+            Err(e) if id != seed && e.kind() == std::io::ErrorKind::NotFound => {
+                truncated = true;
+                continue;
+            }
+            Err(_) => return Err(Unavailable),
+        };
+        let (state, cut) = scan(file, false, &bytes, &mut remaining)?;
         truncated |= cut;
         let u = state.summary.usage()?;
         records::add(
