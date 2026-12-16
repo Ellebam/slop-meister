@@ -1,0 +1,12 @@
+# Volatile Obsidian state, rewritten on every tab switch or device
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/graph.json
+.obsidian/cache
+# Third-party plugin code, re-downloadable from community-plugins.json
+.obsidian/plugins/
+# macOS noise. Google Drive names its folder icon Icon plus a carriage return.
+.DS_Store
+Icon?
+# Python bytecode from an evaluation harness, never content
+__pycache__/

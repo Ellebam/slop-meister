@@ -172,10 +172,7 @@ impl Repo {
         let target = std::mem::replace(&mut self.dir, stage.path().to_owned());
         let _lease = crate::lease::lock(&self.dir)?;
         self.git(&["init", "-q", "-b", "main"])?;
-        fs::write(
-            self.dir.join("info/exclude"),
-            include_bytes!("../../../../slopmeister/vault/runtime/exclude"),
-        )?;
+        fs::write(self.dir.join("info/exclude"), include_bytes!("exclude"))?;
         if let Some(file) = bundle {
             let file = Path::new(file);
             if !file.symlink_metadata()?.is_file() {

@@ -134,6 +134,10 @@ fn python_history_and_literal_names() {
     }
     a.run(&["init"]);
     python(&["init"]);
+    assert_eq!(
+        fs::read(a.dir().join("info/exclude")).unwrap(),
+        fs::read(b.dir().join("info/exclude")).unwrap()
+    );
     assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
     for h in [&a, &b] {
         h.note("other", "index");
