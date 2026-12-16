@@ -1016,7 +1016,12 @@ name = "slop-transcripts"
 version = "1.0.0"
 dependencies = [
  "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
  "slop-core",
+ "tempfile",
 ]
 
 [[package]]
