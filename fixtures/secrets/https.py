@@ -2,6 +2,7 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import ssl
 import subprocess
@@ -48,10 +49,29 @@ def serve(mutual):
     if mutual:
         context.load_verify_locations("ca.crt")
         context.verify_mode = ssl.CERT_REQUIRED
+        if sys.platform == "darwin":
+            # Match the OpenSSL 4 fixture for macOS system curl in tests/support/service_actions.py.
+            context.maximum_version = ssl.TLSVersion.TLSv1_2
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server.server_port
+
+
+def run():
+    print(serve(False), serve(True), flush=True)
+    sys.stdin.readline()
+
+
+if sys.argv[1:] == ["--serve"]:
+    run()
+    sys.exit()
+if len(sys.argv) == 3 and sys.argv[1] == "--prepare":
+    # A disposable Mac guest can trust this CA before starting the unpinned test.
+    Path(sys.argv[2]).mkdir(mode=0o700)
+    os.chdir(sys.argv[2])
+elif len(sys.argv) != 1:
+    sys.exit("expected --prepare NEW_DIRECTORY or --serve")
 
 
 openssl(
@@ -117,5 +137,5 @@ openssl(
     "-passout",
     "pass:test-only",
 )
-print(serve(False), serve(True), flush=True)
-sys.stdin.readline()
+if len(sys.argv) == 1:
+    run()

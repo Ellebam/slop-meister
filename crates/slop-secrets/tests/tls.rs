@@ -12,13 +12,19 @@ use transport::Client;
 fn system_curl_reads_both_routes() {
     println!("{}", transport::backend().unwrap());
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let prepared = std::env::var_os("SLOP_TEST_TLS_DIR");
+    let root = prepared
+        .as_deref()
+        .map_or(dir.path(), std::path::Path::new)
+        .canonicalize()
+        .unwrap();
     let mut server = Command::new("python3")
         .arg("-I")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/secrets/https.py"
         ))
+        .args(prepared.is_some().then_some("--serve"))
         .current_dir(&root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -49,7 +55,13 @@ fn system_curl_reads_both_routes() {
                 client.send("GET", "rest/api/2/myself", None),
                 Err("CONFIG_INVALID")
             );
-            continue;
+            if prepared.is_none() {
+                println!(
+                    "client with CA pin refused. Unpinned read needs SLOP_TEST_TLS_DIR in a trusted guest"
+                );
+                continue;
+            }
+            client.ca = None;
         }
         let response = client.send("GET", "rest/api/2/myself", None).unwrap();
         assert_eq!(response["name"], "test-user");
@@ -59,7 +71,10 @@ fn system_curl_reads_both_routes() {
             Err("HTTP_STATUS_REFUSED")
         );
         assert_eq!(client.send("GET", "echo", None), Err("RESPONSE_INVALID"));
-        println!("read {i} passed, redirect and echoed credential refused");
+        println!(
+            "read {i} passed, redirect and echoed credential refused, client={}",
+            response["client"]
+        );
     }
     server.stdin.take().unwrap().write_all(b"done\n").unwrap();
     assert!(server.wait().unwrap().success());
