@@ -141,15 +141,13 @@ fn exception(
     h.exceptions.insert(number.to_string(), pickup);
     Ok(())
 }
-fn landed(s: &Session, v: &Verdict) -> bool {
+fn landed(s: &Session, head: &str) -> bool {
     let base = s
         .git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
         .ok()
         .filter(|r| r.starts_with("refs/remotes/origin/"))
         .unwrap_or_else(|| "refs/remotes/origin/main".into());
-    candidate::oid(&v.head)
-        && s.git(&["merge-base", "--is-ancestor", &v.head, &base])
-            .is_ok()
+    candidate::oid(head) && s.git(&["merge-base", "--is-ancestor", head, &base]).is_ok()
 }
 fn replace(
     s: &Session,
@@ -172,7 +170,7 @@ fn replace(
     };
     let reset = landed_diff.is_some_and(|v| {
         v.at >= old.at
-            && landed(s, v)
+            && landed(s, &v.head)
             && candidate::oid(&old.head)
             && s.git(&["merge-base", "--is-ancestor", &old.head, &v.head])
                 .is_ok()
@@ -257,6 +255,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         _ => return Err("supply one review prompt".into()),
     };
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut head = s.git(&["rev-parse", "HEAD"])?;
     let cwd = if mode == "plan" {
         prompt.push_str(&format!("\nPlan:\n{}", plan(s)?));
         s.repo()
@@ -269,6 +268,10 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         }
         candidate::checkout(s, &c, scratch.path())?;
         if mode == "diff" {
+            // Landing a base commit cannot complete a review of uncommitted changes.
+            if landed(s, &head) || c.tree != s.git(&["rev-parse", "HEAD^{tree}"])? {
+                head.clear();
+            }
             if let Some(path) = arg(args, "guide") {
                 prompt.push_str(&format!("\nGuide:\n{}", read(Path::new(path), false)?));
             } else if s.settings.profile.stability != "low" {
@@ -308,22 +311,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         tool: tool.clone(),
         round,
         at: now(),
-        head: {
-            let head = s.git(&["rev-parse", "HEAD"])?;
-            if mode == "diff"
-                && s.git(&[
-                    "merge-base",
-                    "--is-ancestor",
-                    &head,
-                    "refs/remotes/origin/HEAD",
-                ])
-                .is_ok()
-            {
-                String::new()
-            } else {
-                head
-            }
-        },
+        head,
         mode: mode.into(),
         owner: s.binding(),
     };

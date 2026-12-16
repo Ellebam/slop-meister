@@ -158,6 +158,28 @@ esac"#,
 }
 
 #[test]
+fn reset_only_for_a_reviewed_commit_without_origin_head() {
+    for uncommitted in [false, true] {
+        let w = World::new("");
+        w.git(&["remote", "set-head", "origin", "-d"]);
+        if uncommitted {
+            fs::write(w.repo.join("change"), "not committed").unwrap();
+        } else {
+            w.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        }
+        let replace = ["review", "replace", "--mode", "diff"];
+        w.slop(PLAN);
+        w.slop(&["candidate", "freeze"]);
+        assert_eq!(w.slop(DIFF)["round"], 1);
+        w.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert_eq!(w.slop(REPLACE)["next_round"], 2);
+        assert_eq!(w.slop(&replace)["next_round"], 2);
+        assert_eq!(w.slop(DIFF)["round"], 2);
+        w.fails(&replace, "round limit");
+    }
+}
+
+#[test]
 fn reset_only_when_default_contains_reviewed_head() {
     let w = World::new("");
     w.slop(&["candidate", "freeze"]);
