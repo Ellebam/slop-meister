@@ -1,9 +1,11 @@
 use std::{path::Path, process::Command};
 
-#[test]
-fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
+#[path = "session_launch/signing.rs"]
+mod signing;
+
+fn run_session(scenario: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let result=Command::new("python3").current_dir(root).arg("-c").arg(r###"
+    let setup = r###"
 from tests.integration.launch.helpers import machine,launch,target,executable
 from pathlib import Path
 import tempfile,hashlib,subprocess,sys,json,os
@@ -60,6 +62,33 @@ fi
 exit 0
 ''')
     world.env.update(PLOT_SESSION_ORCA=str(fake), TEST_WS=str(ws),TEST_PID=str(os.getpid()))
+"###;
+    let hooks = serde_json::json!({"slopmeister-guard":{"PreToolUse":[{
+        "matcher":"run_command",
+        "hooks":[{"type":"command","command":slop_policy::hooks::AGY_GUARD,"timeout":10}]
+    }]}});
+    let result = Command::new("python3")
+        .current_dir(root)
+        .arg("-c")
+        .arg(format!("{setup}{scenario}"))
+        .arg(env!("CARGO_BIN_EXE_slop"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("TEST_HOOKS", hooks.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
+    run_session(
+        r###"
     launch(world,str(repo),'slopmeister',name,'--tool','codex')
     note=ws/(name+'-NOTES.md')
     note.write_text('keep me')
@@ -338,10 +367,6 @@ print(json.dumps(reply))
     assert count()==before+1 and (world.state/'claimed').read_text().splitlines()==['claimed']
     roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
     assert sum(worker['workspace']==str(ws) for worker in roster['workers'])==1
-"###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).env("PYTHONDONTWRITEBYTECODE","1").env("TEST_HOOKS",serde_json::json!({"slopmeister-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":slop_policy::hooks::AGY_GUARD,"timeout":10}]}]}}).to_string()).output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+"###,
     );
 }
