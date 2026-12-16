@@ -1,3 +1,4 @@
+mod api;
 mod remote;
 
 use clap::{Arg, ArgAction, Command};
@@ -48,16 +49,7 @@ fn cli() -> Command {
                 .global(true)
                 .action(ArgAction::SetTrue),
         );
-    for groups in [
-        slop_session::COMMANDS,
-        slop_spine::COMMANDS,
-        slop_policy::COMMANDS,
-        slop_secrets::COMMANDS,
-        slop_cellar::COMMANDS,
-        slop_setup::COMMANDS,
-        slop_serve::COMMANDS,
-        slop_tools::COMMANDS,
-    ] {
+    for &(groups, _, _) in api::MODULES {
         for &group in groups {
             for command in group {
                 add(&mut root, command.path, command.flags);
@@ -99,7 +91,7 @@ fn main() -> ExitCode {
         return remote::dispatch();
     }
     if path[0] == "serve" {
-        std::hint::black_box(slop_serve::WEB);
+        std::hint::black_box(slop_serve::api::WEB);
     }
     let name = path.join(" ");
     let raw = matches!(path[0], "hook" | "op" | "receive" | "collect") || name == "cellar obsidian";

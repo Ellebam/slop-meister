@@ -1,3 +1,4 @@
+pub mod api;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;

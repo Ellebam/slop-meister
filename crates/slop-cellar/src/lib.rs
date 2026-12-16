@@ -1,4 +1,5 @@
 pub mod adopt;
+pub mod api;
 pub mod bundle;
 pub mod commit;
 pub mod drive;

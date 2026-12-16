@@ -1,3 +1,4 @@
+pub mod api;
 pub mod authenticator;
 pub mod bloom;
 pub mod browser;
