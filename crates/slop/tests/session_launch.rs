@@ -188,18 +188,23 @@ exit 0
     name='slopmeister-slot'
     ws=repo/'.worktrees'/name
     env.update(TEST_WS=str(ws),SLOT_STATE_DIR=str(home/'slots'))
-    declaration=Path('assets/plots/slopmeister/plot.toml').read_text().replace('none = true','max = 2\n[slots.ports]\nSAMPLE_PORT = 47100')
+    import socket
+    with socket.socket() as probe:
+        probe.bind(('0.0.0.0',0))
+        port=probe.getsockname()[1]
+    declaration=Path('assets/plots/slopmeister/plot.toml').read_text().replace('none = true',f'max = 2\n[slots.ports]\nSAMPLE_PORT = {port-2}')
     (overlay.parent/'plot.toml').write_text(declaration)
     slot=['slot','up',str(repo),'slopmeister',name,'--slot','2','--tool','codex','--model','fixture-model','--confirm-timeout','2']
     reply=run(*slot)
     assert reply['ok'],reply
     data=home/'slots/slopmeister-slot2'
     allocation=(ws/'.slot.env').read_bytes()
-    assert allocation==(data/'.slot.env').read_bytes() and b'SAMPLE_PORT=47102' in allocation
+    assigned=f'SAMPLE_PORT={port}'.encode()
+    assert allocation==(data/'.slot.env').read_bytes() and assigned in allocation.splitlines()
     down=['slot','down',str(repo),'slopmeister',name,'--slot','2']
     assert not run(*down,'--force')['ok'] and data.exists()
     (world.state/'live').unlink()
-    (ws/'.slot.env').write_bytes(allocation.replace(b'47102',b'47101'))
+    (ws/'.slot.env').write_bytes(allocation.replace(assigned,f'SAMPLE_PORT={port-1}'.encode()))
     assert not run(*down)['ok'] and ws.exists() and data.exists()
     (ws/'.slot.env').write_bytes(allocation)
     assert not run('workspace','remove',str(ws),'--force')['ok']
