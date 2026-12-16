@@ -122,19 +122,68 @@ fn codex(value: &mut Value, path: &Path) -> io::Result<Vec<(String, String)>> {
     Ok(registrations)
 }
 
-fn trust(config: &mut toml::Table, key: String, digest: String) -> io::Result<()> {
-    let mut at = config;
-    for name in ["hooks", "state", &key] {
-        at = at
-            .entry(name)
+// Use parser spans so edits leave the user's comments and spelling intact.
+fn set(
+    text: &mut String,
+    mut table: &mut toml::Table,
+    path: &[&str],
+    key: &str,
+    value: toml::Value,
+) -> io::Result<()> {
+    for name in path {
+        table = table
+            .entry(*name)
             .or_insert(toml::Value::Table(toml::Table::new()))
             .as_table_mut()
             .ok_or_else(invalid)?;
     }
-    if at.get("enabled").is_some_and(|v| v.as_bool() != Some(true)) {
+    if key == "trusted_hash"
+        && table
+            .get("enabled")
+            .is_some_and(|v| v.as_bool() != Some(true))
+    {
         return Err(io::Error::other("Codex hook disabled, review /hooks"));
     }
-    at.insert("trusted_hash".into(), digest.into());
+    if table.get(key) == Some(&value) {
+        return Ok(());
+    }
+    let doc = toml::de::DeTable::parse(text).map_err(|_| invalid())?;
+    let mut parent = None;
+    let mut fields = Some(doc.get_ref());
+    for name in path {
+        parent = fields.and_then(|t| t.get(*name));
+        fields = parent.and_then(|v| v.get_ref().as_table());
+    }
+    if let Some(old) = fields.and_then(|t| t.get(key)) {
+        text.replace_range(old.span(), &value.to_string());
+    } else if path.is_empty() {
+        text.insert_str(0, &format!("{key} = {value}\n"));
+    } else {
+        let header = match path {
+            ["features"] => "features".to_owned(),
+            ["hooks", "state", id] => format!("hooks.state.{}", toml::Value::from(*id)),
+            _ => return Err(invalid()),
+        };
+        match parent.map(|v| v.span()) {
+            None => text.push_str(&format!("\n[{header}]\n{key} = {value}\n")),
+            Some(span) if text[span.clone()].starts_with('{') => {
+                let comma = if fields.is_some_and(|t| t.is_empty()) {
+                    ""
+                } else {
+                    ", "
+                };
+                text.insert_str(span.start + 1, &format!("{key} = {value}{comma}"));
+            }
+            Some(span) if text[span.clone()].starts_with('[') => {
+                let end = text[span.end..]
+                    .find('\n')
+                    .map_or(text.len(), |i| span.end + i);
+                text.insert_str(end, &format!("\n{key} = {value}"));
+            }
+            _ => text.insert_str(0, &format!("{header}.{key} = {value}\n")),
+        }
+    }
+    table.insert(key.into(), value);
     Ok(())
 }
 
@@ -163,29 +212,21 @@ pub(super) fn settings(
     registrations: Vec<(String, String)>,
 ) -> io::Result<Vec<u8>> {
     parents(config.parent().unwrap(), false)?;
-    let mut settings = match existing(config)? {
-        Some(data) => {
-            toml::from_str::<toml::Table>(std::str::from_utf8(&data).map_err(|_| invalid())?)
-                .map_err(|_| invalid())?
-        }
-        None => toml::Table::new(),
-    };
-    let original = settings.clone();
+    let mut text =
+        String::from_utf8(existing(config)?.unwrap_or_default()).map_err(|_| invalid())?;
+    let mut settings: toml::Table = toml::from_str(&text).map_err(|_| invalid())?;
     let template: toml::Table =
         toml::from_str(std::str::from_utf8(&read(source, false)?).map_err(|_| invalid())?)
             .map_err(|_| invalid())?;
     for (name, value) in template {
         if name == "features" {
-            let table = settings
-                .entry(name)
-                .or_insert(toml::Value::Table(toml::Table::new()))
-                .as_table_mut()
-                .ok_or_else(invalid)?;
             let features = value.as_table().ok_or_else(invalid)?;
-            if features.keys().any(|k| k != "memories") {
-                return Err(invalid());
+            for (key, flag) in features {
+                if key != "memories" {
+                    return Err(invalid());
+                }
+                set(&mut text, &mut settings, &["features"], key, flag.clone())?;
             }
-            table.extend(features.clone());
         } else {
             if !matches!(
                 name.as_str(),
@@ -195,19 +236,22 @@ pub(super) fn settings(
             ) {
                 return Err(invalid());
             }
-            settings.insert(name, value);
+            set(&mut text, &mut settings, &[], &name, value)?;
         }
     }
     for (key, digest) in registrations {
-        trust(&mut settings, key, digest)?;
+        set(
+            &mut text,
+            &mut settings,
+            &["hooks", "state", &key],
+            "trusted_hash",
+            digest.into(),
+        )?;
     }
-    if original == settings {
-        read(config, false)
-    } else {
-        Ok(toml::to_string(&settings)
-            .map_err(|_| invalid())?
-            .into_bytes())
+    if toml::from_str::<toml::Table>(&text).map_err(|_| invalid())? != settings {
+        return Err(invalid());
     }
+    Ok(text.into_bytes())
 }
 
 #[test]
@@ -219,7 +263,7 @@ fn registrations_preserve_others_and_their_trust() {
     let config = home.join(".codex/config.toml");
     atomic(
         &config,
-        b"[hooks.state.other]\ntrusted_hash='kept'\n[features]\nother=true",
+        b"# my notes\nmodel = 'custom'  # chosen after testing\n[hooks.state.other]\ntrusted_hash='kept'\n[features] # local\nother=true",
         None,
     )
     .unwrap();
@@ -241,6 +285,9 @@ fn registrations_preserve_others_and_their_trust() {
     }
     assert_eq!(hooks.metadata().unwrap().mode() & 0o777, 0o644);
     assert_eq!(plan(&home, &source).unwrap(), first);
+    let saved = fs::read_to_string(&config).unwrap();
+    assert!(saved.contains("# my notes\nmodel = 'custom'  # chosen after testing\n"));
+    assert!(saved.contains("[features] # local\n"));
     let settings = crate::render::table(&config).unwrap();
     assert_eq!(
         settings["hooks"]["state"]["other"]["trusted_hash"].as_str(),
@@ -271,27 +318,6 @@ fn registrations_preserve_others_and_their_trust() {
             .contains("disabled")
     );
     assert_eq!(fs::read_to_string(&config).unwrap(), bytes);
-}
-
-#[test]
-fn reset_preserves_owner_settings_and_does_not_register_hooks() {
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().canonicalize().unwrap();
-    let dist = home.join("dist");
-    let source = dist.join("codex/config.toml");
-    atomic(&source, b"[features]\nmemories=false", None).unwrap();
-    let name = ".codex/config.toml";
-    let config = home.join(name);
-    let initial = b"model='custom'\n[features]\nother=true";
-    atomic(&config, initial, None).unwrap();
-    install(&home, &dist, false, Some(name), None).unwrap();
-    let after = crate::render::table(&config).unwrap();
-    assert_eq!(after["model"].as_str(), Some("custom"));
-    assert_eq!(after["features"]["other"].as_bool(), Some(true));
-    assert_eq!(after["features"]["memories"].as_bool(), Some(false));
-    assert!(!home.join(".codex/hooks.json").exists());
-    install(&home, &dist, false, None, Some(name)).unwrap();
-    assert_eq!(fs::read(&config).unwrap(), initial);
 }
 
 #[test]

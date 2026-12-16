@@ -185,3 +185,29 @@ fn proof_bot_selection_never_installs_other_targets() {
     apply_selection(&home, &moved, false, None, None, &[dir]).unwrap();
     assert!(!link.is_symlink());
 }
+
+#[test]
+fn reset_preserves_owner_settings_and_does_not_register_hooks() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let dist = home.join("dist");
+    let source = dist.join("codex/config.toml");
+    atomic(&source, b"[features]\nmemories=false", None).unwrap();
+    let name = ".codex/config.toml";
+    let config = home.join(name);
+    let initial = b"model='custom'\n[features]\nother=true\nmemories = true # keep note";
+    atomic(&config, initial, None).unwrap();
+    install(&home, &dist, false, Some(name), None).unwrap();
+    assert!(
+        fs::read_to_string(&config)
+            .unwrap()
+            .ends_with("memories = false # keep note")
+    );
+    let after = crate::render::table(&config).unwrap();
+    assert_eq!(after["model"].as_str(), Some("custom"));
+    assert_eq!(after["features"]["other"].as_bool(), Some(true));
+    assert_eq!(after["features"]["memories"].as_bool(), Some(false));
+    assert!(!home.join(".codex/hooks.json").exists());
+    install(&home, &dist, false, None, Some(name)).unwrap();
+    assert_eq!(fs::read(&config).unwrap(), initial);
+}
