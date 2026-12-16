@@ -16,15 +16,25 @@ fn add(
         let next = std::mem::take(parent).subcommand(Command::new(name).subcommand_required(true));
         *parent = next;
     }
+    let description = match (parent.get_name(), name) {
+        ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
+        ("serve", "board-request") => Some("Relay one Board request"),
+        ("serve", "board-notify") => Some("Deliver pending Board notices"),
+        ("serve", "grove") => Some("Serve published Grove pages on loopback"),
+        _ => None,
+    };
     let node = parent.find_subcommand_mut(name).unwrap();
     if path.len() > 1 {
         return add(node, &path[1..], flags);
     }
-    let mut command = std::mem::take(node).subcommand_required(false).arg(
-        Arg::new("operands")
-            .num_args(0..)
-            .value_parser(clap::value_parser!(OsString)),
-    );
+    let mut command = std::mem::take(node)
+        .about(description)
+        .subcommand_required(false)
+        .arg(
+            Arg::new("operands")
+                .num_args(0..)
+                .value_parser(clap::value_parser!(OsString)),
+        );
     for &(flag, arity) in flags {
         let action = if arity == 0 {
             ArgAction::SetTrue
