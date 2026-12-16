@@ -34,19 +34,7 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 ## Rust test candidate
 
-Run the [Rust candidate](../CONTRIBUTING.md#rust-candidate) in a disposable test home. Keep Python for regular work.
-
-```bash
-slop launch "$repo" "$plot" "$name" --tool codex --preflight
-slop launch "$repo" "$plot" "$name" --tool codex < "$kickoff"
-slop --json workspace check --verify-only "$repo/.worktrees/$name"
-```
-
-Expect the selected worker and release, then a confirmed session and `verified: true`. For a managed issue, launch from the test bot with `--managed-by "bot:$bot" --issue-id "$issue"`. Use `slop slot up` for resource plots.
-
-Add `--redispatch` to resume a prepared Python workspace. Later restarts keep the pinned model and effort. After `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
-
-For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments. Python cleanup expects a helper that new Rust workspaces do not contain.
+Use a disposable home for the [Rust launch and Git checks](launcher-native.md#rust-test-candidate). Keep Python for regular work.
 
 ## Fixed delivery
 
@@ -92,7 +80,9 @@ Native stores use Claude's `hasTrustDialogAccepted` or Codex's `trust_level`. Ab
 
 The delivered agreement governs Git authority. `commit = "allow"` grants standing permission to commit. Denied commit permission requires your exact order for any commit-producing command, including `commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`. Follow the agreement's shipping rules for a direct push, and use the [deliver skill](../src/skills/deliver/SKILL.md) for delivery through its fixed helper. An ask-first session sends a direct push and a denied commit-producing command to the reviewer. An unattended plot applies those rules without a routine client prompt. If the client asks for approval, answer that request separately. One approval leaves saved permissions intact. Git itself runs with your account's rights. [OpenCode](opencode.md#worker) and [agy](agy.md#global-settings) refuse instead of asking.
 
-Slopmeister installs no Git hooks and leaves identity, includes and signing unchanged. Repository hooks run normally. Signing proves the key, not approval.
+Git selects the name, email, signing key and signing format for each checkout. An `includeIf "gitdir:..."` rule matches the Git directory. A companion worktree can sit inside the primary worktree and still use its own repository’s identity. Run [`slop doctor` in each worktree](launcher-native.md#rust-test-candidate) to check `git:identity` and `git:signing`.
+
+Launch and delivery leave global Git configuration unchanged. The launcher sets no `GIT_AUTHOR_*` or `GIT_COMMITTER_*` overrides. Slopmeister installs no Git hooks. Repository hooks run normally. A signature identifies the signing key. It grants no approval.
 
 **Delivery hygiene.** Worktree-local `core.excludesFile` keeps the global ignore rules and hides delivered agreements, `.claude`, `.codex`, `.agents`, `.mcp.json`, root notes and slot allocation from `git status` and `git add -A`. `skip-worktree` hides replaced tracked files. None of this stops `git add -f`, so the deliver helper separately refuses a committed change under a delivered root. The guard ignores a root change the remote default branch already holds, so a branch can take newer tracked configuration from it. A later merge, reset or checkout can write tracked configuration back under a delivered root. Redispatch, the configuration check and the deliver helper then put the delivered copies back over each entry that still equals HEAD, from private copies in the state directory. `bin/slopmeister workstation drift` only reports such an entry as drift and writes nothing. A link that leaves the repository, an untracked link or a session change refuses with nothing written. A workspace without a private copy of a file it must put back refuses, and needs a fresh launch. The only shared changes are `extensions.worktreeConfig` and one `/.worktrees/` line in the repository exclusion, and they may outlive the worktree. Preparation refuses incompatible shared Git settings before writing anything.
 
