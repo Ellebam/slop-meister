@@ -4,7 +4,9 @@ Select tests by [Test purpose](../src/skills/implement/SKILL.md#test-purpose). U
 
 Test paths name their layer and subsystem. Names describe stable behavior and the failure prevented. Follow [contributor setup](../CONTRIBUTING.md#set-up), including the Node or Orca runtime requirement for portable browser tests.
 
-Run the [Rust candidate checks](../CONTRIBUTING.md#rust-candidate) separately. The graph check compares resolved workspace dependencies with the allowed edges. The asset check names missing, changed and extra files. The local installer test uses a stand-in verifier. The Rust workflow verifies real signed bundles on both platforms and rejects a different digest, revision or binary.
+Run the [Rust checks](../CONTRIBUTING.md#rust-candidate) separately. They verify dependency edges and asset contents. Local installer tests use a mock verifier. CI signs both builds and tests installation on Linux. Test the same signed Mac build in a disposable Tart guest. Wrong digests, revisions, signers and bundles must leave the active release unchanged.
+
+`cargo run --locked -p xtask -- record kickoff` records or confirms the synthetic fixture without overwriting differences. Compare both commands with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Set `SLOP_PARITY_BIN` to `python` or `slop` to select one. Only the [Rust stub response](../fixtures/kickoff/allowed.json) may differ.
 
 ## Which command
 

@@ -1,4 +1,5 @@
 mod install;
+mod record;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
@@ -19,7 +20,8 @@ fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         Some("graph") => graph(),
         Some("assets") => assets(),
-        _ => Err("expected graph, assets or install".into()),
+        Some("record") if args == ["record", "kickoff"] => record::kickoff(),
+        _ => Err("expected graph, assets, install or record kickoff".into()),
     }
 }
 
