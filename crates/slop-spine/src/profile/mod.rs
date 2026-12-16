@@ -42,11 +42,18 @@ struct Config {
 
 pub fn installed(tool: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|p| {
-        p.join(tool)
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    })
+    let local = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/bin"));
+    local
+        .into_iter()
+        .chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ))
+        .filter(|dir| dir.is_absolute())
+        .any(|dir| {
+            dir.join(tool)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
 }
 fn merge(to: &mut Table, from: Table) {
     for (key, value) in from {

@@ -61,6 +61,15 @@ exec "$EXE" remote-stdio
     args=('launch','slopmeister','slopmeister-remote','--directory','--tool','codex','--preflight')
     refused=run(*args)
     assert not refused['ok'] and 'client tools' in refused['error'],refused
+    clients=home/'.local/bin'
+    clients.mkdir()
+    (clients/'claude').symlink_to('/usr/bin/true')
+    (clients/'codex').write_text('#!/bin/sh\nexit 0\n')
+    assert not run(*args)['ok']
+    (clients/'codex').chmod(0o700)
+    ready=run(*args)
+    assert ready['ok'] and ready['result']['release']==digest,ready
+    assert ready['result']['worker']['tool']=='codex'
     assert not (home/'.slop/sessions/slopmeister-remote').exists()
 "###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
     assert!(
