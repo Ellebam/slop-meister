@@ -14,28 +14,23 @@ fn version_needs_no_install() {
 
 #[test]
 fn unavailable_commands_do_not_claim_success() {
-    for argv in [
-        vec!["kickoff", "check", "-", "--json"],
-        vec!["launch", "--json", "demo", "worker"],
-    ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_slop"))
-            .env_clear()
-            .args(argv)
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(78));
-        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(reply["exit_code"], 78);
-        assert_eq!(reply["ok"], false);
-        assert!(out.stderr.is_empty());
-    }
+    let out = Command::new(env!("CARGO_BIN_EXE_slop"))
+        .env_clear()
+        .args(["meter", "census", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(78));
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["exit_code"], 78);
+    assert_eq!(reply["ok"], false);
+    assert!(out.stderr.is_empty());
 }
 
 #[test]
 fn remote_dispatch_is_closed() {
     use std::io::Write;
     use std::process::Stdio;
-    for (op, code) in [("launch", 78), ("unknown", 1)] {
+    for (op, code) in [("launch", 1), ("unknown", 1)] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_slop"))
             .env_clear()
             .arg("remote-stdio")
@@ -52,5 +47,49 @@ fn remote_dispatch_is_closed() {
         assert_eq!(reply["request_id"], id);
         assert_eq!(reply["exit_code"], code);
         assert_eq!(reply["ok"], false);
+    }
+}
+
+#[test]
+fn remote_launch_needs_local_inventory_and_bounded_options() {
+    use std::{io::Write, process::Stdio};
+    for (op, payload, wanted) in [
+        ("preflight", serde_json::json!({"host":"sample"}), 69),
+        (
+            "board",
+            serde_json::json!({"run":"fixture","op":"list"}),
+            78,
+        ),
+        (
+            "board",
+            serde_json::json!({"run":"fixture","op":"list","extra":true}),
+            1,
+        ),
+        (
+            "launch",
+            serde_json::json!({"host":"sample","command":"invalid"}),
+            1,
+        ),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_slop"))
+            .env_clear()
+            .arg("remote-stdio")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let id = "00000000000000000000000000000002";
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            serde_json::json!({"v":1,"request_id":id,"op":op,"payload":payload})
+        )
+        .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(wanted));
+        assert_eq!(value["request_id"], id);
+        assert_eq!(value["exit_code"], wanted);
+        assert_eq!(value["ok"], false);
     }
 }

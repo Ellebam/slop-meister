@@ -348,3 +348,5 @@ fn real_policy_matches_the_baseline() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert_eq!(run(&root, true).unwrap(), "dist/ is up to date");
 }
+
+pub(crate) mod workspace;

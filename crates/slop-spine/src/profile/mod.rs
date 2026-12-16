@@ -42,11 +42,18 @@ struct Config {
 
 pub fn installed(tool: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|p| {
-        p.join(tool)
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    })
+    let local = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/bin"));
+    local
+        .into_iter()
+        .chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ))
+        .filter(|dir| dir.is_absolute())
+        .any(|dir| {
+            dir.join(tool)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
 }
 fn merge(to: &mut Table, from: Table) {
     for (key, value) in from {
@@ -246,12 +253,42 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
         if key != "end_reviewer" && role.enabled == Some(false) {
             return Err(format!("cannot disable {key}"));
         }
-        let tool = match role.tool.as_deref().unwrap_or("same") {
+        let fallback = if key == "support" && req.worker == "opencode" {
+            "other"
+        } else {
+            "same"
+        };
+        let tool = match role.tool.as_deref().unwrap_or(fallback) {
             "same" => req.worker,
             "other" if req.worker == "claude" => "codex",
             "other" => "claude",
             tool => tool,
         };
+        if key == "worker" && tool == "opencode" && req.worker == tool && has(tool) {
+            if role.tier.as_deref() != Some("kind") || role.effort.is_some() {
+                return Err("OpenCode worker does not support tiers or effort".into());
+            }
+            if let Some(model) = &role.model
+                && (model.starts_with('-')
+                    || model.chars().any(|c| c.is_control() || c.is_whitespace())
+                    || !model
+                        .split_once('/')
+                        .is_some_and(|(provider, name)| !provider.is_empty() && !name.is_empty()))
+            {
+                return Err("OpenCode needs provider/model".into());
+            }
+            // Omit --model to keep OpenCode's own configured default.
+            roles.insert(
+                key.into(),
+                Choice {
+                    tool: tool.into(),
+                    tier: String::new(),
+                    effort: String::new(),
+                    model: role.model.clone().unwrap_or_default(),
+                },
+            );
+            continue;
+        }
         if !matches!(tool, "claude" | "codex" | "agy") || !has(tool) {
             return Err(format!("{key} tool {tool} unavailable"));
         }

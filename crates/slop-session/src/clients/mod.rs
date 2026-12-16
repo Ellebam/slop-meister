@@ -4,3 +4,260 @@ pub const COMMANDS: &[Command] = &[Command {
     path: &["opencode", "start"],
     flags: &[("restore", 0)],
 }];
+
+use serde_json::Value;
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read},
+    path::Path,
+};
+
+const NOTICE: &str = "\n\nLauncher notice: this session's task inbox could not be set up. Set it up through the plot-session skill's communicate.md, then report the failure with task status.";
+
+fn evidence(path: &Path) -> Result<fs::File, String> {
+    if path.canonicalize().map_err(|_| "missing evidence")? != path || !path.is_file() {
+        return Err("unsafe delivery evidence".into());
+    }
+    fs::File::open(path).map_err(|_| "unreadable evidence".into())
+}
+
+pub(crate) fn verify(saved: &Value) -> Result<(), String> {
+    let p = &saved["delivery"];
+    let file = Path::new(saved["kickoff"].as_str().ok_or("missing kickoff")?);
+    let mut text = String::new();
+    evidence(file)?
+        .take(1024 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "invalid kickoff")?;
+    let expected = text.trim_end_matches('\n');
+    if text.len() > 1024 * 1024
+        || expected.is_empty()
+        || crate::workspace::hash(expected.as_bytes()) != saved["kickoff_sha256"]
+    {
+        return Err("saved kickoff changed".into());
+    }
+    let path = Path::new(p["evidence"].as_str().ok_or("missing delivery evidence")?);
+    scan(
+        path,
+        p["tool"].as_str().ok_or("missing client")?,
+        p["session"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("missing session")?,
+        saved["workspace"].as_str().ok_or("missing workspace")?,
+        expected,
+    )
+}
+
+pub(crate) fn scan(
+    path: &Path,
+    tool: &str,
+    session: &str,
+    ws: &str,
+    expected: &str,
+) -> Result<(), String> {
+    let codex = match tool {
+        "codex" => true,
+        "claude" | "agy" | "opencode" => false,
+        _ => return Err("invalid tool".into()),
+    };
+    let mut native = false;
+    let mut reader = BufReader::new(evidence(path)?.take(64 * 1024 * 1024));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader
+            .by_ref()
+            .take(4 * 1024 * 1024)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| "transcript read error")?
+            == 0
+            || line.last() != Some(&b'\n')
+        {
+            break;
+        }
+        let Ok(row) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let body = if codex {
+            &row["payload"]
+        } else {
+            &row["message"]
+        };
+        if codex && row["type"] == "session_meta" {
+            native = body["id"] == session && body["cwd"] == ws;
+        }
+        let user = if codex {
+            row["type"] == "response_item" && body["role"] == "user"
+        } else {
+            row["type"] == "user" && row["sessionId"] == session && row["cwd"] == ws
+        };
+        if !user || (codex && !native) {
+            continue;
+        }
+        let content = &body["content"];
+        let text = if let Some(s) = content.as_str() {
+            s.to_owned()
+        } else {
+            content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|b| matches!(b["type"].as_str(), Some("text" | "input_text")))
+                .filter_map(|b| b["text"].as_str())
+                .collect::<String>()
+        };
+        if text == expected || text.strip_suffix(NOTICE) == Some(expected) {
+            return Ok(());
+        }
+    }
+    Err("native delivery does not match the saved worker".into())
+}
+
+pub(crate) fn orca(args: &[&str]) -> Result<Value, String> {
+    let program = std::env::var_os("PLOT_SESSION_ORCA").unwrap_or_else(|| {
+        if cfg!(target_os = "macos") {
+            "/Applications/Orca.app/Contents/Resources/bin/orca".into()
+        } else {
+            "/usr/bin/orca-ide".into()
+        }
+    });
+    let mut cmd = std::process::Command::new(program);
+    cmd.env_remove("ORCA_ENVIRONMENT")
+        .env_remove("ORCA_PAIRING_CODE")
+        .args(args)
+        .arg("--json");
+    let output = slop_core::api::process::run(
+        &mut cmd,
+        std::time::Duration::from_secs(30),
+        4 * 1024 * 1024,
+    )
+    .map_err(|_| "Orca unavailable")?;
+    let mut body: Value =
+        serde_json::from_slice(&output.stdout).map_err(|_| "invalid Orca response")?;
+    if output.code != 0
+        || body["ok"] != true
+        || !body["result"].is_object()
+        || body["result"]["truncated"] == true
+    {
+        return Err("Orca request failed or truncated".into());
+    }
+    Ok(body["result"].take())
+}
+
+pub(crate) fn quote(text: &str) -> String {
+    if !text.is_empty()
+        && text
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&c))
+    {
+        text.into()
+    } else {
+        format!("'{}'", text.replace('\'', "'\"'\"'"))
+    }
+}
+
+pub(crate) fn binary(tool: &str, home: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    std::iter::once(home.join(".local/bin"))
+        .chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ))
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(tool))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+        })
+}
+
+mod command;
+mod inbox;
+mod native;
+mod policy;
+pub use inbox::bootstrap;
+mod trust;
+pub(crate) use command::script;
+pub(crate) use confirm::uuid;
+pub(crate) use trust::apply as trust;
+mod confirm;
+mod terminal;
+pub(crate) use terminal::{known, proof_owner, register, start, stop, write};
+pub(crate) mod provider;
+
+pub(crate) enum Policy {
+    Native,
+    OpenCode(String),
+    Agy(String, String),
+}
+
+pub(crate) fn validate(
+    dist: &Path,
+    home: &Path,
+    s: &Value,
+    repo: Option<&Path>,
+    ws: &Path,
+) -> Result<Policy, String> {
+    let tool = s["tool"].as_str().ok_or("missing worker tool")?;
+    if !matches!(tool, "opencode" | "agy") {
+        return Ok(Policy::Native);
+    }
+    if s["proof_owner"].is_object()
+        || s["service_actions"]
+            .as_array()
+            .is_none_or(|a| !a.is_empty())
+    {
+        return Err(format!(
+            "{tool} worker cannot use proof or native service actions"
+        ));
+    }
+    if tool == "opencode" {
+        provider::required(home)?;
+    } else if s["unattended"] != true {
+        return Err("agy worker cannot honor ask-first".into());
+    }
+    for path in repo.into_iter().chain(ws.exists().then_some(ws)) {
+        foreign(tool, path)?;
+    }
+    let source = crate::workspace::payload::rules(dist)?;
+    if tool == "agy" {
+        policy::check_agy(&source, home)?;
+        let (config, denies) = policy::agy(&source, home, ws, s)?;
+        Ok(Policy::Agy(config, denies))
+    } else {
+        Ok(Policy::OpenCode(policy::opencode(&source, home, s)?))
+    }
+}
+
+pub(crate) fn foreign(tool: &str, root: &Path) -> Result<(), String> {
+    let names: &[&str] = match tool {
+        "opencode" => &[".opencode", "opencode.json", "opencode.jsonc"],
+        "agy" => &["GEMINI.md", ".agent", "_agents", "_agent"],
+        _ => return Ok(()),
+    };
+    let conflict = |name: &str| names.iter().any(|n| name.eq_ignore_ascii_case(n));
+    for entry in fs::read_dir(root).map_err(|_| "unreadable checkout")? {
+        if conflict(
+            &entry
+                .map_err(|_| "unreadable entry")?
+                .file_name()
+                .to_string_lossy(),
+        ) {
+            return Err(format!("foreign {tool} project configuration"));
+        }
+    }
+    if root.join(".git").exists() {
+        for args in [
+            &["ls-tree", "-z", "--name-only", "HEAD"][..],
+            &["ls-files", "-z"],
+        ] {
+            if slop_spine::ship::git(root, args)?
+                .split('\0')
+                .any(|p| conflict(p.split('/').next().unwrap()))
+            {
+                return Err(format!("tracked {tool} project configuration"));
+            }
+        }
+    }
+    Ok(())
+}

@@ -3,7 +3,7 @@ use slop_core::Command;
 pub const COMMANDS: &[Command] = &[
     Command {
         path: &["slot", "up"],
-        flags: &[("slot", 1), ("host", 1)],
+        flags: &[("slot", 1)],
     },
     Command {
         path: &["slot", "down"],
@@ -14,3 +14,333 @@ pub const COMMANDS: &[Command] = &[
         flags: &[("host", 1)],
     },
 ];
+
+use crate::plots;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::Command as Process,
+    time::Duration,
+};
+use toml::Value;
+
+const FILE: &str = ".slot.env";
+fn max(t: &Value) -> i64 {
+    t.get("max").and_then(Value::as_integer).unwrap_or(6)
+}
+fn ports(t: &Value, n: i64) -> BTreeMap<String, i64> {
+    t["ports"]
+        .as_table()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_integer().unwrap() + n))
+        .collect()
+}
+
+fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+        || path.canonicalize().ok().as_deref() != Some(path)
+    {
+        return Err("unsafe allocation".into());
+    }
+    let mut row = BTreeMap::new();
+    for line in fs::read_to_string(path).map_err(|e| e.to_string())?.lines() {
+        let (key, value) = line.split_once('=').ok_or("malformed allocation")?;
+        if row.insert(key.to_string(), value.to_string()).is_some() {
+            return Err("duplicate slot field".into());
+        }
+    }
+    if !["SLOT_TARGET", "SLOT_NAME"]
+        .iter()
+        .all(|k| row.get(*k).is_some_and(|s| plots::name(s)))
+        || !row.get("SLOT").is_some_and(|s| {
+            s.parse::<u8>()
+                .is_ok_and(|n| (1..=99).contains(&n) && s == &n.to_string())
+        })
+    {
+        return Err("invalid slot identity".into());
+    }
+    Ok(row)
+}
+
+fn live(repo: &Path) -> Result<Vec<BTreeMap<String, String>>, String> {
+    let dir = repo.join(".worktrees");
+    if dir.is_symlink() {
+        return Err("unsafe worktrees directory".into());
+    }
+    let mut rows = Vec::new();
+    if dir.try_exists().map_err(|e| e.to_string())? {
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let ws = entry.map_err(|e| e.to_string())?.path();
+            let file = ws.join(FILE);
+            if ws.is_symlink() {
+                return Err("unsafe slot workspace".into());
+            }
+            if file.is_symlink() || file.try_exists().map_err(|e| e.to_string())? {
+                let row = read(&file)?;
+                if ws.file_name().unwrap() != row["SLOT_NAME"].as_str() {
+                    return Err("wrong slot owner".into());
+                }
+                rows.push(row);
+            }
+        }
+    }
+    rows.sort_by(|a, b| a["SLOT_NAME"].cmp(&b["SLOT_NAME"]));
+    Ok(rows)
+}
+
+pub(crate) fn status(args: &[&str]) -> Result<String, String> {
+    if let [repo] = args {
+        return Ok(live(Path::new(repo))?
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} slot {}: {}",
+                    r["SLOT_TARGET"], r["SLOT"], r["SLOT_NAME"]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    if !args.is_empty() {
+        return Err("expected at most one repository".into());
+    }
+    let mut out = Vec::new();
+    let mut shared: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    for (key, t) in plots::load(&plots::root())? {
+        if !t.contains_key("target") {
+            continue;
+        }
+        let Some(slots) = t.get("slots") else {
+            out.push(format!("{key}: no repository"));
+            continue;
+        };
+        if slots.get("none").is_some() {
+            out.push(format!("{key}: none"));
+            continue;
+        }
+        let suffix = slots
+            .get("compose")
+            .and_then(Value::as_str)
+            .map(|s| format!(", compose {s}"))
+            .unwrap_or_default();
+        out.push(format!("{key}: {} slots{suffix}", max(slots)));
+        for n in 1..=max(slots) {
+            let mut line = format!("  slot {n}:");
+            for (var, port) in ports(slots, n) {
+                line.push_str(&format!(" {var}={port}"));
+                shared
+                    .entry(port)
+                    .or_default()
+                    .push(format!("{key} slot {n}"));
+            }
+            out.push(line);
+        }
+    }
+    for (port, workers) in shared {
+        if workers.len() > 1 {
+            out.push(format!("shared {port} {}", workers.join(" ")));
+        }
+    }
+    Ok(out.join("\n"))
+}
+
+fn data_root() -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("SLOT_STATE_DIR").filter(|s| !s.is_empty()) {
+        return Ok(dir.into());
+    }
+    let home = std::env::var_os("HOME").ok_or("missing home")?;
+    let checkout = Path::new(&home).join(".slopmeister/checkout");
+    Ok(checkout
+        .canonicalize()
+        .map_err(|_| "missing installed checkout")?
+        .join("tmp/slots"))
+}
+
+fn write(path: &Path, env: &BTreeMap<String, String>) -> Result<(), String> {
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    for (key, value) in env {
+        writeln!(file, "{key}={value}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub struct Allocation {
+    pub env: BTreeMap<String, String>,
+    pub data: PathBuf,
+}
+
+pub fn reserve(
+    root: &Path,
+    target: &str,
+    name: &str,
+    wanted: Option<&str>,
+    decl: &toml::Table,
+) -> Result<Allocation, String> {
+    if !plots::name(name) || !name.starts_with(&format!("{target}-")) {
+        return Err("invalid slot name".into());
+    }
+    let t = decl
+        .get("slots")
+        .filter(|v| v.get("none").is_none())
+        .ok_or("no slot resources")?;
+    let dir = data_root()?;
+    let held = live(root)?;
+    let n = (1..=max(t))
+        .find(|n| {
+            wanted.is_none_or(|s| s == n.to_string())
+                && !held
+                    .iter()
+                    .any(|r| r["SLOT_TARGET"] == target && r["SLOT"] == n.to_string())
+                && dir
+                    .join(format!("{target}-slot{n}"))
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+        .ok_or("slot out of range, live or holds residue")?;
+    let project = format!("{target}-slot{n}");
+    let data = dir.join(&project);
+    if !data.is_absolute()
+        || data
+            .to_str()
+            .is_none_or(|s| s.chars().any(char::is_control))
+    {
+        return Err("invalid slot state path".into());
+    }
+    let mut env = BTreeMap::from([
+        ("SLOT".into(), n.to_string()),
+        ("SLOT_TARGET".into(), target.into()),
+        ("SLOT_NAME".into(), name.into()),
+        ("SLOT_PROJECT".into(), project.clone()),
+        ("SLOT_DATA".into(), data.display().to_string()),
+    ]);
+    let mut sockets = Vec::new();
+    for (k, v) in ports(t, n) {
+        sockets.push(
+            std::net::TcpListener::bind(("0.0.0.0", v as u16))
+                .map_err(|_| format!("port {v} unavailable"))?,
+        );
+        env.insert(k, v.to_string());
+    }
+    if let Some(relative) = t.get("compose").and_then(Value::as_str) {
+        check_compose(root, relative)?;
+        for kind in ["container", "network", "volume"] {
+            let output = slop_spine::ship::output(Process::new("docker").args([
+                kind,
+                "ls",
+                "--quiet",
+                "--filter",
+                &format!("label=com.docker.compose.project={project}"),
+            ]))?;
+            if !output.is_empty() {
+                return Err("existing compose project".into());
+            }
+        }
+        env.insert(
+            "SLOT_COMPOSE".into(),
+            root.join(".worktrees")
+                .join(name)
+                .join(relative)
+                .display()
+                .to_string(),
+        );
+    }
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| e.to_string())?;
+    if dir.canonicalize().map_err(|e| e.to_string())? != dir {
+        return Err("unsafe slot state directory".into());
+    }
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&data)
+        .map_err(|_| "slot already reserved")?;
+    write(&data.join(FILE), &env)?;
+    Ok(Allocation { env, data })
+}
+
+fn check_compose(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let path = root
+        .join(relative)
+        .canonicalize()
+        .map_err(|_| "missing compose file")?;
+    if !path.starts_with(root) || !path.is_file() {
+        return Err("unsafe compose file".into());
+    }
+    Ok(path)
+}
+
+impl Allocation {
+    pub fn prepare(&self, workspace: &Path, t: &Value) -> Result<(), String> {
+        if workspace.file_name().and_then(|v| v.to_str()) != Some(self.env["SLOT_NAME"].as_str()) {
+            return Err("slot owner mismatch".into());
+        }
+        write(&workspace.join(FILE), &self.env)?;
+        if let Some(relative) = t.get("compose").and_then(Value::as_str) {
+            let path = check_compose(workspace, relative)?;
+            slop_spine::ship::output(
+                Process::new("docker")
+                    .args(["compose", "--env-file"])
+                    .arg(self.data.join(FILE))
+                    .arg("-f")
+                    .arg(path)
+                    .args([
+                        "-p",
+                        &self.env["SLOT_PROJECT"],
+                        "up",
+                        "-d",
+                        "--wait",
+                        "--wait-timeout",
+                        "60",
+                    ]),
+            )?;
+        }
+        if let Some(args) = t.get("setup").and_then(Value::as_array) {
+            let mut words = args.iter().map(|v| v.as_str().unwrap());
+            let mut cmd = Process::new(words.next().unwrap());
+            cmd.args(words)
+                .env_remove("SLOPMEISTER_SLOT_PHASE")
+                .envs(&self.env)
+                .current_dir(workspace);
+            let result =
+                slop_core::api::process::run(&mut cmd, Duration::from_secs(900), 1024 * 1024)
+                    .map_err(|_| "slot setup failed")?;
+            if result.code != 0 {
+                return Err(format!("slot setup exited {}", result.code));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn python_reads_sorted_allocation_and_duplicate_is_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+    let env = BTreeMap::from([
+        ("SLOT".into(), "2".into()),
+        ("SLOT_TARGET".into(), "demo".into()),
+        ("SLOT_NAME".into(), "demo-test".into()),
+    ]);
+    write(&file, &env).unwrap();
+    assert!(write(&file, &BTreeMap::new()).is_err());
+    assert_eq!(read(&file).unwrap(), env);
+    let python=Process::new("python3").current_dir(concat!(env!("CARGO_MANIFEST_DIR"),"/../.."))
+        .args(["-B","-c","from slopmeister.slots.allocation import read; from pathlib import Path; import sys; a=read(Path(sys.argv[1])); assert (a.target,a.slot,a.name)==('demo',2,'demo-test')"])
+        .arg(&file).status().unwrap();
+    assert!(python.success());
+}
+mod down;
+pub(crate) use down::{execute, owned, run};

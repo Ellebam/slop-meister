@@ -9,7 +9,8 @@ use slop_policy::api::Client;
 use slop_spine::api::Profile;
 use slop_transcripts::api::Usage;
 
-pub use crate::COMMANDS;
+pub use crate::{COMMANDS, clients::bootstrap};
+pub const LAUNCH_FLAGS: &[(&str, usize)] = crate::launch::COMMANDS[0].flags;
 pub const CHECKS: &[Check] = &[];
 pub const UNITS: &[Unit] = &[];
 
@@ -23,4 +24,122 @@ pub fn launch(_client: Client, _profile: &Profile, _lease: &Lease) -> Result<Str
 
 pub fn usage(_run: &str) -> Result<Usage, Unavailable> {
     Err(Unavailable)
+}
+
+use clap::ArgMatches;
+use serde_json::{Value, json};
+use std::process::ExitCode;
+
+pub(crate) type ResultData = Result<(u8, Value), (u8, String)>;
+
+pub type Renderer = fn(
+    &slop_core::api::paths::Paths,
+    &slop_core::api::release::Digest,
+) -> std::io::Result<std::path::PathBuf>;
+pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<ExitCode> {
+    if !COMMANDS
+        .iter()
+        .flat_map(|group| group.iter())
+        .any(|entry| entry.path == path)
+    {
+        return None;
+    }
+    let args = matches
+        .get_many::<std::ffi::OsString>("operands")
+        .into_iter()
+        .flatten()
+        .map(|s| s.to_str())
+        .collect::<Option<Vec<_>>>();
+    let Some(args) = args else {
+        eprintln!("expected UTF-8 session arguments");
+        return Some(ExitCode::from(2));
+    };
+    let result = match path {
+        ["dispatch"] => crate::dispatch::run(&args, matches, render)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["opencode", "start"] => {
+            crate::clients::provider::start(&args, matches.get_flag("restore"))
+                .map(|v| (0, v))
+                .map_err(|e| (1, e))
+        }
+        ["launch"] | ["slot", "up"] => {
+            crate::launch::run(&args, matches, path[0] == "slot", render)
+        }
+        ["slot", action @ ("status" | "down")] => crate::slots::run(action, &args, matches, render)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["workspace", "remove"] if args.len() == 1 => {
+            let ws = std::path::Path::new(args[0]);
+            let force = matches.get_flag("force");
+            let stop = matches.get_flag("stop-only");
+            if matches.get_flag("self") {
+                crate::workspace::retire(ws, force, stop)
+            } else if stop {
+                Err("--stop-only requires --self".into())
+            } else {
+                crate::workspace::remove(ws, force, None)
+            }
+            .map(|v| (0, v))
+            .map_err(|e| (1, e))
+        }
+        ["workspace", "forget"] if args.len() == 1 => {
+            crate::workspace::forget(std::path::Path::new(args[0]))
+                .map(|v| (0, v))
+                .map_err(|e| (1, e))
+        }
+        ["claims", command] if args.is_empty() => crate::claims::run(command, matches)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["workspace", "repository", action] if args.is_empty() => {
+            crate::repository::run(action, matches, render)
+                .map(|v| (0, v))
+                .map_err(|e| (1, e))
+        }
+        ["workspace", "check"] if args.len() == 1 => std::path::Path::new(args[0])
+            .canonicalize()
+            .map_err(|_| "missing workspace".to_string())
+            .and_then(|ws| crate::workspace::verify(&ws))
+            .map(|s| {
+                (
+                    0,
+                    json!({"worktree":s["worktree"],"task":s["task"],"verified":true}),
+                )
+            })
+            .map_err(|e| (1, e)),
+        ["workspace", "occupants"] if args.len() == 1 => {
+            crate::workspace::occupants(std::path::Path::new(args[0]))
+                .map(|v| (0, v.into()))
+                .map_err(|e| (1, e))
+        }
+        ["plots", command] => crate::plots::run(command, &args, matches)
+            .map(|s| (0, s.into()))
+            .map_err(|e| (1, e)),
+        ["kickoff", command] => crate::kickoff::run(command, &args),
+        _ => return None,
+    };
+    let code = match &result {
+        Ok((code, _)) | Err((code, _)) => *code,
+    };
+    if matches.get_flag("json") {
+        let reply = match result {
+            Ok((_, value)) => json!({"v":1,"ok":code==0,"exit_code":code,"result":value}),
+            Err((_, error)) => json!({"v":1,"ok":false,"exit_code":code,"error":error}),
+        };
+        println!("{reply}");
+    } else {
+        match result {
+            Ok((_, Value::String(text))) => println!("{text}"),
+            Ok((_, value)) => println!("{value:#}"),
+            Err((_, error)) => eprintln!("{error}"),
+        }
+    }
+    Some(ExitCode::from(code))
+}
+
+pub fn remote(
+    request: &slop_core::api::envelope::Request,
+    render: Renderer,
+) -> Result<slop_core::api::envelope::Reply, &'static str> {
+    crate::remote::server::handle(request, render)
 }

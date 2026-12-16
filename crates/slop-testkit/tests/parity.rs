@@ -67,20 +67,9 @@ fn kickoff() {
             changed.push("stderr")
         }
         println!("{binary} kickoff vs fixture, exit 0 -> {code}, differences {changed:?}");
-        if binary == "python" {
-            assert!(changed.is_empty());
-        } else {
-            let allowed: serde_json::Value =
-                serde_json::from_slice(&read(fixture.join("allowed.json")).unwrap()).unwrap();
-            assert_eq!(changed, ["exit", "stdout", "stderr"]);
-            assert_eq!(
-                allowed["slop"],
-                serde_json::json!({
-                    "exit": code,
-                    "stdout": std::str::from_utf8(&output.stdout).unwrap(),
-                    "stderr": std::str::from_utf8(&output.stderr).unwrap()
-                })
-            );
-        }
+        assert!(
+            changed.is_empty(),
+            "{binary} differs from the recorded kickoff"
+        );
     }
 }

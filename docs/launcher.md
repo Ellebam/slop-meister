@@ -10,6 +10,7 @@ For fresh workers, follow [Choose the worker command](../src/skills/plot-session
 
 ## Contents
 
+- [Rust test candidate](#rust-test-candidate)
 - [Fixed delivery](#fixed-delivery)
 - [How each tool starts](#how-each-tool-starts)
 - [File access and trust](#file-access-and-trust)
@@ -30,6 +31,22 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 `--managed-by bot:<name>` names the worker's manager, an Orca bot on this host, and `<environment>:bot:<name>` one on a saved paired Orca environment, for worker management and routing any native permission requests the worker receives. A bare `bot:<name>` this host lacks takes the one paired host listing it, so a bot manages its worker on another host. Each form refuses unless that host's Orca lists the bot. A bare name that several paired hosts list refuses. A session is never a manager. A redispatch keeps a live route, takes a new one except as proof session, warns and skips a dead one, and refuses when Orca is silent.
 
 `--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../src/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
+
+## Rust test candidate
+
+Run the [Rust candidate](../CONTRIBUTING.md#rust-candidate) in a disposable test home. Keep Python for regular work.
+
+```bash
+slop launch "$repo" "$plot" "$name" --tool codex --preflight
+slop launch "$repo" "$plot" "$name" --tool codex < "$kickoff"
+slop --json workspace check --verify-only "$repo/.worktrees/$name"
+```
+
+Expect the selected worker and release, then a confirmed session and `verified: true`. For a managed issue, launch from the test bot with `--managed-by "bot:$bot" --issue-id "$issue"`. Use `slop slot up` for resource plots.
+
+Add `--redispatch` to resume a prepared Python workspace. Later restarts keep the pinned model and effort. After `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
+
+For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments. Python cleanup expects a helper that new Rust workspaces do not contain.
 
 ## Fixed delivery
 

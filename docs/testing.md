@@ -8,7 +8,7 @@ From a trusted checkout, `slop update --local .` builds and runs your code with 
 
 Run `cargo test --locked -p slop-setup` for render parity and `PYTHONPATH=. python3 crates/slop-setup/tests/doctor.py target/debug/slop` on both hosts. On Linux with bubblewrap, substitute `fixture.py` for [single faults](../fixtures/minimal-workspace) and run `slop check --mutate` with [external patterns](context-layer.md#private-identifier-patterns).
 
-`cargo run --locked -p xtask -- record kickoff` preserves differences. Compare with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Select one via `SLOP_PARITY_BIN=python` or `slop`. Only the [stub](../fixtures/kickoff/allowed.json) may differ.
+`cargo run --locked -p xtask -- record kickoff` preserves differences. Compare with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Both implementations must match. Select one with `SLOP_PARITY_BIN=python` or `slop`.
 
 ## Which command
 

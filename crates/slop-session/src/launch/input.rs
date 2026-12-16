@@ -1,0 +1,192 @@
+use super::Options;
+use crate::workspace;
+use serde_json::Value;
+use slop_core::api::config::Config;
+use slop_spine::{
+    profile::Resolved,
+    ship::{child, output},
+};
+use std::{
+    fs,
+    io::{IsTerminal, Read},
+    path::{Path, PathBuf},
+};
+pub(super) fn source(
+    o: &Options,
+    repo: Option<&Path>,
+    vault: Option<&Path>,
+    input: Option<&str>,
+) -> Result<String, String> {
+    let mut text = if let Some(id) = o.get("issue") {
+        output(
+            child(repo.ok_or("issue requires a repository")?, "gh")?
+                .args(["issue", "view", id, "--json", "body", "-q", ".body"]),
+        )?
+    } else if let Some(name) = o.get("note") {
+        let root = vault.ok_or("missing vault")?;
+        let path = root.join(name).canonicalize().map_err(|_| "missing note")?;
+        if !path.starts_with(root)
+            || !path.is_file()
+            || path.metadata().map_err(|_| "missing note")?.len() > 1024 * 1024
+        {
+            return Err("invalid vault note".into());
+        }
+        fs::read_to_string(path).map_err(|_| "cannot read note")?
+    } else if let Some(text) = input {
+        text.into()
+    } else {
+        if std::io::stdin().is_terminal() {
+            return Err("pipe a kickoff on stdin".into());
+        }
+        let mut text = String::new();
+        std::io::stdin()
+            .take(1024 * 1024 + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| "invalid kickoff")?;
+        text
+    };
+    text.truncate(text.trim_end_matches('\n').len());
+    if text.trim().is_empty() || text.len() > 1024 * 1024 - 128 || text.contains('\0') {
+        return Err("empty or invalid kickoff".into());
+    }
+    Ok(if o.tool() == "codex" {
+        format!("{}\n\n{text}", o.name)
+    } else {
+        text
+    })
+}
+
+pub(crate) fn sessions(home: &Path) -> Result<PathBuf, String> {
+    let env = std::env::var("SLOP_SESSION_ROOT")
+        .or_else(|_| std::env::var("PLOT_SESSION_ROOT"))
+        .ok();
+    let config = Config::load(
+        &workspace::home()?,
+        env.iter().map(|s| ("SLOP_SESSION_ROOT", s.as_str())),
+    )
+    .map_err(|_| "invalid configuration")?;
+    let root = PathBuf::from(
+        config
+            .get("paths.sessions")
+            .and_then(|v| v.as_str())
+            .ok_or("missing sessions root")?,
+    );
+    if root == home
+        || root
+            .ancestors()
+            .any(|d| d.is_symlink() || d.join(".git").exists())
+    {
+        return Err("unsafe sessions root".into());
+    }
+    Ok(root)
+}
+
+impl Options {
+    pub(super) fn native_effort(&self) -> Result<Option<(usize, String)>, String> {
+        let mut effort = None;
+        let mut native = self.native.iter().enumerate();
+        while let Some((index, arg)) = native.next() {
+            let value = match (self.tool(), arg.as_str()) {
+                ("codex", "--no-alt-screen" | "--search")
+                | ("claude", "--verbose" | "--debug" | "--chrome" | "--no-chrome") => continue,
+                ("codex", "-c" | "--config") => {
+                    let (_, setting) = native.next().ok_or("missing client setting")?;
+                    if matches!(
+                        setting.as_str(),
+                        "approvals_reviewer=\"user\"" | "approvals_reviewer='user'"
+                    ) {
+                        continue;
+                    }
+                    let value = setting
+                        .strip_prefix("model_reasoning_effort=")
+                        .ok_or("unsupported client option or override")?;
+                    value
+                        .strip_prefix('"')
+                        .and_then(|v| v.strip_suffix('"'))
+                        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+                        .unwrap_or(value)
+                }
+                ("claude", "--effort") => native.next().ok_or("missing client effort")?.1.as_str(),
+                _ => return Err("unsupported client option or override".into()),
+            };
+            let valid = matches!(value, "low" | "medium" | "high")
+                || matches!((self.tool(), value), ("codex", "xhigh") | ("claude", "max"));
+            if !valid || effort.is_some() || self.has("tier") || self.has("kind") {
+                return Err("invalid or duplicate client effort".into());
+            }
+            effort = Some((index, value.to_string()));
+        }
+        Ok(effort)
+    }
+}
+
+pub(super) fn settings(
+    o: &mut Options,
+    ws: &Path,
+    prior: Option<&Value>,
+) -> Result<Resolved, String> {
+    let effort = o.native_effort()?.map(|(i, value)| {
+        o.native.drain(i..i + 2);
+        value
+    });
+    if let Some(row) = prior
+        && row.get("release").is_some()
+    {
+        if ["profile", "set", "tier", "kind"].iter().any(|k| o.has(k)) {
+            return Err("cannot change the pinned spine profile".into());
+        }
+        let text = fs::read_to_string(workspace::location(ws)?.join("spine.lock.toml"))
+            .map_err(|_| "missing pinned profile")?;
+        let saved: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
+        if saved.plot != o.plot
+            || saved.roles.get("worker").is_none_or(|r| {
+                r.tool != o.tool()
+                    || o.get("model").is_some_and(|m| m != r.model)
+                    || effort.is_some_and(|e| e != r.effort)
+            })
+        {
+            return Err("pinned worker mismatch".into());
+        }
+        return Ok(saved);
+    }
+    let mut resolved = o.profile()?;
+    if let Some(value) = effort {
+        resolved
+            .roles
+            .get_mut("worker")
+            .ok_or("missing worker")?
+            .effort = value;
+    }
+    Ok(resolved)
+}
+
+pub(super) fn mode(o: &Options, prior: Option<&Value>) -> Result<bool, String> {
+    if let Some(saved) = prior {
+        return saved["unattended"]
+            .as_bool()
+            .ok_or_else(|| "missing pinned permission mode".into());
+    }
+    let cfg =
+        Config::load(&workspace::home()?, []).map_err(|_| "invalid permission configuration")?;
+    let mut full = !o.has("proof-for");
+    for key in [
+        "permissions.mode".to_string(),
+        format!("permissions.{}.mode", o.tool()),
+        format!("permissions.{}.{}.mode", o.tool(), o.plot),
+    ] {
+        if let Some(value) = cfg.get(&key) {
+            full = match value.as_str() {
+                Some("full") => true,
+                Some("ask-first") => false,
+                _ => return Err("expected full or ask-first permission mode".into()),
+            }
+        }
+    }
+    if o.has("proof-for") || o.tool() == "codex" && o.user_wait() {
+        full = false;
+    }
+    if !full && o.tool() == "agy" {
+        return Err("agy worker cannot honor ask-first".into());
+    }
+    Ok(full)
+}
