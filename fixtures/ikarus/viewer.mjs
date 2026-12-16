@@ -6,18 +6,15 @@ import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-let slop = process.env.IKARUS_TEST_BINARY;
-
-export function binary() {
-  if (!slop) {
-    execFileSync('cargo', ['build', '--locked', '-p', 'slop'], {cwd: root, stdio: 'inherit'});
-    slop = join(root, 'target/debug/slop');
-  }
-  return slop;
+export const slop = process.env.IKARUS_TEST_BINARY ?? join(root, 'target/debug/slop');
+if (!process.env.IKARUS_TEST_BINARY) {
+  // On a fresh Linux runner, parallel test files start rustup before Cargo can take its build lock.
+  const [command, ...args] = process.platform === 'linux' ? ['flock', 'rust-toolchain.toml', 'cargo'] : ['cargo'];
+  execFileSync(command, [...args, 'build', '--locked', '-p', 'slop'], {cwd: root, stdio: 'inherit'});
 }
 
 export async function viewer(directory, live, config, port = 0) {
-  const child = spawn(binary(), ['serve', 'ikarus', '--port', String(port)], {
+  const child = spawn(slop, ['serve', 'ikarus', '--port', String(port)], {
     env: {IKARUS_HOST: live.viewer, IKARUS_SENDERS: live.names.slice(0, -1).join(','),
       IKARUS_STATE_DIR: directory, IKARUS_LABELS: JSON.stringify(live.labels),
       IKARUS_COLOURS: JSON.stringify(config.colours ?? {}), IKARUS_OVERSEES: JSON.stringify(config.oversees ?? {}),

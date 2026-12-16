@@ -7,7 +7,7 @@ import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {binary, viewer} from '../../fixtures/ikarus/viewer.mjs';
+import {slop, viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {parseProgress} from './progress.mjs';
@@ -194,7 +194,6 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
 });
 
 test('current Node sender and Open in Orca on the embedded viewer', async t => {
-  const slop = binary();
   for (const name of ['sender', 'show']) {
     const file = fileURLToPath(new URL('../../fixtures/ikarus/' + name + '.mjs', import.meta.url));
     const directory = await mkdtemp(join(tmpdir(), 'ikarus-'));
