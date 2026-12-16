@@ -49,6 +49,7 @@ jobs:
           test "$(git rev-parse HEAD^1)" = "$BASE_COMMIT"
           test "$(git rev-parse HEAD^2)" = "$HEAD_COMMIT"
           git diff --exit-code --quiet "$HEAD_COMMIT" HEAD
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add "$TARGET"
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
