@@ -42,6 +42,8 @@ use slop_core::api::{lock::Lock, state};
 use slop_spine::ship::git;
 use std::path::{Path, PathBuf};
 
+pub(crate) const ALREADY_CLAIMED: &str = "issue already claimed by another workspace";
+
 pub struct Claim {
     repo: Repo,
     id: u64,
@@ -76,13 +78,16 @@ impl Claim {
         let mut own = false;
         for r in records.iter().filter(|r| r["issue"] == id) {
             if r["workspace"] != json!(ws) || own {
-                return Err("another preserved worker owns this issue".into());
+                return Err(ALREADY_CLAIMED.into());
             }
             own = r["phase"] == "claimed" || r["claim_attempted"] == true;
         }
         let item = repo.issue(id)?;
-        if item["state"] != "open" || (!own && labels(&item)?.contains(&CLAIM)) {
-            return Err("issue closed or already claimed".into());
+        if item["state"] != "open" {
+            return Err("issue closed".into());
+        }
+        if !own && labels(&item)?.contains(&CLAIM) {
+            return Err(ALREADY_CLAIMED.into());
         }
         Ok(Self {
             repo,

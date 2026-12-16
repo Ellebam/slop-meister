@@ -33,15 +33,25 @@ pub fn dispatch() -> ExitCode {
                 Err(_) => Reply::refused(&request, Error::InvalidRequest),
             }
         }
-        Ok(request) => slop_session::api::remote(&request, slop_setup::api::workspace_tree),
+        Ok(request) => match slop_session::api::remote(&request, slop_setup::api::workspace_tree) {
+            Ok(reply) => reply,
+            Err(reason) => return refused(Some(request.id()), 1, reason),
+        },
         Err(reply) => reply,
     };
-    let (code, bytes) = if preflight && reply.exit_code() == 1 {
-        let body = serde_json::json!({"v":1,"request_id":reply.request_id(),"ok":false,"exit_code":69,"error":"unreachable"});
-        (69, Ok(format!("{body}\n").into_bytes()))
-    } else {
-        (reply.exit_code(), reply.line())
-    };
+    if preflight && reply.exit_code() == 1 {
+        return refused(reply.request_id(), 69, "unreachable");
+    }
+    send(reply.exit_code(), reply.line())
+}
+
+fn refused(id: Option<&str>, code: u8, reason: &str) -> ExitCode {
+    let body =
+        serde_json::json!({"v":1,"request_id":id,"ok":false,"exit_code":code,"error":reason});
+    send(code, Ok(format!("{body}\n").into_bytes()))
+}
+
+fn send(code: u8, bytes: io::Result<Vec<u8>>) -> ExitCode {
     if bytes
         .and_then(|bytes| io::stdout().lock().write_all(&bytes))
         .is_err()

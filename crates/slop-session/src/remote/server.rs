@@ -78,8 +78,20 @@ fn check(host: &str, feature: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn execute(request: &Request, render: Renderer) -> Result<Value, Error> {
-    let bad = Error::InvalidRequest;
+#[derive(Clone, Copy)]
+enum Refusal {
+    Protocol(Error),
+    Launch(&'static str),
+}
+
+impl From<Error> for Refusal {
+    fn from(error: Error) -> Self {
+        Self::Protocol(error)
+    }
+}
+
+fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
+    let bad = Refusal::Protocol(Error::InvalidRequest);
     let payload = request.payload();
     match request.op() {
         Operation::Preflight => {
@@ -106,7 +118,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Error> {
             *arg = path(arg)?;
             crate::claims::execute(&action, &fields).map_err(|_| {
                 if matches!(action.as_str(), "close" | "reconcile" | "release") {
-                    Error::UncertainMutation
+                    Error::UncertainMutation.into()
                 } else {
                     bad
                 }
@@ -127,7 +139,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Error> {
             let args = args.iter().map(String::as_str).collect::<Vec<_>>();
             crate::slots::execute(&action, &args, slot.as_deref(), force, render).map_err(|_| {
                 if action == "down" {
-                    Error::UncertainMutation
+                    Error::UncertainMutation.into()
                 } else {
                     bad
                 }
@@ -186,24 +198,25 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Error> {
                 _ => return Err(bad),
             }
             launch::execute(&options, render, Some(&input), manager.as_deref()).map_err(|reason| {
-                if reason == launch::WORKSPACE_EXISTS {
-                    bad
-                } else if !options.has("preflight") {
-                    Error::UncertainMutation
-                } else if reason.contains(" tool ") && reason.ends_with(" unavailable") {
-                    Error::Unavailable
-                } else {
-                    bad
+                match reason.as_str() {
+                    launch::WORKSPACE_EXISTS => Refusal::Launch("workspace_exists"),
+                    crate::claims::ALREADY_CLAIMED => Refusal::Launch("issue_already_claimed"),
+                    _ if !options.has("preflight") => Error::UncertainMutation.into(),
+                    _ if reason.contains(" tool ") && reason.ends_with(" unavailable") => {
+                        Error::Unavailable.into()
+                    }
+                    _ => bad,
                 }
             })
         }
-        _ => Err(Error::Unavailable),
+        _ => Err(Error::Unavailable.into()),
     }
 }
 
-pub(crate) fn handle(request: &Request, render: Renderer) -> Reply {
+pub(crate) fn handle(request: &Request, render: Renderer) -> Result<Reply, &'static str> {
     match execute(request, render) {
-        Ok(value) => Reply::success(request, value),
-        Err(error) => Reply::refused(request, error),
+        Ok(value) => Ok(Reply::success(request, value)),
+        Err(Refusal::Protocol(error)) => Ok(Reply::refused(request, error)),
+        Err(Refusal::Launch(reason)) => Err(reason),
     }
 }

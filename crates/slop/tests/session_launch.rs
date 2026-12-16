@@ -311,6 +311,23 @@ print(json.dumps(reply))
     evidence.delivery_evidence(receipt)
     repeat=run(*managed)
     assert not repeat['ok'] and 'workspace exists' in repeat['error'],repeat
+    home.chmod(0o700)
+    ssh=home/'.ssh'
+    ssh.mkdir(mode=0o700,exist_ok=True)
+    (ssh/'slopmeister-remote.conf').write_text('Host sample\n')
+    (ssh/'slopmeister-remote.conf').chmod(0o600)
+    executable(root/'bin/ssh','#!/bin/sh\nexec "$TEST_SLOP" remote-stdio\n')
+    config=home/'.config/slop'
+    config.chmod(0o700)
+    (config/'host').write_text('sample')
+    (config/'hosts.json').write_text('{"agent_hosts":{"hosts":{"sample":{}}}}')
+    (config/'config.toml').write_text('[features]\norca=true\ngithub=true\n')
+    for file in ('host','hosts.json','config.toml'):
+        (config/file).chmod(0o600)
+    other='slopmeister-second'
+    conflict=run('launch',str(repo),'slopmeister',other,'--issue-id','17','--tool','claude','--host','sample')
+    assert not conflict['ok'] and 'already claimed' in conflict['error'],conflict
+    assert not (ws.parent/other).exists()
     assert count()==before+1 and (world.state/'claimed').read_text().splitlines()==['claimed']
     roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
     assert sum(worker['workspace']==str(ws) for worker in roster['workers'])==1

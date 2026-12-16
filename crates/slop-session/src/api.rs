@@ -140,6 +140,6 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
 pub fn remote(
     request: &slop_core::api::envelope::Request,
     render: Renderer,
-) -> slop_core::api::envelope::Reply {
+) -> Result<slop_core::api::envelope::Reply, &'static str> {
     crate::remote::server::handle(request, render)
 }

@@ -247,6 +247,8 @@ fn exchange(
     {
         return Err(lost.into());
     }
+    let launch =
+        op == Operation::Launch || (op == Operation::Slots && payload.get("options").is_some());
     match (r.exit_code, r.result, r.error.as_deref()) {
         (0, Some(value), None) if value.to_string().len() <= op.limit() => Ok(value),
         (78, None, Some("unavailable")) if op == Operation::Launch => Err(
@@ -254,9 +256,13 @@ fn exchange(
         ),
         (78, None, Some("unavailable")) => Err("remote unavailable".into()),
         (69, None, Some(_)) if op == Operation::Preflight => Err("remote unreachable".into()),
-        (1, None, Some("invalid_request")) if op == Operation::Launch => Err(
-            "remote launch refused: check the options and inspect any existing workspace".into(),
-        ),
+        (1, None, Some("workspace_exists")) if launch => {
+            Err("remote launch refused: inspect the existing workspace before redispatch".into())
+        }
+        (1, None, Some("issue_already_claimed")) if launch => Err(format!(
+            "remote launch refused: {}",
+            crate::claims::ALREADY_CLAIMED
+        )),
         (
             1,
             None,
