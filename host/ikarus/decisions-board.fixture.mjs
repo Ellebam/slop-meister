@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {releaseManifest, runtimeFiles} from './release.mjs';
@@ -60,23 +60,42 @@ export async function installReleases(...revisions) {
 export const launchBrowser = () => chromium.launch({headless: true});
 
 // The real Ikarus server with one synthetic session on `host` (plus optional `sessions` and `extraHosts`), and the Run `aliases` of the feed. Set `config.board` before `open`. `asked` holds every request the page sent to the Ikarus address. `create` is the createServer of an installed release, and `swap` puts the server of another one on the same address.
-export async function startIkarus({host = 'mac', aliases = {}, sessions = [], contexts = [], extraHosts = [], browser = null, create = createServer} = {}) {
+export async function startIkarus({host = 'mac', aliases = {}, sessions = [], contexts = [], extraHosts = [], browser = null, create = null} = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-decisions-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: '', board: ''}, asked = [], errors = [];
-  const make = from => from(() => live.value(), config, id => live.icon(id)); let server = make(create);
-  await listen(server);
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
-  await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions', sequence: 0, aliases, contexts, events: [],
-    sessions: [{id: host + ':term-fixture', host, name: 'fixture', tool: 'Claude Code', status: 'connected', plot: 'fixture', turn: 'asks'}, ...sessions],
-    host: {id: host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-  for (const extra of extraHosts) {
-    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions-' + extra.host, sequence: 0, aliases: extra.aliases ?? {}, contexts: [], events: [],
-      sessions: extra.sessions ?? [],
-      host: {id: extra.host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
+  const make = from => from(() => live.value(), config, id => live.icon(id)); let server, board = '';
+  if (create) {
+    server = make(create);
+    await listen(server);
+    config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  } else server = await viewer(directory, live, config);
+  const close = async () => {
+    if (!create) return server.stop();
+    server.closeStreams(); await shut(server);
+  };
+  const restart = async () => {
+    await close();
+    board = config.board;
+    await publish();
+    server = await viewer(directory, live, config, Number(new URL(config.origin).port));
+  };
+  let sequence = 0;
+  async function publish() {
+    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions', sequence, aliases, contexts, events: [],
+      sessions: [{id: host + ':term-fixture', host, name: 'fixture', tool: 'Claude Code', status: 'connected', plot: 'fixture', turn: 'asks'}, ...sessions],
+      host: {id: host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
+    for (const extra of extraHosts) {
+      await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions-' + extra.host, sequence, aliases: extra.aliases ?? {}, contexts: [], events: [],
+        sessions: extra.sessions ?? [],
+        host: {id: extra.host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
+    }
+    sequence++;
   }
-  await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+  await publish();
+  await new Promise(resolve => setTimeout(resolve, 2)); if (create) { await live.read(directory); server.broadcast(); } else await server.sync();
   const swap = async from => { server.closeStreams(); await shut(server); server = make(from); await listen(server, Number(new URL(config.origin).port)); };
   let owned; const browserContexts = [];
   async function open(viewport = {width: 1440, height: 900}) {
+    if (!create && board !== config.board) await restart();
     if (!browser) owned = browser = await launchBrowser();
     const context = await browser.newContext({viewport, hasTouch: viewport.width < 720, reducedMotion: 'reduce'}); browserContexts.push(context);
     const page = await context.newPage(); page.setDefaultTimeout(60000);
@@ -88,6 +107,6 @@ export async function startIkarus({host = 'mac', aliases = {}, sessions = [], co
     await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
     return page;
   }
-  const stop = async () => { for (const c of browserContexts) await c.close(); await owned?.close(); server.closeStreams(); await shut(server); await rm(directory, {recursive: true}); };
-  return {origin: config.origin, config, asked, errors, open, stop, swap, get server() { return server; }};
+  const stop = async () => { for (const c of browserContexts) await c.close(); await owned?.close(); await close(); await rm(directory, {recursive: true}); };
+  return {origin: config.origin, config, asked, errors, open, stop, swap, restart, get server() { return server; }};
 }

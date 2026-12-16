@@ -4,7 +4,7 @@ import {mkdtemp, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {makeMix} from './theme.mjs';
@@ -13,14 +13,12 @@ test('Auto fits once and then rests while the agents circle, and zoom out stops 
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-camera-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''}, now = Date.now();
   const names = Array.from({length: 12}, (_, i) => 'w' + String(i).padStart(2, '0'));
   const session = (name, i) => ({id: 'mac:term-' + name, host: 'mac', name, tool: 'Claude Code', status: 'connected', plot: i < 7 ? 'alpha' : 'beta', turn: 'open'});
-  const server = createServer(() => live.value(), config, id => live.icon(id));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   let browser;
   try {
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'camera', sequence: 0, aliases: {}, contexts: [], events: [], sessions: names.map(session),
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
     const page = await browser.newPage({viewport: {width: 1280, height: 800}}), errors = []; page.setDefaultTimeout(120000);
     page.on('pageerror', error => errors.push(error.message)); page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -54,14 +52,12 @@ test('Auto fits once and then rests while the agents circle, and zoom out stops 
     assert.ok(afterHide.now - beforeHide.now >= 2, `hidden window did not advance wall time: ${afterHide.now - beforeHide.now} s`);
     assert.ok(Math.abs(afterHide.skew - beforeHide.skew) < .5, `the orbit clock lost ${beforeHide.skew - afterHide.skew} s while hidden`);
     assert.deepEqual(errors, []);
-  } finally { await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
+  } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });
 
 test('one bot with many sessions fits on a phone and on a desktop: Boss shows the whole tree after every change without overlaps, and Plot spreads the crew', {timeout: 300000}, async t => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-crowd-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''};
-  const server = createServer(() => live.value(), config, id => live.icon(id));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   const bot = (name, extra = {}) => ({id: 'mac:bot:' + name, host: 'mac', name, tool: 'Claude Code', role: 'bot', status: 'connected', plot: 'bots', turn: 'open', manager: 'Bobbin', managerHost: 'mac', ...extra});
   const worker = (name, plot, manager, turn = 'open') => ({id: 'mac:term-' + name, host: 'mac', name, tool: 'Claude Code', status: 'connected', plot, turn, manager, managerHost: 'mac'});
   // One bot with nine sessions beside smaller teams.
@@ -69,7 +65,7 @@ test('one bot with many sessions fits on a phone and on a desktop: Boss shows th
     ...Array.from({length: crew}, (_, i) => worker('self-' + i, 'self', 'Emery')), worker('hs-0', 'hollow', 'Arlo', turn), worker('hs-1', 'hollow', 'Arlo'), ...['kelp', 'oak', 'hazel', 'birch', 'personal'].map((plot, i) => worker('k-' + i, plot, 'Kim'))];
   let sequence = 0;
   const publish = async (crew, turn = 'open') => { await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'crowd', sequence: sequence++, aliases: {}, contexts: [], events: [], sessions: fleet(crew, turn),
-    host: {id: 'mac', status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}}); await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast(); };
+    host: {id: 'mac', status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}}); await new Promise(resolve => setTimeout(resolve, 2)); await server.sync(); };
   let browser;
   try {
     browser = await chromium.launch({headless: true});
@@ -146,5 +142,5 @@ test('one bot with many sessions fits on a phone and on a desktop: Boss shows th
         assert.ok(spread > 1.1, `the crew of nine bunches up in Plot ${where}: ${spread.toFixed(2)} disc widths apart`);
         assert.deepEqual(errors, []); await page.close(); });
     }
-  } finally { await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
+  } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });

@@ -4,7 +4,10 @@ import {mkdtemp, rm, unlink, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {createServer} from './server.mjs';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
+import {slop, viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {parseProgress} from './progress.mjs';
@@ -58,16 +61,24 @@ function snapshot(host, now) {
 // A second Mac, mac-studio, is listed but sends nothing, so it stands as its own machine and reads unknown.
 test('a live snapshot of both hosts becomes one flight per event, a board row and a card, and the Demo button marks its invented fleet, on a desktop and on a phone', {timeout: 480000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-browser-'))), live = new LiveState({host: 'spruce', senders: ['mac', 'mac-studio'], labels: {mac: 'Mac', 'mac-studio': 'Mac studio'}}), config = {host: '', origin: ''};
-  const server = createServer(() => live.value(), config);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
-  let browser;
+  const server = await viewer(directory, live, config);
+  let browser, timer, publishing = Promise.resolve();
   try {
     browser = await chromium.launch({headless: true});
     for (const [layout, viewport] of [['desktop', {width: 1280, height: 800}], ['phone', {width: 390, height: 844}]]) {
-      const now = Date.now(); for (const host of ['mac', 'spruce']) await publishSnapshot(directory, {...snapshot(host, now), epoch: 'fixture-' + layout});
+      const hosts = ['mac', 'spruce'].map(host => ({...snapshot(host, Date.now()), epoch: 'fixture-' + layout}));
+      const publish = async () => {
+        for (const value of hosts) {
+          value.host.sampledAt = new Date().toISOString();
+          await publishSnapshot(directory, value);
+          value.sequence++;
+        }
+      };
+      await publish();
       // A file time carries a fraction of a millisecond and can lie ahead of Date.now() in the same millisecond, which the store reads as not fresh.
-      await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+      await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
+      // Keep the live hosts reporting while software rendering runs past the freshness window.
+      timer = setInterval(() => { publishing = publishing.then(publish); }, 10000);
       const page = await browser.newPage({viewport, hasTouch: layout === 'phone'}), errors = [], requests = [];
       page.setDefaultTimeout(120000);
       // The scene draws its labels on a canvas, so the page records each text it draws.
@@ -175,7 +186,8 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       if (layout === 'phone') assert.equal(await page.locator('#board').isHidden(), true);
       await page.locator('#card-close').click();
       // A host whose snapshot is gone reads unknown, never as a host without work.
-      await unlink(join(directory, 'mac.json')); await live.read(directory); server.broadcast();
+      clearInterval(timer); await publishing; await server.sync();
+      await unlink(join(directory, 'mac.json')); await server.sync();
       if (await page.locator('#board').isHidden()) await page.locator('#b-board').click();
       await page.waitForFunction(() => document.querySelector('#board-body .hosts p')?.textContent === 'Mac · host unknown');
       assert.equal(await page.locator('#board-body section.done .hosts p').first().innerText(), 'Mac · host unknown');
@@ -188,7 +200,18 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       await page.close();
     }
   } finally {
-    if (browser) await browser.close(); server.closeStreams(); server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true});
+    clearInterval(timer); await publishing;
+    if (browser) await browser.close(); await server.stop(); await rm(directory, {recursive: true});
+  }
+});
+
+test('current Node sender and Open in Orca on the embedded viewer', async t => {
+  for (const name of ['sender', 'show']) {
+    const file = fileURLToPath(new URL('../../fixtures/ikarus/' + name + '.mjs', import.meta.url));
+    const directory = await mkdtemp(join(tmpdir(), 'ikarus-'));
+    t.after(() => rm(directory, {force: true, recursive: true}));
+    const {NODE_TEST_CONTEXT, ...env} = process.env;
+    await promisify(execFile)(process.execPath, [file, slop, directory, '--browser'],
+      {env: {...env, IKARUS_TEST_BINARY: slop}, timeout: 30000});
   }
 });

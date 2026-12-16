@@ -4,7 +4,7 @@ import {mkdtemp, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 
@@ -16,16 +16,14 @@ test('agents circle their plot slowly and stay tappable, a bot with crew sits wi
   const worker = (name, extra) => ({id: 'mac:term-' + name, host: 'mac', name, tool: 'Claude Code', status: 'connected', plot: 'fixture', ...extra});
   const bot = (name, extra) => ({id: 'mac:bot:' + name, host: 'mac', name, tool: 'Codex', role: 'bot', status: 'connected', plot: 'bots', ...extra});
   const crew = {manager: 'Arlo', managerHost: 'mac'}, boss = {manager: 'Bobbin', managerHost: 'mac'};
-  const server = createServer(() => live.value(), config, id => live.icon(id));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   let browser;
   try {
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'orbit', sequence: 0, aliases: {}, contexts: [], events: [],
       sessions: [bot('Bobbin', {role: 'dispatcher'}), bot('Arlo', {...boss, icon: PIXEL}), bot('Idle', boss), worker('w1', crew), worker('w2', crew), worker('w3', crew),
         worker('lead', {role: 'manager', plot: 'other'}), worker('lw', {plot: 'other', manager: 'lead', managerHost: 'mac'})],
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
     const open = async (viewport, hasTouch, reducedMotion) => {
       const page = await browser.newPage({viewport, hasTouch, reducedMotion}), errors = []; page.setDefaultTimeout(120000);
@@ -94,5 +92,5 @@ test('agents circle their plot slowly and stay tappable, a bot with crew sits wi
       }
       assert.deepEqual(errors, []); await page.close();
     }
-  } finally { await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
+  } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });

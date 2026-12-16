@@ -15,6 +15,22 @@ use slop_core::api::{
 };
 pub const UNITS: &[Unit] = &[
     Unit {
+        name: "slop-serve-ikarus",
+        args: &["serve", "ikarus"],
+        part: Part::Ikarus,
+        feature: "serve",
+        account: Account::Server(ServerRole::Ikarus),
+        schedule: Schedule::Continuous,
+    },
+    Unit {
+        name: "slop-collect",
+        args: &["collect", "--continuous"],
+        part: Part::Ikarus,
+        feature: "serve",
+        account: Account::Agent,
+        schedule: Schedule::Continuous,
+    },
+    Unit {
         name: "slop-serve-board",
         args: &["serve", "board"],
         part: Part::Board,
@@ -44,7 +60,7 @@ pub fn serve(role: ServerRole) -> Result<(), Unavailable> {
     match role {
         ServerRole::Board => crate::board::start(None, false),
         ServerRole::Grove => crate::grove::start(None, None),
-        ServerRole::Ikarus => return Err(Unavailable),
+        ServerRole::Ikarus => crate::ikarus::start(None),
     }
     .map_err(|_| Unavailable)
 }
@@ -57,12 +73,15 @@ pub fn board(request: &AgentRequest) -> Result<AgentReply, Unavailable> {
     serde_json::from_value(reply).map_err(|_| Unavailable)
 }
 
-pub fn collect(_node: &str, _batch: &Batch) -> Result<(), Unavailable> {
-    Err(Unavailable)
+pub fn collect(node: &str, batch: &Batch) -> Result<(), Unavailable> {
+    crate::collect::run(node, false, None, Some(batch)).map_err(|_| Unavailable)
 }
 
 pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process::ExitCode> {
     let result = match command {
+        ["serve", "ikarus"] => crate::ikarus::start(matches.get_one("port")),
+        ["collect"] => crate::collect::start(matches),
+        ["receive"] => crate::receive::start(matches),
         ["serve", "board"] => {
             crate::board::start(matches.get_one("config"), matches.get_flag("local"))
         }
@@ -76,7 +95,11 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
     Some(match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => {
-            eprintln!("Service failed. Check settings, storage and sockets.");
+            match command {
+                ["collect"] => eprintln!("Local collection unavailable"),
+                ["receive"] => eprintln!("Snapshot refused"),
+                _ => eprintln!("Service failed. Check settings, storage and sockets."),
+            }
             std::process::ExitCode::FAILURE
         }
     })

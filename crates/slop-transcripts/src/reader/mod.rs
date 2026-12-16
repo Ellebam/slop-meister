@@ -8,6 +8,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 
+pub(crate) mod activity;
 mod records;
 mod sqlite;
 pub use sqlite::{agy_tree, codex_thread, opencode_session};
@@ -122,7 +123,7 @@ pub fn report(store: &Path, cursor: &[u8], budget: usize) -> Result<Report, Unav
     let mut budget = budget.min(PASS);
     let file = regular(store).map_err(|_| Unavailable)?;
     let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
-    let (state, truncated) = scan(file, subagent, cursor, &mut budget)?;
+    let (state, truncated) = scan(file, subagent, cursor, &mut budget, None)?;
     let batch = state.batch(truncated)?;
     let s = state.summary;
     Ok(Report {
@@ -141,6 +142,7 @@ fn scan(
     subagent: bool,
     cursor: &[u8],
     budget: &mut usize,
+    mut activity: Option<&mut activity::Facts>,
 ) -> Result<(Cursor, bool), Unavailable> {
     let mut state = Cursor::load(&file, cursor)?;
     let len = file.metadata().map_err(|_| Unavailable)?.len();
@@ -171,7 +173,12 @@ fn scan(
             break;
         } else if !body.trim_ascii().is_empty() {
             match serde_json::from_slice(body) {
-                Ok(row) => state.summary.observe(&row, subagent)?,
+                Ok(row) => {
+                    state.summary.observe(&row, subagent)?;
+                    if let Some(facts) = &mut activity {
+                        facts.observe(&row, state.offset);
+                    }
+                }
                 Err(_) => truncated = true,
             }
         }

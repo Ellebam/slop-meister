@@ -349,7 +349,7 @@ pub fn agy_tree(
             }
             Err(_) => return Err(Unavailable),
         };
-        let (state, cut) = scan(file, false, &bytes, &mut remaining)?;
+        let (state, cut) = scan(file, false, &bytes, &mut remaining, None)?;
         truncated |= cut;
         let u = state.summary.usage()?;
         records::add(

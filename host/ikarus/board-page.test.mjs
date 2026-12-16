@@ -4,7 +4,7 @@ import {mkdtemp, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 
@@ -16,14 +16,12 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
   const names = Array.from({length: 14}, (_, i) => 'w' + String(i).padStart(2, '0'));
   const session = (name, i) => ({id: 'mac:term-' + name, host: 'mac', name, tool: 'Claude Code', status: 'connected', plot: i < 8 ? 'alpha' : 'beta',
     turn: NEEDS[name] ? (NEEDS[name] === 'approval' ? 'approval' : 'asks') : WORKING.includes(name) ? 'open' : 'quiet'});
-  const server = createServer(() => live.value(), config, id => live.icon(id));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   let browser;
   try {
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 0, aliases: {}, contexts: [], events: [], sessions: names.map(session),
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
     // reduced motion holds every agent at its start, so the label layout is the same on every run
     const page = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, reducedMotion: 'reduce'}), errors = []; page.setDefaultTimeout(120000);
@@ -75,12 +73,12 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
     const updated = Date.now(), sec = Math.floor(updated / 1000), hostMeta = {id: 'mac', status: 'live', sampledAt: new Date(updated).toISOString(), sources: {terminals: true, runs: true, inbox: true}};
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 1, aliases: {}, contexts: [], events: [], host: hostMeta,
       sessions: timedSessions({stage: 'implement', startedAt: sec - 600, stepStartedAt: sec - 500, expectedFinishAt: sec + 1000, rounds: 2})});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     await page.waitForFunction(() => { const row = [...document.querySelectorAll('#board-body .row')].find(r => r.textContent.includes('w05'));
       return row && !row.querySelector('.pbar').hidden && parseFloat(row.querySelector('.pbar i').style.width) > 0 && row.querySelector('.ov').childElementCount === 2; }, null, {timeout: 15000});
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'board', sequence: 2, aliases: {}, contexts: [], events: [], host: {...hostMeta, sampledAt: new Date().toISOString()},
       sessions: timedSessions({rounds: 2})});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     await page.waitForFunction(() => [...document.querySelectorAll('#board-body .row')].find(r => r.textContent.includes('w05'))?.querySelector('.pbar')?.hidden === true, null, {timeout: 15000});
     const staleBar = await page.evaluate(() => { const row = [...document.querySelectorAll('#board-body .row')].find(r => r.textContent.includes('w05'));
       return {barHidden: row.querySelector('.bar').hidden, pbHidden: row.querySelector('.pbar').hidden, width: row.querySelector('.pbar i').style.width, rounds: row.querySelector('.ov').childElementCount}; });
@@ -113,5 +111,5 @@ test('the phone Agents panel keeps its place after a card closes, has three fixe
     await page.evaluate(() => window.__ikarus.select(window.__ikarus.W.agents[0])); await page.locator('#card-close').click();
     assert.equal(await page.locator('#board').isHidden(), true);
     assert.deepEqual(errors, []);
-  } finally { await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
+  } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });
