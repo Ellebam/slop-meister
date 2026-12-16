@@ -116,3 +116,22 @@ fn jira_transition_keeps_uncertain_version() {
     assert_eq!(methods, ["GET", "GET", "POST", "GET"]);
     assert_eq!(result["written"][0]["version_unconfirmed"], true);
 }
+
+#[test]
+fn jira_create_preserves_key_when_version_read_fails() {
+    let a = ["--create", "DEMO", "--fields", r#"{"summary":"demo"}"#].map(String::from);
+    let mut calls = vec![];
+    let result = apply("jira-write", &a, |method, path, _| {
+        calls.push(method.to_owned());
+        match (method, path) {
+            ("POST", "rest/api/2/issue") => Ok(json!({"key":"DEMO-9"})),
+            ("GET", "rest/api/2/issue/DEMO-9?fields=updated") => Err("NETWORK_OR_TLS_FAILED"),
+            _ => panic!(),
+        }
+    })
+    .unwrap();
+    let receipt = checked("jira-write", &a, Some(0), result).unwrap();
+    assert_eq!(calls, ["POST", "GET"]);
+    assert_eq!(receipt["written"][0]["created"], "DEMO-9");
+    assert_eq!(receipt["written"][0]["version_unconfirmed"], true);
+}

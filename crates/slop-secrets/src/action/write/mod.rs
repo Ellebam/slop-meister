@@ -275,7 +275,10 @@ pub(super) fn apply(
         };
         if jira {
             let actual = if mode == "--create" {
-                response["key"].as_str().filter(|s| issue(s))
+                response["key"]
+                    .as_str()
+                    .filter(|s| issue(s))
+                    .inspect(|k| line["created"] = (*k).into())
             } else {
                 Some(key)
             };
@@ -284,9 +287,6 @@ pub(super) fn apply(
                     .and_then(|d| updated(&d, k))
             {
                 line["updated"] = v.into();
-                if mode == "--create" {
-                    line["created"] = k.into()
-                }
             } else {
                 line["version_unconfirmed"] = true.into()
             }
