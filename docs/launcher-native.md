@@ -24,3 +24,27 @@ Codex receives each complete delivered server definition after the accepted conf
 Protocol reads have a shared sixty-second deadline and bounded frames. Cleanup retains the unreaped process-group leader until its children are stopped. A failed startup opens no worker. If cleanup cannot be verified, the launcher retains the workspace and slot resources. Diagnose the named client/tool failure before retrying the saved session with `--redispatch`.
 
 Launch, redispatch and the printed resume command pin the complete definition of each required server. Preflight runs before closing the predecessor. Resume commands keep the accepted configuration overrides and the session's routes.
+
+## Rust test candidate
+
+Run the [Rust candidate](../CONTRIBUTING.md#rust-candidate) in a disposable test home. Keep Python for regular work.
+
+```bash
+slop launch "$repo" "$plot" "$name" --tool codex --preflight
+slop launch "$repo" "$plot" "$name" --tool codex < "$kickoff"
+slop --json workspace check --verify-only "$repo/.worktrees/$name"
+```
+
+Expect the selected worker and release, then a confirmed session and `verified: true`. For a managed issue, launch from the test bot with `--managed-by "bot:$bot" --issue-id "$issue"`. Use `slop slot up` for resource plots.
+
+From the new worktree, check the [Git identity and signing settings](launcher.md#git-in-a-prepared-worktree) for this checkout.
+
+```bash
+(cd "$repo/.worktrees/$name" && git rev-parse --absolute-git-dir && slop doctor)
+```
+
+Look for `git:identity` and `git:signing`. Repeat in each companion worktree. A missing signing key can affect one checkout while the others still pass.
+
+Add `--redispatch` to resume a prepared Python workspace. Later restarts keep the pinned model and effort. After `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
+
+For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments. Python cleanup expects a helper that new Rust workspaces do not contain.
