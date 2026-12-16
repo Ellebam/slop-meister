@@ -1,5 +1,7 @@
 use slop_core::Command;
 
+pub(crate) const WORKSPACE_EXISTS: &str = "workspace exists, inspect it before redispatch";
+
 pub const COMMANDS: &[Command] = &[Command {
     path: &["launch"],
     flags: &[

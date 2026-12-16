@@ -30,7 +30,7 @@ exec "$EXE" remote-stdio
         (local/name).write_text(text)
         (local/name).chmod(0o600)
     def run(*cmd):
-        p=subprocess.run([sys.argv[1],'--json',*cmd,'--host','sample'],cwd=home,env=env,capture_output=True,timeout=10)
+        p=subprocess.run([sys.argv[1],'--json',*cmd,'--host','sample'],cwd=home,env=env,input=b'Mode: freeform\n\nCheck it.\n',capture_output=True,timeout=10)
         return json.loads(p.stdout)
     assert run('slot','status',str(home))['ok']
     config.write_text('Host sample\nHost *\n  AddressFamily inet\n  IdentitiesOnly yes\n')
@@ -70,7 +70,12 @@ exec "$EXE" remote-stdio
     ready=run(*args)
     assert ready['ok'] and ready['result']['release']==digest,ready
     assert ready['result']['worker']['tool']=='codex'
-    assert not (home/'.slop/sessions/slopmeister-remote').exists()
+    ws=home/'.slop/sessions/slopmeister-remote'
+    assert not ws.exists()
+    ws.mkdir(parents=True)
+    duplicate=run(*args[:-1])
+    assert not duplicate['ok'] and 'existing workspace' in duplicate['error'],duplicate
+    assert not list(ws.iterdir())
 "###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
     assert!(
         output.status.success(),

@@ -104,7 +104,7 @@ pub(crate) fn prepare(
         Some(prior)
     } else {
         if ws.symlink_metadata().is_ok() {
-            return Err("workspace exists, inspect it before redispatch".into());
+            return Err(super::WORKSPACE_EXISTS.into());
         }
         None
     };

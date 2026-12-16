@@ -254,6 +254,9 @@ fn exchange(
         ),
         (78, None, Some("unavailable")) => Err("remote unavailable".into()),
         (69, None, Some(_)) if op == Operation::Preflight => Err("remote unreachable".into()),
+        (1, None, Some("invalid_request")) if op == Operation::Launch => Err(
+            "remote launch refused: check the options and inspect any existing workspace".into(),
+        ),
         (
             1,
             None,
