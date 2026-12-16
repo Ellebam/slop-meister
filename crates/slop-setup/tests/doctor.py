@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from tests.support.workstation import healthy, results
 
@@ -11,13 +12,14 @@ from tests.support.workstation import healthy, results
 def compare(binary: Path, folder: Path) -> None:
     platform = sys.platform
     home, tools = healthy(folder, platform)
-    expected = results(home, tools, platform)
     env = {
         "HOME": str(home),
         "PATH": f"{tools}:/usr/bin:/bin",
         "PLOT_SESSION_ORCA": str(tools / "orca"),
         "LANG": "C",
     }
+    with patch.dict("os.environ", env, clear=True):
+        expected = results(home, tools, platform)
 
     def slop(*args: str) -> str:
         return subprocess.run(
