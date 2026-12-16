@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 slop-core.workspace = true
 slop-transcripts.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
 axum = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "net", "time", "io-util", "sync", "macros"] }
 rusqlite.workspace = true

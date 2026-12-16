@@ -20,7 +20,7 @@ test('desktop (1440x900) persists Decisions fullscreen/width/sort, Agents sort/o
     const q2 = question(2, {title: 'Next panel state', run: 'run_000001', environment: 'spruce', options: ['Yes', 'No']});
     ikarus = await startIkarus({host: 'spruce', aliases: {'spruce:run:run_000001': 'spruce:term-fixture'}, browser});
     board = await standInBoard([q1, q2], [ikarus.origin]);
-    ikarus.config.board = board.origin;
+    ikarus.config.board = board.origin; await ikarus.restart();
     context = await browser.newContext({viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'});
     const page = await context.newPage();
     page.setDefaultTimeout(60000);
@@ -131,7 +131,7 @@ test('phone (390x844) persists Agents/Card heights, Decisions fullscreen/open ac
     const q1 = question(1, {title: 'Phone panel state', run: 'run_000001', environment: 'spruce'});
     ikarus = await startIkarus({host: 'spruce', aliases: {'spruce:run:run_000001': 'spruce:term-fixture'}, browser});
     board = await standInBoard([q1], [ikarus.origin]);
-    ikarus.config.board = board.origin;
+    ikarus.config.board = board.origin; await ikarus.restart();
     context = await browser.newContext({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true, reducedMotion: 'reduce'});
     const page = await context.newPage();
     page.setDefaultTimeout(60000);

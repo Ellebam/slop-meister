@@ -73,7 +73,7 @@ for (const mode of [
       });
       ikarus = await startIkarus({host: 'spruce', aliases: {'spruce:run:run_000001': 'spruce:term-fixture'}, browser});
       board = await standInBoard([q1, q2], [ikarus.origin]);
-      ikarus.config.board = board.origin;
+      ikarus.config.board = board.origin; await ikarus.restart();
       context = await browser.newContext(mode.opts);
       const page = await context.newPage();
       page.setDefaultTimeout(60000);

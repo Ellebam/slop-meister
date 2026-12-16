@@ -11,7 +11,7 @@ import {receive} from './receive.mjs';
 import {LiveState} from './live-state.mjs';
 import {sendSnapshot} from './send.mjs';
 import {createWorld} from './sim.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 
 // Each sender sends under its own name. The name comes from the sender key on the viewer host and from the installer on the sender.
@@ -85,11 +85,10 @@ test('many Macs stand in rows of four, apart from each other, so the machine vie
 // Six rows of Macs on a tall phone need the camera farther out than any fixed zoom limit fit for one Mac.
 test('the machine view on a phone zooms out until 24 Macs and spruce are all on screen', {timeout: 120000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-macs-'))), config = {host: '', origin: ''};
-  const live = new LiveState({host: 'spruce', senders: Array.from({length: 24}, (_, i) => i ? `mac-${i}` : 'mac')}), server = createServer(() => live.value(), config);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const live = new LiveState({host: 'spruce', senders: Array.from({length: 24}, (_, i) => i ? `mac-${i}` : 'mac')}), server = await viewer(directory, live, config);
   let browser;
   try {
-    await live.read(directory); browser = await chromium.launch({headless: true});
+    await server.sync(); browser = await chromium.launch({headless: true});
     const page = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true}), errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(config.origin + '/'); await page.waitForFunction(() => window.__ikarus?.W?.machines?.length === 25, null, {timeout: 60000});
     await page.getByRole('button', {name: 'Machine', exact: true}).click(); await page.locator('#b-board').click(); await page.keyboard.press('Escape');
@@ -101,7 +100,6 @@ test('the machine view on a phone zooms out until 24 Macs and spruce are all on 
       .catch(async () => assert.fail('off screen: ' + (await outside()).join(', ')));
     assert.deepEqual(errors, []);
   } finally {
-    if (browser) await browser.close(); server.closeStreams(); server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true});
+    if (browser) await browser.close(); await server.stop(); await rm(directory, {recursive: true});
   }
 });

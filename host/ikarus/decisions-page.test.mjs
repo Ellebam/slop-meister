@@ -36,7 +36,7 @@ test('the Decisions chip counts the open questions of the board, the panel lists
     assert.equal(await count(), '–');
     assert.deepEqual(ikarus.errors.filter(text => !/Access-Control-Allow-Origin|Failed to load resource/.test(text)), []);
     // Without the board setting the page has no Decisions and is the page of today.
-    ikarus.config.board = ''; ikarus.errors.length = 0;
+    ikarus.config.board = ''; await ikarus.restart(); ikarus.errors.length = 0;
     await page.reload(); await page.waitForFunction(() => window.__ikarus?.frames > 10);
     assert.equal(await chip.isHidden(), true); assert.deepEqual(ikarus.errors, []);
   } finally { await ikarus.stop(); await board.stop(); }
