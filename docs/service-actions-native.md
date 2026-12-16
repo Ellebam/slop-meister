@@ -1,5 +1,7 @@
 # Native write actions
 
+The Rust candidate registers a selected writer as `slop action jira-write --native` or `slop action confluence-write --native` at the native integration gate. Its `run` tool takes the exact argument list in `args` and a one-line `reason`. It requires the read features and `home_assistant = true`. A shell cannot run a write. The tool returns the receipts directly. On `WRITE_INCOMPLETE`, read the affected targets again before deciding what remains. Keep the existing launch commands until the integration gate passes.
+
 [Profiles, reads and collection limits](service-actions.md) · [Launcher](launcher.md)
 
 ## Write actions

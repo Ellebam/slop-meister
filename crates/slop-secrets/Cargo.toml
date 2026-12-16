@@ -8,4 +8,11 @@ publish.workspace = true
 [dependencies]
 slop-core.workspace = true
 slop-policy.workspace = true
-ureq = { workspace = true, optional = true }
+ureq.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+rustix = { workspace = true, features = ["net"] }
+sha2.workspace = true
+tempfile.workspace = true
+toml.workspace = true

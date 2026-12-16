@@ -59,6 +59,17 @@ def _lines(path: Path) -> list[str]:
     return _decode(path.read_bytes())
 
 
+def _index_lines(root: Path, relative: str) -> list[str]:
+    command = ["git", "-C", str(root), "cat-file", "blob", f":{relative}"]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=inventory.COMMAND_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        raise SlopmeisterError("reading a launcher path from the Git index timed out") from error
+    if result.returncode:
+        raise SlopmeisterError("cannot read a launcher path from the Git index")
+    return _decode(result.stdout)
+
+
 def _decode(data: bytes) -> list[str]:
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
     return data.decode(encoding, errors="replace").splitlines()
@@ -197,12 +208,15 @@ def findings(
     if pattern is None:
         return []
     found = []
-    for position, relative in enumerate(inventory.committable(root) if paths is None else paths, 1):
+    delivered = inventory.delivered(root)
+    listed = inventory.committable(root) if paths is None else paths
+    for position, relative in enumerate(sorted(delivered.union(listed)), 1):
         where = relative
         if pattern.search(relative):
             where = f"committable path #{position}"
             found.append(f"{where}: field identifier, list with: {LISTING} | sed -n {position}p")
-        for number, line in enumerate(_lines(root / relative), 1):
+        lines = _index_lines(root, relative) if relative in delivered else _lines(root / relative)
+        for number, line in enumerate(lines, 1):
             if pattern.search(line):
                 found.append(f"{where}:{number}: field identifier")
     return found + _range(root, pattern) + pull_request
