@@ -999,6 +999,7 @@ dependencies = [
 name = "slop-testkit"
 version = "1.0.0"
 dependencies = [
+ "serde_json",
  "tempfile",
 ]
 

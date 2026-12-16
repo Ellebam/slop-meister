@@ -34,7 +34,16 @@ cargo run --locked -p xtask -- assets
 cargo test --locked --workspace
 ```
 
-The [Rust workflow](.github/workflows/slop.yml) stages test artifacts for pull requests from this repository. It has no release job. Use the matching Apple silicon or Linux x86-64 candidate in an isolated test environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, merge commit and pull request number from the reviewed build. Confirm its parents and tree match the reviewed base, head and candidate before installing.
+On an Apple silicon Mac, run the checks above and build the same revision locally.
+
+```sh
+cargo build --locked --release --target aarch64-apple-darwin -p slop
+target/aarch64-apple-darwin/release/slop --version
+```
+
+Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.0.0`. The local build has no workflow attestation. Skip the signed install on Mac.
+
+The [Rust workflow](.github/workflows/slop.yml) stages a Linux x86-64 test artifact for pull requests from this repository. It has no release job. Use the signed Linux candidate in an isolated Linux environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, merge commit and pull request number from the reviewed build. Confirm its parents and tree match the reviewed base, head and candidate before installing.
 
 ```sh
 cargo build --locked -p xtask
