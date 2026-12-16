@@ -32,7 +32,7 @@ jobs:
           command-arguments: advisories licenses
 
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -60,7 +60,15 @@ jobs:
           python-version: "3.14"
       - name: Install Markdown sandbox
         run: sudo apt-get install -y bubblewrap
-      - run: cargo test --locked --workspace -- --nocapture
+      - id: workspace
+        run: cargo test --locked --workspace -- --nocapture
+      - name: Diagnose sandbox startup after a test failure
+        if: failure() && steps.workspace.outcome == 'failure'
+        run: |
+          /usr/bin/bwrap --version
+          env -i /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
+            --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
+            --symlink usr/lib64 /lib64 --tmpfs /tmp --chdir /tmp -- /usr/bin/true
       - name: Build and run the native candidate
         run: |
           cargo build --locked --release --target "$TARGET" -p slop
