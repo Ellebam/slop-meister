@@ -20,14 +20,11 @@ fn add(
     if path.len() > 1 {
         return add(node, &path[1..], flags);
     }
-    let mut command = std::mem::take(node)
-        .subcommand_required(false)
-        .about("Unavailable in this build (exit 78)")
-        .arg(
-            Arg::new("operands")
-                .num_args(0..)
-                .value_parser(clap::value_parser!(OsString)),
-        );
+    let mut command = std::mem::take(node).subcommand_required(false).arg(
+        Arg::new("operands")
+            .num_args(0..)
+            .value_parser(clap::value_parser!(OsString)),
+    );
     for &(flag, arity) in flags {
         let action = if arity == 0 {
             ArgAction::SetTrue
@@ -97,6 +94,9 @@ fn main() -> ExitCode {
         return code;
     }
     if let Some(code) = slop_policy::api::run(&path, matches) {
+        return code;
+    }
+    if let Some(code) = slop_setup::api::run(&path, matches, api::MODULES) {
         return code;
     }
     let name = path.join(" ");

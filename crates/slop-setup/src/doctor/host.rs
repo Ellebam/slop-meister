@@ -1,0 +1,303 @@
+use super::{probe, read};
+use serde_json::Value;
+use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Duration};
+
+pub(super) fn row(name: &str, ok: bool, fix: &str) -> String {
+    if ok {
+        format!("{name}: ok")
+    } else {
+        format!("{name}: problem, {fix}")
+    }
+}
+
+pub(super) fn login(home: &Path, id: &str, required: bool, installed: bool) -> String {
+    let optional = "optional, sign in to enable this feature";
+    let failure = if required {
+        "problem, check login"
+    } else {
+        optional
+    };
+    let status = if !installed {
+        if required {
+            "unknown, install the client first"
+        } else {
+            optional
+        }
+    } else if id == "opencode" {
+        if json(&home.join(".config/opencode/opencode.json")).is_object() {
+            "ok"
+        } else {
+            failure
+        }
+    } else if id == "google-drive" {
+        if children(&home.join("Library/CloudStorage")).any(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("GoogleDrive-")
+        }) {
+            "ok"
+        } else {
+            failure
+        }
+    } else {
+        let binary = home.join(".local/bin/codex");
+        let (program, args): (&str, &[&str]) = match id {
+            "codex" => (binary.to_str().unwrap_or(""), &["login", "status"]),
+            "agy" => (id, &["login", "--status"]),
+            "tailscale" => (id, &["status", "--json"]),
+            "rclone" => (id, &["listremotes"]),
+            _ => (id, &["auth", "status"]),
+        };
+        let result = slop_core::process::run(
+            std::process::Command::new(program).args(args),
+            Duration::from_secs(5),
+            1024 * 1024,
+        );
+        match result {
+            Err(_) => "unknown, check client",
+            Ok(output) if output.code == 124 => "unknown, client timed out",
+            Ok(output) => {
+                let data = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default();
+                match id {
+                    "glab"
+                        if [&output.stdout, &output.stderr]
+                            .iter()
+                            .any(|b| String::from_utf8_lossy(b).contains("Logged in to ")) =>
+                    {
+                        "ok"
+                    }
+                    "claude" if data["loggedIn"] == false => failure,
+                    "claude" if data["loggedIn"] != true || output.code != 0 => {
+                        "unknown, check Claude account"
+                    }
+                    _ if output.code != 0 => failure,
+                    "tailscale" if data["BackendState"] != "Running" => failure,
+                    "rclone"
+                        if !String::from_utf8_lossy(&output.stdout).lines().any(|s| {
+                            s.trim().ends_with(':') && (!required || s.trim() == "drive:")
+                        }) =>
+                    {
+                        failure
+                    }
+                    _ => "ok",
+                }
+            }
+        }
+    };
+    format!("login:{id}: {status}")
+}
+
+fn children(dir: &Path) -> impl Iterator<Item = std::path::PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+}
+fn json(path: &Path) -> Value {
+    read(path, false)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn orca() -> [String; 2] {
+    let cli = std::env::var("PLOT_SESSION_ORCA").unwrap_or_else(|_| super::bots::CLI.into());
+    let ask = |args: &[&str]| {
+        probe(&cli, args)
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .filter(|v| v["ok"] == true)
+            .map(|v| v["result"].clone())
+            .unwrap_or_default()
+    };
+    let status = ask(&["status", "--json"]);
+    let up = status["app"]["running"] == true && status["runtime"]["reachable"] == true;
+    let hooks = if up {
+        ask(&["agent", "hooks", "status", "--json"])
+    } else {
+        Value::Null
+    };
+    let ok = hooks["enabled"] == true
+        && ["claude", "codex"].iter().all(|agent| {
+            hooks["statuses"].as_array().is_some_and(|v| {
+                v.iter().any(|s| {
+                    s["agent"] == *agent
+                        && s["state"] == "installed"
+                        && s["managedHooksPresent"] == true
+                })
+            })
+        });
+    [
+        row("orca:runtime", up, "start Orca"),
+        if hooks["enabled"].is_boolean() {
+            row("orca:hooks", ok, "check agent status hooks")
+        } else {
+            "orca:hooks: unknown, check Orca".into()
+        },
+    ]
+}
+
+fn private_files(home: &Path) -> bool {
+    let dir = home.join(".config/slopmeister/op");
+    let uid = rustix::process::getuid().as_raw();
+    match dir.symlink_metadata() {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(m) => {
+            m.is_dir()
+                && m.uid() == uid
+                && m.mode() & 0o777 == 0o700
+                && [
+                    "tier-one.token",
+                    "tier-two.token",
+                    "tiers.json",
+                    "home-assistant.json",
+                ]
+                .iter()
+                .all(|f| {
+                    dir.join(f).symlink_metadata().is_ok_and(|m| {
+                        m.is_file() && m.uid() == uid && m.mode() & 0o077 == 0 && m.len() > 0
+                    })
+                })
+        }
+    }
+}
+
+pub(super) fn rows(home: &Path) -> Vec<String> {
+    let mut rows = orca().to_vec();
+    let link = home.join(".slopmeister/checkout");
+    rows.push(row(
+        "checkout",
+        link.is_symlink() && link.join("bin/slopmeister").is_file()
+            || home.join(".local/share/slop/current/slop").is_file(),
+        "check installed release",
+    ));
+    rows.push(row(
+        "op:tokens",
+        private_files(home),
+        "check owner and private modes",
+    ));
+    let meter = [
+        "Library/Application Support/orca/plugins",
+        ".config/orca/plugins",
+    ]
+    .map(|p| home.join(p).join("ellebam.context-meter"));
+    rows.push(if meter.iter().any(|p| p.exists()) {
+        row(
+            "context-meter",
+            meter
+                .iter()
+                .any(|p| children(p).any(|v| v.join("src/reader.mjs").is_file()))
+                && super::executable("node"),
+            "check plugin reader and node",
+        )
+    } else {
+        "context-meter: optional".into()
+    });
+    let claude = children(&home.join(".claude/projects"))
+        .any(|p| children(&p.join("memory")).any(|m| m.is_file()));
+    let codex = children(&home.join(".codex")).any(|p| {
+        p.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("memories")
+            && (p.is_file() || children(&p).next().is_some())
+    });
+    for (name, found) in [("memory:claude", claude), ("memory:codex", codex)] {
+        rows.push(row(name, !found, "review remaining local memory"));
+    }
+    let settings = json(&home.join(".claude/settings.json"));
+    let config = crate::render::table(&home.join(".codex/config.toml")).ok();
+    let flags = config
+        .as_ref()
+        .and_then(|v| v.get("hooks"))
+        .and_then(|v| v.get("state"))
+        .and_then(|v| v.as_table());
+    rows.push(
+        if flags.is_some_and(|s| s.keys().any(|k| k.split(':').next().unwrap().contains('@'))) {
+            "codex:plugin-hooks: unknown, verify approved hooks in Codex"
+        } else if config.is_none() && home.join(".codex/config.toml").exists() {
+            "codex:plugin-hooks: unknown, check config.toml"
+        } else {
+            "codex:plugin-hooks: ok"
+        }
+        .into(),
+    );
+    rows.push(
+        if flags.is_some_and(|s| {
+            s.iter().any(|(k, v)| {
+                k.contains("slop") && v.get("enabled").and_then(|v| v.as_bool()) == Some(false)
+            })
+        }) {
+            "session-permissions: problem, re-enable managed hooks"
+        } else if settings["permissions"].is_object() && config.is_some() {
+            "session-permissions: ok"
+        } else {
+            "session-permissions: unknown, check client settings"
+        }
+        .into(),
+    );
+    let mac = cfg!(target_os = "macos");
+    rows.push(row(
+        "sleep-guard",
+        Path::new(if mac {
+            "/usr/bin/caffeinate"
+        } else {
+            "/usr/bin/systemd-inhibit"
+        })
+        .is_file(),
+        "restore sleep guard",
+    ));
+    rows.push(row(
+        "service-actions",
+        Path::new("/usr/bin/curl").is_file()
+            && ["/usr/bin/op", "/usr/local/bin/op", "/opt/homebrew/bin/op"]
+                .iter()
+                .any(|p| Path::new(p).is_file()),
+        "check fixed service tools",
+    ));
+    rows.push(
+        match probe("df", &["-Pk", home.to_str().unwrap_or("")]).and_then(|b| {
+            String::from_utf8_lossy(&b)
+                .lines()
+                .last()?
+                .split_whitespace()
+                .nth(3)?
+                .parse::<u64>()
+                .ok()
+        }) {
+            Some(k) => row(
+                "disk",
+                k >= 50_000_000_000_u64.div_ceil(1024),
+                "free space on home volume",
+            ),
+            None => "disk: unknown, check home volume".into(),
+        },
+    );
+    if mac {
+        let power = probe("pmset", &["-g", "custom"]).and_then(|b| {
+            String::from_utf8_lossy(&b)
+                .split_once("AC Power:")?
+                .1
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some("sleep"))?
+                .split_whitespace()
+                .nth(1)
+                .map(str::to_owned)
+        });
+        rows.push(power.map_or_else(
+            || "power:sleep: unknown, check pmset".into(),
+            |p| row("power:sleep", p == "0", "check AC sleep settings"),
+        ));
+        rows.push(
+            if home.join(".config/slop/grove.toml").exists() {
+                "grove: unknown, check Mac settings"
+            } else {
+                "grove: optional"
+            }
+            .into(),
+        );
+    }
+    rows
+}
