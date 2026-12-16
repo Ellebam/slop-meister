@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createRequire} from 'node:module';
 import {LiveState} from './live-state.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -27,15 +27,13 @@ test('top-bar chips and controls bar use borderless fleet-heart glow and adapt c
     await new Promise(r => board.listen(0, '127.0.0.1', r));
     dir = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-chrome-ui-')));
     const live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: '', board: `http://127.0.0.1:${board.address().port}`};
-    server = createServer(() => live.value(), config, id => live.icon(id));
-    await new Promise(r => server.listen(0, '127.0.0.1', r));
-    config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+    server = await viewer(dir, live, config);
 
     const now = Date.now();
     await publishSnapshot(dir, {version: SNAPSHOT_VERSION, epoch: 'chrome', sequence: 0, aliases: {}, contexts: [], events: [],
       sessions: [{id: 'mac:term-0', host: 'mac', name: 'worker-0', tool: 'Claude Code', status: 'connected', plot: 'hollow', turn: 'asks'}],
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-    await live.read(dir); server.broadcast();
+    await server.sync();
     browser = await chromium.launch({headless: true});
 
     for (const [label, viewport, maxCtrlH] of [
@@ -166,7 +164,7 @@ test('top-bar chips and controls bar use borderless fleet-heart glow and adapt c
     }
   } finally {
     await browser?.close();
-    if (server) { server.closeStreams(); server.closeAllConnections(); await new Promise(r => server.close(r)); }
+    if (server) { await server.stop(); }
     if (board) { board.closeAllConnections(); await new Promise(r => board.close(r)); }
     if (dir) await rm(dir, {recursive: true, force: true});
   }

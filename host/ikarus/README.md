@@ -4,6 +4,24 @@ Ikarus shows your agents as a small space scene in the browser. Each agent is a 
 
 The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the server needs only Node.
 
+## Try the Rust viewer locally
+
+The installed Node services stay in place. To run a separate local viewer, build `cargo build --locked -p slop` from the repository root. Start a shell with a disposable directory and run these commands.
+
+```sh
+export IKARUS_HOST=pine
+export IKARUS_STATE_DIR="$(mktemp -d)"
+export IKARUS_PUBLISH_DIR="$IKARUS_STATE_DIR"
+target/debug/slop collect
+target/debug/slop serve ikarus --port 0
+```
+
+Open the printed loopback address. Run `slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the timing program for progress and recent completions. For offline replay, `slop collect --recording FILE` takes an absolute path to a JSON inventory with terminals, runs, messages and optional bots, progress and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
+
+For two machines, use `IKARUS_SEND_TARGET=user@host` with continuous collection, the existing sender identity and `IKARUS_KNOWN_HOSTS` pointing to the pinned host file. The forced command `slop receive DIRECTORY HOST` accepts `snapshot` or `snapshot-stream` from SSH. Give the viewer and receiver the same comma-separated `IKARUS_SENDERS`. The viewer listens on loopback port 8790 unless `--port` or `IKARUS_PORT` selects another port. Set `IKARUS_VIEWER_URL` on the receiver to its loopback HTTP address. Set `IKARUS_ORIGIN` for the private HTTPS site and `IKARUS_BOARD_ORIGIN` for Decisions. Change settings at startup without a rebuild.
+
+When a sender supports reveal, open Agents, select a connected worker and choose **Open in Orca**. The viewer and receiver check the latest snapshot. The sender checks that the terminal is still connected before asking Orca to show it. A stale snapshot or a bot cannot trigger the switch.
+
 ## How it fits together
 
 Ikarus has three parts:

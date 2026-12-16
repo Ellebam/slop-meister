@@ -7,7 +7,7 @@ import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {PALETTE, NAMED, makeHues, ringsOf, drawFrame} from './frames.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {LiveState} from './live-state.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 
 // Our settings give each of our bots its calendar colour, as the server passes them to the page.
 Object.assign(NAMED, {oak: 0, kelp: 1, birch: 2, hazel: 3, arlo: 4, bobbin: 5, emery: 6, beech: 7});
@@ -129,16 +129,14 @@ const small = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 test('in Chromium every bot gets a glow on an additive layer under the labels, a bot at work glows stronger, and reduced motion gives one still frame', {timeout: 240000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-frames-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: '', colours: {...NAMED}}, now = Date.now();
   const bot = (name, extra) => ({id: 'mac:bot:' + name, host: 'mac', name, tool: 'Codex', role: name === 'Bobbin' ? 'dispatcher' : 'bot', status: 'connected', plot: 'bots', ...extra});
-  const server = createServer(() => live.value(), config, id => live.icon(id));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   let browser;
   try {
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'frames', sequence: 0, aliases: {}, contexts: [], events: [],
       sessions: [bot('Odd', {role: 'worker', icon: small}), bot('Bobbin', {icon: small}), bot('Emery', {icon: small, manager: 'Bobbin', managerHost: 'mac', activeAt: Math.floor(now / 1000)}), bot('Plain', {manager: 'Emery', managerHost: 'mac'}),
         {id: 'mac:term-1', host: 'mac', name: 'Worker', tool: 'Claude Code', status: 'connected', plot: 'fixture'}],
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
     // Each page runs in a fresh browser context, so its colours are those of an empty memory.
     const colours = makeHues(blank())(bots(['Bobbin', 'Emery', 'Plain'])), hues = Object.fromEntries(['Bobbin', 'Emery', 'Plain'].map(name => [name, hueOf(colours, name)]));
@@ -228,5 +226,5 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       for (let i = 0; i < 300; i++) for (let b = 0; b < 8; b++) drawFrame(g, {x: 40 + b * 30, y: 60, r: 14, id: 'probe' + b, colour: {hue: 72 + b * 20, sat: 1}, t: i / 60, work: 1, rings: 2, alpha: 1});
       g.getImageData(0, 0, 1, 1); return (performance.now() - start) / 300; });
     console.log(`frames: ${ms.toFixed(3)} ms per frame for eight bots with two rings each`);
-  } finally { await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
+  } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });

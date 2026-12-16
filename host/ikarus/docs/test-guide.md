@@ -12,9 +12,20 @@ npm --prefix host ci --ignore-scripts
 (cd host && npx --no-install playwright install chromium)
 ```
 
+Use Cargo with the Rust toolchain pinned at the repository root and Python 3.14. The browser suite builds `slop` and opens its embedded pages. The Node version change tests also run two Node releases.
+
 Each browser scenario starts its own server on a free loopback port and closes it again. None of them reads Orca, real session files, credentials or an outside service. When Chromium is missing system libraries, that is a setup problem to fix, not a scenario to skip. Run the scenarios on Linux, as CI does.
 
 ## Scenarios
+
+### Embedded viewer, collection and receiver
+
+```sh
+cargo test --locked -p slop --test ikarus
+node --test host/ikarus/browser.test.mjs
+```
+
+The tests replay a synthetic inventory with Python timing data, compare the snapshot with the Node projection and send two snapshots over one connection. In Chromium, open Agents, select the garden worker and choose Open in Orca. The test sender confirms the exact handle. An old file, a bot, a removed sender and a request from another origin must fail. On a paired Mac, also verify that the real Orca window selects the connected test terminal and stays put after it disconnects.
 
 ### Source privacy: only allowed facts leave the machine
 

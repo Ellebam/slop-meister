@@ -1,0 +1,47 @@
+import {execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+let slop = process.env.IKARUS_TEST_BINARY;
+
+export function binary() {
+  if (!slop) {
+    execFileSync('cargo', ['build', '--locked', '-p', 'slop'], {cwd: root, stdio: 'inherit'});
+    slop = join(root, 'target/debug/slop');
+  }
+  return slop;
+}
+
+export async function viewer(directory, live, config, port = 0) {
+  const child = spawn(binary(), ['serve', 'ikarus', '--port', String(port)], {
+    env: {IKARUS_HOST: live.viewer, IKARUS_SENDERS: live.names.slice(0, -1).join(','),
+      IKARUS_STATE_DIR: directory, IKARUS_LABELS: JSON.stringify(live.labels),
+      IKARUS_COLOURS: JSON.stringify(config.colours ?? {}), IKARUS_OVERSEES: JSON.stringify(config.oversees ?? {}),
+      IKARUS_BOARD_ORIGIN: config.board ?? ''},
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const exited = once(child, 'exit');
+  const stop = async () => { if (child.exitCode === null && !child.signalCode) child.kill(); await exited; };
+  const lines = createInterface({input: child.stdout});
+  const first = await Promise.race([once(lines, 'line'), exited]);
+  lines.close();
+  const match = /^Ikarus viewer started on (http:\/\/127\.0\.0\.1:\d+)$/.exec(first[0]);
+  if (!match) { await stop(); throw Error('Embedded viewer did not start'); }
+  config.origin = match[1]; config.host = new URL(config.origin).host;
+  async function sync() {
+    await live.read(directory);
+    const expected = live.value();
+    for (let n = 0; n < 100; n++) {
+      const current = await (await fetch(config.origin + '/api/state')).json();
+      if (expected.hosts.every((h, i) => h.status === current.hosts[i].status && h.sampledAt === current.hosts[i].sampledAt) &&
+          current.sessions.length === expected.sessions.length) return;
+      await delay(50);
+    }
+    throw Error('Embedded viewer did not apply the published snapshots');
+  }
+  return {sync, stop};
+}

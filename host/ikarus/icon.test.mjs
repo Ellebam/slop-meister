@@ -1,3 +1,4 @@
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -117,15 +118,13 @@ test('the viewer serves a bot icon at its own address, keeps the bytes out of th
 test('the page draws a round icon for a bot with an image, keeps the marker for a bot without one or with an image that fails, and loads each image once', {timeout: 240000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-icons-page-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''}, now = Date.now();
   const bot = (name, extra) => ({id: 'mac:bot:' + name, host: 'mac', name, tool: 'Codex', role: 'bot', status: 'connected', plot: 'bots', ...extra});
-  const server = createServer(() => live.value(), config, id => live.icon(id));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   let browser;
   try {
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'icons', sequence: 0, aliases: {}, contexts: [], events: [],
       sessions: [bot('Shown', {icon: small}), bot('Broken', {icon: other}), bot('Plain'), {id: 'mac:term-1', host: 'mac', name: 'Worker', tool: 'Claude Code', status: 'connected', plot: 'fixture'}],
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
     const page = await browser.newPage({viewport: {width: 1280, height: 800}}), errors = [], requests = [];
     // The image of Broken fails to load, as an image the viewer lost would.
@@ -146,7 +145,7 @@ test('the page draws a round icon for a bot with an image, keeps the marker for 
     // each image is asked for once, and only for a bot that has one
     assert.deepEqual(requests.filter(url => url.startsWith('/api/icon')).sort(), [`/api/icon?id=mac%3Abot%3ABroken&v=${live.value().sessions.find(s => s.name === 'Broken').iconRevision}`, `/api/icon?id=mac%3Abot%3AShown&v=${shown}`]);
     assert.deepEqual(errors.filter(text => !text.includes('net::ERR_FAILED')), []);
-  } finally { await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
+  } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });
 
 test('the images of eight bots never cover each other and stay readable, on a phone and on a desktop, in every grouping and after a turn', {timeout: 600000}, async () => {
@@ -157,15 +156,13 @@ test('the images of eight bots never cover each other and stay readable, on a ph
   const worker = (host, i) => ({id: `${host}:term-${i}`, host, name: 'w' + i, tool: 'Claude Code', status: 'connected', plot: ['hollow', 'dune', 'oak'][i % 3]});
   // Emery has a crew, so she sits with its plot and leads it.
   const crew = [8, 10].map(i => ({...worker('mac', i), plot: 'hollow', manager: 'Emery', managerHost: 'mac', turn: 'open'}));
-  const server = createServer(() => live.value(), config, id => live.icon(id));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   let browser;
   try {
     for (const host of ['mac', 'spruce']) await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: host, sequence: 0, aliases: {}, contexts: [], events: [],
       sessions: host === 'mac' ? [...[0, 2, 4, 6].map(i => worker('mac', i)), ...crew, ...bots] : [1, 3, 5].map(i => worker('spruce', i)),
       host: {id: host, status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
-    await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+    await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
     for (const [layout, viewport] of [['phone', {width: 390, height: 844}], ['desktop', {width: 1280, height: 800}]]) {
       const page = await browser.newPage({viewport, hasTouch: layout === 'phone'});
@@ -229,5 +226,5 @@ test('the images of eight bots never cover each other and stay readable, on a ph
       assert.ok(moved < 60, `${layout}: an image moved ${moved.toFixed(1)} px off its marker`);
       await page.close();
     }
-  } finally { await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
+  } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }
 });

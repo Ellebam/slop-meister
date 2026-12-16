@@ -71,7 +71,7 @@ test('issue 578 polish: chrome, legend, cards, phone safe areas, viewports, and 
 
   const ikarus = await startIkarus({host: 'mac', sessions: FLEET, contexts: CONTEXTS, browser});
   const board = await standInBoard([question(1, {title: 'Half-open check', run: 'bot:Arlo', environment: 'mac', options: ['Yes', 'No']})], [ikarus.origin]);
-  ikarus.config.board = board.origin;
+  ikarus.config.board = board.origin; await ikarus.restart();
   let deskCtx, phoneCtx;
   try {
     // ---- Desktop 1440x900 ----
@@ -216,12 +216,15 @@ test('Comment 2: every known bot stays visible and drawn across Plot, Machine, a
         for (const mode of ['project', 'machine', 'boss']) {
           await page.locator(`#controls button[data-mode="${mode}"]`).click();
           await waitSettled(page);
+          // The first projected coordinates can still be outside the viewport while the group moves into place.
+          await page.waitForFunction(() => window.__ikarus.W.agents.filter(a => a.bot).every(({drawn}) =>
+            drawn && drawn.x >= 0 && drawn.x <= innerWidth && drawn.y >= 0 && drawn.y <= innerHeight));
           verifyDrawnBots(BOTS, await readRenderedBots(page), opts.viewport, `${label}/${phase}/${mode}`);
         }
       };
       await checkAllViews('initial');
       // Simulate SSE drop: badge shows Reconnecting and glance marks stale, then reconnect restores live + all bots.
-      ikarus.server.closeStreams();
+      await ikarus.restart();
       await page.waitForFunction(() => document.getElementById('world')?.textContent === 'Reconnecting' && document.getElementById('glance')?.dataset.stale === '1', null, {timeout: 20000});
       await page.waitForFunction(() => document.getElementById('world')?.textContent === 'Live' && !document.getElementById('glance')?.dataset.stale, null, {timeout: 20000});
       await checkAllViews('after-reconnect');

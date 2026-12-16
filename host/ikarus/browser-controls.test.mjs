@@ -4,7 +4,7 @@ import {mkdtemp, rm, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {createServer} from './server.mjs';
+import {viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {DEMO_TAG} from './demo.mjs';
@@ -22,15 +22,13 @@ function snapshot(host, now) {
 
 test('touch and mouse gestures drive the camera, scene click opens a card, and Demo toggles invented mode without reading the feed', {timeout: 300000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-ctrl-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''};
-  const server = createServer(() => live.value(), config);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  config.host = `127.0.0.1:${server.address().port}`; config.origin = `http://${config.host}`;
+  const server = await viewer(directory, live, config);
   let browser;
   try {
     browser = await chromium.launch({headless: true});
     for (const [layout, viewport] of [['desktop', {width: 1280, height: 800}], ['phone', {width: 390, height: 844}]]) {
       const now = Date.now(); for (const host of ['mac', 'spruce']) await publishSnapshot(directory, {...snapshot(host, now), epoch: 'ctrl-' + layout});
-      await new Promise(resolve => setTimeout(resolve, 2)); await live.read(directory); server.broadcast();
+      await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
       const page = await browser.newPage({viewport, hasTouch: layout === 'phone'}), errors = [], requests = [];
       page.setDefaultTimeout(120000);
       page.on('pageerror', error => errors.push(error.message)); page.on('request', request => requests.push(request.url()));
@@ -94,7 +92,6 @@ test('touch and mouse gestures drive the camera, scene click opens a card, and D
       await page.close();
     }
   } finally {
-    if (browser) await browser.close(); server.closeStreams(); server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true});
+    if (browser) await browser.close(); await server.stop(); await rm(directory, {recursive: true});
   }
 });
