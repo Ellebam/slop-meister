@@ -109,6 +109,10 @@ fn local(path: Option<&String>) -> Result<Value> {
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
+    if dir.canonicalize()? != dir {
+        eprintln!("Use a Board state directory without symbolic links. Check XDG_STATE_HOME.");
+        return Err("linked state".into());
+    }
     let m = dir.symlink_metadata()?;
     let me = rustix::process::getuid().as_raw();
     if !m.is_dir() || m.uid() != me || m.mode() & 0o777 != 0o700 {
@@ -204,21 +208,22 @@ async fn serve(config: Value) -> Result<()> {
         let addr = field(&config, "origin")?
             .strip_prefix("http://")
             .ok_or("address")?;
-        let listener = TcpListener::bind(addr).await?;
-        let path = field(&config, "store")?;
-        if !Path::new(path).try_exists()? {
-            use rusqlite::OpenFlags as F;
-            rusqlite::Connection::open_with_flags(
-                path,
-                F::SQLITE_OPEN_READ_WRITE | F::SQLITE_OPEN_CREATE | F::SQLITE_OPEN_NOFOLLOW,
-            )?
-            .execute_batch(include_str!("schema.sql"))?;
-        }
-        Web::Local(listener)
+        Web::Local(TcpListener::bind(addr).await?)
     } else {
         let proxy = uid(field(&config, "web_user")?)?;
         Web::Remote(socket(field(&config, "web_socket")?, 0o600)?, proxy)
     };
+    let path = field(&config, "store")?;
+    if !Path::new(path).try_exists()? {
+        use rusqlite::OpenFlags as F;
+        let previous = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o177));
+        let db = rusqlite::Connection::open_with_flags(
+            path,
+            F::SQLITE_OPEN_READ_WRITE | F::SQLITE_OPEN_CREATE | F::SQLITE_OPEN_NOFOLLOW,
+        );
+        rustix::process::umask(previous);
+        db?.execute_batch(include_str!("schema.sql"))?;
+    }
     store::open(&config)?.prepare("SELECT details,notified FROM question LIMIT 0")?;
     let listener = socket(
         field(&config, "agent_socket")?,

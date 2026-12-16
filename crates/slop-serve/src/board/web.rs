@@ -88,7 +88,10 @@ fn identity(
     let own = field(config, "origin")?;
     let local = config["mode"] == "local";
     let host = own.split_once("://").ok_or("origin")?.1;
-    if single(headers, "host")? != Some(host) || headers.contains_key("tailscale-funnel-request") {
+    let actual = single(headers, "host")?.ok_or("host")?;
+    if (actual != host && (local || actual != "localhost"))
+        || headers.contains_key("tailscale-funnel-request")
+    {
         return Err("host".into());
     }
     let origin = single(headers, "origin")?;
@@ -158,12 +161,21 @@ fn get_root(config: &Value) -> Result<Reply> {
             .header("content-security-policy", asset("board/policy.txt")?);
         Bytes::from_static(asset("board/index.html")?)
     } else {
-        r = r.header("content-type", "text/plain; charset=utf-8");
-        let url = field(config, "ikarus_origins")?
-            .split_whitespace()
-            .next()
-            .ok_or("viewer")?;
-        Bytes::from(format!("Answer questions in Ikarus: {url}/\n"))
+        r = r
+            .header("content-type", "text/plain; charset=utf-8")
+            .header(
+                "content-security-policy",
+                "default-src 'none'; frame-ancestors 'none'",
+            );
+        let mut origins = config["ikarus_origins"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace();
+        let first = origins.clone().next();
+        match origins.find(|url| url.contains("://ikarus.")).or(first) {
+            Some(url) => Bytes::from(format!("Answer questions in Ikarus: {url}/\n")),
+            None => Bytes::from_static(b"Answer questions in Ikarus.\n"),
+        }
     };
     Ok(r.body(Full::new(body))?)
 }

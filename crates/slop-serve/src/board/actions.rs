@@ -15,9 +15,13 @@ pub(crate) fn owner(run: &str, env: &str) -> Result<()> {
     Ok(())
 }
 
+// Match Python splitlines() for both single-line fields and GitLab quick actions.
+const BREAKS: [char; 10] = [
+    '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
 fn line(s: &str, limit: usize) -> bool {
-    text(s, limit, true).is_ok_and(|v| v == s)
-        && !s.contains(['\n', '\r', '\x0b', '\x0c', '\u{85}', '\u{2028}', '\u{2029}'])
+    text(s, limit, true).is_ok_and(|v| v == s) && !s.contains(BREAKS)
 }
 fn target(key: &str, value: &Value) -> bool {
     if key == "pull_request" {
@@ -155,7 +159,7 @@ pub(super) fn normalize(a: Value) -> Result<Value> {
     text(body, 4000, kind == "pr-comment")?;
     if (kind == "commit" && !line(body, 4000))
         || (matches!(kind, "merge" | "push") && !body.is_empty())
-        || (t["forge"] == "gitlab" && body.lines().any(|s| s.trim_start().starts_with('/')))
+        || (t["forge"] == "gitlab" && body.split(BREAKS).any(|s| s.trim_start().starts_with('/')))
     {
         return Err("invalid action text".into());
     }
@@ -186,18 +190,20 @@ pub(super) fn checked(q: &Value, a: Value, take: bool, expect: Option<&Value>) -
         result["matched"] = json!([]);
         result["refused"] = json!([])
     }
-    if !take || (a["value"].is_null() && a["all"] != true) {
-        result["reason"] = json!(if take {
-            "no action button was pressed"
-        } else {
-            "an action answer approves only through pickup --once --expect"
-        });
+    let Some(e) = expect.filter(|_| take) else {
+        result["reason"] = json!("an action answer approves only through pickup --once --expect");
+        return Ok(result);
+    };
+    let Some(source @ ("mac" | "phone" | "local")) = a["source"].as_str() else {
+        result["reason"] = json!("the answer has no verified phone, Mac or local source");
+        return Ok(result);
+    };
+    if a["value"].is_null() && a["all"] != true {
+        result["reason"] = json!("no action button was pressed");
         return Ok(result);
     }
-    let source = field(&a, "source")?;
-    let e = expect.ok_or("missing expectation")?;
-    if !matches!(source, "mac" | "phone" | "local") || (a["all"] == true && !all) {
-        return Err("source".into());
+    if a["all"] == true && !all {
+        return Err("unexpected batch".into());
     }
     let list = list.ok_or("actions")?;
     let mut found = false;

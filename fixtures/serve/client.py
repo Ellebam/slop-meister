@@ -188,6 +188,7 @@ def board(settings):
     assert web(login=False)[0] == 403
     assert web(**{"Tailscale-Funnel-Request": "1"})[0] == 403
     assert web(Origin="null")[0] == 403
+    assert web(Host="localhost")[0] == 200
     assert web(Host="other.invalid")[0] == 403
     slider(settings, agent, refused, web)
     screenshot(settings, agent, web)
@@ -279,11 +280,11 @@ def local(home):
         else:
             raise AssertionError(op)
 
-    local_form(cfg, call, deny)
+    local_form(home, cfg, call, deny)
     assert call("stop")["stopped"]
 
 
-def local_form(cfg, call, deny):
+def local_form(home, cfg, call, deny):
 
     origin = call("status")["url"].rstrip("/")
     assert origin == f"http://127.0.0.1:{cfg['port']}"
@@ -302,66 +303,9 @@ def local_form(cfg, call, deny):
         return reply.status, data
 
     assert b"Decision board" in web("/")[1]
-    local_actions(cfg, call, deny, web)
+    from .actions import local_actions
 
-
-def local_actions(cfg, call, deny, web):
-    action = {
-        "kind": "merge",
-        "target": {
-            "forge": "github",
-            "repository": "example.invalid/a/b",
-            "branch": "test",
-            "pull_request": 1,
-            "head": "a" * 40,
-            "base": "b" * 40,
-        },
-    }
-    question = {"title": "Synthetic", "actions": [action]}
-    if not cfg["actions"]:
-        deny("post", question=question)
-    else:
-        for i in [1, 2]:
-            if i == 2:
-                action = {
-                    "kind": "commit",
-                    "text": "Test",
-                    "target": {
-                        "directory": "/demo",
-                        "branch": "test",
-                        "head": "a" * 40,
-                        "tree": "b" * 40,
-                    },
-                }
-                question["actions"] = [action]
-            assert call("post", question=question)["number"] == i
-            token = json.loads(web("/api/questions")[1])["questions"][0]["token"]
-            code, _ = web(f"/api/answer/{i}", {"action": 1, "token": token})
-            assert code == (400 if i == 1 else 200)
-        deny("take", number=2, expect=[action])
-        stale = dict(action, text="Different")
-        answer = call("take", number=2, expect=stale)["answer"]
-        assert answer["matched"] is None
-        assert answer["reason"] == "the pressed action differs from the fresh read"
-        batch(call, deny, web, action, stale)
-
-
-def batch(call, deny, web, action, stale):
-    from slopmeister.session.decision_board import actions
-
-    shown = [action, dict(action, text="Second"), dict(action, text="Third")]
-    question = {"title": "Batch", "actions": shown, "approve_all": True}
-    n = call("post", question=question)["number"]
-    record = json.loads(web("/api/questions")[1])["questions"][0]
-    assert web(f"/api/answer/{n}", {"action": "all", "token": record["token"]})[0] == 200
-    deny("take", number=n, expect=[action])
-    expect = [action, None, stale]
-    record["answer"] = {"type": "action", "source": "local", "all": True, "note": ""}
-    answer = call("take", number=n, expect=expect)["answer"]
-    assert answer == actions.taken(record, expect)
-    assert [item["action"] for item in answer["matched"]] == [1]
-    assert [item["action"] for item in answer["refused"]] == [2, 3]
-    deny("take", number=n, expect=shown)
+    local_actions(home, cfg, call, deny, web)
 
 
 if __name__ == "__main__":
