@@ -206,15 +206,29 @@ pub(super) fn checked(q: &Value, a: Value, take: bool, expect: Option<&Value>) -
             continue;
         }
         let entry = if all { &e[i] } else { e };
-        if (source == "local" && item["kind"] == "merge")
-            || entry["kind"] != item["kind"]
+        found = true;
+        let refusal = if source == "local" && item["kind"] == "merge" {
+            Some("A merge button counts only from the operator's phone or Mac.")
+        } else if entry.is_null() {
+            Some("the pressed action has no fresh read")
+        } else if entry["kind"] != item["kind"]
             || entry["target"] != item["target"]
             || entry.get("text").unwrap_or(&json!("")) != &item["text"]
         {
-            return Err("action mismatch".into());
-        }
-        found = true;
-        if all {
+            Some("the pressed action differs from the fresh read")
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            if all {
+                result["refused"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"action":i+1, "reason":reason}));
+            } else {
+                result["reason"] = json!(reason);
+            }
+        } else if all {
             let mut action = item.clone();
             action["action"] = json!(i + 1);
             result["matched"].as_array_mut().unwrap().push(action);

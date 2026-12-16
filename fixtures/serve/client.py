@@ -338,8 +338,30 @@ def local_actions(cfg, call, deny, web):
             token = json.loads(web("/api/questions")[1])["questions"][0]["token"]
             code, _ = web(f"/api/answer/{i}", {"action": 1, "token": token})
             assert code == (400 if i == 1 else 200)
-        deny("take", number=2, expect=dict(action, text="Different"))
-        assert call("take", number=2, expect=action)["answer"]["matched"]["text"] == "Test"
+        deny("take", number=2, expect=[action])
+        stale = dict(action, text="Different")
+        answer = call("take", number=2, expect=stale)["answer"]
+        assert answer["matched"] is None
+        assert answer["reason"] == "the pressed action differs from the fresh read"
+        batch(call, deny, web, action, stale)
+
+
+def batch(call, deny, web, action, stale):
+    from slopmeister.session.decision_board import actions
+
+    shown = [action, dict(action, text="Second"), dict(action, text="Third")]
+    question = {"title": "Batch", "actions": shown, "approve_all": True}
+    n = call("post", question=question)["number"]
+    record = json.loads(web("/api/questions")[1])["questions"][0]
+    assert web(f"/api/answer/{n}", {"action": "all", "token": record["token"]})[0] == 200
+    deny("take", number=n, expect=[action])
+    expect = [action, None, stale]
+    record["answer"] = {"type": "action", "source": "local", "all": True, "note": ""}
+    answer = call("take", number=n, expect=expect)["answer"]
+    assert answer == actions.taken(record, expect)
+    assert [item["action"] for item in answer["matched"]] == [1]
+    assert [item["action"] for item in answer["refused"]] == [2, 3]
+    deny("take", number=n, expect=shown)
 
 
 if __name__ == "__main__":

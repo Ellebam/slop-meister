@@ -1,4 +1,7 @@
 use slop_testkit::api::Sandbox;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -77,6 +80,13 @@ fn kernel_peers() {
         std::thread::sleep(Duration::from_millis(10));
     }
     python(home, "denied");
+    let mode = home
+        .join("run/web.sock")
+        .metadata()
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "private web socket");
 }
 
 #[test]
@@ -95,7 +105,6 @@ fn local_board() {
             serde_json::json!({"actions":actions,"port":port}).to_string(),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let mut server = Server(
             sandbox
@@ -111,6 +120,28 @@ fn local_board() {
             }
             assert!(server.0.try_wait().unwrap().is_none(), "local board exited");
             std::thread::sleep(Duration::from_millis(10));
+        }
+        if !actions {
+            let idle: Vec<_> = (0..16)
+                .map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap())
+                .collect();
+            // Give the listener time to fill all web slots before the agent calls.
+            std::thread::sleep(Duration::from_millis(100));
+            let mut agent =
+                UnixStream::connect(home.join("state/slopmeister/board/agent.sock")).unwrap();
+            agent
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            writeln!(agent, "{}", serde_json::json!({"op":"status"})).unwrap();
+            let mut line = String::new();
+            BufReader::new(agent)
+                .read_line(&mut line)
+                .expect("agent stalled behind idle web clients");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&line).unwrap()["board"],
+                "local"
+            );
+            drop(idle);
         }
         python(home, "local");
         for _ in 0..100 {

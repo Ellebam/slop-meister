@@ -158,7 +158,11 @@ fn socket(path: &str, mode: u32) -> Result<UnixListener> {
         }
         fs::remove_file(path)?;
     }
-    let listener = UnixListener::bind(path)?;
+    // Start private even between bind and chmod. Only the remote agent socket opens wider.
+    let previous = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o177));
+    let listener = UnixListener::bind(path);
+    rustix::process::umask(previous);
+    let listener = listener?;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     Ok(listener)
 }
@@ -168,11 +172,8 @@ enum Web {
     Remote(UnixListener, u32),
 }
 impl Web {
-    async fn accept(
-        &self,
-        config: Arc<Value>,
-        permit: tokio::sync::OwnedSemaphorePermit,
-    ) -> Result<()> {
+    async fn accept(&self, config: Arc<Value>, limit: Arc<tokio::sync::Semaphore>) -> Result<()> {
+        let permit = limit.acquire_owned().await?;
         match self {
             Web::Local(listener) => {
                 let (stream, _) = listener.accept().await?;
@@ -216,7 +217,7 @@ async fn serve(config: Value) -> Result<()> {
         Web::Local(listener)
     } else {
         let proxy = uid(field(&config, "web_user")?)?;
-        Web::Remote(socket(field(&config, "web_socket")?, 0o666)?, proxy)
+        Web::Remote(socket(field(&config, "web_socket")?, 0o600)?, proxy)
     };
     store::open(&config)?.prepare("SELECT details,notified FROM question LIMIT 0")?;
     let listener = socket(
@@ -224,24 +225,30 @@ async fn serve(config: Value) -> Result<()> {
         if local { 0o600 } else { 0o666 },
     )?;
     let config = Arc::new(config);
-    let limit = Arc::new(tokio::sync::Semaphore::new(16));
+    let web_limit = Arc::new(tokio::sync::Semaphore::new(16));
+    let agent_limit = Arc::new(tokio::sync::Semaphore::new(16));
     let stop = Arc::new(tokio::sync::Notify::new());
     loop {
-        let permit = limit.clone().acquire_owned().await?;
-        let (stream, _) = tokio::select! {
-            _=stop.notified()=>{
+        let (stream, permit) = tokio::select! {
+            _ = stop.notified() => {
                 fs::remove_file(field(&config,"agent_socket")?)?;
-                return Ok(())
+                return Ok(());
             }
-            r=listener.accept()=>r?,
-            r=web.accept(config.clone(),permit)=>{r?;continue}
+            result = async {
+                let permit = agent_limit.clone().acquire_owned().await?;
+                let (stream, _) = listener.accept().await?;
+                Result::Ok((stream, permit))
+            } => result?,
+            result = web.accept(config.clone(), web_limit.clone()) => {
+                result?;
+                continue;
+            }
         };
         if !stream.peer_cred().is_ok_and(|c| c.uid() == agent) {
             continue;
         }
         let config = config.clone();
         let stop = stop.clone();
-        let permit = limit.clone().acquire_owned().await?;
         tokio::spawn(async move {
             let _permit = permit;
             let _ = timeout(DEADLINE, handle(stream, config, stop)).await;
