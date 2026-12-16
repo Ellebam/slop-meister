@@ -26,9 +26,15 @@ pub(crate) fn lock(dir: &Path) -> io::Result<Lock> {
             return Err(e);
         }
         let m = path.symlink_metadata()?;
-        if !m.is_dir() || m.uid() != rustix::process::getuid().as_raw() || m.mode() & forbidden != 0
-        {
+        if !m.is_dir() || m.uid() != rustix::process::getuid().as_raw() {
             return Err(io::Error::other("unsafe cellar lease directory"));
+        }
+        if m.mode() & forbidden != 0 {
+            return Err(io::Error::other(if path == dir {
+                "unsafe Git directory permissions, run chmod go-w on the external Git directory"
+            } else {
+                "cellar coordination directory must be private"
+            }));
         }
     }
     Lock::acquire(&coord.join("commit.lock"))

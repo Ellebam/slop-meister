@@ -2,7 +2,7 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["cellar", "drive-sync"],
-    flags: &[],
+    flags: &[("resync", 0)],
 }];
 
 use crate::repo::{Repo, Result, fail, usage};
@@ -93,7 +93,7 @@ pub(crate) fn publish(r: &Repo) -> Result<()> {
         .map_err(|e| e.error)?;
     Ok(())
 }
-pub(crate) fn run(r: &Repo) -> Result<String> {
+pub(crate) fn run(r: &Repo, resync: bool) -> Result<String> {
     if !cfg!(target_os = "linux") {
         return Err(fail("drive-sync requires Linux"));
     }
@@ -104,6 +104,9 @@ pub(crate) fn run(r: &Repo) -> Result<String> {
         .unwrap_or("drive:obsidian");
     if remote.starts_with('-') || !remote.contains(':') || remote.chars().any(char::is_control) {
         return Err(usage());
+    }
+    if resync {
+        fs::create_dir_all(&r.root)?;
     }
     let state = r.state.join("drive-sync");
     fs::DirBuilder::new()
@@ -132,38 +135,48 @@ pub(crate) fn run(r: &Repo) -> Result<String> {
     if version.code != 0 || !parsed.is_some_and(|v| v.len() == 3 && v.as_slice() >= &[1, 74, 2]) {
         return Err(fail("rclone 1.74.2 or newer required"));
     }
-    let result = crate::lease::run(
-        std::process::Command::new("rclone")
-            .arg("bisync")
-            .arg(&r.root)
-            .arg(remote)
-            .arg("--workdir")
-            .arg(state)
-            .args([
-                "--max-delete",
-                "2",
-                "--conflict-resolve",
-                "newer",
-                "--conflict-loser",
-                "num",
-                "--conflict-suffix",
-                "sync-conflict-linux,sync-conflict-drive",
-                "--suffix-keep-extension",
-                "--create-empty-src-dirs",
-                "--drive-skip-gdocs",
-                "--drive-skip-shortcuts",
-                "--resilient",
-                "--max-lock",
-                "2m",
-            ]),
-        r.timeout,
-        4 * 1024 * 1024,
-    )?;
+    let mut sync = std::process::Command::new("rclone");
+    sync.arg("bisync")
+        .arg(&r.root)
+        .arg(remote)
+        .arg("--workdir")
+        .arg(state)
+        .args([
+            "--max-delete",
+            "2",
+            "--conflict-resolve",
+            "newer",
+            "--conflict-loser",
+            "num",
+            "--conflict-suffix",
+            "sync-conflict-linux,sync-conflict-drive",
+            "--suffix-keep-extension",
+            "--create-empty-src-dirs",
+            "--drive-skip-gdocs",
+            "--drive-skip-shortcuts",
+            "--resilient",
+            "--max-lock",
+            "2m",
+        ]);
+    if resync {
+        if r.root.read_dir()?.next().is_some() {
+            return Err(crate::repo::Error(
+                2,
+                "--resync requires an empty cellar".into(),
+            ));
+        }
+        sync.args(["--resync", "--resync-mode", "newer"]);
+    }
+    let result = crate::lease::run(&mut sync, r.timeout, 4 * 1024 * 1024)?;
+    let diagnostic = String::from_utf8_lossy(&result.stderr).to_lowercase();
     if result.code != 0
-        || String::from_utf8_lossy(&result.stderr)
-            .to_lowercase()
-            .contains("duplicate")
+        && (diagnostic.contains("cannot find prior") || diagnostic.contains("must run --resync"))
     {
+        return Err(fail(
+            "missing or invalid Drive listings, preserve local files and run drive-sync --resync into an empty cellar",
+        ));
+    }
+    if result.code != 0 || diagnostic.contains("duplicate") {
         return Err(fail("Drive reconciliation stopped, inspect the mirror"));
     }
     Ok("Drive mirror synchronized\n".into())

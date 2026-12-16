@@ -268,6 +268,11 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
         _ => {}
     }
     crate::lease::install()?;
+    let resync = cmd == "drive-sync" && args == ["--resync"] && r.mode == "drive";
+    // The first download precedes init. Once history exists, use its writer lock.
+    if resync && !r.dir.try_exists()? {
+        return crate::drive::run(&r, true);
+    }
     if scheduled {
         r.timeout = Duration::from_secs(900);
     }
@@ -280,7 +285,7 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
     r.check_root()?;
     match (cmd, args) {
         ("todos", _) => crate::todos::run(&r, args),
-        ("drive-sync", []) if r.mode == "drive" => crate::drive::run(&r),
+        ("drive-sync", [] | ["--resync"]) if r.mode == "drive" => crate::drive::run(&r, resync),
         ("adopt", ["--", names @ ..]) if r.mode == "drive" => crate::adopt::run(&mut r, names),
         ("commit", [msg, "--", names @ ..]) => crate::commit::named(&mut r, msg, names),
         ("sweep", []) | ("sweep", ["--kind", "scheduled"]) => crate::sweep::run(&mut r, scheduled),

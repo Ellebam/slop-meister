@@ -115,7 +115,8 @@ fn python_history_and_literal_names() {
         .unwrap();
     let python = |args: &[&str]| {
         checked(
-            b.tool("python3")
+            b.tool("sh")
+                .args(["-c", r#"umask 002; exec python3 "$@""#, "python3"])
                 .current_dir(&source)
                 .env("SLOPMEISTER_VAULT", b.root())
                 .env("VAULT_GIT_DIR", b.dir())
@@ -153,6 +154,16 @@ fn python_history_and_literal_names() {
         a.git(&["status", "--porcelain"]),
         "AM other\n?? unrelated.md"
     );
+    let mode = |value| fs::set_permissions(b.dir(), fs::Permissions::from_mode(value)).unwrap();
+    mode(0o775);
+    b.note("next", "shared");
+    let save = ["commit", "Rust save", "--", "next"];
+    let result = b.call(&save, 1).output().unwrap();
+    assert!(String::from_utf8_lossy(&result.stderr).contains("chmod go-w"));
+    checked(result);
+    mode(0o755);
+    b.run(&save);
+    assert_eq!(b.git(&["show", "HEAD:next"]), "shared");
 }
 #[test]
 fn shared_lease_and_recovery() {
@@ -262,55 +273,7 @@ fn sync_two_hosts() {
     assert_eq!(fs::read(b.root().join("one")).unwrap(), b"right");
 }
 
-#[test]
-fn drive_adopts_only_proven_bytes() {
-    let a = Home::new();
-    let b = Home::new();
-    let docs = tempdir().unwrap();
-    for (h, alias) in [(&a, "first"), (&b, "second")] {
-        h.config(&format!(
-            "[cellar]\nsync='drive'\nalias='{alias}'\n[paths]\ndocuments='{}'\n",
-            docs.path().display()
-        ));
-        h.run(&["init"]);
-    }
-    for h in [&a, &b] {
-        h.note("match", "same");
-        h.note("staged", "same");
-        h.note("different", "different");
-    }
-    b.git(&["add", "staged"]);
-    a.note("different", "source");
-    a.run(&["commit", "Publish", "--", "match", "staged", "different"]);
-    let listing = docs.path().join("Backups/vault-head-first.json");
-    assert!(listing.is_file());
-    b.expect(&["adopt", "--", "match", "staged", "different"], 1);
-    assert_eq!(b.git(&["show", "HEAD:match"]), "same");
-    assert_eq!(b.git(&["status", "--porcelain"]), "A  staged\n?? different");
-    b.expect(&["sync"], 2);
-    #[cfg(target_os = "linux")]
-    {
-        let fake = b.path().join("rclone");
-        fs::write(&fake,"#!/bin/sh\nif [ \"$1\" = version ]; then echo 'rclone v1.75.0'; exit; fi\necho \"$@\" >> \"$HOME/calls\"\nexit 7\n").unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
-        checked(
-            b.call(&["drive-sync"], 1)
-                .env(
-                    "PATH",
-                    format!("{}:{}", b.path().display(), std::env::var("PATH").unwrap()),
-                )
-                .output()
-                .unwrap(),
-        );
-        let calls = fs::read_to_string(b.path().join("calls")).unwrap();
-        assert!(
-            calls.contains("--max-delete 2")
-                && calls.contains("--conflict-loser num")
-                && !calls.contains("--recover")
-                && !calls.contains("cellar.git")
-        );
-    }
-}
+mod drive;
 
 #[test]
 fn notes_and_read_only_tools() {

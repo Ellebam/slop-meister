@@ -129,12 +129,12 @@ It returns untouched while any `~/.vault-git/obsidian.git` directory exists. A c
 
 ## Test the Rust cellar
 
-The Rust command uses `~/.slop/cellar` and keeps history in `~/.local/share/slop/cellar.git`. Set `SLOP_CELLAR` to select the notes. In `~/.config/slop/config.toml`, set `paths.cellar`, `paths.cellar_git` and `paths.bundle` to choose permanent locations. Use absolute paths or start with `~/`. To share the Python writer's lock, both writers must point to the same external Git directory.
+The Rust command defaults to `~/.slop/cellar` with history in `~/.local/share/slop/cellar.git`. Select notes with `SLOP_CELLAR`. Set `paths.cellar`, `paths.cellar_git` and `paths.bundle` in `~/.config/slop/config.toml` for permanent paths. To share the Python lock, use the same external Git directory. If group or others can write there, run `chmod go-w` on that directory first.
 
-Run `slop cellar init` with a configured Git identity. An empty folder gets a starter note. Check `slop cellar status --porcelain -- note.md` before editing, then run `slop cellar commit "Update note" -- note.md`. Retry exit 75 later. After an interruption inspect the history and index first.
+Git sync needs an explicit private `origin` and common history. Conflicts stop sync. Set `cellar.sync` to `"none"` for local work or `"drive"` for mirrored files. Give each host a unique `cellar.alias`.
 
-Git sync is the default. Initialization never sets a remote. Configure one private `origin` for the external repository before using `slop cellar sync`. Two copies need a common history. Divergent edits merge only when Git can integrate them safely. If a conflict stops sync, keep both histories for review.
+On Linux set `cellar.drive.remote` to the rclone folder and `paths.documents` to the documents mirror. Before initialization run `slop cellar drive-sync --resync` into an empty folder. Preserve any previous copy for [recovery](drive-access.md). Later run `slop cellar drive-sync` without flags. Keep Linux bundles outside the mirror.
 
-Set `cellar.sync` to `"none"` for local work or `"drive"` for mirrored files. Set `cellar.alias` to a unique host name. On Linux set `cellar.drive.remote` to the rclone folder and `paths.documents` to the local documents mirror. Run `slop cellar drive-sync` on an initialized mirror. Keep Linux bundles outside it. Use `slop cellar adopt -- note.md` to commit a matching peer copy.
+Run `slop cellar init` with a Git identity. Check `slop cellar status --porcelain -- note.md` before editing, then run `slop cellar commit "Update note" -- note.md`. Retry exit 75 later. Use `slop cellar adopt -- note.md` for a matching Drive copy.
 
-Run `slop cellar sweep` to snapshot notes and refresh the recovery bundle. Test `slop cellar init --from-bundle <bundle>` in a spare home with an empty folder and unused Git directory. Compare `slop cellar log` and the restored files. Run `cargo test --locked -p slop-cellar` for disposable examples.
+Run `slop cellar sweep` to snapshot notes and refresh the recovery bundle. Test `slop cellar init --from-bundle <bundle>` in a spare home with an empty folder and unused Git directory. Compare `slop cellar log` and restored files. Run `cargo test --locked -p slop-cellar` for disposable examples.
