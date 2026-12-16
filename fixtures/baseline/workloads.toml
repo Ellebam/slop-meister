@@ -1,0 +1,56 @@
+# Use the private run record for the pinned Python commit, candidate digest,
+# hardware, image, account waits, enabled providers and native usage.
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-musl"]
+pair_by = ["image", "resources", "client", "model", "effort", "policy", "input", "cache"]
+cache = ["restored clean image", "repeat after successful run"]
+latency = ["median", "nearest-rank p95"]
+missing = "unknown"
+zero = "require zero over at least the same exposure and report no ratio"
+
+[commands]
+kickoff = "Validate the same two-paragraph task on stdin and compare exit and both streams"
+launch = "Launch a disposable worker and verify its checkout and first response"
+permission = "Run one permitted and one denied action and check both decisions and side effects"
+render = "Render the same declarations and compare file bytes and modes"
+install = "Apply twice and verify a clean diff with user files preserved"
+transcript = "Read a fixed synthetic thread from start and cursor and verify totals and truncation"
+cellar = "Commit one named note and verify the other dirty file stays untouched"
+recovery = "Interrupt one write, resume and verify one receipt and one intact change"
+board = "Post and read a synthetic question and verify the stored answer once"
+grove = "Publish and retrieve a disposable page and check cross-role refusal"
+receiver = "Send one synthetic sample twice and verify one stored event"
+collector = "Read one synthetic record and verify the next cursor skips it"
+viewer = "Load that sample and check its displayed total"
+
+[load]
+controls = ["same concurrency", "same time limit", "same verified output"]
+counts = ["successes/second", "errors/attempt", "timeouts/attempt", "cpu_seconds", "peak_resident_bytes"]
+soak = ["attempts", "crashes", "stalls", "failed recoveries", "other unexpected failures"]
+reject = ["data loss", "corruption", "duplicate write", "weaker guard", "increased error or timeout rate"]
+
+[agent]
+cases = ["clean setup and first launch", "bot and worker through review and delivery", "restart and recover"]
+turns = ["accept the task", "verify allowed and denied paths", "check result and handoff"]
+sum_over = "All participants and attempts including failures and retries per verified completion"
+usage = ["provider input", "provider output", "cache reads and writes without double counting"]
+counts = ["verified completions", "attempts", "retries", "calls", "unexpected refusals", "action prompts", "elapsed"]
+
+[changes]
+cases = ["switch coding client", "select supported model", "select other supported host", "change profile", "toggle review option"]
+check = "Verify selected value at launch under unchanged permissions"
+workaround_share = "Cases needing edits, one-off scripts, rebuild or out-of-band steps divided by all cases"
+operations = "Per setup, change and recovery count distinct required files, settings and handoffs between procedures, tools or roles"
+interventions = "Manual commands, actionable prompts and recovery actions outside mandatory approvals and account-holder steps"
+separate = ["mandatory approvals", "account-holder steps"]
+
+[timing]
+setup = "Clean image with one client through successful doctor and first disposable launch including all retries"
+break_out = ["provider", "sign-in", "network", "model", "human"]
+ci = "First job execution start through last required result with equivalent coverage, artifact checks and provenance"
+queue = "Report submission to execution separately for matching runner class and cache"
+local_qa = "Invocation through usable result including in-run setup and equivalent failure checks"
+
+[source]
+scope = "First-party implementation, scripts, adapters, runtime settings and CI across repositories, counting moved code once"
+count = "Nonblank source lines excluding standalone comments, retaining shebangs and inline code"
+separate = ["instructions", "tests", "generated", "vendor", "temporary migration", "docs and art", "development"]

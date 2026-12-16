@@ -1,0 +1,8 @@
+{
+  "reference": "Verification 15.1, Wave 0 sections 3.1 and 4.3 (X-3). Remove when kickoff is implemented.",
+  "slop": {
+    "exit": 78,
+    "stdout": "",
+    "stderr": "slop kickoff check is unavailable in this build\n"
+  }
+}

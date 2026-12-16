@@ -1,6 +1,6 @@
 # Contributing
 
-Slopmeister is a Python product. This page is the short form of [the architecture](docs/architecture.md) for someone about to change it.
+The installed Slopmeister runs on Python. The Rust workspace builds a separate test candidate. This page is the short form of [the architecture](docs/architecture.md) for someone about to change it.
 
 ## Set up
 
@@ -18,6 +18,41 @@ task check          # the complete deterministic gate on a workstation
 Python 3.14 is the development and runtime floor. The checkout runs through `bin/slopmeister`. The self-contained vault runtime is the narrow exception: the workstation installer copies its reviewed bytes behind `~/.vault-git/bin/slopmeister-vault` so repository and directory sessions use the same command without a checkout. Repository checks use only `.venv`; `task tools` also removes packages that are not in the lock.
 
 Core developer tools belong in `[dependency-groups].dev` in `pyproject.toml`. Ansible and host validation tools belong in the optional `host` group. Follow the [host guide](host/README.md#check-without-deployment) for its supported Python version, exact setup commands, browser setup and separate `host:*` checks. After changing a pin, run `uv lock --upgrade-package <name>`, review `uv.lock`, and confirm `uv lock --check`. Normal setup never updates the lock.
+
+## Rust candidate
+
+Install Rust through rustup. The [toolchain file](rust-toolchain.toml) pins the compiler and tools. Use the committed lockfile. The binary in `crates/slop` wires commands from the library crates. Use each crate’s `api` module for cross-crate calls. The binary collects command, doctor and service declarations. Shared wire types live in `slop-core`. Unavailable commands exit 78 without running a service. Keep developer tasks in `xtask` and test helpers in `crates/slop-testkit`. Public copies of `src/skills`, `plots/home` and the other plots live under `assets/skills`, `assets/home` and `assets/plots`. The build embeds regular files under `assets/web` with SHA-256 digests and gzip copies.
+
+Run these checks at the checkout root.
+
+```sh
+cargo run --locked -p slop -- --version
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo run --locked -p xtask -- graph
+cargo run --locked -p xtask -- assets
+cargo test --locked --workspace
+```
+
+On an Apple silicon Mac, run the checks above and build the same revision locally.
+
+```sh
+cargo build --locked --release --target aarch64-apple-darwin -p slop
+target/aarch64-apple-darwin/release/slop --version
+```
+
+Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.0.0`. The local build has no workflow attestation. Skip the signed install on Mac.
+
+The [Rust workflow](.github/workflows/slop.yml) stages a Linux x86-64 test artifact for pull requests from this repository. It has no release job. Use the signed Linux candidate in an isolated Linux environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, merge commit and pull request number from the reviewed build. Confirm its parents and tree match the reviewed base, head and candidate before installing.
+
+```sh
+cargo build --locked -p xtask
+root=$(mktemp -d)
+target/debug/xtask install "$artifact_dir" "$root" "$sha256" "$merge_sha" "$pr_number"
+"$root/current/slop" --version
+```
+
+Expect `slop 1.0.0`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
 
 ## Where things go
 

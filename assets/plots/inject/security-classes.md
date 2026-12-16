@@ -1,0 +1,1 @@
+The one must-fix class here is a project secret leaving its repository (a credential, token, key or private connection string written into the vault, notes, a kickoff, a report or Slopmeister). Fix it immediately and tell the operator. Field `conventions/` rules add to this class, never replace it.
