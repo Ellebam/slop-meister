@@ -93,6 +93,9 @@ fn main() -> ExitCode {
     if path[0] == "serve" {
         std::hint::black_box(slop_serve::api::WEB);
     }
+    if let Some(code) = slop_spine::api::run(&path, matches) {
+        return code;
+    }
     let name = path.join(" ");
     let raw = matches!(path[0], "hook" | "op" | "receive" | "collect") || name == "cellar obsidian";
     if parsed.get_flag("json") && !raw {

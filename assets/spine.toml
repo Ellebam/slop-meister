@@ -1,0 +1,94 @@
+# Schema 1. Operator files can set profile.<name> and plot.<name>.profile.
+# Axis values select rows in the fixed lever table below.
+schema = 1
+
+[profile.default]
+security = "normal"
+stability = "normal"
+performance = "normal"
+speed = "normal"
+handoff = "none"
+
+[profile.default.worker]
+tier = "kind"
+
+[profile.default.support]
+tier = "default"
+
+[profile.default.end_reviewer]
+enabled = true
+tool = "other"
+tier = "reviewer"
+
+[profile.default.review]
+max_rounds = 2
+
+[levers.security]
+low = ["halts", "security_lens"]
+normal = ["halts", "security_lens"]
+high = ["halts", "security_lens", "security_review"]
+
+[levers.stability]
+low = ["break_it", "gate"]
+normal = ["break_it", "gate", "guide", "fix"]
+high = ["break_it", "gate", "guide", "fix", "mutation", "tester", "recheck"]
+
+[levers.performance]
+low = []
+normal = ["optional_bench"]
+high = ["bench", "performance_review"]
+
+[levers.speed]
+low = []
+normal = ["kind_tier", "normal_rounds"]
+high = ["eligible_light", "one_plan_round", "allowed_pairs"]
+
+[tier.default.claude]
+model = "claude-opus-5-5"
+effort = "high"
+
+[tier.default.codex]
+model = "gpt-6.2-sol"
+effort = "high"
+
+[tier.default.agy]
+model = "gemini-4-neon-high"
+effort = "high"
+
+[tier.advanced.claude]
+model = "claude-fable-5-2"
+effort = "high"
+
+[tier.advanced.codex]
+model = "gpt-6.2-astra"
+effort = "high"
+
+[tier.advanced.agy]
+model = "gemini-4-carbon-high"
+effort = "high"
+
+[tier.light.claude]
+model = "claude-sonnet-5-5"
+effort = "high"
+
+[tier.light.codex]
+model = "gpt-6.1-terra"
+effort = "high"
+
+[tier.reviewer.codex]
+model = "gpt-6.3-astra"
+effort = "high"
+
+[cheapest]
+claude = "claude-haiku-5-5"
+codex = "gpt-6-luna"
+agy = "gemini-3.5-flash-lite"
+
+[kinds]
+planning = "default"
+hard = "default"
+review = "default"
+testing = "default"
+mechanical = "light"
+routine = "light"
+retrieval = "light"
