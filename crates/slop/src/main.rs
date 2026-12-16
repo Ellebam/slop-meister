@@ -96,6 +96,9 @@ fn main() -> ExitCode {
     if let Some(code) = slop_spine::api::run(&path, matches) {
         return code;
     }
+    if let Some(code) = slop_policy::api::run(&path, matches) {
+        return code;
+    }
     let name = path.join(" ");
     let raw = matches!(path[0], "hook" | "op" | "receive" | "collect") || name == "cellar obsidian";
     if parsed.get_flag("json") && !raw {

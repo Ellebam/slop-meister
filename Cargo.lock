@@ -942,8 +942,16 @@ dependencies = [
 name = "slop-policy"
 version = "1.0.0"
 dependencies = [
+ "clap",
  "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
  "slop-core",
+ "tempfile",
+ "time",
+ "toml",
 ]
 
 [[package]]
