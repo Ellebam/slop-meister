@@ -1,3 +1,4 @@
+pub mod api;
 pub mod hooks;
 pub mod prompt;
 pub mod render;
