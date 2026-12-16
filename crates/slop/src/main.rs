@@ -16,23 +16,26 @@ fn add(
         let next = std::mem::take(parent).subcommand(Command::new(name).subcommand_required(true));
         *parent = next;
     }
+    let help = match (parent.get_name(), name) {
+        ("op", _) => Some("Use the configured 1Password route"),
+        ("action", "jira-read" | "asc-read" | "confluence-read") => {
+            Some("Run a selected service read")
+        }
+        ("action", "jira-write" | "confluence-write") => Some("Native client only"),
+        _ => None,
+    };
     let node = parent.find_subcommand_mut(name).unwrap();
     if path.len() > 1 {
         return add(node, &path[1..], flags);
     }
-    let mut command = std::mem::take(node)
-        .subcommand_required(false)
-        .about(match path[0] {
-            "run" | "tier-two" | "metadata" | "desktop" => "Use the configured 1Password route",
-            "jira-read" | "asc-read" | "confluence-read" => "Run a selected service read",
-            "jira-write" | "confluence-write" => "Native client only",
-            _ => "Unavailable in this build (exit 78)",
-        })
-        .arg(
-            Arg::new("operands")
-                .num_args(0..)
-                .value_parser(clap::value_parser!(OsString)),
-        );
+    let mut command = std::mem::take(node).subcommand_required(false).arg(
+        Arg::new("operands")
+            .num_args(0..)
+            .value_parser(clap::value_parser!(OsString)),
+    );
+    if let Some(help) = help {
+        command = command.about(help);
+    }
     for &(flag, arity) in flags {
         let action = if arity == 0 {
             ArgAction::SetTrue
@@ -122,6 +125,9 @@ fn main() -> ExitCode {
         return code;
     }
     if let Some(code) = slop_policy::api::run(&path, matches) {
+        return code;
+    }
+    if let Some(code) = slop_setup::api::run(&path, matches, api::MODULES) {
         return code;
     }
     let name = path.join(" ");

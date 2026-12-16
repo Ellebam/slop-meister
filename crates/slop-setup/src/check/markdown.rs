@@ -1,0 +1,194 @@
+use super::invalid;
+use regex::Regex;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Block {
+    Heading(usize, String),
+    Text(String),
+    Fence(String, String),
+}
+#[derive(Default)]
+pub(super) struct Document {
+    headings: BTreeSet<String>,
+    links: Vec<(usize, String)>,
+    pub blocks: Vec<Block>,
+    pub script: Option<String>,
+    pub body: String,
+}
+
+fn anchor(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+        .collect::<String>()
+        .replace(' ', "-")
+}
+
+pub(super) fn parse(path: &Path, text: &str) -> io::Result<Document> {
+    let mut doc = Document::default();
+    let mut open = None;
+    let mut code = String::new();
+    let mut info = String::new();
+    let frontmatter = if path.ends_with("SKILL.md") && text.starts_with("---\n") {
+        text.lines()
+            .skip(1)
+            .position(|line| line == "---")
+            .map_or(0, |n| n + 2)
+    } else {
+        0
+    };
+    let links = Regex::new(r"\[[^\]]*\]\(([^)]+)\)").unwrap();
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim_start();
+        if let Some((ch, len, _)) = open {
+            if line.trim_end().len() >= len && line.trim_end().chars().all(|c| c == ch) {
+                open = None;
+                if info == "sh reviewed" && doc.script.replace(code.clone()).is_some() {
+                    return Err(invalid(path, n + 1, "duplicate reviewed fence"));
+                }
+                doc.blocks.push(Block::Fence(
+                    std::mem::take(&mut info),
+                    std::mem::take(&mut code),
+                ));
+            } else {
+                code.push_str(raw);
+                code.push('\n');
+            }
+            continue;
+        }
+        if line.starts_with("```") || line.starts_with("~~~") {
+            let ch = line.chars().next().unwrap();
+            let len = line.chars().take_while(|c| *c == ch).count();
+            open = Some((ch, len, n + 1));
+            info = line[len..].trim().to_owned();
+            continue;
+        }
+        if line.starts_with('#') && line.trim_start_matches('#').starts_with(' ') {
+            let body = line.trim_start_matches('#');
+            doc.headings.insert(anchor(body.trim()));
+            doc.blocks.push(Block::Heading(
+                line.len() - body.len(),
+                body.trim().to_owned(),
+            ));
+        } else if n >= frontmatter && !line.is_empty() {
+            doc.blocks.push(Block::Text(line.trim_end().to_owned()));
+        }
+        for capture in links.captures_iter(line) {
+            let link = &capture[1];
+            if !link.starts_with("https://") && !link.starts_with("http://") {
+                doc.links.push((n + 1, link.into()));
+            }
+        }
+        doc.body.push_str(line);
+        doc.body.push('\n');
+    }
+    if let Some((_, _, line)) = open {
+        return Err(invalid(path, line, "unclosed fence"));
+    }
+    Ok(doc)
+}
+
+pub(super) fn validate(root: &Path, docs: &BTreeMap<PathBuf, Document>) -> io::Result<()> {
+    let mut graph = BTreeMap::new();
+    for (path, doc) in docs {
+        let mut edges = vec![];
+        for (line, link) in &doc.links {
+            let (file, heading) = link.split_once('#').unwrap_or((link, ""));
+            let target = if file.is_empty() {
+                path.clone()
+            } else {
+                path.parent().unwrap().join(file)
+            };
+            let target = target
+                .canonicalize()
+                .map_err(|_| invalid(path, *line, "missing link"))?;
+            let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+            let delivered = relative.starts_with("src/skills")
+                || relative.starts_with("dist")
+                    && relative.components().any(|c| c.as_os_str() == "skills");
+            let bundle = if relative.starts_with("src") {
+                root.join("src/skills")
+            } else {
+                root.join(relative.components().take(2).collect::<PathBuf>())
+                    .join("skills")
+            };
+            if !target.starts_with(root)
+                || delivered
+                    && ![bundle, root.join("target-repo"), root.join("cellar")]
+                        .iter()
+                        .any(|p| target.starts_with(p))
+            {
+                return Err(invalid(path, *line, "link outside delivered workspace"));
+            }
+            if !heading.is_empty()
+                && !docs
+                    .get(&target)
+                    .is_some_and(|d| d.headings.contains(&anchor(heading)))
+            {
+                return Err(invalid(path, *line, "missing anchor"));
+            }
+            if &target != path && docs.contains_key(&target) {
+                edges.push(target)
+            }
+        }
+        graph.insert(path.clone(), edges);
+    }
+    let mut pending = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for start in graph.keys() {
+        let mut stack = vec![(start, false)];
+        while let Some((node, leave)) = stack.pop() {
+            if leave {
+                pending.remove(node);
+                visited.insert(node);
+                continue;
+            }
+            if visited.contains(node) {
+                continue;
+            }
+            if !pending.insert(node) {
+                return Err(invalid(node, 1, "delegation cycle"));
+            }
+            stack.push((node, true));
+            stack.extend(graph[node].iter().map(|p| (p, false)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn anchors_and_cycles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let a = root.join("a.md");
+    let b = root.join("b.md");
+    for file in [&a, &b] {
+        std::fs::write(file, "").unwrap()
+    }
+    let mut docs = BTreeMap::new();
+    docs.insert(a.clone(), parse(&a, "[b](b.md#test)").unwrap());
+    for (body, error) in [
+        ("# Other", "missing anchor"),
+        ("# Test\n[a](a.md)", "delegation cycle"),
+    ] {
+        docs.insert(b.clone(), parse(&b, body).unwrap());
+        assert!(
+            validate(&root, &docs)
+                .unwrap_err()
+                .to_string()
+                .contains(error)
+        );
+    }
+    assert!(
+        parse(&a, "~~~\nx")
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("unclosed fence")
+    );
+}

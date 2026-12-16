@@ -1,0 +1,7 @@
+[model]
+tier = "standard"
+
+[tokens]
+global = 256
+plot = 256
+skill = 1600

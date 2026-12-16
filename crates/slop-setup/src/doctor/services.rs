@@ -1,0 +1,225 @@
+use super::{host::row, probe, read};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+fn vault(home: &Path, history: bool) -> Vec<String> {
+    let vault = std::env::var_os("SLOPMEISTER_VAULT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".slopmeister/vault"));
+    if !history && !vault.exists() {
+        return vec!["vault: ok, not configured".into()];
+    }
+    let mut readable = true;
+    let mut notes = false;
+    let mut queue = vec![vault.clone()];
+    while let Some(path) = queue.pop() {
+        let Ok(entries) = fs::read_dir(path) else {
+            readable = false;
+            break;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                readable = false;
+                break;
+            };
+            let Ok(meta) = entry.metadata() else {
+                readable = false;
+                break;
+            };
+            if meta.is_dir() {
+                queue.push(entry.path())
+            }
+            if meta.is_file() && entry.path().extension().is_some_and(|s| s == "md") {
+                notes = true;
+                #[cfg(target_os = "macos")]
+                {
+                    use std::os::macos::fs::MetadataExt;
+                    readable &= meta.st_flags() & 0x40000000 == 0;
+                }
+                readable &= rustix::fs::access(entry.path(), rustix::fs::Access::READ_OK).is_ok();
+            }
+        }
+        if !readable {
+            break;
+        }
+    }
+    let mut rows = vec![row(
+        "vault",
+        notes && vault.join("_system").is_dir(),
+        "check vault link and notes",
+    )];
+    if history {
+        rows.push(row(
+            "vault-repository",
+            home.join(".vault-git/obsidian.git/HEAD").is_file(),
+            "check vault repository",
+        ));
+        let mut bundle = vault
+            .parent()
+            .unwrap_or(&vault)
+            .join("Backups/vault-history.bundle");
+        if cfg!(target_os = "macos") {
+            let alias = read(&home.join(".config/slopmeister/host"), false).unwrap_or_default();
+            let alias = String::from_utf8_lossy(&alias);
+            let name = alias.trim();
+            if !crate::render::safe_name(name) {
+                rows.push("vault-history: problem, check local alias".into());
+                return rows;
+            }
+            bundle.set_file_name(format!("vault-history-{name}.bundle"));
+        }
+        rows.push(row(
+            "vault-history",
+            bundle.is_file()
+                && bundle.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
+                    t.elapsed()
+                        .is_ok_and(|age| age <= Duration::from_secs(2 * 86400))
+                }),
+            "check backup age",
+        ));
+    }
+    rows.push(if vault.is_dir() {
+        row("vault-local", readable, "check local availability")
+    } else {
+        "vault-local: unknown, check vault".into()
+    });
+    rows
+}
+
+fn launchd(text: &str, continuous: bool) -> &'static str {
+    let value = |key: &str| {
+        text.lines()
+            .filter_map(|s| s.trim().split_once(" = "))
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+    };
+    if value("runs")
+        .and_then(|v| v.parse::<u64>().ok())
+        .is_some_and(|n| n >= 3)
+        && value("last exit code").is_some_and(|v| v != "0")
+        && value("state") != Some("running")
+    {
+        "problem, restart loop"
+    } else if continuous && value("state") != Some("running") {
+        "problem, job stopped"
+    } else {
+        "ok"
+    }
+}
+
+pub(super) fn rows(home: &Path) -> Vec<String> {
+    let uid = rustix::process::getuid().as_raw();
+    let mut history = home.join(".vault-git/obsidian.git").exists();
+    let mut rows = vec![];
+    if cfg!(target_os = "macos") {
+        let base = home.join("Library/LaunchAgents");
+        if let Ok(files) = fs::read_dir(base) {
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension().is_none_or(|v| v != "plist") {
+                    continue;
+                }
+                let Some(label) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if !matches!(
+                    label,
+                    "local.claude-remote-control" | "local.vault-commit" | "local.host-meter"
+                ) && !(label.starts_with("slop-") && crate::render::safe_name(label))
+                {
+                    continue;
+                }
+                history |= label == "local.vault-commit";
+                let continuous = label == "local.claude-remote-control"
+                    || read(&path, false).is_ok_and(|b| {
+                        String::from_utf8_lossy(&b).contains("<key>KeepAlive</key><true/>")
+                    });
+                let status = probe("launchctl", &["print", &format!("gui/{uid}/{label}")])
+                    .map_or("problem, check launchd", |b| {
+                        launchd(&String::from_utf8_lossy(&b), continuous)
+                    });
+                rows.push(format!("launchd:{label}: {status}"));
+            }
+        }
+    } else {
+        let dir = home.join(".config/systemd/user");
+        let installed = |name: &str| {
+            ["timer", "service"]
+                .iter()
+                .any(|ext| dir.join(format!("{name}.{ext}")).exists())
+        };
+        let sync = home.join(".local/bin/slopmeister-drive-sync");
+        let drive =
+            sync.exists() || installed("drive-sync-vault") || installed("drive-sync-documents");
+        let phone = installed("claude-remote-control");
+        let meter = installed("slopmeister-host-meter");
+        history |= installed("vault-commit");
+        if history || drive || phone || meter {
+            rows.push(
+                match probe(
+                    "loginctl",
+                    &["show-user", &uid.to_string(), "-p", "Linger", "--value"],
+                ) {
+                    Some(s) => row("linger", s.trim_ascii() == b"yes", "check user lingering"),
+                    None => "linger: unknown, check loginctl".into(),
+                },
+            );
+        }
+        for (enabled, name, unit) in [
+            (
+                phone,
+                "systemd:claude-remote-control",
+                "claude-remote-control",
+            ),
+            (meter, "host-meter", "slopmeister-host-meter"),
+            (history, "vault-sweep", "vault-commit"),
+            (drive, "vault-sync", "drive-sync-vault"),
+            (drive, "documents-sync", "drive-sync-documents"),
+        ] {
+            if !enabled {
+                continue;
+            }
+            let service = format!("{unit}.service");
+            let target = if name.starts_with("systemd:") {
+                service.clone()
+            } else {
+                format!("{unit}.timer")
+            };
+            let check = |query: &str, file: &str, wanted: &[u8]| {
+                probe("systemctl", &["--user", query, file])
+                    .is_some_and(|b| b.trim_ascii() == wanted)
+            };
+            let ok = check("is-active", &target, b"active")
+                && check("is-enabled", &target, b"enabled")
+                && !check("is-failed", &service, b"failed");
+            rows.push(row(name, ok, "check the user service"));
+        }
+        if drive {
+            rows.push(row(
+                "vault-delete-guard",
+                read(&sync, false)
+                    .is_ok_and(|b| String::from_utf8_lossy(&b).contains("--max-delete")),
+                "check sync deletion limit",
+            ))
+        }
+    }
+    rows.extend(vault(home, history));
+    rows
+}
+
+#[test]
+fn detects_restarting_jobs_without_reading_log_contents() {
+    let text = "state = waiting\nruns = 4\nlast exit code = 1";
+    assert!(launchd(text, true).contains("restart loop"));
+    assert_eq!(
+        launchd("state = running\nruns = 40\nlast exit code = 1", true),
+        "ok"
+    );
+    assert_eq!(
+        launchd("state = waiting\nruns = 5\nlast exit code = 0", false),
+        "ok"
+    );
+}
