@@ -126,3 +126,15 @@ task vault:init -- --from-bundle <bundle>
 Then install the [history entries](#enable-history-before-editing). Without a bundle, `task vault:init` creates a fresh baseline. The package initializer requires `_system/` in the vault and refuses a vault containing `.git`.
 
 It returns untouched while any `~/.vault-git/obsidian.git` directory exists. A corrupt remnant must therefore be handled explicitly before rebuilding. Preserve it for diagnosis before deciding to remove it.
+
+## Test the Rust cellar
+
+The Rust command uses `~/.slop/cellar` and keeps history in `~/.local/share/slop/cellar.git`. Set `SLOP_CELLAR` to select the notes. In `~/.config/slop/config.toml`, set `paths.cellar`, `paths.cellar_git` and `paths.bundle` to choose permanent locations. Use absolute paths or start with `~/`. To share the Python writer's lock, both writers must point to the same external Git directory.
+
+Run `slop cellar init` with a configured Git identity. An empty folder gets a starter note. Check `slop cellar status --porcelain -- note.md` before editing, then run `slop cellar commit "Update note" -- note.md`. Retry exit 75 later. After an interruption inspect the history and index first.
+
+Git sync is the default. Initialization never sets a remote. Configure one private `origin` for the external repository before using `slop cellar sync`. Two copies need a common history. Divergent edits merge only when Git can integrate them safely. If a conflict stops sync, keep both histories for review.
+
+Set `cellar.sync` to `"none"` for local work or `"drive"` for mirrored files. Set `cellar.alias` to a unique host name. On Linux set `cellar.drive.remote` to the rclone folder and `paths.documents` to the local documents mirror. Run `slop cellar drive-sync` on an initialized mirror. Keep Linux bundles outside it. Use `slop cellar adopt -- note.md` to commit a matching peer copy.
+
+Run `slop cellar sweep` to snapshot notes and refresh the recovery bundle. Test `slop cellar init --from-bundle <bundle>` in a spare home with an empty folder and unused Git directory. Compare `slop cellar log` and the restored files. Run `cargo test --locked -p slop-cellar` for disposable examples.

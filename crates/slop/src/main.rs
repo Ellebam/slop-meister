@@ -77,6 +77,9 @@ fn main() -> ExitCode {
     if let Some(name) = alias {
         args.insert(1, name.into());
     }
+    if let Some(code) = slop_cellar::api::run(&args[1..]) {
+        return code;
+    }
     let parsed = cli().get_matches_from(args);
     let mut matches = &parsed;
     let mut path = Vec::new();
