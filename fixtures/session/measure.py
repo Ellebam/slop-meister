@@ -18,8 +18,8 @@ def run(*args):
 
 
 with tempfile.TemporaryDirectory() as root:
-    env = {"HOME": root, "PATH": os.environ["PATH"]}
     home = Path(root).resolve()
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
     project = home / ".claude/projects/demo"
     project.mkdir(parents=True)
     file = project / "example.jsonl"
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as root:
         "--thresholds",
         json.dumps(thresholds),
         "--notes-root",
-        root,
+        str(home),
     )
     assert census["notes_bytes"] == dict(n=1, p50=10, p90=10, max=10)
     assert census["decisions"]["counts"] == {"native-compaction/client": 1}
