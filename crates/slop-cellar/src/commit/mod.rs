@@ -22,7 +22,7 @@ pub(crate) fn validate(r: &Repo, names: &[&str]) -> Result<()> {
                 return Err(usage());
             };
             path.push(value);
-            if path.is_symlink() {
+            if crate::repo::reserved(value) || path.is_symlink() {
                 return Err(usage());
             }
         }

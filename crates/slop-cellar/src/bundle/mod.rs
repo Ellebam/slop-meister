@@ -43,9 +43,8 @@ pub(crate) fn save(r: &Repo) -> Result<&'static str> {
         }
         for line in heads.lines() {
             let (id, _) = line.split_once(' ').ok_or_else(usage)?;
-            if r.git(&["for-each-ref", "--count=1", "--contains", id])?
-                .is_empty()
-            {
+            let refs = r.output(&["for-each-ref", "--count=1", "--contains", id])?;
+            if refs.code != 0 || refs.stdout.is_empty() {
                 return Err(fail("older history kept"));
             }
         }

@@ -112,9 +112,15 @@ pub(crate) fn run(cmd: &mut Command, timeout: Duration, limit: usize) -> Result<
     let _ = kill_process_group(pid, Signal::KILL);
     let done = child.wait()?;
     status?;
+    interruption(start, timeout)?;
+    if let Some(signal) = done.signal() {
+        return Err(Error(
+            128 + signal as u8,
+            "interrupted, inspect partial writes".into(),
+        ));
+    }
     result.code = done
         .code()
-        .unwrap_or_else(|| 128 + done.signal().unwrap_or_default());
-    interruption(start, timeout)?;
+        .ok_or_else(|| io::Error::other("missing child status"))?;
     Ok(result)
 }

@@ -31,6 +31,9 @@ pub(crate) fn fail(msg: &str) -> Error {
 pub(crate) fn usage() -> Error {
     Error(2, "invalid cellar arguments".into())
 }
+pub(crate) fn reserved(name: &std::ffi::OsStr) -> bool {
+    name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(".gitmodules")
+}
 
 pub(crate) struct Repo {
     pub root: PathBuf,
@@ -101,14 +104,7 @@ impl Repo {
         c
     }
     pub fn output(&self, args: &[&str]) -> Result<process::Output> {
-        let output = crate::lease::run(self.command().args(args), self.timeout, 32 * 1024 * 1024)?;
-        if output.code == 124 || output.code > 128 {
-            return Err(Error(
-                output.code as u8,
-                "interrupted, inspect partial writes".into(),
-            ));
-        }
-        Ok(output)
+        crate::lease::run(self.command().args(args), self.timeout, 32 * 1024 * 1024)
     }
     pub fn git(&self, args: &[&str]) -> Result<String> {
         let output = self.output(args)?;
@@ -126,11 +122,7 @@ impl Repo {
     pub fn safe_tree(&self, id: &str) -> Result<()> {
         for row in self.git(&["ls-tree", "-rz", id])?.split_terminator('\0') {
             let (meta, path) = row.split_once('\t').ok_or_else(usage)?;
-            if !meta.starts_with("100")
-                || path.split('/').any(|p| {
-                    p.eq_ignore_ascii_case(".git") || p.eq_ignore_ascii_case(".gitmodules")
-                })
-            {
+            if !meta.starts_with("100") || path.split('/').any(|p| reserved(p.as_ref())) {
                 return Err(fail("unsafe tree entry"));
             }
         }

@@ -322,3 +322,45 @@ fn notes_and_read_only_tools() {
         .contains("search --json")
     );
 }
+
+#[test]
+fn keep_older_history_after_rebuild() {
+    let a = Home::new();
+    let b = Home::new();
+    a.run(&["init"]);
+    a.commit("old", "irreplaceable");
+    a.run(&["sweep"]);
+    b.run(&["init"]);
+    let bundle = |h: &Home| h.dir().parent().unwrap().join("vault-history.bundle");
+    let original = fs::read(bundle(&a)).unwrap();
+    let dest = bundle(&b);
+    fs::write(&dest, &original).unwrap();
+    fs::File::open(&dest)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let out = b.call(&["sweep"], 1).output().unwrap();
+    assert_eq!(fs::read(dest).unwrap(), original);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("older history kept"),
+        "{out:?}"
+    );
+    checked(out);
+}
+
+#[test]
+fn named_writes_reject_git_metadata_before_staging() {
+    let h = Home::new();
+    h.run(&["init"]);
+    let old = h.git(&["rev-parse", "HEAD"]);
+    h.config("[cellar]\nsync='drive'\nalias='test'\n");
+    for path in [".gitmodules", "_system/.GitModules", "_system/.git/info"] {
+        h.expect(&["adopt", "--", path], 2);
+        if !path.ends_with("/info") {
+            h.note(path, "metadata");
+        }
+        h.expect(&["commit", "Reject", "--", path], 2);
+    }
+    assert_eq!(h.git(&["rev-parse", "HEAD"]), old);
+    assert!(h.git(&["diff", "--cached", "--name-only"]).is_empty());
+}
