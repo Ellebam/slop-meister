@@ -1,0 +1,94 @@
+"""Use two disposable homes and the real remote-stdio handler for ownership transfers."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def node(host, *args, error=None):
+    home = root / host
+    env = dict(
+        HOME=str(home),
+        PATH=f"{root}:{os.environ['PATH']}",
+        TEST_CALLS=str(home / "calls"),
+        TEST_SLOP=sys.argv[1],
+        ORCA_AGENT_SESSION_ID="chat",
+        PLOT_SESSION_ORCA=str(Path(__file__).with_name("orca").resolve()),
+    )
+    result = subprocess.run(
+        [sys.argv[1], "--json", "node", *args],
+        env=env,
+        timeout=15,
+        cwd=home / ".orca/bots/demo",
+        capture_output=True,
+    )
+    data = json.loads(result.stdout)
+    if error:
+        assert result.returncode == 1 and error in data["error"], data
+    else:
+        assert result.returncode == 0, (args, data, result.stderr)
+        return data["result"]
+
+
+os.umask(0o077)
+with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+    root = Path(tmp).resolve()
+    ssh = root / "ssh"
+    ssh.write_text("""#!/usr/bin/env python3
+import os,sys
+from pathlib import Path
+assert sys.argv[-3]=="--" and sys.argv[-1]==".local/bin/slop remote-stdio"
+assert sys.argv[-2] in ("alpha","beta")
+os.environ["HOME"]=str(Path.home().parent/sys.argv[-2])
+os.execv(os.environ["TEST_SLOP"],["slop","remote-stdio"])
+""")
+    ssh.chmod(0o700)
+    for name in ("alpha", "beta"):
+        home = root / name
+        config = home / ".config/slop"
+        config.mkdir(parents=True)
+        (config / "host").write_text(name)
+        (config / "hosts.json").write_text(
+            '{"agent_hosts":{"hosts":{"alpha":{},"beta":{}}},"bots":{"hosts":{"alpha":{}}}}'
+        )
+        bot = home / ".orca/bots/demo"
+        bot.mkdir(parents=True)
+        (bot / "bot.json").write_text('{"id":"demo"}')
+        (home / ".ssh").mkdir()
+        (home / ".ssh/slopmeister-remote.conf").write_text("Host alpha\nHost beta\n")
+        data = home / ".local/share/slop"
+        digest = hashlib.sha256(b"demo").hexdigest()
+        pin = data / "releases" / digest / "slop"
+        pin.parent.mkdir(parents=True)
+        pin.write_bytes(b"demo")
+        pin.chmod(0o700)
+        (data / "current").symlink_to("releases/" + digest)
+
+    take = ["takeover", "--plot", "demo", "--from", "alpha"]
+    back = ["handback", "--plot", "demo"]
+    node("beta", *take, error="has not drained")
+    node("beta", *take, "--attested", "unreachable", error="isolation statement")
+    fenced = "alpha cannot act or restart for demo. Successor is beta."
+    assert node("beta", *take, "--attested", fenced)["confirmed"] == ["beta"]
+    assert node("alpha", "status")["roster"]["plots"] == {}
+    assert node("alpha", "drain")["drained"]
+    node("alpha", *back, error="has not drained")
+    assert node("alpha", "drain", "--host", "beta")["drained"]
+    assert node("alpha", *back)["owner"]["generation"] == 2
+    assert node("alpha", "status")["roster"]["active"] == {"demo": 2}
+    assert not node("beta", "status")["roster"]["active"]
+    assert node("beta", "drain", "--host", "alpha")["drained"]
+    state = root / "beta/.local/state/slop"
+    index = state / "launch-index.json"
+    index.write_text(json.dumps({"version": 1, "refs": {"missing": "a" * 64}}))
+    node("beta", *take, error="incomplete launch index")
+    assert not node("beta", "status")["roster"]["active"]
+    index.write_text(json.dumps({"version": 1, "refs": {}}))
+    (state / "launch-refs").mkdir()
+    assert node("beta", *take)["confirmed"] == ["alpha", "beta"]
+    assert node("beta", "drain")["drained"]
+    assert node("alpha", *back)["owner"]["generation"] == 4

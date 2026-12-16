@@ -154,6 +154,7 @@ pub(crate) fn prepare(
     if saved_route.is_some_and(|prior| prior != manager) {
         return Err("manager mismatch".into());
     }
+    let _owner = crate::node::guard(&o.plot, Some(manager))?;
     let owner = if manager.is_empty()
         || remote_manager.is_some()
         || (saved_route.is_some() && !o.has("managed-by"))
@@ -218,6 +219,9 @@ pub(crate) fn prepare(
         saved["native"] = json!(o.native);
         state = saved;
     }
+    if let Some(session) = o.get("resume") {
+        crate::account::check_resume(&ws, session)?;
+    }
     let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws)?;
     let payload = if reuse {
         None
@@ -275,7 +279,7 @@ pub(crate) fn prepare(
         None
     };
     if o.has("redispatch") {
-        clients::stop(&ws, &home, &o.name, None)?;
+        super::recovery::stop(o, &ws, &home)?;
     }
     let allocation = if o.slot && !reuse {
         let slot = slots::reserve(
@@ -354,6 +358,9 @@ pub(crate) fn prepare(
         return crate::dispatch::start(o, &state, &settings, name, open);
     }
     let result = clients::start(o, &state, &settings, &kickoff, claim.as_ref(), policy)?;
+    if let Some(session) = o.get("resume") {
+        crate::account::delivered(&ws, session)?;
+    }
     if let Some(owner) = owner {
         watch::enroll(
             &owner,

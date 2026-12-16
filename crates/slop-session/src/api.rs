@@ -14,16 +14,19 @@ pub const LAUNCH_FLAGS: &[(&str, usize)] = crate::launch::COMMANDS[0].flags;
 pub const CHECKS: &[Check] = &[];
 pub const UNITS: &[Unit] = &[];
 
-pub fn board(_request: &AgentRequest) -> Result<AgentReply, Unavailable> {
-    Err(Unavailable)
+pub fn board(request: &AgentRequest) -> Result<AgentReply, Unavailable> {
+    crate::board::board(request).map_err(|_| Unavailable)
 }
 
 pub fn launch(_client: Client, _profile: &Profile, _lease: &Lease) -> Result<String, Unavailable> {
     Err(Unavailable)
 }
 
-pub fn usage(_run: &str) -> Result<Usage, Unavailable> {
-    Err(Unavailable)
+pub fn usage(run: &str) -> Result<Usage, Unavailable> {
+    let home = crate::meter::identity::home().map_err(|_| Unavailable)?;
+    crate::usage::totals(&home, None, Some(run))
+        .map(|(usage, _, _)| usage)
+        .map_err(|_| Unavailable)
 }
 
 use clap::ArgMatches;
@@ -55,6 +58,39 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
         return Some(ExitCode::from(2));
     };
     let result = match path {
+        ["node", command] if args.is_empty() => crate::node::run(command, matches)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["account", "status"] if args.is_empty() => crate::account::sessions()
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["account", "stop"] if args.is_empty() => {
+            return Some(match crate::account::stop() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            });
+        }
+        ["meter", "run"] if args.is_empty() => crate::meter::run(matches.get_flag("dry-run"))
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["redispatch", command] if args.is_empty() => crate::redispatch::run(command, matches),
+        ["worker", command] => crate::worker::run(command, &args, matches)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["meter", "startup"] if args.len() == 1 => crate::usage::startup(args[0])
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["meter", "usage"] if args.is_empty() => crate::usage::run(matches)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["meter", "census"] if args.is_empty() => crate::census::run(matches)
+            .map(|v| (0, v))
+            .map_err(|e| (1, e)),
+        ["board", command] if args.is_empty() => return Some(crate::board::run(command, matches)),
+        ["mail", command] if args.is_empty() => crate::mail::run(command, matches),
         ["dispatch"] => crate::dispatch::run(&args, matches, render)
             .map(|v| (0, v))
             .map_err(|e| (1, e)),

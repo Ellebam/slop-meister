@@ -17,6 +17,13 @@ pub(super) fn source(
     vault: Option<&Path>,
     input: Option<&str>,
 ) -> Result<String, String> {
+    if o.has("resume") {
+        let mode = crate::meter::mode(&o.name).ok_or("missing saved worker mode")?;
+        return Ok(format!(
+            "Mode: {mode}\n\nResume the interrupted session from {}-NOTES.md.",
+            o.name
+        ));
+    }
     let mut text = if let Some(id) = o.get("issue") {
         output(
             child(repo.ok_or("issue requires a repository")?, "gh")?
@@ -35,15 +42,7 @@ pub(super) fn source(
     } else if let Some(text) = input {
         text.into()
     } else {
-        if std::io::stdin().is_terminal() {
-            return Err("pipe a kickoff on stdin".into());
-        }
-        let mut text = String::new();
-        std::io::stdin()
-            .take(1024 * 1024 + 1)
-            .read_to_string(&mut text)
-            .map_err(|_| "invalid kickoff")?;
-        text
+        stdin()?
     };
     text.truncate(text.trim_end_matches('\n').len());
     if text.trim().is_empty() || text.len() > 1024 * 1024 - 128 || text.contains('\0') {
@@ -81,7 +80,41 @@ pub(crate) fn sessions(home: &Path) -> Result<PathBuf, String> {
     Ok(root)
 }
 
+fn stdin() -> Result<String, String> {
+    if std::io::stdin().is_terminal() {
+        return Err("pipe a kickoff on stdin".into());
+    }
+    let mut text = String::new();
+    std::io::stdin()
+        .take(1024 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "invalid kickoff")?;
+    Ok(text)
+}
+
 impl Options {
+    pub(crate) fn remote_input(&self) -> Result<String, String> {
+        if [
+            "preflight",
+            "reload",
+            "confirm",
+            "issue",
+            "note",
+            "abandon",
+            "resume",
+        ]
+        .iter()
+        .any(|k| self.has(k))
+        {
+            return Ok(String::new());
+        }
+        let text = stdin()?;
+        if text.trim().is_empty() {
+            return Err("empty kickoff".into());
+        }
+        Ok(text)
+    }
+
     pub(super) fn native_effort(&self) -> Result<Option<(usize, String)>, String> {
         let mut effort = None;
         let mut native = self.native.iter().enumerate();

@@ -1,0 +1,291 @@
+use regex::Regex;
+use rustix::fs::OFlags;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use slop_core::api::process;
+use std::os::unix::{
+    ffi::OsStrExt,
+    fs::{MetadataExt, OpenOptionsExt},
+};
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Component, Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+const MAX_FILES: usize = 50000;
+fn own(m: &fs::Metadata) -> bool {
+    m.uid() == rustix::process::getuid().as_raw()
+}
+
+pub(crate) fn head(ws: &Path) -> Option<String> {
+    let file = ws.join(format!("{}-NOTES.md", ws.file_name()?.to_str()?));
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+        .open(file)
+        .ok()?;
+    let m = f.metadata().ok()?;
+    if !m.is_file() || !own(&m) {
+        return None;
+    }
+    let mut bytes = vec![];
+    f.take(8193).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 8192 {
+        bytes.truncate(bytes.iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1))
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub(crate) fn values<'a>(head: &'a str, prefix: &str) -> Vec<&'a str> {
+    head.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let plain = ["- ", "* ", "+ "]
+                .iter()
+                .find_map(|p| line.strip_prefix(p))
+                .unwrap_or(line);
+            plain.strip_prefix(prefix).map(str::trim)
+        })
+        .collect()
+}
+pub(crate) fn owner(head: &str) -> Option<&str> {
+    let owners = values(head, "Context recovery owner:");
+    let [address] = owners.as_slice() else {
+        return None;
+    };
+    Regex::new(
+        r"^(host:[a-z0-9][a-z0-9-]*|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|run:run_[a-zA-Z0-9_-]+)$",
+    )
+    .unwrap()
+    .is_match(address)
+    .then_some(*address)
+}
+
+fn git(ws: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
+    let mut cmd = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.as_bytes().starts_with(b"GIT_") {
+            cmd.env_remove(name);
+        }
+    }
+    cmd.current_dir(ws)
+        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+        .args(args);
+    let out = process::run(&mut cmd, Duration::from_secs(3), 8 << 20)?;
+    if out.code == 1 && args[0] == "rev-parse" && out.stderr.is_empty() {
+        return Ok(vec![]);
+    }
+    if out.code != 0 || !out.stderr.is_empty() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(out.stdout)
+}
+
+#[derive(Default)]
+struct Activity {
+    digest: Sha256,
+    files: usize,
+    work: u64,
+    pending: Vec<PathBuf>,
+}
+
+fn stamp(meta: &fs::Metadata, work: bool) -> u64 {
+    let mtime = meta.mtime() * 1000 + meta.mtime_nsec() / 1000000;
+    let ctime = meta.ctime() * 1000 + meta.ctime_nsec() / 1000000;
+    if work { mtime.max(ctime) } else { mtime }
+        .try_into()
+        .unwrap_or(0)
+}
+
+fn note(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|s| s.as_bytes().ends_with(b"-NOTES.md"))
+}
+
+impl Activity {
+    fn count(&mut self) -> io::Result<()> {
+        self.files += 1;
+        if self.files > MAX_FILES {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(())
+    }
+    fn file(&mut self, path: &Path, meta: Option<&fs::Metadata>, now: u64) {
+        self.digest.update(path.as_os_str().as_bytes());
+        self.digest.update([0]);
+        self.digest
+            .update(meta.map_or(0, MetadataExt::mode).to_le_bytes());
+        if let Some(m) = meta.filter(|m| own(m) && (m.is_file() || m.is_symlink())) {
+            let t = stamp(m, true);
+            if t <= now {
+                self.work = self.work.max(t)
+            }
+        }
+    }
+
+    fn repository(&mut self, ws: &Path, now: u64) -> io::Result<()> {
+        let index = git(ws, &["ls-files", "-z", "--stage"])?;
+        let others = git(ws, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+        self.digest.update(Sha256::digest(&index));
+        let head = git(ws, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])?;
+        self.digest.update(&head);
+        if !head.is_empty()
+            && let Ok(log) = git(
+                ws,
+                &[
+                    "log",
+                    "-g",
+                    "-1",
+                    "--no-show-signature",
+                    "--format=%gD",
+                    "--date=unix",
+                    "HEAD",
+                ],
+            )
+            && let Some(t) = std::str::from_utf8(&log)
+                .ok()
+                .and_then(|v| {
+                    v.trim()
+                        .strip_prefix("HEAD@{")?
+                        .strip_suffix('}')?
+                        .parse::<u64>()
+                        .ok()?
+                        .checked_mul(1000)
+                })
+                .filter(|n| *n <= now)
+        {
+            self.work = self.work.max(t)
+        }
+        for (data, tracked) in [(&index, true), (&others, false)] {
+            for entry in data.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+                self.count()?;
+                let name = if tracked {
+                    entry
+                        .splitn(2, |b| *b == b'\t')
+                        .nth(1)
+                        .ok_or(io::ErrorKind::InvalidData)?
+                } else {
+                    entry
+                };
+                let relative = Path::new(std::ffi::OsStr::from_bytes(name));
+                if !relative
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_)))
+                {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                if relative.components().count() == 1 && note(relative) {
+                    continue;
+                }
+                let path = ws.join(relative);
+                let parent = path.parent().ok_or(io::ErrorKind::InvalidData)?;
+                let meta = match parent.canonicalize() {
+                    Ok(dir) if dir == parent => match path.symlink_metadata() {
+                        Ok(m) => Some(m),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                        Err(e) => return Err(e),
+                    },
+                    Err(e)
+                        if !matches!(
+                            e.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        return Err(e);
+                    }
+                    _ => None,
+                };
+                self.file(&path, meta.as_ref(), now);
+                if tracked
+                    && entry.starts_with(b"160000 ")
+                    && meta.is_some_and(|m| m.is_dir())
+                    && path.join(".git").try_exists()?
+                {
+                    self.pending.push(path)
+                }
+            }
+        }
+        Ok(())
+    }
+    fn directory(&mut self, ws: &Path, now: u64) -> io::Result<()> {
+        let mut queue = vec![ws.to_owned()];
+        while let Some(dir) = queue.pop() {
+            let mut paths = Vec::new();
+            for entry in fs::read_dir(dir)? {
+                self.count()?;
+                paths.push(entry?.path());
+            }
+            paths.sort();
+            for p in paths {
+                let m = p.symlink_metadata()?;
+                if m.is_dir() {
+                    if !p.file_name().unwrap().as_bytes().starts_with(b".") {
+                        queue.push(p)
+                    }
+                } else if p.parent() != Some(ws) || !note(&p) {
+                    self.file(&p, Some(&m), now)
+                }
+            }
+        }
+        Ok(())
+    }
+}
+pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
+    let mut a = Activity::default();
+    if ws.canonicalize()? != ws || !own(&ws.symlink_metadata()?) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    a.pending.push(ws.to_owned());
+    let mut notes = Vec::new();
+    for entry in fs::read_dir(ws)? {
+        a.count()?;
+        let p = entry?.path();
+        if note(&p) {
+            notes.push(p)
+        }
+    }
+    let notes_at = if let [p] = notes.as_slice() {
+        let m = p.symlink_metadata()?;
+        let t = stamp(&m, false);
+        (m.is_file() && own(&m) && t > 0 && t <= now).then_some(t)
+    } else {
+        None
+    };
+    let repos = ws.join(".slopmeister-repos");
+    if repos.is_symlink() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    if repos.try_exists()? {
+        for entry in fs::read_dir(repos)? {
+            a.count()?;
+            let dir = entry?.path();
+            if dir.join(".git").try_exists()? {
+                a.pending.push(dir)
+            }
+        }
+        a.pending.sort();
+    }
+    while let Some(dir) = a.pending.pop() {
+        if dir.canonicalize()? != dir || !own(&dir.symlink_metadata()?) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if dir.join(".git").try_exists()? {
+            a.repository(&dir, now)?
+        } else {
+            a.directory(&dir, now)?
+        }
+    }
+    let text = head(ws);
+    let waiting = text.as_deref().map(|h| {
+        values(h, "Waiting on:")
+            .iter()
+            .any(|reason| !reason.eq_ignore_ascii_case("none"))
+    });
+    Ok(
+        json!({"notesAt":notes_at,"workAt":(a.work>0).then_some(a.work),"removed":super::hex(a.digest.finalize().as_slice()),
+        "owner":text.as_deref().and_then(owner),"waiting":waiting}),
+    )
+}

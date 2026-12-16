@@ -4,6 +4,18 @@ use serde_json::{Value, json};
 use slop_core::api::state;
 use std::path::Path;
 
+pub(super) fn stop(o: &Options, ws: &Path, home: &Path) -> Result<(), String> {
+    let Some(session) = o.get("resume") else {
+        return clients::stop(ws, home, &o.name, None);
+    };
+    let path = crate::meter::identity::path(ws)?;
+    let previous: Value = state::load(&path).map_err(|_| "missing launch identity")?;
+    crate::account::check_resume(ws, session)?;
+    clients::stop(ws, home, &o.name, None)?;
+    // A failed start must leave the same stopped session available for recovery.
+    state::save(&path, &previous).map_err(|_| "cannot retain stopped session".into())
+}
+
 pub(super) fn issue(o: &Options, ws: &Path, reuse: bool) -> Result<Option<u64>, String> {
     let id = o
         .get("issue-id")

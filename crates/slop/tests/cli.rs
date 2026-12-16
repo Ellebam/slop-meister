@@ -13,17 +13,23 @@ fn version_needs_no_install() {
 }
 
 #[test]
-fn unavailable_commands_do_not_claim_success() {
-    let out = Command::new(env!("CARGO_BIN_EXE_slop"))
-        .env_clear()
-        .args(["meter", "census", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(78));
-    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(reply["exit_code"], 78);
-    assert_eq!(reply["ok"], false);
-    assert!(out.stderr.is_empty());
+fn meter_distinguishes_unavailable_invocations_from_runtime_errors() {
+    for (command, code, error) in [
+        ("startup", 78, "unavailable"),
+        ("census", 1, "missing absolute home"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_slop"))
+            .env_clear()
+            .args(["meter", command, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reply["exit_code"], code);
+        assert_eq!(reply["error"], error);
+        assert_eq!(reply["ok"], false);
+        assert!(out.stderr.is_empty());
+    }
 }
 
 #[test]

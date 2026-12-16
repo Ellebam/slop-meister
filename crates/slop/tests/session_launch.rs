@@ -25,6 +25,7 @@ with (base/'calls').open('a') as calls:
     print(key,file=calls)
 session='00000000-0000-4000-8000-000000000001'
 row={}
+if key=='orchestration send':row={'messageId':'msg_test','requestId':'req_test'}
 if key=='bot list': row={'bots':[{'name':'sample','id':'sample-id'}]}
 if key=='bot chats':row={'bot':'sample','chats':[{'self':True,'id':'chat'}]}
 if key.startswith('orchestration run-'):
@@ -101,8 +102,12 @@ exit 0
     cwd=home/'.orca/bots/sample'
     cwd.mkdir(parents=True)
     (cwd/'bot.json').write_text('{"id":"sample-id"}')
-    watch=home/'.slopmeister/checkout/src/skills/plot-session/scripts/worker_status.py'
-    executable(watch, "import sys; assert sys.argv[1:]==['watch-ensure']; print('{\"watch\":\"alive\"}')")
+    import fcntl
+    watch=cwd/'.slopmeister-tmp/worker-watch'
+    watch.mkdir(mode=0o700,parents=True)
+    lease=(watch/'timer-chat').open('w')
+    os.fchmod(lease.fileno(),0o600)
+    fcntl.flock(lease,fcntl.LOCK_EX)
     name='slopmeister-group'
     ws=repo/'.worktrees'/name
     env.update(TEST_WS=str(ws),ORCA_AGENT_SESSION_ID='chat')
@@ -143,6 +148,12 @@ exit 0
     cwd=home
     env.pop('ORCA_AGENT_SESSION_ID')
     restart=['launch',str(repo),'slopmeister',name,'--tool','codex','--redispatch','--confirm-timeout','2']
+    fence=home/'.local/state/slop/roster.json'
+    fence.write_text(json.dumps(dict(drained=digest,plots={},active={})))
+    fence.chmod(0o600)
+    held=run(*restart)
+    assert not held['ok'] and 'drained' in held['error'] and (world.state/'live').exists(),held
+    fence.unlink()
     assert not run(*restart,'--model','different')['ok'] and (world.state/'live').exists()
     assert not run(*restart,'--','-c','model_reasoning_effort="low"')['ok'] and (world.state/'live').exists()
     restarted=run(*restart,'--model','fixture-model','--','--no-alt-screen','-c',effort)
@@ -194,6 +205,7 @@ exit 0
     assert not run('workspace','remove',str(ws),'--force')['ok']
     released=run(*down)
     assert released['ok'] and not ws.exists() and not data.exists(),released
+    assert not (identity.parent/(hashlib.sha256(str(ws).encode()).hexdigest()+'.json')).exists()
     data=home/'.local/share/slop'
     pinned='#!/bin/sh\nexec "$TEST_SLOP" "$@"\n'
     digest=hashlib.sha256(pinned.encode()).hexdigest()
@@ -296,6 +308,7 @@ print(json.dumps(reply))
     ws=repo/'.worktrees'/name
     (overlay.parent/'plot.toml').unlink()
     checkout=home/'.slopmeister/checkout'
+    checkout.mkdir(parents=True,exist_ok=True)
     checkout.rename(root/'installed')
     checkout.symlink_to(root/'installed',target_is_directory=True)
     records=checkout/'tmp/plot-session'
@@ -323,7 +336,7 @@ print(json.dumps(reply))
     ssh.mkdir(mode=0o700,exist_ok=True)
     (ssh/'slopmeister-remote.conf').write_text('Host sample\n')
     (ssh/'slopmeister-remote.conf').chmod(0o600)
-    executable(root/'bin/ssh','#!/bin/sh\nexec "$TEST_SLOP" remote-stdio\n')
+    executable(root/'bin/ssh','#!/bin/sh\nexport HOME="$TEST_REMOTE_HOME"\nexec "$TEST_SLOP" remote-stdio\n')
     config=home/'.config/slop'
     config.chmod(0o700)
     (config/'host').write_text('sample')
@@ -332,9 +345,21 @@ print(json.dumps(reply))
     for file in ('host','hosts.json','config.toml'):
         (config/file).chmod(0o600)
     other='slopmeister-second'
+    import shutil
+    sender=root/'sender'
+    sender.mkdir(mode=0o700)
+    shutil.copytree(ssh,sender/'.ssh')
+    env.update(HOME=str(sender),TEST_REMOTE_HOME=str(home))
     conflict=run('launch',str(repo),'slopmeister',other,'--issue-id','17','--tool','claude','--host','sample')
     assert not conflict['ok'] and 'already claimed' in conflict['error'],conflict
     assert not (ws.parent/other).exists()
+    head=subprocess.check_output(['git','-C',str(ws),'rev-parse','HEAD'],env=env,text=True).strip()
+    push=['mail','bot-clear-push','--workspace',str(ws),'--host','sample','--to','term_fixture','--subject','test','--body',head,'--head',head]
+    verified=run(*push)
+    assert verified['ok'] and verified['result']['cleared'],verified
+    stale=run(*push[:-3],'deadbee','--head','deadbee')
+    assert not stale['ok'] and not stale['result']['sent'],stale
+    assert (world.state/'calls').read_text().splitlines().count('orchestration send')==1
     assert count()==before+1 and (world.state/'claimed').read_text().splitlines()==['claimed']
     roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
     assert sum(worker['workspace']==str(ws) for worker in roster['workers'])==1

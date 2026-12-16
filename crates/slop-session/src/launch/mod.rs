@@ -163,7 +163,11 @@ impl Options {
         }
         if count(&["abandon", "redispatch", "reload", "confirm"]) > 1
             || self.has("abandon") != self.has("handoff")
-            || self.has("resume") && (!self.has("redispatch") || self.tool() != "claude")
+            || self.has("resume")
+                && (!self.has("redispatch")
+                    || self.tool() != "claude"
+                    || self.has("issue")
+                    || self.has("note"))
         {
             return Err("invalid recovery options".into());
         }

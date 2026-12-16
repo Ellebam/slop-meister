@@ -71,6 +71,8 @@ fn launch_preflight_and_installed_replay() {
     assert_eq!(saved["commit"], "-");
     assert_eq!(fs::read(ws.join("slopmeister-test-NOTES.md")).unwrap(), b"");
     run("verify");
+    symlink("/usr/bin/true", bin.join("lsof")).unwrap();
+    run("resume");
     fs::write(ws.join("AGENTS.md"), "drift").unwrap();
     run("drift");
 }
@@ -82,6 +84,27 @@ fn inside_guest() {
     };
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
     let ws = home.join(".slop/sessions/slopmeister-test");
+    if mode == "resume" {
+        let session = "00000000-0000-4000-8000-000000000001";
+        let task = "slopmeister-test";
+        let file = crate::meter::identity::path(&ws).unwrap();
+        pin::ensure(file.parent().unwrap()).unwrap();
+        state::save(&file,&json!({"version":1,"state":"confirmed","task":task,"workspace":ws,"tool":"claude","session_id":session})).unwrap();
+        assert!(crate::account::check_resume(&ws, session).is_err());
+        let marker = file.with_extension("stopped");
+        state::save(
+            &marker,
+            &json!({"version":1,"task":task,"workspace":ws,"session_id":session}),
+        )
+        .unwrap();
+        assert!(crate::account::check_resume(&ws, "wrong").is_err());
+        crate::account::check_resume(&ws, session).unwrap();
+        assert!(crate::account::delivered(&ws, "wrong").is_err());
+        assert!(marker.is_file());
+        crate::account::delivered(&ws, session).unwrap();
+        assert!(crate::account::check_resume(&ws, session).is_err());
+        return;
+    }
     if mode == "verify" {
         crate::workspace::verify(&ws).unwrap();
         return;

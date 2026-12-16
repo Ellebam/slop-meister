@@ -33,7 +33,6 @@ use std::{
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::Path,
-    process::Command,
 };
 
 pub fn owner(run: &str) -> Result<Value, String> {
@@ -181,15 +180,7 @@ pub fn enroll(owner: &Value, host: &str, workspace: &Path, session: &str) -> Res
         owner,
         &json!({"host":host,"workspace":workspace,"session":session,"nudged":0,"since":now}),
     )?;
-    let script = Path::new(&std::env::var_os("HOME").ok_or("missing HOME")?)
-        .join(".slopmeister/checkout/src/skills/plot-session/scripts/worker_status.py");
-    let output = slop_spine::ship::output(
-        Command::new("python3")
-            .current_dir(root)
-            .arg(script)
-            .arg("watch-ensure"),
-    )?;
-    let status: Value = serde_json::from_str(&output).map_err(|_| "invalid watch receipt")?;
+    let status = crate::worker::ensure()?;
     if !matches!(status["watch"].as_str(), Some("alive" | "restarted")) {
         return Err("watch not active".into());
     }

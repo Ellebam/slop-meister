@@ -1,0 +1,148 @@
+use super::{BTreeMap, MINUTE, Operation, Value, json, now, observe, stamp, valid};
+pub(super) fn status(host: &str) -> Result<Value, String> {
+    let config = if host == "local" {
+        crate::account::sessions()
+    } else {
+        crate::remote::request(
+            host,
+            Operation::WorkerStatus,
+            json!({"host":host,"account":true}),
+            false,
+        )
+    }
+    .unwrap_or_default();
+    let mut launch = BTreeMap::new();
+    for row in config["sessions"].as_array().into_iter().flatten() {
+        if let Some(path) = row["workspace"].as_str().filter(|s| valid(s)) {
+            let state = row["launchConfiguration"]
+                .as_str()
+                .filter(|s| matches!(*s, "healthy" | "needs-redispatch"))
+                .unwrap_or("unknown");
+            if launch.insert(path, state).is_some() {
+                launch.insert(path, "unknown");
+            }
+        }
+    }
+    let (mut rows, scope) = observe(host, None)?;
+    let mut counts = BTreeMap::new();
+    for row in &rows {
+        *counts
+            .entry(row["workspace"].as_str().unwrap().to_owned())
+            .or_insert(0) += 1;
+    }
+    let missing = launch
+        .iter()
+        .filter_map(|(p, s)| (*s == "needs-redispatch" && !counts.contains_key(*p)).then_some(p))
+        .collect::<Vec<_>>();
+    let t = now();
+    for r in &mut rows {
+        let ws = r["workspace"].as_str().unwrap();
+        if counts[ws] == 1
+            && let Some(s) = launch.get(ws)
+        {
+            r["launchConfiguration"] = (*s).into()
+        }
+        let latest = ["notesAt", "workAt", "responseAt"]
+            .iter()
+            .filter_map(|k| stamp(&r[k], t))
+            .max();
+        r["progressMinutes"] = latest.map(|s| (t - s) / MINUTE).into();
+        for key in ["notesAt", "workAt"] {
+            if r.get(key).is_none() {
+                r[key] = Value::Null
+            }
+        }
+        for key in [
+            "activityRead",
+            "removed",
+            "waitAt",
+            "response",
+            "owner",
+            "waiting",
+        ] {
+            r.as_object_mut().unwrap().remove(key);
+        }
+    }
+    Ok(json!({"host":host,"hostScope":scope,"workers":rows,"launchConfigurationMissing":missing}))
+}
+pub(super) fn replacement(
+    host: &str,
+    path: &str,
+    session: &str,
+    run: &str,
+) -> Result<bool, String> {
+    let manager = if host == "local" {
+        run.to_owned()
+    } else {
+        let alias = slop_core::api::hosts::own(&crate::workspace::home()?.config().join("host"))
+            .map_err(|_| "unknown manager host")?;
+        format!("{alias}:{run}")
+    };
+    let request =
+        json!({"host":host,"rejoin":{"workspace":path,"session":session,"manager":manager}});
+    let reply = if host == "local" {
+        remote(&request)?
+    } else {
+        crate::remote::request(host, Operation::WorkerStatus, request, false)?
+    };
+    Ok(reply == json!({"confirmed":session}))
+}
+
+pub(crate) fn remote(payload: &Value) -> Result<Value, String> {
+    if payload.as_object().is_none_or(|o| o.len() != 2) {
+        return Err("invalid worker request".into());
+    }
+    if let Some(paths) = payload["paths"].as_array() {
+        let paths = paths
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .ok_or("invalid paths")?;
+        super::local(&paths)
+    } else if payload["account"] == true {
+        crate::account::sessions()
+    } else if let Some(path) = payload["measure"].as_str() {
+        super::measure("local", path)
+    } else if let Some(rejoin) = payload.get("rejoin") {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Rejoin {
+            workspace: String,
+            session: String,
+            manager: String,
+        }
+        let Rejoin {
+            workspace,
+            session,
+            manager,
+        } = serde_json::from_value(rejoin.clone()).map_err(|_| "invalid rejoin")?;
+        if !valid(&workspace) || session.is_empty() || manager.is_empty() {
+            return Err("invalid rejoin".into());
+        }
+        let ws = std::path::Path::new(&workspace);
+        let id = crate::meter::identity::Identity::read(ws)?;
+        let saved = crate::workspace::verify(ws)?;
+        if saved["run"] != "worker"
+            || saved["manager_run"] != manager
+            || saved["task"] != id.task
+            || saved["tool"] != id.tool
+        {
+            return Err("worker manager or identity changed".into());
+        }
+        id.bound_run()?;
+        let inventory = super::inventory("local")?;
+        let agent = crate::redispatch::live(&inventory, &workspace, &id.tool, &session, false)?;
+        if crate::redispatch::tool(agent) != id.tool {
+            return Err("worker tool changed".into());
+        }
+        Ok(json!({"confirmed":session}))
+    } else if let Some(push) = payload.get("push") {
+        let probe: crate::mail::push::Probe =
+            serde_json::from_value(push.clone()).map_err(|_| "invalid push check")?;
+        let ws = std::path::Path::new(push["workspace"].as_str().ok_or("missing workspace")?);
+        crate::workspace::verify(ws)?;
+        probe.local().map_err(String::from)
+    } else {
+        Err("unknown worker request".into())
+    }
+}
