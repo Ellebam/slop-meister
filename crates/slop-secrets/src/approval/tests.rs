@@ -107,3 +107,42 @@ fn pending_approval_resets_the_error_streak_but_not_the_deadline() {
     assert_eq!(elapsed.get(), WINDOW);
     assert_eq!(verdict, Err("timed out"));
 }
+
+#[test]
+fn dropped_answer_preserves_the_accepted_question() {
+    use std::io::{BufRead, BufReader, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let route = Route {
+        ask_url: format!("{url}/ask"),
+        answer_url: format!("{url}/answer"),
+        token: "inert".into(),
+    };
+    let recorder = std::thread::spawn(move || {
+        for (request, body) in [
+            ("POST /ask", r#"{"accepted":true}"#),
+            ("GET /answer", ""),
+            ("GET /answer", r#"{"decisions":{"request":"approved"}}"#),
+        ] {
+            let (mut client, _) = server.accept().unwrap();
+            let mut reader = BufReader::new(&client);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with(request));
+            while reader.read_line(&mut line).unwrap() > 0 && !line.ends_with("\r\n\r\n") {}
+            if !body.is_empty() {
+                write!(
+                    client,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        }
+    });
+    let start = Instant::now();
+    route
+        .exchange("request", b"", || start.elapsed() > EXCHANGE)
+        .unwrap();
+    recorder.join().unwrap();
+}

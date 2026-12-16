@@ -209,11 +209,20 @@ impl Route {
             cancel,
             || start.elapsed(),
             |timeout| {
-                let response = agent(timeout)
+                let response = match agent(timeout)
                     .get(&self.answer_url)
                     .header("Authorization", format!("Bearer {}", self.token))
                     .call()
-                    .map_err(|_| FAILED)?;
+                {
+                    Ok(response) => response,
+                    Err(
+                        ureq::Error::Io(_)
+                        | ureq::Error::Timeout(_)
+                        | ureq::Error::ConnectionFailed
+                        | ureq::Error::HostNotFound,
+                    ) => return Ok(Poll::Pending),
+                    Err(_) => return Err(FAILED),
+                };
                 if response.status().is_server_error() {
                     return Ok(Poll::Server);
                 }
