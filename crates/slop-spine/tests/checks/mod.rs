@@ -1,0 +1,213 @@
+use super::*;
+
+#[test]
+fn high_floors_require_proof_and_recheck_after_fix() {
+    let w = World::new(
+        "benchmark={command=['true'],timeout_s=2}\nmutation={command=['test','-f','change'],timeout_s=2}\n[profile.default]\nsecurity='high'\nperformance='high'\nstability='high'\nend_reviewer.tool='same'",
+    );
+    assert_eq!(w.slop(&["spine", "explain"])["end_review"], "same_tool");
+    script(
+        &w.home.join("bin/codex"),
+        r#"case "$*" in
+    *gpt-6.3-astra*) model=gpt-6.3-astra ;;
+    *gpt-6.2-sol*) model=gpt-6.2-sol ;;
+    *) exit 2 ;;
+esac
+printf '{"model":"%s","effort":"high","passed":true}' "$model""#,
+    );
+    for pass in 0..2 {
+        if pass == 1 {
+            fs::write(w.repo.join("change"), "fixed").unwrap();
+            w.git(&["commit", "-am", "Apply fix"]);
+            for mode in ["diff", "security"] {
+                w.slop(&["review", "replace", "--mode", mode]);
+            }
+        }
+        let c = w.slop(&["candidate", "freeze"]);
+        let gate = w.slop(&["spine", "gate"]);
+        assert_eq!(gate["depth"], "mutation");
+        w.slop(&["spine", "bench"]);
+        w.slop(DIFF);
+        w.fails(DELIVER, "security");
+        w.slop(&["review", "run", "--mode", "security", "--prompt", "Check"]);
+        let proof = |kind: &str, run: &str| {
+            let mut r = gate.clone();
+            r["kind"] = json!(kind);
+            r["candidate"] = c["id"].clone();
+            r["run"] = json!(run);
+            state::save(&w.dir.join(format!("proof-{run}-{kind}.json")), &r).unwrap();
+        };
+        proof("tester", "worker");
+        w.fails(
+            &["spine", "receipt", "tester", "--run", "worker"],
+            "foreign proof",
+        );
+        proof("tester", "proof");
+        w.slop(&["spine", "receipt", "tester", "--run", "proof"]);
+        if pass == 1 {
+            w.fails(DELIVER, "recheck");
+            proof("recheck", "proof");
+            w.slop(&["spine", "receipt", "recheck", "--run", "proof"]);
+        }
+        assert_eq!(w.slop(DELIVER)["end_review"], "same_tool");
+    }
+}
+#[test]
+fn council_and_review_refuse_paid_or_incomplete_runs() {
+    let w = World::new("");
+    let args = ["review", "council", "--prompt-file", "demo-NOTES.md"];
+    let result = w.slop(&args);
+    assert_eq!(result["agy"]["score"], 8);
+    let path = w.home.join(".gemini/antigravity-cli/settings.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, r#"{"useG1Credits":true}"#).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    w.fails(&args, "paid credits");
+    script(&w.home.join("bin/codex"), "echo '{}' ");
+    w.fails(PLAN, "missing review");
+    script(&w.home.join("bin/codex"), "head -c 1100000 /dev/zero");
+    w.fails(PLAN, "output");
+    assert!(!w.dir.join("reviews.json").exists());
+}
+
+#[test]
+fn protected_branches_changed_remote_and_config_refuse_push() {
+    let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    let path = w.dir.join("state.json");
+    let original: Value = state::load(&path).unwrap();
+    for (field, val, reason) in [
+        ("push", "main", "main"),
+        ("remote", "other", "single remote"),
+        ("branch", "other", "current branch"),
+    ] {
+        let mut edited = original.clone();
+        edited["ship_target"][field] = json!(val);
+        state::save(&path, &edited).unwrap();
+        w.fails(DELIVER, reason);
+    }
+    state::save(&path, &original).unwrap();
+    fs::write(w.repo.join("AGENTS.md"), "changed").unwrap();
+    w.git(&["add", "AGENTS.md"]);
+    w.git(&["commit", "-m", "Change configuration"]);
+    w.fails(DELIVER, "delivered configuration");
+    w.absent();
+}
+
+#[test]
+fn interrupted_and_foreign_session_state_fails_closed() {
+    let w = World::new("");
+    let lock = w.dir.join("spine.lock.toml");
+    let bytes = fs::read(&lock).unwrap();
+    fs::write(&lock, "schema=1").unwrap();
+    w.fails(PLAN, "digest changed");
+    fs::write(&lock, bytes).unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
+    w.fails(PLAN, "unsafe file");
+}
+
+#[test]
+fn github_rechecks_workspace_between_branch_and_pr() {
+    let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
+    state::save(&path, &launch).unwrap();
+    script(
+        &w.home.join("bin/git"),
+        r#"case "$1" in
+remote) echo https://github.com/example/demo.git ;;
+push) /usr/bin/git "$@" && touch "$HOME/blocked" ;;
+*) exec /usr/bin/git "$@" ;;
+esac"#,
+    );
+    script(
+        &w.home.join("bin/gh"),
+        r#"case "$1 $2" in
+"repo view") echo '{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"}}' ;;
+"pr list") if test -f "$HOME/pr"; then
+printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"feature","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"Test","body":"Independent review: N/A - disabled\\n\\nEnd review is disabled."}]' "$(git rev-parse HEAD)"
+else echo '[]'; fi ;;
+"pr create") echo write >> "$HOME/pr" ;;
+"pr view") echo '{"mergeable":"MERGEABLE"}' ;;
+*) exit 1 ;;
+esac"#,
+    );
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    let path = w.home.join("body");
+    fs::write(&path, "No review").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let args = [
+        "deliver",
+        "--title",
+        "Test",
+        "--body-file",
+        path.to_str().unwrap(),
+    ];
+    w.fails(&args, "independent review");
+    w.absent();
+    fs::write(&path, "Independent review: N/A - disabled").unwrap();
+    w.fails(&args, "workspace check failed");
+    assert!(!w.home.join("pr").exists());
+    fs::remove_file(w.home.join("blocked")).unwrap();
+    assert_eq!(w.slop(&args)["pr_action"], "created");
+    assert_eq!(w.slop(&args)["pr_action"], "unchanged");
+    assert_eq!(fs::read_to_string(w.home.join("pr")).unwrap(), "write\n");
+}
+
+#[test]
+fn reset_only_when_default_contains_reviewed_head() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    w.slop(DIFF);
+    w.slop(&["review", "replace", "--mode", "diff"]);
+    assert_eq!(w.slop(DIFF)["round"], 2);
+    let args = ["review", "replace", "--mode", "diff"];
+    w.fails(&args, "round limit");
+    w.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    w.slop(&args);
+    w.git(&["commit", "--allow-empty", "-m", "Follow up"]);
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(DIFF)["round"], 1);
+    assert_eq!(w.slop(&args)["next_round"], 2);
+    assert_eq!(w.slop(&args)["next_round"], 2);
+}
+
+#[test]
+fn rejects_mismatched_metadata_and_failed_review() {
+    let w = World::new("");
+    let tool = w.home.join("bin/claude");
+    w.slop(&["candidate", "freeze"]);
+    let mut args = DIFF.to_vec();
+    args.extend(["--model", "claude-fable-5-2"]);
+    script(
+        &tool,
+        r#"echo '{"model":"claude-opus-5-5","effort":"high","structured_output":{"passed":true,"model":"claude-fable-5-2","effort":"high"}}'"#,
+    );
+    w.fails(&args, "mismatch");
+    script(
+        &tool,
+        r#"echo '{"model":"claude-fable-5-2","effort":"high","passed":false}'"#,
+    );
+    w.fails(&args, "failed diff");
+    w.fails(DELIVER, "failed diff");
+    w.absent();
+    w.slop(&["review", "replace", "--mode", "diff"]);
+    script(
+        &tool,
+        r#"echo '{"model":"claude-fable-5-2","effort":"high","passed":true}'"#,
+    );
+    assert_eq!(w.slop(&args)["model"], "claude-fable-5-2");
+}
+
+#[test]
+fn invalid_receipt_does_not_count_as_successful_workspace_check() {
+    let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    fs::write(w.home.join("foreign"), "").unwrap();
+    w.fails(DELIVER, "foreign workspace receipt");
+    w.absent();
+}
