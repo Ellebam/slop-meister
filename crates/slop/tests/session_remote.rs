@@ -47,6 +47,21 @@ exec "$EXE" remote-stdio
     assert not run('claims','inspect','--workspace',str(home))['ok']
     calls=(home/'calls').read_text()
     assert len(calls.splitlines())==4
+    (local/'host').write_text('sample')
+    (local/'config.toml').write_text('[features]\norca=true\n')
+    import hashlib
+    digest=hashlib.sha256(b'pinned').hexdigest()
+    data=home/'.local/share/slop'
+    binary=data/'releases'/digest/'slop'
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b'pinned')
+    binary.chmod(0o755)
+    (data/'current').symlink_to('releases/'+digest)
+    env['PATH']=str(home)+':/usr/bin:/bin'
+    args=('launch','slopmeister','slopmeister-remote','--directory','--tool','codex','--preflight')
+    refused=run(*args)
+    assert not refused['ok'] and 'client tools' in refused['error'],refused
+    assert not (home/'.slop/sessions/slopmeister-remote').exists()
 "###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
     assert!(
         output.status.success(),

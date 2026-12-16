@@ -185,11 +185,13 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Error> {
                 }
                 _ => return Err(bad),
             }
-            launch::execute(&options, render, Some(&input), manager.as_deref()).map_err(|_| {
-                if options.has("preflight") {
-                    bad
-                } else {
+            launch::execute(&options, render, Some(&input), manager.as_deref()).map_err(|reason| {
+                if !options.has("preflight") {
                     Error::UncertainMutation
+                } else if reason.contains(" tool ") && reason.ends_with(" unavailable") {
+                    Error::Unavailable
+                } else {
+                    bad
                 }
             })
         }

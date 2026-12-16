@@ -249,11 +249,16 @@ fn exchange(
     }
     match (r.exit_code, r.result, r.error.as_deref()) {
         (0, Some(value), None) if value.to_string().len() <= op.limit() => Ok(value),
+        (78, None, Some("unavailable")) if op == Operation::Launch => Err(
+            "remote launch unavailable: check enabled features and required client tools".into(),
+        ),
         (78, None, Some("unavailable")) => Err("remote unavailable".into()),
         (69, None, Some(_)) if op == Operation::Preflight => Err("remote unreachable".into()),
-        (1, None, Some("invalid_request" | "payload_too_large" | "unknown_operation")) => {
-            Err("remote request refused".into())
-        }
+        (
+            1,
+            None,
+            Some(reason @ ("invalid_request" | "payload_too_large" | "unknown_operation")),
+        ) => Err(format!("remote request refused: {reason}")),
         _ => Err(lost.into()),
     }
 }
