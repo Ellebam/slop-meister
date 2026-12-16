@@ -33,6 +33,24 @@ exec "$EXE" remote-stdio
         p=subprocess.run([sys.argv[1],'--json',*cmd,'--host','sample'],cwd=home,env=env,input=b'Mode: freeform\n\nCheck it.\n',capture_output=True,timeout=10)
         return json.loads(p.stdout)
     assert run('slot','status',str(home))['ok']
+    dotfiles=home/'dotfiles'
+    dotfiles.mkdir(mode=0o700)
+    ssh.rename(home/'settings')
+    (dotfiles/'ssh').symlink_to(home/'settings')
+    ssh.symlink_to('dotfiles/ssh')
+    linked=run('slot','status',str(home))
+    assert linked['ok'],linked
+    calls=(home/'calls').read_text()
+    dotfiles.chmod(0o777)
+    assert not run('slot','status',str(home))['ok']
+    assert (home/'calls').read_text()==calls
+    dotfiles.chmod(0o700)
+    config.rename(home/'route')
+    config.symlink_to('../route')
+    (home/'route').chmod(0o666)
+    assert not run('slot','status',str(home))['ok']
+    assert (home/'calls').read_text()==calls
+    (home/'route').chmod(0o600)
     config.write_text('Host sample\nHost *\n  AddressFamily inet\n  IdentitiesOnly yes\n')
     assert run('slot','status',str(home))['ok']
     calls=(home/'calls').read_text()
@@ -46,7 +64,7 @@ exec "$EXE" remote-stdio
     assert not run('slot','status',str(home))['ok']
     assert not run('claims','inspect','--workspace',str(home))['ok']
     calls=(home/'calls').read_text()
-    assert len(calls.splitlines())==4
+    assert len(calls.splitlines())==5
     (local/'host').write_text('sample')
     (local/'config.toml').write_text('[features]\norca=true\n')
     import hashlib

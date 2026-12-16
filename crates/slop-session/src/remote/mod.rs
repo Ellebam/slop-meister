@@ -32,21 +32,48 @@ const OPTIONS: [&str; 15] = [
     "ServerAliveInterval=5",
 ];
 
+fn check_route(path: &Path) -> Result<(), String> {
+    const MAX_LINKS: usize = 40;
+    if !path.is_absolute() {
+        return Err("unsafe SSH route".into());
+    }
+    // A canonical path alone skips directories that can replace an intermediate link.
+    let mut pending: Vec<_> = path.iter().rev().map(ToOwned::to_owned).collect();
+    let mut current = std::path::PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = pending.pop() {
+        current.push(part);
+        let m = current
+            .symlink_metadata()
+            .map_err(|_| "missing SSH route")?;
+        if m.uid() != 0 && m.uid() != rustix::process::getuid().as_raw() {
+            return Err("unsafe SSH route".into());
+        }
+        if m.is_symlink() {
+            links += 1;
+            if links > MAX_LINKS {
+                return Err("too many SSH route links".into());
+            }
+            let target = current.read_link().map_err(|_| "missing SSH route")?;
+            current.pop();
+            pending.extend(target.iter().rev().map(ToOwned::to_owned));
+            continue;
+        }
+        if (m.mode() & 0o022 != 0 && !(m.is_dir() && m.uid() == 0 && m.mode() & 0o1000 != 0))
+            || (pending.is_empty() && (!m.is_file() || m.len() > 65536))
+        {
+            return Err("unsafe SSH route".into());
+        }
+    }
+    Ok(())
+}
+
 fn route(home: &Path, host: &str) -> Result<Command, String> {
     if !crate::plots::name(host) || host.len() > 32 {
         return Err("invalid host alias".into());
     }
     let path = home.join(".ssh/slopmeister-remote.conf");
-    for p in path.ancestors() {
-        let m = p.symlink_metadata().map_err(|_| "missing SSH route")?;
-        if m.file_type().is_symlink()
-            || (m.uid() != 0 && m.uid() != rustix::process::getuid().as_raw())
-            || (m.mode() & 0o022 != 0 && !(m.is_dir() && m.uid() == 0 && m.mode() & 0o1000 != 0))
-            || (p == path && (!m.is_file() || m.len() > 65536))
-        {
-            return Err("unsafe SSH route".into());
-        }
-    }
+    check_route(&path)?;
     let mut declared = false;
     let mut defaults = false;
     for line in fs::read_to_string(&path)

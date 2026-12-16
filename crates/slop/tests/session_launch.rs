@@ -80,6 +80,13 @@ exit 0
     assert reply['ok'] and reply['result']['confirmed'],reply
     result=run('workspace','check','--verify-only',str(ws))
     assert result['result']=={'worktree':str(ws),'task':name,'verified':True},result
+    rules=ws/'AGENTS.md'
+    original=rules.read_bytes()
+    rules.write_bytes(original+b'changed')
+    drift=run('workspace','check','--verify-only',str(ws))
+    assert not drift['ok'] and 'changed' in drift['error'],drift
+    rules.write_bytes(original)
+    assert run('workspace','check','--verify-only',str(ws))['ok']
     identity=home/'.local/state/slop/launch'/(hashlib.sha256(str(ws).encode()).hexdigest()+'.json')
     assert identity.stat().st_mode&0o777==0o600
     assert json.loads(identity.read_text())['session_id']==reply['result']['session']
