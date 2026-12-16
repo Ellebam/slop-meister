@@ -1,0 +1,266 @@
+use crate::workspace;
+use serde_json::{Value, json};
+use slop_policy::api::{Client, render};
+use std::path::Path;
+
+fn gates(s: &Value) -> Vec<String> {
+    if s["directory"] == true || s["commit"] == "allow" && s["shipping"] == "allow" {
+        return Vec::new();
+    }
+    let mut rules = vec![];
+    for cmd in [
+        "push",
+        "commit",
+        "merge",
+        "rebase",
+        "cherry-pick",
+        "revert",
+        "am",
+        "pull",
+    ] {
+        if cmd == "push" || s["commit"] == "deny" {
+            rules.extend([format!("git {cmd}"), format!("git -C * {cmd}")]);
+        }
+    }
+    for tree in [".agents", ".claude"] {
+        rules.push(format!("python3 *{tree}/skills/deliver/scripts/deliver.py"));
+    }
+    rules
+        .into_iter()
+        .flat_map(|r| [format!("{r} *"), r])
+        .collect()
+}
+
+fn forms(rule: &str, literal: &[&str]) -> Vec<String> {
+    let mut result = vec![String::new()];
+    for part in rule.split(' ') {
+        let mut words = vec![part.to_owned()];
+        if !literal.contains(&part) && !(part.starts_with('*') && part.ends_with('*')) {
+            words.push(format!(
+                "{}{}{}",
+                if part.starts_with('*') { "" } else { "?" },
+                part,
+                if part.ends_with('*') { "" } else { "?" }
+            ));
+        }
+        result = result
+            .into_iter()
+            .flat_map(|prefix| {
+                words.iter().map(move |w| {
+                    if prefix.is_empty() {
+                        w.clone()
+                    } else {
+                        format!("{prefix} {w}")
+                    }
+                })
+            })
+            .collect();
+    }
+    result
+}
+
+pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, String> {
+    // Preserve insertion order across the JSON round trip. OpenCode applies the last match.
+    let bytes = render(Client::OpenCode, source).map_err(|_| "invalid OpenCode policy")?;
+    let mut policy: toml::Table =
+        serde_json::from_slice(&bytes).map_err(|_| "invalid OpenCode permissions")?;
+    let bash = policy
+        .get_mut("bash")
+        .and_then(toml::Value::as_table_mut)
+        .ok_or("missing bash rules")?;
+    let mut guarded = toml::Table::new();
+    for (key, value) in bash.iter_mut() {
+        if s["unattended"] == true && value.as_str() == Some("ask") {
+            *value = "allow".into();
+        }
+        let literal: &[&str] = if key.starts_with("gh api ") && key != "gh api *" {
+            &["gh", "--method", "-X", "GET"]
+        } else if value.as_str() == Some("deny")
+            && [
+                "glab api ",
+                "glab ci get ",
+                "glab pipe get ",
+                "glab pipeline get ",
+                "gh pr merge ",
+                "az repos pr update ",
+                "glab mr create ",
+            ]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+        {
+            &[
+                "glab",
+                "gh",
+                "az",
+                "get",
+                "pr",
+                "merge",
+                "repos",
+                "update",
+                "--status",
+                "completed",
+                "mr",
+                "create",
+            ]
+        } else {
+            continue;
+        };
+        for form in forms(key, literal) {
+            guarded.insert(form, value.clone());
+        }
+    }
+    for rule in gates(s) {
+        for form in forms(&rule, &[]) {
+            guarded.insert(form, "deny".into());
+        }
+    }
+    bash.retain(|key, _| !guarded.contains_key(key));
+    bash.extend(guarded.clone());
+    let mut external = toml::Table::new();
+    for dir in s["grants"].as_array().ok_or("missing grants")? {
+        external.insert(
+            format!("{}/*", dir.as_str().ok_or("invalid grant")?),
+            "allow".into(),
+        );
+    }
+    policy.insert("external_directory".into(), external.into());
+    #[derive(serde::Serialize)]
+    struct Agent<'a> {
+        permission: std::collections::BTreeMap<&'a str, &'a toml::Table>,
+    }
+    #[derive(serde::Serialize)]
+    struct Config<'a> {
+        permission: toml::Table,
+        agent: std::collections::BTreeMap<&'a str, Agent<'a>>,
+        instructions: [std::path::PathBuf; 1],
+    }
+    let agent = ["build", "plan", "general", "explore"]
+        .into_iter()
+        .map(|name| {
+            (
+                name,
+                Agent {
+                    permission: [("bash", &guarded)].into(),
+                },
+            )
+        })
+        .collect();
+    let config = serde_json::to_string(&Config {
+        permission: policy,
+        agent,
+        instructions: [home.join(".codex/AGENTS.md")],
+    })
+    .map_err(|_| "invalid OpenCode configuration")?;
+    if config.len() >= 131_000 {
+        return Err("OpenCode policy exceeds environment limit".into());
+    }
+    Ok(config)
+}
+
+const AGY: &str = ".gemini/antigravity-cli/settings.json";
+pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
+    let expected = render(Client::Agy, source).map_err(|_| "invalid agy policy")?;
+    let settings = workspace::read(&home.join(AGY)).map_err(|_| "missing agy guard settings")?;
+    let installed: Value =
+        serde_json::from_slice(&settings).map_err(|_| "invalid agy guard settings")?;
+    let policy: Value = serde_json::from_slice(&expected).map_err(|_| "invalid agy policy")?;
+    let hooks: Value = serde_json::from_slice(
+        &workspace::read(&home.join(".gemini/config/hooks.json"))
+            .map_err(|_| "missing agy guard")?,
+    )
+    .map_err(|_| "invalid agy guard")?;
+    let handler = slop_policy::hooks::AGY_GUARD;
+    if installed["useG1Credits"] != false
+        || installed["permissions"]["deny"] != policy["permissions"]["deny"]
+        || hooks["slopmeister-guard"]
+            != json!({"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":handler,"timeout":10}]}]})
+    {
+        return Err("unsafe or stale agy guard settings".into());
+    }
+    const PROBE: &str = "slopmeister-agy-guard-probe";
+    for (rules, decision) in [
+        (json!([]), "allow"),
+        (json!([format!("command({PROBE})")]), "deny"),
+    ] {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.env("SLOPMEISTER_AGY_DENY",rules.to_string()).args(["-c",&format!("printf '%s' '{{\"toolCall\":{{\"args\":{{\"CommandLine\":\"{PROBE}\"}}}}}}' | ( {handler}\n)")]);
+        let result =
+            slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(10), 65536)
+                .map_err(|_| "agy guard unavailable")?;
+        let answer: Value =
+            serde_json::from_slice(&result.stdout).map_err(|_| "invalid agy guard reply")?;
+        if result.code != 0
+            || answer["decision"] != decision
+            || decision == "deny" && !answer["reason"].as_str().is_some_and(|s| s.contains(PROBE))
+        {
+            return Err("agy guard did not enforce session rules".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn agy(
+    source: &str,
+    home: &Path,
+    ws: &Path,
+    s: &Value,
+) -> Result<(String, String), String> {
+    let bytes = render(Client::Agy, source).map_err(|_| "invalid agy policy")?;
+    let mut config: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "invalid agy permissions")?;
+    config["trustedWorkspaces"] = json!([ws]);
+    let grants = s["grants"].as_array().ok_or("missing grants")?;
+    for dir in grants {
+        let root = dir.as_str().ok_or("invalid grant")?;
+        config["permissions"]["allow"]
+            .as_array_mut()
+            .ok_or("missing agy allow list")?
+            .extend([
+                json!(format!("read_file({root})")),
+                json!(format!("write_file({root})")),
+            ]);
+    }
+    let mut roots = vec![
+        home.join(".local/state/slop"),
+        home.join(".local/state/slopmeister"),
+    ];
+    for path in slop_policy::rules::parse(source)
+        .map_err(|_| "invalid private memory rules")?
+        .private_memory
+        .paths
+    {
+        roots.push(
+            home.join(
+                path.split('/')
+                    .skip(1)
+                    .take_while(|part| !part.contains('*'))
+                    .collect::<std::path::PathBuf>(),
+            ),
+        );
+    }
+    for tree in [".agents", ".claude"] {
+        for skill in ["ci-rerun", "deliver"] {
+            roots.push(ws.join(tree).join("skills").join(skill));
+        }
+    }
+    for tree in [".codex", ".claude"] {
+        roots.push(ws.join(tree).join("service-actions"));
+    }
+    config["permissions"]["deny"]
+        .as_array_mut()
+        .ok_or("missing agy deny list")?
+        .extend(
+            roots
+                .iter()
+                .map(|root| json!(format!("write_file({})", root.display()))),
+        );
+    let denies = gates(s)
+        .iter()
+        .map(|rule| json!(format!("command({rule})")))
+        .collect::<Vec<_>>();
+    config["permissions"]["deny"]
+        .as_array_mut()
+        .ok_or("missing agy deny list")?
+        .extend(denies.clone());
+    Ok((config.to_string(), Value::Array(denies).to_string()))
+}

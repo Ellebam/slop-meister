@@ -1,0 +1,368 @@
+use super::input::{sessions, settings, source};
+use super::{
+    Options,
+    pin::{self, Pin},
+    watch,
+};
+use crate::{api::Renderer, claims::Claim, clients, plots, repository, slots, workspace};
+use serde_json::{Value, json};
+use slop_core::api::{lock::Lock, state};
+use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+pub(crate) fn execute(
+    o: &Options,
+    render: Renderer,
+    input: Option<&str>,
+    remote_manager: Option<&str>,
+) -> Result<Value, String> {
+    o.validate()?;
+    prepare(o, render, input, remote_manager, None)
+}
+pub(crate) fn prepare(
+    o: &Options,
+    render: Renderer,
+    input: Option<&str>,
+    remote_manager: Option<&str>,
+    dispatcher: Option<(&str, bool)>,
+) -> Result<Value, String> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
+    let paths = workspace::home()?;
+    let mut pin = Pin::select(None)?;
+    let dist = render(&paths, &pin.release).map_err(|e| format!("workspace render failed: {e}"))?;
+    let plot_root = dist.join("plots");
+    let plot = if plot_root.is_dir() {
+        plots::load(&plot_root)?
+            .remove(&o.plot)
+            .filter(|v| v.contains_key("target"))
+            .ok_or("unknown launch plot")?
+    } else {
+        plots::get(&o.plot)?
+    };
+    let target = &plot["target"];
+    let policy = target.get("repository");
+    let field = |k: &str| policy.and_then(|r| r.get(k)).and_then(|v| v.as_str());
+    let root = if o.has("directory") {
+        None
+    } else {
+        o.repo.as_deref().or(field("default"))
+    };
+    let repo = root
+        .map(|r| {
+            let p = r
+                .strip_prefix("~/")
+                .map_or_else(|| PathBuf::from(r), |p| home.join(p));
+            p.canonicalize().map_err(|_| "missing repository")
+        })
+        .transpose()?;
+    let directory = repo.is_none();
+    if !directory && policy.is_none() {
+        return Err("plot does not allow repositories".into());
+    }
+    if o.slot && directory {
+        return Err("slots require a repository".into());
+    }
+    if (o.has("issue-id") || o.has("issue"))
+        && (directory || target["tasks"].as_str() != Some("github"))
+    {
+        return Err("issue requires a GitHub plot and repository".into());
+    }
+    if o.has("note") && target["tasks"].as_str() != Some("vault") {
+        return Err("note requires vault tasks".into());
+    }
+    if o.get("tier") == Some("light")
+        && target.get("light_tier").and_then(|v| v.as_str()) != Some("on")
+    {
+        return Err("light tier unavailable".into());
+    }
+    let reuse = ["redispatch", "confirm", "reload", "abandon"]
+        .iter()
+        .any(|key| o.has(key));
+    let ws = match &repo {
+        Some(r) => r.join(".worktrees").join(&o.name),
+        None => sessions(&home)?.join(&o.name),
+    };
+    let locks = paths.state().join("launch-locks");
+    pin::ensure(&locks)?;
+    let _guard = Lock::acquire(&locks.join(&o.name)).map_err(|_| "launch busy or unsafe")?;
+    let mut roots = match &repo {
+        Some(r) => repository::roots(r)?,
+        None => workspace::ROOTS.into_iter().map(String::from).collect(),
+    };
+    let prior = if reuse {
+        if let Some(repo) = &repo {
+            repository::registered(repo, &ws, &o.name)?;
+        }
+        if ws.canonicalize().ok().as_deref() != Some(&ws) {
+            return Err("missing or unsafe workspace".into());
+        }
+        let prior = workspace::verify(&ws)?;
+        if let Some(release) = prior.get("release") {
+            pin.release = slop_core::api::release::Digest::try_from(
+                release.as_str().ok_or("missing release")?.to_owned(),
+            )?;
+            pin.binary = workspace::pinned(&pin.release)?;
+        }
+        Some(prior)
+    } else {
+        if ws.symlink_metadata().is_ok() {
+            return Err("workspace exists, inspect it before redispatch".into());
+        }
+        None
+    };
+    let mut restored = super::recovery::restore(o, prior.as_ref())?;
+    let settings = settings(&mut restored, &ws, prior.as_ref())?;
+    let o = &restored;
+    let plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
+    if let Some(prior) = prior.as_ref().filter(|v| v["repositories"].is_array()) {
+        repository::members(&ws, prior)?;
+    }
+    let mut grants = Vec::new();
+    let vault = std::env::var_os("SLOPMEISTER_VAULT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".slopmeister/vault"))
+        .canonicalize()
+        .ok()
+        .filter(|p| p.is_dir());
+    if let Some(v) = &vault {
+        grants.push(v.clone());
+    }
+    if let Some(repo) = &repo
+        && o.plot == "slopmeister"
+    {
+        grants.push(repo.clone());
+    }
+    grants.sort();
+    grants.dedup();
+    let proof = o
+        .get("proof-for")
+        .map(|name| clients::proof_owner(&home, name))
+        .transpose()?
+        .or_else(|| {
+            prior
+                .as_ref()?
+                .get("proof_owner")
+                .filter(|p| p.is_object())
+                .cloned()
+        });
+    let saved_route = prior
+        .as_ref()
+        .and_then(|p| p["manager_run"].as_str())
+        .filter(|v| !v.is_empty());
+    let manager = remote_manager
+        .or(o.get("managed-by"))
+        .or(saved_route)
+        .unwrap_or("");
+    if saved_route.is_some_and(|prior| prior != manager) {
+        return Err("manager mismatch".into());
+    }
+    let owner = if manager.is_empty()
+        || remote_manager.is_some()
+        || (saved_route.is_some() && !o.has("managed-by"))
+    {
+        None
+    } else {
+        Some(watch::owner(manager)?)
+    };
+    let unattended = dispatcher.is_none() && super::input::mode(o, prior.as_ref())?;
+    let mut state = json!({"version":3,"worktree":ws,"task":o.name,"plot":o.plot,"directory":directory,
+        "run":if dispatcher.is_some(){"dispatcher"}else if proof.is_some(){"proof"}else{"worker"},"environment":"local","release":pin.release,
+        "grants":grants,"commit":if directory{"-"}else{field("commit").ok_or("missing commit permission")?},
+        "shipping":if directory||proof.is_some(){"deny"}else{field("shipping").unwrap_or("deny")},
+        "service_actions":target.get("service_actions").map(|v|json!(v)).unwrap_or(json!([])),
+        "unattended":unattended,"native":o.native,
+        "proof_owner":proof,"repository_add":!directory && proof.is_none(),"manager_run":manager,"tool":o.tool(),
+        "weekly_update":o.has("weekly-update"),"weekly_housekeeping":o.has("weekly-housekeeping"),"allocation":null});
+    if let Some(prior) = prior {
+        for field in [
+            "worktree",
+            "plot",
+            "directory",
+            "grants",
+            "commit",
+            "shipping",
+            "service_actions",
+            "proof_owner",
+        ] {
+            if prior[field] != state[field] {
+                return Err(format!("saved {field} disagrees with launch"));
+            }
+        }
+        for field in [
+            "task",
+            "run",
+            "environment",
+            "release",
+            "manager_run",
+            "tool",
+        ] {
+            if prior
+                .get(field)
+                .is_some_and(|v| !v.is_null() && *v != state[field])
+            {
+                return Err(format!("saved {field} mismatch"));
+            }
+        }
+        let mut saved = prior;
+        for key in [
+            "task",
+            "run",
+            "environment",
+            "release",
+            "manager_run",
+            "tool",
+        ] {
+            saved[key] = state[key].take();
+        }
+        if o.has("push-branch") {
+            saved["ship_target"]["push"] = json!(plan.push);
+        }
+        saved["native"] = json!(o.native);
+        state = saved;
+    }
+    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws)?;
+    let payload = if reuse {
+        None
+    } else {
+        Some(workspace::payload::build(
+            &dist,
+            &pin.binary,
+            &ws,
+            &state,
+            &plot,
+            &home,
+        )?)
+    };
+    if o.has("preflight") {
+        return Ok(
+            json!({"preflight":true,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
+        );
+    }
+    let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
+    {
+        String::new()
+    } else {
+        source(o, repo.as_deref(), vault.as_deref(), input)?
+    };
+    if !reuse
+        && !o.slot
+        && !directory
+        && plot.get("slots").is_some_and(|s| s.get("ports").is_some())
+        && kickoff.lines().any(|l| l.trim() == "Mode: spine")
+    {
+        return Err(format!(
+            "resource plot needs slot up {} {} with the same repository, options and kickoff",
+            o.plot, o.name
+        ));
+    }
+    if reuse && (o.slot || !state["allocation"].is_null()) {
+        slots::owned(
+            repo.as_deref().ok_or("missing slot checkout")?,
+            &ws,
+            &o.plot,
+            o.get("slot"),
+        )?;
+    }
+    let issue = super::recovery::issue(o, &ws, reuse)?;
+    if o.has("abandon") {
+        return super::recovery::abandon(o, &ws, &home, issue);
+    }
+    let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
+        Some(Claim::begin(
+            repo.as_deref().ok_or("issue requires repository")?,
+            &ws,
+            id,
+        )?)
+    } else {
+        None
+    };
+    if o.has("redispatch") {
+        clients::stop(&ws, &home, &o.name, None)?;
+    }
+    let allocation = if o.slot && !reuse {
+        let slot = slots::reserve(
+            repo.as_ref().unwrap(),
+            &o.plot,
+            &o.name,
+            o.get("slot"),
+            &plot,
+        )?;
+        state["allocation"] = json!(".slot.env");
+        Some(slot)
+    } else {
+        None
+    };
+    if !reuse {
+        if let Some(repo) = &repo {
+            repository::create(repo, &ws, &o.name, &roots)?;
+            if allocation.is_some() {
+                roots.push(".slot.env".into());
+            }
+        } else {
+            pin::ensure(ws.parent().unwrap())?;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&ws)
+                .map_err(|e| e.to_string())?;
+            fs::File::create_new(ws.join(format!("{}-NOTES.md", o.name)))
+                .map_err(|_| "cannot create session notes")?;
+        }
+    }
+    let dir = workspace::location(&ws)?;
+    pin::ensure(&dir)?;
+    pin::ensure(&ws.join(".slopmeister-tmp"))?;
+    if let Some(files) = payload {
+        if !directory {
+            repository::bind(&ws, &dir, &mut state, &roots, &plan.push)?;
+        }
+        workspace::payload::write(&ws, &files)?;
+        state["roots"] = json!(roots);
+        state["files"] =
+            workspace::files(&ws, &roots.iter().map(String::as_str).collect::<Vec<_>>())?;
+    }
+    if state["spine_digest"].is_null() {
+        state["spine_digest"] = slop_spine::lock::pin(&dir, &settings)?.into();
+    }
+    state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
+    pin.record(&ws)?;
+    let delivery = repository::Delivery {
+        pin: &pin,
+        dist: &dist,
+        settings: &settings,
+        home: &home,
+        plot: &plot,
+    };
+    if o.has("reload") {
+        return workspace::reload(&ws, &state, &delivery);
+    }
+    for companion in plan.companions {
+        delivery.attach(&ws, &mut state, companion)?;
+    }
+    if let Some(slot) = allocation {
+        slot.prepare(&ws, &plot["slots"])?;
+    }
+    workspace::verify(&ws)?;
+    let trust_root = match repo.as_deref() {
+        Some(repo) => repo,
+        None if dispatcher.is_none() && o.tool() == "claude" => {
+            ws.parent().ok_or("missing session root")?
+        }
+        None => &ws,
+    };
+    clients::trust(&home, o.tool(), trust_root)?;
+    drop(pin);
+
+    if let Some((name, open)) = dispatcher {
+        return crate::dispatch::start(o, &state, &settings, name, open);
+    }
+    let result = clients::start(o, &state, &settings, &kickoff, claim.as_ref(), policy)?;
+    if let Some(owner) = owner {
+        watch::enroll(
+            &owner,
+            "local",
+            &ws,
+            result["orca_session"]
+                .as_str()
+                .ok_or("missing worker session")?,
+        )?;
+    }
+    Ok(result)
+}

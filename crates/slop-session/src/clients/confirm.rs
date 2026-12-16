@@ -1,0 +1,197 @@
+use super::{orca, scan};
+use crate::workspace;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, UNIX_EPOCH},
+};
+
+pub(crate) fn uuid() -> String {
+    let mut bytes = [0u8; 16];
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .expect("OS randomness");
+    bytes[6] = bytes[6] & 15 | 64;
+    bytes[8] = bytes[8] & 63 | 128;
+    let id = format!("{:032x}", u128::from_be_bytes(bytes));
+    format!(
+        "{}-{}-{}-{}-{}",
+        &id[..8],
+        &id[8..12],
+        &id[12..16],
+        &id[16..20],
+        &id[20..]
+    )
+}
+
+fn transcripts(root: &Path, after: u64) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut count = 0;
+    while let Some(dir) = stack.pop() {
+        if dir.is_symlink() {
+            return Err("unsafe transcript directory".into());
+        }
+        let Ok(entries) = dir.read_dir() else {
+            continue;
+        };
+        for entry in entries {
+            count += 1;
+            if count > 100_000 {
+                return Err("transcript scan budget exceeded".into());
+            }
+            let entry = entry.map_err(|_| "invalid session entry")?;
+            let ty = entry.file_type().map_err(|_| "invalid session type")?;
+            if ty.is_dir() {
+                stack.push(entry.path());
+            } else if ty.is_file()
+                && entry.path().extension().is_some_and(|s| s == "jsonl")
+                && entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
+                    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+                        >= u128::from(after)
+                })
+            {
+                found.push(entry.path());
+                if found.len() > 64 {
+                    return Err("ambiguous transcript candidates".into());
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn model_ok(path: &Path, tool: &str, wanted: &str) -> bool {
+    let Ok(file) = super::evidence(path) else {
+        return false;
+    };
+    for line in BufReader::new(file.take(16 * 1024 * 1024))
+        .lines()
+        .map_while(Result::ok)
+    {
+        let Ok(row) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if tool == "codex" && row["type"] == "turn_context" {
+            return row["payload"]["model"] == wanted;
+        }
+        if tool == "claude" && row["type"] == "assistant" {
+            return row["message"]["model"] == wanted;
+        }
+    }
+    false
+}
+
+fn orca_session(ws: &Path) -> Result<String, String> {
+    let listed = orca(&[
+        "worktree",
+        "ps",
+        "--environment",
+        "local",
+        "--limit",
+        "10000",
+        "--agent-wait",
+    ])?;
+    let rows = listed["worktrees"]
+        .as_array()
+        .ok_or("missing worktree list")?;
+    let mut ids = Vec::new();
+    for row in rows.iter().filter(|r| r["path"] == json!(ws)) {
+        for agent in row["agents"].as_array().ok_or("missing agents")? {
+            if agent["hasLivePty"] == true {
+                ids.push(
+                    agent["orcaSessionId"]
+                        .as_str()
+                        .ok_or("missing Orca session")?,
+                );
+            }
+        }
+    }
+    match ids.as_slice() {
+        [one] => Ok(one.to_string()),
+        _ => Err("ambiguous or missing Orca worker".into()),
+    }
+}
+
+pub(super) fn wait(
+    home: &Path,
+    ws: &Path,
+    start: &Value,
+    text: &str,
+    model: &str,
+    seconds: u64,
+) -> Result<Value, String> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let tool = start["tool"].as_str().ok_or("missing tool")?;
+    let codex = tool == "codex";
+    let root = if codex {
+        std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".codex"))
+            .join("sessions")
+    } else {
+        std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".claude"))
+            .join("projects")
+    };
+    let re = regex::Regex::new(r"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$").unwrap();
+    loop {
+        let live = workspace::occupants(ws)?;
+        if live.len() > 1 {
+            return Err("multiple client processes".into());
+        }
+        if let [row] = live.as_slice()
+            && row["command"] == tool
+            && row["cwd"] == json!(ws)
+        {
+            let proof = if matches!(tool, "opencode" | "agy") {
+                super::native::find(home, ws, start, text, model, deadline)?
+            } else {
+                let mut proof = None;
+                for file in
+                    transcripts(&root, start["time"].as_u64().ok_or("missing launch time")?)?
+                {
+                    let Some(id) = file
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .and_then(|v| re.captures(v))
+                        .map(|m| m[1].to_owned())
+                    else {
+                        continue;
+                    };
+                    if !codex && start["session"] != id {
+                        continue;
+                    }
+                    if scan(&file, tool, &id, ws.to_str().ok_or("invalid path")?, text).is_ok()
+                        && model_ok(&file, tool, model)
+                    {
+                        if proof.is_some() {
+                            return Err("multiple matching transcripts".into());
+                        }
+                        proof = Some(json!({"session":id,"evidence":file}));
+                    }
+                }
+                proof
+            };
+            if let Some(mut proof) = proof
+                && let Ok(session) = orca_session(ws)
+            {
+                if workspace::occupants(ws)? != live {
+                    return Err("client changed during confirmation".into());
+                }
+                proof["tool"] = json!(tool);
+                proof["pid"] = row["pid"].clone();
+                proof["pid_start"] = row["signature"].clone();
+                proof["orca_session"] = json!(session);
+                return Ok(proof);
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err("delivery unconfirmed, check the terminal then use --confirm".into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}

@@ -1002,11 +1002,23 @@ dependencies = [
 name = "slop-session"
 version = "1.0.0"
 dependencies = [
+ "base64",
+ "clap",
+ "flate2",
+ "regex",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
  "slop-cellar",
  "slop-core",
  "slop-policy",
  "slop-spine",
  "slop-transcripts",
+ "tempfile",
+ "time",
+ "toml",
 ]
 
 [[package]]

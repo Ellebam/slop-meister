@@ -1,0 +1,197 @@
+#[test]
+fn joining_preserves_peer_and_nudge_and_refuses_owner_change() {
+    let bot = tempfile::tempdir().unwrap();
+    let dir = bot.path().join(".slopmeister-tmp/worker-watch");
+    let owner = json!({"workspace":bot.path(),"run":"bot:sample","handle":"chat"});
+    let mut member = json!({"host":"local","workspace":"/worker","session":"12345678-0000-0000-0000-000000000001","since":4,"nudged":3});
+    join(&dir, &owner, &member).unwrap();
+    let first = member.clone();
+    member["workspace"] = json!("/second");
+    join(&dir, &owner, &member).unwrap();
+    member["since"] = json!(7);
+    member["nudged"] = json!(0);
+    join(&dir, &owner, &member).unwrap();
+    let path = dir.join("roster.json");
+    let data: Value = state::load(&path).unwrap();
+    assert_eq!(data["workers"][0], first);
+    assert_eq!(data["workers"][1]["since"], 4);
+    assert_eq!(data["workers"][1]["nudged"], 3);
+    assert_eq!(data["workers"].as_array().unwrap().len(), 2);
+    let mut foreign = owner.clone();
+    foreign["handle"] = json!("foreign");
+    assert!(join(&dir, &foreign, &member).is_err());
+    let _guard = Lock::acquire(&dir.join("control")).unwrap();
+    assert!(join(&dir, &owner, &first).is_err());
+    assert_eq!(state::load::<Value>(&path).unwrap(), data);
+}
+
+use crate::{clients::orca, workspace::private};
+use regex::Regex;
+use serde_json::{Value, json};
+use slop_core::api::{lock::Lock, state};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::Path,
+    process::Command,
+};
+
+pub fn owner(run: &str) -> Result<Value, String> {
+    let selector = run
+        .strip_prefix("bot:")
+        .filter(|s| {
+            Regex::new("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+                .unwrap()
+                .is_match(s)
+        })
+        .ok_or("manager requires a local bot")?;
+    let handle = std::env::var("ORCA_AGENT_SESSION_ID").map_err(|_| "missing manager chat")?;
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let bots = Path::new(&std::env::var_os("HOME").ok_or("missing HOME")?).join(".orca/bots");
+    let record = cwd.join("bot.json");
+    if !Regex::new("^[a-zA-Z0-9_-]{1,128}$")
+        .unwrap()
+        .is_match(&handle)
+        || cwd.parent() != Some(&bots)
+        || !record.symlink_metadata().is_ok_and(|m| {
+            m.is_file() && m.uid() == rustix::process::getuid().as_raw() && m.len() <= 65536
+        })
+    {
+        return Err("unverified manager workspace or chat".into());
+    }
+    let bot: Value = serde_json::from_slice(&fs::read(record).map_err(|_| "missing bot record")?)
+        .map_err(|_| "invalid bot record")?;
+    let list = orca(&["bot", "list", "--environment", "local"])?;
+    let mut matched = None;
+    for row in list["bots"].as_array().ok_or("missing bot list")? {
+        if row.get("server").is_some() {
+            continue;
+        }
+        let id = row["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("missing bot id")?;
+        let name = row["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("missing bot name")?;
+        if (selector == id || selector == name)
+            && (matched.replace(name).is_some() || bot["id"] != id)
+        {
+            return Err("ambiguous or foreign manager".into());
+        }
+    }
+    let chats = orca(&["bot", "chats", "--environment", "local", "--all"])?;
+    let rows = chats["chats"].as_array().ok_or("missing chat list")?;
+    if chats["bot"] != matched.ok_or("manager not listed")?
+        || rows
+            .iter()
+            .any(|r| !r.is_object() || r.get("self").is_some_and(|v| !v.is_boolean()))
+        || rows.iter().filter(|r| r["self"] == true).count() != 1
+    {
+        return Err("manager chat not verified".into());
+    }
+    Ok(json!({"workspace":cwd,"handle":handle,"run":run}))
+}
+
+pub fn join(directory: &Path, owner: &Value, member: &Value) -> Result<(), String> {
+    let root = Path::new(owner["workspace"].as_str().ok_or("missing manager path")?);
+    if directory != root.join(".slopmeister-tmp/worker-watch")
+        || root.canonicalize().ok().as_deref() != Some(root)
+        || directory.parent().unwrap().is_symlink()
+    {
+        return Err("unsafe watch directory".into());
+    }
+    let host = member["host"].as_str().ok_or("missing worker host")?;
+    let ws = member["workspace"]
+        .as_str()
+        .ok_or("missing worker workspace")?;
+    if !crate::plots::name(host)
+        || host.len() > 64
+        || !ws.starts_with('/')
+        || ws.len() > 4096
+        || ws.chars().any(char::is_control)
+        || ws[1..].split('/').any(|s| matches!(s, "" | "." | ".."))
+        || !member["session"].as_str().is_some_and(|s| {
+            s.is_empty()
+                || Regex::new("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+                    .unwrap()
+                    .is_match(s)
+        })
+        || !member["nudged"].is_u64()
+        || !member["since"].is_u64()
+    {
+        return Err("invalid worker identity".into());
+    }
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+        .map_err(|e| e.to_string())?;
+    private(directory)?;
+    let _guard =
+        Lock::acquire(&directory.join("control")).map_err(|_| "watch control busy or unsafe")?;
+    let path = directory.join("roster.json");
+    let mut roster: Value = match state::load(&path) {
+        Ok(row) => row,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+            json!({"owner":owner,"workers":[]})
+        }
+        Err(_) => return Err("unreadable watch roster".into()),
+    };
+    if roster["owner"] != *owner {
+        return Err("different watch owner".into());
+    }
+    let workers = roster["workers"].as_array_mut().ok_or("invalid roster")?;
+    let mut existing = None;
+    for (i, row) in workers.iter().enumerate() {
+        if !row["workspace"].is_string()
+            || !row["host"].is_string()
+            || !row["session"].is_string()
+            || !row["since"].is_u64()
+            || !row["nudged"].is_u64()
+        {
+            return Err("invalid watch row".into());
+        }
+        if row["workspace"] == ws && row["host"] == host && existing.replace(i).is_some() {
+            return Err("duplicate worker".into());
+        }
+    }
+    match existing {
+        Some(i) if workers[i]["session"] == member["session"] => return Ok(()),
+        Some(i) => workers[i] = member.clone(),
+        None if workers.len() < 100 => workers.push(member.clone()),
+        None => return Err("worker limit reached".into()),
+    }
+    state::save(&path, &roster).map_err(|_| "failed to save watch roster".into())
+}
+
+pub fn enroll(owner: &Value, host: &str, workspace: &Path, session: &str) -> Result<(), String> {
+    let root = Path::new(
+        owner["workspace"]
+            .as_str()
+            .ok_or("missing manager workspace")?,
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "clock unavailable")?
+        .as_millis();
+    join(
+        &root.join(".slopmeister-tmp/worker-watch"),
+        owner,
+        &json!({"host":host,"workspace":workspace,"session":session,"nudged":0,"since":now}),
+    )?;
+    let script = Path::new(&std::env::var_os("HOME").ok_or("missing HOME")?)
+        .join(".slopmeister/checkout/src/skills/plot-session/scripts/worker_status.py");
+    let output = slop_spine::ship::output(
+        Command::new("python3")
+            .current_dir(root)
+            .arg(script)
+            .arg("watch-ensure"),
+    )?;
+    let status: Value = serde_json::from_str(&output).map_err(|_| "invalid watch receipt")?;
+    if !matches!(status["watch"].as_str(), Some("alive" | "restarted")) {
+        return Err("watch not active".into());
+    }
+    Ok(())
+}

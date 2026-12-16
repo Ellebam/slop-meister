@@ -28,6 +28,7 @@ fn add(
         ("action", "jira-write" | "confluence-write") => Some("Native client only"),
         _ => None,
     };
+    let slot = parent.get_name() == "slot" && name == "up";
     let node = parent.find_subcommand_mut(name).unwrap();
     if path.len() > 1 {
         return add(node, &path[1..], flags);
@@ -40,7 +41,20 @@ fn add(
     if let Some(help) = help {
         command = command.about(help);
     }
-    for &(flag, arity) in flags {
+    if name == "launch" || slot {
+        command = command.about("Start or recover a session").arg(
+            Arg::new("native")
+                .last(true)
+                .num_args(0..)
+                .allow_hyphen_values(true),
+        );
+    }
+    let forwarded = if slot {
+        slop_session::api::LAUNCH_FLAGS
+    } else {
+        &[]
+    };
+    for &(flag, arity) in flags.iter().chain(forwarded) {
         let action = if arity == 0 {
             ArgAction::SetTrue
         } else {
@@ -127,6 +141,15 @@ fn main() -> ExitCode {
         };
         return ExitCode::from(slop_secrets::api::run(name, rest).unwrap_or(78));
     }
+    if args.len() == 2 && args[1] == "__inbox" {
+        return match slop_session::api::bootstrap() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("task inbox unavailable: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let parsed = cli().get_matches_from(args);
     let mut matches = &parsed;
     let mut path = Vec::new();
@@ -141,6 +164,9 @@ fn main() -> ExitCode {
         return code;
     }
     if let Some(code) = slop_tools::api::run(&path, matches) {
+        return code;
+    }
+    if let Some(code) = slop_session::api::run(&path, matches, slop_setup::api::workspace_tree) {
         return code;
     }
     if let Some(code) = slop_spine::api::run(&path, matches) {

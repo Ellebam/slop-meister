@@ -1,0 +1,50 @@
+use std::process::Command;
+
+#[test]
+fn dedicated_route_and_remote_role_required_before_slot_reads() {
+    let output=Command::new("python3").arg("-B").arg("-c").arg(r###"
+from pathlib import Path
+import tempfile,subprocess,sys,json,os
+with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+    home=Path(tmp).resolve()
+    ssh=home/'.ssh'
+    ssh.mkdir(mode=0o700)
+    config=ssh/'slopmeister-remote.conf'
+    config.write_text('Host sample\n')
+    config.chmod(0o600)
+    helper=home/'ssh'
+    helper.write_text('''#!/bin/sh
+set -eu
+test "$1" = -F
+shift 2
+while [ "$1" = -o ]; do shift 2; done
+test "$#" = 3 && test "$1" = -- && test "$2" = sample && test "$3" = ".local/bin/slop remote-stdio" || exit 255
+echo called >> "$HOME/calls"
+exec "$EXE" remote-stdio
+''')
+    helper.chmod(0o700)
+    env=dict(PATH=str(home)+':'+os.environ['PATH'],HOME=str(home),EXE=sys.argv[1])
+    local=home/'.config/slop'
+    local.mkdir(mode=0o700,parents=True)
+    for name,text in [('host','sample'),('hosts.json','{"agent_hosts":{"hosts":{"sample":{}}}}'),('config.toml','[features]\nslots=true\n')]:
+        (local/name).write_text(text)
+        (local/name).chmod(0o600)
+    def run(*cmd):
+        p=subprocess.run([sys.argv[1],'--json',*cmd,'--host','sample'],cwd=home,env=env,capture_output=True,timeout=10)
+        return json.loads(p.stdout)
+    assert run('slot','status',str(home))['ok']
+    (local/'host').write_text('different')
+    assert not run('slot','status',str(home))['ok']
+    assert not run('claims','inspect','--workspace',str(home))['ok']
+    calls=(home/'calls').read_text()
+    assert len(calls.splitlines())==3
+    config.write_text('Host *\nHost sample\n')
+    assert not run('slot','status',str(home))['ok']
+    assert (home/'calls').read_text()==calls
+"###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

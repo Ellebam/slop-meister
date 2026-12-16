@@ -80,3 +80,48 @@ fn plot_owner_can_disable_and_overrides_are_ordered() {
     assert_eq!(a.sources["speed"], "host");
     assert_eq!(a.end_review, "disabled");
 }
+
+#[test]
+fn opencode_uses_native_default_or_provider_model_only_as_worker() {
+    let run = |settings: &str, available: fn(&str) -> bool| {
+        let mut r = Request::new("code");
+        r.worker = "opencode";
+        r.order = settings.parse().unwrap();
+        resolve(r, [None, None], available)
+    };
+    let default = run("", |_| true).unwrap();
+    assert_eq!(default.roles["worker"].tool, "opencode");
+    assert_eq!(default.roles["worker"].model, "");
+    assert_eq!(default.roles["support"].tool, "claude");
+    assert_eq!(default.roles["end_reviewer"].tool, "claude");
+    let explicit = run("worker.model='provider/model'", |_| true).unwrap();
+    assert_eq!(explicit.roles["worker"].model, "provider/model");
+    let mut r = Request::new("code");
+    r.worker = "opencode";
+    let pinned = resolve(
+        r,
+        [
+            None,
+            Some("[profile.default.worker]\nmodel='configured/model'"),
+        ],
+        |_| true,
+    )
+    .unwrap();
+    assert_eq!(pinned.roles["worker"].model, "configured/model");
+    for invalid in [
+        "support.tool='opencode'",
+        "support.tool='same'",
+        "end_reviewer.tool='opencode'",
+        "worker.model='model'",
+        "worker.model='provider/'",
+        "worker.model='-provider/model'",
+        "worker.tier='light'",
+    ] {
+        assert!(run(invalid, |_| true).is_err(), "{invalid}");
+    }
+    for missing in ["opencode", "claude"] {
+        let mut r = Request::new("code");
+        r.worker = "opencode";
+        assert!(resolve(r, [None, None], |t| t != missing).is_err());
+    }
+}

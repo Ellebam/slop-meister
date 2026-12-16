@@ -1,0 +1,340 @@
+use super::roles::*;
+use crate::clients::quote;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::Path,
+};
+pub type Files = BTreeMap<String, (Vec<u8>, u32)>;
+
+fn add(files: &mut Files, name: &str, bytes: impl Into<Vec<u8>>) {
+    files.insert(name.into(), (bytes.into(), 0o644));
+}
+
+fn copy(root: &Path, from: &Path, prefix: &str, files: &mut Files) -> Result<(), String> {
+    let meta = from
+        .symlink_metadata()
+        .map_err(|_| "missing skill payload")?;
+    if from.canonicalize().ok().as_deref() != Some(from) || !from.starts_with(root) {
+        return Err("unsafe skill path".into());
+    }
+    if meta.is_dir() {
+        for item in from.read_dir().map_err(|e| e.to_string())? {
+            let path = item.map_err(|e| e.to_string())?.path();
+            let name = path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .ok_or("invalid skill name")?;
+            copy(root, &path, &format!("{prefix}/{name}"), files)?;
+        }
+    } else if meta.is_file() {
+        files.insert(
+            prefix.into(),
+            (super::check::read(from)?, meta.mode() & 0o755),
+        );
+    } else {
+        return Err("invalid skill type".into());
+    }
+    Ok(())
+}
+
+fn agreement(mut text: String, s: &Value, plot: &toml::Table, home: &Path) -> String {
+    let (commit, ship) = if s["directory"] == true {
+        (DIRECTORY_COMMIT, DIRECTORY_SHIPPING)
+    } else if s["commit"] == "allow" {
+        (
+            ALLOW_COMMIT,
+            if s["shipping"] == "allow" {
+                ALLOW_SHIPPING
+            } else {
+                DENY_SHIPPING
+            },
+        )
+    } else {
+        (DENY_COMMIT, DENY_SHIPPING)
+    };
+    let acceptance = plot
+        .get("hypergrowth")
+        .and_then(|v| v.get("acceptance"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("proof");
+    let vault = quote(
+        &home
+            .join(".vault-git/bin/slopmeister-vault")
+            .to_string_lossy(),
+    );
+    let status = quote(&home.join(".vault-git/bin/vaultgit").to_string_lossy());
+    text.truncate(text.trim_end_matches('\n').len());
+    text.push_str(&format!("\n\n{commit}\n{ship}\nHypergrowth acceptance for this plot is {acceptance}, as the Hypergrowth rule of the plot-session skill defines it.\nUse {vault} commit for named vault commits.\nCheck a vault note before you edit it with {status} status --porcelain --untracked-files=all -- <path>.\n{TERMINAL_INPUT}\n"));
+    text.push_str(if s["unattended"] == true {
+        BYPASS
+    } else {
+        SINGLE_COMMANDS
+    });
+    if let Some(name) = s["proof_owner"]["name"].as_str() {
+        text.push('\n');
+        text.push_str(&PROOF.replace("{name}", name));
+    }
+    for (key, extra) in [
+        ("weekly_update", WEEKLY),
+        ("weekly_housekeeping", HOUSEKEEPING),
+    ] {
+        if s[key] == true {
+            text.push('\n');
+            text.push_str(extra);
+        }
+    }
+    text.push('\n');
+    text
+}
+
+pub(super) fn agreements(
+    dist: &Path,
+    s: &Value,
+    plot: &toml::Table,
+    home: &Path,
+) -> Result<Files, String> {
+    let key = s["plot"]
+        .as_str()
+        .filter(|v| crate::plots::name(v))
+        .ok_or("invalid plot")?;
+    let read = |file: &str| {
+        String::from_utf8(super::check::read(&dist.join(file))?)
+            .map_err(|_| String::from("invalid rendered text"))
+    };
+    let mut names = BTreeSet::new();
+    let mut varied = BTreeSet::new();
+    let manifest = read("manifest.tsv")?;
+    for line in manifest.lines() {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let name = match fields.as_slice() {
+            ["skill", name, _] => *name,
+            ["target-skill", name, target] if *target == key => {
+                let name = name
+                    .strip_prefix(&format!("{key}/"))
+                    .ok_or("invalid target skill")?;
+                varied.insert(name);
+                name
+            }
+            _ => continue,
+        };
+        if !crate::plots::name(name) {
+            return Err("unsafe skill name".into());
+        }
+        names.insert(name);
+    }
+    if names.is_empty() {
+        return Err("empty skill tree".into());
+    }
+    let mut files = Files::new();
+    for (tool, dir, entry) in [
+        ("claude", ".claude", "CLAUDE.md"),
+        ("codex", ".agents", "AGENTS.md"),
+    ] {
+        add(
+            &mut files,
+            entry,
+            agreement(read(&format!("{tool}/plots/{key}.md"))?, s, plot, home),
+        );
+        for name in &names {
+            let mut root = dist.join(tool);
+            if varied.contains(name) {
+                root = root.join("targets").join(key);
+            }
+            let src = root.join("skills").join(name);
+            if !src.join("SKILL.md").is_file() {
+                return Err("incomplete skill".into());
+            }
+            copy(dist, &src, &format!("{dir}/skills/{name}"), &mut files)?;
+        }
+    }
+    let body =
+        std::str::from_utf8(&files["AGENTS.md"].0).map_err(|_| "invalid agent instructions")?;
+    if s["tool"] == "agy" && body.len() > 36_000 {
+        return Err("agreement exceeds agy instruction limit".into());
+    }
+    if body.len() > 24_000 {
+        let end = body.floor_char_boundary(23_500);
+        let start = body[..end]
+            .rfind('\n')
+            .filter(|p| *p >= 21_500)
+            .map_or(end, |p| p + 1);
+        let continuation = format!("# Agreement (continued)\n{}", &body[start..]);
+        add(&mut files, ".agents/AGENTS.md", continuation);
+    }
+    Ok(files)
+}
+
+pub(crate) fn rules(dist: &Path) -> Result<String, String> {
+    let file = dist.join("permissions.toml");
+    if file
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(slop_policy::rules::SOURCE.into());
+    }
+    String::from_utf8(super::read(&file)?).map_err(|_| "invalid workspace permissions".into())
+}
+
+pub fn build(
+    dist: &Path,
+    binary: &Path,
+    ws: &Path,
+    s: &Value,
+    plot: &toml::Table,
+    home: &Path,
+) -> Result<Files, String> {
+    let read = |file: &str| {
+        String::from_utf8(super::check::read(&dist.join(file))?)
+            .map_err(|_| String::from("invalid rendered text"))
+    };
+    let mut files = agreements(dist, s, plot, home)?;
+    let mut settings: Value = serde_json::from_str(&read("claude/settings.json")?)
+        .map_err(|_| "invalid Claude settings")?;
+    let command = quote(binary.to_str().ok_or("invalid release path")?);
+    let mut hooks = settings["hooks"].take();
+    for groups in hooks
+        .as_object_mut()
+        .ok_or("missing Claude hooks")?
+        .values_mut()
+    {
+        for group in groups.as_array_mut().ok_or("invalid hook groups")? {
+            for hook in group["hooks"].as_array_mut().ok_or("invalid hooks")? {
+                if let Some(text) = hook["command"].as_str().map(str::to_owned) {
+                    if text.contains("slopmeister-prompt notice")
+                        || text.contains("slop hook notice")
+                    {
+                        hook["timeout"] = json!(300);
+                    }
+                    hook["command"] = json!(
+                        text.replace(
+                            "~/.local/bin/slopmeister-prompt",
+                            &format!("{command} hook")
+                        )
+                        .replace("~/.local/bin/slop hook", &format!("{command} hook"))
+                    );
+                }
+            }
+        }
+    }
+    let guard = slop_policy::hooks::CODEX_GUARD.replace("\"$HOME/.local/bin/slop\"", &command);
+    let native = json!({"hooks":{"PreToolUse":[{"matcher":"^(apply_patch|Bash)$","hooks":[{"type":"command","command":guard,"timeout":30}]}],"PermissionRequest":[{"hooks":[{"type":"command","command":format!("{command} hook notice"),"timeout":300}]}]}});
+    add(&mut files, ".codex/hooks.json", format!("{native}\n"));
+    let mut perms = settings
+        .as_object_mut()
+        .ok_or("missing settings")?
+        .remove("permissions")
+        .ok_or("missing permission rules")?;
+    let source = rules(dist)?;
+    super::permissions::apply(&mut files, &mut perms, ws, s, &source)?;
+    let mut writable = s["grants"].as_array().ok_or("missing grants")?.clone();
+    writable.push(json!(ws.join(".slopmeister-tmp")));
+    perms["additionalDirectories"] = json!(writable);
+    perms["deny"]
+        .as_array_mut()
+        .ok_or("missing deny rules")?
+        .push(json!("Edit(~/.local/state/slop/**)"));
+    let mut excludes = vec![];
+    for path in std::iter::once(&json!(ws)).chain(&writable) {
+        let dir = path.as_str().ok_or("invalid writable path")?;
+        perms["allow"]
+            .as_array_mut()
+            .ok_or("missing allow rules")?
+            .push(json!(format!("Edit(/{dir}/**)")));
+        excludes.push(format!("{dir}/**"));
+    }
+    settings["claudeMdExcludes"] = json!(excludes);
+    let mut mode = settings
+        .as_object_mut()
+        .unwrap()
+        .remove("autoMode")
+        .unwrap_or(json!({}));
+    let name = if s["proof_owner"].is_object() {
+        "soft_deny"
+    } else {
+        "allow"
+    };
+    if mode[name].is_null() {
+        mode[name] = json!(["$defaults"]);
+    }
+    let rules = mode[name].as_array_mut().ok_or("invalid autoMode rules")?;
+    rules.push(json!(if name == "allow" {
+        PROOF_OWNER_EXCEPTION
+    } else {
+        PROOF_SOFT_DENY
+    }));
+    if s["weekly_housekeeping"] == true {
+        rules.push(json!(HOUSEKEEPING_EXCEPTION));
+    }
+    let access =
+        json!({"permissions":perms,"hooks":hooks,"sandbox":{"enabled":false},"autoMode":mode});
+    settings["hooks"] = json!({"SessionStart":[{"matcher":"resume","hooks":[{"type":"command","command":format!("{command} account stop"),"timeout":60}]}]});
+    add(
+        &mut files,
+        ".claude/access-settings.json",
+        format!("{access}\n"),
+    );
+    add(
+        &mut files,
+        ".claude/settings.json",
+        format!("{settings:#}\n"),
+    );
+    let roots = writable
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut codex = format!(
+        "project_root_markers = [\"AGENTS.md\"]\nproject_doc_fallback_filenames = []\nproject_doc_max_bytes = 65536\n[sandbox_workspace_write]\nwritable_roots = [{roots}]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n"
+    );
+    if let Some(servers) = plot["target"].get("mcp_servers").and_then(|v| v.as_table()) {
+        add(
+            &mut files,
+            ".claude/plot-mcp.json",
+            format!("{}\n", json!({"mcpServers":servers})),
+        );
+        for (name, row) in servers {
+            codex.push_str(&format!(
+                "\n[mcp_servers.{name}]\ncommand={}\nargs={}\n",
+                json!(row["command"]),
+                json!(row["args"])
+            ));
+        }
+    }
+    super::actions::apply(&mut files, &mut codex, s, binary, home, &source)?;
+    add(&mut files, ".codex/config.toml", codex);
+    Ok(files)
+}
+
+pub fn write(ws: &Path, files: &Files) -> Result<(), String> {
+    for root in super::ROOTS {
+        if ws.join(root).symlink_metadata().is_ok() {
+            return Err("configuration already exists".into());
+        }
+    }
+    for path in super::REQUIRED {
+        fs::create_dir_all(ws.join(path)).map_err(|e| e.to_string())?;
+    }
+    for (name, (bytes, mode)) in files {
+        let path = ws.join(name);
+        let parent = path.parent().unwrap();
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        if parent.canonicalize().ok().as_deref() != Some(parent) {
+            return Err("unsafe workspace directory".into());
+        }
+        let mut f = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(*mode)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        f.write_all(bytes)
+            .and_then(|_| f.set_permissions(fs::Permissions::from_mode(*mode)))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

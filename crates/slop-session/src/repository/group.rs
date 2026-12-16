@@ -1,0 +1,323 @@
+use super::{git, registered, roots};
+use crate::{
+    api::Renderer,
+    launch::{
+        Options,
+        pin::{self, Pin},
+    },
+    plots, workspace,
+};
+use clap::ArgMatches;
+use serde_json::{Value, json};
+use slop_core::api::{lock::Lock, state};
+use slop_spine::profile::Resolved;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+const STORAGE: &str = ".slopmeister-repos";
+
+fn checkout(path: &str) -> Result<PathBuf, String> {
+    let repo = if let Some(part) = path.strip_prefix("~/") {
+        Path::new(&std::env::var_os("HOME").ok_or("missing home")?).join(part)
+    } else {
+        PathBuf::from(path)
+    };
+    let repo = repo.canonicalize().map_err(|_| "missing checkout")?;
+    if repo.join(".git").is_symlink() || common(&repo)? != repo.join(".git") {
+        return Err("name the main checkout".into());
+    }
+    Ok(repo)
+}
+fn common(ws: &Path) -> Result<PathBuf, String> {
+    git(
+        ws,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map(PathBuf::from)
+}
+
+fn push(repo: &Path, branch: &str) -> Result<String, String> {
+    if branch.starts_with('-')
+        || branch.chars().any(char::is_control)
+        || matches!(branch, "main" | "HEAD")
+    {
+        return Err("unsafe push branch".into());
+    }
+    git(repo, &["check-ref-format", &format!("refs/heads/{branch}")])?;
+    Ok(branch.into())
+}
+pub(crate) struct Plan {
+    pub push: String,
+    pub companions: Vec<Member>,
+}
+pub(crate) struct Member {
+    repo: PathBuf,
+    path: PathBuf,
+    roots: Vec<String>,
+    push: String,
+}
+impl Member {
+    fn new(ws: &Path, repo: PathBuf, name: &str, branch: &str) -> Result<Self, String> {
+        let base = repo
+            .file_name()
+            .and_then(|v| v.to_str())
+            .filter(|v| !v.starts_with('.') && !v.chars().any(char::is_control))
+            .ok_or("invalid checkout name")?;
+        let path = ws.join(STORAGE).join(base);
+        if path.parent().unwrap().is_symlink()
+            || path.symlink_metadata().is_ok()
+            || !git(&repo, &["for-each-ref", &format!("refs/heads/{name}")])?.is_empty()
+        {
+            return Err("repository destination or task branch exists".into());
+        }
+        Ok(Self {
+            roots: roots(&repo)?,
+            push: push(&repo, branch)?,
+            repo,
+            path,
+        })
+    }
+}
+pub(crate) fn plan(
+    o: &Options,
+    repo: Option<&Path>,
+    ws: &Path,
+    reuse: bool,
+) -> Result<Plan, String> {
+    let mut result = Plan {
+        push: o.name.clone(),
+        companions: Vec::new(),
+    };
+    if !o.has("repository") && !o.has("push-branch") {
+        return Ok(result);
+    }
+    let primary = repo.ok_or("companions require a repository")?;
+    if reuse && (o.has("repository") || o.has("abandon")) {
+        return Err("companions require a new launch".into());
+    }
+    let mut branches = BTreeMap::new();
+    for pair in o.all("push-branch").as_chunks::<2>().0 {
+        let repo = checkout(&pair[0])?;
+        if branches
+            .insert(repo.clone(), push(&repo, &pair[1])?)
+            .is_some()
+        {
+            return Err("duplicate push target".into());
+        }
+    }
+    if let Some(branch) = branches.remove(primary) {
+        result.push = branch;
+    }
+    let mut names = BTreeSet::new();
+    for value in o.all("repository") {
+        let repo = checkout(value)?;
+        if repo == primary || !names.insert(repo.file_name().unwrap().to_owned()) {
+            return Err("duplicate repository or companion name".into());
+        }
+        let branch = branches.remove(&repo).unwrap_or_else(|| o.name.clone());
+        result
+            .companions
+            .push(Member::new(ws, repo, &o.name, &branch)?);
+    }
+    if !branches.is_empty() {
+        return Err("push branch outside this session".into());
+    }
+    Ok(result)
+}
+
+fn record(ws: &Path, s: &Value) -> Result<Value, String> {
+    let common = common(ws)?;
+    let repo = common.parent().ok_or("missing repository")?;
+    let name = s["task"]
+        .as_str()
+        .or_else(|| ws.file_name()?.to_str())
+        .ok_or("missing task")?;
+    registered(repo, ws, name)?;
+    Ok(
+        json!({"worktree":ws,"repository":repo,"common":common,"branch":name,"commit":s["commit"],"shipping":s["shipping"],"plot":s["plot"],"status":"ready"}),
+    )
+}
+
+pub(crate) fn members(ws: &Path, s: &Value) -> Result<Vec<Value>, String> {
+    if s["directory"] == true || !s["session"].is_null() {
+        return Err("expected primary worktree".into());
+    }
+    let first = record(ws, s)?;
+    if s["repositories"].is_null() {
+        return Ok(vec![first]);
+    }
+    let rows = s["repositories"]
+        .as_array()
+        .ok_or("invalid repository inventory")?;
+    if rows.first() != Some(&first) {
+        return Err("primary repository changed".into());
+    }
+    let mut seen = BTreeSet::from([first["common"].to_string()]);
+    for row in &rows[1..] {
+        let path = Path::new(row["worktree"].as_str().ok_or("invalid member")?);
+        if path.parent() != Some(&ws.join(STORAGE))
+            || path.canonicalize().ok().as_deref() != Some(path)
+            || !seen.insert(row["common"].to_string())
+        {
+            return Err("duplicate or foreign repository".into());
+        }
+        let state = workspace::verify(path)?;
+        if state["session"] != json!(ws)
+            || record(path, &state)? != *row
+            || ["plot", "commit", "shipping", "branch"]
+                .iter()
+                .any(|k| row[k] != first[k])
+        {
+            return Err("companion changed".into());
+        }
+    }
+    Ok(rows.clone())
+}
+
+pub(crate) fn bind(
+    ws: &Path,
+    dir: &Path,
+    s: &mut Value,
+    roots: &[String],
+    push: &str,
+) -> Result<(), String> {
+    s["baseline"] = git(ws, &["rev-parse", "HEAD"])?.into();
+    let remote = if git(ws, &["remote"])?.lines().any(|r| r == "origin") {
+        git(ws, &["remote", "get-url", "--push", "--all", "origin"])?
+    } else {
+        String::new()
+    };
+    if remote.chars().any(char::is_control)
+        || remote.split_once("://").is_some_and(|(scheme, rest)| {
+            scheme != "ssh" && rest.split('/').next().is_some_and(|h| h.contains('@'))
+        })
+    {
+        return Err("ambiguous or credential-bearing origin".into());
+    }
+    s["ship_target"] = json!({"branch":s["task"],"push":push,"remote":remote});
+    s["exclude_sha256"] = super::isolate(ws, dir, roots)?.into();
+    Ok(())
+}
+
+pub(crate) struct Delivery<'a> {
+    pub pin: &'a Pin,
+    pub settings: &'a Resolved,
+    pub dist: &'a Path,
+    pub plot: &'a toml::Table,
+    pub home: &'a Path,
+}
+impl Delivery<'_> {
+    pub fn attach(&self, ws: &Path, s: &mut Value, member: Member) -> Result<(), String> {
+        if s["repository_add"] != true || !s["session"].is_null() {
+            return Err("repository add disabled".into());
+        }
+        let mut rows = members(ws, s)?;
+        if rows
+            .iter()
+            .any(|row| row["repository"] == json!(member.repo))
+        {
+            return Err("duplicate checkout".into());
+        }
+        let task = s["task"].as_str().ok_or("missing task")?.to_owned();
+        let mut child = s.clone();
+        let map = child.as_object_mut().ok_or("invalid launch")?;
+        for key in ["repositories", "snapshot_sha256", "helper_sha256"] {
+            map.remove(key);
+        }
+        let path = &member.path;
+        child["session"] = json!(ws);
+        child["worktree"] = json!(path);
+        child["repository_add"] = false.into();
+        child["allocation"] = Value::Null;
+        let payload = workspace::payload::build(
+            self.dist,
+            &self.pin.binary,
+            path,
+            &child,
+            self.plot,
+            self.home,
+        )?;
+        pin::ensure(&ws.join(STORAGE))?;
+        super::checkout_worktree(&member.repo, path, &task, &member.roots)?;
+        let dir = workspace::location(path)?;
+        pin::ensure(&dir)?;
+        pin::ensure(&path.join(".slopmeister-tmp"))?;
+        bind(path, &dir, &mut child, &member.roots, &member.push)?;
+        workspace::payload::write(path, &payload)?;
+        child["roots"] = json!(member.roots);
+        child["files"] = workspace::files(
+            path,
+            &member.roots.iter().map(String::as_str).collect::<Vec<_>>(),
+        )?;
+        child["spine_digest"] = slop_spine::lock::pin(&dir, self.settings)?.into();
+        state::save(&dir.join("state.json"), &child).map_err(|_| "cannot persist companion")?;
+        self.pin.record(path)?;
+        workspace::verify(path)?;
+        rows.push(record(path, &child)?);
+        s["repositories"] = json!(rows);
+        state::save(&workspace::location(ws)?.join("state.json"), s)
+            .map_err(|_| "cannot persist membership")?;
+        Ok(())
+    }
+}
+
+pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Value, String> {
+    let arg = |k: &str| m.get_one::<String>(k).map(String::as_str);
+    let ws = Path::new(arg("workspace").ok_or("missing workspace")?)
+        .canonicalize()
+        .map_err(|_| "missing workspace")?;
+    let mut s = workspace::verify(&ws)?;
+    if action == "status" {
+        return Ok(json!({"repositories":members(&ws,&s)?}));
+    }
+    let task = s["task"]
+        .as_str()
+        .filter(|n| Some(*n) == ws.file_name().and_then(|v| v.to_str()))
+        .ok_or("expected pinned primary")?;
+    let paths = workspace::home()?;
+    let pin = Pin::select(Some(&s["release"]))?;
+    let _guard = Lock::acquire(&paths.state().join("launch-locks").join(task))
+        .map_err(|_| "busy workspace")?;
+    if workspace::verify(&ws)? != s {
+        return Err("session changed".into());
+    }
+    let repo = checkout(arg("repo").ok_or("missing repo")?)?;
+    let member = Member::new(&ws, repo, task, arg("push-branch").unwrap_or(task))?;
+    let settings = toml::from_str(
+        &std::fs::read_to_string(workspace::location(&ws)?.join("spine.lock.toml"))
+            .map_err(|_| "missing settings")?,
+    )
+    .map_err(|_| "invalid settings")?;
+    let dist = render(&paths, &pin.release).map_err(|_| "workspace render failed")?;
+    let plot = plots::load(&dist.join("plots"))?
+        .remove(s["plot"].as_str().ok_or("missing plot")?)
+        .ok_or("unknown plot")?;
+    let target = &plot["target"];
+    if target["repository"]["commit"].as_str() != s["commit"].as_str()
+        || (s["proof_owner"].is_null()
+            && target["repository"]
+                .get("shipping")
+                .and_then(|v| v.as_str())
+                .unwrap_or("deny")
+                != s["shipping"])
+        || target
+            .get("service_actions")
+            .map(|v| json!(v))
+            .unwrap_or(json!([]))
+            != s["service_actions"]
+    {
+        return Err("plot permissions changed".into());
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
+    Delivery {
+        pin: &pin,
+        settings: &settings,
+        dist: &dist,
+        plot: &plot,
+        home: &home,
+    }
+    .attach(&ws, &mut s, member)?;
+    Ok(json!({"repositories":s["repositories"]}))
+}

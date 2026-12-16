@@ -246,12 +246,42 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
         if key != "end_reviewer" && role.enabled == Some(false) {
             return Err(format!("cannot disable {key}"));
         }
-        let tool = match role.tool.as_deref().unwrap_or("same") {
+        let fallback = if key == "support" && req.worker == "opencode" {
+            "other"
+        } else {
+            "same"
+        };
+        let tool = match role.tool.as_deref().unwrap_or(fallback) {
             "same" => req.worker,
             "other" if req.worker == "claude" => "codex",
             "other" => "claude",
             tool => tool,
         };
+        if key == "worker" && tool == "opencode" && req.worker == tool && has(tool) {
+            if role.tier.as_deref() != Some("kind") || role.effort.is_some() {
+                return Err("OpenCode worker does not support tiers or effort".into());
+            }
+            if let Some(model) = &role.model
+                && (model.starts_with('-')
+                    || model.chars().any(|c| c.is_control() || c.is_whitespace())
+                    || !model
+                        .split_once('/')
+                        .is_some_and(|(provider, name)| !provider.is_empty() && !name.is_empty()))
+            {
+                return Err("OpenCode needs provider/model".into());
+            }
+            // Omit --model to keep OpenCode's own configured default.
+            roles.insert(
+                key.into(),
+                Choice {
+                    tool: tool.into(),
+                    tier: String::new(),
+                    effort: String::new(),
+                    model: role.model.clone().unwrap_or_default(),
+                },
+            );
+            continue;
+        }
         if !matches!(tool, "claude" | "codex" | "agy") || !has(tool) {
             return Err(format!("{key} tool {tool} unavailable"));
         }
