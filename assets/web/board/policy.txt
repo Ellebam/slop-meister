@@ -1,0 +1,1 @@
+default-src 'none'; script-src 'sha256-7Z3KA1/KXGPzcnRSjQthqnWzb7SsUkk7pdk0KcJA0NY='; style-src 'sha256-uYrGjlY+JOXiUYesMOFrEiXeafZYTEDvaTv4cAT3vWs='; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'

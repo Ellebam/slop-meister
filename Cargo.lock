@@ -914,6 +914,7 @@ dependencies = [
  "slop-session",
  "slop-setup",
  "slop-spine",
+ "slop-testkit",
  "slop-tools",
  "slop-transcripts",
 ]
@@ -975,11 +976,21 @@ name = "slop-serve"
 version = "1.0.0"
 dependencies = [
  "axum",
+ "base64",
+ "clap",
  "flate2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "regex",
  "rusqlite",
+ "rustix",
+ "serde_json",
+ "serde_urlencoded",
  "sha2",
  "slop-core",
  "slop-transcripts",
+ "tempfile",
  "tokio",
 ]
 
@@ -1039,6 +1050,10 @@ dependencies = [
 name = "slop-tools"
 version = "1.0.0"
 dependencies = [
+ "clap",
+ "regex",
+ "rustix",
+ "serde_json",
  "slop-core",
  "slop-secrets",
 ]
@@ -1169,6 +1184,7 @@ version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
+ "bytes",
  "libc",
  "mio",
  "pin-project-lite",

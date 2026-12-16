@@ -1,0 +1,249 @@
+use super::{Result, field, post::text};
+use serde_json::{Value, json};
+
+pub(crate) fn valid(s: &str, pattern: &str) -> bool {
+    regex::Regex::new(&format!(r"\A(?:{pattern})\z"))
+        .unwrap()
+        .is_match(s)
+}
+pub(crate) fn owner(run: &str, env: &str) -> Result<()> {
+    if !valid(run, "run_[0-9a-f]{6,40}|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+        || (!env.is_empty() && !valid(env, "[a-z0-9][a-z0-9-]{0,31}"))
+    {
+        return Err("invalid owner".into());
+    }
+    Ok(())
+}
+
+// Match Python splitlines() for both single-line fields and GitLab quick actions.
+const BREAKS: [char; 10] = [
+    '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
+fn line(s: &str, limit: usize) -> bool {
+    text(s, limit, true).is_ok_and(|v| v == s) && !s.contains(BREAKS)
+}
+fn target(key: &str, value: &Value) -> bool {
+    if key == "pull_request" {
+        return value
+            .as_u64()
+            .is_some_and(|n| (1..=1_000_000_000).contains(&n));
+    }
+    let Some(s) = value.as_str() else {
+        return false;
+    };
+    match key {
+        "head" | "base" | "tree" => valid(s, "[a-f0-9]{40}|[a-f0-9]{64}"),
+        "branch" => {
+            valid(s, "[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
+                && !s.contains("..")
+                && !s.contains("//")
+                && !s.ends_with(".lock")
+                && !s.ends_with(['.', '/'])
+        }
+        "directory" | "body_file" => {
+            s.starts_with('/')
+                && s.len() <= 1024
+                && !s.chars().any(char::is_control)
+                && !s[1..].split('/').any(|p| matches!(p, "" | "." | ".."))
+        }
+        "forge" => matches!(s, "github" | "gitlab"),
+        "repository" => {
+            valid(
+                s,
+                "[a-z0-9][a-z0-9.-]{0,252}(?::[0-9]{1,5})?(?:/[A-Za-z0-9_.-]{1,100}){2,20}",
+            ) && !s.split('/').any(|x| matches!(x, "." | ".."))
+        }
+        "remote" => valid(
+            s,
+            "(?:https://|ssh://[A-Za-z0-9._-]{1,64}@)[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[A-Za-z0-9._~/-]{1,400}|[A-Za-z0-9._-]{1,64}@[a-z0-9.-]{1,253}:[A-Za-z0-9._~/-]{1,400}",
+        ),
+        "updated_at" => valid(
+            s,
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z",
+        ),
+        "title" => line(s, 256),
+        _ => false,
+    }
+}
+
+fn quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&c))
+    {
+        s.into()
+    } else {
+        format!("'{}'", s.replace('\'', "'\"'\"'"))
+    }
+}
+
+fn display(kind: &str, t: &Value, body: &str) -> Result<String> {
+    let get = |k| field(t, k);
+    if kind == "commit" {
+        return Ok(format!(
+            "git -C {} commit --message {}",
+            quote(get("directory")?),
+            quote(body)
+        ));
+    }
+    if kind == "push" {
+        let dir = get("directory")?;
+        return Ok(format!(
+            "python3 {} --push-only --cwd {}",
+            quote(&format!("{dir}/.claude/skills/deliver/scripts/deliver.py")),
+            quote(dir)
+        ));
+    }
+    let repo = get("repository")?;
+    let n = &t["pull_request"];
+    let command = match (get("forge")?, kind) {
+        ("github", "merge") => format!(
+            "gh pr merge {n} --repo {repo} --merge --match-head-commit {}",
+            get("head")?
+        ),
+        ("github", "pr-update") => format!(
+            "gh pr edit {n} --repo {repo} --title {} --body-file {}",
+            quote(get("title")?),
+            quote(get("body_file")?)
+        ),
+        ("github", _) => format!(
+            "gh pr comment {n} --repo {repo} --body-file {}",
+            quote(get("body_file")?)
+        ),
+        (_, "merge") => format!(
+            "glab mr merge {n} --repo https://{repo} --sha {} --auto-merge=false --yes",
+            get("head")?
+        ),
+        (_, "pr-update") => format!(
+            "glab mr update {n} --repo https://{repo} --title {} --description-file {} --yes",
+            quote(get("title")?),
+            quote(get("body_file")?)
+        ),
+        _ => format!(
+            "glab mr note create {n} --repo https://{repo} --message {}",
+            quote(body)
+        ),
+    };
+    Ok(command)
+}
+
+pub(super) fn normalize(a: Value) -> Result<Value> {
+    let kind = field(&a, "kind")?;
+    if a.as_object()
+        .unwrap()
+        .keys()
+        .any(|k| !matches!(k.as_str(), "target" | "text" | "kind"))
+    {
+        return Err("extra field".into());
+    }
+    let keys = match kind {
+        "commit" => "directory branch head tree",
+        "push" => "directory remote branch head",
+        "merge" => "forge repository pull_request branch head base",
+        "pr-update" => "forge repository pull_request updated_at title body_file",
+        "pr-comment" => "forge repository pull_request body_file",
+        _ => return Err("unknown action".into()),
+    };
+    let t = &a["target"];
+    if t.as_object().ok_or("target")?.len() != keys.split_whitespace().count()
+        || !keys.split_whitespace().all(|k| target(k, &t[k]))
+        || (t["forge"] == "github" && field(t, "repository")?.matches('/').count() != 2)
+    {
+        return Err("invalid target".into());
+    }
+    let body = match a.get("text") {
+        None => "",
+        Some(v) => v.as_str().ok_or("text")?,
+    };
+    text(body, 4000, kind == "pr-comment")?;
+    if (kind == "commit" && !line(body, 4000))
+        || (matches!(kind, "merge" | "push") && !body.is_empty())
+        || (t["forge"] == "gitlab" && body.split(BREAKS).any(|s| s.trim_start().starts_with('/')))
+    {
+        return Err("invalid action text".into());
+    }
+    Ok(json!({"kind":kind,"target":t,"text":body,"command":display(kind,t,body)?}))
+}
+
+pub(super) fn checked(q: &Value, a: Value, take: bool, expect: Option<&Value>) -> Result<Value> {
+    let all = q["approve_all"] == true;
+    let list = q["actions"].as_array();
+    if let Some(e) = expect {
+        let n = list.ok_or("not an action")?.len();
+        if if all {
+            !e.as_array()
+                .is_some_and(|v| v.len() == n && v.iter().all(|x| x.is_null() || x.is_object()))
+        } else {
+            !e.is_object()
+        } {
+            return Err("bad expectation".into());
+        }
+    } else if all && take {
+        return Err("missing expectations".into());
+    }
+    if a["type"] != "action" {
+        return Ok(a);
+    }
+    let mut result = json!({"type":"action","note":a["note"],"matched":null});
+    if all {
+        result["matched"] = json!([]);
+        result["refused"] = json!([])
+    }
+    let Some(e) = expect.filter(|_| take) else {
+        result["reason"] = json!("an action answer approves only through pickup --once --expect");
+        return Ok(result);
+    };
+    let Some(source @ ("mac" | "phone" | "local")) = a["source"].as_str() else {
+        result["reason"] = json!("the answer has no verified phone, Mac or local source");
+        return Ok(result);
+    };
+    if a["value"].is_null() && a["all"] != true {
+        result["reason"] = json!("no action button was pressed");
+        return Ok(result);
+    }
+    if a["all"] == true && !all {
+        return Err("unexpected batch".into());
+    }
+    let list = list.ok_or("actions")?;
+    let mut found = false;
+    for (i, item) in list.iter().enumerate() {
+        if a["all"] != true && a["value"] != i + 1 {
+            continue;
+        }
+        let entry = if all { &e[i] } else { e };
+        found = true;
+        let refusal = if source == "local" && item["kind"] == "merge" {
+            Some("A merge button counts only from the operator's phone or Mac.")
+        } else if entry.is_null() {
+            Some("the pressed action has no fresh read")
+        } else if entry["kind"] != item["kind"]
+            || entry["target"] != item["target"]
+            || entry.get("text").unwrap_or(&json!("")) != &item["text"]
+        {
+            Some("the pressed action differs from the fresh read")
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            if all {
+                result["refused"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"action":i+1, "reason":reason}));
+            } else {
+                result["reason"] = json!(reason);
+            }
+        } else if all {
+            let mut action = item.clone();
+            action["action"] = json!(i + 1);
+            result["matched"].as_array_mut().unwrap().push(action);
+        } else {
+            result["matched"] = item.clone()
+        }
+    }
+    if !found {
+        return Err("no action".into());
+    }
+    Ok(result)
+}

@@ -17,6 +17,10 @@ fn add(
         *parent = next;
     }
     let help = match (parent.get_name(), name) {
+        ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
+        ("serve", "board-request") => Some("Relay one Board request"),
+        ("serve", "board-notify") => Some("Deliver pending Board notices"),
+        ("serve", "grove") => Some("Serve published Grove pages on loopback"),
         ("op", _) => Some("Use the configured 1Password route"),
         ("action", "jira-read" | "asc-read" | "confluence-read") => {
             Some("Run a selected service read")
@@ -82,7 +86,19 @@ fn main() -> ExitCode {
                 "hook"
             },
         ),
-        Some("decision-board" | "grove") => return ExitCode::from(78),
+        Some(alias @ ("decision-board" | "grove")) => {
+            let path: &[&str] = match (alias, args.get(1).and_then(|s| s.to_str())) {
+                ("decision-board", Some("request")) => &["serve", "board-request"],
+                ("decision-board", Some("serve")) => &["serve", "board"],
+                ("decision-board", Some("serve-local")) => &["serve", "board", "--local"],
+                ("decision-board", Some("notify" | "sender")) => &["serve", "board-notify"],
+                ("grove", Some("receive")) => &["bloom", "receive"],
+                ("grove", Some("cleanup")) => &["bloom", "cleanup"],
+                _ => return ExitCode::from(2),
+            };
+            args.splice(1..2, path.iter().map(OsString::from));
+            None
+        }
         _ => None,
     };
     if let Some(name) = alias {
@@ -118,8 +134,11 @@ fn main() -> ExitCode {
     if path == ["remote-stdio"] {
         return remote::dispatch();
     }
-    if path[0] == "serve" {
-        std::hint::black_box(slop_serve::api::WEB);
+    if let Some(code) = slop_serve::api::run(&path, matches) {
+        return code;
+    }
+    if let Some(code) = slop_tools::api::run(&path, matches) {
+        return code;
     }
     if let Some(code) = slop_spine::api::run(&path, matches) {
         return code;
