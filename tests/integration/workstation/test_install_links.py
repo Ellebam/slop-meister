@@ -172,6 +172,7 @@ def test_the_guide_names_every_entry_the_doctor_requires(tmp_path):
     named = _expand(
         {word for command in commands for word in command.split()}
         | set(re.findall(r"`([^`]+)`", rows))
+        | set(re.findall(r"select `([^`\n]+)` instead", guide))
     )
     _, _, optional = host.home_setup(tmp_path)
     # docs/orca.md owns Orca's managed settings entry.

@@ -126,12 +126,31 @@ while not Path({str(marker)!r}).exists(): time.sleep(0.01)
 
 def test_deadline_keeps_partial_writes_and_releases_the_lock(tmp_path):
     note = tmp_path / "note"
+    ready = tmp_path / "ready"
     argv, git = command(
         tmp_path,
-        f"from pathlib import Path\nimport time\n"
-        f"Path({str(note)!r}).write_text('retain')\ntime.sleep(30)\n",
+        f"""from pathlib import Path
+import time
+Path({str(note)!r}).write_text('retain')
+Path({str(ready)!r}).touch()
+time.sleep(30)
+""",
     )
+    synchronized = f"""from pathlib import Path
+watch = lease.watch
+def after_write(process, seconds, cancelled):
+    deadline = lease.time.monotonic() + 5
+    while not Path({str(ready)!r}).exists():
+        if lease.exit_status(process) is not None or lease.time.monotonic() >= deadline:
+            raise RuntimeError('writer did not signal its first write')
+        lease.time.sleep(0.01)
+    assert seconds == 0.2, seconds
+    return watch(process, seconds, cancelled)
+lease.watch = after_write
+raise SystemExit(lease.main())
+"""
+    argv[2] = LOAD.replace("raise SystemExit(lease.main())", synchronized)
     argv.insert(argv.index("--"), "--command-timeout=0.2")
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=5)
-    assert result.returncode == 124 and "timed out" in result.stderr
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 124 and "timed out" in result.stderr, result.stderr
     assert note.read_text() == "retain" and not busy(git)

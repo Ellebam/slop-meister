@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import pty
 import select
-import shlex
 import signal
 import subprocess
 import sys
@@ -16,6 +15,7 @@ from tests.integration.vault.test_transaction_lifecycle import LOAD, busy, comma
 from tests.support.repos import GIT_ENV
 
 pytestmark = pytest.mark.xdist_group("vault-transactions")
+SHELL_PROMPT = "SHELL_READY> "
 
 TERMINAL_SETUP = """import os, time
 foreground = lease.foreground
@@ -34,9 +34,9 @@ raise SystemExit(code)
 """
 
 
-def read_until(fd: int, marker: bytes) -> bytes:
+def read_until(fd: int, marker: bytes | None) -> bytes:
     deadline, output = time.monotonic() + 5, b""
-    while marker not in output and time.monotonic() < deadline:
+    while time.monotonic() < deadline and (marker is None or marker not in output):
         if select.select([fd], [], [], 0.05)[0]:
             try:
                 chunk = os.read(fd, 4096)
@@ -45,7 +45,7 @@ def read_until(fd: int, marker: bytes) -> bytes:
             if not chunk:
                 break
             output += chunk
-    assert marker in output, output.decode(errors="replace")
+    assert marker is None or marker in output, output.decode(errors="replace")
     return output
 
 
@@ -90,6 +90,7 @@ def terminal_process(argv: list[str]) -> tuple[subprocess.Popen, int]:
                 "HISTFILE": os.devnull,
                 "INPUTRC": os.devnull,
                 "PROMPT_COMMAND": "",
+                "PS1": SHELL_PROMPT,
                 "LC_ALL": "C",
             },
         )
@@ -127,19 +128,24 @@ def test_controlling_terminal_prompts_cancel_and_restore(tmp_path, action, expec
 
 def test_ctrl_z_returns_to_the_shell_and_fg_resumes_the_writer(tmp_path):
     argv, git = terminal_writer(tmp_path)
-    shell, fd = terminal_process(["/bin/bash", "--noprofile", "--norc", "-i"])
+    # Sending the full Python program through the macOS terminal can block the write.
+    shell, fd = terminal_process(["/bin/bash", "--noprofile", "--norc", "-is", "--", *argv])
     try:
-        os.write(fd, shlex.join(argv).encode() + b"\n")
+        read_until(fd, SHELL_PROMPT.encode())
+        os.write(fd, b'"$@"\n')
         read_until(fd, b"PROMPT")
         os.write(fd, b"\x1a")
-        read_until(fd, b"Stopped")
+        assert b"Stopped" in read_until(fd, SHELL_PROMPT.encode())
         assert busy(git), "a suspended writer lost its lease"
         os.write(fd, b"fg\n")
         read_until(fd, b"RESUMED")
         os.write(fd, b"approved\n")
-        output = read_until(fd, b"RESTORED True")
+        output = read_until(fd, SHELL_PROMPT.encode())
+        assert b"RESTORED True" in output
         assert b"ACCEPTED" in output and not busy(git)
         os.write(fd, b"exit\n")
+        # macOS can hold the shell open until the terminal output drains.
+        read_until(fd, None)
         assert shell.wait(timeout=3) == 0
     finally:
         os.close(fd)
