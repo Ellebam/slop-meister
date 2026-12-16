@@ -146,11 +146,22 @@ impl Browser {
                 args.push("--headed");
             }
             args.push("about:blank");
-            self.tool(true, &args, hidden)?;
+            if let Err(e) = self.tool(true, &args, hidden) {
+                self.close_if_idle()?;
+                return Err(e);
+            }
         }
-        let reply =
-            self.request(json!({"action":"open","viewport":{"width":1280,"height":800}}))?;
-        self.owner["own"] = json!(reply["target"].as_str().ok_or(TOOL)?);
+        let reply = self.request(json!({"action":"open","viewport":{"width":1280,"height":800}}));
+        let Some(target) = reply
+            .as_ref()
+            .ok()
+            .and_then(|v| v["target"].as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            self.close_if_idle()?;
+            return Err("BROWSER_PAGE_NOT_REACHED");
+        };
+        self.owner["own"] = json!(target);
         self.save()?;
         self.tool(false, &["attach", "keep", "--session=job"], false)?;
         if self.tabs()?.len() != 1 {
@@ -244,6 +255,10 @@ impl Browser {
         {
             self.tool(false, &["-s=job", "detach"], false)?;
         }
+        self.close_if_idle()
+    }
+    // Both failed starts and normal closes hold the profile lock during this check.
+    fn close_if_idle(&self) -> Result<()> {
         if !self
             .tool(true, &["list", "--all"], false)?
             .contains("(attached)")

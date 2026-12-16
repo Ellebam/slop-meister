@@ -114,6 +114,11 @@ def page_tool():
         print("### Result")
         print(json.dumps(json.dumps(request("/page", {}))))
         print("###")
+    elif Path(sys.argv[1]).name == "playwright-cli.js":
+        with (Path.home() / "calls").open("a") as calls:
+            print(*sys.argv[2:], file=calls)
+        if (Path.home() / "peer").exists():
+            print("- keep:\n  - status: open\n- job: (attached)")
     else:
         data = json.load(sys.stdin)
         if data["action"] == "filled":
@@ -185,6 +190,30 @@ def test(binary, server, home, state, runtime):
         assert server.code.encode() not in (state / "owner.json").read_bytes()
         assert server.tapped == (case == "match")
         assert server.submitted == (case in ("code", "expired"))
+    failed_start(binary, env, home, runtime)
+
+
+def failed_start(binary, env, home, runtime):
+    (runtime / "sockets/browser/test.sock").unlink()
+    (home / "tmutil").write_text("#!/bin/sh\nexit 0\n")
+    (home / "tmutil").chmod(0o700)
+    calls = home / "calls"
+    for peer in (False, True):
+        if peer:
+            (home / "peer").touch()
+        calls.write_text("")
+        result = subprocess.run(
+            [binary, "browser", "start", "--profile", runtime.name, "https://example.test/"],
+            env=env,
+            capture_output=True,
+            timeout=15,
+        )
+        assert result.returncode == 1
+        log = calls.read_text()
+        assert ("-s=keep open" in log) == (not peer)
+        assert "list --all" in log
+        assert ("-s=keep close" in log) == (not peer)
+        assert json.loads(result.stdout)["reason"] == "BROWSER_PAGE_NOT_REACHED"
 
 
 if Path(sys.argv[0]).name in ("node", "adb"):
