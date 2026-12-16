@@ -18,6 +18,10 @@ Check `slop node status --host <old>`. A timeout allows no takeover. Use `slop n
 
 Only an explicit operator order can replace a drain with `--attested "<old> cannot act or restart for <plot>. Successor is <new>."` Use the actual host aliases and plot name. Keep the isolated writer stopped until it can return under a drain. Drain the temporary owner before running `slop node handback --plot <plot>` from the original bot. A returning primary that missed the transfer must be drained and see matching transfer records on the other hosts.
 
+After handback, check `slop node status --host <alias>` on both hosts. The original host resumes unrelated launches after all plots return. The temporary host checks the return against the original host before it lifts its drain. It stays drained while it owns another plot or awaits another return. A later drain stays in force.
+
+If the reply is lost or the command reports a committed handback with an unconfirmed drain, compare the plot, owner and generation on both hosts. If the original host is active for that generation and the other host still awaits confirmation, restore the route back to the original host and repeat the same handback. This confirms the return without transferring ownership again.
+
 ## Enable or update
 
 Set up Context Meter for Claude and Codex. The agy client uses its own local store. Run `bin/slopmeister host-meter run --dry-run` from the checkout to see the action list without starting workers. Check the reported worker, owner and outstanding questions first.

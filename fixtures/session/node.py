@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 
-def node(host, *args, error=None):
+def run(host, *args, error=None):
     home = root / host
     env = dict(
         HOME=str(home),
@@ -20,7 +20,7 @@ def node(host, *args, error=None):
         PLOT_SESSION_ORCA=str(Path(__file__).with_name("orca").resolve()),
     )
     result = subprocess.run(
-        [sys.argv[1], "--json", "node", *args],
+        [sys.argv[1], "--json", *args],
         env=env,
         timeout=15,
         cwd=home / ".orca/bots/demo",
@@ -34,15 +34,23 @@ def node(host, *args, error=None):
         return data["result"]
 
 
+def node(host, *args, error=None):
+    return run(host, "node", *args, error=error)
+
+
 os.umask(0o077)
 with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     root = Path(tmp).resolve()
+    for tool in ("codex", "claude"):
+        (root / tool).symlink_to("/usr/bin/true")
     ssh = root / "ssh"
     ssh.write_text("""#!/usr/bin/env python3
 import os,sys
 from pathlib import Path
 assert sys.argv[-3]=="--" and sys.argv[-1]==".local/bin/slop remote-stdio"
 assert sys.argv[-2] in ("alpha","beta")
+if (Path.home()/"offline").exists():
+    sys.exit(255)
 os.environ["HOME"]=str(Path.home().parent/sys.argv[-2])
 os.execv(os.environ["TEST_SLOP"],["slop","remote-stdio"])
 """)
@@ -70,6 +78,7 @@ os.execv(os.environ["TEST_SLOP"],["slop","remote-stdio"])
 
     take = ["takeover", "--plot", "demo", "--from", "alpha"]
     back = ["handback", "--plot", "demo"]
+    unrelated = ["launch", "slopmeister", "slopmeister-check", "--directory", "--preflight"]
     node("beta", *take, error="has not drained")
     node("beta", *take, "--attested", "unreachable", error="isolation statement")
     fenced = "alpha cannot act or restart for demo. Successor is beta."
@@ -78,9 +87,13 @@ os.execv(os.environ["TEST_SLOP"],["slop","remote-stdio"])
     assert node("alpha", "drain")["drained"]
     node("alpha", *back, error="has not drained")
     assert node("alpha", "drain", "--host", "beta")["drained"]
+    for host in ("alpha", "beta"):
+        run(host, *unrelated, error="node drained")
     assert node("alpha", *back)["owner"]["generation"] == 2
     assert node("alpha", "status")["roster"]["active"] == {"demo": 2}
     assert not node("beta", "status")["roster"]["active"]
+    for host in ("alpha", "beta"):
+        assert run(host, *unrelated)["preflight"]
     assert node("beta", "drain", "--host", "alpha")["drained"]
     state = root / "beta/.local/state/slop"
     index = state / "launch-index.json"
@@ -91,4 +104,15 @@ os.execv(os.environ["TEST_SLOP"],["slop","remote-stdio"])
     (state / "launch-refs").mkdir()
     assert node("beta", *take)["confirmed"] == ["alpha", "beta"]
     assert node("beta", "drain")["drained"]
+    offline = root / "beta/offline"
+    offline.touch()
+    node("alpha", *back, error="handback committed, check former node drain")
+    assert node("alpha", "status")["roster"]["active"] == {"demo": 4}
+    assert node("beta", "status")["drained"]
+    offline.unlink()
     assert node("alpha", *back)["owner"]["generation"] == 4
+    for host in ("alpha", "beta"):
+        assert not node(host, "status")["drained"], host
+    assert node("beta", "drain")["drained"]
+    assert node("alpha", *back)["owner"]["generation"] == 4
+    assert node("beta", "status")["drained"]

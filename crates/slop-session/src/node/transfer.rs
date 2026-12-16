@@ -203,6 +203,7 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
     if t.from == t.to || t.returning != (t.to == node.primary) {
         return Err("invalid successor".into());
     }
+    let committed = local.returned(&t);
     let attested = if returning {
         None
     } else {
@@ -218,7 +219,7 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
                 "isolation statement must name the fence and successor: {expected}"
             ));
         }
-    } else {
+    } else if !committed {
         let former = node.call(from, "status", None)?;
         if former.drained.is_none() || former.active.get(plot).is_some_and(|g| *g > 0) {
             return Err("former owner has not drained".into());
@@ -230,20 +231,38 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
         .filter(|h| attested.is_none() || *h != from)
         .map(String::as_str)
         .collect::<Vec<_>>();
+    let mut finish = false;
     let mut confirmed = vec![];
     for host in &hosts {
-        let held = node.call(host, "drain", Some(&t))?;
-        if held.plots.get(plot) != Some(&t) {
+        let held = if committed {
+            node.call(host, "status", None)?
+        } else {
+            node.call(host, "drain", Some(&t))?
+        };
+        if held.plots.get(plot) != Some(&t)
+            || committed && *host == node.local && !held.returned(&t)
+        {
             return Err("owner comparison failed".into());
         }
+        finish |= held.awaiting_return(&t, host);
         confirmed.push(*host);
     }
-    let _guard = lock(&node.root)?;
-    let mut roster = read(&node.root)?;
-    let _index =
-        Lock::acquire(&node.root.join("launch-index.lock")).map_err(|_| "launch index busy")?;
-    reconciled(&node.root, &t)?;
-    roster.commit(&t, &hosts, &confirmed)?;
-    write(&node.root, &roster)?;
+    if !committed {
+        let _guard = lock(&node.root)?;
+        let mut roster = read(&node.root)?;
+        let _index =
+            Lock::acquire(&node.root.join("launch-index.lock")).map_err(|_| "launch index busy")?;
+        reconciled(&node.root, &t)?;
+        roster.commit(&t, &hosts, &confirmed)?;
+        write(&node.root, &roster)?;
+    }
+    if finish {
+        let former = node
+            .call(from, "drain", Some(&t))
+            .map_err(|e| format!("handback committed, check former node drain: {e}"))?;
+        if former.plots.get(plot) != Some(&t) {
+            return Err("owner comparison failed".into());
+        }
+    }
     Ok(json!({"owner":t,"confirmed":confirmed,"isolated":attested.is_some()}))
 }

@@ -60,6 +60,11 @@ fn interrupted_takeover_competition_and_return() {
         node.hold(&back, "alpha", name).unwrap();
         assert!(!node.allows("demo", name, None, false));
     }
+    assert!(next.awaiting_return(&back, "beta"));
+    assert!(!old.returned(&back));
+    assert!(!old.allows("other", "alpha", None, false));
+    next.drain("b".repeat(64));
+    assert!(!next.awaiting_return(&back, "beta"));
     old.commit(
         &back,
         &["alpha", "beta", "gamma"],
@@ -67,6 +72,7 @@ fn interrupted_takeover_competition_and_return() {
     )
     .unwrap();
     assert!(old.allows("demo", "alpha", Some("bot:Home"), false));
+    assert!(old.allows("other", "alpha", None, false));
     assert!(!next.allows("demo", "beta", Some("bot:Helper"), false));
     assert!(old.hold(&change, "alpha", "alpha").is_err());
 }

@@ -57,9 +57,9 @@ struct Roster {
 impl Roster {
     fn drain(&mut self, release: String) {
         self.drained = Some(release);
-        // Retain the fence across restart. Replaying a completed transfer cannot lift a later drain.
-        for value in self.active.values_mut() {
-            *value = 0;
+        // Fence even unfinished returns. A retry must never lift a newer drain.
+        for plot in self.plots.keys() {
+            self.active.insert(plot.clone(), 0);
         }
     }
     fn hold(&mut self, change: &Transfer, primary: &str, local: &str) -> Result<(), String> {
@@ -97,7 +97,27 @@ impl Roster {
             return Err("incomplete handoff, dispatch remains held".into());
         }
         self.active.insert(change.plot.clone(), change.generation);
+        if change.returning
+            && self
+                .plots
+                .values()
+                .all(|p| p.returning && self.active.contains_key(&p.plot))
+        {
+            self.drained = None;
+        }
         Ok(())
+    }
+    fn returned(&self, t: &Transfer) -> bool {
+        t.returning
+            && self.plots.get(&t.plot) == Some(t)
+            && self.active.get(&t.plot) == Some(&t.generation)
+    }
+    fn awaiting_return(&self, t: &Transfer, local: &str) -> bool {
+        self.drained.is_some()
+            && t.returning
+            && t.from == local
+            && self.plots.get(&t.plot) == Some(t)
+            && !self.active.contains_key(&t.plot)
     }
     fn allows(&self, plot: &str, local: &str, manager: Option<&str>, verified: bool) -> bool {
         let Some(p) = self.plots.get(plot) else {
@@ -159,11 +179,26 @@ impl Node {
         if op == "drain" {
             if let Some(t) = hold {
                 self.validate(&t)?;
+                let awaiting = roster.awaiting_return(&t, &self.local);
                 roster.hold(&t, &self.primary, &self.local)?;
                 write(&self.root, &roster)?;
-                let _index = Lock::acquire(&self.root.join("launch-index.lock"))
-                    .map_err(|_| "launch index busy")?;
-                transfer::reconciled(&self.root, &t)?;
+                {
+                    let _index = Lock::acquire(&self.root.join("launch-index.lock"))
+                        .map_err(|_| "launch index busy")?;
+                    transfer::reconciled(&self.root, &t)?;
+                }
+                if awaiting && !roster.plots.values().any(|p| p.to == self.local) {
+                    // A repeated hold alone cannot prove that the primary committed.
+                    let primary = self.call(&self.primary, "status", None)?;
+                    if roster
+                        .plots
+                        .values()
+                        .filter(|p| roster.awaiting_return(p, &self.local))
+                        .all(|p| primary.returned(p))
+                    {
+                        roster.drained = None;
+                    }
+                }
             } else {
                 let pin = crate::launch::pin::Pin::select(None)?;
                 roster.drain(pin.release.as_str().into());
