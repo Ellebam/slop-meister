@@ -50,6 +50,17 @@ fn system_curl_reads_both_routes() {
             deadline: Instant::now() + Duration::from_secs(25),
             requests: 0,
         };
+        if cfg!(target_os = "macos") && prepared.is_some() && i == 0 {
+            // Check the default curl trust store before introducing a client identity.
+            client.ca = None;
+            let control = client
+                .send("GET", "rest/api/2/myself", None)
+                .expect("guest curl must trust the fixture without a pin or client certificate");
+            assert_eq!(control["name"], "test-user");
+            assert_eq!(control["client"], false);
+            println!("default trust passed without a client certificate");
+            client.ca = Some(&anchor);
+        }
         if cfg!(target_os = "macos") && i == 1 {
             assert_eq!(
                 client.send("GET", "rest/api/2/myself", None),
