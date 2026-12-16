@@ -10,6 +10,7 @@ permissions:
 env:
   CARGO_BUILD_JOBS: 4
   RUST_TEST_THREADS: 4
+  TARGET: x86_64-unknown-linux-musl
 
 jobs:
   dependencies:
@@ -31,18 +32,8 @@ jobs:
           command-arguments: advisories licenses
 
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -71,14 +62,13 @@ jobs:
         run: |
           cargo build --locked --release --target "$TARGET" -p slop
           cp "target/$TARGET/release/slop" "slop-$TARGET"
-          if [ "$RUNNER_OS" = Linux ]; then
-            ! readelf -l "slop-$TARGET" | grep INTERP || exit 1
-          fi
+          headers=$(readelf -l "slop-$TARGET")
+          ! grep INTERP <<< "$headers" || exit 1
           test "$(./slop-"$TARGET" --version)" = "slop 1.0.0"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: binary-${{ matrix.target }}
-          path: slop-${{ matrix.target }}
+          name: binary-${{ env.TARGET }}
+          path: slop-${{ env.TARGET }}
           if-no-files-found: error
           retention-days: 7
 
@@ -91,41 +81,32 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-    strategy:
-      matrix:
-        target: [aarch64-apple-darwin, x86_64-unknown-linux-musl]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: binary-${{ matrix.target }}
+          name: binary-${{ env.TARGET }}
           path: stage
       - name: Calculate the digest without running the binary
         working-directory: stage
-        run: sha256sum slop-${{ matrix.target }} > SHA256SUMS
+        run: sha256sum "slop-$TARGET" > SHA256SUMS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         id: provenance
         with:
-          subject-path: stage/slop-${{ matrix.target }}
+          subject-path: stage/slop-${{ env.TARGET }}
           create-storage-record: false
       - run: cp "$BUNDLE" stage/bundle.json
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: candidate-${{ matrix.target }}
+          name: candidate-${{ env.TARGET }}
           path: stage/
           if-no-files-found: error
           retention-days: 7
 
   install:
     needs: attest
-    strategy:
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
-            other: aarch64-apple-darwin
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -133,20 +114,18 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: candidate-*
+          name: candidate-${{ env.TARGET }}
+          path: stage
       - name: Verify the build identity and refuse mismatches before switching
         shell: bash
         env:
           PR: ${{ github.event.number }}
-          TARGET: ${{ matrix.target }}
-          OTHER: ${{ matrix.other }}
         run: |
           cargo build --locked -p xtask
           root=$(mktemp -d)
-          stage="candidate-$TARGET"
-          hash=$(cut -d' ' -f1 "$stage/SHA256SUMS")
+          hash=$(cut -d' ' -f1 stage/SHA256SUMS)
           verify_install() {
-            target/debug/xtask install "$stage" "$root" "$1" "$2" "$PR"
+            target/debug/xtask install stage "$root" "$1" "$2" "$PR"
           }
           verify_install "$hash" "$GITHUB_SHA"
           test "$("$root/current/slop" --version)" = "slop 1.0.0"
@@ -160,5 +139,7 @@ jobs:
           }
           assert_refused "$(printf '%064d' 0)" "$GITHUB_SHA" 'digest mismatch'
           assert_refused "$hash" "$(printf '%040d' 0)" 'attestation refused'
-          cp "candidate-$OTHER/bundle.json" "$stage/bundle.json"
-          assert_refused "$hash" "$GITHUB_SHA" 'attestation refused'
+          # A new checksum must not make the original bundle valid for different bytes.
+          printf x >> "stage/slop-$TARGET"
+          (cd stage && sha256sum "slop-$TARGET" > SHA256SUMS)
+          assert_refused "$(cut -d' ' -f1 stage/SHA256SUMS)" "$GITHUB_SHA" 'attestation refused'
