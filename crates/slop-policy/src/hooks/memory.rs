@@ -7,7 +7,7 @@ const HEADERS: [&str; 4] = [
     "*** Move to:",
 ];
 
-fn normalized(path: &Path, mut remaining: Option<u8>) -> Option<PathBuf> {
+fn normalized(path: &Path, mut remaining: Option<&mut u8>) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for part in path.components() {
         if part == Component::ParentDir {
@@ -15,12 +15,12 @@ fn normalized(path: &Path, mut remaining: Option<u8>) -> Option<PathBuf> {
             continue;
         }
         out.push(part);
-        if let Some(depth) = remaining {
+        if let Some(budget) = remaining.as_deref_mut() {
             match out.read_link() {
                 Ok(link) => {
                     out.pop();
-                    remaining = Some(depth.checked_sub(1)?);
-                    out = normalized(&out.join(link), remaining)?;
+                    *budget = budget.checked_sub(1)?;
+                    out = normalized(&out.join(link), Some(budget))?;
                 }
                 Err(e)
                     if matches!(
@@ -37,7 +37,9 @@ fn normalized(path: &Path, mut remaining: Option<u8>) -> Option<PathBuf> {
 }
 
 fn resolve(path: &Path) -> Option<PathBuf> {
-    normalized(path, Some(40))
+    // Nested targets and the rest of the original path share one traversal limit.
+    let mut budget = 40;
+    normalized(path, Some(&mut budget))
 }
 
 fn inside(target: &Path, folder: &Path) -> bool {

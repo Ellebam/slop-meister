@@ -285,3 +285,21 @@ fn a_large_request_keeps_the_native_response_bounded() {
     bytes.push(b' ');
     assert!(super::read_event(bytes.as_slice()).is_null());
 }
+
+#[test]
+fn patch_guard_shares_one_link_limit_across_nested_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let mut target = String::from(".");
+    for i in 0..10 {
+        let name = format!("level{i}");
+        symlink(&target, home.join(&name)).unwrap();
+        target = name;
+    }
+    let event = |depth| {
+        json!({"cwd":home, "tool_name":"apply_patch",
+        "tool_input":{"command":format!("*** Add File: {}file", "level9/".repeat(depth))}})
+    };
+    assert_eq!(guard(false, &event(4), &home, None, &[]), (0, None));
+    assert_eq!(guard(false, &event(5), &home, None, &[]), (2, None));
+}
