@@ -49,15 +49,16 @@ fn receiver_reveal() {
 
 fn run_node(script: &str) {
     let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let home = sandbox.home().canonicalize().unwrap();
     let status = std::process::Command::new("node")
         .current_dir(ROOT)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", sandbox.home())
+        .env("HOME", &home)
         .env("IKARUS_TEST_BINARY", SLOP)
         .arg(script)
         .arg(SLOP)
-        .arg(sandbox.home().join("state"))
+        .arg(home.join("state"))
         .status()
         .unwrap();
     assert!(status.success());
