@@ -112,3 +112,11 @@ A Linux machine that only runs agents cannot send to a viewer on another machine
 Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes Bloom pages for all plots automatically. Machines without Grove settings keep pages as local worktree files.
 
 `/usr/local/bin/grove receive` reads bounded UTF-8 HTML on stdin and prints an HTTPS URL with a random 128-bit filename (called locally on Linux, or via `~/.ssh/slopmeister-remote.conf` from macOS). `grove cleanup` deletes pages older than 7 days and trims the oldest pages to stay within 64 MiB under the same lock, flagging any unknown files for manual inspection. See the [host guide](../host/README.md#grove-operation-and-recovery) for deployment, `host:grove:doctor`, and rollback.
+
+### Rust shadow checks
+
+For G4, use disposable data and test ports. Set the Board and Grove units to read separate settings with `--config FILE`. Run `slop serve grove --port PORT` on loopback with the viewer's read-only page directory and matching HTTPS `base_url`. Keep the notifier and `slop bloom cleanup` under the agent account. The publishing directory must pass its viewer group to new files. An unknown entry stops cleanup before deletion.
+
+1. For C-serve-1, verify the restricted account, three separate service units, root-owned executable and enforced profiles for Board, Grove and Ikarus.
+2. For C-serve-2, inspect each mount and network view. Record each denial when a role attempts to read files, connect to sockets, signal or trace either other role.
+3. For C-serve-3, check each proxy origin and allowed route in a browser. Verify that a sandboxed Grove page cannot read Ikarus data or post to the Board. Keep live routes unchanged.

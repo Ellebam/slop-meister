@@ -2,7 +2,7 @@
 
 See [board access](board-access.md) and [image limits](../src/skills/board/formats.md#images). Remove sensitive data before posting. Open [Ikarus Decisions](../host/ikarus/README.md#decisions) to view screenshots. The local board’s own answer page cannot display them.
 
-The decision board is a small store of open agent questions, which the operator answers once each. Where a board runs, it is the first route for every question a session owes the operator, in every plot. Chat stays the route for a decision the board cannot grant and for the moment no board takes a question. The [board skill](../src/skills/board/SKILL.md) owns what a session does with the board and its commands. The [host guide](../host/README.md#decision-board) owns the deployment of a remote board. This page owns the contract between them.
+Sessions ask on the board first. Use chat when the board is unavailable or cannot grant a decision. The [board skill](../src/skills/board/SKILL.md) owns session commands and the [host guide](../host/README.md#decision-board) owns remote deployment.
 
 ## Modes
 
@@ -79,7 +79,9 @@ A dead session leaves its question on the board until the operator removes it, o
 
 ## Setup
 
-A local board needs nothing but `task board:start`.
+Start the local board with `task board:start`.
+
+For Rust compatibility checks, run `cargo test --locked -p slop --test serve`. The test kit starts `slop serve board --config FILE` with a synthetic Python database and separate agent and web sockets. It also checks `--local` on a test port. The notifier runs as the agent and sends only the question number and status.
 
 For a remote board, the [hosts file](agent-hosts.md#the-hosts-file) names the one machine that runs it in its group `board`. `task host:board:deploy` installs the board there, as the [host guide](../host/README.md#decision-board) describes. That machine needs Linux with systemd, Python 3.14, Tailscale with HTTPS certificates, and Orca for the account whose sessions ask. Deploy [Ikarus](../host/README.md#ikarus) too, so the operator has a page to answer on, and set the board's `decision_board_ikarus_origin` to the Ikarus address.
 

@@ -71,7 +71,19 @@ fn main() -> ExitCode {
                 "hook"
             },
         ),
-        Some("decision-board" | "grove") => return ExitCode::from(78),
+        Some(alias @ ("decision-board" | "grove")) => {
+            let path: &[&str] = match (alias, args.get(1).and_then(|s| s.to_str())) {
+                ("decision-board", Some("request")) => &["serve", "board-request"],
+                ("decision-board", Some("serve")) => &["serve", "board"],
+                ("decision-board", Some("serve-local")) => &["serve", "board", "--local"],
+                ("decision-board", Some("notify" | "sender")) => &["serve", "board-notify"],
+                ("grove", Some("receive")) => &["bloom", "receive"],
+                ("grove", Some("cleanup")) => &["bloom", "cleanup"],
+                _ => return ExitCode::from(2),
+            };
+            args.splice(1..2, path.iter().map(OsString::from));
+            None
+        }
         _ => None,
     };
     if let Some(name) = alias {
@@ -87,8 +99,11 @@ fn main() -> ExitCode {
     if path == ["remote-stdio"] {
         return remote::dispatch();
     }
-    if path[0] == "serve" {
-        std::hint::black_box(slop_serve::api::WEB);
+    if let Some(code) = slop_serve::api::run(&path, matches) {
+        return code;
+    }
+    if let Some(code) = slop_tools::api::run(&path, matches) {
+        return code;
     }
     if let Some(code) = slop_spine::api::run(&path, matches) {
         return code;
