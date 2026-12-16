@@ -169,7 +169,15 @@ impl Summary {
                 self.compact(row["compactMetadata"]["postTokens"].as_u64())?;
             }
             Some("compacted") => self.compact(None)?,
-            Some("CHECKPOINT") if row["source"] == "SYSTEM" => self.compact(None)?,
+            Some("CHECKPOINT")
+                if row["source"] == "SYSTEM"
+                    && row["status"] == "DONE"
+                    && row["content"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("# Resuming from a compaction")) =>
+            {
+                self.compact(None)?
+            }
             _ => (),
         }
         Ok(())

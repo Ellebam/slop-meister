@@ -50,6 +50,7 @@ pub fn activity(
         cursor,
         &mut remaining,
         Some(&mut facts),
+        None,
     )?;
     Ok(Activity {
         batch: state.batch(truncated || facts.dropped)?,

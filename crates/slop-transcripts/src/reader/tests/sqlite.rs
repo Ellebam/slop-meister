@@ -234,3 +234,25 @@ fn opencode_session_isolation() {
     db.execute_batch("DROP INDEX by_session").unwrap();
     assert!(crate::reader::opencode_session(&path, "a", &[], 4096).is_err());
 }
+
+#[test]
+fn agy_binding_keeps_full_workspace_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("conversation_summaries.db");
+    let writer = private_db(&db);
+    writer.execute_batch("CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT,workspace_uris TEXT,last_modified_time TEXT)").unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+    writer
+        .execute(
+            "INSERT INTO conversation_summaries VALUES (?1,'',?2,'2026-01-01')",
+            [id, r#"["file:///one/a%20b","file:///two/a%20b"]"#],
+        )
+        .unwrap();
+    let entries = crate::reader::agy_bindings(&db).unwrap();
+    assert_eq!(entries[0].id, id);
+    assert_eq!(entries[0].workspaces, ["/one/a b", "/two/a b"]);
+}

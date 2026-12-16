@@ -7,14 +7,14 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 use std::time::Duration;
 
-const MAX_ROWS: usize = 5000;
+pub(super) const MAX_ROWS: usize = 5000;
 const MAX_CONVERSATIONS: usize = 50;
 const MAX_DEPTH: usize = 4;
 const MAX_PATH: usize = 4096;
 
 // SQLite reopens paths itself. Keep writers outside the owner's trust boundary
 // out of the parent directory and never follow a journal or shared-memory link.
-fn database(path: &Path) -> Option<(Connection, [u64; 2])> {
+pub(super) fn database(path: &Path) -> Option<(Connection, [u64; 2])> {
     let file = regular(path).ok()?;
     let meta = file.metadata().ok()?;
     let dir = path.parent()?.metadata().ok()?;
@@ -253,7 +253,7 @@ pub fn codex_thread(
     )
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -349,7 +349,7 @@ pub fn agy_tree(
             }
             Err(_) => return Err(Unavailable),
         };
-        let (state, cut) = scan(file, false, &bytes, &mut remaining, None)?;
+        let (state, cut) = scan(file, false, &bytes, &mut remaining, None, None)?;
         truncated |= cut;
         let u = state.summary.usage()?;
         records::add(

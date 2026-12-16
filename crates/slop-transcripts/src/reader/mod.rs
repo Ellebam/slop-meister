@@ -9,6 +9,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 
 pub(crate) mod activity;
+mod bindings;
+pub use bindings::{Binding, agy_bindings};
+mod measure;
+pub use measure::{Attachment, Details, Event, Kind, measure};
 mod records;
 mod sqlite;
 pub use sqlite::{agy_tree, codex_thread, opencode_session};
@@ -123,26 +127,32 @@ pub fn report(store: &Path, cursor: &[u8], budget: usize) -> Result<Report, Unav
     let mut budget = budget.min(PASS);
     let file = regular(store).map_err(|_| Unavailable)?;
     let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
-    let (state, truncated) = scan(file, subagent, cursor, &mut budget, None)?;
-    let batch = state.batch(truncated)?;
-    let s = state.summary;
-    Ok(Report {
-        batch,
-        requests: s.requests,
-        startup: s.startup,
-        current: s.current,
-        peak: s.peak,
-        window: s.window,
-        compactions: s.compactions,
-    })
+    let (state, truncated) = scan(file, subagent, cursor, &mut budget, None, None)?;
+    state.report(truncated)
 }
 
+impl Cursor {
+    fn report(self, truncated: bool) -> Result<Report, Unavailable> {
+        let batch = self.batch(truncated)?;
+        let s = self.summary;
+        Ok(Report {
+            batch,
+            requests: s.requests,
+            startup: s.startup,
+            current: s.current,
+            peak: s.peak,
+            window: s.window,
+            compactions: s.compactions,
+        })
+    }
+}
 fn scan(
     mut file: File,
     subagent: bool,
     cursor: &[u8],
     budget: &mut usize,
     mut activity: Option<&mut activity::Facts>,
+    mut details: Option<&mut Details>,
 ) -> Result<(Cursor, bool), Unavailable> {
     let mut state = Cursor::load(&file, cursor)?;
     let len = file.metadata().map_err(|_| Unavailable)?.len();
@@ -168,18 +178,35 @@ fn scan(
         let body = line.strip_suffix(b"\n").unwrap_or(&line);
         if state.skipping || body.len() > RECORD {
             state.skipping = !complete;
+            if let Some(d) = details.as_mut() {
+                d.incomplete = true;
+            }
             truncated = true;
         } else if !complete {
             break;
         } else if !body.trim_ascii().is_empty() {
             match serde_json::from_slice(body) {
                 Ok(row) => {
+                    let before = (state.summary.requests, state.summary.compactions);
                     state.summary.observe(&row, subagent)?;
                     if let Some(facts) = &mut activity {
                         facts.observe(&row, state.offset);
                     }
+                    if let Some(d) = details.as_mut() {
+                        d.observe(
+                            &row,
+                            state.summary.requests != before.0,
+                            state.summary.compactions != before.1,
+                            subagent,
+                        )?;
+                    }
                 }
-                Err(_) => truncated = true,
+                Err(_) => {
+                    truncated = true;
+                    if let Some(d) = details.as_mut() {
+                        d.incomplete = true;
+                    }
+                }
             }
         }
         state.offset += line.len() as u64;
