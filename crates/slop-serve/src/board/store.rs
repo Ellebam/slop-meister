@@ -1,0 +1,254 @@
+use super::{REPLY, Result, actions, field, post};
+use rusqlite::{Connection, OpenFlags, Row, TransactionBehavior, params};
+use serde_json::{Value, json};
+use slop_core::api::boardwire::{AgentRequest, Operation};
+
+const REMOVED: &str = r#"{"removed": true, "note": ""}"#;
+
+fn public(row: &Row<'_>) -> rusqlite::Result<Value> {
+    let answer: Option<String> = row.get("answer")?;
+    let mut q = json!({"number":row.get::<_,i64>("number")?,
+        "state":match answer.as_deref(){None=>"open",Some(REMOVED)=>"removed",Some(_)=>"answered"},
+        "title":row.get::<_,String>("title")?,"context":row.get::<_,String>("context")?,
+        "recommendation":row.get::<_,String>("recommendation")?});
+    for col in ["options", "details"] {
+        let data: Value = serde_json::from_str(&row.get::<_, String>(col)?)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if col == "options" {
+            q[col] = data
+        } else {
+            for (key, value) in data.as_object().ok_or(rusqlite::Error::InvalidQuery)? {
+                if key != "key" {
+                    q[key] = value.clone()
+                }
+            }
+        }
+    }
+    Ok(q)
+}
+
+// Answered questions are outside the open-question cap.
+fn bounded(rows: impl Iterator<Item = rusqlite::Result<Value>>) -> Result<Vec<Value>> {
+    let mut values = Vec::new();
+    let mut size = 0;
+    for row in rows {
+        let item = row?;
+        size += serde_json::to_vec(&item)?.len() + 1;
+        if size >= REPLY {
+            return Err("oversized reply".into());
+        }
+        values.push(item);
+    }
+    Ok(values)
+}
+
+pub(super) fn open(config: &Value) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        field(config, "store")?,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?)
+}
+
+pub(super) fn request(config: &Value, mut request: Value) -> Result<Value> {
+    let op = field(&request, "op")?.to_owned();
+    let local = config["mode"] == "local";
+    if local && op == "status" {
+        return Ok(json!({"board":"local","url":format!("{}/",field(config,"origin")?)}));
+    }
+    let mut db = open(config)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let result = match op.as_str() {
+        "pending" if !local => {
+            let mut query = tx.prepare(
+                "SELECT number,run,environment,answer=? FROM question
+                 WHERE answer IS NOT NULL AND notified=0 ORDER BY number",
+            )?;
+            let rows = query.query_map([REMOVED], |r| {
+                Ok(json!({
+                    "number": r.get::<_, i64>(0)?,
+                    "run": r.get::<_, String>(1)?,
+                    "environment": r.get::<_, String>(2)?,
+                    "removed": r.get::<_, i64>(3)?
+                }))
+            })?;
+            json!({"pending":bounded(rows)?})
+        }
+        "delivered" if !local => {
+            let n = request["number"].as_i64().ok_or("number")?;
+            tx.execute(
+                "UPDATE question SET notified=1 WHERE number=? AND answer IS NOT NULL",
+                [n],
+            )?;
+            json!({"delivered":n})
+        }
+        _ => {
+            if op == "post"
+                && let Some(obj) = request["question"].as_object_mut()
+            {
+                if obj.values().any(Value::is_null) {
+                    return Err("invalid post".into());
+                }
+                if local && config["actions"] != true && obj.contains_key("actions") {
+                    return Err("local actions disabled".into());
+                }
+            }
+            let req: AgentRequest = serde_json::from_value(request.take())?;
+            actions::owner(&req.run, &req.environment)?;
+            let (run, env) = (&req.run, &req.environment);
+            match req.operation {
+                Operation::Post { question, plot } => {
+                    json!({"number":post::insert(&tx,run,env,*question,&plot)?,"url":format!("{}/",field(config,"origin")?)})
+                }
+                Operation::List => {
+                    let mut query = tx.prepare(
+                        "SELECT * FROM question WHERE run=? AND environment=? ORDER BY number",
+                    )?;
+                    let questions = bounded(query.query_map([run, env], public)?)?;
+                    json!({"questions":questions})
+                }
+                operation => {
+                    let number = match &operation {
+                        Operation::Read { number }
+                        | Operation::Take { number, .. }
+                        | Operation::Remove { number }
+                        | Operation::Withdraw { number } => i64::try_from(number.get())?,
+                        _ => unreachable!(),
+                    };
+                    let owner = params![number, run, env];
+                    let (mut q, answer) = tx.query_row(
+                        "SELECT * FROM question WHERE number=? AND run=? AND environment=?",
+                        owner,
+                        |r| Ok((public(r)?, r.get::<_, Option<String>>("answer")?)),
+                    )?;
+                    let removed = answer.as_deref() == Some(REMOVED);
+                    let delete = matches!(
+                        operation,
+                        Operation::Remove { .. } | Operation::Withdraw { .. }
+                    );
+                    let take = matches!(operation, Operation::Take { .. });
+                    if matches!(operation, Operation::Withdraw { .. })
+                        && answer.is_some()
+                        && !removed
+                    {
+                        return Err("answered".into());
+                    }
+                    if delete || removed || (take && answer.is_some()) {
+                        tx.execute(
+                            "DELETE FROM question WHERE number=? AND run=? AND environment=?",
+                            owner,
+                        )?;
+                    }
+                    if delete {
+                        json!({"removed":number})
+                    } else if removed {
+                        json!({"error":format!("question {number} was removed from the board by the operator")})
+                    } else {
+                        let expect = match operation {
+                            Operation::Take { expect, .. } => expect,
+                            _ => None,
+                        };
+                        q["answer"] = actions::checked(
+                            &q,
+                            serde_json::from_str(answer.as_deref().unwrap_or("null"))?,
+                            take,
+                            expect.as_ref(),
+                        )?;
+                        q
+                    }
+                }
+            }
+        }
+    };
+    tx.commit()?;
+    Ok(result)
+}
+
+pub(super) fn opened(db: &Connection) -> Result<Vec<Value>> {
+    let mut rows =
+        db.prepare("SELECT * FROM question WHERE answer IS NULL ORDER BY number DESC")?;
+    let mut shots = db
+        .prepare("SELECT position,type,length(data) FROM image WHERE number=? ORDER BY position")?;
+    let items = rows.query_map([], |r| {
+        let mut q = public(r)?;
+        let id = r.get::<_, i64>("number")?;
+        q.as_object_mut().unwrap().remove("state");
+        for key in ["token", "run", "environment"] {
+            q[key] = json!(r.get::<_, String>(key)?);
+        }
+        q["posted"] = json!(r.get::<_, i64>("posted")?);
+        for (k, v) in [
+            ("plot", json!("")),
+            ("input", json!({"type":"single"})),
+            ("table", Value::Null),
+            ("actions", Value::Null),
+            ("approve_all", json!(false)),
+        ] {
+            if q.get(k).is_none() {
+                q[k] = v;
+            }
+        }
+        let images = shots.query_map([id], |row| {
+            Ok(json!({
+                "position": row.get::<_, i64>(0)?,
+                "type": row.get::<_, String>(1)?,
+                "bytes": row.get::<_, i64>(2)?
+            }))
+        })?;
+        q["images"] = Value::Array(images.collect::<rusqlite::Result<_>>()?);
+        Ok(q)
+    })?;
+    Ok(items.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(super) fn submit(
+    db: &mut Connection,
+    id: i64,
+    remove: bool,
+    fields: &super::answers::Fields,
+    source: Option<&str>,
+) -> Result<Value> {
+    use super::answers;
+    use rusqlite::OptionalExtension;
+    let token = answers::one(fields, "token")?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let row = tx
+        .query_row("SELECT * FROM question WHERE number=?", [id], |r| {
+            Ok((
+                public(r)?,
+                r.get::<_, String>("token")?,
+                r.get::<_, Option<String>>("answer")?,
+            ))
+        })
+        .optional()?;
+    let outcome = if let Some((q, expected, answer)) = row {
+        if token.len() != expected.len()
+            || token
+                .bytes()
+                .zip(expected.bytes())
+                .fold(0, |acc, (a, b)| acc | (a ^ b))
+                != 0
+        {
+            return Err("invalid form".into());
+        }
+        match answer.as_deref() {
+            Some(REMOVED) => "removed",
+            Some(_) => "taken",
+            None => {
+                let data = if remove {
+                    REMOVED.into()
+                } else {
+                    answers::parse(&q, fields, source)?.to_string()
+                };
+                tx.execute(
+                    "UPDATE question SET answer=? WHERE number=? AND answer IS NULL",
+                    params![data, id],
+                )?;
+                tx.commit()?;
+                "stored"
+            }
+        }
+    } else {
+        "gone"
+    };
+    Ok(json!({"number":id,"outcome":outcome}))
+}
