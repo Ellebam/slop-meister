@@ -1,1 +1,271 @@
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod os;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod os;
 
+use super::{
+    profile::{self, INVALID, field},
+    transport::Result,
+    write,
+};
+use crate::approval::{self, origin};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{self, BufRead, Read, Write},
+    path::Path,
+    sync::mpsc,
+};
+pub(crate) const DENIED: &str = "NATIVE_APPROVAL_REQUIRED";
+
+pub(crate) fn supervisor() -> Result<String> {
+    let (binary, argv) = os::process(os::peer()?)?;
+    if binary != env::current_exe().map_err(|_| DENIED)?
+        || argv.len() < 3
+        || argv[1] != "action"
+        || !matches!(
+            argv[2].as_str(),
+            "jira-read" | "confluence-read" | "asc-read" | "jira-write" | "confluence-write"
+        )
+    {
+        return Err(DENIED);
+    }
+    Ok(argv[2].clone())
+}
+
+fn parent() -> Result<i32> {
+    rustix::process::getppid()
+        .map(|p| p.as_raw_nonzero().get())
+        .ok_or(DENIED)
+}
+fn options<'a>(args: &'a [String], long: &str, short: &str) -> Vec<&'a str> {
+    let mut values = vec![];
+    for (i, s) in args.iter().take_while(|s| *s != "--").enumerate() {
+        if s == long || s == short {
+            values.push(args.get(i + 1).map_or("", String::as_str))
+        } else if let Some(v) = s.strip_prefix(&format!("{long}=")) {
+            values.push(v)
+        } else if !short.is_empty()
+            && let Some(v) = s.strip_prefix(short)
+        {
+            values.push(v.trim_start_matches('='))
+        }
+    }
+    values
+}
+fn pinned(args: &[String], ws: &Path, action: &str, tool: &str) -> Result<()> {
+    let alias = action.replace('-', "_");
+    let exe = env::current_exe().map_err(|_| DENIED)?;
+    let wanted = json!(["action", action, "--native"]);
+    if tool == "claude" {
+        let file = ws.join(".claude/service-actions/mcp.json");
+        let config: Value =
+            serde_json::from_slice(&fs::read(&file).map_err(|_| DENIED)?).map_err(|_| DENIED)?;
+        let server = &config["mcpServers"][&alias];
+        let skip = args
+            .iter()
+            .take_while(|s| *s != "--")
+            .any(|s| s == "--dangerously-skip-permissions");
+        let mode = options(args, "--permission-mode", "");
+        if server["command"] != exe.to_str().ok_or(DENIED)?
+            || server["args"] != wanted
+            || options(args, "--settings", "")
+                != [ws
+                    .join(".claude/access-settings.json")
+                    .to_str()
+                    .ok_or(DENIED)?]
+            || options(args, "--mcp-config", "") != [file.to_str().ok_or(DENIED)?]
+            || !(if skip {
+                mode.is_empty()
+            } else {
+                mode == ["auto"] || mode == ["bypassPermissions"]
+            })
+        {
+            return Err(DENIED);
+        }
+    } else if tool == "codex" {
+        if !options(args, "--profile", "-p").is_empty()
+            || !options(args, "--ask-for-approval", "-a").is_empty()
+            || args
+                .iter()
+                .any(|a| a.split('=').next() == Some("--worktree"))
+        {
+            return Err(DENIED);
+        }
+        let raw = fs::read_to_string(ws.join(".codex/config.toml")).map_err(|_| DENIED)?;
+        let config: toml::Table = raw.parse().map_err(|_| DENIED)?;
+        let server = config
+            .get("mcp_servers")
+            .and_then(|v| v.get(&alias))
+            .ok_or(DENIED)?;
+        let mut pinned = false;
+        for option in options(args, "--config", "-c") {
+            let (key, value) = option.split_once('=').ok_or(DENIED)?;
+            let key = key.trim();
+            let top = key.split('.').next().ok_or(DENIED)?;
+            if key.contains(char::is_whitespace) || key.is_empty() {
+                return Err(DENIED);
+            }
+            if key.contains(['"', '\'']) || matches!(top, "projects" | "profiles" | "auto_review") {
+                return Err(DENIED);
+            }
+            if top == "mcp_servers" {
+                let name = key.strip_prefix("mcp_servers.").ok_or(DENIED)?;
+                let table: toml::Table = format!("pin={value}").parse().map_err(|_| DENIED)?;
+                if table.len() != 1
+                    || !matches!(name, "jira_write" | "confluence_write")
+                    || table.get("pin") != config["mcp_servers"].get(name)
+                {
+                    return Err(DENIED);
+                }
+                pinned |= name == alias;
+            }
+            let v = value.trim().trim_matches(['"', '\'']);
+            if (top == "approval_policy" && v != "on-request")
+                || (top == "approvals_reviewer" && !matches!(v, "auto_review" | "user"))
+            {
+                return Err(DENIED);
+            }
+        }
+        let spec = serde_json::to_value(server).map_err(|_| DENIED)?;
+        if !pinned || spec["command"] != exe.to_str().ok_or(DENIED)? || spec["args"] != wanted {
+            return Err(DENIED);
+        }
+    } else {
+        return Err(DENIED);
+    }
+    Ok(())
+}
+fn host(data: &Value, pid: i32) -> Result<()> {
+    let binding = &data["native"];
+    let id = origin::identity()?;
+    let (exe, args) = os::process(pid)?;
+    if parent()? != pid
+        || binding["tool"] != id.tool
+        || binding["workspace"] != id.workspace.to_str().ok_or(DENIED)?
+        || Path::new(field(binding, "cli")?)
+            .canonicalize()
+            .map_err(|_| DENIED)?
+            != exe
+    {
+        return Err(DENIED);
+    }
+    pinned(&args, &id.workspace, field(data, "action")?, &id.tool)
+}
+fn call(data: &Value, params: &Value, pid: i32, cancel: &dyn Fn() -> bool) -> Result<Value> {
+    let action = field(data, "action")?;
+    let input = &params["arguments"];
+    if params["name"] != "run" || input.as_object().is_none_or(|o| o.len() != 2) {
+        return Err(INVALID);
+    }
+    let args: Vec<String> = serde_json::from_value(input["args"].clone()).map_err(|_| INVALID)?;
+    write::validate(action, &args)?;
+    host(data, pid)?;
+    let mut shown = vec!["slop".into(), "action".into(), action.into()];
+    shown.extend_from_slice(&args);
+    let mut references = vec![("JIRA_PAT".into(), field(data, "pat_ref")?.into())];
+    if let Some(password) = data["password_ref"].as_str() {
+        references.push(("JIRA_CERT_PASSWORD".into(), password.into()));
+    }
+    approval::approve(
+        approval::Request {
+            reason: field(input, "reason")?,
+            args: &shown,
+            references: &references,
+            files: &[],
+            literals: &[],
+        },
+        cancel,
+    )?;
+    host(data, pid)?;
+    if cancel() || profile::load(action)? != *data {
+        return Err(DENIED);
+    }
+    profile::execute(data, &args, cancel)
+}
+
+pub(crate) fn serve(action: &str) -> Result<u8> {
+    let data = profile::load(action)?;
+    let pid = parent()?;
+    host(&data, pid)?;
+    let channel = os::Channel::bind(pid, data["native"]["tool"] == "codex")?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        const MAX: u64 = 128 * 1024;
+        let mut stdin = io::stdin().lock();
+        loop {
+            let mut line = vec![];
+            if stdin
+                .by_ref()
+                .take(MAX + 1)
+                .read_until(b'\n', &mut line)
+                .is_err()
+                || line.len() as u64 > MAX
+                || line.last() != Some(&b'\n')
+            {
+                break;
+            }
+            let Ok(req) = serde_json::from_slice::<Value>(&line) else {
+                break;
+            };
+            if tx.send(req).is_err() {
+                break;
+            }
+        }
+    });
+    while let Ok(req) = rx.recv() {
+        if !channel.valid() || req["jsonrpc"] != "2.0" {
+            return Err(DENIED);
+        }
+        if req.get("id").is_none() {
+            continue;
+        }
+        if !req["id"].is_i64()
+            && !req["id"]
+                .as_str()
+                .is_some_and(|id| id.len() <= 128 && !id.contains(char::is_control))
+        {
+            return Err(INVALID);
+        }
+        let result = match req["method"].as_str() {
+            Some("initialize") => {
+                json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":action,"version":"1"}})
+            }
+            Some("tools/list") => {
+                json!({"tools":[{"name":"run","description":field(&data["native"],"why")?,
+              "inputSchema":{"type":"object","properties":{"args":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"}},"required":["reason","args"],"additionalProperties":false}}]})
+            }
+            Some("tools/call") => {
+                let stopped = std::cell::Cell::new(false);
+                let cancel = || {
+                    if !channel.valid()
+                        || parent() != Ok(pid)
+                        || !matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty))
+                    {
+                        stopped.set(true)
+                    }
+                    stopped.get()
+                };
+                let response = call(&data, &req["params"], pid, &cancel)
+                    .unwrap_or_else(|e| json!({"result":e}));
+                let failed = !matches!(
+                    response["result"].as_str(),
+                    Some("JIRA_WRITE_PASS" | "CONFLUENCE_WRITE_PASS")
+                );
+                json!({"isError":failed,"content":[{"type":"text","text":response.to_string()}]})
+            }
+            _ => return Err(INVALID),
+        };
+        writeln!(
+            io::stdout().lock(),
+            "{}",
+            json!({"jsonrpc":"2.0","id":req["id"],"result":result})
+        )
+        .map_err(|_| DENIED)?;
+    }
+    Ok(0)
+}
+#[cfg(test)]
+mod tests;

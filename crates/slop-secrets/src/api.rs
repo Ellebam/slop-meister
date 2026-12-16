@@ -1,14 +1,62 @@
 use slop_core::api::{Unavailable, doctor::Check, units::Unit};
-use slop_policy::api::{self, Decision};
 use std::ffi::OsString;
 
 pub use crate::COMMANDS;
 pub const CHECKS: &[Check] = &[];
 pub const UNITS: &[Unit] = &[];
 
-pub fn run(_action: &str, argv: &[OsString]) -> Result<u8, Unavailable> {
-    if api::wrapped_command(argv) != Decision::Allow {
-        return Err(Unavailable);
+pub fn run(action: &str, argv: &[OsString]) -> Result<u8, Unavailable> {
+    match action {
+        "op" => Ok(crate::op::run(argv)),
+        "--provider" | "jira-read" | "confluence-read" | "asc-read" | "jira-write"
+        | "confluence-write" => Ok(action_run(action, argv).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            if e.ends_with("disabled") { 78 } else { 1 }
+        })),
+        _ => Err(Unavailable),
     }
-    Err(Unavailable)
+}
+
+fn action_run(action: &str, argv: &[OsString]) -> crate::tier::Result<u8> {
+    use crate::action::{native, profile};
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+    if action == "--provider" {
+        return if argv.is_empty() {
+            profile::serve()
+        } else {
+            Err(native::DENIED)
+        };
+    }
+    if action.ends_with("-write") {
+        if argv.len() != 1 || argv[0] != "--native" {
+            return Err(native::DENIED);
+        }
+        return native::serve(action);
+    }
+    let data = profile::load(action)?;
+    let args = argv
+        .iter()
+        .map(|a| {
+            a.to_str()
+                .map(str::to_owned)
+                .ok_or("ARGUMENTS_NOT_SUPPORTED")
+        })
+        .collect::<crate::tier::Result<Vec<_>>>()?;
+    let result = profile::execute(&data, &args, &|| false)?;
+    let tmp = if cfg!(target_os = "macos") {
+        "/private/tmp"
+    } else {
+        "/tmp"
+    };
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(tmp)
+        .map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+    let mut file = tempfile::NamedTempFile::new_in(dir.path()).map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+    writeln!(file, "{result}").map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+    let receipt = serde_json::json!({"result":result["result"],"result_file":file.path()});
+    file.keep().map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+    writeln!(std::io::stdout().lock(), "{receipt}").map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+    let _ = dir.keep();
+    Ok(0)
 }

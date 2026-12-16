@@ -16,6 +16,14 @@ fn add(
         let next = std::mem::take(parent).subcommand(Command::new(name).subcommand_required(true));
         *parent = next;
     }
+    let help = match (parent.get_name(), name) {
+        ("op", _) => Some("Use the configured 1Password route"),
+        ("action", "jira-read" | "asc-read" | "confluence-read") => {
+            Some("Run a selected service read")
+        }
+        ("action", "jira-write" | "confluence-write") => Some("Native client only"),
+        _ => None,
+    };
     let node = parent.find_subcommand_mut(name).unwrap();
     if path.len() > 1 {
         return add(node, &path[1..], flags);
@@ -25,6 +33,9 @@ fn add(
             .num_args(0..)
             .value_parser(clap::value_parser!(OsString)),
     );
+    if let Some(help) = help {
+        command = command.about(help);
+    }
     for &(flag, arity) in flags {
         let action = if arity == 0 {
             ArgAction::SetTrue
@@ -79,6 +90,26 @@ fn main() -> ExitCode {
     }
     if let Some(code) = slop_cellar::api::run(&args[1..]) {
         return code;
+    }
+    if args.get(1).is_some_and(|a| a == "--json")
+        && args.get(2).is_some_and(|a| a == "op" || a == "action")
+    {
+        args.remove(1);
+    }
+    if let Some("op" | "action") = args.get(1).and_then(|s| s.to_str())
+        && args.len() > 2
+        && args[2] != "--help"
+    {
+        if args[1] == "action" && args[2] == "op" {
+            eprintln!("ARGUMENTS_NOT_SUPPORTED");
+            return ExitCode::from(2);
+        }
+        let (name, rest) = if args[1] == "op" {
+            ("op", &args[2..])
+        } else {
+            (args[2].to_str().unwrap_or_default(), &args[3..])
+        };
+        return ExitCode::from(slop_secrets::api::run(name, rest).unwrap_or(78));
     }
     let parsed = cli().get_matches_from(args);
     let mut matches = &parsed;

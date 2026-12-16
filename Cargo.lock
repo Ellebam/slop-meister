@@ -962,8 +962,15 @@ dependencies = [
 name = "slop-secrets"
 version = "1.0.0"
 dependencies = [
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
  "slop-core",
  "slop-policy",
+ "tempfile",
+ "toml",
  "ureq",
 ]
 
