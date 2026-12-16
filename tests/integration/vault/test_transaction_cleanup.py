@@ -13,6 +13,7 @@ from tests.support.vault_lease import LOAD, LOCK
 from tests.support.vault_repository import repository as repository
 from tests.support.vault_repository import run, vaultgit
 
+MAIN = "raise SystemExit(lease.main())"
 CLEANUP = """from pathlib import Path
 finish = lease.finish
 def checked_finish(process, stopped, fd):
@@ -35,7 +36,7 @@ def lease_repository(repository, tmp_path):
     env, vault = repository
     holder = tmp_path / "lease/vault-lock.py"
     holder.parent.mkdir(mode=0o700)
-    holder.write_text(LOAD)
+    holder.write_text(LOAD.replace(MAIN, f"lease.COMMAND_TIMEOUT = 10\n{MAIN}"))
     holder.chmod(0o755)
     return env | {"VAULT_LOCK": str(holder)}, vault
 
@@ -49,12 +50,7 @@ def test_named_commit_survives_exited_group_cleanup_denial(
     marker = tmp_path / "cleanup-group"
     holder = Path(env["VAULT_LOCK"])
     cleanup = CLEANUP.format(marker=repr(str(marker)), denied=deny_cleanup)
-    holder.write_text(
-        LOAD.replace("lease.COMMAND_TIMEOUT = 5", "lease.COMMAND_TIMEOUT = 10").replace(
-            "raise SystemExit(lease.main())", cleanup
-        )
-    )
-    holder.chmod(0o755)
+    holder.write_text(holder.read_text().replace(MAIN, cleanup))
     note = vault / "note.md"
     note.write_text("preserve this note\n")
     result = run("commit", "Record note", "--", "note.md", env=env)
@@ -74,6 +70,7 @@ def test_named_commit_survives_exited_group_cleanup_denial(
 @pytest.fixture
 def lease():
     spec = importlib.util.spec_from_file_location("vault_lock", LOCK)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

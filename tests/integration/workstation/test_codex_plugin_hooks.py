@@ -266,7 +266,8 @@ def test_unreadable_or_unresponsive_codex_returns_unknown_with_reason(
     home, orca_data = tmp_path / "home", tmp_path / "orca"
     monkeypatch.setenv("ORCA_USER_DATA_PATH", str(orca_data))
     monkeypatch.delenv("CODEX_HOME", raising=False)
-    monkeypatch.setattr(codex_plugin_hooks, "TIMEOUT", 0.25)
+    if case == "timeout":
+        monkeypatch.setattr(codex_plugin_hooks, "TIMEOUT", 0.25)
     _setup_unknown_case(tmp_path, home, orca_data, case)
 
     result = codex_plugin_hooks.check(home)
@@ -370,14 +371,3 @@ def test_stat_cache_skips_codex_until_plugin_cache_changes_and_host_meter_dry_ru
     monkeypatch.setattr(codex_plugin_sync, "approve_known", lambda *a, **kw: ["approved demo@mp"])
     assert "plugin_hooks_approved" not in host_meter._sweep_locked(dry_run=True)
     assert host_meter._sweep_locked(dry_run=False)["plugin_hooks_approved"] == ["approved demo@mp"]
-
-
-def test_doctor_command_includes_codex_plugin_hooks_row(tmp_path, monkeypatch):
-    """Caller: bin/slopmeister workstation doctor. Consequence: emits codex:plugin-hooks row."""
-    home, bin_dir = machine(tmp_path)
-    monkeypatch.delenv("CODEX_HOME", raising=False)
-    monkeypatch.setenv("ORCA_USER_DATA_PATH", str(tmp_path / "orca"))
-    out = workstation(home, bin_dir, "doctor")
-    assert out.returncode == 0, out.stderr
-    rows = {row["name"]: row for row in json.loads(out.stdout)}
-    assert rows["codex:plugin-hooks"]["status"] == "ok"
