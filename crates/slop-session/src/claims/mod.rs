@@ -104,7 +104,17 @@ impl Claim {
                 return Err("workspace already assigned".into());
             }
         }
-        let text = std::fs::read_to_string(kickoff).map_err(|_| "missing kickoff")?;
+        // The installed checkout is a symlink. Keep the kickoff file itself subject to verification.
+        let kickoff = kickoff
+            .parent()
+            .ok_or("missing kickoff directory")?
+            .canonicalize()
+            .map_err(|_| "missing kickoff directory")?
+            .join(kickoff.file_name().ok_or("missing kickoff")?);
+        if kickoff.is_symlink() {
+            return Err("unsafe kickoff".into());
+        }
+        let text = std::fs::read_to_string(&kickoff).map_err(|_| "missing kickoff")?;
         let mut history = previous["previous_deliveries"]
             .as_array()
             .cloned()

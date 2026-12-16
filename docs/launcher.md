@@ -46,6 +46,8 @@ Expect the selected worker and release, then a confirmed session and `verified: 
 
 Add `--redispatch` to resume a prepared Python workspace. Later restarts keep the pinned model and effort. After `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
 
+For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments. Python cleanup expects a helper that new Rust workspaces do not contain.
+
 ## Fixed delivery
 
 Startup prepares local inboxes and delivers the invoking checkout's configuration, fixed for the session's life unless the operator orders a [rule reload](launcher-recovery.md#reload-rules). A failed inbox setup adds a fixed notice to the end of the session's first prompt, and delivery confirmation accepts exactly that notice.

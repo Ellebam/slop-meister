@@ -287,6 +287,14 @@ print(json.dumps(reply))
     subprocess.run(['git','-C',str(repo),'remote','add','origin','https://github.com/example/demo.git'],check=True,env=env)
     name='slopmeister-managed'
     ws=repo/'.worktrees'/name
+    (overlay.parent/'plot.toml').unlink()
+    checkout=home/'.slopmeister/checkout'
+    checkout.rename(root/'installed')
+    checkout.symlink_to(root/'installed',target_is_directory=True)
+    records=checkout/'tmp/plot-session'
+    records.parent.mkdir()
+    world.state.rename(records)
+    world.env['PLOT_SESSION_STATE_DIR']=env['PLOT_SESSION_STATE_DIR']=str(records)
     env.pop('TEST_TOOL')
     cwd=home/'.orca/bots/sample'
     env.update(TEST_WS=str(ws),ORCA_AGENT_SESSION_ID='chat')
@@ -299,6 +307,7 @@ print(json.dumps(reply))
     from slopmeister.claims import evidence
     receipt=evidence.read(evidence.receipt_path(ws))
     assert receipt['phase']=='claimed' and receipt['issue']==17
+    assert receipt['kickoff']==str((records/(name+'.md')).resolve())
     evidence.delivery_evidence(receipt)
     repeat=run(*managed)
     assert not repeat['ok'] and 'workspace exists' in repeat['error'],repeat

@@ -33,6 +33,13 @@ fn python_accepts_claim_and_changed_prompt_is_refused() {
     };
     let kickoff = dir.join("kickoff");
     fs::write(&kickoff, "Mode: spine\n").unwrap();
+    let link = dir.join("linked-kickoff");
+    std::os::unix::fs::symlink(&kickoff, &link).unwrap();
+    assert_eq!(
+        claim.pending(&ws, "demo", &link).unwrap_err(),
+        "unsafe kickoff"
+    );
+    assert!(!dir.join("issue.json").exists());
     claim.pending(&ws, "demo", &kickoff).unwrap();
     let transcript = dir.join("session.jsonl");
     let row = json!({"type":"user","cwd":ws,"sessionId":"a","message":{"content":"Mode: spine"}});
