@@ -270,3 +270,72 @@ def test_identifier_in_a_path_is_found_without_naming_the_path(tmp_path):
     assert f"committable path #{data}: field identifier, list with:" in result.stdout
     assert f"committable path #{data}:1: field identifier" in result.stdout
     assert PROBE not in result.stdout + result.stderr
+
+
+def test_launcher_copy_is_local_but_ordinary_skip_worktree_file_is_scanned(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    names = ("AGENTS.md", ".claude/settings.json", "ordinary.txt")
+    (root / ".claude").mkdir(exist_ok=True)
+    for name in names:
+        (root / name).write_text("public\n")
+    git(root, "add", *names)
+    git(root, "commit", "-qm", "Add public configuration")
+    git(root, "update-index", "--skip-worktree", *names)
+    for name in names:
+        (root / name).write_text(PROBE)
+    assert identifiers.findings(root) == ["ordinary.txt:1: field identifier"]
+    (root / "ordinary.txt").write_text("public\n")
+    assert _quality(root).returncode == 0
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_protected_index_content_blocks_even_under_a_clean_overlay(tmp_path, monkeypatch, staged):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    target = root / "CLAUDE.md"
+    target.write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
+    git(root, "add", target.name)
+    if not staged:
+        git(root, "commit", "-qm", "Add fixture")
+        git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(root, "update-index", "--skip-worktree", target.name)
+    target.write_text("local\n")
+    assert identifiers.findings(root) == ["CLAUDE.md:2: field identifier"]
+    result = _quality(root)
+    assert result.returncode != 0 and "CLAUDE.md:2: field identifier" in result.stdout
+    assert PROBE not in result.stdout + result.stderr
+
+
+def test_launcher_index_failure_refuses_without_printing_git_output(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    monkeypatch.setattr(identifiers.inventory, "delivered", lambda _: {"AGENTS.md"})
+    (root / "AGENTS.md").write_text("local\n")
+    with pytest.raises(SlopmeisterError) as error:
+        identifiers.findings(root, paths=[])
+    assert str(error.value) == "cannot read a launcher path from the Git index"
+
+    def timeout(argv, **kwargs):
+        assert kwargs["timeout"] == identifiers.inventory.COMMAND_TIMEOUT
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    with pytest.raises(SlopmeisterError) as error:
+        identifiers.findings(root, paths=[])
+    assert str(error.value) == "reading a launcher path from the Git index timed out"
+
+
+def test_identifier_listing_keeps_untracked_names_and_ignores_excluded_files(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (root / ".gitignore").write_text("excluded\n")
+    (root / "excluded").write_text(PROBE)
+    (root / PROBE).write_text("local\n")
+    names = git(root, "ls-files", "-co", "--exclude-standard").splitlines()
+    position = sorted(names).index(PROBE) + 1
+    assert identifiers.findings(root) == [
+        f"committable path #{position}: field identifier, list with: "
+        f"{identifiers.LISTING} | sed -n {position}p"
+    ]
+    assert identifiers.findings(root, paths=[".gitignore"]) == []
