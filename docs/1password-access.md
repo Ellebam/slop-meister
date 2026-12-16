@@ -1,5 +1,7 @@
 # Secret requests in two tiers
 
+The Rust candidate accepts `slop op` and the installed `op` alias. In a marked session, enable `onepassword = true` under `[features]` in the private `~/.config/slop/config.toml`. Metadata and tier two also need `home_assistant = true`. The client reads these switches at run time and uses the existing private tier and approval files. A disabled feature returns 78 before contact.
+
 Home installation puts `~/.local/bin/op` first on `PATH`. Marked sessions (`SLOPMEISTER_SECRET_BROKER=1`) select a tier token for real `op run`. Unmarked terminals pass commands through. No broker runs.
 
 Marked-session `op` uses the macOS user temporary folder or Linux `XDG_RUNTIME_DIR`. Unset or empty roots refuse execution. Roots must be absolute directories outside the workspace, user-owned, mode 700 and not symlinks. Inherited and tiered env-file `TMPDIR` and `XDG_RUNTIME_DIR` literals are preserved. Desktop env-file overrides and runtime `op://` values are not. Existing daemons need operator cleanup.

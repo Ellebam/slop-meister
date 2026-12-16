@@ -1,5 +1,7 @@
 # Selected service actions
 
+For the Rust candidate, enable `service_actions` and `onepassword` under `[features]` in `~/.config/slop/config.toml` (owned by you, `0600`). In a confirmed worker session with a pinned release and selected profile, `slop action jira-read --issue DEMO-1` returns the private result file path.
+
 Plots declare fixed actions. Exact read entries need no approval. [Writes](service-actions-native.md) wait for the operator's Home Assistant tap on each command in both permission modes. `src/permissions.toml` owns both decisions. New sessions get the consumer and its non-secret profile. This is separate from the [two-tier secret route](1password-access.md).
 
 ## Declare and provision
@@ -26,9 +28,9 @@ Each service has one machine-local connection profile, `~/.config/slopmeister/ac
 
 The `origin` field accepts an HTTPS base URL with an optional application path, such as `https://atlassian.example.invalid/jira` or `/confluence` on that same host. Path segments accept letters, digits, hyphens and underscores. API requests and returned links preserve that prefix. Queries, fragments, dot segments and encoded paths are rejected.
 
-For PAT-only HTTPS, omit both `password_ref` and `certificate_document`. Supplying only one is invalid. When both are present, the existing in-memory client-certificate flow is retained. Omitting them skips certificate and certificate-password retrieval entirely and still uses normal server TLS verification.
+For PAT-only HTTPS, omit both `password_ref` and `certificate_document`. This skips certificate retrieval and keeps server verification. Set both for an in-memory client certificate. Setting just one fails validation.
 
-The optional `server_ca` field names an absolute path to a PEM certificate. The request then trusts only that certificate for the origin instead of the system trust store. The supervisor refuses it unless it is a regular file owned by the operator, reached without symlinks and not writable by group or others. Keep it in a private `0700` directory like the token file, because the supervisor does not check the directories above it. Linux curl uses OpenSSL with an empty CA directory. macOS uses SecureTransport for pinned PAT-only requests and refuses a pin with a client certificate before credentials are read. Field profiles omit it.
+Optional `server_ca` replaces system trust with one PEM certificate. Use an absolute path without symlinks to an operator-owned regular file that group and others cannot write. Use a private `0700` directory because the supervisor checks only file permissions. Linux curl uses OpenSSL with an empty CA directory and loads the legacy provider only for certificate requests. macOS uses SecureTransport for pinned PAT reads and refuses pins with client certificates before credential access. Field profiles omit this setting.
 
 The token file is an owned regular `0600` file in a private `0700` directory. It contains one `OP_SERVICE_ACCOUNT_TOKEN` assignment followed by a newline. Provision it through an operator-authorized secret-entry path. Do not print it, put it in Git or iCloud, link it into a repository, copy it into worktrees, or export it in shell startup files. Only Slopmeister's delivered consumer reads it. Directory sessions use the same location.
 

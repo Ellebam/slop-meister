@@ -22,7 +22,12 @@ fn add(
     }
     let mut command = std::mem::take(node)
         .subcommand_required(false)
-        .about("Unavailable in this build (exit 78)")
+        .about(match path[0] {
+            "run" | "tier-two" | "metadata" | "desktop" => "Use the configured 1Password route",
+            "jira-read" | "asc-read" | "confluence-read" => "Run a selected service read",
+            "jira-write" | "confluence-write" => "Native client only",
+            _ => "Unavailable in this build (exit 78)",
+        })
         .arg(
             Arg::new("operands")
                 .num_args(0..)
@@ -79,6 +84,26 @@ fn main() -> ExitCode {
     };
     if let Some(name) = alias {
         args.insert(1, name.into());
+    }
+    if args.get(1).is_some_and(|a| a == "--json")
+        && args.get(2).is_some_and(|a| a == "op" || a == "action")
+    {
+        args.remove(1);
+    }
+    if let Some("op" | "action") = args.get(1).and_then(|s| s.to_str())
+        && args.len() > 2
+        && args[2] != "--help"
+    {
+        if args[1] == "action" && args[2] == "op" {
+            eprintln!("ARGUMENTS_NOT_SUPPORTED");
+            return ExitCode::from(2);
+        }
+        let (name, rest) = if args[1] == "op" {
+            ("op", &args[2..])
+        } else {
+            (args[2].to_str().unwrap_or_default(), &args[3..])
+        };
+        return ExitCode::from(slop_secrets::api::run(name, rest).unwrap_or(78));
     }
     let parsed = cli().get_matches_from(args);
     let mut matches = &parsed;

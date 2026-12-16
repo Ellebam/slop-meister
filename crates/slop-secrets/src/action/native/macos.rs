@@ -1,0 +1,114 @@
+use super::{DENIED, Result};
+use std::{ffi::c_void, path::PathBuf};
+
+#[link(name = "proc")]
+unsafe extern "C" {
+    fn proc_pidpath(pid: i32, buf: *mut u8, size: u32) -> i32;
+    fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buf: *mut u8, size: i32) -> i32;
+    fn proc_pidfdinfo(pid: i32, fd: i32, flavor: i32, buf: *mut u8, size: i32) -> i32;
+    fn sysctl(
+        mib: *mut i32,
+        len: u32,
+        old: *mut u8,
+        size: *mut usize,
+        new: *mut c_void,
+        count: usize,
+    ) -> i32;
+    fn getsockopt(fd: i32, level: i32, key: i32, buf: *mut i32, size: *mut u32) -> i32;
+}
+pub(super) fn peer() -> Result<i32> {
+    let mut pid = 0;
+    let mut size = 4;
+    // LOCAL_PEERPID returns one pid_t for the connected Unix socket.
+    if unsafe { getsockopt(0, 0, 2, &mut pid, &mut size) } != 0 || size != 4 || pid <= 0 {
+        return Err(DENIED);
+    }
+    Ok(pid)
+}
+pub(super) fn process(pid: i32) -> Result<(PathBuf, Vec<String>)> {
+    let mut path = [0u8; 4096];
+    let mut buf = vec![0u8; 65536];
+    let mut len = buf.len();
+    let mut mib = [1, 49, pid];
+    // KERN_PROCARGS2 begins with argc and the executable, then NUL-separated argv.
+    let n = unsafe { proc_pidpath(pid, path.as_mut_ptr(), path.len() as u32) };
+    if n <= 0
+        || n as usize >= path.len()
+        || unsafe {
+            sysctl(
+                mib.as_mut_ptr(),
+                3,
+                buf.as_mut_ptr(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        } != 0
+        || len < 4
+        || len > buf.len()
+    {
+        return Err(DENIED);
+    }
+    let count = u32::from_ne_bytes(buf[..4].try_into().unwrap()) as usize;
+    let args = buf[4..len]
+        .split(|b| *b == 0)
+        .skip(1)
+        .skip_while(|v| v.is_empty())
+        .take(count)
+        .map(|s| String::from_utf8(s.to_vec()).map_err(|_| DENIED))
+        .collect::<Result<Vec<_>>>()?;
+    if args.len() != count {
+        return Err(DENIED);
+    }
+    Ok((
+        PathBuf::from(std::str::from_utf8(&path[..n as usize]).map_err(|_| DENIED)?),
+        args,
+    ))
+}
+
+pub(super) struct Channel;
+impl Channel {
+    pub fn bind(pid: i32, codex: bool) -> Result<Self> {
+        let (kind, flavor, size, peer_offset) = if codex {
+            (6, 6, 184, 168)
+        } else {
+            (2, 3, 792, 264)
+        };
+        let mut info = [0u8; 792];
+        // proc_pidfdinfo exposes the peer handle of this pipe or socket in the Darwin ABI.
+        if unsafe {
+            proc_pidfdinfo(
+                std::process::id() as i32,
+                0,
+                flavor,
+                info.as_mut_ptr(),
+                size,
+            )
+        } != size
+        {
+            return Err(DENIED);
+        }
+        if !codex && i32::from_ne_bytes(info[256..260].try_into().unwrap()) != 3 {
+            return Err(DENIED);
+        }
+        let other = u64::from_ne_bytes(info[peer_offset..peer_offset + 8].try_into().unwrap());
+        let mut fds = [0u8; 65536];
+        let n = unsafe { proc_pidinfo(pid, 1, 0, fds.as_mut_ptr(), fds.len() as i32) };
+        if other == 0 || n <= 0 || n as usize > fds.len() {
+            return Err(DENIED);
+        }
+        for chunk in fds[..n as usize].chunks_exact(8) {
+            let fd = i32::from_ne_bytes(chunk[..4].try_into().unwrap());
+            if i32::from_ne_bytes(chunk[4..].try_into().unwrap()) == kind
+                && unsafe { proc_pidfdinfo(pid, fd, flavor, info.as_mut_ptr(), size) } == size
+                && u64::from_ne_bytes(info[160..168].try_into().unwrap()) == other
+            {
+                return Ok(Self);
+            }
+        }
+        Err(DENIED)
+    }
+    pub fn valid(&self) -> bool {
+        true
+    }
+}
