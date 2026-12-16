@@ -20,6 +20,37 @@ pub fn publish(page: &std::path::Path) -> Result<String, Unavailable> {
 pub use slop_secrets::api::run as run_action;
 
 pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process::ExitCode> {
+    use std::process::ExitCode;
+    let result = match command {
+        ["browser", action] => return Some(crate::browser::run(action, matches)),
+        ["desktop", action] => return Some(crate::desktop::run(action, matches)),
+        ["authenticator", action] => return Some(crate::authenticator::run(action, matches)),
+        ["codex-plugin", action @ ("sync" | "check")] => {
+            crate::codex_plugin::run(*action == "sync")
+        }
+        ["ci", "rerun"] => {
+            return Some(match crate::ci::run(matches) {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::FAILURE,
+                Err(e) => {
+                    eprintln!("CI RERUN BLOCKED: {e}");
+                    ExitCode::FAILURE
+                }
+            });
+        }
+        ["bloom", "shots"] => crate::bloom::shots::run(matches),
+        _ => return grove(command, matches),
+    };
+    Some(match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
+fn grove(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process::ExitCode> {
     use crate::bloom::{cleanup, publish, receive};
     use std::{path::Path, process::ExitCode};
     let ["bloom", op @ ("receive" | "cleanup" | "publish")] = command else {

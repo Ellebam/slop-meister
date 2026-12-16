@@ -6,9 +6,17 @@ Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../
 
 [Launcher](launcher.md) · [Agent machines](agent-hosts.md) · [Testing](testing.md)
 
+## Rust browser commands
+
+`slop browser start --mode playwright --profile NAME URL` starts new profiles empty. Use `--private-display` for headless operation. Pass the returned state to `slop browser run STATE snapshot` and `slop browser close STATE`. Use the approved `op` route for fills and to supply `BROWSER_LOGIN_OTP` to `slop authenticator code STATE --account ACCOUNT`. Rust has no emulator code fallback. For a matching number request on this task's sign-in, follow the approval rules before `slop authenticator approve STATE --account ACCOUNT`. Verify the resulting page.
+
+For non-sensitive pages, use `--mode orca` with an isolated profile ID. Set `mode = "orca"` under `[browser]` in `~/.config/slop/config.toml` to change the default. Flags take precedence. Switch at a verified checkpoint in a fresh session. Keep refusals in force.
+
+The remaining sections describe the Python skill.
+
 ## Route and setup
 
-The runtime drives a named, persistent Chrome profile for agents through a pinned Playwright command-line tool. It never touches the operator's Chrome. Credential input uses a separate consumer on the same connection. It does not pass through the page tool. There is no second browser route.
+The Python skill drives a persistent agent profile through pinned Playwright. A separate consumer enters credentials on the same connection. It never uses the operator's Chrome.
 
 | Need | Provided by |
 |---|---|
@@ -26,9 +34,9 @@ Chrome asks a person to choose a client certificate, and no agent can answer tha
 
 ## Profiles
 
-Each profile is a folder under `~/.local/state/slopmeister/browsers/<name>`. A name has lowercase letters, digits and dashes, at most 32 characters, so it cannot leave that folder. The parent folder and each profile are owner-only, and `start` refuses a profile that is a link, belongs to another user or is readable by others. On a Mac, `tmutil addexclusion` keeps the folder out of Time Machine. The folder is outside every repository and the vault.
+Profiles live outside repositories and the vault in `~/.local/state/slopmeister/browsers/<name>`. Use at most 32 lowercase letters, digits or dashes. The parent and profiles are owner-only. `start` rejects links, foreign owners and shared permissions. On Mac, `tmutil addexclusion` excludes profiles from Time Machine.
 
-The skill passes the plot's name, so each plot has its own sign-ins. A session can name another profile with `--profile`, and a second plot can use the same profile without any plot change. Sign-ins stay in the profile after its Chrome closes.
+The skill defaults to the plot name. Use `--profile` to share a profile across plots. Sign-ins persist after Chrome closes.
 
 A new profile copies from the operator's `Default` Chrome profile the `Bookmarks` file, the `Extensions` folder and, of `Preferences` and `Secure Preferences`, only the settings keys for extensions, protection, the browser, the bookmark bar, the search provider, language and spelling. Account, sign-in, sync and Google keys stay behind, and so do cookies, passwords, history and extension storage. A copied password manager therefore starts signed out. A profile that exists is never copied again. With no operator profile, the new profile starts empty.
 
@@ -36,9 +44,9 @@ A new profile copies from the operator's `Default` Chrome profile the `Bookmarks
 
 A failed start keeps its state when the new tab may still be open. A page has about 50 seconds to load.
 
-The first `start` of a profile opens that profile's Chrome as a page tool session named `keep`, with `open --persistent --profile=<folder> --browser=chrome --headed`. The page tool starts Chrome with `--remote-debugging-pipe`, so Chrome opens no network port. Each state then attaches to `keep` as a page tool session of its own and has the page helper open its own tab. Every page tool call of a profile shares that profile's owner-only runtime folder, `/tmp/sm-browser-<uid>/<name>`, which holds the session sockets, the session list and a lock file. Two profiles never see each other's sessions. The folder path is short because socket paths have a length limit.
+The first `start` runs `open --persistent --profile=<folder> --browser=chrome --headed` as session `keep`. Chrome uses `--remote-debugging-pipe` without a network port. Each state attaches a separate session and opens its own tab. The owner-only runtime folder `/tmp/sm-browser-<uid>/<name>` isolates each profile's sockets, session list and lock. Short paths fit the socket limit.
 
-A lock file serializes the start and close of one profile, so a close never ends Chrome under a new start. `start` releases it before its page loads, so a slow page holds no other session. `close` closes this state's tabs and detaches its session. When `list` then shows no other attached session, it also closes `keep` and stops the private display. A start that fails runs the same teardown, so a failed second start leaves a listed peer's Chrome alone. It first deletes the state's page tool files, because a failed attach or tab output can name another session's page. It keeps the state when its tab may still be open in that Chrome.
+A per-profile lock serializes start and close, releasing before navigation. `close` closes owned tabs and detaches the session. Only when `list` shows no peers does it close `keep` and stop the private display. Failed starts first delete page tool files that could name peer pages, then use the same teardown.
 
 A tab is this session's own when its Chrome target is the one the open call returned to `start`, or when its opener is own. Each state's page tool holds only those tabs. Its `browser.initPage` setting runs `own-tabs.cjs`, which reports every other tab closed to this page tool only, so a peer's tab shifts no number and no command can reach it. `start` refuses unless exactly one tab is left, then saves `filtered` in the state. A state without it, such as one of an earlier release, can only be closed.
 
