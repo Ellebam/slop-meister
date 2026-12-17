@@ -212,6 +212,7 @@ fn legacy(line: &str) -> bool {
     let line = line.to_ascii_lowercase();
     if [
         "slot:up",
+        "--slopmeister",
         "slopmeister review",
         "scripts/",
         "bin/slopmeister",

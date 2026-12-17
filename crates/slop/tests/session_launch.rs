@@ -162,7 +162,11 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
     roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
     assert len(roster['workers'])==1 and roster['workers'][0]['workspace']==str(ws)
     companion=ws/'.slopmeister-repos'/second.name
-    assert (companion/'AGENTS.md').exists()
+    for member in (ws,companion):
+        for entry in ('AGENTS.md','CLAUDE.md'):
+            agreement=(member/entry).read_text()
+            assert 'slop cellar status --porcelain -- <path>' in agreement
+            assert 'slop cellar commit' in agreement and '.vault-git/bin/' not in agreement
     from slopmeister.session import repositories
     assert len(repositories.members(ws))==2
     assert repositories.read(companion)['ship_target']['push']=='feature'

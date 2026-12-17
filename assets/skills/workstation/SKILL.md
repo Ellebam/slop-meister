@@ -16,7 +16,7 @@ The operator signs in through `claude auth login`, `~/.local/bin/codex login` an
 
 ## Clone and check
 
-Use the trusted release workspace with the matching public sources. For a fresh source checkout use `git clone https://github.com/Ellebam/slop-meister.git` only at an absent destination. Follow the Rust candidate section of `CONTRIBUTING.md`. Run `slop config check` and `slop render --check`. Resolve drift in the owning sources. Never install a legacy render over the selected release.
+Use the trusted release workspace with the matching public sources. For a fresh source checkout use `git clone https://github.com/Ellebam/slop-meister.git` only at an absent destination. Follow the Rust candidate section of `CONTRIBUTING.md`. Stage the [Rust workspace](https://github.com/Ellebam/slop-meister/blob/main/docs/testing-rust.md#stage-the-rust-workspace) from the matching sources. Run `slop config check` and `slop render --check` there. The source checkout renders legacy instructions. Run onboarding, installation and drift checks only from the staged workspace.
 
 ## Prepare the vault
 

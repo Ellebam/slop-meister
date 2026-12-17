@@ -1,6 +1,6 @@
 # Global settings
 
-Loaded in every {{TOOL}} session. Edit `assets/home/global.md` in Slopmeister and run `slop install`, never edit this copy.
+Loaded in every {{TOOL}} session. Edit `assets/home/global.md`. Install from the staged Rust workspace in `docs/testing-rust.md`, never the source checkout.
 
 ## Operator orders
 

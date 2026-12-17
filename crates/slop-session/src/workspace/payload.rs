@@ -42,7 +42,7 @@ fn copy(root: &Path, from: &Path, prefix: &str, files: &mut Files) -> Result<(),
     Ok(())
 }
 
-fn agreement(mut text: String, s: &Value, plot: &toml::Table, home: &Path) -> String {
+fn agreement(mut text: String, s: &Value, plot: &toml::Table) -> String {
     let (commit, ship) = if s["directory"] == true {
         (DIRECTORY_COMMIT, DIRECTORY_SHIPPING)
     } else if s["commit"] == "allow" {
@@ -62,14 +62,8 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table, home: &Path) -> St
         .and_then(|v| v.get("acceptance"))
         .and_then(|v| v.as_str())
         .unwrap_or("proof");
-    let vault = quote(
-        &home
-            .join(".vault-git/bin/slopmeister-vault")
-            .to_string_lossy(),
-    );
-    let status = quote(&home.join(".vault-git/bin/vaultgit").to_string_lossy());
     text.truncate(text.trim_end_matches('\n').len());
-    text.push_str(&format!("\n\n{commit}\n{ship}\nHypergrowth acceptance for this plot is {acceptance}, as the Hypergrowth rule of the plot-session skill defines it.\nUse {vault} commit for named vault commits.\nCheck a vault note before you edit it with {status} status --porcelain --untracked-files=all -- <path>.\n{TERMINAL_INPUT}\n"));
+    text.push_str(&format!("\n\n{commit}\n{ship}\nHypergrowth acceptance for this plot is {acceptance}, as the Hypergrowth rule of the plot-session skill defines it.\nUse slop cellar commit for named vault commits.\nCheck a vault note before you edit it with slop cellar status --porcelain -- <path>.\n{TERMINAL_INPUT}\n"));
     text.push_str(if s["unattended"] == true {
         BYPASS
     } else {
@@ -96,7 +90,7 @@ pub(super) fn agreements(
     dist: &Path,
     s: &Value,
     plot: &toml::Table,
-    home: &Path,
+    _home: &Path,
 ) -> Result<Files, String> {
     let key = s["plot"]
         .as_str()
@@ -138,7 +132,7 @@ pub(super) fn agreements(
         add(
             &mut files,
             entry,
-            agreement(read(&format!("{tool}/plots/{key}.md"))?, s, plot, home),
+            agreement(read(&format!("{tool}/plots/{key}.md"))?, s, plot),
         );
         for name in &names {
             let mut root = dist.join(tool);

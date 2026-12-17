@@ -46,7 +46,7 @@ Retry a failed claims command unchanged and stop dependent steps while it fails.
 
 | Tracker | Finished | Not finished |
 |---|---|---|
-| Managed GitHub issue, both allows | Run `slop claims close --workspace <absolute-worker-root>`, with `--reason not-planned` when the operator says the task is dropped. Then post the closing comment. | Post the closing comment with what is done, the rest and its next step. The issue stays open. The claim stays too while the worktree holds unsaved work or your pull request is open. Otherwise run the same command with `claims release`, which hands the issue back, and remove the worktree as finished. |
+| Managed GitHub issue, both allows | Run `slop claims close --workspace <absolute-worker-root>`, with `--reason not-planned` when the operator says the task is dropped. Then post the closing comment. | Post progress and the next step. Keep the issue open and the claim in place. Report the pending hand-back and use stop-only shutdown in step 6. Never release a live worker’s claim. |
 | Tracker stored in the repository | The close is a file change. Commit it in one imperative line before step 3 so `deliver` pushes it with the code. | Leave it and name it in the report. |
 | The plot's own tracker outside the repository | The plot's commands, then its comment. | The status stays. The comment carries the handoff. |
 | A tracker someone else owns | The same content is the report to the operator, who carries it in. | The same. |
@@ -66,7 +66,7 @@ A task that is not finished first writes its next step and unanswered questions 
 
 First confirm that every result of a finished task reached its upstream, the remote branch, tracker, vault, Drive or target service, by reading it back. A refused save or a failed read-back turns the task into not finished, so name the exact error and leave the worktree.
 
-Then clean up. A task that keeps its worktree runs only step 2 and the stop-only removal.
+Then clean up. A task that keeps its worktree shuts down its resources, mails the handoff and uses stop-only removal.
 
 1. Remove the temporary files this session made outside its workspace and the scratch repositories it made inside, because removal refuses a nested repository with unsaved work.
 2. Shut down the containers, simulators, servers, browsers and other processes this session started, and only those. Record each in the notes at its start, a PID with its `ps -o lstart= -p <pid>` time, a container name or a device ID, or reuse a receipt such as a slot record. Stop a PID only while that time matches, and a device only through the plot's cleanup route while it shows this session's boot. Confirm each is gone, report one that stays.
@@ -75,7 +75,9 @@ Then clean up. A task that keeps its worktree runs only step 2 and the stop-only
 
 For every command, replace the placeholder with the full report, naming unfinished state, retained work and next action. Quote paths and a here-document delimiter absent from the report. Run outside the sandbox as the last action. No command reads a session transcript. A manager, dispatcher or proof owner that sent harvest reads the full report from the result log on the worker host and passes it on.
 
-For a worktree that stays, run:
+For a pending hand-back, the manager or dispatcher must first verify the stop-only result log and stopped worker. Keep the claim if work is unsaved, a pull request is open or the issue state is uncertain. For a clean, stopped worker with an open issue and no open pull request, run `slop claims release --workspace <absolute-worker-root>` from outside, verify release, then run `slop workspace remove <absolute-worker-root>`. A closed issue needs close reconciliation.
+
+For a worktree that stays, the worker runs:
 
 ```
 slop workspace remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
