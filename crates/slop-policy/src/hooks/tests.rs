@@ -378,7 +378,11 @@ fn host_global_defaults_writes_are_refused_while_simctl_and_reads_stay_allowed()
         "defaults write com.example.app Flag -g",
     ] {
         let codex_ev = json!({"tool_name": "Bash", "cwd": home, "tool_input": {"command": cmd}});
-        assert_eq!(guard(false, &codex_ev, home, None, &[]), (0, None), "codex: {cmd}");
+        assert_eq!(
+            guard(false, &codex_ev, home, None, &[]),
+            (0, None),
+            "codex: {cmd}"
+        );
         let agy_ev = json!({"toolCall": {"args": {"CommandLine": cmd}}, "cwd": home});
         let (status, reply) = guard(true, &agy_ev, home, None, &[]);
         assert_eq!(status, 0, "agy status: {cmd}");

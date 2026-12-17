@@ -348,6 +348,10 @@ fn opencode_agent_rules_keep_global_defaults_denies_under_size_limit() {
         "*sh -c ?env *defaults *write -g *",
         "*sh -c ?/usr/bin/defaults *write *.GlobalPreferences*",
     ] {
-        assert_eq!(build.get(key).and_then(Value::as_str), Some("deny"), "{key}");
+        assert_eq!(
+            build.get(key).and_then(Value::as_str),
+            Some("deny"),
+            "{key}"
+        );
     }
 }

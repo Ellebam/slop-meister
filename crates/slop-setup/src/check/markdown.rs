@@ -339,7 +339,10 @@ fn overlay_links_relocate_shared_skills_and_keep_workspace_bounds() {
         shared_publish.clone(),
         parse(&shared_publish, "# Publish\n").unwrap(),
     );
-    docs.insert(alpha_notes.clone(), parse(&alpha_notes, "# Extra\n").unwrap());
+    docs.insert(
+        alpha_notes.clone(),
+        parse(&alpha_notes, "# Extra\n").unwrap(),
+    );
     docs.insert(beta_other.clone(), parse(&beta_other, "# Beta\n").unwrap());
     docs.insert(
         alpha_prepare.clone(),

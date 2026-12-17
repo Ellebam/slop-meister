@@ -104,7 +104,11 @@ fn host_global_defaults_rules_never_preapprove_bare_writes() {
         .iter()
         .filter_map(|v| v.as_str())
         .collect();
-    assert!(!claude_allow.iter().any(|r| r.contains("defaults write") || r.contains("defaults delete")));
+    assert!(
+        !claude_allow
+            .iter()
+            .any(|r| r.contains("defaults write") || r.contains("defaults delete"))
+    );
     for expected in [
         "Bash(defaults write -g *)",
         "Bash(defaults write -globalDomain *)",
@@ -114,7 +118,10 @@ fn host_global_defaults_rules_never_preapprove_bare_writes() {
         "Bash(defaults write *.GlobalPreferences*)",
         "Bash(defaults delete *.GlobalPreferences*)",
     ] {
-        assert!(claude_deny.contains(&expected), "missing claude deny {expected}");
+        assert!(
+            claude_deny.contains(&expected),
+            "missing claude deny {expected}"
+        );
     }
 
     let codex = String::from_utf8(render(Client::Codex, SOURCE).unwrap()).unwrap();
@@ -152,7 +159,12 @@ fn host_global_defaults_rules_never_preapprove_bare_writes() {
     }
 
     assert_eq!(
-        wrapped_command(&argv(&["/usr/bin/defaults", "write", "-g", "AppleLanguages"])),
+        wrapped_command(&argv(&[
+            "/usr/bin/defaults",
+            "write",
+            "-g",
+            "AppleLanguages"
+        ])),
         Decision::Deny
     );
     assert_eq!(

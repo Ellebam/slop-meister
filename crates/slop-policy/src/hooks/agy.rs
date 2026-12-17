@@ -45,7 +45,10 @@ pub(super) fn decision(
     let home_rules = rules::settings(&home.join(".gemini/antigravity-cli/settings.json"))?;
     let extra: Vec<String> = serde_json::from_str(session.unwrap_or("[]")).ok()?;
     let commands = shell::commands(line)?;
-    if commands.iter().any(|cmd| super::defaults_global_target(cmd)) {
+    if commands
+        .iter()
+        .any(|cmd| super::defaults_global_target(cmd))
+    {
         return Some(json!({
             "decision": "deny",
             "reason": super::DEFAULTS_GLOBAL
