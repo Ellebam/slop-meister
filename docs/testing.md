@@ -2,13 +2,7 @@
 
 Choose the smallest [behavior check](../src/skills/implement/SKILL.md#test-purpose). [Prove each boundary](../src/skills/local-qa/SKILL.md#3-the-break-it-pass), including subject activity and controls for absence claims. Follow [local gates](../plots/slopmeister/local-qa-gates.md). Deterministic tests avoid paid requests. Prove decisions separately in real sessions. Name paths by [layer](architecture.md) and [subsystem](../CONTRIBUTING.md), tests by behavior and failure. Portable browser tests [require Node or Orca](../CONTRIBUTING.md#set-up).
 
-Run [Rust checks](../CONTRIBUTING.md#rust-candidate) separately. Linux CI signs candidates and rejects digest, revision or bundle mismatches. Build locally on Apple silicon. Run `cargo test -p slop-setup tart_twenty_reloads -- --ignored` only in Tart.
-
-From a trusted checkout, `slop update --local .` builds and runs your code with Cargo and selects it for new calls to `~/.local/bin/slop`. It requires an installed release. Use `slop update --rollback` to restore the previous version. Both binaries stay on disk. Time both switches with `python3 crates/slop-setup/tests/local.py target/debug/slop` after `cargo build --locked -p slop`.
-
-Run `cargo test --locked -p slop-setup` for render parity and `PYTHONPATH=. python3 crates/slop-setup/tests/doctor.py target/debug/slop` on both hosts. On Linux with bubblewrap, run `PYTHONPATH=. python3 crates/slop-setup/tests/fixture.py target/debug/slop` to check the [sample workspace](../fixtures/minimal-workspace), including command references, links from all four clients and single faults. Run `slop check --mutate` with [external patterns](context-layer.md#private-identifier-patterns).
-
-`cargo run --locked -p xtask -- record kickoff` preserves differences. Compare with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Both implementations must match. Select one with `SLOP_PARITY_BIN=python` or `slop`.
+See [Rust candidate tests](testing-rust.md) for render parity, the refusal fixtures, developer tasks, claim cleanup and the two-host drill.
 
 ## Which command
 

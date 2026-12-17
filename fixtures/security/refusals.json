@@ -1,0 +1,19 @@
+{
+  "proof": [
+    ["--tool", "agy"],
+    ["--tool", "opencode"],
+    ["--tool", "codex", "--issue", "17"],
+    ["--tool", "claude", "--repository", "demo"]
+  ],
+  "service": [
+    [["action", "jira-write"], 1, "NATIVE_APPROVAL_REQUIRED"],
+    [["action", "confluence-write"], 1, "NATIVE_APPROVAL_REQUIRED"],
+    [["action", "jira-read"], 78, "service_actions or onepassword is disabled"],
+    [["action", "confluence-read"], 78, "service_actions or onepassword is disabled"],
+    [["action", "asc-read"], 78, "service_actions or onepassword is disabled"],
+    [["op", "run", "--", "record"], 78, "op: onepassword is disabled"],
+    [["prompt", "answer", "demo", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "key", "allow"], 1, "No matching live prompt or valid answer."]
+  ],
+  "reserved": ["LD_SAMPLE", "DYLD_SAMPLE", "PYTHONSAMPLE"],
+  "delivery": ["slop deliver --push-only", "/example/bin/slop deliver --push-only"]
+}

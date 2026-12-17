@@ -1,5 +1,7 @@
 mod install;
+mod mutate;
 mod record;
+mod vm;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
@@ -19,9 +21,11 @@ fn main() -> Result<()> {
     std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())?;
     match args.first().map(String::as_str) {
         Some("graph") => graph(),
+        Some("mutate") => mutate::run(&args[1..]),
+        Some("vm-gh-login") => vm::run(&args[1..]),
         Some("assets") => assets(),
         Some("record") if args == ["record", "kickoff"] => record::kickoff(),
-        _ => Err("expected graph, assets, install or record kickoff".into()),
+        _ => Err("expected graph, assets, install, mutate, vm-gh-login or record kickoff".into()),
     }
 }
 
@@ -145,6 +149,93 @@ fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+// These instructions use the Rust CLI. Every other source still mirrors the legacy tree.
+const PORTED: &[&str] = &[
+    "assets/home/global.md",
+    "assets/home/orca/bots/bot.md",
+    "assets/home/orca/bots/dispatcher.md",
+    "assets/plots/slopmeister/local-qa-drive.md",
+    "assets/plots/slopmeister/local-qa-gates.md",
+    "assets/plots/slopmeister/project.md",
+    "assets/plots/slopmeister/security-classes.md",
+    "assets/plots/slopmeister/tail.md",
+    "assets/plots/slopmeister/test-guide-access.md",
+    "assets/skills/bloom/SKILL.md",
+    "assets/skills/board/SKILL.md",
+    "assets/skills/browser-login/SKILL.md",
+    "assets/skills/browser-login/login.md",
+    "assets/skills/ci-rerun/SKILL.md",
+    "assets/skills/council/SKILL.md",
+    "assets/skills/cross-tool-review/SKILL.md",
+    "assets/skills/cross-tool-review/agy.md",
+    "assets/skills/deliver/SKILL.md",
+    "assets/skills/desktop/SKILL.md",
+    "assets/skills/execute-plan/SKILL.md",
+    "assets/skills/glean/SKILL.md",
+    "assets/skills/glean/fact-review.md",
+    "assets/skills/glean/sessions.md",
+    "assets/skills/groom/SKILL.md",
+    "assets/skills/harvest/SKILL.md",
+    "assets/skills/local-qa/SKILL.md",
+    "assets/skills/merge/SKILL.md",
+    "assets/skills/merge/base.md",
+    "assets/skills/plot-session/SKILL.md",
+    "assets/skills/plot-session/communicate.md",
+    "assets/skills/plot-session/dispatcher.md",
+    "assets/skills/plot-session/hypergrowth.md",
+    "assets/skills/plot-session/manage.md",
+    "assets/skills/plot-session/recovery.md",
+    "assets/skills/plot-session/swarm-mode.md",
+    "assets/skills/slot/SKILL.md",
+    "assets/skills/test-guide/SKILL.md",
+    "assets/skills/vault-todos/SKILL.md",
+    "assets/skills/workstation/SKILL.md",
+    "assets/skills/workstation/plots-and-bots.md",
+];
+const RETIRED: &[&str] = &[
+    "src/skills/bloom/scripts/bloom.py",
+    "src/skills/board/scripts/board.py",
+    "src/skills/browser-login/scripts/authenticator.py",
+    "src/skills/browser-login/scripts/browser.py",
+    "src/skills/browser-login/scripts/input.cjs",
+    "src/skills/browser-login/scripts/own-tabs.cjs",
+    "src/skills/browser-login/scripts/posts.cjs",
+    "src/skills/ci-rerun/scripts/ci_rerun.py",
+    "src/skills/deliver/scripts/deliver.py",
+    "src/skills/plot-session/scripts/comm.py",
+    "src/skills/plot-session/scripts/context_redispatch.py",
+    "src/skills/plot-session/scripts/worker_status.py",
+    "src/skills/vault-todos/scripts/vault_todos.py",
+];
+
+fn legacy(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    if [
+        "slot:up",
+        "slopmeister review",
+        "scripts/",
+        "bin/slopmeister",
+        "vaultgit",
+        "slopmeister-vault",
+    ]
+    .iter()
+    .any(|key| line.contains(key))
+    {
+        return true;
+    }
+    line.split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .any(|word| {
+            let word = word.trim_matches('.');
+            matches!(
+                word,
+                "python" | "python3" | "bash" | "sh" | "zsh" | "node" | "ruby" | "perl"
+            ) || word.starts_with("python3.")
+                || word.rsplit_once('.').is_some_and(|(_, ext)| {
+                    matches!(ext, "py" | "cjs" | "sh" | "mjs" | "js" | "rb" | "pl")
+                })
+        })
+}
+
 fn assets() -> Result<()> {
     let source = Command::new("git")
         .args(["ls-files", "-z", "--", "src/skills", "plots"])
@@ -158,6 +249,9 @@ fn assets() -> Result<()> {
     }
     let mut differences = 0;
     for name in std::str::from_utf8(&source.stdout)?.split_terminator('\0') {
+        if RETIRED.contains(&name) {
+            continue;
+        }
         let path = Path::new(name);
         let relative = name
             .strip_prefix("src/")
@@ -172,10 +266,21 @@ fn assets() -> Result<()> {
             || !meta.is_file()
             || meta.permissions().mode() & 0o111
                 != fs::metadata(&copy)?.permissions().mode() & 0o111
-            || fs::read(path)? != fs::read(&copy)?
+            || !PORTED.contains(&copy.to_str().unwrap()) && fs::read(path)? != fs::read(&copy)?
         {
             eprintln!("missing or changed {copy:?}");
             differences += 1;
+        } else if name.ends_with(".md") {
+            for (i, line) in fs::read_to_string(&copy)?.lines().enumerate() {
+                if legacy(line) {
+                    eprintln!(
+                        "{}:{}: legacy command, interpreter or script reference",
+                        copy.display(),
+                        i + 1
+                    );
+                    differences += 1;
+                }
+            }
         }
     }
     for path in copies {

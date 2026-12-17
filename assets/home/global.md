@@ -1,6 +1,6 @@
 # Global settings
 
-Loaded in every {{TOOL}} session. Edit `plots/home/global.md` in Slopmeister and run `task home:install`, never edit this copy.
+Loaded in every {{TOOL}} session. Edit `assets/home/global.md` in Slopmeister and run `slop install`, never edit this copy.
 
 ## Operator orders
 
@@ -58,7 +58,7 @@ Native approval, saved permissions and operator-only actions stay in force. Sign
 
 The vault at `~/.slopmeister/vault` owns field environments, decisions and corrections. Before answering about a field, infrastructure, tool or past decision, search your plot's field and shared areas:
 
-```bash
+```
 rg -il --glob '*.md' --glob '!retros' --glob '!_archived' -e '<keyword one>|<keyword two>' "${SLOPMEISTER_VAULT:-$HOME/.slopmeister/vault}"/{fields/<field>,knowledge,_system}
 ```
 
@@ -74,7 +74,7 @@ Before every handoff or pause, keep the owning entry route and directly affected
 
 Keep rendered configuration, tooling and Git metadata out of the vault. Vault history lives in an external bare repository, see Slopmeister's `docs/vault-version-control.md`.
 
-Before editing a vault note, run `~/.vault-git/bin/vaultgit status --porcelain --untracked-files=all -- <path>`. On a change, run `~/.vault-git/bin/slopmeister-vault adopt -- <path>`. Leave and report another session's change it does not adopt. After editing, commit by name with `~/.vault-git/bin/slopmeister-vault commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
+Before editing a vault note, run `slop cellar status --porcelain -- <path>`. On a change, run `slop cellar adopt -- <path>`. Leave and report another session's change it does not adopt. After editing, commit by name with `slop cellar commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
 
 ## Secret requests
 

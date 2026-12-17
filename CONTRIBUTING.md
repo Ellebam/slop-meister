@@ -21,7 +21,7 @@ Core developer tools belong in `[dependency-groups].dev` in `pyproject.toml`. An
 
 ## Rust candidate
 
-Install Rust through rustup. The [toolchain file](rust-toolchain.toml) pins the compiler and tools. Use the committed lockfile. The binary in `crates/slop` wires commands from the library crates. Use each crate’s `api` module for cross-crate calls. The binary collects command, doctor and service declarations. Shared wire types live in `slop-core`. Unavailable commands exit 78 without running a service. Keep developer tasks in `xtask` and test helpers in `crates/slop-testkit`. Public copies of `src/skills`, `plots/home` and the other plots live under `assets/skills`, `assets/home` and `assets/plots`. The build embeds regular files under `assets/web` with SHA-256 digests and gzip copies.
+Install Rust through rustup. The [toolchain file](rust-toolchain.toml) pins the compiler and tools. Use the committed lockfile. The binary in `crates/slop` wires commands from the library crates. Use each crate’s `api` module for cross-crate calls. The binary collects command, doctor and service declarations. Shared wire types live in `slop-core`. Unavailable commands exit 78 without running a service. Keep developer tasks in `xtask` and test helpers in `crates/slop-testkit`. Edit Rust instructions in `assets/skills`, `assets/home` and `assets/plots`. Use registered `slop` commands. Keep interpreters and scripts out of skills. The assets check compares inventory, executable bits and unchanged content against the legacy sources. The CLI tests check command examples. The build embeds regular files under `assets/web` with SHA-256 digests and gzip copies.
 
 Run these checks at the checkout root.
 
@@ -33,6 +33,8 @@ cargo run --locked -p xtask -- graph
 cargo run --locked -p xtask -- assets
 cargo test --locked --workspace
 ```
+
+See [Rust testing](docs/testing-rust.md) for the developer-only `mutate` and `vm-gh-login` tasks.
 
 On an Apple silicon Mac, run the checks above and build the same revision locally.
 

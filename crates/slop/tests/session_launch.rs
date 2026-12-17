@@ -1,7 +1,11 @@
 use std::{path::Path, process::Command};
 
+#[path = "session_launch/claims.rs"]
+mod claims;
 #[path = "session_launch/signing.rs"]
 mod signing;
+#[path = "session_launch/tiers.rs"]
+mod tiers;
 
 fn run_session(scenario: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -89,7 +93,7 @@ exit 0
 #[test]
 fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
     run_session(
-        r###"
+        &[r###"
     launch(world,str(repo),'slopmeister',name,'--tool','codex')
     note=ws/(name+'-NOTES.md')
     note.write_text('keep me')
@@ -272,16 +276,24 @@ else:
     assert os.environ['SLOPMEISTER_PROMPT_ROUTE']==''
     assert os.environ['SLOPMEISTER_SECRET_BROKER']=='1'
     assert sys.argv[-1]==(base/(ws.name+'.md')).read_text().rstrip()
+    for tree in ('.agents','.claude'):
+        skill=ws/tree/'skills/ci-rerun'
+        assert 'slop ci rerun --run' in (skill/'SKILL.md').read_text()
+        assert not (skill/'scripts').exists()
+    gates=('slop deliver *','*/slop deliver *')
     if os.environ['TEST_TOOL']=='opencode':
         assert sys.argv[1:-1]==[str(ws),'-m','fixture/model','--prompt']
         config=json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])
         assert config['permission']['bash']['git push *']=='deny'
+        assert all(config['permission']['bash'][gate]=='deny' for gate in gates)
         assert config['permission']['bash']['fixture blocked *']=='deny'
         assert config['agent']['build']['permission']['bash']['?git? ?push? *']=='deny'
     else:
         assert sys.argv[-2]=='-i'
         assert json.loads(sys.argv[2])['trustedWorkspaces']==[str(ws)]
-        assert 'command(git push *)' in json.loads(os.environ['SLOPMEISTER_AGY_DENY'])
+        denied=json.loads(os.environ['SLOPMEISTER_AGY_DENY'])
+        assert 'command(git push *)' in denied
+        assert all(f'command({gate})' in denied for gate in gates)
         with sqlite3.connect(store/'conversation_summaries.db') as db:
             db.execute('create table conversation_summaries(conversation_id,workspace_uris,last_modified_time)')
             db.execute('insert into conversation_summaries values(?,?,CURRENT_TIMESTAMP)',(session,json.dumps([ws.as_uri()])))
@@ -321,170 +333,6 @@ else:
         assert mailbox.read_text().strip()=='run_fixture' and mailbox.stat().st_mode&0o777==0o600
         assert run('workspace','check','--verify-only',str(ws))['ok']
         (world.state/'live').unlink()
-    executable(root/'bin/gh',"""#!/usr/bin/env python3
-from pathlib import Path
-import sys, json, os
-base=Path(os.environ['PLOT_SESSION_STATE_DIR'])
-claims=base/'claimed'
-assert sys.argv[1:5]==['api','--hostname','github.com','-X']
-method,path=sys.argv[5:7]
-label={'name':'agent:claimed'}
-if (method,path)==('GET','repos/example/demo/issues/17'):
-    reply=dict(number=17,state='open',labels=[label] if claims.exists() else [])
-elif (method,path)==('GET','repos/example/demo/labels?per_page=100&page=1'):
-    reply=[label]
-else:
-    assert (method,path)==('POST','repos/example/demo/issues/17/labels')
-    assert sys.argv[7:]==['-f','labels[]=agent:claimed']
-    assert (base/'live').exists()
-    with claims.open('a') as log: print('claimed',file=log)
-    reply=[label]
-print(json.dumps(reply))
-""")
-    repo=target(root/'claimed')
-    subprocess.run(['git','-C',str(repo),'remote','add','origin','https://github.com/example/demo.git'],check=True,env=env)
-    name='slopmeister-managed'
-    ws=repo/'.worktrees'/name
-    (overlay.parent/'plot.toml').unlink()
-    checkout=home/'.slopmeister/checkout'
-    checkout.mkdir(parents=True,exist_ok=True)
-    checkout.rename(root/'installed')
-    checkout.symlink_to(root/'installed',target_is_directory=True)
-    records=checkout/'tmp/plot-session'
-    records.parent.mkdir()
-    world.state.rename(records)
-    world.env['PLOT_SESSION_STATE_DIR']=env['PLOT_SESSION_STATE_DIR']=str(records)
-    env.pop('TEST_TOOL')
-    cwd=home/'.orca/bots/sample'
-    env.update(TEST_WS=str(ws),ORCA_AGENT_SESSION_ID='chat')
-    managed=['launch',str(repo),'slopmeister',name,'--issue-id','17','--tool','codex','--model','fixture-model','--managed-by','bot:sample','--confirm-timeout','3']
-    count=lambda:(world.state/'calls').read_text().splitlines().count('terminal create')
-    before=count()
-    reply=run(*managed)
-    assert reply['ok'] and reply['result']['confirmed'],reply
-    assert run('workspace','check','--verify-only',str(ws))['ok']
-    from slopmeister.claims import evidence
-    receipt=evidence.read(evidence.receipt_path(ws))
-    assert receipt['phase']=='claimed' and receipt['issue']==17
-    assert receipt['kickoff']==str((records/(name+'.md')).resolve())
-    evidence.delivery_evidence(receipt)
-    repeat=run(*managed)
-    assert not repeat['ok'] and 'workspace exists' in repeat['error'],repeat
-    home.chmod(0o700)
-    ssh=home/'.ssh'
-    ssh.mkdir(mode=0o700,exist_ok=True)
-    (ssh/'slopmeister-remote.conf').write_text('Host sample\n')
-    (ssh/'slopmeister-remote.conf').chmod(0o600)
-    executable(root/'bin/ssh','#!/bin/sh\nexport HOME="$TEST_REMOTE_HOME"\nexec "$TEST_SLOP" remote-stdio\n')
-    config=home/'.config/slop'
-    config.chmod(0o700)
-    (config/'host').write_text('sample')
-    (config/'hosts.json').write_text('{"agent_hosts":{"hosts":{"sample":{}}}}')
-    (config/'config.toml').write_text('[features]\norca=true\ngithub=true\n')
-    for file in ('host','hosts.json','config.toml'):
-        (config/file).chmod(0o600)
-    other='slopmeister-second'
-    import shutil
-    sender=root/'sender'
-    sender.mkdir(mode=0o700)
-    shutil.copytree(ssh,sender/'.ssh')
-    env.update(HOME=str(sender),TEST_REMOTE_HOME=str(home))
-    conflict=run('launch',str(repo),'slopmeister',other,'--issue-id','17','--tool','claude','--host','sample')
-    assert not conflict['ok'] and 'already claimed' in conflict['error'],conflict
-    assert not (ws.parent/other).exists()
-    head=subprocess.check_output(['git','-C',str(ws),'rev-parse','HEAD'],env=env,text=True).strip()
-    push=['mail','bot-clear-push','--workspace',str(ws),'--host','sample','--to','term_fixture','--subject','test','--body',head,'--head',head]
-    verified=run(*push)
-    assert verified['ok'] and verified['result']['cleared'],verified
-    stale=run(*push[:-3],'deadbee','--head','deadbee')
-    assert not stale['ok'] and not stale['result']['sent'],stale
-    assert (world.state/'calls').read_text().splitlines().count('orchestration send')==1
-    assert count()==before+1 and (world.state/'claimed').read_text().splitlines()==['claimed']
-    roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
-    assert sum(worker['workspace']==str(ws) for worker in roster['workers'])==1
-"###,
-    );
-}
-
-#[test]
-fn paused_launch_and_delivered_tiers() {
-    run_session(
-        r###"
-    world.state.mkdir()
-    data=home/'.local/share/slop'
-    release=Path('releases')/hashlib.sha256(b'pinned').hexdigest()
-    executable(data/release/'slop','pinned').chmod(0o755)
-    (data/'current').symlink_to(release)
-    env={k:v for k,v in world.env.items() if not k.startswith('GIT_') and k!='PLOT_SESSION_NO_LAUNCH'}
-    env['PATH']=str(home/'.local/bin')+':'+env['PATH']
-    def run(*args, tool='codex'):
-        p=subprocess.run([sys.argv[1],'--json','launch',str(repo),'slopmeister',name,'--tool',tool,
-                          '--confirm-timeout','2',*args],env=env,cwd=home,input='Mode: freeform\n\nCheck it.',
-                         capture_output=True,text=True,timeout=15)
-        return json.loads(p.stdout)
-    config=home/'.config/slopmeister/models.toml'
-    config.parent.mkdir(parents=True,exist_ok=True)
-    record=world.state/(name+'.tier')
-    end='until=2099-01-01T00:00:00Z'
-    for tool in ('claude','agy','codex'):
-        config.write_text(f"[pause.{tool}]\nreason='quota'\n{end}")
-        for flags in [(),('--preflight',)]:
-            reply=run(*flags,tool=tool)
-            assert not reply['ok'] and tool+' is paused until' in reply['error'] and 'quota' in reply['error'],reply
-        assert not ws.exists() and not record.exists() and not (world.state/'calls').exists()
-    pause=config.read_text()
-    config.write_text(pause.replace('2099','2000'))
-    assert run('--preflight','--kind','routine')['result']['worker']['tier']=='light'
-    assert 'light tier unavailable' in run('--preflight','--kind','review','--tier','light','why')['error']
-    assert 'printable reason' in run('--preflight','--tier','default',' ')['error']
-    assert run('--preflight','--kind','hard','--set','worker.effort=xhigh')['result']['worker']['effort']=='xhigh'
-    assert run('--preflight','--kind','review','--set','worker.tier=advanced')['result']['worker']['tier']=='advanced'
-    config.rename(home/'models')
-    config.symlink_to(home/'models')
-    override="[light.codex]\nmodel='fixture-model'\neffort='medium'\n"+end
-    config.write_text(override)
-    choice=run('--preflight','--kind','routine')['result']['worker']
-    assert choice==dict(tier='light',model='fixture-model',effort='medium',tool='codex'),choice
-    assert run('--preflight','--model','alias')['result']['worker']['model']=='alias'
-    import tomllib
-    tiers=tomllib.loads(Path('assets/spine.toml').read_text())['tier']
-    for tool in ('claude','codex'):
-        model=tiers['light'][tool]['model']
-        assert run('--preflight','--model',model)['result']['worker']==choice
-    assert not record.exists()
-    second=target(root/'companion')
-    other=home/'other'
-    other.write_text('preserve')
-    record.symlink_to(other)
-    reply=run('--kind','routine','--repository',str(second),'--push-branch',str(second),'feature')
-    assert not record.is_symlink() and other.read_text()=='preserve',reply
-    assert reply['ok'] and reply['result']['confirmed'],reply
-    expected=dict(tier='light',kind='routine',reason='',model='fixture-model',branches=['feature',name])
-    assert record.stat().st_mode&0o777==0o600 and record.read_bytes().endswith(b'\n')
-    assert json.loads(record.read_text())==expected
-    config.write_text(pause)
-    assert 'paused' in run('--redispatch')['error'] and (world.state/'live').exists()
-    record.unlink()
-    assert run('--confirm')['ok'] and json.loads(record.read_text())==expected
-    light=tiers['light']['codex']['model']
-    config.write_text(override.replace('light','default').replace('fixture-model',light))
-    promoted=run('--redispatch','--tier','default','  needs judgment AWS_SECRET_ACCESS_KEY=fixture  ')
-    assert 'delivery unconfirmed' in promoted['error'],promoted
-    assert json.loads(record.read_text())==expected
-    config.write_text('')
-    assert run('--redispatch','--preflight')['result']['worker']['tier']=='light'
-    transcript=next((Path(env['CODEX_HOME'])/'sessions').glob('rollout-*.jsonl'))
-    transcript.write_text(transcript.read_text().replace('fixture-model',light))
-    assert run('--confirm')['ok']
-    assert json.loads(record.read_text())==dict(expected,tier='default',model=light,reason='needs judgment [REDACTED_ENV]=[REDACTED]')
-    record.unlink()
-    config.write_text(override)
-    env['TEST_MODEL']=tiers['default']['codex']['model']
-    retired=run('--redispatch')
-    assert retired['ok'],retired
-    assert json.loads(record.read_text())==dict(expected,tier='default',kind='',model=env['TEST_MODEL'])
-    config.unlink()
-    assert run('--redispatch','--preflight')['result']['worker']['model']==env['TEST_MODEL']
-"###,
+"###,claims::SCENARIO].concat(),
     );
 }

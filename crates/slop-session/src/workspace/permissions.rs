@@ -17,6 +17,7 @@ pub(super) fn apply(
     files: &mut Files,
     perms: &mut Value,
     ws: &Path,
+    binary: &Path,
     s: &Value,
     source: &str,
 ) -> Result<(), String> {
@@ -129,6 +130,9 @@ pub(super) fn apply(
             )?;
         }
     }
+    for executable in ["slop", binary.to_str().ok_or("invalid release path")?] {
+        add(vec![executable, "deliver"], ship, proof)?;
+    }
     for tree in [".agents", ".claude"] {
         let entry = ws.join(tree).join("skills/deliver/scripts/deliver.py");
         add(
@@ -144,4 +148,49 @@ pub(super) fn apply(
         );
     }
     Ok(())
+}
+
+#[test]
+fn delivery_follows_the_worker_role_for_both_clients() {
+    for (proof, shipping, category, decision) in [
+        (true, "allow", "deny", "forbidden"),
+        (false, "deny", "ask", "prompt"),
+        (false, "allow", "allow", "allow"),
+    ] {
+        let mut state = json!({"commit":"allow", "shipping":shipping});
+        if proof {
+            state["proof_owner"] = json!({"name":"owner"});
+        }
+        let mut files = Files::new();
+        let mut permissions = json!({});
+        apply(
+            &mut files,
+            &mut permissions,
+            Path::new("/work"),
+            Path::new("/release/slop"),
+            &state,
+            slop_policy::rules::SOURCE,
+        )
+        .unwrap();
+        let rules = std::str::from_utf8(&files[".codex/rules/git-permission.rules"].0).unwrap();
+        for words in [
+            vec!["slop", "deliver"],
+            vec!["/release/slop", "deliver"],
+            vec!["python3", "/work/.agents/skills/deliver/scripts/deliver.py"],
+        ] {
+            assert!(
+                rules.contains(&format!(
+                    "pattern={}, decision=\"{decision}\"",
+                    json!(words)
+                )),
+                "{words:?}"
+            );
+            assert!(
+                permissions[category]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(format!("Bash({} *)", words.join(" "))))
+            );
+        }
+    }
 }

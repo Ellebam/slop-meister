@@ -24,7 +24,7 @@ Read, then name the route in one line and continue without a question.
 
 Run `groom` for the repository documents the change affects and the vault notes this session opened or edited, in every plot, before any remote write. Plots requiring `groom` classify the planned document list against the delivered content first. A conflict or an edit to an executed instruction stops here and asks the operator. Routine gaps are finished, and repository repairs ride `deliver` in step 3. After a verified merge, or where nothing ships, repository content has no authorized unmerged delivery path and stays protected, name its gaps instead.
 
-Confirm with `~/.vault-git/bin/vaultgit status --porcelain --untracked-files=all -- <path>` that each note this session edited shows clean. Commit a note still showing this session's change by name with `slopmeister-vault commit`, also when nothing ships. A note carrying another session's change stays as it is and the report names it. Exit 75 means the lease is busy, retry it. A commit that stays refused means not finished.
+Confirm with `slop cellar status --porcelain -- <path>` that each note this session edited shows clean. Commit a note still showing this session's change by name with `slop cellar commit`, also when nothing ships. A note carrying another session's change stays as it is and the report names it. Exit 75 means the lease is busy, retry it. A commit that stays refused means not finished.
 
 ## 3. The branch and the pull request
 
@@ -46,7 +46,7 @@ Retry a failed claims command unchanged and stop dependent steps while it fails.
 
 | Tracker | Finished | Not finished |
 |---|---|---|
-| Managed GitHub issue, both allows | Run `<saved-absolute-Slopmeister>/bin/slopmeister claims close --workspace <absolute-worker-root>`, with `--reason not-planned` when the operator says the task is dropped. Then post the closing comment. | Post the closing comment with what is done, the rest and its next step. The issue stays open. The claim stays too while the worktree holds unsaved work or your pull request is open. Otherwise run the same command with `claims release`, which hands the issue back, and remove the worktree as finished. |
+| Managed GitHub issue, both allows | Run `slop claims close --workspace <absolute-worker-root>`, with `--reason not-planned` when the operator says the task is dropped. Then post the closing comment. | Post the closing comment with what is done, the rest and its next step. The issue stays open. The claim stays too while the worktree holds unsaved work or your pull request is open. Otherwise run the same command with `claims release`, which hands the issue back, and remove the worktree as finished. |
 | Tracker stored in the repository | The close is a file change. Commit it in one imperative line before step 3 so `deliver` pushes it with the code. | Leave it and name it in the report. |
 | The plot's own tracker outside the repository | The plot's commands, then its comment. | The status stays. The comment carries the handoff. |
 | A tracker someone else owns | The same content is the report to the operator, who carries it in. | The same. |
@@ -77,26 +77,32 @@ For every command, replace the placeholder with the full report, naming unfinish
 
 For a worktree that stays, run:
 
-```sh
-<saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
+```
+slop workspace remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
 <complete report from step 5>
 HARVEST_REPORT
 ```
 
-This also ends a harvest whose earlier step stayed failed and has no pending operator question. It stops only the verified calling worker and its descendants. The worktree, slot, claim and recovery notes stay untouched for redispatch. Its private result log under the invoking Slopmeister main checkout's `tmp/plot-session/` confirms shutdown. If it refuses before shutdown, report its exact error and retry. A failed detached shutdown stays incomplete, with its log as recovery evidence. Never substitute another worker or a direct kill.
+This also ends a harvest whose earlier step stayed failed and has no pending operator question. It stops only the verified calling worker and its descendants. The worktree, slot, claim and recovery notes stay untouched for redispatch. Check the [result log](#result-log) for shutdown. If it refuses before shutdown, report its exact error and retry. A failed detached shutdown stays incomplete, with its log as recovery evidence. Never substitute another worker or a direct kill.
 
 For a finished worktree, with or without a slot, run:
 
-```sh
-cd <main-checkout> && <saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self -- <absolute-worktree> <<'HARVEST_REPORT'
+```
+cd <main-checkout> && slop workspace remove --self -- <absolute-worktree> <<'HARVEST_REPORT'
 <complete report from step 5>
 HARVEST_REPORT
 ```
 
-The final `--` prevents force. A starting line is not completed cleanup. Read the report and result in `tmp/plot-session/<name>.remove.*.log` under the invoking Slopmeister main checkout. After a failure your bot retries on the same host, first the outstanding `claims close` or `claims release`, then removal from outside without `--self`. See `docs/workspace-removal.md`.
+The final `--` prevents force. A starting line is not completed cleanup. Check the [result log](#result-log). After a failure your bot retries on the same host, first the outstanding `claims close` or `claims release`, then removal from outside without `--self`. See `docs/workspace-removal.md`.
 
 A multi-repository session follows [multi-repository removal](multi-repository.md).
 
 Finished removal ignores untracked and ignored files. It refuses an uncommitted tracked change, a live worker, a claim, a lock and an unrecorded nested worktree. A refusal means not finished, so leave the worktree and report the exact retry. Add `--force` only when the operator explicitly accepted losing the changes it names. It keeps the local branch.
 
 A directory session runs the same two commands with its absolute session directory as the path. Its finished form starts with `cd <saved-absolute-Slopmeister> &&`, because it has no main checkout. Removal checks only the nested repositories inside before it deletes the directory.
+
+### Result log
+
+Use the `log` path returned by the removal command on the worker host. If the screen closed first, find the unique new log in `~/.local/state/slop/retirement/` for that attempt. Include hidden files. Match the final line to the exact workspace. The file name does not identify the session.
+
+Expect `workspace removed, branches kept` for removal or `session stopped, workspace kept` for stop only. Report `cleanup incomplete` with its reason. A missing, ambiguous or unfinished log leaves the result unknown.
