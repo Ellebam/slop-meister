@@ -10,11 +10,13 @@ const BYTES: usize = 256;
 fn text(value: &Value) -> Option<Value> {
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
-            r"(?ix) (?:password|passwd|passphrase|token|secret|credential|api[\s_-]?key|",
-            r"authorization|cookie|(?:access|auth|signing)[\s_-]*key|private[\s_-]*key|bearer\s|--(?:user|auth)\s|",
-            r"\bsk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|notion_|",
-            r"eyJ[\w-]+\.|://|[\w+/=-]{32,}|[A-Z_]{3,}\s*=|[{}\\]|",
-            r"\p{Cf}|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f])"
+            r#"(?x) (?i:(?:password|passwd|passphrase|token|secret|credential|api[\s_-]?key|"#,
+            r#"(?:access|auth|signing)[\s_-]*key)(?:["']?\s*[:=]|\s+\S)|"#,
+            r#"(?:authorization|cookie|credentials)["']?\s*[:=]|private[\s_-]*key|"#,
+            r"bearer\s|--(?:user|auth)(?:=|\s)|\bsk-|gh[pousr]_|github_pat_|glpat-|",
+            r"xox[abprs]-|AKIA|AIza|notion_|secret_|eyJ[\w-]+\.|://)|",
+            r"[A-Za-z0-9+=]{32,}|\b[A-Z_]{3,}\s*=[^=]|[{}\\]|",
+            r"\p{Cf}|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]"
         ))
         .unwrap()
     });
@@ -104,4 +106,17 @@ fn bounded_fields_mask_before_cutting_and_ignore_raw_payloads() {
     assert_eq!(safe["findings"].as_array().unwrap().len(), ROWS);
     assert!(safe["findings"][0]["title"].as_str().unwrap().len() <= BYTES);
     assert!(!safe.to_string().contains("hidden"));
+}
+
+#[test]
+fn keep_review_locations_and_comparisons() {
+    for s in [
+        "crates/slop-spine/src/review/pickup.rs",
+        "Missing authorization check",
+        "mode=diff and round == 2",
+        "count = 0 is accepted",
+        "refusal_does_not_authorize_or_take_an_unusable_answer",
+    ] {
+        assert_eq!(text(&Value::from(s)), Some(s.into()));
+    }
 }

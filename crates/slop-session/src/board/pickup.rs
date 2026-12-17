@@ -80,14 +80,14 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
         req["expect"] = expected(file)?;
     }
     let expect = req.get("expect").is_some();
-    // Only a pinned review workspace needs a read before a destructive take.
-    let preflight = once
-        && !expect
+    let cwd = std::env::current_dir().map_err(|_| "missing workspace")?;
+    let root = cwd.ancestors().find(|dir| dir.join(".git").exists());
+    let pinned = !expect
         && client.run.starts_with("run_")
-        && std::env::current_dir()
-            .ok()
-            .and_then(|ws| crate::workspace::location(&ws).ok())
+        && root
+            .and_then(|ws| crate::workspace::location(ws).ok())
             .is_some_and(|dir| dir.join("spine.lock.toml").exists());
+    let preflight = once && pinned;
     let q = if preflight {
         client.ask(json!({"op":"read","number":n}))?
     } else {
@@ -100,33 +100,38 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
         return Err("invalid board answer");
     }
     let action = q.get("actions").is_some() || q["answer"]["type"] == "action" || expect;
-    let pending =
-        if (!once || preflight) && !action && q["answer"]["option"] == "One more review round" {
-            if q["answer"]["choice"] != 1
-                || q["options"][0] != q["answer"]["option"]
-                || q["options"][1] != "Abandon this attempt and restart the task"
-                || q["answer"].get("type").is_some()
-                || q["answer"]["note"] != ""
-                || arg(m, "config").is_some()
-            {
-                return Err("invalid extra review answer");
-            }
-            let environment = match &client.endpoint {
-                transport::Endpoint::Remote(_, own) => {
-                    if client.environment.is_some_and(|env| env != own) {
-                        return Err("foreign board environment");
-                    }
-                    "local"
+    let extra = !action && q["answer"]["option"] == "One more review round";
+    let pending = if pinned && extra && q["answer"]["note"] == "" {
+        if root != Some(cwd.as_path()) {
+            return Err("pick up the review answer from the workspace root");
+        }
+        if q["answer"]["choice"] != 1
+            || q["options"][0] != q["answer"]["option"]
+            || q["options"][1] != "Abandon this attempt and restart the task"
+            || q["answer"].get("type").is_some()
+            || arg(m, "config").is_some()
+        {
+            return Err("invalid extra review answer");
+        }
+        let environment = match &client.endpoint {
+            transport::Endpoint::Remote(_, own) => {
+                if client.environment.is_some_and(|env| env != own) {
+                    return Err("foreign board environment");
                 }
-                _ => client
-                    .environment
-                    .filter(|e| !e.is_empty())
-                    .unwrap_or("local"),
-            };
-            Some(PendingPickup::prepare(n, client.run, environment)?)
-        } else {
-            None
+                "local"
+            }
+            _ => client
+                .environment
+                .filter(|e| !e.is_empty())
+                .unwrap_or("local"),
         };
+        Some(PendingPickup::prepare(n, client.run, environment)?)
+    } else {
+        None
+    };
+    if extra && pending.is_none() {
+        eprintln!("board: no review grant for a note or outside the owning worker session");
+    }
     if preflight {
         let taken = client.ask(req.clone())?;
         if taken != q {

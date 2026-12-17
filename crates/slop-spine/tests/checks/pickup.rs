@@ -20,6 +20,17 @@ fn capped() -> World {
 }
 
 fn pickup(w: &World, run: &str, choice: usize, operations: &[&str]) -> Output {
+    drive(w, run, choice, operations, "", &w.repo)
+}
+
+fn drive(
+    w: &World,
+    run: &str,
+    choice: usize,
+    operations: &[&str],
+    note: &str,
+    cwd: &Path,
+) -> Output {
     // Keep the socket below the platform path limit even in a deeply nested checkout.
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let dir = root.path().join("slopmeister/board");
@@ -37,9 +48,9 @@ fn pickup(w: &World, run: &str, choice: usize, operations: &[&str]) -> Output {
                 assert_eq!(req["op"], *op);
                 let options = ["One more review round", "Abandon this attempt and restart the task"];
                 let reply = json!({"number":37,"state":"answered","title":"Review","options":options,
-                    "answer":{"choice":choice,"option":options[choice-1],"note":"","source":"local"}});
+                    "answer":{"choice":choice,"option":options[choice-1],"note":note,"source":"local"}});
                 if *op == "remove" {
-                    writeln!(stream, "{}", json!({"removed":38})).unwrap();
+                    writeln!(stream, "{}", json!({"removed":if run.starts_with("bot:") {37} else {38}})).unwrap();
                 } else {
                     writeln!(stream, "{reply}").unwrap();
                 }
@@ -52,6 +63,7 @@ fn pickup(w: &World, run: &str, choice: usize, operations: &[&str]) -> Output {
             cmd.args(["--json", "board", "pickup"]);
         }
         let output = cmd
+            .current_dir(cwd)
             .env("XDG_STATE_HOME", root.path())
             .args(["--run", run, "--board", "local", "--number", "37"])
             .output()
@@ -121,10 +133,53 @@ fn refusal_does_not_authorize_or_take_an_unusable_answer() {
     let guard = slop_core::api::lock::Lock::acquire(&w.dir.join("spine.guard")).unwrap();
     refused(RUN, "busy");
     drop(guard);
+    let subdir = w.repo.join("src");
+    fs::create_dir(&subdir).unwrap();
+    let sub = drive(&w, RUN, 1, &["read"], "", &subdir);
+    assert!(String::from_utf8_lossy(&sub.stdout).contains("workspace root"));
+    assert!(!w.dir.join("pickup-37.json").exists());
+}
+
+#[test]
+fn notes_and_manager_answers_stay_readable_without_a_grant() {
+    let w = capped();
+    let note = "Only recheck the retry path";
+    let out = ok(drive(&w, RUN, 1, &["read", "take"], note, &w.repo));
+    assert!(out.contains(note));
+    let out = ok(drive(&w, "bot:Lead", 1, &["read", "remove"], "", &w.home));
+    assert!(out.contains("One more review round"));
+    assert!(!w.dir.join("pickup-37.json").exists());
+}
+
+#[test]
+fn a_current_passing_plan_does_not_claim_a_diff_pickup() {
+    let w = capped();
     w.slop(&["candidate", "freeze"]);
     w.slop(DIFF);
+    let refused = pickup(&w, RUN, 1, &["read"]);
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("no capped review"));
     w.slop(&["review", "replace", "--mode", "diff"]);
-    w.slop(DIFF);
-    refused(RUN, "ambiguous");
-    assert!(!w.dir.join("pickup-37.json").exists());
+    script(
+        &w.home.join("bin/claude"),
+        r#"echo '{"model":"claude-opus-5-5","effort":"high","passed":false}'"#,
+    );
+    w.fails(DIFF, "failed diff");
+    let notes = w.repo.join("demo-NOTES.md");
+    let original = fs::read(&notes).unwrap();
+    fs::write(&notes, "# Demo\n## Plan\nChanged\n").unwrap();
+    let refused = pickup(&w, RUN, 1, &["read"]);
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("ambiguous"));
+    fs::write(notes, original).unwrap();
+    ok(pickup(&w, RUN, 1, &["read", "take"]));
+    assert_eq!(
+        w.slop(&[
+            "review",
+            "replace",
+            "--mode",
+            "diff",
+            "--board-answer",
+            "37"
+        ])["next_round"],
+        3
+    );
 }

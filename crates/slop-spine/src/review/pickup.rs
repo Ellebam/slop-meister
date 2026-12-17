@@ -83,6 +83,20 @@ impl PendingPickup {
             if old.round < cap(s, &old.mode) || old.owner != s.binding() {
                 continue;
             }
+            // Delivery keeps earlier passing verdicts active while a later review runs.
+            let earlier = h.active.values().any(|other| {
+                matches!(
+                    (old.mode.as_str(), other.mode.as_str()),
+                    ("plan", "diff" | "security") | ("diff", "security")
+                )
+            });
+            if earlier
+                && old.code == 0
+                && super::subject(s, &old.mode).map_err(|_| "cannot verify earlier review")?
+                    == old.subject
+            {
+                continue;
+            }
             let round = next_round(s, &h, old).map_err(|_| "invalid round")?;
             if round > cap(s, &old.mode) && target.replace((old, round)).is_some() {
                 return Err("ambiguous extra review round");
