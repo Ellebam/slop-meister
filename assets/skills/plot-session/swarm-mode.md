@@ -4,22 +4,22 @@ Swarm mode is the default way every plot bot runs its crew. The bot plans, decid
 
 ## Models, tiers and kinds
 
-`slopmeister/review/defaults.toml` is the one source of the models. A [short-term override](#short-term-overrides) can replace one for a while. Each tool has a default, an advanced and a light model, and the file names the default tier of each task kind.
+The built-in models and task kinds come from `assets/spine.toml`. Check the resolved profile for the host and plot. [Short-term overrides](#short-term-overrides) apply to launches, reviews and council runs.
 
 - The default model does all ordinary work. Independent testers always run on it.
-- `slopmeister review` runs on the `reviewer` entry of the reviewing tool in that file, or on its default model without one.
+- `slop review run` runs on the `reviewer` entry of the reviewing tool in that file, or on its default model without one.
 - The advanced model runs only on the operator's explicit order for that work, through `--model`. A bot or worker never chooses it.
 - The light model is for very small, tightly scoped tasks and small freeform fixes.
 
 The kinds `planning`, `hard`, `review` and `testing` start on the default tier, and `mechanical`, `routine` and `retrieval` on the light tier.
 
-A bot adds `--kind <kind>` before the `--` separator and names no model. `--tier default|light '<reason>'` overrides that default for this one launch. The reason is one printable line of at most 200 characters. The launch report prints the tier and reason. Neither option goes with `--model`, a native model or effort option, or OpenCode. A launch with neither option starts on the default model, also an agy launch without `--model`.
+A bot adds `--kind <kind>` before the `--` separator and names no model. Use `--tier default|light '<reason>'` for a one-time change. Give one printable line of at most 200 characters. Neither option goes with `--model`, a native model or effort option, or OpenCode.
 
-Every launch, slot launch and redispatch checks its model. When the model belongs to another tool, or an override replaces it, the launch starts on the tool's own model of the same tier and prints `plot-session: model changed from "<asked>" to "<used>"` with the reason. An alias such as `opus`, or a name that the file does not know, starts unchanged. OpenCode models are not checked.
+Before a launch, slot launch or redispatch, check the selected tool, model and tier. Stop on a mismatch. Do not rely on the launcher to correct a model name.
 
 ## Short-term overrides
 
-`~/.config/slopmeister/models.toml` on the host that runs the worker replaces a model or pauses a tool until a set time, with no commit. Each entry needs every key shown here.
+For Claude, Codex and agy, the launcher reads `~/.config/slop/models.toml` on the target host. If absent, it checks `~/.config/slopmeister/models.toml`. An invalid or unreadable file or an active pause stops launch and preflight. A pause also stops redispatch before the old worker is stopped. Check the selected model and effort after an override.
 
 ```toml
 [default.claude]
@@ -32,11 +32,11 @@ reason = "weekly limit reached"
 until = 2026-12-31T18:00:00+01:00
 ```
 
-The first part of a table name is `default`, `advanced`, `light` or `pause`, the second is the tool. The end time needs its offset from UTC. After it the entry has no effect, so it can stay in the file. A launch on a paused tool is refused with the reason and the end time, before anything is created. A file with an error refuses every launch except OpenCode and names the wrong entry. An override does not change reviews, council mode, subagents or the weekly measurement, and it does not touch a running session. A worker that started on the model of an override keeps it on a later redispatch, until `--redispatch --tier default '<reason>'` moves it back.
+Use `default`, `advanced`, `light` or `pause` followed by the tool name. Include the UTC offset. Entries expire at `until`. Review and council commands check this file when selecting models. A running session keeps its model.
 
 ## Limits
 
-Every plot declares `light_tier = "on"`. In a plot without that line, and on agy, a light kind starts on the default tier with a notice, and `--tier light` is refused. A review, a test of a result, a proof session and a weekly session always start on the default tier. `slopmeister review` refuses every other model of that tool, and an effort below high.
+Every plot declares `light_tier = "on"`. In a plot without that line, and on agy, a light kind starts on the default tier with a notice, and `--tier light` is refused. A review, a test of a result, a proof session and a weekly session always start on the default tier. `slop review run` refuses every other model of that tool, and an effort below high.
 
 The launcher cannot read a task. The bot keeps every task that touches a trust boundary or a production deploy on the default tier, and every unclear task, whatever kind it looks like. A task that reads or handles client data starts on the default tier unless the bot judges it routine. Never use `--model`, the operator-ordered route, to get around these limits.
 
@@ -66,4 +66,4 @@ The worker reads the full diff of each commit with `git show <hash>` and runs th
 
 ## Measurement
 
-Each launch with a kind, a tier or the model of an override keeps `tmp/plot-session/<name>.tier` in the Slopmeister checkout of its host, with the tier, the kind, the reason, the model and the delivery branches. [Glean](../glean/sessions.md#tiers) measures each tier and [route](../glean/sessions.md#routes) weekly. A helper worker's launch keeps its own record, so its tokens count under its own tier.
+After a confirmed launch with `--kind` or `--tier`, the launcher records the model, tier and branches in `tmp/plot-session/<name>.tier` under the Slopmeister checkout. A nonempty `PLOT_SESSION_STATE_DIR` replaces that directory. Preflight writes no record. [Glean](../glean/sessions.md#tiers) can measure token use by model. Stop the delivery split where the launch record is missing. Never assume a default tier.

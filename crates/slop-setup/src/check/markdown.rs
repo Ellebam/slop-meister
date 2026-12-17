@@ -124,7 +124,10 @@ pub(crate) fn parse(path: &Path, text: &str) -> io::Result<Document> {
     Ok(doc)
 }
 
-pub(super) fn validate(root: &Path, docs: &BTreeMap<PathBuf, Document>) -> io::Result<()> {
+fn links(
+    root: &Path,
+    docs: &BTreeMap<PathBuf, Document>,
+) -> io::Result<BTreeMap<PathBuf, Vec<PathBuf>>> {
     let mut graph = BTreeMap::new();
     for (path, doc) in docs {
         let mut edges = vec![];
@@ -169,6 +172,11 @@ pub(super) fn validate(root: &Path, docs: &BTreeMap<PathBuf, Document>) -> io::R
         }
         graph.insert(path.clone(), edges);
     }
+    Ok(graph)
+}
+
+pub(super) fn validate(root: &Path, docs: &BTreeMap<PathBuf, Document>) -> io::Result<()> {
+    let graph = links(root, docs)?;
     let mut pending = BTreeSet::new();
     let mut visited = BTreeSet::new();
     for start in graph.keys() {
@@ -222,4 +230,42 @@ fn anchors_and_cycles() {
             .to_string()
             .contains("unclosed fence")
     );
+}
+
+#[test]
+fn public_skill_links_resolve_in_both_installed_trees() {
+    use slop_core::{paths::Paths, release::Digest};
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(&temp.path().canonicalize().unwrap()).unwrap();
+    let root =
+        crate::render::workspace::produce(&paths, &Digest::try_from("0".repeat(64)).unwrap())
+            .unwrap();
+    for client in ["claude", "codex"] {
+        let bundle = root.join(client).join("skills");
+        let mut todo = vec![bundle.clone()];
+        let mut docs = BTreeMap::new();
+        while let Some(path) = todo.pop() {
+            if path.is_dir() {
+                todo.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+            } else if path.extension().is_some_and(|s| s == "md") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                docs.insert(path.clone(), parse(&path, &text).unwrap());
+            }
+        }
+        // Procedures can point back to their callers. Only lean rule ownership is acyclic.
+        links(&bundle, &docs).unwrap();
+        for (path, doc) in docs {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/skills")
+                .join(path.strip_prefix(&bundle).unwrap());
+            let text = std::fs::read_to_string(&source).unwrap();
+            let original = parse(&source, &text).unwrap();
+            assert_eq!(
+                super::parity::declared(&original.blocks, client),
+                doc.blocks,
+                "{}",
+                path.display()
+            );
+        }
+    }
 }

@@ -32,17 +32,8 @@ Determine today's date, `TODAY`.
 
 Use dry-run first unless the operator explicitly asked to update files. From the prepared repository worktree or directory session, pass the vault root explicitly. Root discovery requires `_system/` and `To-Do/`, including when searching upward from a nested directory.
 
-{{TOOL:codex}}
-```bash
-python3 .agents/skills/vault-todos/scripts/vault_todos.py --help
-python3 .agents/skills/vault-todos/scripts/vault_todos.py --root "/absolute/path/to/vault" --fields self personal
-python3 .agents/skills/vault-todos/scripts/vault_todos.py --root "/absolute/path/to/vault" --add "self: Review the draft" --apply
 ```
-{{/TOOL}}
-{{TOOL:claude}}
-```bash
-python3 .claude/skills/vault-todos/scripts/vault_todos.py --help
-python3 .claude/skills/vault-todos/scripts/vault_todos.py --root "/absolute/path/to/vault" --fields self personal
-python3 .claude/skills/vault-todos/scripts/vault_todos.py --root "/absolute/path/to/vault" --add "self: Review the draft" --apply
+slop cellar todos --help
+slop cellar todos --root "/absolute/path/to/vault" --fields self personal
+slop cellar todos --root "/absolute/path/to/vault" --add "self: Review the draft" --apply
 ```
-{{/TOOL}}

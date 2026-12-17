@@ -12,7 +12,7 @@ Sides that changed different files need no refresh. Main CI on the merge commit 
 
 ## Slopmeister merge tree
 
-For Slopmeister only, check the diverged merge tree before merging. The explicit object-store link preserves unreferenced merge trees in shallow sources. The scratch checkout uses the inherited `python3`, version 3.14 or newer. Both checks need only the standard library and no virtual environment. Main CI remains the final proof.
+For Slopmeister only, check the diverged merge tree before merging. The explicit object-store link preserves unreferenced merge trees in shallow sources. Use the trusted, pinned `slop` binary for both checks. Main CI remains the final proof.
 
 The head pin closes head races. The repository's account tier cannot make the base comparison and merge atomic. Do not bypass branch protection or force a merge.
 

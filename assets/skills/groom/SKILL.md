@@ -25,7 +25,7 @@ Audit the target read-only without editing, moving or deleting anything. Run [ch
 
 Report one line per finding grouped by check, naming file, finding and proposed fix (showing what survives for collapse/delete, where corrections and 🛑 gates always survive). End with trend numbers: unresolved links, markdown orphans and target size. WORKLOGs, dated `comms/` drafts, templates, To-Do files and intended leaf-name tag collisions are not findings.
 
-Apply only items the operator picked as a separate step (an order naming fixes, such as weekly housekeeping, counts as the pick). Follow the global vault guard per picked note: leave foreign changes, commit an adopted change before editing, edit and commit by name (`slopmeister-vault commit "<one line>" -- <path>...`), committing a merge destination before deleting and committing its source. Conflicts stop the edit. Repository docs follow the task's repo route. Never retrofit tags vault-wide unasked, and always propose map-of-content retirements.
+Apply only items the operator picked as a separate step (an order naming fixes, such as weekly housekeeping, counts as the pick). Follow the global vault guard per picked note: leave foreign changes, commit an adopted change before editing, edit and commit by name (`slop cellar commit "<one line>" -- <path>...`), committing a merge destination before deleting and committing its source. Conflicts stop the edit. Repository docs follow the task's repo route. Never retrofit tags vault-wide unasked, and always propose map-of-content retirements.
 
 ## Checks
 
@@ -38,14 +38,14 @@ Apply only items the operator picked as a separate step (an order naming fixes, 
 
 The Markdown filesystem is authoritative. Optional read-only Obsidian queries enrich whole-vault audits and never block file checks on failure. Run from the prepared workspace, setting `VAULT_SCOPE` to the target's absolute vault folder (or vault root) in the same shell invocation (for one note, pass that note path to `grep`):
 
-```bash
-slopmeister-vault obsidian -- vault=obsidian unresolved verbose   # broken links and referrer
-slopmeister-vault obsidian -- vault=obsidian unresolved total     # number to track over time
-slopmeister-vault obsidian -- vault=obsidian orphans | grep '\.md$'  # unlinked markdown
-slopmeister-vault obsidian -- vault=obsidian tags counts sort=count  # tag census
+```
+slop cellar obsidian -- vault=obsidian unresolved verbose   # broken links and referrer
+slop cellar obsidian -- vault=obsidian unresolved total     # number to track over time
+slop cellar obsidian -- vault=obsidian orphans | grep '\.md$'  # unlinked markdown
+slop cellar obsidian -- vault=obsidian tags counts sort=count  # tag census
 ```
 
-```bash
+```
 if [[ ${VAULT_SCOPE-} != /* || ! -d ${VAULT_SCOPE-} ]]; then
     printf '%s\n' 'Set VAULT_SCOPE to an existing absolute vault folder.' >&2
     exit 2

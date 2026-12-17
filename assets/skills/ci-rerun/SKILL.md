@@ -6,16 +6,9 @@ description: "Retry initially failed CI jobs once for the session's task branch 
 
 Use the fixed command for a suspected transient CI failure. It supports GitHub Actions, GitLab CI and Azure DevOps Pipelines. It finds the provider from the saved repository remote and uses its existing authenticated client, `gh`, `glab` or `az` with the azure-devops extension. Missing clients or access stop the command. Do not install tools or change authentication without the operator's order.
 
-{{TOOL:codex}}
-```bash
-python3 <workspace>/.agents/skills/ci-rerun/scripts/ci_rerun.py --run <run-id>
 ```
-{{/TOOL}}
-{{TOOL:claude}}
-```bash
-python3 <workspace>/.claude/skills/ci-rerun/scripts/ci_rerun.py --run <run-id>
+slop ci rerun --run <run-id>
 ```
-{{/TOOL}}
 
 The numeric run ID identifies an existing pipeline run. The command verifies its fixed configuration and saved task identity before provider access. It refuses another repository or task branch. It never starts a pipeline, cancels a run or changes settings. It permits one retry of initial failures and reports another failure as real. Do not repeat a refused or uncertain write.
 

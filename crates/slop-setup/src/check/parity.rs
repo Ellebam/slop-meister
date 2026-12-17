@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn declared(blocks: &[Block], client: &str) -> Vec<Block> {
+pub(super) fn declared(blocks: &[Block], client: &str) -> Vec<Block> {
     let mut active = None;
     let mut nodes = vec![];
     for block in blocks {
