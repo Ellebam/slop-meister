@@ -216,7 +216,9 @@ fn inspect(
             .cloned()
             .ok_or_else(|| invalid(&root.join("models.toml"), 1, "missing token budgets"))?;
     }
-    let calls = regex::Regex::new(r"`slop ([a-z-][^`]*)`").unwrap();
+    static CALLS: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"`slop ([a-z-][^`]*)`").unwrap());
+    let calls = &*CALLS;
     for path in &files {
         let relative = path.strip_prefix(&root).map_err(io::Error::other)?;
         if lean && path.ends_with("plot.toml") {

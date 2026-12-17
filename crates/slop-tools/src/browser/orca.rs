@@ -1,10 +1,7 @@
 use super::*;
 const ERROR: &str = "BROWSER_ORCA_UNAVAILABLE";
 pub(super) fn profile_id(value: &str) -> Result<()> {
-    if Regex::new("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
-        .unwrap()
-        .is_match(value)
-    {
+    if slop_core::api::validate::is_uuid_lower(value) {
         Ok(())
     } else {
         Err(PROFILE)

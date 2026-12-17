@@ -1,29 +1,31 @@
 use super::*;
-use std::fmt::Write;
+use regex::Regex;
+use std::{fmt::Write, sync::LazyLock};
+
+static WEB_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:https?:\S|www\.|[\w-]+(?:\.[\w-]+)+(?::\d+)?/)").unwrap()
+});
+static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^https?://(?:[\w.-]+|\[[a-fA-F0-9:.]+\])(?::[1-9][0-9]{0,4})?(?:[/?#][^\s]*)?$")
+        .unwrap()
+});
+static KEY_PART: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9])$").unwrap());
 
 pub(super) fn web_address(value: &str) -> bool {
-    regex::Regex::new(r"(?i)\b(?:https?:\S|www\.|[\w-]+(?:\.[\w-]+)+(?::\d+)?/)")
-        .unwrap()
-        .is_match(value)
+    WEB_ADDRESS.is_match(value)
 }
 pub(super) fn address(value: &str) -> Result<()> {
-    if !regex::Regex::new(
-        r"^https?://(?:[\w.-]+|\[[a-fA-F0-9:.]+\])(?::[1-9][0-9]{0,4})?(?:[/?#][^\s]*)?$",
-    )
-    .unwrap()
-    .is_match(value)
-        || value.contains(['\\', '\0'])
-    {
+    if !ADDRESS.is_match(value) || value.contains(['\\', '\0']) {
         return Err("DESKTOP_URL_INCOMPLETE");
     }
     Ok(())
 }
 pub(super) fn press(names: &[&str], field: bool, last: &Value) -> Result<String> {
-    let part = regex::Regex::new("^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9])$").unwrap();
     let mut presses = vec![];
     for name in names {
         for p in name.split('+') {
-            if p.len() > 32 || !part.is_match(p) {
+            if p.len() > 32 || !KEY_PART.is_match(p) {
                 return Err("DESKTOP_KEY_REFUSED");
             }
             if !field

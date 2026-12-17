@@ -4,7 +4,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
+
+static LINKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]\(([^)]+)\)").unwrap());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Block {
@@ -65,7 +68,7 @@ pub(crate) fn parse(path: &Path, text: &str) -> io::Result<Document> {
     } else {
         0
     };
-    let links = Regex::new(r"\[[^\]]*\]\(([^)]+)\)").unwrap();
+    let links = &*LINKS;
     let mut offset = 0;
     for (n, chunk) in text.split_inclusive('\n').enumerate() {
         let base = offset;

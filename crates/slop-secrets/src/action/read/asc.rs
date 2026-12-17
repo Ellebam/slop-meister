@@ -1,5 +1,6 @@
 use super::super::transport::{Result, exchange};
 use serde_json::json;
+use slop_core::api::validate;
 use std::{process::Command, time::SystemTime};
 
 const BAD: &str = "CREDENTIAL_INPUT_INVALID";
@@ -45,10 +46,11 @@ pub(crate) fn token() -> Result<String> {
     let issuer = get("ASC_ISSUER")?;
     if key.len() > 4096
         || !key.starts_with("-----BEGIN PRIVATE KEY-----")
-        || !regex::Regex::new("^[A-Z0-9]{10}$").unwrap().is_match(&id)
-        || !regex::Regex::new("^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
-            .unwrap()
-            .is_match(&issuer)
+        || id.len() != 10
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        || !validate::is_uuid(&issuer)
     {
         return Err(BAD);
     }

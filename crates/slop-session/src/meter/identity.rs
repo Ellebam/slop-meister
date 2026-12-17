@@ -35,9 +35,7 @@ impl Identity {
             || !crate::plots::name(&i.task)
             || ws.file_name().and_then(|v| v.to_str()) != Some(&i.task)
             || !matches!(i.tool.as_str(), "codex" | "claude" | "agy" | "opencode")
-            || !regex::Regex::new("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
-                .unwrap()
-                .is_match(&i.session_id)
+            || !slop_core::api::validate::is_uuid_lower(&i.session_id)
             || i.manager_run.is_some() != i.terminal.is_some()
             || i.manager_run.is_some() && !matches!(i.tool.as_str(), "claude" | "codex")
         {

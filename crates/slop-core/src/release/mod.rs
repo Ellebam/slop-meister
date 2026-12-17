@@ -1,3 +1,4 @@
+use crate::hex;
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -15,11 +16,7 @@ pub struct Digest(String);
 impl TryFrom<String> for Digest {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.len() != 64
-            || !value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-        {
+        if !hex::is_lower_hex(&value, 64) {
             return Err("invalid SHA-256 digest");
         }
         Ok(Self(value))
@@ -55,8 +52,6 @@ impl Digest {
                 "invalid binary length",
             ));
         }
-        Ok(Self(
-            hash.finalize().iter().map(|b| format!("{b:02x}")).collect(),
-        ))
+        Ok(Self(hex::encode(&hash.finalize())))
     }
 }

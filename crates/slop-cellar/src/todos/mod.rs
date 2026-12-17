@@ -13,7 +13,12 @@ pub const COMMANDS: &[Command] = &[Command {
 
 use crate::repo::{Repo, Result, date, fail, usage};
 use regex::Regex;
-use std::{collections::BTreeMap, io::Write};
+use slop_core::api::validate;
+use std::{collections::BTreeMap, io::Write, sync::LazyLock};
+
+static DUE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"📅\s*([0-9]{4}-[0-9]{2}-[0-9]{2})").unwrap());
+static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:✅|📅)\s*([0-9-]+)").unwrap());
 
 fn roll(text: &str, today: &str, add: &[&str]) -> Result<(String, String)> {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -32,7 +37,7 @@ fn roll(text: &str, today: &str, add: &[&str]) -> Result<(String, String)> {
     let end = (start..done)
         .find(|i| lines[*i].starts_with("## "))
         .unwrap_or(done);
-    let due = Regex::new(r"📅\s*([0-9]{4}-[0-9]{2}-[0-9]{2})").unwrap();
+    let due = &*DUE;
     let mut moved = Vec::<Vec<String>>::new();
     let mut active = Vec::new();
     let mut count = 0;
@@ -63,7 +68,7 @@ fn roll(text: &str, today: &str, add: &[&str]) -> Result<(String, String)> {
         moved.len(),
         add.len()
     );
-    let stamp = Regex::new(r"(?:✅|📅)\s*([0-9-]+)").unwrap();
+    let stamp = &*STAMP;
     moved.sort_by_cached_key(|block| {
         std::cmp::Reverse(
             stamp
@@ -137,10 +142,7 @@ pub(crate) fn run(r: &Repo, mut args: &[&str]) -> Result<String> {
             _ => return Err(usage()),
         }
     }
-    if !Regex::new(r"^[0-9]{4}-(0[1-9]|1[012])-(0[1-9]|[12][0-9]|3[01])$")
-        .unwrap()
-        .is_match(&today)
-    {
+    if !validate::is_iso_date(&today) {
         return Err(usage());
     }
     let dir = r.root.join("To-Do");

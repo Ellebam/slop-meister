@@ -1,6 +1,12 @@
 use super::*;
 use regex::Regex;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
+
+static ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^([a-zA-Z0-9_:-]+)="([^"<]*)""#).unwrap());
+static BOUNDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\[([0-9]{1,5}),([0-9]{1,5})\]\[([0-9]{1,5}),([0-9]{1,5})\]$").unwrap()
+});
 
 pub(super) const MISSING: &str = "AUTHENTICATOR_NO_PROMPT";
 pub(super) const COVERED: &str = "AUTHENTICATOR_KEYBOARD_COVERS";
@@ -29,7 +35,7 @@ impl<'a> Prompt<'a> {
         if header.contains('<') {
             return Err(SCREEN);
         }
-        let attr = Regex::new(r#"^([a-zA-Z0-9_:-]+)="([^"<]*)""#).unwrap();
+        let attr = &*ATTR;
         let mut depth = 0;
         let mut app = true;
         let mut found = false;
@@ -122,12 +128,7 @@ impl<'a> Prompt<'a> {
             FIELD
         };
         let rect = self.controls[key].get("bounds").ok_or(SCREEN)?;
-        let (_, coords) =
-            Regex::new(r"^\[([0-9]{1,5}),([0-9]{1,5})\]\[([0-9]{1,5}),([0-9]{1,5})\]$")
-                .unwrap()
-                .captures(rect)
-                .ok_or(SCREEN)?
-                .extract();
+        let (_, coords) = BOUNDS.captures(rect).ok_or(SCREEN)?.extract();
         let [left, top, right, bottom] = coords.map(|v| v.parse::<i32>().unwrap());
         let bottom = keyboard.map_or(bottom, |k| bottom.min(k.saturating_sub(4)));
         if right <= left || bottom < top + 8 {

@@ -1,4 +1,5 @@
 use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
     process::{Pid, Signal, kill_process_group},
 };
@@ -10,7 +11,7 @@ use std::os::{
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const POLL: Duration = Duration::from_millis(5);
+const MAX_EXIT_BACKOFF: Duration = Duration::from_millis(2);
 pub struct Output {
     pub code: i32,
     pub stdout: Vec<u8>,
@@ -22,16 +23,39 @@ fn nonblocking(pipe: &impl AsFd) -> io::Result<()> {
     Ok(())
 }
 
-fn capture(pipe: &mut impl Read, bytes: &mut Vec<u8>, limit: usize) -> io::Result<Option<usize>> {
-    let mut buffer = [0; 8192];
-    match pipe.read(&mut buffer) {
-        Ok(n) if n > limit - bytes.len() => Err(ErrorKind::FileTooLarge.into()),
-        Ok(n) => {
-            bytes.extend_from_slice(&buffer[..n]);
-            Ok(Some(n))
+/// Drain all immediately available bytes from a non-blocking pipe.
+/// Returns `Ok(true)` once EOF is reached, `Ok(false)` on `WouldBlock`.
+fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>, limit: usize) -> io::Result<bool> {
+    let mut buffer = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) => return Ok(true),
+            Ok(n) if n > limit - bytes.len() => return Err(ErrorKind::FileTooLarge.into()),
+            Ok(n) => bytes.extend_from_slice(&buffer[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(false),
+            Err(e) => return Err(e),
         }
-        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => Ok(None),
-        Err(e) => Err(e),
+    }
+}
+
+fn poll_fds(fds: &mut [PollFd<'_>], start: Instant, timeout: Duration) -> io::Result<bool> {
+    loop {
+        let Some(rem) = timeout.checked_sub(start.elapsed()) else {
+            return Ok(false);
+        };
+        if rem.is_zero() {
+            return Ok(false);
+        }
+        let ts = Timespec {
+            tv_sec: rem.as_secs().min(i64::MAX as u64) as _,
+            tv_nsec: rem.subsec_nanos() as _,
+        };
+        match poll(fds, Some(&ts)) {
+            Ok(_) => return Ok(true),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(e) => return Err(e.into()),
+        }
     }
 }
 
@@ -55,21 +79,50 @@ pub fn run(command: &mut Command, timeout: Duration, limit: usize) -> io::Result
     let status = (|| -> io::Result<_> {
         nonblocking(&stdout)?;
         nonblocking(&stderr)?;
+        let mut out_eof = false;
+        let mut err_eof = false;
+        let mut exit_wait = Duration::from_micros(100);
         loop {
-            let out = capture(&mut stdout, &mut result.stdout, limit)?;
-            let err = capture(&mut stderr, &mut result.stderr, limit)?;
+            if !out_eof {
+                out_eof = drain(&mut stdout, &mut result.stdout, limit)?;
+            }
+            if !err_eof {
+                err_eof = drain(&mut stderr, &mut result.stderr, limit)?;
+            }
             // Keep the leader unreaped while a descendant can still hold a pipe open.
-            if out == Some(0)
-                && err == Some(0)
-                && let Some(status) = child.try_wait()?
-            {
-                return Ok(Some(status));
+            if out_eof && err_eof {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(Some(status));
+                }
+                let Some(rem) = timeout.checked_sub(start.elapsed()) else {
+                    return Ok(None);
+                };
+                if rem.is_zero() {
+                    return Ok(None);
+                }
+                std::thread::sleep(exit_wait.min(rem));
+                exit_wait = (exit_wait * 2).min(MAX_EXIT_BACKOFF);
+                continue;
             }
-            if start.elapsed() >= timeout {
+            let ready = match (out_eof, err_eof) {
+                (false, false) => poll_fds(
+                    &mut [
+                        PollFd::new(&stdout, PollFlags::IN),
+                        PollFd::new(&stderr, PollFlags::IN),
+                    ],
+                    start,
+                    timeout,
+                )?,
+                (false, true) => {
+                    poll_fds(&mut [PollFd::new(&stdout, PollFlags::IN)], start, timeout)?
+                }
+                (true, false) => {
+                    poll_fds(&mut [PollFd::new(&stderr, PollFlags::IN)], start, timeout)?
+                }
+                (true, true) => unreachable!(),
+            };
+            if !ready {
                 return Ok(None);
-            }
-            if out.unwrap_or(0) == 0 && err.unwrap_or(0) == 0 {
-                std::thread::sleep(POLL.min(timeout.saturating_sub(start.elapsed())));
             }
         }
     })();

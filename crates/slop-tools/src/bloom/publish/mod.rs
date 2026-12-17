@@ -47,10 +47,11 @@ pub(crate) fn run(root: &Path, page: &Path, config: &Path) -> Result<String> {
     let root = root.canonicalize()?;
     let page = root.join(page);
     let rel = page.strip_prefix(&root)?.to_str().ok_or("path")?;
+    static PAGE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^bloom-[a-z0-9-]+\.html$").unwrap());
     if rel.chars().any(char::is_control)
         || rel.split('/').any(|p| p == "..")
-        || !regex::Regex::new(r"^bloom-[a-z0-9-]+\.html$")?
-            .is_match(page.file_name().and_then(|n| n.to_str()).ok_or("name")?)
+        || !PAGE.is_match(page.file_name().and_then(|n| n.to_str()).ok_or("name")?)
     {
         return Err("invalid source".into());
     }
@@ -102,7 +103,7 @@ fn remote(cfg: &serde_json::Value, data: &[u8]) -> Result<String> {
         time::Instant,
     };
     let alias = cfg["host"].as_str().ok_or("host")?;
-    if !regex::Regex::new("^[a-z0-9][a-z0-9-]*$")?.is_match(alias) {
+    if !slop_core::api::validate::is_slug(alias, usize::MAX) {
         return Err("invalid host".into());
     }
     let home = std::env::var_os("HOME").ok_or("home")?;
@@ -118,8 +119,10 @@ fn remote(cfg: &serde_json::Value, data: &[u8]) -> Result<String> {
     }
     let mut routes = String::new();
     file.take(65537).read_to_string(&mut routes)?;
+    static INCLUDE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?im)^\s*include[\s=]").unwrap());
     if routes.len() > 65536
-        || regex::Regex::new("(?im)^\\s*include[\\s=]")?.is_match(&routes)
+        || INCLUDE.is_match(&routes)
         || !routes.lines().any(|line| {
             let mut fields = line.split('#').next().unwrap_or("").split_whitespace();
             fields
@@ -192,7 +195,12 @@ fn remote(cfg: &serde_json::Value, data: &[u8]) -> Result<String> {
     })?;
     let base = cfg["base_url"].as_str().ok_or("origin")?;
     let page = reply.trim().strip_prefix(base).ok_or("receipt")?;
-    if reply.len() > 1024 || !regex::Regex::new(r"^/[0-9a-f]{32}\.html$")?.is_match(page) {
+    if reply.len() > 1024
+        || !page
+            .strip_prefix('/')
+            .and_then(|s| s.strip_suffix(".html"))
+            .is_some_and(|s| slop_core::api::hex::is_lower_hex(s, 32))
+    {
         return Err("invalid receipt".into());
     }
     Ok(reply.trim().into())

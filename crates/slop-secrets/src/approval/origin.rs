@@ -1,6 +1,6 @@
 use crate::tier::{self, Result};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use slop_core::api::{hex, validate};
 use std::{env, path::PathBuf};
 const BAD: &str = "launcher identity is unavailable or unconfirmed";
 pub(crate) const WORKSPACE: &str = "SLOPMEISTER_SESSION_WORKSPACE";
@@ -22,8 +22,7 @@ pub(crate) fn identity() -> Result<Identity> {
         .filter(|p| p.is_absolute())
         .ok_or(BAD)?;
     let ws = ws.canonicalize().map_err(|_| BAD)?;
-    let key = Sha256::digest(ws.as_os_str().as_encoded_bytes());
-    let name = key.iter().map(|b| format!("{b:02x}")).collect::<String>() + ".json";
+    let name = format!("{}.json", hex::sha256(ws.as_os_str().as_encoded_bytes()));
     let state = tier::home()?.join(".local/state");
     let native = state.join("slop/launch").join(&name);
     let old = matches!(native.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound);
@@ -34,16 +33,13 @@ pub(crate) fn identity() -> Result<Identity> {
     };
     let raw = tier::private(&path).map_err(|_| BAD)?;
     let id: Identity = serde_json::from_slice(&raw).map_err(|_| BAD)?;
-    let uuid = regex::Regex::new(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$").unwrap();
     if id.version != 1
         || id.state != "confirmed"
         || id.workspace != ws
         || ws.file_name().and_then(|s| s.to_str()) != Some(&id.task)
-        || !regex::Regex::new("^[a-z0-9][a-z0-9-]{0,63}$")
-            .unwrap()
-            .is_match(&id.task)
+        || !validate::is_slug(&id.task, 64)
         || !matches!(id.tool.as_str(), "codex" | "claude" | "agy" | "opencode")
-        || (id.tool != "opencode" && !uuid.is_match(&id.session_id))
+        || (id.tool != "opencode" && !validate::is_uuid_lower(&id.session_id))
         || id.session_id.is_empty()
         || (old && (id.manager_run.is_some() || id.terminal.is_some()))
         || (id.tool == "codex"
