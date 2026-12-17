@@ -81,7 +81,9 @@ use tokio::net::TcpListener;
 
 fn local(path: Option<&String>) -> Result<Value> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("home")?);
-    let default = home.join(".config/slopmeister/board.json");
+    let default = slop_core::api::paths::Paths::new(&home)?
+        .config()
+        .join("board.json");
     let file = path.map(Path::new).unwrap_or(&default);
     let cfg = if path.is_none() && !file.try_exists()? {
         json!({})

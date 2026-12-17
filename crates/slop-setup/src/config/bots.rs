@@ -78,24 +78,9 @@ pub(crate) fn local(home: &Path) -> io::Result<String> {
 }
 
 pub(crate) fn overlay(home: &Path) -> io::Result<PathBuf> {
-    let path = Paths::new(home)?.overlay();
-    parents(path.parent().unwrap(), false)?;
-    // The overlay root itself can point to the private checkout. Never follow links inside it.
-    if path.is_symlink() {
-        let target = path.canonicalize()?;
-        use std::os::unix::fs::MetadataExt;
-        let meta = target.metadata()?;
-        if !meta.is_dir()
-            || meta.uid() != rustix::process::getuid().as_raw()
-            || meta.mode() & 0o022 != 0
-        {
-            return Err(io::Error::other("unsafe overlay root"));
-        }
-        Ok(target)
-    } else {
-        parents(&path, false)?;
-        Ok(path)
-    }
+    let paths = Paths::new(home)?;
+    parents(&paths.config(), false)?;
+    paths.overlay_root()
 }
 
 fn source(path: &Path) -> io::Result<String> {
@@ -119,22 +104,22 @@ pub(crate) fn path(overlay: &Path) -> io::Result<PathBuf> {
     let nested = overlay.join("slop/bots.toml");
     parents(nested.parent().unwrap(), false)?;
     if nested.try_exists()? {
-        if flat.try_exists()? {
-            return Err(io::Error::other("two bot manifests in overlay"));
-        }
         return Ok(nested);
     }
     Ok(flat)
 }
 
 pub(crate) fn load(home: &Path, root: &Path) -> io::Result<Option<Manifest>> {
-    let overlay = overlay(home)?;
-    let text = match source(&path(&overlay)?) {
+    load_at(&overlay(home)?, root)
+}
+
+pub(crate) fn load_at(overlay: &Path, root: &Path) -> io::Result<Option<Manifest>> {
+    let text = match source(&path(overlay)?) {
         Ok(data) => data,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    parse(&overlay, root, &text, None).map(Some)
+    parse(overlay, root, &text, None).map(Some)
 }
 
 pub(crate) fn parse(
@@ -245,9 +230,12 @@ pub(crate) fn parse(
         for skill in &bot.skills {
             let id = skill.get_ref();
             if !safe_name(id)
-                || ![overlay.join("skills"), root.join("src/skills")]
-                    .iter()
-                    .any(|base| source(&base.join(id).join("SKILL.md")).is_ok())
+                || resolve(
+                    &overlay.join("skills"),
+                    &root.join("src/skills"),
+                    &Path::new(id).join("SKILL.md"),
+                )
+                .is_err()
             {
                 return Err(error(skill.span().start, "unknown skill"));
             }

@@ -52,10 +52,7 @@ fn difference<'a>(files: &'a Tree, actual: &'a Tree) -> Option<&'a PathBuf> {
 }
 
 pub fn run(root: &Path, check: bool) -> io::Result<String> {
-    let files = build(root, |client, source| {
-        slop_policy::api::render(client, source)
-            .map_err(|_| io::Error::other("policy renderer unavailable"))
-    })?;
+    let files = workspace::staged(root)?;
     let dest = root.join("dist");
     let mut actual = Tree::new();
     if dest.is_symlink() {
