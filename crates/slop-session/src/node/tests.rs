@@ -75,6 +75,18 @@ fn interrupted_takeover_competition_and_return() {
     assert!(old.allows("other", "alpha", None, false));
     assert!(!next.allows("demo", "beta", Some("bot:Helper"), false));
     assert!(old.hold(&change, "alpha", "alpha").is_err());
+
+    // Completing a different plot cannot count a fenced generation as active.
+    old.drain("a".repeat(64));
+    let other = Transfer {
+        plot: "other".into(),
+        ..back.clone()
+    };
+    old.plots.insert(other.plot.clone(), other.clone());
+    old.commit(&other, &["alpha", "beta"], &["alpha", "beta"])
+        .unwrap();
+    assert!(old.drained.is_some());
+    assert!(!old.allows("unrelated", "alpha", None, false));
 }
 
 #[test]

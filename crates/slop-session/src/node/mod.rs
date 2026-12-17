@@ -97,12 +97,7 @@ impl Roster {
             return Err("incomplete handoff, dispatch remains held".into());
         }
         self.active.insert(change.plot.clone(), change.generation);
-        if change.returning
-            && self
-                .plots
-                .values()
-                .all(|p| p.returning && self.active.contains_key(&p.plot))
-        {
+        if change.returning && self.plots.values().all(|p| self.returned(p)) {
             self.drained = None;
         }
         Ok(())

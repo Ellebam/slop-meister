@@ -233,6 +233,25 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
         .collect::<Vec<_>>();
     let mut finish = false;
     let mut confirmed = vec![];
+    // A fresh handback can also restore earlier returns fenced by this drain.
+    // Replaying an already committed handback must never restore a later drain.
+    let earlier: Vec<_> = local
+        .plots
+        .values()
+        .filter(|p| {
+            returning
+                && !committed
+                && p.returning
+                && p.plot != t.plot
+                && local.active.get(&p.plot) == Some(&0)
+        })
+        .collect();
+    for p in &earlier {
+        node.validate(p)?;
+        if p.to != node.primary || p.from == p.to {
+            return Err("invalid prior return".into());
+        }
+    }
     for host in &hosts {
         let held = if committed {
             node.call(host, "status", None)?
@@ -241,6 +260,10 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
         };
         if held.plots.get(plot) != Some(&t)
             || committed && *host == node.local && !held.returned(&t)
+            || earlier.iter().any(|p| {
+                held.plots.get(&p.plot) != Some(*p)
+                    || held.active.get(&p.plot).is_some_and(|g| *g != 0)
+            })
         {
             return Err("owner comparison failed".into());
         }
@@ -253,6 +276,13 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
         let _index =
             Lock::acquire(&node.root.join("launch-index.lock")).map_err(|_| "launch index busy")?;
         reconciled(&node.root, &t)?;
+        for p in earlier {
+            if roster.plots.get(&p.plot) != Some(p) || roster.active.get(&p.plot) != Some(&0) {
+                return Err("prior return changed".into());
+            }
+            reconciled(&node.root, p)?;
+            roster.active.insert(p.plot.clone(), p.generation);
+        }
         roster.commit(&t, &hosts, &confirmed)?;
         write(&node.root, &roster)?;
     }

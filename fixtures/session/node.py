@@ -116,3 +116,49 @@ os.execv(os.environ["TEST_SLOP"],["slop","remote-stdio"])
     assert node("beta", "drain")["drained"]
     assert node("alpha", *back)["owner"]["generation"] == 4
     assert node("beta", "status")["drained"]
+
+    # A new transfer also drains plots that already returned to the primary.
+    first = [
+        "launch",
+        "slopmeister",
+        "slopmeister-check",
+        "--directory",
+        "--preflight",
+        "--managed-by",
+        "bot:Demo",
+    ]
+    for plot in ("slopmeister", "example-app"):
+        assert node("alpha", "drain")["drained"]
+        node("beta", "takeover", "--plot", plot, "--from", "alpha")
+        node("beta", "drain")
+        if plot == "example-app":
+            down = root / "alpha/offline"
+            down.touch()
+            node("alpha", "handback", "--plot", plot, error="remote unreachable")
+            down.unlink()
+            assert node("alpha", "status")["drained"]
+            run("alpha", *first, error="plot owner held or changed")
+            # A reachable peer may have a different record for the earlier return.
+            file = state / "roster.json"
+            remote = json.loads(file.read_text())
+            remote["plots"]["slopmeister"]["generation"] += 2
+            file.write_text(json.dumps(remote))
+            node("alpha", "handback", "--plot", plot, error="owner comparison failed")
+            assert node("alpha", "status")["drained"]
+            remote = json.loads(file.read_text())
+            remote["plots"]["slopmeister"]["generation"] -= 2
+            file.write_text(json.dumps(remote))
+        node("alpha", "handback", "--plot", plot)
+        assert run("alpha", *first)["preflight"]
+    assert node("alpha", "status")["roster"]["active"] == {
+        "demo": 4,
+        "slopmeister": 2,
+        "example-app": 2,
+    }
+    assert run(
+        "alpha", "launch", "example-notes", "example-notes-check", "--directory", "--preflight"
+    )["preflight"]
+    node("alpha", "drain")
+    node("alpha", "handback", "--plot", "example-app", error="conflicting transfer records")
+    assert node("alpha", "status")["drained"]
+    run("alpha", *first, error="plot owner held or changed")
