@@ -57,11 +57,11 @@ impl<'a> Roster<'a> {
                 records.entry(name.into()).or_default().push((path, record));
             }
             for bot in &manifest.bots {
-                let name = bot.name.get_ref();
-                let found = records.remove(name).unwrap_or_default();
                 if bot.host != alias {
                     continue;
                 }
+                let name = bot.name.get_ref();
+                let found = records.remove(name).unwrap_or_default();
                 let path = match found.as_slice() {
                     [] => {
                         pending.push(bot);

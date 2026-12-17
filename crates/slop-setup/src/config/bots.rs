@@ -210,6 +210,16 @@ pub(crate) fn parse(
             let spec: toml::Table =
                 toml::from_str(&resolve(overlay, root, &file).map_err(|_| missing())?)
                     .map_err(|_| missing())?;
+            if spec
+                .get("plot")
+                .and_then(|v| v.get("open-points"))
+                .is_some()
+            {
+                return Err(error(
+                    plot.span().start,
+                    "template plot, choose a launchable plot",
+                ));
+            }
             if !owners.insert(id.clone()) {
                 return Err(error(plot.span().start, "duplicate plot owner"));
             }

@@ -32,7 +32,7 @@ fn status(
     skills: &BTreeMap<String, PathBuf>,
     projects: Option<&[Value]>,
     repos: Option<&BTreeMap<String, PathBuf>>,
-) -> io::Result<String> {
+) -> io::Result<(String, bool)> {
     let mut linked = 0;
     let mut missing = 0;
     let mut duplicated = 0;
@@ -90,7 +90,7 @@ fn status(
     if unknown {
         row.push_str(", project association unknown")
     }
-    Ok(row)
+    Ok((row, missing > 0 || duplicated > 0 || collisions > 0))
 }
 
 pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
@@ -123,23 +123,34 @@ pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
             let bytes = read(&soul, false)?;
             bytes.iter().all(u8::is_ascii_whitespace) || crate::install::bots::starter(&bytes, name)
         };
-        if manifest.is_some() && !roster.managed.contains_key(bot) {
+        if let Some(manifest) = &manifest
+            && !roster.managed.contains_key(bot)
+        {
             problem = true;
-            let name = name.escape_default();
-            if missing {
-                rows.push(format!("bot {name}: undeclared, missing or placeholder job for {name}, run slop onboard --step bots"));
+            let mut row = format!("bot {}: ", name.escape_default());
+            if let Some(spec) = manifest.bots.iter().find(|b| b.name.get_ref() == name) {
+                row.push_str(&format!(
+                    "wrong host, assigned to {}, check the local alias and bots.toml",
+                    spec.host
+                ));
             } else {
-                rows.push(format!(
-                    "bot {name}: undeclared, run slop onboard --step bots"
+                row.push_str("undeclared");
+            }
+            if missing {
+                row.push_str(&format!(
+                    ", missing or placeholder job for {}",
+                    name.escape_default()
                 ));
             }
+            row.push_str(", run slop onboard --step bots");
+            rows.push(row);
             continue;
         }
         let ids = record["skillProjects"].as_array().map(Vec::as_slice);
         if ids.is_some_and(|p| !p.is_empty()) {
             repos.get_or_init(repositories);
         }
-        let mut row = match inventory
+        let (mut row, skill_problem) = match inventory
             .as_ref()
             .ok()
             .and_then(|i| roster.skills(home, bot, i).ok())
@@ -150,11 +161,15 @@ pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
                 ids,
                 repos.get_mut().and_then(|s| s.as_ref()),
             )?,
-            None => format!(
-                "bot {}: skill inventory unknown, run slop render",
-                name.escape_default()
+            None => (
+                format!(
+                    "bot {}: skill inventory unknown, run slop render",
+                    name.escape_default()
+                ),
+                true,
             ),
         };
+        problem |= skill_problem;
         if missing {
             problem = true;
             row.push_str(&format!(
@@ -166,7 +181,7 @@ pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
     }
     rows.push(
         if problem {
-            "bots: problem, run slop onboard --step bots"
+            "bots: problem, see individual bot repairs above"
         } else {
             "bots: ok"
         }
@@ -187,16 +202,12 @@ fn distinguishes_duplicates_and_unknown_projects() {
     std::os::unix::fs::symlink(bot.join("skills"), bot.join(".agents/skills")).unwrap();
     let skills = BTreeMap::from([("demo".into(), skill.canonicalize().unwrap())]);
     let repos = BTreeMap::from([("project".into(), bot.to_owned())]);
-    let row = status(bot, &skills, Some(&[Value::from("project")]), Some(&repos)).unwrap();
+    let (row, problem) =
+        status(bot, &skills, Some(&[Value::from("project")]), Some(&repos)).unwrap();
+    assert!(problem);
     assert!(row.contains("linked 1, missing 0, duplicated 1"));
-    assert!(
-        status(bot, &skills, None, None)
-            .unwrap()
-            .contains("unknown")
-    );
-    assert!(
-        !status(bot, &skills, Some(&[]), None)
-            .unwrap()
-            .contains("unknown")
-    );
+    let (row, problem) = status(bot, &skills, None, None).unwrap();
+    assert!(row.contains("unknown") && !problem);
+    let (row, problem) = status(bot, &skills, Some(&[]), None).unwrap();
+    assert!(!row.contains("unknown") && !problem);
 }

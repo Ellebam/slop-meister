@@ -232,8 +232,12 @@ tool = "agy"
 model = "default"
 job = "bots/shop.md"
 """
+    template = overlay / "plots/template"
+    template.mkdir(parents=True)
+    (template / "plot.toml").write_text('[plot]\nopen-points = ["target"]\n')
     for old, new, fault in (
         ("alpha", "missing", "9: unknown plot"),
+        ("alpha", "template", "9: template plot"),
         ("prepare", "missing", "10: unknown skill"),
         ("shop.md", "missing.md", "13: missing or unsafe job"),
         ("shop.md", "../shop.md", "13: missing or unsafe job"),
@@ -269,8 +273,28 @@ def install_manifest(home, overlay, run):
     assert not (bot / "skills/publish").exists()
     assert run("install").strip() == "no changes"
     assert run("install", "--diff").strip() == "no changes"
+    diagnose_skills(bot, home.parent / "work/dist/claude/skills", run)
     protect_job(home, overlay, run, soul, starter)
     diagnose_bots(bot, run, soul)
+
+
+def diagnose_skills(bot, inventory, run):
+    link = bot / "skills/prepare"
+    assert link.resolve(strict=True) == inventory / "prepare"
+    assert "bots: ok" in run("doctor")
+    link.unlink()
+    report = run("doctor")
+    assert "missing 1" in report and "bots: problem" in report, report
+    link.mkdir()
+    report = run("doctor")
+    assert "collisions 1" in report and "bots: problem" in report, report
+    link.rmdir()
+    run("install")
+    hidden = inventory.rename(inventory.with_name("hidden"))
+    report = run("doctor")
+    assert "skill inventory unknown" in report and "bots: problem" in report, report
+    hidden.rename(inventory)
+    assert "bots: ok" in run("doctor")
 
 
 def protect_job(home, overlay, run, soul, starter):
@@ -278,6 +302,9 @@ def protect_job(home, overlay, run, soul, starter):
     soul.write_text(starter)
     run("install")
     assert soul.read_text() == starter
+    report = run("doctor")
+    assert "wrong host, assigned to mac" in report and "check the local alias" in report, report
+    assert "placeholder job for shopbot" in report and "bots: problem" in report, report
     (overlay.parent / "host").write_text("mac\n")
     (overlay.parent / "host").chmod(0o600)
     soul.write_text(starter + "\nCustom job")
