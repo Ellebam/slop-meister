@@ -63,3 +63,242 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
     let rules = String::from_utf8_lossy(&full[".codex/rules/permissions.rules"].0);
     assert!(!rules.contains(r#"decision="prompt""#) && rules.contains(r#"decision="forbidden""#));
 }
+
+#[test]
+fn housekeeping_and_deny_shipping_match_rust_guards() {
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    let dist = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../dist")
+        .canonicalize()
+        .unwrap();
+    let binary = ws.join("slop");
+    let plot: toml::Table = include_str!("../../../../plots/slopmeister/plot.toml")
+        .parse()
+        .unwrap();
+    let render = |commit: &str, shipping: &str, housekeeping: bool| {
+        let state = json!({
+            "plot": "slopmeister",
+            "worktree": ws,
+            "task": "slopmeister-unit",
+            "directory": false,
+            "commit": commit,
+            "shipping": shipping,
+            "weekly_housekeeping": housekeeping,
+            "grants": [],
+            "service_actions": []
+        });
+        build(&dist, &binary, &ws, &state, &plot, &ws).unwrap()
+    };
+
+    let allow_deny = render("allow", "deny", true);
+    for doc in ["AGENTS.md", "CLAUDE.md"] {
+        let text = std::str::from_utf8(&allow_deny[doc].0).unwrap();
+        let (_, section) = text
+            .split_once("This session is a weekly update session for housekeeping.")
+            .unwrap();
+        for expected in [
+            "slop cellar status",
+            "slop cellar commit",
+            "slop install drift",
+            "slop workspace remove",
+            "slop slot down",
+            "slop install clean",
+            "slop doctor",
+        ] {
+            assert!(section.contains(expected), "{doc} missing {expected}");
+        }
+        for legacy in [
+            "vaultgit",
+            "slopmeister-vault",
+            "task home:diff",
+            "task workspace:remove",
+            "task slot:down",
+            "bin/slopmeister workstation",
+        ] {
+            assert!(!section.contains(legacy), "{doc} still contains {legacy}");
+        }
+        let lines = section.lines().collect::<Vec<_>>();
+        assert_eq!(
+            lines[1..5]
+                .iter()
+                .map(|l| l.split('.').next().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["1", "2", "3", "4"]
+        );
+        assert!(lines[5].starts_with("End with one done report"));
+        assert!(
+            text.contains(
+                "saved shipping denial blocks the deliver helper even on an operator order"
+            )
+        );
+        assert!(text.contains("Stop and hand off without pushing."));
+        assert!(!text.contains("operator instruction may approve the fixed deliver command"));
+    }
+    let access: Value =
+        serde_json::from_slice(&allow_deny[".claude/access-settings.json"].0).unwrap();
+    let exception = access["autoMode"]["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|s| s.starts_with("Declared weekly housekeeping session:"))
+        .unwrap();
+    assert!(exception.contains("slop workspace remove") && exception.contains("slop slot down"));
+    assert!(!exception.contains("task workspace:remove") && !exception.contains("task slot:down"));
+
+    let deny_deny = render("deny", "deny", false);
+    for doc in ["AGENTS.md", "CLAUDE.md"] {
+        let text = std::str::from_utf8(&deny_deny[doc].0).unwrap();
+        assert!(
+            text.contains(
+                "saved shipping denial blocks the deliver helper even on an operator order"
+            )
+        );
+        assert!(text.contains("grants no push or remote write."));
+        assert!(!text.contains("create commits or push"));
+        assert!(!text.contains("commit or push"));
+        assert!(!text.contains("operator instruction may approve the fixed deliver command"));
+    }
+
+    let deny_allow = render("deny", "allow", false);
+    for doc in ["AGENTS.md", "CLAUDE.md"] {
+        let text = std::str::from_utf8(&deny_allow[doc].0).unwrap();
+        assert!(text.contains(
+            "Agent shipping permission for this session is allow, but commit permission is deny"
+        ));
+        assert!(
+            text.contains(
+                "explicit operator instruction may approve the fixed deliver command once"
+            )
+        );
+        assert!(!text.contains("saved shipping denial blocks the deliver helper"));
+        assert!(!text.contains("commit or push"));
+    }
+}
+
+struct Reap(std::process::Child);
+impl Drop for Reap {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn disappearing_pid_is_skipped_without_failing_occupants() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+
+    // 1. Reaped exited child PID.
+    let mut dead = Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .spawn()
+        .unwrap();
+    let dead_pid = dead.id();
+    assert!(dead.wait().unwrap().success());
+
+    // 2. Unreaped zombie child PID.
+    let mut zombie = Reap(
+        Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap(),
+    );
+    let zombie_pid = zombie.0.id();
+    let mut became_zombie = false;
+    for _ in 0..100 {
+        let out = Command::new("ps")
+            .args(["-p", &zombie_pid.to_string(), "-o", "stat="])
+            .output()
+            .unwrap();
+        if String::from_utf8_lossy(&out.stdout).trim().starts_with('Z') {
+            became_zombie = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(became_zombie, "child never entered zombie state");
+
+    // 3. Live child PID.
+    let live = Reap(Command::new("/bin/sleep").arg("30").spawn().unwrap());
+    let live_pid = live.0.id();
+
+    assert_eq!(super::signature_if_present(dead_pid).unwrap(), None);
+    assert!(super::signature(dead_pid).is_err());
+    assert_eq!(super::signature_if_present(zombie_pid).unwrap(), None);
+    assert!(super::signature(zombie_pid).is_err());
+    let live_sig = super::signature_if_present(live_pid).unwrap().unwrap();
+    assert!(!live_sig.is_empty());
+    assert_eq!(super::signature(live_pid).unwrap(), live_sig);
+
+    let rows = format!(
+        "p{dead_pid}\ncclaude\nn{ws}\np{zombie_pid}\ncclaude\nn{ws}\np{live_pid}\ncclaude\nn{ws}\n",
+        ws = ws.display()
+    );
+    let found = super::collect_occupants(&ws, &rows).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["pid"], live_pid);
+    assert_eq!(found[0]["signature"], live_sig);
+
+    // Explicitly reap zombie before continuing.
+    let _ = zombie.0.wait();
+
+    // 4. Failing ps on a live PID must fail closed (never drop a live occupant).
+    let bin = ws.join("fake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_ps = bin.join("ps");
+    fs::write(&fake_ps, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&fake_ps, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("OCCUPANT_CASE", "failing_ps")
+        .env("OCCUPANT_WS", &ws)
+        .args([
+            "--exact",
+            "workspace::tests::failing_ps_guest",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn failing_ps_guest() {
+    use std::process::Command;
+
+    if std::env::var("OCCUPANT_CASE").as_deref() != Ok("failing_ps") {
+        return;
+    }
+    let ws = std::path::PathBuf::from(std::env::var_os("OCCUPANT_WS").unwrap());
+    let mut dead = Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .spawn()
+        .unwrap();
+    let dead_pid = dead.id();
+    assert!(dead.wait().unwrap().success());
+
+    let live = Reap(Command::new("/bin/sleep").arg("30").spawn().unwrap());
+    let live_pid = live.0.id();
+
+    // Dead PID skips cleanly before ps error.
+    let dead_rows = format!("p{dead_pid}\ncclaude\nn{}\n", ws.display());
+    assert_eq!(
+        super::collect_occupants(&ws, &dead_rows).unwrap(),
+        Vec::<Value>::new()
+    );
+
+    // Live PID with ps exit 1 must fail closed with ps failed (1).
+    let live_rows = format!("p{live_pid}\ncclaude\nn{}\n", ws.display());
+    let err = super::collect_occupants(&ws, &live_rows).unwrap_err();
+    assert!(err.contains("ps failed (1)"), "{err}");
+}
