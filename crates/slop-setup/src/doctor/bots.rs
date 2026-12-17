@@ -115,13 +115,30 @@ pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
     for bot in &roster.homes {
         let record: Value = serde_json::from_slice(&read(&bot.join("bot.json"), false)?)
             .map_err(|_| io::Error::other("invalid bot record"))?;
+        let name = record["name"]
+            .as_str()
+            .unwrap_or_else(|| bot.file_name().unwrap().to_str().unwrap_or(""));
+        let soul = bot.join("SOUL.md");
+        let missing = !soul.try_exists()? || {
+            let bytes = read(&soul, false)?;
+            bytes.iter().all(u8::is_ascii_whitespace) || crate::install::bots::starter(&bytes, name)
+        };
+        if manifest.is_some() && !roster.managed.contains_key(bot) {
+            problem = true;
+            let name = name.escape_default();
+            if missing {
+                rows.push(format!("bot {name}: undeclared, missing or placeholder job for {name}, run slop onboard --step bots"));
+            } else {
+                rows.push(format!(
+                    "bot {name}: undeclared, run slop onboard --step bots"
+                ));
+            }
+            continue;
+        }
         let ids = record["skillProjects"].as_array().map(Vec::as_slice);
         if ids.is_some_and(|p| !p.is_empty()) {
             repos.get_or_init(repositories);
         }
-        let name = record["name"]
-            .as_str()
-            .unwrap_or_else(|| bot.file_name().unwrap().to_str().unwrap_or(""));
         let mut row = match inventory
             .as_ref()
             .ok()
@@ -138,11 +155,7 @@ pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
                 name.escape_default()
             ),
         };
-        let soul = bot.join("SOUL.md");
-        if !soul.try_exists()? || {
-            let bytes = read(&soul, false)?;
-            bytes.iter().all(u8::is_ascii_whitespace) || crate::install::bots::starter(&bytes, name)
-        } {
+        if missing {
             problem = true;
             row.push_str(&format!(
                 ", missing or placeholder job for {}, run slop onboard --step bots",

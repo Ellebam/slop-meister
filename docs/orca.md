@@ -25,7 +25,7 @@ The Rust CLI reads one private [bot manifest](../examples/bots.toml). The sample
 
 - Version 1 names `global` for client instructions and `shared` for the text appended to every job. Markdown paths are relative to the overlay root, then the workspace. Jobs contain the bot's own text. The installer strips the shipped templates' front matter.
 - Each `[[bots]]` entry names the bot, host alias, role (`manager` or `plot`), plots, skills, tool, model and job path. Use `claude`, `codex`, `opencode` or `agy` for the tool. Orca calls `agy` `antigravity`. Use `default` to inherit the model. Optional `effort` and `worktrees` select effort and local Orca worktrees (`id:` or `name:`). A plot has one owner. Only the exact name `Dispatcher` has the main relay role.
-- `slop check` checks all entries against the workspace and overlay. It reports a file and line for errors. `slop install` acts on the current host. It installs the job, links the listed skills and uses the workspace's bot settings and hooks. Orca owns its records and folders. Without a manifest the previous job and skill discovery still applies.
+- `slop check` checks all entries against the workspace and overlay. It reports a file and line for errors. `slop install` acts on the current host. It installs the job, links the listed skills and uses the workspace's bot settings and hooks. Orca owns its records and folders. Once a manifest exists, install skips bots outside it. The doctor names these bots so you can add the ones you want through onboarding. Without a manifest the previous job and skill discovery still applies.
 
 ### Set up your bots in Orca
 

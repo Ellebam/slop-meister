@@ -308,6 +308,12 @@ def diagnose_bots(bot, run, soul):
     other = bot.parent / "chief"
     other.mkdir()
     (other / "bot.json").write_text('{"name":"chief"}')
+    (other / "SOUL.md").write_text("Personal job")
+    run("install")
+    report = run("doctor")
+    assert "bot chief: undeclared, run slop onboard --step bots" in report, report
+    assert "bots: problem" in report and not (other / "skills").exists()
+    assert (other / "SOUL.md").read_text() == "Personal job"
     (other / "SOUL.md").write_text("Describe chief here")
     assert "placeholder job for chief, run slop onboard --step bots" in run("doctor")
 
