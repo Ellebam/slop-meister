@@ -54,9 +54,9 @@ def edit(checkout: Path, env: dict):
         shutil.copytree(name, checkout / name, symlinks=True)
     for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
         shutil.copyfile(name, checkout / name)
-    openssl = Path("slopmeister/session/service_actions/openssl.cnf")
-    (checkout / openssl).parent.mkdir(parents=True)
-    shutil.copyfile(openssl, checkout / openssl)
+    for name in ("slopmeister/session/service_actions/openssl.cnf", "host/dil/bloom.js.gz"):
+        (checkout / name).parent.mkdir(parents=True)
+        shutil.copyfile(name, checkout / name)
     subprocess.run(
         ["cargo", "build", "--locked", "-p", "slop", "--bin", "slop"],
         cwd=checkout,
