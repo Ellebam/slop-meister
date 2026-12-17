@@ -353,3 +353,21 @@ def test_binary_probe_does_not_apply_to_pr_text_or_link_targets(tmp_path, monkey
         "pointer.js:1: field identifier",
         "pr-text:2: field identifier",
     ]
+
+
+def test_unchanged_compact_symbols_in_git_hunk_headers_are_not_additions(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (tmp_path / "private-patterns").write_text(r"\bxyz\b")
+    symbol = "var q=function(xyz,b){return b};" + "a=0;" * 300
+    for value in (1, 2):
+        text = f"{symbol}\na={value};\n{symbol}\nb={value};\n"
+        _commit(root, "bundle.js", text, "-m", "Update bundle")
+    patch = git(root, "show", "-U0", "--format=", "HEAD")
+    assert sum(line.startswith("@@") and "xyz" in line for line in patch.splitlines()) == 2
+    assert identifiers.findings(root) == []
+
+    # The first line below a header can be a genuine addition, even if later removed.
+    added = _commit(root, "bundle.js", 'log("xyz");\n' + text, "-m", "Insert a literal")
+    _commit(root, "bundle.js", text, "-m", "Remove the literal")
+    assert identifiers.findings(root) == [f"commit:{added}: field identifier"]

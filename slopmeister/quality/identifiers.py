@@ -94,8 +94,11 @@ def _patch_hit(root: Path, diff: str, pattern: re.Pattern[str]) -> bool:
     header, _, patch = diff.partition("\n@@")
     if any(pattern.search(line) for line in header.splitlines() if not line.startswith("-")):
         return True
+    # Git quotes unchanged source in hunk headers. The partition consumed the first @@.
     hits = [
-        line for line in patch.splitlines() if not line.startswith("-") and pattern.search(line)
+        line
+        for line in patch.splitlines()[1:]
+        if not line.startswith(("-", "@@")) and pattern.search(line)
     ]
     if not hits:
         return False
