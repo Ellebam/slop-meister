@@ -60,7 +60,12 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .find_map(|s| s.strip_prefix(key)?.strip_prefix(':').map(str::trim))
 }
 
-pub(super) fn skills(root: &Path, target: Option<&str>, out: &mut Output) -> io::Result<()> {
+pub(super) fn skills(
+    root: &Path,
+    target: Option<&str>,
+    lean: bool,
+    out: &mut Output,
+) -> io::Result<()> {
     let shared = root.join("src/skills");
     let (parent, base) = match target {
         Some(t) => (
@@ -87,6 +92,39 @@ pub(super) fn skills(root: &Path, target: Option<&str>, out: &mut Output) -> io:
         read_tree(&source, &source, &mut payload)?;
         if source != dir {
             read_tree(&dir, &dir, &mut payload)?;
+        }
+        // The lean client trees sit deeper than the source bundle. Keep links within
+        // the bundle relative, and move only references to shared workspace roots.
+        let relocate = |file: &Path, text: &str| {
+            if !lean || !text.contains("../") {
+                return None;
+            }
+            let from = if dir != source && dir.join(file).is_file() {
+                &dir
+            } else {
+                &source
+            };
+            let from = from.strip_prefix(root).ok()?.join(file);
+            let dest = Path::new("dist")
+                .join(out.clients[0].0)
+                .join(&base)
+                .join(&name)
+                .join(file);
+            let extra = dest.components().count() - from.components().count();
+            crate::check::markdown::parse(&from, text)
+                .ok()?
+                .relocated(text, &from, extra)
+        };
+        let moved = relocate(Path::new("SKILL.md"), body);
+        let body = moved.as_deref().unwrap_or(body);
+        for (file, (bytes, _)) in &mut payload {
+            if file != Path::new("SKILL.md")
+                && file.extension().is_some_and(|ext| ext == "md")
+                && let Ok(text) = std::str::from_utf8(bytes)
+                && let Some(moved) = relocate(file, text)
+            {
+                *bytes = moved.into_bytes();
+            }
         }
         for &(tool, _, _) in out.clients {
             let prefix = format!("{tool}/{base}/{name}");

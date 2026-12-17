@@ -45,6 +45,7 @@ def exercise(binary: Path, folder: Path) -> None:
     render(root, run)
     run("check")
     faults(root, run)
+    references(root, run)
     outgoing(root, folder, env, run)
     installs(root, home, run)
     bots(home, run)
@@ -95,6 +96,28 @@ def faults(root, run):
         file.write_text(original)
         if fault == "digest mismatch":
             run("render")
+
+
+def references(root, run):
+    (root / "target-repo").mkdir()
+    (root / "target-repo/README.md").write_text("# Build\n")
+    with (root / "permissions.toml").open("a") as commands:
+        commands.write('"cellar commit" = []\n')
+    with (root / "src/skills/prepare/SKILL.md").open("a") as skill:
+        skill.write(
+            "[Context](../../../cellar/CONTEXT.md#context) and "
+            "[Build](../../../target-repo/README.md#build).\n"
+            "```md\n[Example](../../../cellar/literal.md)\n```\n"
+            "See `slop help` and `slop check --help`.\n"
+            "Use `slop check --root=. --json` before `slop cellar commit`.\n"
+        )
+    run("render")
+    run("check")
+    for client in ("claude", "codex", "agy", "opencode"):
+        text = (root / "dist" / client / "skills/prepare/SKILL.md").read_text()
+        assert "(../../../../cellar/CONTEXT.md#context)" in text
+        assert "(../../../../target-repo/README.md#build)" in text
+        assert "(../../../cellar/literal.md)" in text
 
 
 def outgoing(root, folder, env, run):
