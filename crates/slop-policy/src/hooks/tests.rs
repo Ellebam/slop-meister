@@ -104,7 +104,16 @@ fn recorded_events_match_the_python_guards() {
         [true,{"toolCall":{"args":{"CommandLine":"echo $(case x in item) example write ;; esac)"}}}],
         [true,{"toolCall":{"args":{"CommandLine":"echo 'first\nexample write file\nlast'"}}}],
         [true,{"toolCall":{"args":{"CommandLine":"example write; example delete"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"echo hello"}}}]
+        [true,{"toolCall":{"args":{"CommandLine":"echo hello"}}}],
+        [false,{"tool_name":"Bash","tool_input":{"command":"defaults write -g AppleLanguages -array de"}}],
+        [false,{"tool_name":"Bash","tool_input":{"command":"defaults write /sim/.GlobalPreferences AppleLanguages -array de"}}],
+        [false,{"tool_name":"Bash","tool_input":{"command":"defaults delete /sim/.GlobalPreferences.plist AppleLanguages"}}],
+        [false,{"tool_name":"Bash","tool_input":{"command":"xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de"}}],
+        [false,{"tool_name":"Bash","tool_input":{"command":"defaults read -g AppleLanguages"}}],
+        [true,{"toolCall":{"args":{"CommandLine":"defaults write /sim/.GlobalPreferences AppleLanguages -array de"}}}],
+        [true,{"toolCall":{"args":{"CommandLine":"/usr/bin/defaults -currentHost delete NSGlobalDomain AppleLanguages"}}}],
+        [true,{"toolCall":{"args":{"CommandLine":"xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de"}}}],
+        [true,{"toolCall":{"args":{"CommandLine":"defaults read -g AppleLanguages"}}}]
     ]);
     let session = r#"["command(example delete)", "command(example write)"]"#;
     let script = r#"
@@ -302,4 +311,77 @@ fn patch_guard_shares_one_link_limit_across_nested_paths() {
     };
     assert_eq!(guard(false, &event(4), &home, None, &[]), (0, None));
     assert_eq!(guard(false, &event(5), &home, None, &[]), (2, None));
+}
+
+#[test]
+fn host_global_defaults_writes_are_refused_while_simctl_and_reads_stay_allowed() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let file = home.join(".gemini/antigravity-cli/settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, include_bytes!("../../../../dist/agy/settings.json")).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+
+    for cmd in [
+        "defaults write -g AppleLanguages -array de",
+        "defaults write -globalDomain AppleLanguages -array de",
+        "defaults write NSGlobalDomain AppleLanguages -array de",
+        r#"defaults write "/Users/dev/Library/Developer/CoreSimulator/Devices/1234/data/Library/Preferences/.GlobalPreferences" AppleLanguages -array de"#,
+        "defaults write /path/to/.GlobalPreferences.plist AppleLanguages -array de",
+        r#"defaults write "/Users/My Name/.GlobalPreferences" AppleLanguages -array de"#,
+        "defaults delete -g AppleLanguages",
+        "defaults delete -globalDomain AppleLanguages",
+        "defaults delete NSGlobalDomain AppleLanguages",
+        "defaults delete /path/to/.GlobalPreferences AppleLanguages",
+        "defaults delete /path/to/.GlobalPreferences.plist AppleLanguages",
+        "defaults -currentHost write -g AppleLanguages -array de",
+        "defaults -host local write NSGlobalDomain AppleLanguages -array de",
+        "/usr/bin/defaults write -g AppleLanguages -array de",
+        "sh -c 'defaults write -g AppleLanguages -array de'",
+    ] {
+        let codex_ev = json!({"tool_name": "Bash", "cwd": home, "tool_input": {"command": cmd}});
+        let (status, reply) = guard(false, &codex_ev, home, None, &[]);
+        assert_eq!(status, 0, "codex status: {cmd}");
+        let output = reply.unwrap_or_else(|| panic!("codex allowed: {cmd}"));
+        assert_eq!(
+            output["hookSpecificOutput"]["permissionDecision"], "deny",
+            "codex decision: {cmd}"
+        );
+        assert!(
+            output["hookSpecificOutput"]["permissionDecisionReason"]
+                .as_str()
+                .unwrap()
+                .contains("xcrun simctl spawn <udid> defaults write -g"),
+            "codex reason: {cmd}"
+        );
+
+        let agy_ev = json!({"toolCall": {"args": {"CommandLine": cmd}}, "cwd": home});
+        let (status, reply) = guard(true, &agy_ev, home, None, &[]);
+        assert_eq!(status, 0, "agy status: {cmd}");
+        let output = reply.unwrap();
+        assert_eq!(output["decision"], "deny", "agy decision: {cmd}");
+        assert!(
+            output["reason"]
+                .as_str()
+                .unwrap()
+                .contains("xcrun simctl spawn <udid> defaults write -g"),
+            "agy reason: {cmd}"
+        );
+    }
+
+    for cmd in [
+        "xcrun simctl spawn 1234-ABCD defaults write -g AppleLanguages -array de",
+        "xcrun simctl spawn booted defaults delete -g AppleLanguages",
+        "defaults read -g AppleLanguages",
+        "defaults read /path/to/.GlobalPreferences AppleLanguages",
+        "defaults write com.example.app Locale de",
+        "defaults write com.example.app Flag -g",
+    ] {
+        let codex_ev = json!({"tool_name": "Bash", "cwd": home, "tool_input": {"command": cmd}});
+        assert_eq!(guard(false, &codex_ev, home, None, &[]), (0, None), "codex: {cmd}");
+        let agy_ev = json!({"toolCall": {"args": {"CommandLine": cmd}}, "cwd": home});
+        let (status, reply) = guard(true, &agy_ev, home, None, &[]);
+        assert_eq!(status, 0, "agy status: {cmd}");
+        assert_eq!(reply.unwrap()["decision"], "allow", "agy: {cmd}");
+    }
 }

@@ -1,5 +1,5 @@
 {
-  "autoCompactWindow": 200000,
+  "autoCompactWindow": 300000,
   "hooks": {
     "Notification": [
       {

@@ -9,7 +9,7 @@ from slopmeister.threads.census.report import notes_size, quantiles
 LIMITS = (200_000, 300_000, 400_000)
 DEFAULT_THRESHOLDS = {
     "debloat_bytes": 65_536,
-    "compact_tokens": {"claude": 200_000, "codex": 300_000},
+    "compact_tokens": {"claude": 300_000, "codex": 300_000},
     "redispatch_compactions": 3,
 }
 
@@ -86,6 +86,8 @@ def ratios(sessions: list[Session], interval: Interval) -> dict[str, float | Non
 def _simulate(session: Session, ratio: float, limit: int) -> tuple[int, int, int]:
     drop = extra = gross = cost = 0
     for request in session.requests:
+        if request.context is None:
+            continue
         if request.after_compaction:
             drop = 0
         simulated = max(0, request.context - drop)
@@ -108,7 +110,7 @@ def replay(sessions: list[Session], ratio: float | None, limit: int) -> dict | N
     extras = [extra for _, _, extra in observations if extra]
     gross = sum(value[0] for value in observations)
     cost = sum(value[1] for value in observations)
-    totals = [
+    totals: list[int | float] = [
         value[2] + len(session.compactions)
         for value, session in zip(observations, sessions, strict=True)
     ]
@@ -135,8 +137,9 @@ def input_shares(sessions: list[Session]) -> dict:
             for q in s.requests
         ]
         original = total(values)
+        nums = [v for v in values if v is not None]
         result[client] = {
-            limit: round(sum(v for v in values if v >= limit) / original, 4) if original else None
+            limit: round(sum(v for v in nums if v >= limit) / original, 4) if original else None
             for limit in LIMITS
         }
     return result

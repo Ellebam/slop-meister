@@ -39,6 +39,44 @@ use std::path::Path;
 
 const MEMORY: &str = "Slopmeister refuses writes into a client's private memory folder. The vault is the only memory, see the global instructions.";
 const RESTRICTED: &str = "Slopmeister refuses GitLab API credential endpoints. Use op for secrets, see the global instructions.";
+pub(super) const DEFAULTS_GLOBAL: &str = "Slopmeister refuses host-side defaults write or delete targeting macOS global preferences. Use xcrun simctl spawn <udid> defaults write -g for simulator locale changes.";
+
+pub(super) fn defaults_global_target(cmd: &str) -> bool {
+    let mut words = cmd.split_whitespace();
+    let Some(program) = words.next() else {
+        return false;
+    };
+    if Path::new(program).file_name().and_then(|s| s.to_str()) != Some("defaults") {
+        return false;
+    }
+    let mut word = words.next();
+    while let Some(opt) = word {
+        if opt == "-currentHost" {
+            word = words.next();
+        } else if opt == "-host" {
+            let _host = words.next();
+            word = words.next();
+        } else {
+            break;
+        }
+    }
+    if !matches!(word, Some("write" | "delete")) {
+        return false;
+    }
+    let Some(domain) = words.next() else {
+        return false;
+    };
+    let is_global_path = |arg: &str| {
+        let lower = arg.to_ascii_lowercase();
+        let stripped = lower.strip_suffix(".plist").unwrap_or(&lower);
+        stripped.ends_with(".globalpreferences")
+    };
+    let lower = domain.to_ascii_lowercase();
+    domain == "-g"
+        || matches!(lower.as_str(), "-globaldomain" | "nsglobaldomain")
+        || is_global_path(domain)
+        || words.any(is_global_path)
+}
 
 fn codex(
     event: &Value,
@@ -57,7 +95,13 @@ fn codex(
     };
     if tool == "Bash" {
         for cmd in shell::commands(text)? {
-            for (p, r) in policy.entries().filter(|(_, r)| r.deny_tokens.is_some()) {
+            if defaults_global_target(&cmd) {
+                return Some(Some(DEFAULTS_GLOBAL));
+            }
+            for (p, r) in policy
+                .entries()
+                .filter(|(p, r)| r.deny_tokens.is_some() && !p.starts_with("defaults "))
+            {
                 if let Some(rest) = cmd.strip_prefix(p).and_then(|s| s.strip_prefix(' ')) {
                     let rest = rest.to_ascii_lowercase();
                     if r.deny_tokens

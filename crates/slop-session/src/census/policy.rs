@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 pub(super) fn thresholds(raw: Option<&str>) -> Result<Value, String> {
     let Some(raw) = raw else {
         return Ok(
-            json!({"debloat_bytes":65536,"redispatch_compactions":3,"compact_tokens":{"claude":200000,"codex":300000}}),
+            json!({"debloat_bytes":65536,"redispatch_compactions":3,"compact_tokens":{"claude":300000,"codex":300000}}),
         );
     };
     let text = if raw.trim_start().starts_with('{') {

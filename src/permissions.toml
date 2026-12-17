@@ -86,67 +86,54 @@ why = "A later direct operator message or a valid Hypergrowth grant covering thi
 prefix = "gh pr close"
 decision = "needs_intent"
 why = "Closing someone's pull request needs the operator's word"
-
 [[command]]
 prefix = "gh pr review"
 decision = "needs_intent"
 why = "A posted review speaks for the operator on a public surface"
-
 [[command]]
 prefix = "gh issue close"
 decision = "needs_intent"
 why = "Closing a ticket ends the task record, harvest closes it after a verified merge"
-
 [[command]]
 prefix = "gh issue delete"
 decision = "needs_intent"
 why = "Deleting a ticket destroys the task record"
-
 [[command]]
 prefix = "gh issue transfer"
 decision = "needs_intent"
 why = "Moving a ticket to another repository leaves this project"
-
 [[command]]
 prefix = "gh repo delete"
 decision = "needs_intent"
 why = "Irreversible loss of a repository"
-
 [[command]]
 prefix = "gh repo edit"
 decision = "needs_intent"
 why = "Visibility and settings changes can publish private work"
-
 [[command]]
 prefix = "gh repo archive"
 decision = "needs_intent"
 why = "Archiving stops every other session working there"
-
 [[command]]
 prefix = "gh repo rename"
 decision = "needs_intent"
 why = "Renaming breaks saved remotes and launcher identities"
-
 [[command]]
 prefixes = ["gh release create", "gh release delete", "gh release edit"]
 decision = "needs_intent"
 why = "A release is a publication. Creating, editing or removing one changes what others fetch and is always an operator decision"
-
 [[command]]
 prefix = "gh workflow run"
 decision = "needs_intent"
 why = "Dispatching a workflow runs code on shared infrastructure"
-
 [[command]]
 prefix = "gh run cancel"
 decision = "needs_intent"
 why = "Cancelling someone else's run destroys its result"
-
 [[command]]
 prefix = "gh run delete"
 decision = "needs_intent"
 why = "Deleting a run destroys the evidence a task cites"
-
 [[command]]
 prefix = "gh secret"
 decision = "needs_intent"
@@ -386,6 +373,16 @@ why = "The desktop 1Password route needs the operator's own message ordering thi
 prefixes = ["op read", "op item get", "op item share", "op items get", "op items share", "op document get", "op documents get", "op inject", "op run --no-masking"]
 decision = "deny"
 why = "Slopmeister baseline: do not render secret values"
+
+[[command]]
+prefixes = ["defaults write -g", "defaults write -globalDomain", "defaults write NSGlobalDomain", "defaults delete -g", "defaults delete -globalDomain", "defaults delete NSGlobalDomain", "defaults -currentHost write -g", "defaults -currentHost write -globalDomain", "defaults -currentHost write NSGlobalDomain", "defaults -currentHost delete -g", "defaults -currentHost delete -globalDomain", "defaults -currentHost delete NSGlobalDomain"]
+decision = "deny"
+why = "Host-side defaults write or delete targeting global preferences modifies the host macOS user preferences instead of a simulator. Use xcrun simctl spawn <udid> defaults write -g for simulator locale changes."
+[[command]]
+prefixes = ["defaults write", "defaults delete", "defaults -currentHost write", "defaults -currentHost delete"]
+decision = "needs_intent"
+deny_tokens = [".GlobalPreferences"]
+why = "Host-side defaults writes and deletes change persistent macOS preferences, and .GlobalPreferences targets host global preferences instead of a simulator. Use xcrun simctl spawn <udid> defaults write -g for simulator locale changes."
 
 [[service_action]]
 action = "jira-write"

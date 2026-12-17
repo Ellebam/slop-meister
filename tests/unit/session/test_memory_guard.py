@@ -218,3 +218,50 @@ def test_gitlab_secret_tokens_and_memory_paths_match_permission_contract():
     for entry in ci_entries:
         assert set(memory_guard.GITLAB_CI_GET_TOKENS) == set(entry["deny_tokens"])
     assert tuple(contract["private_memory"]["paths"]) == memory_guard.PRIVATE_MEMORY_PATHS
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "defaults write -g AppleLanguages -array de",
+        "defaults write -globalDomain AppleLanguages -array de",
+        "defaults write NSGlobalDomain AppleLanguages -array de",
+        'defaults write "/sim/Library/Preferences/.GlobalPreferences" AppleLanguages -array de',
+        "defaults write /sim/.GlobalPreferences.plist AppleLanguages -array de",
+        "defaults delete -g",
+        "defaults delete -g AppleLanguages",
+        "defaults delete /sim/.GlobalPreferences AppleLanguages",
+        "defaults -currentHost write -g AppleLanguages -array de",
+        "defaults -host mymac write -g AppleLanguages -array de",
+        "/usr/bin/defaults write -g AppleLanguages -array de",
+        "sh -c 'defaults write -g AppleLanguages -array de'",
+        "echo " + "$(x " * 2000,
+    ],
+)
+def test_host_global_defaults_writes_are_denied_with_simctl_hint(home, monkeypatch, capsys, cmd):
+    """Bug: host-side defaults writes on global preferences modify host macOS user settings."""
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event(cmd, home, "Bash"))))
+    memory_guard.main(FOLDERS)
+    decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "xcrun simctl spawn <udid> defaults write -g" in decision["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de",
+        "xcrun simctl spawn booted defaults delete -g AppleLanguages",
+        "defaults",
+        "defaults -host",
+        "defaults write",
+        "defaults read -g AppleLanguages",
+        "defaults read /sim/.GlobalPreferences AppleLanguages",
+        "defaults write com.example.app Locale de",
+        "defaults -host box.GlobalPreferences write com.example.app Locale de",
+        "echo write -g AppleLanguages",
+    ],
+)
+def test_simctl_defaults_and_defaults_reads_are_allowed(home, cmd):
+    assert not _denied(event(cmd, home, "Bash"), FOLDERS, str(home))

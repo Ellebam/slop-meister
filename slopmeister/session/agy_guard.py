@@ -82,6 +82,16 @@ def _in_bot_home(event: dict, home: str) -> bool:
     return folder.is_dir() and folder != bots and folder.is_relative_to(bots)
 
 
+def _refusal(commands: list[str], rules: list[str]) -> str | None:
+    if any(cmd and memory_guard.defaults_global_target(cmd) for cmd in commands):
+        return memory_guard.DEFAULTS_REASON
+    for command in commands:
+        for rule in rules:
+            if command and _matches(rule, command):
+                return REASON.format(f"command({rule})")
+    return None
+
+
 def decision(event: object, home: str, session: str | None = None) -> dict[str, str]:
     try:
         if not isinstance(event, dict):
@@ -96,10 +106,8 @@ def decision(event: object, home: str, session: str | None = None) -> dict[str, 
     # A line nested deeper than Python's recursion limit is denied, not read in part.
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
         return {"decision": "deny", "reason": f"The Slopmeister guard cannot check this: {error!r}"}
-    for command in commands:
-        for rule in rules:
-            if command and _matches(rule, command):
-                return {"decision": "deny", "reason": REASON.format(f"command({rule})")}
+    if (reason := _refusal(commands, rules)) is not None:
+        return {"decision": "deny", "reason": reason}
     if memory_guard.memory_patch_denied(line, event.get("cwd"), home):
         return {"decision": "deny", "reason": memory_guard.REASON}
     return {"decision": "allow"}

@@ -74,7 +74,18 @@ pub(super) fn skills(
         ),
         None => (shared.clone(), "skills".into()),
     };
-    for name in dirs(&parent)? {
+    let names = dirs(&parent)?;
+    let shared_skills: BTreeSet<String> = if lean && target.is_some() {
+        dirs(&shared)?.into_iter().collect()
+    } else {
+        BTreeSet::new()
+    };
+    let overlay_skills: BTreeSet<String> = if lean && target.is_some() {
+        names.iter().cloned().collect()
+    } else {
+        BTreeSet::new()
+    };
+    for name in names {
         let dir = parent.join(&name);
         let source = if target.is_some() && !dir.join("SKILL.md").is_file() {
             shared.join(&name)
@@ -93,17 +104,14 @@ pub(super) fn skills(
         if source != dir {
             read_tree(&dir, &dir, &mut payload)?;
         }
-        // The lean client trees sit deeper than the source bundle. Keep links within
-        // the bundle relative, and move only references to shared workspace roots.
+        // The lean client trees sit deeper than the source bundle. Relocate shared
+        // workspace-root links and inherited overlay links to non-overlaid shared skills.
         let relocate = |file: &Path, text: &str| {
             if !lean || !text.contains("../") {
                 return None;
             }
-            let from = if dir != source && dir.join(file).is_file() {
-                &dir
-            } else {
-                &source
-            };
+            let inherited = dir != source && !dir.join(file).is_file();
+            let from = if inherited { &source } else { &dir };
             let from = from.strip_prefix(root).ok()?.join(file);
             let dest = Path::new("dist")
                 .join(out.clients[0].0)
@@ -111,9 +119,12 @@ pub(super) fn skills(
                 .join(&name)
                 .join(file);
             let extra = dest.components().count() - from.components().count();
-            crate::check::markdown::parse(&from, text)
-                .ok()?
-                .relocated(text, &from, extra)
+            let doc = crate::check::markdown::parse(&from, text).ok()?;
+            if inherited {
+                doc.relocated_overlay(text, &from, file, extra, &shared_skills, &overlay_skills)
+            } else {
+                doc.relocated(text, &from, extra)
+            }
         };
         let moved = relocate(Path::new("SKILL.md"), body);
         let body = moved.as_deref().unwrap_or(body);
