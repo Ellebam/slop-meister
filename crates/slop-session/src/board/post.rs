@@ -1,4 +1,4 @@
-use super::{Client, Endpoint, LOST, Result, TEXT, arg, transport};
+use super::{Client, LOST, Result, TEXT, transport};
 use base64::prelude::*;
 use clap::ArgMatches;
 use serde_json::{Value, json};
@@ -85,7 +85,7 @@ pub(crate) fn question(m: &ArgMatches, mut q: Value) -> Result<Value> {
     }
     serde_json::from_value::<Question>(q.clone()).map_err(|_| "invalid board question")?;
     let request = json!({"op":"post","question":q});
-    Client::new(m)?.post(request, arg(m, "board").is_none())
+    Client::new(m)?.post(request)
 }
 
 fn comparable(mut value: Value) -> Result<Value> {
@@ -142,21 +142,8 @@ impl Client<'_> {
         Ok(receipt)
     }
 
-    pub(super) fn post(mut self, req: Value, fallback: bool) -> Result<Value> {
-        if fallback && matches!(self.endpoint, Endpoint::Remote(..)) {
-            match self.ask(json!({"op":"list"})) {
-                Ok(_) => (),
-                Err(transport::DOWN) => self.endpoint = Endpoint::Local,
-                Err(e) => return Err(e),
-            }
-        }
-        let mut result = match self.ask(req.clone()) {
-            Err(transport::DOWN) if fallback && matches!(self.endpoint, Endpoint::Socket(_)) => {
-                self.endpoint = Endpoint::Local;
-                self.ask(req.clone())
-            }
-            other => other,
-        };
+    pub(super) fn post(self, req: Value) -> Result<Value> {
+        let mut result = self.ask(req.clone());
         if let Err(LOST) = result {
             result = self.reconcile(&req)
         }

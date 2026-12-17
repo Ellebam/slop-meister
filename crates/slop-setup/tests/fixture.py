@@ -256,6 +256,7 @@ def bots(home, run):
 def manifest(home, run):
     overlay = home / ".config/slop/overlay"
     (overlay / "bots").mkdir(parents=True)
+    overlay.chmod(0o700)
     (overlay / "bots/shop.md").write_text("You run the shop.\n")
     (overlay / "bots/bot.md").write_text("Shared rules.\n")
     path = overlay / "bots.toml"

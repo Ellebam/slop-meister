@@ -26,6 +26,8 @@ Run `slop doctor --cellar <absolute-vault>`. Before agent note edits, obtain app
 
 ## Install the chosen home entries
 
+On an existing workstation, use `slop onboard --adopt-existing` to review the host, board and existing vault and session paths. It writes only under `~/.config/slop/`. Adding `--headless` confirms those settings without a prompt. Review `slop install --diff` separately.
+
 Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates. Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup. To restore it, run `slop install --rollback <managed-path>` with the original path relative to the home directory.
 
 The `session-permissions` row shows effective Claude and Codex modes, denies and hook trust. `context-meter` is optional for compaction-count redispatch, while manual `--redispatch` works without it.
@@ -57,7 +59,7 @@ For answers on this computer only, set up the local board on `127.0.0.1`.
 
 For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 
-1. Write each session machine's alias to `~/.config/slopmeister/host` and copy `examples/hosts.json` to `~/.config/slopmeister/hosts.json` with the board's machine in group `board` and the Ikarus machine in group `ikarus`, as `docs/agent-hosts.md` describes.
+1. Write each session machine's alias to `~/.config/slop/host` and copy `examples/hosts.json` to `~/.config/slop/hosts.json` with the board's machine in group `board` and the Ikarus machine in group `ikarus`, as `docs/agent-hosts.md` describes. Keep these files owner-only.
 2. Follow the Decision board and Ikarus sections of `host/README.md`, including the tailnet policy grants and the approved Mac setup. Each deployment needs administrator rights and the operator's order.
 3. Run the board and Ikarus service checks with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
 4. Give each other machine its SSH route to the board's machine with `docs/remote-dispatch.md`, and pair it in Orca there under its alias.

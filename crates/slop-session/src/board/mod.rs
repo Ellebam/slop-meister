@@ -137,7 +137,7 @@ pub(crate) fn board(request: &AgentRequest) -> Result<AgentReply> {
     };
     let req = serde_json::to_value(request).map_err(|_| BAD)?;
     let result = if req["op"] == "post" {
-        let mut v = client.post(req, false)?;
+        let mut v = client.post(req)?;
         v.as_object_mut().unwrap().remove("board");
         v
     } else {
@@ -213,7 +213,7 @@ pub(crate) fn escalate(run: &str, reference: &str, recover: bool) -> Result<Valu
     if recover {
         client.reconcile(&req)
     } else {
-        client.post(req, false)
+        client.post(req)
     }
 }
 
@@ -222,12 +222,14 @@ pub(crate) fn clear(run: &str) -> Result<bool> {
     use slop_core::api::hosts;
     use std::os::unix::fs::MetadataExt;
     let root = transport::directory()?;
-    let cfg =
-        std::path::PathBuf::from(std::env::var_os("HOME").ok_or(BAD)?).join(".config/slopmeister");
+    let cfg = transport::config_dir()?;
     let remote = !hosts::read(&cfg.join("hosts.json"), hosts::Part::Board)
         .map_err(|_| BAD)?
         .is_empty();
     let mode = transport::mode()?;
+    if mode.as_deref() == Some("remote") && !remote {
+        return Ok(false);
+    }
     let exists = |path: &std::path::Path| match path.symlink_metadata() {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -239,7 +241,7 @@ pub(crate) fn clear(run: &str) -> Result<bool> {
     let db = root.join("board.sqlite3");
     let offline = !local && exists(&db)?;
     if !local && !remote && !offline {
-        return Ok(mode.as_deref() != Some("remote"));
+        return Ok(true);
     }
     if !run.strip_prefix("run_").is_some_and(|s| {
         (6..=40).contains(&s.len()) && slop_core::api::hex::is_lower_hex(s, s.len())
@@ -285,4 +287,28 @@ pub(crate) fn clear(run: &str) -> Result<bool> {
             .map_err(|_| BAD);
     }
     Ok(true)
+}
+
+#[test]
+fn remote_questions_must_be_checked_before_redispatch() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::var_os("BOARD_CLEAR_CHILD").is_some() {
+        assert_ne!(clear("run_abcdef"), Ok(true));
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let cfg = home.path().join(".config/slop");
+    fs::create_dir_all(&cfg).unwrap();
+    let inventory = cfg.join("hosts.json");
+    fs::write(&inventory, r#"{"board":{"hosts":{"relay":{}}}}"#).unwrap();
+    fs::set_permissions(inventory, fs::Permissions::from_mode(0o600)).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .env_clear()
+        .env("HOME", home.path().canonicalize().unwrap())
+        .env("BOARD_CLEAR_CHILD", "1")
+        .arg("remote_questions_must_be_checked_before_redispatch")
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
