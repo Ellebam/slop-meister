@@ -83,6 +83,31 @@ fn home_and_session_are_both_enforced() {
         ),
         "deny"
     );
+    let source = format!(
+        r#"{}
+[[command]]
+prefixes = ["* bot item set --ask*", "* bot item set * --ask*"]
+decision = "deny"
+why = "Keep approval requests on the board."
+"#,
+        crate::rules::SOURCE
+    );
+    let settings = crate::api::render(crate::api::Client::Agy, &source).unwrap();
+    fs::write(&file, settings).unwrap();
+    for (line, result) in [
+        ("orca bot item set --ask question", "deny"),
+        (
+            "/usr/bin/orca-ide bot item set --id demo --ask-file file",
+            "deny",
+        ),
+        ("orca bot item set --comment text", "allow"),
+        (
+            "/usr/bin/orca-ide bot item set --id demo --comment-file file",
+            "allow",
+        ),
+    ] {
+        assert_eq!(decide(line, None, &bot), result, "{line}");
+    }
 }
 
 #[test]

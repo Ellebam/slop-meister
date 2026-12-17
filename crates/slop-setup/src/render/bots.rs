@@ -47,13 +47,14 @@ struct Action {
     command: String,
 }
 
-fn settings(claude: &Value) -> io::Result<Settings> {
+fn settings(claude: &Value, policy: &slop_policy::rules::Policy) -> io::Result<Settings> {
     let permissions = &claude["permissions"];
     let mut deny: Vec<String> = serde_json::from_value(permissions["deny"].clone())?;
     deny.retain(|rule| {
         !rule.starts_with("Bash(glab api --method GET ")
             && !rule.starts_with("Bash(glab api -X GET ")
     });
+    deny.extend(policy.bot_guards().map(|p| format!("Bash({p})")));
     let mut allow: Vec<String> = serde_json::from_value(permissions["allow"].clone())?;
     let checkout = "$HOME/.slopmeister/checkout";
     for cmd in ["plot-session", "slot:up", "slot:down", "workspace:remove"] {
@@ -179,6 +180,9 @@ pub(super) fn render(
         return Ok(());
     };
     let claude: Value = serde_json::from_slice(bytes)?;
+    let source = fs::read_to_string(plots.with_file_name("src").join("permissions.toml"))?;
+    let policy = slop_policy::rules::parse(&source)
+        .map_err(|_| io::Error::other("invalid permission source"))?;
     let mut add = |name: &str, s: &Settings| -> io::Result<()> {
         out.add(
             &format!("claude/bots/{name}"),
@@ -187,13 +191,13 @@ pub(super) fn render(
         out.record("settings", name, "home");
         Ok(())
     };
-    let base = settings(&claude)?;
+    let base = settings(&claude, &policy)?;
     add("bot-settings.json.tmpl", &base)?;
     for (name, actions) in reads {
         if !safe_name(&name) {
             return Err(io::Error::other("unsafe bot permission path"));
         }
-        let s = for_folder(settings(&claude)?, &name, actions.into_iter())?;
+        let s = for_folder(settings(&claude, &policy)?, &name, actions.into_iter())?;
         add(&format!("{name}/settings.json.tmpl"), &s)?;
     }
     Ok(())
