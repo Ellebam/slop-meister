@@ -190,3 +190,43 @@ fn apply_only_changes_affected_jobs() {
         }
     }
 }
+
+#[test]
+fn failed_activation_keeps_changes_visible_for_retry() {
+    for mac in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let units = [&WORKSTATION[0]];
+        let plan = || inspect::plan(&home, &units, mac, false, false).unwrap();
+        let first = &plan()[0].changes[0].path;
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::write(first, "old schedule").unwrap();
+        let err = apply(&home, &plan(), mac, |_, args| match args {
+            ["print", label] if label.ends_with("/local.host-meter") => Ok(113),
+            ["--user", "is-active", "slopmeister-host-meter.timer"] => Ok(4),
+            ["print", _] => Ok(0),
+            ["bootout", _] | ["--user", "daemon-reload"] => Ok(1),
+            _ => panic!("{args:?}"),
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("service control failed"));
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "old schedule");
+        assert!(inspect::plan(&home, &units, mac, true, false).is_err());
+        let retry = plan();
+        assert_eq!(retry[0].changes.len(), if mac { 1 } else { 2 });
+        let mut loaded = false;
+        apply(&home, &retry, mac, |_, args| match args {
+            ["print", _] => Ok(113),
+            ["--user", "is-active", "slopmeister-host-meter.timer"] => Ok(4),
+            ["bootstrap", ..] | ["--user", "restart", _] => {
+                loaded = true;
+                Ok(0)
+            }
+            ["--user", "daemon-reload"] | ["--user", "enable", _] => Ok(0),
+            _ => panic!("{args:?}"),
+        })
+        .unwrap();
+        assert!(loaded);
+        inspect::plan(&home, &units, mac, true, false).unwrap();
+    }
+}

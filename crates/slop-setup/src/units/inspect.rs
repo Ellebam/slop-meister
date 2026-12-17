@@ -7,6 +7,19 @@ pub(super) struct Change {
     pub before: Option<Vec<u8>>,
 }
 
+impl Change {
+    pub fn restore(&self) -> io::Result<()> {
+        if let Some(before) = &self.before {
+            return install::atomic(&self.path, before, Some(self.text.as_bytes()));
+        }
+        install::parents(self.path.parent().unwrap(), false)?;
+        if read(&self.path, false)? != self.text.as_bytes() {
+            return Err(io::Error::other("unit changed during activation"));
+        }
+        std::fs::remove_file(&self.path)
+    }
+}
+
 pub(super) struct Job {
     pub label: &'static str,
     pub user: bool,

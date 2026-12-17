@@ -126,34 +126,55 @@ fn apply(
                 change.before.as_deref(),
             )?;
         }
-        let changed = !job.changes.is_empty();
-        if mac {
-            let path = home.join("Library/LaunchAgents").join(&job.target);
-            reload_mac(
-                job.label,
-                &path.to_string_lossy(),
-                changed,
-                |args| call("/bin/launchctl", args),
-                std::thread::sleep,
-            )?;
-        } else {
-            let mut ctl = |args: &[&str]| {
-                let mut flags = if job.user { vec!["--user"] } else { vec![] };
-                flags.extend_from_slice(args);
-                call("/usr/bin/systemctl", &flags)
-            };
-            let target = &job.target;
-            if changed {
-                success(ctl(&["daemon-reload"])?)?;
+        if let Err(error) = activate(home, job, mac, &mut call) {
+            // Otherwise a retry can mistake an old active job for the new schedule.
+            for change in job.changes.iter().rev() {
+                if let Err(restore) = change.restore() {
+                    return Err(io::Error::other(format!(
+                        "{error}, could not restore {}: {restore}",
+                        change.path.display()
+                    )));
+                }
             }
-            if changed || ctl(&["is-enabled", target])? != 0 {
-                success(ctl(&["enable", target])?)?;
-            }
-            if changed {
-                success(ctl(&["restart", target])?)?;
-            } else if ctl(&["is-active", target])? != 0 {
-                success(ctl(&["start", target])?)?;
-            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn activate(
+    home: &Path,
+    job: &inspect::Job,
+    mac: bool,
+    call: &mut impl FnMut(&str, &[&str]) -> io::Result<i32>,
+) -> io::Result<()> {
+    let changed = !job.changes.is_empty();
+    if mac {
+        let path = home.join("Library/LaunchAgents").join(&job.target);
+        reload_mac(
+            job.label,
+            &path.to_string_lossy(),
+            changed,
+            |args| call("/bin/launchctl", args),
+            std::thread::sleep,
+        )?;
+    } else {
+        let mut ctl = |args: &[&str]| {
+            let mut flags = if job.user { vec!["--user"] } else { vec![] };
+            flags.extend_from_slice(args);
+            call("/usr/bin/systemctl", &flags)
+        };
+        let target = &job.target;
+        if changed {
+            success(ctl(&["daemon-reload"])?)?;
+        }
+        if changed || ctl(&["is-enabled", target])? != 0 {
+            success(ctl(&["enable", target])?)?;
+        }
+        if changed {
+            success(ctl(&["restart", target])?)?;
+        } else if ctl(&["is-active", target])? != 0 {
+            success(ctl(&["start", target])?)?;
         }
     }
     Ok(())
