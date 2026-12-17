@@ -293,8 +293,11 @@ pub(crate) fn clear(run: &str) -> Result<bool> {
 fn remote_questions_must_be_checked_before_redispatch() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    if std::env::var_os("BOARD_CLEAR_CHILD").is_some() {
-        assert_ne!(clear("run_abcdef"), Ok(true));
+    if let Ok(case) = std::env::var("BOARD_CLEAR_CHILD") {
+        let error = clear("run_abcdef").unwrap_err();
+        if case == "legacy" {
+            assert!(error.contains("slop onboard --adopt-existing"));
+        }
         return;
     }
     let home = tempfile::tempdir().unwrap();
@@ -303,12 +306,17 @@ fn remote_questions_must_be_checked_before_redispatch() {
     let inventory = cfg.join("hosts.json");
     fs::write(&inventory, r#"{"board":{"hosts":{"relay":{}}}}"#).unwrap();
     fs::set_permissions(inventory, fs::Permissions::from_mode(0o600)).unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .env_clear()
-        .env("HOME", home.path().canonicalize().unwrap())
-        .env("BOARD_CLEAR_CHILD", "1")
-        .arg("remote_questions_must_be_checked_before_redispatch")
-        .status()
-        .unwrap();
-    assert!(status.success());
+    for case in ["current", "legacy"] {
+        if case == "legacy" {
+            fs::rename(&cfg, home.path().join(".config/slopmeister")).unwrap();
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("HOME", home.path().canonicalize().unwrap())
+            .env("BOARD_CLEAR_CHILD", case)
+            .arg("remote_questions_must_be_checked_before_redispatch")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
 }

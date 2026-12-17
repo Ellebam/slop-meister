@@ -129,8 +129,8 @@ pub(super) fn config_dir() -> Result<PathBuf> {
         .config())
 }
 
-pub(super) fn mode() -> Result<Option<String>> {
-    let path = config_dir()?.join("board.json");
+fn read_mode(dir: &Path) -> Result<Option<String>> {
+    let path = dir.join("board.json");
     if path
         .symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -138,6 +138,26 @@ pub(super) fn mode() -> Result<Option<String>> {
         return Ok(None);
     }
     slop_core::api::config::board_mode(&read(&path, 4096, true)?).map_err(|_| INVALID)
+}
+
+pub(super) fn mode() -> Result<Option<String>> {
+    let dir = config_dir()?;
+    let selected = read_mode(&dir)?;
+    if selected.is_some() || dir.join("hosts.json").try_exists().map_err(|_| INVALID)? {
+        return Ok(selected);
+    }
+    // Before adoption, detect a remote route without ever sending to a legacy endpoint.
+    let old = home()?.join(".config/slopmeister");
+    let remote = match read_mode(&old)?.as_deref() {
+        Some(mode) => mode == "remote",
+        None => !hosts::read(&old.join("hosts.json"), hosts::Part::Board)
+            .map_err(|_| INVALID)?
+            .is_empty(),
+    };
+    if remote {
+        return Err("legacy remote board detected, run slop onboard --adopt-existing");
+    }
+    Ok(None)
 }
 
 pub(super) enum Endpoint {
@@ -266,7 +286,7 @@ pub(super) fn lifecycle(op: &str) -> Result<Value> {
         process::{Command, Stdio},
         time::Instant,
     };
-    mode()?;
+    read_mode(&config_dir()?)?;
     let status = || match Endpoint::Local.call(&json!({"op":"status"})) {
         Ok(mut v) if v["board"] == "local" => {
             v["running"] = true.into();

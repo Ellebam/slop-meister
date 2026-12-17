@@ -23,9 +23,9 @@ Without the file or its `mode`, the mode is `remote` when the hosts file names a
 
 ## Fallback order
 
-`slop board` reports an error if the configured remote board is missing or unreachable. It never switches to local automatically. Use `--board local` to select the local board explicitly.
+`slop board` stops on remote failure. For legacy remote settings, run `slop onboard --adopt-existing`. Switching to local requires `--board local`.
 
-The Python client tries the remote board, then local, then Orca Needs you. Only `post` can fall back, and only before sending to an unreachable board. SSH first checks reachability with `list`. After a lost reply, the Python client retries once there. A refusal stands.
+The Python client tries remote, local, then Orca Needs you. Only `post` falls back before sending. SSH checks reachability with `list`. Python retries a lost reply once there. A refusal stands.
 
 After a lost reply, `slop board post` lists the same Run on the same board. Only one matching question without attached images permits one identical post to recover the URL. The number must match. On `uncertain_mutation`, check that board before acting. Never switch boards.
 

@@ -59,8 +59,8 @@ For answers on this computer only, set up the local board on `127.0.0.1`.
 
 For answers from the phone too, set up a remote board and Ikarus on Linux. Ikarus is the private status page where the operator answers board questions under Decisions. Both may share one machine.
 
-1. Write each session machine's alias to `~/.config/slop/host` and copy `examples/hosts.json` to `~/.config/slop/hosts.json` with the board's machine in group `board` and the Ikarus machine in group `ikarus`, as `docs/agent-hosts.md` describes. Keep these files owner-only.
-2. Follow the Decision board and Ikarus sections of `host/README.md`, including the tailnet policy grants and the approved Mac setup. Each deployment needs administrator rights and the operator's order.
+1. Write each session machine's alias to `~/.config/slop/host` and copy `examples/hosts.json` to `~/.config/slop/hosts.json` with the board's machine in group `board` and the Ikarus machine in group `ikarus`, using the group format in `docs/agent-hosts.md`. Use the paths here for `slop`. Keep both files owner-only.
+2. Follow the Decision board and Ikarus sections of `host/README.md`, including the tailnet policy grants and the approved Mac setup. In both deployment commands set `HOST_INVENTORY="$HOME/.config/slop/hosts.json"`. Each deployment needs administrator rights and the operator's order.
 3. Run the board and Ikarus service checks with `HOST_REVISION=<reviewed-commit>` on their machines, and explain each failure with its line.
 4. Give each other machine its SSH route to the board's machine with `docs/remote-dispatch.md`, and pair it in Orca there under its alias.
 5. Post one test question from each machine as above, without `--board local`. The operator answers it in Ikarus Decisions on each named device, and `pickup --board remote` must show the answer with its `answer.source`.

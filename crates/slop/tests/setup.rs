@@ -247,7 +247,18 @@ def exercise(home):
     with socketserver.UnixStreamServer(str(sock),Board) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         assert cli('list') == {'questions':[]}
+        (legacy/'board.json').write_text('{"mode":"remote"}')
+        assert 'slop onboard --adopt-existing' in cli('list')
+        (legacy/'host').write_text('sample')
+        (legacy/'hosts.json').write_text('{"board":{"hosts":{"relay":{}}}}')
+        assert 'slop onboard --adopt-existing' in cli('post')
+        assert cli('list','--board','local') == {'questions':[]}
+        (legacy/'board.json').unlink()
+        assert 'slop onboard --adopt-existing' in cli('list')
         mode = cfg/'board.json'
+        mode.write_text('{"mode":"local"}')
+        assert cli('list') == {'questions':[]}
+        (legacy/'board.json').write_text('{"mode":"local"}')
         mode.write_text('{"mode":"remote"}')
         assert 'no remote board configured' in cli('list')
         assert cli('list','--board','local') == {'questions':[]}
@@ -261,7 +272,7 @@ def exercise(home):
         assert 'board unreachable' in cli('post','--config',str(endpoint))
         mode.write_text('{"mode":"bogus"}')
         assert 'invalid board settings' in cli('list')
-        assert calls == ['list','list'], calls
+        assert calls == ['list'] * 4, calls
 exercise(Path(sys.argv[2]).resolve())
 "#);
 }
