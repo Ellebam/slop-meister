@@ -185,3 +185,144 @@ fn expiry_is_exclusive_and_invalid_entries_block_other_tools() {
         assert!(models::parse(&invalid, "codex", end).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn model_override_preserves_explicit_profile_effort() {
+    use slop_spine::profile::{Choice, Model, Profile, Resolved, Review, Role};
+    use std::collections::BTreeMap as Map;
+    use time::OffsetDateTime;
+
+    let make = |model: &str, profile_effort: Option<&str>, worker_effort: &str| {
+        let tier = Map::from([
+            (
+                "default".into(),
+                Map::from([
+                    (
+                        "codex".into(),
+                        Model {
+                            model: "gpt-6.2-sol".into(),
+                            effort: "high".into(),
+                        },
+                    ),
+                    (
+                        "claude".into(),
+                        Model {
+                            model: "claude-opus-5-5".into(),
+                            effort: "high".into(),
+                        },
+                    ),
+                ]),
+            ),
+            (
+                "advanced".into(),
+                Map::from([(
+                    "codex".into(),
+                    Model {
+                        model: "gpt-6.2-astra".into(),
+                        effort: "high".into(),
+                    },
+                )]),
+            ),
+            (
+                "light".into(),
+                Map::from([
+                    (
+                        "codex".into(),
+                        Model {
+                            model: "gpt-6.1-terra".into(),
+                            effort: "high".into(),
+                        },
+                    ),
+                    (
+                        "claude".into(),
+                        Model {
+                            model: "claude-sonnet-5-5".into(),
+                            effort: "high".into(),
+                        },
+                    ),
+                ]),
+            ),
+        ]);
+        let options = Options {
+            repo: None,
+            plot: "slopmeister".into(),
+            name: "slopmeister-test".into(),
+            slot: false,
+            flags: Map::from([
+                ("tool".into(), vec!["codex".into()]),
+                ("model".into(), vec![model.into()]),
+            ]),
+            native: vec![],
+        };
+        let resolved = Resolved {
+            plot: "slopmeister".into(),
+            profile: Profile {
+                security: "normal".into(),
+                stability: "normal".into(),
+                performance: "normal".into(),
+                speed: "normal".into(),
+                handoff: "none".into(),
+                worker: Role {
+                    tier: Some("kind".into()),
+                    effort: profile_effort.map(String::from),
+                    ..Role::default()
+                },
+                support: Role::default(),
+                end_reviewer: Role::default(),
+                review: Review { max_rounds: 2 },
+            },
+            end_review: "independent".into(),
+            levers: Map::new(),
+            sources: Map::new(),
+            tier,
+            cheapest: Map::from([("claude".into(), "claude-haiku-5-5".into())]),
+            gate: None,
+            mutation: None,
+            benchmark: None,
+            plan_required: false,
+            proposal_dropped: false,
+            roles: Map::from([(
+                "worker".into(),
+                Choice {
+                    tool: "codex".into(),
+                    model: model.into(),
+                    effort: worker_effort.into(),
+                    tier: "default".into(),
+                },
+            )]),
+        };
+        (options, resolved)
+    };
+
+    let empty = models::parse("", "codex", OffsetDateTime::UNIX_EPOCH).unwrap();
+    for model in ["gpt-6.2-sol", "gpt-6.1-terra", "custom-codex-alias"] {
+        let (options, mut resolved) = make(model, Some("xhigh"), "xhigh");
+        empty.select(&options, &mut resolved, false).unwrap();
+        let worker = &resolved.roles["worker"];
+        assert_eq!(worker.model, model);
+        assert_eq!(
+            worker.effort, "xhigh",
+            "explicit profile effort lost for --model {model}"
+        );
+    }
+
+    // Without explicit profile effort, --model still adopts the matched override tier effort.
+    let overrides = models::parse(
+        "[light.codex]\nmodel='fixture-light'\neffort='medium'\nuntil=2099-01-01T00:00:00Z",
+        "codex",
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .unwrap();
+    let (options, mut resolved) = make("fixture-light", None, "high");
+    overrides.select(&options, &mut resolved, false).unwrap();
+    assert_eq!(resolved.roles["worker"].model, "fixture-light");
+    assert_eq!(resolved.roles["worker"].tier, "light");
+    assert_eq!(resolved.roles["worker"].effort, "medium");
+
+    // Foreign models still fail fit and fall back to the resolved tier pair.
+    let (options, mut resolved) = make("claude-sonnet-5-5", Some("xhigh"), "xhigh");
+    overrides.select(&options, &mut resolved, false).unwrap();
+    assert_eq!(resolved.roles["worker"].model, "fixture-light");
+    assert_eq!(resolved.roles["worker"].tier, "light");
+    assert_eq!(resolved.roles["worker"].effort, "medium");
+}

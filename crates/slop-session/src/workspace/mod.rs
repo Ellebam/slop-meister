@@ -28,9 +28,85 @@ pub(crate) fn hash(bytes: &[u8]) -> String {
     slop_core::api::hex::sha256(bytes)
 }
 
+fn absent(pid: u32) -> bool {
+    i32::try_from(pid)
+        .ok()
+        .filter(|&raw| raw > 0)
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|target| {
+            matches!(
+                rustix::process::test_kill_process(target),
+                Err(rustix::io::Errno::SRCH)
+            )
+        })
+}
+
+pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
+    if absent(pid) {
+        return Ok(None);
+    }
+    let mut cmd = Process::new("ps");
+    cmd.args(["-ww", "-p", &pid.to_string(), "-o", "stat=,lstart=,comm="]);
+    let out =
+        slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(90), 1024 * 1024)
+            .map_err(|_| "cannot run command")?;
+    if out.code != 0 {
+        if out.code == 1 && absent(pid) {
+            return Ok(None);
+        }
+        return Err(format!("ps failed ({})", out.code));
+    }
+    let text = String::from_utf8(out.stdout).map_err(|_| "invalid command output")?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return if absent(pid) {
+            Ok(None)
+        } else {
+            Err("invalid process signature".into())
+        };
+    }
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let state = parts.next().unwrap_or_default();
+    if state.starts_with('Z') {
+        return Ok(None);
+    }
+    let identity = parts.next().map(str::trim).unwrap_or_default();
+    if identity.is_empty() {
+        return if absent(pid) {
+            Ok(None)
+        } else {
+            Err("invalid process signature".into())
+        };
+    }
+    Ok(Some(identity.into()))
+}
+
 pub(crate) fn signature(pid: u32) -> Result<String, String> {
-    output(Process::new("ps").args(["-ww", "-p", &pid.to_string(), "-o", "lstart=,comm="]))
-        .map(|s| s.trim().into())
+    signature_if_present(pid)?.ok_or_else(|| "process exited".into())
+}
+
+pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
+    let mut pid = 0;
+    let mut name = "";
+    let mut found = Vec::new();
+    for line in rows.lines() {
+        if let Some(id) = line.strip_prefix('p') {
+            pid = id.parse().map_err(|_| "invalid process list")?;
+            name = "";
+        }
+        if let Some(cmd) = line.strip_prefix('c') {
+            name = cmd;
+        }
+        if let Some(cwd) = line.strip_prefix('n')
+            && Path::new(cwd).starts_with(ws)
+            && pid != std::process::id()
+            && matches!(name, "codex" | "claude" | "agy" | "opencode")
+            && let Some(sig) = signature_if_present(pid)?
+        {
+            found.push(json!({"pid":pid,"command":name,"cwd":cwd,"signature":sig,"inside":true}));
+        }
+    }
+    Ok(found)
 }
 
 pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
@@ -47,26 +123,7 @@ pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
         &rustix::process::getuid().as_raw().to_string(),
         "-Fpcn",
     ]))?;
-    let mut pid = 0;
-    let mut name = "";
-    let mut found = Vec::new();
-    for line in rows.lines() {
-        if let Some(id) = line.strip_prefix('p') {
-            pid = id.parse().map_err(|_| "invalid process list")?;
-            name = "";
-        }
-        if let Some(cmd) = line.strip_prefix('c') {
-            name = cmd;
-        }
-        if let Some(cwd) = line.strip_prefix('n')
-            && Path::new(cwd).starts_with(&ws)
-            && pid != std::process::id()
-            && matches!(name, "codex" | "claude" | "agy" | "opencode")
-        {
-            found.push(json!({"pid":pid,"command":name,"cwd":cwd,"signature":signature(pid)?,"inside":true}));
-        }
-    }
-    Ok(found)
+    collect_occupants(&ws, &rows)
 }
 
 mod check;
