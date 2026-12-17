@@ -70,21 +70,21 @@ pub(super) const HOUSEKEEPING: &str = concat!(
     "operator's standing order for the four actions this text lists, on this host only.\n1. ",
     "Vault, on the host that holds the vault and only where one is set up. Run the groom ",
     "audit of the whole vault. Fix broken links, tags and status drift. Merge or delete ",
-    "bloated or duplicate notes. Per note, run the vaultgit status guard, leave a note ",
+    "bloated or duplicate notes. Per note, run the slop cellar status guard, leave a note ",
     "another session changed, commit the note first, edit it, then commit it by name with ",
-    "slopmeister-vault commit. A merge commits its destination before it deletes and commits ",
-    "its source.\n2. Configuration. Run task home:diff and report each drifted entry by name. ",
+    "slop cellar commit. A merge commits its destination before it deletes and commits ",
+    "its source.\n2. Configuration. Run slop install drift and report each drifted entry by name. ",
     "Install nothing.\n3. Cleanup. Touch only work with saved launcher state, and only when it ",
     "is retired: harvested, or with no live terminal and no commit for seven days. Before a ",
     "removal, save to the owner-only folder ~/.slopmeister/housekeeping-backups/<date>/ a ",
     "bundle of commits on no remote, a binary patch of staged and unstaged changes and a tar ",
     "of untracked and ignored files except dependency and build folders. Verify them with git ",
     "bundle verify, git apply --check and tar -t, or keep that workspace and report it. ",
-    "Remove a workspace with task workspace:remove, a slot with task slot:down, a local ",
+    "Remove a workspace with slop workspace remove, a slot with slop slot down, a local ",
     "branch merged into the default branch with git branch -d. Report the leftovers ",
-    "bin/slopmeister workstation clean lists, without --apply. Report the idle terminals of ",
+    "slop install clean lists, without --apply. Report the idle terminals of ",
     "retired sessions with host, handle and workspace path, and close none.\n4. Core services, ",
-    "read-only. Run bin/slopmeister workstation doctor and, on a Linux host, systemctl ",
+    "read-only. Run slop doctor and, on a Linux host, systemctl ",
     "--failed. Report each failure. Run the workstation skill's read-only update check and ",
     "report each tool that is behind, or unknown, and update nothing.\nEnd with one done ",
     "report that names each backup and every leftover. Where the bots are set up, mail it to ",
@@ -95,19 +95,19 @@ pub(super) const HOUSEKEEPING: &str = concat!(
 pub(super) const HOUSEKEEPING_EXCEPTION: &str = concat!(
     "Declared weekly housekeeping session: the delivered weekly text is the operator's ",
     "standing order, set by the weekly timer's launch and not by a kickoff. With respect to ",
-    "the intent requirement it permits only task workspace:remove, with --force only after ",
-    "the text's backups verified, and task slot:down of a retired workspace with saved ",
+    "the intent requirement it permits only slop workspace remove, with --force only after ",
+    "the text's backups verified, and slop slot down of a retired workspace with saved ",
     "launcher state, git branch -d of a branch merged into the default branch, and this ",
     "session's own vault commits. It permits no merge, force push, terminal input or secret ",
     "read, and no answer to a native approval or tier-two question."
 );
 pub(super) const DENY_COMMIT: &str = concat!(
-    "Agent commit permission for this plot is deny: the agent has no standing authority to ",
-    "create commits or push, and only the operator can tell it to. When the operator ",
-    "explicitly asks for a commit or push in this conversation, run that command through the ",
-    "native tool action. The configured reviewer checks that the operator explicitly approved ",
-    "that exact command once; without that instruction leave the change uncommitted and ",
-    "report it. Approval does not change the saved permission."
+    "Agent commit permission for this plot is deny. The agent has no standing authority to ",
+    "create commits, and only the operator can order a commit. When the operator explicitly ",
+    "asks for a commit in this conversation, run that command through the native tool ",
+    "action. The configured reviewer checks that the operator explicitly approved that exact ",
+    "command once. Without that instruction leave the change uncommitted and report it. ",
+    "Approval does not change the saved permission and grants no push or remote write."
 );
 pub(super) const DIRECTORY_SHIPPING: &str = concat!(
     "Agent shipping permission for this session is deny. No push or PR write, including ",
@@ -128,9 +128,14 @@ pub(super) const ALLOW_SHIPPING: &str = concat!(
     "with git push. Merge and harvest remain operator-controlled, and in some plots the ",
     "operator's acceptance orders them."
 );
+pub(super) const ORDERED_SHIPPING: &str = concat!(
+    "Agent shipping permission for this session is allow, but commit permission is deny, so ",
+    "there is no standing authority to push or create or update a PR. An explicit operator ",
+    "instruction may approve the fixed deliver command once. Approval changes no saved ",
+    "permission and grants no merge or stronger remote action."
+);
 pub(super) const DENY_SHIPPING: &str = concat!(
-    "Agent shipping permission for this session is deny: there is no standing authority to ",
-    "push or create or update a PR. An explicit operator instruction may approve the fixed ",
-    "deliver command once; approval changes no saved permission and grants no merge or ",
-    "stronger remote action."
+    "Agent shipping permission for this session is deny. There is no authority to push or ",
+    "create or update a PR through deliver, and a saved shipping denial blocks the deliver ",
+    "helper even on an operator order. Stop and hand off without pushing."
 );
