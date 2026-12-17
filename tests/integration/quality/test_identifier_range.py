@@ -36,8 +36,8 @@ def _fixture(tmp_path: Path) -> Path:
     return root
 
 
-def _commit(root: Path, name: str, text: str, *extra: str) -> str:
-    (root / name).write_text(text)
+def _commit(root: Path, name: str, text: str, *extra: str, encoding: str = "utf-8") -> str:
+    (root / name).write_text(text, encoding=encoding)
     git(root, "add", name)
     git(root, "commit", "-q", *extra)
     return git(root, "rev-parse", "--short", "HEAD").strip()
@@ -73,11 +73,11 @@ def test_range_names_the_commit_that_carries_a_term(tmp_path, where):
     short = _commit(root, "notes.md", text, *extra)
     if where == "added line":
         # The tree check would find the term too, so only the range can name a removed one.
-        short_removed = _commit(root, "notes.md", "public\n", "-m", "Remove the term")
-        assert short_removed != short
+        assert _commit(root, "notes.md", "public\n", "-m", "Remove the term") != short
     result = _quality(root)
     assert result.returncode != 0
     assert result.stdout.splitlines() == [f"commit:{short}: field identifier"]
+    assert identifiers._range(root, re.compile(PROBE)) == result.stdout.splitlines()
     assert PROBE not in result.stdout + result.stderr
 
 
@@ -90,20 +90,37 @@ def test_range_reads_a_removed_note_git_shows_as_binary(tmp_path):
     assert PROBE not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("kept", (True, False))
-def test_range_names_the_merge_that_first_adds_a_binary_blob(tmp_path, kept):
-    """Bug: a UTF-16 note that only a merge resolution adds crashed the check, or named the commit
-    that later removed it."""
-    root = _fixture(tmp_path)
+def _start_merge(root: Path, kind: str) -> None:
+    if kind != "utf-16":
+        _commit(root, ".gitattributes", "notes.md -diff\n", "-m", "Hide notes")
+    if kind == "delete-modify":
+        _commit(root, "notes.md", "old\n", "-m", "Add notes")
     git(root, "checkout", "-q", "-b", "side")
+    if kind == "delete-modify":
+        git(root, "rm", "notes.md")
     _commit(root, "side.md", "side\n", "-m", "Work on the side")
     git(root, "checkout", "-q", "task")
-    _commit(root, "task.md", "task\n", "-m", "Work on the task")
-    git(root, "merge", "-q", "--no-commit", "side")
-    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
-    git(root, "add", "notes.md")
-    git(root, "commit", "-q", "-m", "Merge the side work")
-    merge = git(root, "rev-parse", "--short", "HEAD").strip()
+    if kind == "delete-modify":
+        _commit(root, "notes.md", "updated\n", "-m", "Change notes")
+        with pytest.raises(subprocess.CalledProcessError):
+            git(root, "merge", "-q", "--no-commit", "side")
+    else:
+        _commit(root, "task.md", "task\n", "-m", "Work on the task")
+        git(root, "merge", "-q", "--no-commit", "side")
+
+
+@pytest.mark.parametrize("kind", ("utf-16", "new", "delete-modify"))
+@pytest.mark.parametrize("kept", (True, False))
+def test_range_names_the_merge_that_first_adds_a_binary_blob(tmp_path, kept, kind):
+    """A combined diff can put mode lines before the binary marker for hidden text."""
+    root = _fixture(tmp_path)
+    _start_merge(root, kind)
+    encoding = "utf-16" if kind == "utf-16" else "utf-8"
+    merge = _commit(root, "notes.md", f"public\n{PROBE}\n", "-m", "Merge notes", encoding=encoding)
+    if kind != "utf-16":
+        patch = git(root, "show", "--format=", "--cc", "HEAD")
+        mode = "new file mode " if kind == "new" else "mode 100644,000000.."
+        assert f"\n{mode}" in patch and "\nBinary files " in patch
     if not kept:
         git(root, "rm", "-q", "notes.md")
         git(root, "commit", "-q", "-m", "Remove the notes")
@@ -115,12 +132,8 @@ def test_range_names_the_merge_that_first_adds_a_binary_blob(tmp_path, kept):
 
 
 def _removed_binary_note(root: Path) -> str:
-    """A BOM-marked UTF-16 note with the term that the branch adds and cleans. Git prints it as
-    binary without its text, so only its blob has the term."""
-    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
-    git(root, "add", "notes.md")
-    git(root, "commit", "-q", "-m", "Add notes")
-    short = git(root, "rev-parse", "--short", "HEAD").strip()
+    """Git hides the UTF-16 note as binary, so only its blob has the term."""
+    short = _commit(root, "notes.md", f"public\n{PROBE}\n", "-m", "Add notes", encoding="utf-16")
     _commit(root, "notes.md", "public\n", "-m", "Clean the notes")
     return short
 
@@ -159,10 +172,7 @@ def test_range_names_the_adding_commit_before_an_earlier_dated_deletion(tmp_path
     as the adding commit."""
     root = _fixture(tmp_path)
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-02T00:00:00")
-    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
-    git(root, "add", "notes.md")
-    git(root, "commit", "-q", "-m", "Add notes")
-    adds = git(root, "rev-parse", "--short", "HEAD").strip()
+    adds = _commit(root, "notes.md", f"public\n{PROBE}\n", "-m", "Add notes", encoding="utf-16")
     git(root, "checkout", "-q", "-b", "side")
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00")
     git(root, "rm", "-q", "notes.md")
@@ -185,7 +195,8 @@ def test_feed_ignores_git_that_closed_its_input_before_the_flush():
 
 
 def _limited(megabytes: int):
-    return lambda: resource.setrlimit(resource.RLIMIT_AS, (megabytes * MIB,) * 2)
+    size = megabytes * MIB
+    return lambda: resource.setrlimit(resource.RLIMIT_AS, (size, size))
 
 
 def _binary_files(root: Path, sizes: tuple[int, ...]) -> None:
@@ -214,7 +225,14 @@ def test_range_reads_binary_blobs_one_at_a_time(tmp_path):
 @ADDRESS_LIMIT
 def test_range_refuses_one_object_beyond_memory_without_a_traceback(tmp_path):
     root = _fixture(tmp_path)
-    _binary_files(root, (70,))
+    # Ordinary binary data needs no decoded copy. A BOM-marked note still does.
+    with (root / "note.txt").open("wb") as stream:
+        stream.write("public".encode("utf-16"))
+        stream.truncate(80 * MIB)
+    git(root, "add", "note.txt")
+    git(root, "commit", "-qm", "Add large note")
+    git(root, "rm", "-q", "note.txt")
+    git(root, "commit", "-qm", "Remove large note")
     result = _quality(root, limit=_limited(128))
     assert result.returncode != 0
     assert "cannot read one Git object in the available memory" in result.stderr
@@ -267,3 +285,116 @@ def test_unusable_pull_request_text_fails_closed(tmp_path, kind):
     assert result.returncode != 0 and "pull request text" in result.stderr
     assert PROBE not in result.stdout + result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_binary_contents_pass_but_paths_and_disguised_text_still_refuse(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (root / ".gitattributes").write_text("*.gif diff\n*.gz -diff\n")
+    for name, prefix in (("clip.gif", b"GIF89a\x01\0"), ("page.gz", b"\x1f\x8b\x08\0")):
+        (root / name).write_bytes(prefix + PROBE.encode())
+    git(root, "add", "clip.gif", "page.gz", ".gitattributes")
+    git(root, "commit", "-qm", "Add media")
+    assert identifiers.findings(root) == []
+
+    (root / f"{PROBE}.gif").write_bytes(b"GIF89a\x01\0")
+    short = _commit(root, "note.gz", PROBE, "-m", "Add text")
+    blocked = _quality(root)
+    assert blocked.returncode != 0
+    assert "committable path #" in blocked.stdout
+    assert "note.gz:1: field identifier" in blocked.stdout
+    assert f"commit:{short}: field identifier" in blocked.stdout
+    assert PROBE not in blocked.stdout + blocked.stderr
+
+
+def test_compact_js_symbols_pass_but_text_and_other_source_still_refuse(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (tmp_path / "private-patterns").write_text(r"\bxyz\b|\.x\.yz\b")
+    padding = "a=0;" * 300
+    compact = padding + "let x=0,xyz=2;function f(){return this.x.yz(xyz)}"
+    code = [
+        compact,
+        padding + 'if(a){b()}/"/g.test(s);f(xyz);',
+        padding + 'x/2/3;log("ratio");f(xyz);',
+    ]
+    _commit(root, "bundle.js", "\n".join(code) + "\n", "-m", "Add bundle")
+    assert identifiers.findings(root) == []
+
+    text = "\n".join([compact, padding + 'log("one,xyz,two");', "/*", compact, "*/", "let xyz=1;"])
+    short = _commit(root, "text.mjs", text, "-m", "Add literals")
+    assert identifiers.findings(root) == [
+        *(f"text.mjs:{number}: field identifier" for number in (1, 2, 4, 6)),
+        f"commit:{short}: field identifier",
+    ]
+    _commit(root, "text.mjs", "public", "-m", "Remove literals")
+    (root / "plain.txt").write_text(compact)
+    blocked = _quality(root)
+    assert blocked.returncode != 0
+    assert blocked.stdout.splitlines() == [
+        "plain.txt:1: field identifier",
+        f"commit:{short}: field identifier",
+    ]
+    assert "xyz" not in blocked.stdout + blocked.stderr
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "log(`one,xyz,two`);",
+        "/* one,xyz,two */",
+        'if(a)/"/g.test(x);log("one,xyz,two");',
+        'function f(){}/"/g.test(x);log("one,xyz,two");',
+        'i++/2;log("one/two,xyz,three");',
+        'x.in/2;log("one/two,xyz,three");',
+        'class A{#in=4;f(){return this.#in/2+log("one/two,xyz,three")}}',
+        'p.catch(f)/2;log("one/two,xyz,three");',
+        "s=`a ${x.in/2} one/two,xyz,three`;",
+        'const of=12;of/2;log("one/two,xyz,three");',
+        'const statement=12;statement/2;log("one/two,xyz,three");',
+        "s=`a ${statement/2} one/two,xyz,three`;",
+        'var yield=12;yield/2;log("one/two,xyz,three");',
+        'var await=12;await/2;log("one/two,xyz,three");',
+        "s=`a ${of/2} one/two,xyz,three`;",
+        'import x from "y"\n/"/g.test(x);log("one,xyz,two");',
+        'export default /"/g;log("one,xyz,two");',
+        'for await(const x of y)/"/g.test(x);log("one,xyz,two");',
+        'async function f(s){return [...await /"/g.exec(s)]}log("one,xyz,two");',
+        'function* f(s){return [...yield /"/g.exec(s)]}log("one,xyz,two");',
+        'const a=[...typeof /"/g];log("one,xyz,two");',
+        'x/ /"/g.test(s);log("one,xyz,two");',
+        'x instanceof /"/g.constructor;log("one,xyz,two");',
+        'new /"/g.constructor();log("one,xyz,two");',
+        'class A extends /"/.constructor{}log("one,xyz,two");',
+        'function f(){}/"/g.test(x);y={a:1}/2;log("one/two,xyz,three");',
+    ],
+)
+def test_compact_javascript_keeps_literal_and_comment_text(tmp_path, monkeypatch, statement):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (tmp_path / "private-patterns").write_text(r"\bxyz\b")
+    text = statement + "a=0;" * 300 + "\n"
+    short = _commit(root, "bundle.js", text, "-m", "Add bundle")
+    line = len(statement.splitlines())
+    assert identifiers.findings(root) == [
+        f"bundle.js:{line}: field identifier",
+        f"commit:{short}: field identifier",
+    ]
+
+
+def test_unchanged_compact_symbols_in_git_hunk_headers_are_not_additions(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (tmp_path / "private-patterns").write_text(r"\bxyz\b")
+    symbol = "var q=function(xyz,b){return b};" + "a=0;" * 300
+    for value in (1, 2):
+        text = f"{symbol}\na={value};\n{symbol}\nb={value};\n"
+        _commit(root, "bundle.js", text, "-m", "Update bundle")
+    patch = git(root, "show", "-U0", "--format=", "HEAD")
+    assert sum(line.startswith("@@") and "xyz" in line for line in patch.splitlines()) == 2
+    assert identifiers.findings(root) == []
+
+    # The first line below a header can be a genuine addition, even if later removed.
+    added = _commit(root, "bundle.js", 'log("xyz");\n' + text, "-m", "Insert a literal")
+    _commit(root, "bundle.js", text, "-m", "Remove the literal")
+    assert identifiers.findings(root) == [f"commit:{added}: field identifier"]

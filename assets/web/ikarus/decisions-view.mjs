@@ -70,8 +70,8 @@ ${s.ans ? `<h3>${h?.going ? 'Your answer' : h ? 'Your answer, held' : 'You sent'
 <p class="sub">${h?.going ? `${s.how === 'removed' ? 'The removal' : 'The answer'} is on its way to the board.` : h ? `Nothing left this page yet. ${s.how === 'removed' ? 'The removal' : 'The answer'} leaves 5 s after your press. Undo No. ${q.n} above takes it back.` : s.how === 'removed' ? `No answer was sent. ${who} gets a notice that you removed the question.` : `Sent from ${device}. ${who} picks the answer up.`}</p>`, foot(D, q)];
     const d = D.draft(q), why = S.why[q.n];
     return [`${from}${title}${why ? `<p class="st fail" role="alert">${esc(why)}</p>` : ''}
-${q.shots.length ? `<div class="blk b-img">${q.shots.map((p, i) => `<button type="button" class="shot" data-shot aria-label="Show screenshot ${i + 1} whole"><img alt="Screenshot ${i + 1} of ${q.shots.length}" data-img="${q.n}/${p}"></button>`).join('')}</div>` : ''}
-${q.ctx ? `<div class="blk b-ctx md">${md(q.ctx)}</div>` : ''}
+${!q.document && q.shots.length ? `<div class="blk b-img">${q.shots.map((p, i) => `<button type="button" class="shot" data-shot aria-label="Show screenshot ${i + 1} whole"><img alt="Screenshot ${i + 1} of ${q.shots.length}" data-img="${q.n}/${p}"></button>`).join('')}</div>` : ''}
+${q.document ? '<div data-dil></div>' : q.ctx ? `<div class="blk b-ctx md">${md(q.ctx)}</div>` : ''}
 ${q.rec ? `<div class="blk b-rec"><h3>Recommendation</h3><div class="md">${md(q.rec)}</div></div>` : ''}
 ${q.table ? `<div class="blk b-tab">${table(q.table)}</div>` : ''}
 <div class="blk b-ans"><h3>${q.kind === 'action' ? 'Approval' : 'Your answer'}</h3>${form(q, d, S.cut[q.n])}
@@ -120,7 +120,8 @@ ${q.closed ? '' : `<p class="sub src"><span>${a ? '' : 'The agent that asks has 
   D.fade = () => scroll.classList.toggle('more', scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 4); scroll.addEventListener('scroll', D.fade, {passive: true});
   function render() { const q = D.shown(), [body, ft] = pane(q);
     scroll.classList.toggle('in', (q ? q.n : 0) !== seenN); seenN = q ? q.n : 0; // a new question comes in softly, a new render of the same one does not
-    scroll.innerHTML = body; D.foot.innerHTML = ft; paint(scroll); D.fill(scroll); D.hint(); scroll.querySelectorAll('textarea').forEach(D.grow); frame(); D.fade(); }
+    D.unmount?.(); D.unmount = null;
+    scroll.innerHTML = body; D.foot.innerHTML = ft; paint(scroll); D.fill(scroll); if (q?.document && !q.closed && !S.sent[q.n]) D.mount(q); D.hint(); scroll.querySelectorAll('textarea').forEach(D.grow); frame(); D.fade(); }
   // the keyboard focus goes into the question, or into the queue where the queue stands in its place
   D.auto = false; // a focus that the page sets by itself says nothing about where the operator works
   D.into = () => { const t = D.oneColumn() ? dz.querySelector('#dz-body .qrow[aria-current=true]') || $('dz-queue') : $('dq-title'); if (t) { D.auto = true; t.focus({preventScroll: true}); D.auto = false; } };

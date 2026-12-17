@@ -2,15 +2,23 @@
 // imported as its own package like the decision_board role installs it. IKARUS_BOARD_SOURCE names the Slopmeister checkout.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn, execFile} from 'node:child_process';
+import {slop} from '../../fixtures/ikarus/viewer.mjs';
+import {chromium} from '../node_modules/@playwright/test/index.mjs';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
+import {spawn, execFileSync, execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp, rm, realpath, writeFile} from 'node:fs/promises';
-import {existsSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
 import {createInterface} from 'node:readline';
 import {dirname, join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {startIkarus} from './decisions-board.fixture.mjs';
+// The host suite discovers the board and Bloom through this file.
+import '../dil/bloom.test.mjs';
 
 const source = dirname(fileURLToPath(import.meta.url)), RUN = 'run_0000000000f1';
 const checkout = process.env.IKARUS_BOARD_SOURCE || fileURLToPath(new URL('../..', import.meta.url)), packages = join(checkout, 'slopmeister/session');
@@ -201,4 +209,145 @@ test('Decisions answers a local board without Tailscale and the answer records t
     assert.equal((await promisify(execFile)(executable, ['-c', left, store], python)).stdout.trim(), '0');
     assert.deepEqual(ikarus.errors.filter(e => !/Access-Control-Allow-Origin|Failed to load resource/.test(e)), []);
   } finally { board.removeAllListeners('exit'); board.kill(); await ikarus.stop(); await rm(directory, {recursive: true}); }
+});
+
+test('OpenDIL shows a private image and sends the selected number once through the Rust relay', {timeout: 90000}, async t => {
+  // Keep the agent socket under the Unix path length limit even in a deep checkout.
+  const dir = await realpath(await mkdtemp('/tmp/dil-'));
+  const probe = createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const {port} = probe.address();
+  await new Promise(resolve => probe.close(resolve));
+  const local = join(dir, 'local.json'), relay = join(dir, 'relay.json'), socket = join(dir, 'slopmeister/board/agent.sock');
+  const ikarus = await startIkarus();
+  t.after(() => ikarus.stop());
+  await writeFile(local, JSON.stringify({port, ikarus_origins:ikarus.origin}), {mode: 0o600});
+  await writeFile(relay, JSON.stringify({agent_socket: socket}), {mode: 0o600});
+  const board = spawn(slop, ['serve','board','--local','--config',local], {env: {...process.env, XDG_STATE_HOME:dir}, stdio:'inherit'});
+  const stopped = once(board, 'exit');
+  t.after(async () => { if (board.exitCode === null && !board.signalCode) board.kill(); await stopped; await rm(dir, {recursive:true}); });
+  for (let i=0; i<200 && !existsSync(socket) && board.exitCode === null; i++) await delay(25);
+  assert.ok(existsSync(socket));
+  const call = (op, data) => JSON.parse(execFileSync(slop, ['serve','board-request','--config',relay],
+    {input:JSON.stringify({op,run:'run_abcdef',...data})+'\n', encoding:'utf8'}));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // An asymmetric route makes it easy to spot a clipped or substituted image.
+  const drawing = await browser.newPage({viewport:{width:480,height:240}});
+  await drawing.setContent(`<body style="margin:0"><svg width="480" height="240" viewBox="0 0 480 240">
+    <rect width="480" height="240" fill="#e1eadc"/><path d="M170 -10Q150 110 290 140T410 270" stroke="#88c9dd" stroke-width="36" fill="none"/>
+    <path d="M0 64H480M0 174H480M80 0V240M397 0V240M285 0V240" stroke="white" stroke-width="12"/>
+    <path d="M80 174H285V64H397" stroke="#126859" stroke-linejoin="round" stroke-width="8" fill="none"/>
+    <g fill="#126859" stroke="white" stroke-width="4"><circle cx="80" cy="174" r="13"/><circle cx="397" cy="64" r="13"/></g>
+    <g font-family="sans-serif" font-weight="bold" font-size="24" fill="#133c35"><text x="44" y="218">Park</text><text x="350" y="35">Station</text></g>
+  </svg>`);
+  const png = (await drawing.screenshot()).toString('base64');
+  await drawing.close();
+  const question = {title:'Rate the walking route', context:'#!opendil/v1\nChoose a rating\n\n<AsyncImage query="Map" attachment="1"/><slider aria-label="Rating" name="answer" min={1} max={10} value={3}/>',
+    input:{type:'number',min:1,max:10}, images:[png]};
+  for (const width of [1440,390]) {
+    const {number,url,error} = call('post',{question});
+    assert.ok(number,error);
+    const page = await browser.newPage({viewport:{width,height:width<500 ? 844 : 900},hasTouch:width<500,isMobile:width<500});
+    page.setDefaultTimeout(7500);
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    page.on('console', msg => {if(msg.type()==='error') errors.push(msg.text())});
+    const scripts = [];
+    page.on('response', r => {if(r.request().resourceType()==='script') scripts.push(r)});
+    await page.goto(url);
+    const frame = page.frameLocator('iframe[title="DIL message"]');
+    try {
+      await frame.getByText('Choose a rating').first().waitFor();
+      const renderer = scripts.find(r=>new URL(r.url()).pathname==='/dil/renderer.js');
+      assert.ok(renderer, 'The question must load the shared Bloom renderer');
+      assert.ok((await renderer.body()).equals(gunzipSync(readFileSync(join(source,'../dil/bloom.js.gz')))));
+      const image = frame.getByAltText('Map');
+      await image.scrollIntoViewIfNeeded();
+      assert.equal(await image.evaluate(async el => {await el.decode();return el.naturalWidth}),480);
+      const slider = frame.getByRole('slider');
+      assert.equal(await frame.locator('body').evaluate(() => self.origin),'null');
+      assert.equal(await frame.locator('body').evaluate(() => document.querySelectorAll('form,input[name=token]').length),0);
+      await frame.locator('body').evaluate(() => parent.postMessage({type:'control',detail:{name:'answer',value:8}},'*'));
+      assert.ok(await page.getByRole('button',{name:'Send',exact:true}).isDisabled());
+      if (width < 500) {
+        const rail = frame.locator('[data-orientation="horizontal"]').first();
+        const box = await rail.boundingBox();
+        await page.touchscreen.tap(box.x + box.width * 2/3, box.y + box.height/2);
+      } else {
+        await slider.press('Home');
+        for (let i=1;i<7;i++) await slider.press('ArrowRight');
+      }
+      await page.getByText('Your answer: 7', {exact:true}).waitFor();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if (process.env.DIL_EVIDENCE) await page.screenshot({path:join(process.env.DIL_EVIDENCE,width+'.png')});
+      await page.getByRole('button',{name:'Send',exact:true}).click();
+      await page.getByText('Saved.',{exact:false}).waitFor();
+      assert.deepEqual(call('take',{number}).answer,{type:'number',value:7,note:'',source:'local'});
+      assert.ok(call('take',{number}).error);
+    } finally {await page.close();assert.deepEqual(errors,[])}
+  }
+  const options = ['Blue','Green'];
+  for (const [source, spec, choose, expected] of [
+    ['<input name="answer" aria-label="Name"/>', {}, f => f.getByRole('textbox').fill('Pine'), {note:'Pine'}],
+    ['<radio-group name="answer"><radio value="1">Blue</radio><radio value="2">Green</radio></radio-group>', {options}, f => f.getByText('Green').click(), {choice:2, option:'Green'}],
+    ['<segmented-control name="answer" options={[{"value":"1","label":"Blue"},{"value":"2","label":"Green"}]}/>', {options}, f => f.getByText('Blue').click(), {choice:1, option:'Blue'}],
+    ['<checkbox name="choice1">Blue</checkbox><checkbox name="choice2">Green</checkbox>', {options,input:{type:'multiple'}}, f => f.getByText('Green').click(), {value:[2]}],
+    ['<slider name="low" min={1} max={10} value={3}/><slider name="high" min={1} max={10} value={8}/>', {input:{type:'range',min:1,max:10}}, async f => {
+      await f.getByRole('slider').first().press('Home');
+      await f.getByRole('slider').last().press('End');
+    }, {value:[1,10]}],
+  ]) {
+    const {number,url,error} = call('post',{question:{title:'Pick',context:'#!opendil/v1\n'+source,...spec}});
+    assert.ok(number,error);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7500);
+    await page.goto(url);
+    const send = page.getByRole('button',{name:'Send',exact:true});
+    assert.ok(await send.isDisabled());
+    await choose(page.frameLocator('iframe'));
+    await send.click();
+    await page.getByText('Saved.',{exact:false}).waitFor();
+    assert.partialDeepStrictEqual(call('take',{number}).answer,expected);
+    await page.close();
+  }
+  const {number,url} = call('post',{question});
+  ikarus.config.board = new URL(url).origin;
+  const page = await ikarus.open({width:390,height:844});
+  page.setDefaultTimeout(12000);
+  await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '1');
+  await page.locator('#g-dz').click();
+  const frame = page.frameLocator('#dq-scroll iframe');
+  await frame.getByText('Choose a rating').first().waitFor();
+  assert.equal(await frame.getByAltText('Map').evaluate(async el => {await el.decode();return el.naturalWidth}),480);
+  const slider = frame.getByRole('slider');
+  await slider.press('Home');
+  for (let i=1;i<7;i++) await slider.press('ArrowRight');
+  const send = page.locator('#dq-foot [data-send]:not([aria-disabled])',{hasText:'7'});
+  await send.click();
+  await page.locator('#dz-bar [data-undo]').click();
+  assert.equal(call('read',{number}).state,'open');
+  assert.equal(await page.locator('#dq-scroll [data-answer]').innerText(),'7');
+  assert.equal(await slider.getAttribute('aria-valuenow'),'7');
+  await slider.press('ArrowRight');
+  await page.locator('#dq-scroll [data-answer]', {hasText:/^8$/}).waitFor();
+  await slider.press('ArrowLeft');
+  await page.locator('#dq-title').click();
+  await send.click();
+  await page.locator('#dz-bar',{hasText:'No. '+number+' sent'}).waitFor();
+  assert.equal(call('take',{number}).answer.value,7);
+
+  const text = call('post',{question:{title:'Name',context:'#!opendil/v1\n<input name={"answer"} placeholder="A > B"/>'}});
+  assert.ok(text.number,text.error);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '1');
+  const box = frame.getByRole('textbox');
+  const reply = 'A "}/><slider name="extra"/> > B';
+  await box.fill(reply);
+  await page.locator('#dq-scroll [data-answer]', {hasText:reply}).waitFor();
+  await page.locator('#g-dz').click();
+  await page.locator('#g-dz').click();
+  assert.equal(await box.inputValue(),reply);
+  assert.equal(await frame.getByRole('slider').count(),0);
+  assert.deepEqual(ikarus.errors,[]);
 });

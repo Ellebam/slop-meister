@@ -168,14 +168,19 @@ def outgoing(root, folder, env, run):
 
 
 def binary_history(root, git, run):
-    (root / "sample.bin").write_bytes(b"\0SYNTHETIC_99")
-    git("add", "sample.bin")
-    git("commit", "-qm", "Write binary fixture")
-    short = git("rev-parse", "--short", "HEAD")
-    git("rm", "-q", "sample.bin")
-    git("commit", "-qm", "Retire fixture")
-    assert identifiers.findings(root) == [f"commit:{short}: field identifier"]
-    run("quality", fails=f"commit:{short}:")
+    (root / ".gitattributes").write_text("sample.txt -diff\n")
+    git("add", ".gitattributes")
+    for name, data in (("sample.bin", b"\0SYNTHETIC_99"), ("sample.txt", b"SYNTHETIC_99")):
+        (root / name).write_bytes(data)
+        git("add", name)
+        git("commit", "-qm", "Write fixture")
+        short = git("rev-parse", "--short", "HEAD")
+        git("rm", "-q", name)
+        git("commit", "-qm", "Retire fixture")
+        # Rust scans raw bytes. Python skips binary content but still checks text hidden by Git.
+        expected = [] if name == "sample.bin" else [f"commit:{short}: field identifier"]
+        assert identifiers.findings(root) == expected
+        run("quality", fails=f"commit:{short}:")
 
 
 def installs(root, home, run):

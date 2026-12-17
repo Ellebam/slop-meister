@@ -192,7 +192,42 @@ def board(settings):
     assert web(Host="other.invalid")[0] == 403
     slider(settings, agent, refused, web)
     screenshot(settings, agent, web)
+    documents(settings, agent, refused, web)
     capacity(agent, refused, web)
+
+
+def documents(settings, agent, refused, web):
+    marker = "#!opendil/v1\n"
+    q = {"title": "Choose", "options": ["Blue", "Green"]}
+    group = (
+        '<radio-group name="answer"><radio value="1">Blue</radio>'
+        '<radio value="2">Green</radio></radio-group>'
+    )
+    before = agent("list")
+    for context in (
+        "#!opendil/v2\n" + group,
+        marker + group[:-1],
+        marker + group.replace('value="2"', 'value="3"'),
+        marker + group.replace('name="answer"', 'name="other"'),
+        marker + group + '<AsyncImage query="Map" attachment="1"/>',
+        marker + group + "<box>{state}</box>",
+    ):
+        refused("post", question=dict(q, context=context))
+    assert agent("list") == before
+    q["context"] = marker + group
+    number = agent("post", question=q)["number"]
+    assert agent("post", question=q)["number"] == number
+    assert store.post(Path(settings["store"]), ("run_abcdef", "test"), (q, "")) == number
+    shown = web()[1]["questions"][0]
+    assert shown["number"] == number and shown["context"] == q["context"]
+    form = {"token": shown["token"], "choice": "2"}
+    path = f"/api/answer/{number}"
+    assert web(path, dict(form, choice="3"))[0] == 400
+    assert web(path, dict(form, source="phone"))[0] == 400
+    assert web(path, form)[1]["outcome"] == "stored"
+    answer = agent("take", number=number)["answer"]
+    assert answer["choice"] == 2 and answer["option"] == "Green"
+    refused("take", number=number)
 
 
 def slider(settings, agent, refused, web):

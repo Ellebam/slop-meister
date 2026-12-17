@@ -2,7 +2,7 @@
 // The Ikarus server sees no question and no answer. This file holds the state and the rules that protect a decision:
 // a guard after each change of the question, a lock on a question that came by itself, and a hold of 5 s with Undo before an answer leaves.
 import {boardApi} from './decisions-api.mjs';
-import {EMPTY, LIMIT} from './decisions-form.mjs';
+import {EMPTY, LIMIT, ansOf, foot} from './decisions-form.mjs';
 import {view} from './decisions-view.mjs';
 import {input} from './decisions-keys.mjs';
 import {createUiState} from './ui-state.mjs';
@@ -127,6 +127,28 @@ export function startDecisions(E, origin) {
   // ---- screenshots. Each one comes from the board once while its question is open, and one that does not load says so in its place.
   // A question that left the board keeps none of them, also not in the whole view. A failed load tries again on the next view.
   const shots = new Map(), listed = key => { const [n, p] = key.split('/').map(Number); return !!D.byN(n)?.shots.includes(p); };
+  D.mount = async q => {
+    const node = D.scroll.querySelector('[data-dil]');
+    const draft = D.draft(q);
+    const refresh = () => {
+      D.scroll.querySelector('[data-answer]').textContent = q.documentError ? 'Question unavailable. Reload the page.' :
+        (q.kind === 'text' ? draft.text : ansOf(q,draft)) || 'Complete your answer above.';
+      D.foot.innerHTML = foot(D,q);
+      D.hint();
+    };
+    const error = () => { if (node.isConnected) {q.documentError = true; refresh();} };
+    try {
+      const {mount} = await import('/dil/question.mjs');
+      if (!node.isConnected) return;
+      q.documentError = false;
+      const dispose = await mount(node,q.document,pos => api.image(q.n,pos,true),draft,() => {
+        typed = performance.now();
+        refresh();
+      },error);
+      if (node.isConnected) D.unmount = dispose;
+      else dispose?.();
+    } catch {error();}
+  };
   D.fill = root => { for (const key of shots.keys()) if (!listed(key)) shots.delete(key);
     if (shown && !listed(shown.querySelector('img').dataset.img)) D.unzoom();
     for (const img of root.querySelectorAll('img[data-img]')) { const key = img.dataset.img, [n, p] = key.split('/').map(Number);

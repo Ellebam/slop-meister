@@ -35,12 +35,24 @@ After a lost reply, `slop board post` lists the same Run on the same board. Only
 2. The operator opens Ikarus Decisions, or the local board's page in local mode. It shows the open questions, newest first, with each plot, through the [board data routes](board-data.md). The first answer is stored. A later answer changes nothing and gets the outcome `taken`.
 3. In remote mode, the notifier mails the question number through Orca. On the board's machine it addresses the asking Run directly. For a question from another machine it looks up the Run's current coordinator in that machine's paired Orca environment before sending. The mail never carries the answer. If the mail fails, the board tries again after five minutes, and the answer stays available meanwhile.
 4. The asking session picks up the answer by its number. Ordinary pickup prints the answer first and removes the question and the answer afterwards, so a lost reply can be repeated. The board keeps no history.
-5. A session withdraws a question the operator answered in chat or that no longer applies. The board refuses to withdraw a question that already has an answer, so an answer given while the session decides is never lost. The session picks that question up instead. No command edits a question, so a question cannot change while the operator reads it. To change one, the session withdraws it and posts a new one.
-6. The operator can remove an open question in Ikarus Decisions or on the local page, see [who can do what](#who-can-do-what). The question no longer counts as open, and the notifier mails the asking Run as it does for an answer. The Run's next `pickup` prints that the operator removed the question, exits with status 1 and deletes it, and `list` shows it as `removed`. A removal carries no answer, so the session drops the question and posts a new one only if it still needs an answer. An answer after a removal gets the outcome `removed`, and a removal after an answer changes nothing.
+5. Withdraw a question if the operator answered in chat or it no longer applies. If the board already has an answer, withdrawal fails. Pick up that answer. To change an open question, withdraw it and post another.
+6. The operator can remove a question in Decisions or on the local page. The board frees its place and mails its number as for an answer. The Run sees `removed` in `list`. Its next `pickup` reports removal, exits 1 and deletes the question. Post again only if needed. A removal after an answer leaves it intact. An answer after removal returns `removed`.
 
 ## Question and answer formats
 
 Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the plot. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../src/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
+
+On a Rust board, put `#!opendil/v1` on the first line of `context`. Keep a readable title and use the normal answer fields. This question returns the selected integer in `value`.
+
+```json
+{
+  "title": "How many seats?",
+  "context": "#!opendil/v1\nChoose a group size.\n\n<slider name=\"answer\" aria-label=\"Seats\" min={1} max={10} value={3}/>",
+  "input": {"type": "number", "min": 1, "max": 10}
+}
+```
+
+See [OpenDIL documents](board-data.md#opendil-documents) for images, other controls and Bloom. Use plain questions on Python boards.
 
 ## Action buttons
 

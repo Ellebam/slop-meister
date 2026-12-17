@@ -191,6 +191,21 @@ fn route(config: &Value, parts: hyper::http::request::Parts, body: Bytes) -> Res
     if !post && path == "/" {
         return get_root(config);
     }
+    if !post
+        && config["mode"] == "local"
+        && let Some((kind, bytes)) = super::dil::asset(path)
+    {
+        let mut r = Response::builder()
+            .header("content-type", kind)
+            .header("cache-control", "no-cache")
+            .header("x-content-type-options", "nosniff");
+        if path == "/dil/frame.html" {
+            r = r.header("content-security-policy", super::dil::FRAME_POLICY);
+        } else if path == super::dil::RENDERER {
+            r = r.header("content-encoding", "gzip");
+        }
+        return Ok(r.body(Full::new(Bytes::from_static(bytes)))?);
+    }
     let mut db = store::open(config)?;
     let (code, data) = if !post && path == "/api/questions" {
         (

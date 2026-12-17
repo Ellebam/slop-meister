@@ -167,6 +167,7 @@ pub(super) fn insert(
     let mut d = details(&mut q, plot)?;
     let title = text(&q.title, 200, true)?;
     let context = text(&q.context, 4000, false)?;
+    super::dil::check(context, &d, q.options.len(), q.images.len())?;
     let recommendation = text(&q.recommendation, 1000, false)?;
     let choices = q
         .options
