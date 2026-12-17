@@ -55,7 +55,14 @@ fn agreement(mut text: String, s: &Value, plot: &toml::Table, home: &Path) -> St
             },
         )
     } else {
-        (DENY_COMMIT, DENY_SHIPPING)
+        (
+            DENY_COMMIT,
+            if s["shipping"] == "allow" {
+                ORDERED_SHIPPING
+            } else {
+                DENY_SHIPPING
+            },
+        )
     };
     let acceptance = plot
         .get("hypergrowth")
