@@ -1,0 +1,192 @@
+use super::render::PAUSE;
+use super::*;
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+fn executable(file: &Path) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "#!/bin/sh\necho \"$1\"\n").unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn primary_calendar_and_runtime_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("a & b");
+    executable(&home.join(".local/bin/slopmeister-weekly"));
+    for (name, day, date) in [
+        ("weekly", 1, "Mon *-*-* 08:00:00"),
+        ("glean", 0, "Sun *-*-* 20:30:00"),
+    ] {
+        let unit = WORKSTATION.iter().find(|u| u.args == [name]).unwrap();
+        let linux = systemd(unit);
+        assert!(linux[1].1.contains(date));
+        assert!(linux[0].1.contains(PAUSE));
+        let xml = plist(unit, home.to_str().unwrap());
+        assert!(xml.contains(&format!("<key>Weekday</key><integer>{day}</integer>")));
+        assert!(xml.contains("a &amp; b/.local/bin"));
+        let time = if day == 1 { (8, 0) } else { (20, 30) };
+        assert!(xml.contains(&format!(
+            "<key>Hour</key><integer>{}</integer><key>Minute</key><integer>{}</integer>",
+            time.0, time.1
+        )));
+        assert!(xml.contains("slopmeister-weekly"));
+        let run = || {
+            let out = std::process::Command::new("/bin/sh")
+                .env_clear()
+                .env("HOME", &home)
+                .args(["-c", PAUSE, "slop", name])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run(), "");
+        let cfg = home.join(".config/slopmeister");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(cfg.join(format!("{name}.json")), "{}").unwrap();
+        for folder in [cfg, home.join(".config/slop")] {
+            std::fs::create_dir_all(&folder).unwrap();
+            let marker = folder.join(format!("{name}-paused"));
+            std::fs::write(&marker, "").unwrap();
+            assert_eq!(run(), "");
+            std::fs::remove_file(&marker).unwrap();
+            symlink("missing", &marker).unwrap();
+            assert_eq!(run(), "");
+            std::fs::remove_file(marker).unwrap();
+            assert_eq!(run(), format!("{name}\n"));
+        }
+    }
+}
+
+const CELLAR: Unit = Unit {
+    name: "slop-cellar",
+    args: &["cellar", "sweep", "--kind", "scheduled"],
+    part: hosts::Part::AgentHosts,
+    feature: "core",
+    account: Account::Agent,
+    schedule: Schedule::Daily(&[8, 20]),
+};
+
+#[test]
+fn mac_cellar_is_verify_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let base = home.join("Library/LaunchAgents");
+    std::fs::create_dir_all(&base).unwrap();
+    let file = base.join("local.vault-commit.plist");
+    let text = plist(&CELLAR, home.to_str().unwrap());
+    assert!(text.contains("VaultCommit.app") && !text.contains("slop-cellar"));
+    std::fs::write(&file, &text).unwrap();
+    let helper = home.join(".vault-git/bin/vault-commit.sh");
+    let app = home.join(".vault-git/VaultCommit.app/Contents/MacOS/applet");
+    let check = || {
+        inspect::plan(&home, &[&CELLAR], true, true, true)
+            .err()
+            .unwrap()
+            .to_string()
+    };
+    let missing = check();
+    assert!(missing.contains("applet") && missing.contains("vault-commit.sh"));
+    for subdir in [
+        ".vault-git",
+        ".vault-git/bin",
+        ".vault-git/VaultCommit.app",
+        ".vault-git/VaultCommit.app/Contents",
+        ".vault-git/VaultCommit.app/Contents/MacOS",
+    ] {
+        let dir = home.join(subdir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    executable(&app);
+    executable(&helper);
+    let script = "#!/bin/bash\nexec \"$HOME/.local/share/slop/current/slop\" cellar sweep --kind scheduled\n";
+    std::fs::write(&helper, script).unwrap();
+    assert!(inspect::plan(&home, &[&CELLAR], true, true, true).is_ok());
+    let jobs = inspect::plan(&home, &[&CELLAR], true, false, false).unwrap();
+    apply(&home, &jobs, true, |_, args| match args {
+        ["print", label] if label.ends_with("/slop-cellar") => Ok(113),
+        ["print", label] if label.ends_with("/local.vault-commit") => Ok(0),
+        _ => panic!("unexpected applet change {args:?}"),
+    })
+    .unwrap();
+    assert!(!base.join("slop-cellar.plist").exists());
+    std::fs::remove_file(&app).unwrap();
+    symlink(&helper, &app).unwrap();
+    assert!(check().contains("applet"));
+    std::fs::write(&helper, format!("echo unsafe\n{script}")).unwrap();
+    assert!(check().contains("vault-commit.sh"));
+    std::fs::write(&helper, script).unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(check().contains("vault-commit.sh"));
+    std::fs::write(base.join("slop-cellar.plist"), "old").unwrap();
+    std::fs::write(&file, "wrong").unwrap();
+    let errors = check();
+    assert!(errors.contains("duplicate") && errors.contains("drift"));
+    assert!(inspect::plan(&home, &[&CELLAR], true, false, true).is_err());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "wrong");
+    assert_eq!(std::fs::read_to_string(helper).unwrap(), script);
+}
+
+#[test]
+fn apply_only_changes_affected_jobs() {
+    for mac in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let units = WORKSTATION.iter().collect::<Vec<_>>();
+        let plan = || inspect::plan(&home, &units, mac, false, false).unwrap();
+        let err = apply(&home, &plan(), mac, |_, _| Ok(0)).unwrap_err();
+        assert!(err.to_string().contains("duplicate loaded schedule"));
+        assert!(!home.join("Library").exists() && !home.join(".config").exists());
+        let mut starts = 0;
+        apply(&home, &plan(), mac, |_, args| match args {
+            ["print", _] => Ok(113),
+            ["--user", "is-active", "slopmeister-host-meter.timer"] => Ok(4),
+            ["bootstrap", ..] | ["--user", "restart", _] => {
+                starts += 1;
+                Ok(0)
+            }
+            ["--user", "daemon-reload"] | ["--user", "enable", _] => Ok(0),
+            _ => panic!("{args:?}"),
+        })
+        .unwrap();
+        assert_eq!(starts, 3);
+        inspect::plan(&home, &units, mac, true, false).unwrap();
+        apply(&home, &plan(), mac, |_, args| match args {
+            ["print", label] if label.contains("/local.") => Ok(113),
+            ["--user", "is-active", "slopmeister-host-meter.timer"] => Ok(4),
+            ["print", _] | ["--user", "is-enabled" | "is-active", _] => Ok(0),
+            _ => panic!("unexpected mutation {args:?}"),
+        })
+        .unwrap();
+        let stale = inspect::plan(&home, &[units[0], units[0]], mac, true, true)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            stale.contains("duplicate unit declaration")
+                && stale.contains("slop-weekly")
+                && stale.contains("slop-glean")
+        );
+        if !mac {
+            std::fs::write(
+                home.join(".config/systemd/user/slop-meter.service"),
+                "changed",
+            )
+            .unwrap();
+            let jobs = plan();
+            assert_eq!(jobs[0].changes.len(), 1);
+            let mut restarted = vec![];
+            apply(&home, &jobs, false, |_, args| match args {
+                ["--user", "is-active", "slopmeister-host-meter.timer"] => Ok(4),
+                ["--user", "restart", name] => {
+                    restarted.push(name.to_string());
+                    Ok(0)
+                }
+                _ => Ok(0),
+            })
+            .unwrap();
+            assert_eq!(restarted, ["slop-meter.timer"]);
+        }
+    }
+}

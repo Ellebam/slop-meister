@@ -110,7 +110,15 @@ fn launchd(text: &str, continuous: bool) -> &'static str {
     }
 }
 
-pub(super) fn rows(home: &Path) -> Vec<String> {
+pub(super) fn rows(home: &Path, serve: bool) -> Vec<String> {
+    let timers = [
+        "slop-meter",
+        "slop-weekly",
+        "slop-glean",
+        "slop-cellar",
+        "slop-drive-cellar",
+    ];
+    let server = ["slop-collect", "slop-board-notify", "slop-grove-cleanup"];
     let uid = rustix::process::getuid().as_raw();
     let mut history = home.join(".vault-git/obsidian.git").exists();
     let mut rows = vec![];
@@ -128,11 +136,17 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
                 if !matches!(
                     label,
                     "local.claude-remote-control" | "local.vault-commit" | "local.host-meter"
-                ) && !(label.starts_with("slop-") && crate::render::safe_name(label))
+                ) && !timers.contains(&label)
+                    && !(serve && server.contains(&label))
                 {
                     continue;
                 }
-                history |= label == "local.vault-commit";
+                if label == "slop-cellar" {
+                    rows.push(
+                        "launchd:slop-cellar: problem, duplicate of local.vault-commit".into(),
+                    );
+                    continue;
+                }
                 let continuous = label == "local.claude-remote-control"
                     || read(&path, false).is_ok_and(|b| {
                         String::from_utf8_lossy(&b).contains("<key>KeepAlive</key><true/>")
@@ -152,12 +166,18 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
                 .any(|ext| dir.join(format!("{name}.{ext}")).exists())
         };
         let sync = home.join(".local/bin/slopmeister-drive-sync");
-        let drive =
-            sync.exists() || installed("drive-sync-vault") || installed("drive-sync-documents");
+        let drive = installed("drive-sync-vault");
+        let documents = installed("drive-sync-documents");
         let phone = installed("claude-remote-control");
         let meter = installed("slopmeister-host-meter");
-        history |= installed("vault-commit");
-        if history || drive || phone || meter {
+        let sweep = installed("vault-commit");
+        history |= sweep;
+        let slop = timers
+            .into_iter()
+            .chain(server.into_iter().filter(|_| serve))
+            .filter(|name| installed(name))
+            .collect::<Vec<_>>();
+        if history || drive || documents || phone || meter || !slop.is_empty() {
             rows.push(
                 match probe(
                     "loginctl",
@@ -168,22 +188,30 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
                 },
             );
         }
-        for (enabled, name, unit) in [
+        let legacy = [
             (
                 phone,
                 "systemd:claude-remote-control",
                 "claude-remote-control",
             ),
             (meter, "host-meter", "slopmeister-host-meter"),
-            (history, "vault-sweep", "vault-commit"),
+            (sweep, "vault-sweep", "vault-commit"),
             (drive, "vault-sync", "drive-sync-vault"),
-            (drive, "documents-sync", "drive-sync-documents"),
-        ] {
-            if !enabled {
-                continue;
-            }
+            (documents, "documents-sync", "drive-sync-documents"),
+        ];
+        let legacy = legacy
+            .into_iter()
+            .filter(|(enabled, _, _)| *enabled)
+            .map(|(_, name, unit)| (name.to_owned(), unit));
+        for (name, unit) in legacy.chain(
+            slop.into_iter()
+                .map(|unit| (format!("systemd:{unit}"), unit)),
+        ) {
             let service = format!("{unit}.service");
-            let target = if name.starts_with("systemd:") {
+            let target = if matches!(
+                unit,
+                "claude-remote-control" | "slop-collect" | "slop-board-notify"
+            ) {
                 service.clone()
             } else {
                 format!("{unit}.timer")
@@ -195,9 +223,9 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
             let ok = check("is-active", &target, b"active")
                 && check("is-enabled", &target, b"enabled")
                 && !check("is-failed", &service, b"failed");
-            rows.push(row(name, ok, "check the user service"));
+            rows.push(row(&name, ok, "check the user service"));
         }
-        if drive {
+        if drive || documents {
             rows.push(row(
                 "vault-delete-guard",
                 read(&sync, false)

@@ -19,14 +19,9 @@ use std::{
 };
 
 fn service(program: &str, args: &[&str]) -> io::Result<i32> {
-    // A restart can wait for launchd's throttle interval before the job starts.
-    let timeout = match args {
-        ["kickstart", "-k", _] => Duration::from_secs(30),
-        _ => Duration::from_secs(5),
-    };
     let output = process::run(
         std::process::Command::new(program).args(args),
-        timeout,
+        Duration::from_secs(5),
         65536,
     )?;
     if output.code == 124 {
@@ -58,7 +53,7 @@ fn reload_mac(
         code => return success(code),
     }
     if !changed {
-        return success(call(&["kickstart", "-k", &job])?);
+        return Ok(());
     }
     success(call(&["bootout", &job])?)?;
     for ms in [25, 50, 100, 200, 400, 800, 1000, 1000] {
@@ -85,157 +80,152 @@ fn validate(unit: &Unit) -> io::Result<()> {
     Ok(())
 }
 
-fn plist(unit: &Unit, exe: &str) -> String {
-    let program = exe
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    let args = unit
-        .args
-        .iter()
-        .map(|arg| format!("<string>{arg}</string>"))
-        .collect::<String>();
-    let schedule = match unit.schedule {
-        Schedule::Continuous => "<key>KeepAlive</key><true/>".into(),
-        Schedule::EverySeconds(n) => format!("<key>StartInterval</key><integer>{n}</integer>"),
-        Schedule::Daily(hours) => {
-            let entries=hours.iter().map(|h|format!("<dict><key>Hour</key><integer>{h}</integer><key>Minute</key><integer>0</integer></dict>")).collect::<String>();
-            format!("<key>StartCalendarInterval</key><array>{entries}</array>")
-        }
-        Schedule::Weekly => "<key>StartInterval</key><integer>604800</integer>".into(),
-    };
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{program}</string>{args}</array>{schedule}</dict></plist>\n",
-        unit.name
-    )
-}
+mod render;
+use render::{plist, systemd};
 
-fn systemd(unit: &Unit) -> Vec<(String, String)> {
-    let (binary, user) = match unit.account {
-        Account::Agent => ("%h/.local/share/slop/current/slop".into(), String::new()),
-        Account::Server(role) => {
-            let name = match role {
-                ServerRole::Board => "board",
-                ServerRole::Grove => "grove",
-                ServerRole::Ikarus => "ikarus",
-            };
-            (
-                format!("/opt/slop/roles/{name}/slop"),
-                format!("User=slop-{name}\n"),
-            )
-        }
-    };
-    let schedule = match unit.schedule {
-        Schedule::Continuous => None,
-        Schedule::EverySeconds(n) => Some(format!("OnBootSec={n}\nOnUnitActiveSec={n}\n")),
-        Schedule::Daily(hours) => Some(
-            hours
-                .iter()
-                .map(|h| format!("OnCalendar=*-*-* {h:02}:00:00\n"))
-                .collect(),
-        ),
-        Schedule::Weekly => Some("OnCalendar=weekly\n".into()),
-    };
-    let mut service = format!(
-        "[Service]\n{user}ExecStart={binary} {}\n",
-        unit.args.join(" ")
-    );
-    if schedule.is_none() {
-        service.push_str("Restart=on-failure\n[Install]\nWantedBy=default.target\n")
-    }
-    let mut files = vec![(format!("{}.service", unit.name), service)];
-    if let Some(timer) = schedule {
-        files.push((
-            format!("{}.timer", unit.name),
-            format!("[Timer]\n{timer}Persistent=true\n[Install]\nWantedBy=timers.target\n"),
-        ));
-    }
-    files
-}
+mod inspect;
 
-fn write(path: &Path, text: &str, check: bool) -> io::Result<bool> {
-    install::parents(path.parent().unwrap(), false)?;
-    let old = match read(path, false) {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    if old.as_deref() == Some(text.as_bytes()) {
-        return Ok(false);
-    }
-    if check {
-        return Err(io::Error::other(format!("{}: unit drift", path.display())));
-    }
-    install::atomic(path, text.as_bytes(), old.as_deref())?;
-    Ok(true)
-}
-
-fn apply(home: &Path, unit: &Unit, check: bool) -> io::Result<()> {
-    validate(unit)?;
-    if cfg!(target_os = "macos") {
-        if unit.account != Account::Agent {
-            return Err(io::Error::other("server units require Linux"));
+fn apply(
+    home: &Path,
+    jobs: &[inspect::Job],
+    mac: bool,
+    mut call: impl FnMut(&str, &[&str]) -> io::Result<i32>,
+) -> io::Result<()> {
+    // Removing a file does not unload the old schedule.
+    let mut duplicates = vec![];
+    for name in jobs.iter().filter_map(|j| j.conflict) {
+        let loaded = if mac {
+            let uid = rustix::process::getuid().as_raw();
+            match call("/bin/launchctl", &["print", &format!("gui/{uid}/{name}")])? {
+                113 => false,
+                0 => true,
+                code => return success(code),
+            }
+        } else {
+            match call(
+                "/usr/bin/systemctl",
+                &["--user", "is-active", &format!("{name}.timer")],
+            )? {
+                3 | 4 => false,
+                0 => true,
+                code => return success(code),
+            }
+        };
+        if loaded {
+            duplicates.push(format!("{name}: duplicate loaded schedule"));
         }
-        let path = home
-            .join("Library/LaunchAgents")
-            .join(format!("{}.plist", unit.name));
-        let exe = home.join(".local/share/slop/current/slop");
-        let changed = write(&path, &plist(unit, &exe.to_string_lossy()), check)?;
-        if !check {
-            reload_mac(
-                unit.name,
-                &path.to_string_lossy(),
-                changed,
-                |args| service("/bin/launchctl", args),
-                std::thread::sleep,
+    }
+    if !duplicates.is_empty() {
+        return Err(io::Error::other(duplicates.join("\n")));
+    }
+    for job in jobs {
+        for change in &job.changes {
+            install::atomic(
+                &change.path,
+                change.text.as_bytes(),
+                change.before.as_deref(),
             )?;
         }
-    } else {
-        let user = unit.account == Account::Agent;
-        let base = if user {
-            home.join(".config/systemd/user")
+        let changed = !job.changes.is_empty();
+        if mac {
+            let path = home.join("Library/LaunchAgents").join(&job.target);
+            reload_mac(
+                job.label,
+                &path.to_string_lossy(),
+                changed,
+                |args| call("/bin/launchctl", args),
+                std::thread::sleep,
+            )?;
         } else {
-            PathBuf::from("/etc/systemd/system")
-        };
-        let files = systemd(unit);
-        for (name, body) in &files {
-            write(&base.join(name), body, check)?;
-        }
-        if !check {
-            let systemctl = |args: &[&str]| {
-                let mut flags = if user { vec!["--user"] } else { vec![] };
+            let mut ctl = |args: &[&str]| {
+                let mut flags = if job.user { vec!["--user"] } else { vec![] };
                 flags.extend_from_slice(args);
-                success(service("/usr/bin/systemctl", &flags)?)
+                call("/usr/bin/systemctl", &flags)
             };
-            systemctl(&["daemon-reload"])?;
-            let target = &files.last().unwrap().0;
-            systemctl(&["enable", target])?;
-            systemctl(&["restart", target])?;
+            let target = &job.target;
+            if changed {
+                success(ctl(&["daemon-reload"])?)?;
+            }
+            if changed || ctl(&["is-enabled", target])? != 0 {
+                success(ctl(&["enable", target])?)?;
+            }
+            if changed {
+                success(ctl(&["restart", target])?)?;
+            } else if ctl(&["is-active", target])? != 0 {
+                success(ctl(&["start", target])?)?;
+            }
         }
     }
     Ok(())
 }
 
+const fn weekly(name: &'static str, args: &'static [&'static str]) -> Unit {
+    Unit {
+        name,
+        args,
+        part: hosts::Part::Bots,
+        feature: "core",
+        account: Account::Agent,
+        schedule: Schedule::Weekly,
+    }
+}
+
+const WORKSTATION: &[Unit] = &[
+    Unit {
+        name: "slop-meter",
+        args: &["meter", "run"],
+        part: hosts::Part::AgentHosts,
+        feature: "core",
+        account: Account::Agent,
+        schedule: Schedule::EverySeconds(120),
+    },
+    weekly("slop-weekly", &["weekly"]),
+    weekly("slop-glean", &["glean"]),
+];
+
 pub(crate) fn run(modules: &[Module], check: bool) -> io::Result<String> {
     let home = config::home()?;
     let paths = Paths::new(&home)?;
     let cfg = config::load(&home)?;
-    let mut count = 0;
-    for unit in modules.iter().flat_map(|m| m.2) {
-        if cfg
-            .get(&format!("features.{}", unit.feature))
+    let mac = cfg!(target_os = "macos");
+    let inventory = paths.config().join("hosts.json");
+    let enabled = |feature: &str| {
+        cfg.get(&format!("features.{feature}"))
             .and_then(|v| v.as_bool())
-            != Some(true)
+            == Some(true)
+    };
+    let local = |part| -> io::Result<bool> {
+        let group = hosts::read(&inventory, part)?;
+        Ok(!group.is_empty() && group.contains(&hosts::own(&paths.config().join("host"))?))
+    };
+    let agent = enabled("core") && local(hosts::Part::AgentHosts)?;
+    let primary = agent && local(hosts::Part::Bots)?;
+    let secondary = agent && !primary;
+    let mut units = Vec::new();
+    if agent {
+        units.push(&WORKSTATION[0]);
+        if primary {
+            units.extend(&WORKSTATION[1..]);
+        }
+    }
+    for unit in modules.iter().flat_map(|m| m.2) {
+        let server = unit.account != Account::Agent
+            || !matches!(unit.part, hosts::Part::AgentHosts | hosts::Part::Bots);
+        if (server && !enabled("serve"))
+            || !enabled(unit.feature)
+            || (mac && unit.name == "slop-drive-cellar")
         {
             continue;
         }
-        let hosts = hosts::read(&paths.config().join("hosts.json"), unit.part)?;
-        if !hosts.is_empty() && hosts.contains(&hosts::own(&paths.config().join("host"))?) {
-            apply(&home, unit, check)?;
-            count += 1;
+        if local(unit.part)? {
+            units.push(unit);
         }
     }
-    Ok(format!("{count} enabled units"))
+    let jobs = inspect::plan(&home, &units, mac, check, secondary)?;
+    if !check {
+        apply(&home, &jobs, mac, service)?;
+    }
+    Ok(format!("{} enabled units", jobs.len()))
 }
 
 #[test]
@@ -269,7 +259,7 @@ fn bounded_reload_preserves_launchd_order() {
         |_| {},
     )
     .unwrap();
-    assert_eq!(calls, ["print", "kickstart"]);
+    assert_eq!(calls, ["print"]);
     assert!(
         reload_mac(
             "slop-demo",
@@ -289,18 +279,12 @@ fn bounded_reload_preserves_launchd_order() {
 
 #[test]
 fn supplied_timer_has_separate_service() {
-    let unit = Unit {
-        name: "slop-test",
-        args: &["meter", "run"],
-        part: hosts::Part::AgentHosts,
-        feature: "core",
-        account: Account::Agent,
-        schedule: Schedule::EverySeconds(120),
-    };
-    let files = systemd(&unit);
-    assert!(files[0].1.contains("slop meter run"));
+    let unit = &WORKSTATION[0];
+    let files = systemd(unit);
+    assert!(files[0].1.contains("slop\" meter run"));
     assert!(files[1].1.contains("OnUnitActiveSec=120"));
-    assert!(plist(&unit, "/a&b").contains("/a&amp;b"));
+    let xml = plist(unit, "/a&b");
+    assert!(xml.contains("/a&amp;b") && xml.contains("<integer>120</integer>"));
 }
 
 #[test]
@@ -320,7 +304,11 @@ fn tart_twenty_reloads() {
                 r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>Label</key><string>{label}</string><key>ProgramArguments</key><array><string>/bin/sleep</string><string>{duration}</string></array><key>KeepAlive</key><true/></dict></plist>"#
             );
-            let changed = write(&path, &text, false)?;
+            let before = std::fs::read(&path).ok();
+            let changed = before.as_deref() != Some(text.as_bytes());
+            if changed {
+                install::atomic(&path, text.as_bytes(), before.as_deref())?;
+            }
             assert_eq!(changed, n % 2 == 0);
             reload_mac(
                 &label,
@@ -337,3 +325,6 @@ fn tart_twenty_reloads() {
     result.unwrap();
     success(cleanup.unwrap()).unwrap();
 }
+
+#[cfg(test)]
+mod tests;
