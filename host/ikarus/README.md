@@ -143,6 +143,6 @@ The goal is that 95 percent of actions fly within five seconds. To measure it on
 task host:test
 ```
 
-This checks every Ikarus file's syntax and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
+This checks every Ikarus file's syntax, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
 The tests prove the code, not a deployment. After a deploy, `task host:ikarus:doctor` checks the installed host.

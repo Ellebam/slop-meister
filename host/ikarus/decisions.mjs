@@ -2,7 +2,7 @@
 // The Ikarus server sees no question and no answer. This file holds the state and the rules that protect a decision:
 // a guard after each change of the question, a lock on a question that came by itself, and a hold of 5 s with Undo before an answer leaves.
 import {boardApi} from './decisions-api.mjs';
-import {EMPTY, LIMIT} from './decisions-form.mjs';
+import {EMPTY, LIMIT, ansOf, foot} from './decisions-form.mjs';
 import {view} from './decisions-view.mjs';
 import {input} from './decisions-keys.mjs';
 import {createUiState} from './ui-state.mjs';
@@ -127,6 +127,37 @@ export function startDecisions(E, origin) {
   // ---- screenshots. Each one comes from the board once while its question is open, and one that does not load says so in its place.
   // A question that left the board keeps none of them, also not in the whole view. A failed load tries again on the next view.
   const shots = new Map(), listed = key => { const [n, p] = key.split('/').map(Number); return !!D.byN(n)?.shots.includes(p); };
+  let noDil = false;
+  D.mount = async q => {
+    const node = D.scroll.querySelector('[data-dil]');
+    if (!node) return;
+    const draft = D.draft(q);
+    const refresh = () => {
+      D.scroll.querySelector('[data-answer]').textContent = q.documentError ? 'Question unavailable. Reload the page.' :
+        (q.kind === 'text' ? draft.text : ansOf(q,draft)) || 'Complete your answer above.';
+      D.foot.innerHTML = foot(D,q);
+      D.hint();
+    };
+    const error = () => { if (node.isConnected) {q.documentError = true; refresh();} };
+    let mount;
+    try { ({mount} = await import('/dil/question.mjs')); } catch {
+      // A viewer without /dil/ routes (such as the Node server) falls back to the escaped plain form.
+      noDil = true;
+      for (const item of D.Q) item.document = null;
+      if (node.isConnected || D.scroll.querySelector('[data-dil]')) D.keep();
+      return;
+    }
+    if (!node.isConnected) return;
+    try {
+      q.documentError = false;
+      const dispose = await mount(node,q.document,pos => api.image(q.n,pos,true),draft,() => {
+        typed = performance.now();
+        refresh();
+      },error);
+      if (node.isConnected) D.unmount = dispose;
+      else dispose?.();
+    } catch {error();}
+  };
   D.fill = root => { for (const key of shots.keys()) if (!listed(key)) shots.delete(key);
     if (shown && !listed(shown.querySelector('img').dataset.img)) D.unzoom();
     for (const img of root.querySelectorAll('img[data-img]')) { const key = img.dataset.img, [n, p] = key.split('/').map(Number);
@@ -155,6 +186,7 @@ export function startDecisions(E, origin) {
   // A question that left the board stays when this page answered it, when it was in the pane, or when its send failed. It then reads as closed, so no answer goes away in silence.
   // A question that is still open keeps its object and takes the board's new data, such as a new token after a refused send.
   function merge(fresh) { const old = new Map(D.Q.map(q => [q.n, q])), open = new Set(fresh.map(q => q.n));
+    if (noDil) for (const q of fresh) q.document = null;
     const kept = D.Q.filter(q => !open.has(q.n) && (S.sent[q.n] || q.n === S.sel && !dz.hidden || S.why[q.n]));
     for (const q of kept) q.shots = []; // the board deleted them with the answer or the removal
     for (const q of kept) if (!S.sent[q.n] && !q.closed) { q.closed = true; S.why[q.n] ??= 'This question is no longer open on the board. It got an answer or was removed in another place.'; }
