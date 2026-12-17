@@ -114,6 +114,41 @@ pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, S
             guarded.insert(form, value.clone());
         }
     }
+    if bash
+        .iter()
+        .any(|(k, v)| k.starts_with("defaults ") && v.as_str() == Some("deny"))
+    {
+        let tails = [
+            "-g",
+            "-g *",
+            "?-g?",
+            "?-g? *",
+            "-globalDomain*",
+            "?-globalDomain?*",
+            "NSGlobalDomain*",
+            "?NSGlobalDomain?*",
+            "*.GlobalPreferences*",
+        ];
+        let progs = [
+            "defaults",
+            "/usr/bin/defaults",
+            "env *defaults",
+            "*=* *defaults",
+        ];
+        let shell_progs = ["defaults", "/usr/bin/defaults", "env *defaults"];
+        for action in ["write", "delete"] {
+            for tail in tails {
+                for prog in progs {
+                    guarded.insert(format!("{prog} *{action} {tail}"), "deny".into());
+                }
+                for prog in shell_progs {
+                    let pat = format!("{prog} *{action} {tail}");
+                    let suffix = if pat.ends_with('*') { "" } else { "?" };
+                    guarded.insert(format!("*sh -c ?{pat}{suffix}"), "deny".into());
+                }
+            }
+        }
+    }
     for rule in gates(s) {
         for form in forms(&rule, &[]) {
             guarded.insert(form, "deny".into());
@@ -284,4 +319,39 @@ fn restricted_clients_gate_delivery_with_and_without_arguments() {
         assert!(rules.contains(&format!("{command} *")));
     }
     assert!(gates(&json!({"commit":"allow","shipping":"allow"})).is_empty());
+}
+
+#[test]
+fn opencode_agent_rules_keep_global_defaults_denies_under_size_limit() {
+    let state = json!({
+        "unattended": true,
+        "directory": false,
+        "commit": "deny",
+        "shipping": "deny",
+        "grants": ["/tmp/vault"]
+    });
+    let raw = opencode(slop_policy::rules::SOURCE, Path::new("/tmp/home"), &state).unwrap();
+    assert!(raw.len() < 131_000, "config len {}", raw.len());
+    let cfg: Value = serde_json::from_str(&raw).unwrap();
+    let build = cfg["agent"]["build"]["permission"]["bash"]
+        .as_object()
+        .unwrap();
+    for key in [
+        "defaults *write -g *",
+        "defaults *write ?NSGlobalDomain?*",
+        "env *defaults *write -g *",
+        "*=* *defaults *write -g *",
+        "/usr/bin/defaults *write -g *",
+        "defaults *write *.GlobalPreferences*",
+        "/usr/bin/defaults *delete *.GlobalPreferences*",
+        "*sh -c ?defaults *write -g *",
+        "*sh -c ?env *defaults *write -g *",
+        "*sh -c ?/usr/bin/defaults *write *.GlobalPreferences*",
+    ] {
+        assert_eq!(
+            build.get(key).and_then(Value::as_str),
+            Some("deny"),
+            "{key}"
+        );
+    }
 }

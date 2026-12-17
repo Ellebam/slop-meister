@@ -48,7 +48,7 @@ def render_home(plots: Path, out: Path, manifest: list) -> None:
 
 
 PREFIX = re.compile(r"[A-Za-z0-9_./-]+(?: [A-Za-z0-9_.:-]+)*")
-TOKEN = re.compile(r"[A-Za-z0-9_%-]+")
+TOKEN = re.compile(r"[A-Za-z0-9_.%-]+")
 NATIVE = {"allow": "allow", "needs_intent": "prompt", "deny": "forbidden"}
 ASKED = {"allow": "allow", "needs_intent": "ask", "deny": "deny"}
 # Launcher and removal helpers of the invoking checkout. Each checks claims, occupancy and

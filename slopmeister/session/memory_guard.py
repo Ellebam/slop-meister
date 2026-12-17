@@ -56,6 +56,10 @@ GITLAB_REASON = (
     "Slopmeister refuses GitLab API credential endpoints. Use op for secrets, see the global "
     "instructions."
 )
+DEFAULTS_REASON = (
+    "Slopmeister refuses host-side defaults write or delete targeting macOS global preferences. "
+    "Use xcrun simctl spawn <udid> defaults write -g for simulator locale changes."
+)
 SEPARATORS = "|;&\n"
 BLANKS = " \t"
 # Inside double quotes a backslash escapes only these. In backticks it escapes these but `"`.
@@ -279,6 +283,29 @@ def _inside(target: tuple[str, ...], folder: tuple[str, ...]) -> bool:
     )
 
 
+def defaults_global_target(parsed: str) -> bool:
+    """True when a parsed shell command writes or deletes macOS global preferences on the host."""
+    words = parsed.split()
+    if not words or Path(words[0]).name != "defaults":
+        return False
+    it = iter(words[1:])
+    for token in it:
+        if token == "-currentHost":
+            continue
+        if token == "-host":
+            next(it, None)
+            continue
+        if token not in ("write", "delete"):
+            return False
+        rest = list(it)
+        return bool(rest) and (
+            rest[0] == "-g"
+            or rest[0].lower() in ("-globaldomain", "nsglobaldomain")
+            or any(a.lower().removesuffix(".plist").endswith(".globalpreferences") for a in rest)
+        )
+    return False
+
+
 def _matches_gitlab_secret(parsed: str) -> bool:
     checks = (
         ("glab api ", GITLAB_SECRET_TOKENS),
@@ -326,6 +353,11 @@ def memory_patch_denied(
 
 
 def _bash_reason(patch: str, cwd: object, home: str, patterns: list[str]) -> str | None:
+    try:
+        if any(defaults_global_target(parsed) for parsed in _read(patch)):
+            return DEFAULTS_REASON
+    except RecursionError:
+        return DEFAULTS_REASON
     if _gitlab_secret(patch):
         return GITLAB_REASON
     return REASON if memory_patch_denied(patch, cwd, home, patterns) else None

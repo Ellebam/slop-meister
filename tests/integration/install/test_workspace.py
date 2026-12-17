@@ -54,6 +54,19 @@ def test_op_refuses_every_contract_deny_prefix_in_a_prepared_workspace(installed
             with pytest.raises(ValueError, match="is denied in this session"):
                 secret_run.guard(command, "run")
         secret_run.guard([*words[:-1], words[-1] + "more"], "run")
+    for blocked in (
+        ["defaults", "write", "/sim/.GlobalPreferences", "AppleLanguages", "-array", "de"],
+        ["defaults", "delete", "/sim/.GlobalPreferences.plist", "AppleLanguages"],
+        ["/usr/bin/defaults", "write", "-g", "AppleLanguages", "-array", "de"],
+        ["sh", "-c", "defaults write -g AppleLanguages -array de"],
+    ):
+        with pytest.raises(ValueError, match="xcrun simctl spawn <udid> defaults write -g"):
+            secret_run.guard(blocked, "run")
+    for allowed in (
+        ["xcrun", "simctl", "spawn", "1234", "defaults", "write", "-g", "AppleLanguages"],
+        ["defaults", "read", "-g", "AppleLanguages"],
+    ):
+        secret_run.guard(allowed, "run")
 
 
 def test_prepared_worktree_is_clean_and_repository_isolated(installed):

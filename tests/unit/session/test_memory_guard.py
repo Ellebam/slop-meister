@@ -218,3 +218,68 @@ def test_gitlab_secret_tokens_and_memory_paths_match_permission_contract():
     for entry in ci_entries:
         assert set(memory_guard.GITLAB_CI_GET_TOKENS) == set(entry["deny_tokens"])
     assert tuple(contract["private_memory"]["paths"]) == memory_guard.PRIVATE_MEMORY_PATHS
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "defaults write -g AppleLanguages -array de",
+        "defaults write -globalDomain AppleLanguages -array de",
+        "defaults write NSGlobalDomain AppleLanguages -array de",
+        'defaults write "/sim/Library/Preferences/.GlobalPreferences" AppleLanguages -array de',
+        "defaults write /sim/.GlobalPreferences.plist AppleLanguages -array de",
+        "defaults delete -g",
+        "defaults delete -g AppleLanguages",
+        "defaults delete /sim/.GlobalPreferences AppleLanguages",
+        "defaults -currentHost write -g AppleLanguages -array de",
+        "defaults -host mymac write -g AppleLanguages -array de",
+        "/usr/bin/defaults write -g AppleLanguages -array de",
+        "sh -c 'defaults write -g AppleLanguages -array de'",
+        "echo " + "$(x " * 2000,
+    ],
+)
+def test_host_global_defaults_writes_are_denied_with_simctl_hint(home, monkeypatch, capsys, cmd):
+    """Bug: host-side defaults writes on global preferences modify host macOS user settings."""
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event(cmd, home, "Bash"))))
+    memory_guard.main(FOLDERS)
+    decision = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "xcrun simctl spawn <udid> defaults write -g" in decision["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de",
+        "xcrun simctl spawn booted defaults delete -g AppleLanguages",
+        "defaults",
+        "defaults -host",
+        "defaults write",
+        "defaults read -g AppleLanguages",
+        "defaults read /sim/.GlobalPreferences AppleLanguages",
+        "defaults write com.example.app Locale de",
+        "defaults -host box.GlobalPreferences write com.example.app Locale de",
+        "echo write -g AppleLanguages",
+    ],
+)
+def test_simctl_defaults_and_defaults_reads_are_allowed(home, cmd):
+    assert not _denied(event(cmd, home, "Bash"), FOLDERS, str(home))
+
+
+def test_secret_run_guard_refuses_global_defaults_and_recursion(tmp_path, monkeypatch):
+    from slopmeister.session import secret_approval, secret_run
+
+    rules = tmp_path / secret_run.RULES
+    rules.parent.mkdir(parents=True)
+    rules.write_text(json.dumps({"permissions": {"deny": []}}))
+    monkeypatch.setenv(secret_approval.WORKSPACE, str(tmp_path))
+    for blocked in (
+        ["defaults", "write", "/sim/.GlobalPreferences", "AppleLanguages"],
+        ["/usr/bin/defaults", "write", "-g", "AppleLanguages"],
+        ["sh", "-c", "echo " + "$(x " * 2000],
+    ):
+        with pytest.raises(ValueError, match="xcrun simctl spawn <udid> defaults write -g") as err:
+            secret_run.guard(blocked, "run")
+        assert "also inside op run" in str(err.value)
+    secret_run.guard(["xcrun", "simctl", "spawn", "1", "defaults", "write", "-g", "k"], "run")

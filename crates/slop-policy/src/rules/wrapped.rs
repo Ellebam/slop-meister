@@ -89,7 +89,7 @@ pub(crate) fn wrapped(args: &[&str], workspace: Option<&Path>) -> Option<Decisio
     }
     let original = args.join(" ");
     args[0] = name;
-    if disclosure(&args) {
+    if disclosure(&args) || crate::hooks::has_global_defaults_argv(&args)? {
         return Some(Decision::Deny);
     }
     let command = args.join(" ");

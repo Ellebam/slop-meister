@@ -316,3 +316,54 @@ def test_glab_api_secret_token_denies_render_across_all_tools():
         ("az repos pr update --status completed --b*", "az repos pr update --status completed *"),
     ):
         assert opencode[deny_key] == "deny" and keys.index(deny_key) > keys.index(allow_key)
+
+
+def test_host_global_defaults_writes_are_denied_without_preapproving_bare_writes():
+    """Bug: host defaults writes on global preferences mutate macOS host settings, or adding
+    token denies accidentally pre-approves arbitrary host defaults writes."""
+    claude = json.loads((ROOT / "dist/claude/settings.json").read_text())
+    assert claude["autoCompactWindow"] == 300_000
+    bot = json.loads((ROOT / "dist/claude/bots/bot-settings.json.tmpl").read_text())
+    assert bot["autoCompactWindow"] == 300_000
+    assert not any(
+        "defaults write" in rule or "defaults delete" in rule
+        for rule in claude["permissions"]["allow"]
+    )
+    assert {
+        "Bash(defaults write -g *)",
+        "Bash(defaults write -globalDomain *)",
+        "Bash(defaults write NSGlobalDomain *)",
+        "Bash(defaults delete -g *)",
+        "Bash(defaults -currentHost write -g *)",
+        "Bash(defaults write *.GlobalPreferences*)",
+        "Bash(defaults delete *.GlobalPreferences*)",
+    } <= set(claude["permissions"]["deny"])
+
+    codex = (ROOT / "dist/codex/rules/permissions.rules").read_text()
+    assert 'pattern=["defaults", "write"], decision="allow"' not in codex
+    assert 'pattern=["defaults", "delete"], decision="allow"' not in codex
+    assert 'pattern=["defaults", "write"], decision="prompt"' in codex
+    assert 'pattern=["defaults", "write", "-g"], decision="forbidden"' in codex
+    assert "xcrun simctl spawn <udid> defaults write -g" in codex
+
+    opencode = json.loads((ROOT / "dist/opencode/permission.json").read_text())["bash"]
+    keys = list(opencode)
+    assert opencode["defaults write"] == opencode["defaults delete"] == "ask"
+    for deny_key, ask_key in (
+        ("defaults write -g *", "defaults write *"),
+        ("defaults delete NSGlobalDomain *", "defaults delete *"),
+        ("defaults write *.GlobalPreferences*", "defaults write *"),
+        ("defaults delete *.GlobalPreferences*", "defaults delete *"),
+    ):
+        assert opencode[deny_key] == "deny" and keys.index(deny_key) > keys.index(ask_key)
+
+    agy = json.loads((ROOT / "dist/agy/settings.json").read_text())["permissions"]
+    assert {
+        "command(defaults write -g)",
+        "command(defaults write -globalDomain)",
+        "command(defaults write NSGlobalDomain)",
+        "command(defaults delete -g)",
+        "command(defaults -currentHost write -g)",
+        "command(defaults write *.GlobalPreferences*)",
+        "command(defaults delete *.GlobalPreferences*)",
+    } <= set(agy["deny"])

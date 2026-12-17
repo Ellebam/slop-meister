@@ -89,7 +89,7 @@ pub const SOURCE: &str = include_str!("../../../../src/permissions.toml");
 pub fn parse(source: &str) -> Result<Policy, Unavailable> {
     let policy: Policy = toml::from_str(source).map_err(|_| Unavailable)?;
     let prefix = regex::Regex::new(r"^[A-Za-z0-9_./-]+(?: [A-Za-z0-9_.:-]+)*$").unwrap();
-    let token = regex::Regex::new(r"^[A-Za-z0-9_%-]+$").unwrap();
+    let token = regex::Regex::new(r"^[A-Za-z0-9_.%-]+$").unwrap();
     let memory = regex::Regex::new(r"^~(?:/[A-Za-z0-9_.*-]+)+$").unwrap();
     let mut seen = HashSet::new();
     for rule in policy.command.iter().chain([&policy.self_release]) {

@@ -38,6 +38,33 @@ def quoted_forms(rule: str, literal: tuple[str, ...] = ()) -> list[str]:
     return forms
 
 
+def _defaults_guarded(bash: dict[str, str]) -> dict[str, str]:
+    if not any(k.startswith("defaults ") and v == "deny" for k, v in bash.items()):
+        return {}
+    tails = (
+        "-g",
+        "-g *",
+        "?-g?",
+        "?-g? *",
+        "-globalDomain*",
+        "?-globalDomain?*",
+        "NSGlobalDomain*",
+        "?NSGlobalDomain?*",
+        "*.GlobalPreferences*",
+    )
+    progs = ("defaults", "/usr/bin/defaults", "env *defaults", "*=* *defaults")
+    shell_progs = ("defaults", "/usr/bin/defaults", "env *defaults")
+    guarded: dict[str, str] = {}
+    for action in ("write", "delete"):
+        for tail in tails:
+            for prog in progs:
+                guarded[f"{prog} *{action} {tail}"] = "deny"
+            for prog in shell_progs:
+                pat = f"{prog} *{action} {tail}"
+                guarded[f"*sh -c ?{pat}{'' if pat.endswith('*') else '?'}"] = "deny"
+    return guarded
+
+
 def require(launch: Launch) -> None:
     """Runs before anything is prepared, so a refusal leaves no workspace behind."""
     if found := foreign_found(launch, FOREIGN):
@@ -101,7 +128,7 @@ def environment(launch: Launch) -> str:
     gated = dict.fromkeys(
         (form for rule in gated_commands(launch) for form in quoted_forms(rule)), "deny"
     )
-    guarded = github | token_denies | gated
+    guarded = github | token_denies | _defaults_guarded(bash) | gated
     rules["bash"] = {k: v for k, v in bash.items() if k not in guarded} | guarded
     # A configured agent's rules follow the top-level ones, also from the operator's own files,
     # and the inline configuration merges last, so each agent that runs commands repeats them.

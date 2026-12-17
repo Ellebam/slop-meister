@@ -7,9 +7,10 @@ route word.
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 
-from slopmeister.session import secret_approval, secret_metadata, secret_tier
+from slopmeister.session import memory_guard, secret_approval, secret_metadata, secret_tier
 from slopmeister.session.secret_env import (
     NO_MASKING,
     cli_environment,
@@ -136,6 +137,15 @@ def guard(command: list[str], name: str) -> None:
         # A shell without launcher state gets that diagnostic, which names the supported route.
         secret_approval.origin()
         raise ValueError(f"{path} holds no readable deny list, relaunch the session") from None
+    reason = (
+        f"{memory_guard.DEFAULTS_REASON} Command is denied in this session, also inside op {name}"
+    )
+    try:
+        parsed = memory_guard._read(shlex.join(command))
+    except RecursionError:
+        raise ValueError(reason) from None
+    if any(memory_guard.defaults_global_target(cmd) for cmd in parsed):
+        raise ValueError(reason)
     for words in prefixes:
         if command[: len(words)] == words:
             raise ValueError(f"{' '.join(words)} is denied in this session, also inside op {name}")

@@ -34,10 +34,39 @@ fn anchor(text: &str) -> String {
 
 impl Document {
     pub(crate) fn relocated(&self, text: &str, from: &Path, extra: usize) -> Option<String> {
+        self.relocate_links(text, from, extra, None)
+    }
+
+    pub(crate) fn relocated_overlay(
+        &self,
+        text: &str,
+        from: &Path,
+        file: &Path,
+        extra: usize,
+        shared_skills: &BTreeSet<String>,
+        overlay_skills: &BTreeSet<String>,
+    ) -> Option<String> {
+        self.relocate_links(
+            text,
+            from,
+            extra,
+            Some((file, shared_skills, overlay_skills)),
+        )
+    }
+
+    fn relocate_links(
+        &self,
+        text: &str,
+        from: &Path,
+        extra: usize,
+        overlay: Option<(&Path, &BTreeSet<String>, &BTreeSet<String>)>,
+    ) -> Option<String> {
         let prefix = "../".repeat(from.components().count() - 1);
         let extra = "../".repeat(extra);
+        let skill_prefix = overlay.map(|(file, _, _)| "../".repeat(file.components().count()));
         let mut output = String::new();
         let mut start = 0;
+        let mut changed = false;
         for (_, offset, link) in &self.links {
             if let Some(target) = link.strip_prefix(&prefix)
                 && (target.starts_with("cellar/") || target.starts_with("target-repo/"))
@@ -45,9 +74,34 @@ impl Document {
                 output.push_str(&text[start..*offset]);
                 output.push_str(&extra);
                 start = *offset;
+                changed = true;
+                continue;
+            }
+            if let (Some((_, shared, overlaid)), Some(sp)) = (overlay, &skill_prefix)
+                && let Some(rest) = link.strip_prefix(sp)
+            {
+                let (file_part, _) = rest.split_once('#').unwrap_or((rest, ""));
+                let mut comps = Path::new(file_part).components();
+                if let Some(std::path::Component::Normal(skill)) = comps.next()
+                    && let Some(skill) = skill.to_str()
+                    && shared.contains(skill)
+                    && !overlaid.contains(skill)
+                    && comps.all(|c| {
+                        matches!(
+                            c,
+                            std::path::Component::Normal(_) | std::path::Component::CurDir
+                        )
+                    })
+                {
+                    output.push_str(&text[start..*offset]);
+                    output.push_str(sp);
+                    output.push_str("../../../skills/");
+                    start = *offset + sp.len();
+                    changed = true;
+                }
             }
         }
-        if start == 0 {
+        if !changed {
             return None;
         }
         output.push_str(&text[start..]);
@@ -148,17 +202,26 @@ fn links(
             let delivered = relative.starts_with("src/skills")
                 || relative.starts_with("dist")
                     && relative.components().any(|c| c.as_os_str() == "skills");
-            let bundle = if relative.starts_with("src") {
-                root.join("src/skills")
+            let mut allowed = vec![root.join("target-repo"), root.join("cellar")];
+            if relative.starts_with("src") {
+                allowed.push(root.join("src/skills"));
             } else {
-                root.join(relative.components().take(2).collect::<PathBuf>())
-                    .join("skills")
-            };
+                let comps: Vec<_> = relative.components().collect();
+                if comps.len() >= 2 {
+                    allowed.push(
+                        root.join(comps[..2].iter().collect::<PathBuf>())
+                            .join("skills"),
+                    );
+                }
+                if comps.len() >= 5
+                    && comps[2].as_os_str() == "targets"
+                    && comps[4].as_os_str() == "skills"
+                {
+                    allowed.push(root.join(comps[..5].iter().collect::<PathBuf>()));
+                }
+            }
             if !target.starts_with(root)
-                || delivered
-                    && ![bundle, root.join("target-repo"), root.join("cellar")]
-                        .iter()
-                        .any(|p| target.starts_with(p))
+                || delivered && !allowed.iter().any(|p| target.starts_with(p))
             {
                 return Err(invalid(path, *line, "link outside delivered workspace"));
             }
@@ -233,6 +296,89 @@ fn anchors_and_cycles() {
             .to_string()
             .contains("unclosed fence")
     );
+}
+
+#[test]
+fn overlay_links_relocate_shared_skills_and_keep_workspace_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let shared: BTreeSet<String> = ["prepare".into(), "publish".into(), "extra".into()].into();
+    let overlaid: BTreeSet<String> = ["prepare".into(), "extra".into()].into();
+    let from = Path::new("src/skills/prepare/SKILL.md");
+    let text = concat!(
+        "Read [Publish](../publish/SKILL.md#publish), ",
+        "[Extra](../extra/SKILL.md), ",
+        "[Context](../../../cellar/CONTEXT.md#context), ",
+        "[Escape](../publish/../../../../models.toml).\n",
+        "```md\n[Literal](../publish/SKILL.md#publish)\n```\n",
+    );
+    let doc = parse(from, text).unwrap();
+    let moved = doc
+        .relocated_overlay(text, from, Path::new("SKILL.md"), 3, &shared, &overlaid)
+        .unwrap();
+    assert!(moved.contains("(../../../../skills/publish/SKILL.md#publish)"));
+    assert!(moved.contains("(../extra/SKILL.md)"));
+    assert!(moved.contains("(../../../../../../cellar/CONTEXT.md#context)"));
+    assert!(moved.contains("(../publish/../../../../models.toml)"));
+    assert!(moved.contains("[Literal](../publish/SKILL.md#publish)"));
+
+    let alpha_prepare = root.join("dist/claude/targets/alpha/skills/prepare/SKILL.md");
+    let alpha_notes = root.join("dist/claude/targets/alpha/skills/prepare/notes.md");
+    let shared_publish = root.join("dist/claude/skills/publish/SKILL.md");
+    let beta_other = root.join("dist/claude/targets/beta/skills/other/SKILL.md");
+    let models = root.join("models.toml");
+    for file in [
+        &alpha_prepare,
+        &alpha_notes,
+        &shared_publish,
+        &beta_other,
+        &models,
+    ] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "").unwrap();
+    }
+    let mut docs = BTreeMap::new();
+    docs.insert(
+        shared_publish.clone(),
+        parse(&shared_publish, "# Publish\n").unwrap(),
+    );
+    docs.insert(
+        alpha_notes.clone(),
+        parse(&alpha_notes, "# Extra\n").unwrap(),
+    );
+    docs.insert(beta_other.clone(), parse(&beta_other, "# Beta\n").unwrap());
+    docs.insert(
+        alpha_prepare.clone(),
+        parse(
+            &alpha_prepare,
+            "[Pub](../../../../skills/publish/SKILL.md#publish) [Notes](notes.md#extra)\n",
+        )
+        .unwrap(),
+    );
+    validate(&root, &docs).unwrap();
+    for (body, expected) in [
+        (
+            "[Pub](../../../../skills/publish/SKILL.md#wrong)\n",
+            "missing anchor",
+        ),
+        (
+            "[Beta](../../../beta/skills/other/SKILL.md)\n",
+            "link outside delivered workspace",
+        ),
+        (
+            "[Models](../../../../../../models.toml)\n",
+            "link outside delivered workspace",
+        ),
+    ] {
+        docs.insert(alpha_prepare.clone(), parse(&alpha_prepare, body).unwrap());
+        assert!(
+            validate(&root, &docs)
+                .unwrap_err()
+                .to_string()
+                .contains(expected),
+            "{body}"
+        );
+    }
 }
 
 #[test]

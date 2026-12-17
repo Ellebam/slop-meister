@@ -129,6 +129,42 @@ def references(root, run):
         assert "(../../../../cellar/CONTEXT.md#context)" in text
         assert "(../../../../target-repo/README.md#build)" in text
         assert "(../../../cellar/literal.md)" in text
+    overlay(root, run)
+
+
+def overlay(root, run):
+    notes = root / "plots/alpha/skills/prepare/notes.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text("# Extra\n")
+    run("render")
+    run("check")
+    for client in ("claude", "codex", "agy", "opencode"):
+        delivered = root / "dist" / client / "targets/alpha/skills/prepare/SKILL.md"
+        assert "(../../../../skills/publish/SKILL.md#publish)" in delivered.read_text()
+        target = (delivered.parent / "../../../../skills/publish/SKILL.md").resolve(strict=True)
+        assert target == (root / "dist" / client / "skills/publish/SKILL.md").resolve(strict=True)
+        assert (delivered.parent / "notes.md").is_file()
+        assert (
+            "(../publish/SKILL.md#publish)"
+            in (root / "dist" / client / "skills/prepare/SKILL.md").read_text()
+        )
+    overlay_faults(root, notes, run)
+
+
+def overlay_faults(root, notes, run):
+    prepare = root / "src/skills/prepare/SKILL.md"
+    original = prepare.read_text()
+    prepare.write_text(original.replace("#publish", "#wrong", 1))
+    run("render")
+    run("check", fails="missing anchor")
+    prepare.write_text(original)
+    for bad in ("../../../../../../../patterns", "../../../../../../models.toml"):
+        notes.write_text(f"# Extra\n\nRead [Outside]({bad}).\n")
+        run("render")
+        run("check", fails="link outside")
+    shutil.rmtree(root / "plots/alpha/skills")
+    run("render")
+    run("check")
 
 
 def outgoing(root, folder, env, run):
