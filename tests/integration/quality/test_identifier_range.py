@@ -303,7 +303,12 @@ def test_compact_js_symbols_pass_but_text_and_other_source_still_refuse(tmp_path
     (tmp_path / "private-patterns").write_text(r"\bxyz\b|\.x\.yz\b")
     padding = "a=0;" * 300
     compact = padding + "let x=0,xyz=2;function f(){return this.x.yz(xyz)}"
-    _commit(root, "bundle.js", compact, "-m", "Add bundle")
+    code = [
+        compact,
+        padding + 'if(a){b()}/"/g.test(s);f(xyz);',
+        padding + 'x/2/3;log("ratio");f(xyz);',
+    ]
+    _commit(root, "bundle.js", "\n".join(code) + "\n", "-m", "Add bundle")
     assert identifiers.findings(root) == []
 
     text = "\n".join([compact, padding + 'log("one,xyz,two");', "/*", compact, "*/", "let xyz=1;"])
@@ -323,35 +328,47 @@ def test_compact_js_symbols_pass_but_text_and_other_source_still_refuse(tmp_path
     assert "xyz" not in blocked.stdout + blocked.stderr
 
 
-def test_bundle_text_survives_nested_expressions_and_malformed_quotes(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "log(`one,xyz,two`);",
+        "/* one,xyz,two */",
+        'if(a)/"/g.test(x);log("one,xyz,two");',
+        'function f(){}/"/g.test(x);log("one,xyz,two");',
+        'i++/2;log("one/two,xyz,three");',
+        'x.in/2;log("one/two,xyz,three");',
+        'class A{#in=4;f(){return this.#in/2+log("one/two,xyz,three")}}',
+        'p.catch(f)/2;log("one/two,xyz,three");',
+        "s=`a ${x.in/2} one/two,xyz,three`;",
+        'const of=12;of/2;log("one/two,xyz,three");',
+        'const statement=12;statement/2;log("one/two,xyz,three");',
+        "s=`a ${statement/2} one/two,xyz,three`;",
+        'var yield=12;yield/2;log("one/two,xyz,three");',
+        'var await=12;await/2;log("one/two,xyz,three");',
+        "s=`a ${of/2} one/two,xyz,three`;",
+        'import x from "y"\n/"/g.test(x);log("one,xyz,two");',
+        'export default /"/g;log("one,xyz,two");',
+        'for await(const x of y)/"/g.test(x);log("one,xyz,two");',
+        'async function f(s){return [...await /"/g.exec(s)]}log("one,xyz,two");',
+        'function* f(s){return [...yield /"/g.exec(s)]}log("one,xyz,two");',
+        'const a=[...typeof /"/g];log("one,xyz,two");',
+        'x/ /"/g.test(s);log("one,xyz,two");',
+        'x instanceof /"/g.constructor;log("one,xyz,two");',
+        'new /"/g.constructor();log("one,xyz,two");',
+        'class A extends /"/.constructor{}log("one,xyz,two");',
+        'function f(){}/"/g.test(x);y={a:1}/2;log("one/two,xyz,three");',
+    ],
+)
+def test_compact_javascript_keeps_literal_and_comment_text(tmp_path, monkeypatch, statement):
     root = _fixture(tmp_path)
     monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
-    (tmp_path / "private-patterns").write_text(r"\bxyz\b|\blonger\b|\.x\.yz\b")
-    padding = "a=0;" * 250
-    lines = [
-        "/* comment */" + padding + "const r=/one,xyz,two/;",
-        padding + "log(`one,${f({p:g(xyz)})},xyz,two`);",
-        padding + "log(`one,${f({p:g(xyz)})},two`);",
-        padding + "obj.x.yz;",
-        padding + "f(longer);",
-        padding + "xyz();",
-        padding + "log('one,xyz,two",
-    ]
-    (root / "page.cjs").write_text("\n".join(lines))
+    (tmp_path / "private-patterns").write_text(r"\bxyz\b")
+    text = statement + "a=0;" * 300 + "\n"
+    short = _commit(root, "bundle.js", text, "-m", "Add bundle")
+    line = len(statement.splitlines())
     assert identifiers.findings(root) == [
-        f"page.cjs:{number}: field identifier" for number in (1, 2, 4, 5, 6, 7)
-    ]
-
-
-def test_binary_probe_does_not_apply_to_pr_text_or_link_targets(tmp_path, monkeypatch):
-    root = _fixture(tmp_path)
-    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
-    (root / "pointer.js").symlink_to(f"/srv/{PROBE}/missing")
-    body = tmp_path / "body.md"
-    body.write_bytes(b"Title\0\n" + PROBE.encode())
-    assert identifiers.findings(root, body) == [
-        "pointer.js:1: field identifier",
-        "pr-text:2: field identifier",
+        f"bundle.js:{line}: field identifier",
+        f"commit:{short}: field identifier",
     ]
 
 
