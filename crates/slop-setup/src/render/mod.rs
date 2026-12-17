@@ -111,7 +111,7 @@ pub fn run(root: &Path, check: bool) -> io::Result<String> {
     Ok(format!("rendered {} files", files.len()))
 }
 
-mod bots;
+pub(crate) mod bots;
 mod sources;
 use slop_policy::api::Client;
 

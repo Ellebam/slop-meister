@@ -91,19 +91,9 @@ For answers from the phone too, set up a remote board and Ikarus on Linux. Ikaru
 4. Give each other machine its SSH route to the board's machine with `docs/remote-dispatch.md`, and pair it in Orca there under its alias.
 5. Post one test question from each machine as above, without `--board local`. The operator answers it in Ikarus Decisions on each named device, and `pickup --board remote` must show the answer with its `answer.source`.
 
-## Phone access and dispatch
+## Set up Orca
 
-Choose either or both phone routes in `docs/phone-access.md`. The Claude app uses the named phone-service entry above, after interactive Remote Control consent. Orca Mobile uses the pairing steps in Orca setup, with Relay and the optional faster tailnet path. Verify the phone away from Wi-Fi and record what remains unproven. Desktop login is still needed for Orca on either system.
-
-Open Orca and add your main checkout as a repository through its UI. Do not register `~/.slopmeister/sessions/` in Orca, because the launcher registers each directory session as its own folder, as the Orca guide says. Run Check and resolve launcher requirements before starting a dispatcher. A pending optional device check is not a verified feature. From an Orca terminal in the checkout:
-
-```bash
-task dispatch -- claude slopmeister-dispatcher
-```
-
-Use `codex` instead of `claude` for a Codex dispatcher. From another terminal or the Claude phone session, use `task dispatch -- --open claude slopmeister-dispatcher`. Confirm the dispatcher starts in the intended Orca workspace and answers a read-only request. `docs/session-walkthrough.md` explains the subsequent worker, testing and harvest steps.
-
-Follow [Plots and bots](plots-and-bots.md) on the chosen machine. Set up the user's plots first, then offer bots and their shared permission choice. For **Undo full permission**, go straight to the reversal in that guide.
+Follow [Plots and bots](plots-and-bots.md) on the chosen machine. Check phone access and dispatch, then set up the user's plots. Run the bot step with the user's choices, from creation through the chat check. Keep the shared permission choice separate. For **Undo full permission**, go straight to the reversal in that guide.
 
 ## Check and repair
 

@@ -5,14 +5,14 @@ pub const COMMANDS: &[Command] = &[Command {
     flags: &[("cellar", 1)],
 }];
 
-mod bots;
+pub(crate) mod bots;
 mod host;
 mod services;
 use crate::{api::Module, config, install, quality::read};
 use slop_core::{doctor::Status, paths::Paths, process};
 use std::{io, os::unix::fs::MetadataExt, path::Path, time::Duration};
 
-fn probe(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+pub(crate) fn probe(program: &str, args: &[&str]) -> Option<Vec<u8>> {
     let result = process::run(
         std::process::Command::new(program).args(args),
         Duration::from_secs(5),

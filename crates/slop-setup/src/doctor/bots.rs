@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) const CLI: &str = if cfg!(target_os = "macos") {
+pub(crate) const CLI: &str = if cfg!(target_os = "macos") {
     "/Applications/Orca.app/Contents/Resources/bin/orca"
 } else {
     "/usr/bin/orca-ide"
@@ -90,44 +90,69 @@ fn status(
     if unknown {
         row.push_str(", project association unknown")
     }
-    let soul = bot.join("SOUL.md");
-    if !soul.try_exists()?
-        || std::str::from_utf8(&read(&soul, false)?).is_ok_and(|s| {
-            s.trim().is_empty() || s.trim().starts_with("Describe ") && s.trim().ends_with(" here")
-        })
-    {
-        row.push_str(", missing or placeholder job, run slop onboard --step bots");
-    }
     Ok(row)
 }
 
 pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
-    let bots = skills::bots(home)?;
-    if bots.is_empty() {
+    let root = dist
+        .parent()
+        .ok_or_else(|| io::Error::other("missing workspace"))?;
+    let manifest = crate::config::bots::load(home, root)?;
+    let roster = crate::install::bots::Roster::new(home, manifest.as_ref(), true)?;
+    if roster.homes.is_empty() && roster.pending.is_empty() {
         return Ok(vec!["bots: ok, no bots configured".into()]);
     }
-    let inventory = skills::inventory(home, dist)?;
+    let inventory = skills::inventory(home, dist);
     let mut repos = std::cell::OnceCell::new();
     let mut rows = vec![];
-    for bot in bots {
+    let mut problem = !roster.pending.is_empty();
+    for spec in roster.pending.iter() {
+        rows.push(format!(
+            "bot {}: missing registration, run slop onboard --step bots",
+            spec.name
+        ));
+    }
+    for bot in &roster.homes {
         let record: Value = serde_json::from_slice(&read(&bot.join("bot.json"), false)?)
             .map_err(|_| io::Error::other("invalid bot record"))?;
         let ids = record["skillProjects"].as_array().map(Vec::as_slice);
         if ids.is_some_and(|p| !p.is_empty()) {
             repos.get_or_init(repositories);
         }
-        rows.push(status(
-            &bot,
-            &inventory,
-            ids,
-            repos.get_mut().and_then(|s| s.as_ref()),
-        )?);
+        let name = record["name"]
+            .as_str()
+            .unwrap_or_else(|| bot.file_name().unwrap().to_str().unwrap_or(""));
+        let mut row = match inventory
+            .as_ref()
+            .ok()
+            .and_then(|i| roster.skills(home, bot, i).ok())
+        {
+            Some(selected) => status(
+                bot,
+                &selected,
+                ids,
+                repos.get_mut().and_then(|s| s.as_ref()),
+            )?,
+            None => format!(
+                "bot {}: skill inventory unknown, run slop render",
+                name.escape_default()
+            ),
+        };
+        let soul = bot.join("SOUL.md");
+        if !soul.try_exists()? || {
+            let bytes = read(&soul, false)?;
+            bytes.iter().all(u8::is_ascii_whitespace) || crate::install::bots::starter(&bytes, name)
+        } {
+            problem = true;
+            row.push_str(&format!(
+                ", missing or placeholder job for {}, run slop onboard --step bots",
+                name.escape_default()
+            ));
+        }
+        rows.push(row);
     }
     rows.push(
-        if rows
-            .iter()
-            .any(|r| r.contains("missing or placeholder job"))
-        {
+        if problem {
             "bots: problem, run slop onboard --step bots"
         } else {
             "bots: ok"

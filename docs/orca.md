@@ -19,36 +19,21 @@ Orca is the terminal and mobile hub where you talk to your **bots**, watch activ
 
 ### How bots are built and installed
 
-Every bot combines two Markdown sources under `plots/home/orca/bots/`:
+Say **onboard me** in your coding agent. The [workstation bot step](../src/skills/workstation/plots-and-bots.md#bots) asks which bots you want and which plots they manage. The agent creates missing bots and sets them up. It checks the replies in fresh chats. A bot can already exist when you start.
 
-1. **A job file** (such as [`lead.md`](../plots/home/orca/bots/lead.md)) that starts with `+++` TOML front matter naming the plots it owns:
+The Rust CLI reads one private [bot manifest](../examples/bots.toml). The sample has no effect until selected. Keep your manifest at `~/.config/slop/overlay/bots.toml`. For an overlay linked to a whole private checkout, use `slop/bots.toml` there and keep jobs in `bots/<name>/SOUL.md` at that checkout's root. Use one location only. The linked checkout must belong to you and must not allow group or other users to write to its root. Keep the local alias in `~/.config/slop/host` (owner writable only). The earlier `~/.config/slopmeister/host` is also recognized.
 
-```toml
-+++
-plots = ["example-app", "example-client"]
-+++
-
-# Lead
-
-You are your owner's bot for the example-app and example-client plots...
-```
-
-2. **Shared bot rules** in [`bot.md`](../plots/home/orca/bots/bot.md), which every bot inherits automatically (reporting discipline, Hypergrowth handling, vault-only memory, stall watch, and hard safety limits).
-
-When you run `bin/slopmeister render`, Slopmeister compiles each job file into `dist/orca/bots/<name>/SOUL.md` and generates Claude bot settings with launch helpers, vault commands, and read-only [service actions](service-actions.md) for the plots that bot serves. `task home:install` then copies those files into `~/.orca/bots/<name>/`.
+- Version 1 names `global` for client instructions and `shared` for the text appended to every job. Markdown paths are relative to the overlay root, then the workspace. Jobs contain the bot's own text. The installer strips the shipped templates' front matter.
+- Each `[[bots]]` entry names the bot, host alias, role (`manager` or `plot`), plots, skills, tool, model and job path. Use `claude`, `codex`, `opencode` or `agy` for the tool. Orca calls `agy` `antigravity`. Use `default` to inherit the model. Optional `effort` and `worktrees` select effort and local Orca worktrees (`id:` or `name:`). A plot has one owner. Only the exact name `Dispatcher` has the main relay role.
+- `slop check` checks all entries against the workspace and overlay. It reports a file and line for errors. `slop install` acts on the current host. It installs the job, links the listed skills and uses the workspace's bot settings and hooks. Orca owns its records and folders. Without a manifest the previous job and skill discovery still applies.
 
 ### Set up your bots in Orca
 
-1. Follow [Plots and bots](../src/skills/workstation/plots-and-bots.md). Pick plots first, then bots. Name the bot machine in the [hosts file](agent-hosts.md#the-hosts-file).
-2. Create missing bots in Orca. Home install waits until Orca creates each folder. If you installed first, repeat the selected install after creation. For the Python installer, link this checkout under **Bot settings → Skills**. The Rust candidate installs the links in each bot home.
-3. Render and install each job. [Save edits](../src/skills/workstation/plots-and-bots.md#save-a-change-in-a-bot) that exist only in Orca. Check each bot's job and plots in a new chat.
-4. Open the bot's chat and tell it which issues to tackle and which tool (`claude`, `codex`, or `agy`) to launch. Turn on [Hypergrowth](../src/skills/plot-session/hypergrowth.md) with `"hypergrowth on"` when you want the bot to settle routine plan answers and accept verified proof within your bounds.
+From the checkout, the agent runs `slop onboard --step bots`. The shortcut `slop onboard --headless --step bots --bot "Build | Manager" example-app` declares a local bot with the available skills and default Claude model. On a new machine with a saved manifest and registered bots, one `slop install` restores the files. If registration comes later, the agent repeats the install after creation. It never makes a placeholder folder. Orca would use a different name.
 
-With the Rust candidate, run `slop render`, then `slop install --diff`. Review the paths and run `slop install`. Repeat after creating a bot. To select one bot, use `slop install --diff ".orca/bots/Build | Manager/skills"` and repeat without `--diff`. The default source is `dist/claude/skills`. Set `paths.skills` in `~/.config/slop/config.toml` to move it. Keep the new directory complete before applying. An empty directory retires all unchanged managed links in the selection. A missing directory stops cleanup.
+Use `slop install --diff` to preview and `slop doctor` to find missing jobs, links or duplicate project skills. An unchanged installation reports `no changes`. A selected repair such as `slop install --reset ".orca/bots/Build | Manager/SOUL.md"` asks before replacing edited text and saves a verified backup. Restore it with `slop install --rollback ".orca/bots/Build | Manager/SOUL.md"`. Use the actual folder from the preview.
 
-Use `slop doctor` to check linked, missing and duplicate skills. Check unknown project associations in Orca. The installer leaves project settings, foreign files and edited links alone. In a new chat, ask the bot to use a delivered skill. Repeat after moving the source.
-
-To prepare a job before or after bot creation, run `slop onboard --headless --step bots --bot "Build | Manager" example-app` from the rendered checkout. Replace the example with your bot and comma-separated plots. Use the exact name `Dispatcher` for the main bot. Inspect the preview before a selected reset of a custom job. Restore the last backup with `slop install --rollback ".orca/bots/Build | Manager/SOUL.md"`.
+The Python installer still reads job files in `plots/home/orca/bots/`. Its [home install](home-install.md) handles Claude folder trust and profile-dependent service actions. Keep project permissions separate from bot setup.
 
 > [!NOTE]
 > **Optional `bot:Dispatcher` and standalone `task dispatch`:** Slopmeister also ships [`dispatcher.md`](../plots/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.

@@ -31,12 +31,20 @@ def exercise(binary: Path, folder: Path) -> None:
         "SLOPMEISTER_PRIVATE_PATTERNS": str(patterns),
     }
 
-    def run(*args, fails=""):
+    def run(*args, fails="", answer=""):
         result = subprocess.run(
-            [binary, *args], cwd=root, env=env, text=True, capture_output=True, timeout=30
+            [binary, *args],
+            cwd=root,
+            env=env,
+            text=True,
+            input=answer,
+            capture_output=True,
+            timeout=30,
         )
         assert result.returncode == int(bool(fails)), (args, result.stderr)
         assert fails in result.stderr and "SYNTHETIC_99" not in result.stderr, result.stderr
+        if answer:
+            assert "Back up and replace" in result.stderr, result.stderr
         return result.stdout
 
     run("quality", fails="private identifier patterns")
@@ -46,6 +54,9 @@ def exercise(binary: Path, folder: Path) -> None:
     run("check")
     faults(root, run)
     references(root, run)
+    env["HOME"] = str(folder / "validation")
+    manifest(folder / "validation", run)
+    env["HOME"] = str(home)
     outgoing(root, folder, env, run)
     installs(root, home, run)
     bots(home, run)
@@ -189,12 +200,116 @@ def bots(home, run):
     soul = bot / "SOUL.md"
     soul.write_text("Describe Build | Manager here")
     run("onboard", "--headless", "--step", "bots", "--bot", "Build | Manager", "alpha,beta")
+    manifest = home / ".config/slop/overlay/bots.toml"
+    before = manifest.read_bytes()
+    assert b"Build | Manager" in before and b"alpha" in before
     assert "--managed-by 'bot:Build | Manager'" in soul.read_text()
     assert "Managed plots: alpha, beta" in soul.read_text()
     assert (bot / "skills/prepare/SKILL.md").is_file()
     soul.write_text("private job")
     run("onboard", "--headless", "--step", "bots", "--bot", "Build | Manager", "alpha,beta")
     assert soul.read_text() == "private job"
+    assert manifest.read_bytes() == before
+
+
+def manifest(home, run):
+    overlay = home / ".config/slop/overlay"
+    (overlay / "bots").mkdir(parents=True)
+    (overlay / "bots/shop.md").write_text("You run the shop.\n")
+    (overlay / "bots/bot.md").write_text("Shared rules.\n")
+    path = overlay / "bots.toml"
+    source = """version = 1
+global = "plots/home/global.md"
+shared = "bots/bot.md"
+
+[[bots]]
+name = "shopbot"
+host = "mac"
+role = "plot"
+plots = ["alpha"]
+skills = ["prepare"]
+tool = "agy"
+model = "default"
+job = "bots/shop.md"
+"""
+    for old, new, fault in (
+        ("alpha", "missing", "9: unknown plot"),
+        ("prepare", "missing", "10: unknown skill"),
+        ("shop.md", "missing.md", "13: missing or unsafe job"),
+        ("shop.md", "../shop.md", "13: missing or unsafe job"),
+        ("shopbot", "-flag", "6: invalid bot name"),
+    ):
+        path.write_text(source.replace(old, new))
+        run("check", fails=f"bots.toml:{fault}")
+    path.write_text(source + "[[bots]]" + source.split("[[bots]]")[1].replace("shopbot", "other"))
+    run("check", fails="bots.toml:18: duplicate plot owner")
+    path.write_text(source)
+    run("check")
+    install_manifest(home, overlay, run)
+
+
+def install_manifest(home, overlay, run):
+    (overlay.parent / "host").write_text("mac\n")
+    (overlay.parent / "host").chmod(0o600)
+    output = run("onboard", "--step", "bots", "--headless")
+    assert "orca bot create --offer" in output and "Describe shopbot here" in output
+    assert "--agent 'antigravity'" in run("install")
+    assert not (home / ".orca/bots").exists()
+    bot = home / ".orca/bots/shopbot-123"
+    bot.mkdir(parents=True)
+    (bot / "bot.json").write_text('{"name":"shopbot","id":"123","skillProjects":[]}')
+    soul = bot / "SOUL.md"
+    starter = "Describe shopbot here"
+    soul.write_text(starter)
+    assert "shopbot-123/SOUL.md" in run("install", "--diff")
+    assert soul.read_text() == starter
+    run("install")
+    assert soul.read_text() == "You run the shop.\n\nShared rules.\n"
+    assert (bot / "skills/prepare/SKILL.md").is_file()
+    assert not (bot / "skills/publish").exists()
+    assert run("install").strip() == "no changes"
+    assert run("install", "--diff").strip() == "no changes"
+    protect_job(home, overlay, run, soul, starter)
+    diagnose_bots(bot, run, soul)
+
+
+def protect_job(home, overlay, run, soul, starter):
+    (overlay.parent / "host").write_text("other\n")
+    soul.write_text(starter)
+    run("install")
+    assert soul.read_text() == starter
+    (overlay.parent / "host").write_text("mac\n")
+    (overlay.parent / "host").chmod(0o600)
+    soul.write_text(starter + "\nCustom job")
+    run("install")
+    target = str(soul.relative_to(home))
+    custom = soul.read_bytes()
+    assert custom.endswith(b"Custom job")
+    run("install", "--reset", target, answer="no\n")
+    assert soul.read_bytes() == custom
+    run("install", "--reset", target, answer="yes\n")
+    assert soul.read_text().startswith("You run the shop.")
+    run("install", "--rollback", target)
+    run("install")
+    assert soul.read_bytes() == custom
+
+
+def diagnose_bots(bot, run, soul):
+    long = (
+        "# shopbot\n\nDescribe shopbot here: what it is for, "
+        "how it talks, and what it must never do.\n"
+    )
+    soul.write_text(long)
+    report = run("doctor")
+    assert "linked 1, missing 0" in report and "missing or placeholder job" in report, report
+    run("install")
+    assert soul.read_text().startswith("You run the shop.")
+    assert "missing or placeholder job" not in run("doctor")
+    other = bot.parent / "chief"
+    other.mkdir()
+    (other / "bot.json").write_text('{"name":"chief"}')
+    (other / "SOUL.md").write_text("Describe chief here")
+    assert "placeholder job for chief, run slop onboard --step bots" in run("doctor")
 
 
 if __name__ == "__main__":

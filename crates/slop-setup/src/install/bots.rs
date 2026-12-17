@@ -1,0 +1,236 @@
+use super::*;
+use crate::config::bots::{self, Bot, Manifest};
+use serde_json::Value;
+
+pub(crate) struct Roster<'a> {
+    pub homes: Vec<PathBuf>,
+    pub managed: BTreeMap<PathBuf, &'a Bot>,
+    pub pending: Vec<&'a Bot>,
+}
+
+fn active(name: &str, records: &[(PathBuf, Value)]) -> io::Result<PathBuf> {
+    let bad = || io::Error::other("ambiguous bot homes, check local Orca bot list");
+    let bytes = crate::doctor::probe(
+        crate::doctor::bots::CLI,
+        &["bot", "list", "--environment", "local", "--json"],
+    )
+    .ok_or_else(bad)?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| bad())?;
+    if data["ok"] != true || data["result"]["truncated"] == true {
+        return Err(bad());
+    }
+    let mut list = data["result"]["bots"]
+        .as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .filter(|b| b.get("server").is_none() && b["name"] == name);
+    let id = list
+        .next()
+        .and_then(|b| b["id"].as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(bad)?;
+    let mut matches = records.iter().filter(|(_, r)| r["id"] == id);
+    let path = &matches.next().ok_or_else(bad)?.0;
+    if matches.next().is_some() || list.next().is_some() {
+        return Err(bad());
+    }
+    Ok(path.clone())
+}
+
+impl<'a> Roster<'a> {
+    pub fn new(home: &Path, manifest: Option<&'a Manifest>, diagnose: bool) -> io::Result<Self> {
+        let mut homes = skills::bots(home)?;
+        let mut managed = BTreeMap::new();
+        let mut pending = vec![];
+        if let Some(manifest) = manifest {
+            let alias = bots::local(home)
+                .map_err(|_| io::Error::other("set the local alias in ~/.config/slop/host"))?;
+            let mut records: BTreeMap<String, Vec<_>> = BTreeMap::new();
+            for path in homes.drain(..) {
+                let record: Value = serde_json::from_slice(&read(&path.join("bot.json"), false)?)?;
+                let name = match record.get("name") {
+                    None => path.file_name().unwrap().to_str(),
+                    Some(v) => v.as_str(),
+                }
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| io::Error::other("invalid bot name"))?;
+                records.entry(name.into()).or_default().push((path, record));
+            }
+            for bot in &manifest.bots {
+                let name = bot.name.get_ref();
+                let found = records.remove(name).unwrap_or_default();
+                if bot.host != alias {
+                    continue;
+                }
+                let path = match found.as_slice() {
+                    [] => {
+                        pending.push(bot);
+                        continue;
+                    }
+                    [(path, _)] => path.clone(),
+                    many => active(name, many)?,
+                };
+                managed.insert(path.clone(), bot);
+                homes.push(path);
+            }
+            if diagnose {
+                homes.extend(records.into_values().flatten().map(|(path, _)| path));
+            }
+        }
+        Ok(Self {
+            homes,
+            managed,
+            pending,
+        })
+    }
+
+    pub(super) fn plan(
+        &self,
+        home: &Path,
+        dist: &Path,
+        manifest: Option<&Manifest>,
+        files: &mut Vec<(PathBuf, PathBuf)>,
+    ) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
+        let mut generated = BTreeMap::new();
+        if let Some(m) = manifest {
+            for (src, path) in files.iter() {
+                for (file, label) in [
+                    ("claude/CLAUDE.md", "Claude Code"),
+                    ("codex/AGENTS.md", "Codex"),
+                    ("agy/AGENTS.md", "agy"),
+                    ("opencode/AGENTS.md", "OpenCode"),
+                ] {
+                    if src == &dist.join(file) {
+                        generated.insert(
+                            path.clone(),
+                            m.rules.replace("{{TOOL}}", label).into_bytes(),
+                        );
+                    }
+                }
+            }
+            if !self.homes.is_empty() && dist.join("claude/settings.json").is_file() {
+                for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
+                    let src = dist.parent().unwrap().join("plots/home/claude").join(hook);
+                    let path = home.join(".claude").join(hook);
+                    files.push((src, path));
+                }
+            }
+        }
+        for bot in &self.homes {
+            let name = bot.file_name().unwrap();
+            if let (Some(m), Some(spec)) = (manifest, self.managed.get(bot)) {
+                let path = bot.join("SOUL.md");
+                generated.insert(path.clone(), spec.soul.as_bytes().to_vec());
+                files.push((m.path.clone(), path));
+                let src = dist.join("claude/bots/bot-settings.json.tmpl");
+                if dist.join("claude/settings.json").try_exists()? {
+                    parents(src.parent().unwrap(), false)?;
+                    let settings = crate::render::bots::for_install(
+                        &read(&src, false)?,
+                        name.to_str()
+                            .ok_or_else(|| io::Error::other("invalid folder name"))?,
+                        &spec.actions,
+                    )?;
+                    let path = bot.join(".claude/settings.json");
+                    generated.insert(path.clone(), expand_home(home, &settings)?);
+                    files.push((src, path));
+                }
+                continue;
+            }
+            let job = config::bots::overlay(home)?
+                .join("bots")
+                .join(name)
+                .join("SOUL.md");
+            parents(job.parent().unwrap(), false)?;
+            let soul = if job.try_exists()? {
+                job
+            } else {
+                dist.join("orca/bots").join(name).join("SOUL.md")
+            };
+            if soul.try_exists()? {
+                files.push((soul, bot.join("SOUL.md")))
+            }
+            let own = dist
+                .join("claude/bots")
+                .join(name)
+                .join("settings.json.tmpl");
+            let template = if own.try_exists()? {
+                own
+            } else {
+                dist.join("claude/bots/bot-settings.json.tmpl")
+            };
+            if template.try_exists()? {
+                files.push((template, bot.join(".claude/settings.json")));
+            }
+        }
+        Ok(generated)
+    }
+
+    pub fn skills(
+        &self,
+        home: &Path,
+        path: &Path,
+        inventory: &BTreeMap<String, PathBuf>,
+    ) -> io::Result<BTreeMap<String, PathBuf>> {
+        let Some(bot) = self.managed.get(path) else {
+            return Ok(inventory.clone());
+        };
+        let overlay = bots::overlay(home)?.join("skills");
+        let mut selected = BTreeMap::new();
+        for field in &bot.skills {
+            let id = field.get_ref();
+            let dir = overlay.join(id);
+            parents(&dir, false)?;
+            let target = if dir.try_exists()? {
+                read(&dir.join("SKILL.md"), false)?;
+                dir
+            } else {
+                inventory
+                    .get(id)
+                    .ok_or_else(|| io::Error::other("missing rendered skill, run slop render"))?
+                    .clone()
+            };
+            selected.insert(id.clone(), target);
+        }
+        Ok(selected)
+    }
+}
+
+pub(super) fn is_starter(path: &Path, data: &[u8]) -> io::Result<bool> {
+    let folder = path.parent().unwrap();
+    let record: Value = serde_json::from_slice(&read(&folder.join("bot.json"), false)?)?;
+    let name = record["name"]
+        .as_str()
+        .unwrap_or_else(|| folder.file_name().unwrap().to_str().unwrap_or(""));
+    Ok(starter(data, name))
+}
+
+pub(crate) fn starter(data: &[u8], name: &str) -> bool {
+    let Ok(s) = std::str::from_utf8(data) else {
+        return false;
+    };
+    let text = s.trim();
+    text == format!("Describe {name} here")
+        || text
+            == format!(
+                "# {name}\n\nDescribe {name} here: what it is for, how it talks, and what it must never do."
+            )
+}
+
+pub(super) fn offer(bot: &Bot) -> String {
+    let name = &bot.name;
+    let agent = match bot.tool.as_str() {
+        "agy" => "antigravity",
+        id => id,
+    };
+    let mut offer = format!(
+        "orca bot create --offer --name '{name}' --purpose 'Describe {name} here' --agent '{agent}'"
+    );
+    for selector in &bot.worktrees {
+        offer.push_str(&format!(
+            " --worktree '{}'",
+            selector.replace('\'', "'\\''")
+        ));
+    }
+    format!("On {} in a local bot chat, use {offer}", bot.host)
+}
