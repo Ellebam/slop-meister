@@ -2,10 +2,10 @@
 
 An agy reviewer runs only when the caller asks for it, such as the Neon review in [Review a done result](../plot-session/manage.md#review-a-done-result). Everything else in the [review procedure](SKILL.md) applies.
 
-agy runs in plan mode inside its sandbox on plan quota, so it reads and runs no changing command. The runner refuses to start it when agy's user settings enable paid credits. agy runs no guide, so the runner refuses `--guide` and `--slot-target` for it, and the step 6 diff check stays with Claude or Codex. In diff mode agy reviews the committed head of `--cwd`, a copy of the frozen candidate with `--candidate`, or a copy of a directory subject with `--subject-manifest`.
+Use the pinned agy route only in plan mode with its sandbox and paid credits off. Stop on paid credits or missing evidence. Never treat a read-only review as proof of guide execution. Keep the independent guide check when required.
 
-An agy result is saved apart as `<task>-<mode>-agy.json`. In diff mode its `candidate` field binds it to the reviewed head, frozen candidate or directory subject. It never replays a Claude or Codex result, and a new head, candidate or subject refuses it. After its findings, replace it once for the fix head. `review replace` counts agy rounds apart from Claude or Codex and enforces the two-round limit with `--direction <pair>` (adding `--board-answer <number>` for round 3):
+Check the reviewed subject against the frozen candidate. Use `slop review replace` only under the replacement rule in the review procedure. Keep the round cap and require the matching board receipt for any exception.
 
-```bash
-<slopmeister checkout>/bin/slopmeister review replace --mode diff --direction <worker>-to-agy --cwd <reviewed checkout> [--board-answer <number>]
+```
+slop review replace --mode diff --direction <worker>-to-agy --cwd <reviewed checkout> [--board-answer <number>]
 ```

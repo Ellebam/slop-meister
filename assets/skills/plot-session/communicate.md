@@ -21,7 +21,7 @@ A bot has no terminal, so it skips this identity check and the Run steps below. 
 
 Run from your workspace root. Project before output enters context. Malformed envelopes must fail, never print a raw fallback.
 
-```sh
+```
 "$orca_cli" terminal list --worktree "path:$PWD" --json | jq -cse \
   --arg own "${ORCA_TERMINAL_HANDLE:?Own terminal identity is missing}" '
   if length != 1 then error("Expected exactly one terminal-list response") else .[0] end |
@@ -43,7 +43,7 @@ If a sandboxed client blocks Orca access, retry the same command through that cl
 
 Create and read your Run on your own host. This durable inbox is not a worker. Reuse the task's binding. Report another task's binding as a conflict, never replace it.
 
-```sh
+```
 "$orca_cli" orchestration run-current --from "$ORCA_TERMINAL_HANDLE" --json
 "$orca_cli" orchestration run-create --from "$ORCA_TERMINAL_HANDLE" --objective '<task and purpose>' --json
 ```
@@ -56,7 +56,7 @@ A redispatched session keeps its predecessor's Run, because senders still hold t
 
 Use the recipient projection below on the named peer's host, adding `--environment '<peer-environment>'` for a paired host. Confirm the expected worktree or session and unique live handle. For directory sessions, verify the launcher's recorded handle against that list, as [Manage sessions](SKILL.md#manage-sessions) requires.
 
-```sh
+```
 "$orca_cli" terminal list --worktree "path:$PWD" --json | jq -cse '
   if length != 1 then error("Expected exactly one terminal-list response") else .[0] end |
   if .ok != true or (.result | type) != "object" or
@@ -72,7 +72,7 @@ Use the recipient projection below on the named peer's host, adding `--environme
 
 List Run routing metadata on that host with the same environment selector. Exclude unbound Runs whose coordinator is null, they cannot identify a live peer.
 
-```sh
+```
 "$orca_cli" orchestration run-list --limit 100 --full --json | jq -ce '
   if .ok != true or (.result | type) != "object" or
     ((.result | has("truncated")) and .result.truncated != false) or
@@ -92,19 +92,19 @@ Without `--full`, newer Orca omits each Run's coordinator and `legacy` fields. O
 
 ## Exchange and check
 
-For worker-to-manager mail, use the delivered `comm.py send` helper instead of separate `run-current`, `orchestration send` and `orchestration check --wait` commands. It defaults `--to` to `manager_run` in saved `state.json`, caches your own Run by terminal handle, reads long bodies from stdin or `--body-file`, sends once, and blocks inline on Orca's consuming `check --wait` up to 30 seconds (`--wait-ms`, default 25000). It prints projected JSON with `sent` (`true`, `false` or `"unknown"`), `message_id`, `send_request_id`, `check_request_id`, `received` and `timed_out`. When `sent` is `"unknown"`, inspect `send_request_id` with `request-show` and never resend. When `sent` is `true` and `check_error` appears (including a malformed envelope), never resend and recover the consumed batch with `check_request_id` and `--retry-request`. On `timed_out: true`, end your turn so Orca's idle inbox notice delivers any later reply.
+For worker-to-manager mail, use the delivered `slop mail send` helper instead of separate `run-current`, `orchestration send` and `orchestration check --wait` commands. It defaults `--to` to `manager_run` in saved `state.json`, caches your own Run by terminal handle, reads long bodies from stdin or `--body-file`, sends once, and blocks inline on Orca's consuming `check --wait` up to 30 seconds (`--wait-ms`, default 25000). It prints projected JSON with `sent` (`true`, `false` or `"unknown"`), `message_id`, `send_request_id`, `check_request_id`, `received` and `timed_out`. When `sent` is `"unknown"`, inspect `send_request_id` with `request-show` and never resend. When `sent` is `true` and `check_error` appears (including a malformed envelope), never resend and recover the consumed batch with `check_request_id` and `--retry-request`. On `timed_out: true`, end your turn so Orca's idle inbox notice delivers any later reply.
 
-Run `python3 .claude/skills/plot-session/scripts/comm.py` in Claude and `python3 .agents/skills/plot-session/scripts/comm.py` in Codex or agy:
+Use the same command in all clients.
 
-```sh
-python3 .agents/skills/plot-session/scripts/comm.py send --subject 'Push gate: <repo> <head>' --body-file - --wait-ms 25000
+```
+slop mail send --subject 'Push gate: <repo> <head>' --body-file - --wait-ms 25000
 ```
 
 Keep worker-to-manager messages compact (5 to 8 structured key-value lines, keeping prose and raw logs in task notes or the pull request). Use `repo`, `base`, `head`, `verdict`, `leak_scan`, `workspace` and `return` for a push gate, `fork`, `options`, `rec` and `notes` for a question, `gap`, `check`, `error`, `fix` and `notes` with `--wait-ms 0` for an environment gap (subject `Environment gap: <item>`, sent once per missing key, seed, service or setting, never with secrets and never to the operator as a test limit), and `status`, `head`, `proof`, `next` and `notes` for a result report.
 
 Send actionable proposals, ownership, blockers, critical findings and completion evidence once per change, using your confirmed sender handle and the recipient's host and Run. When your manager bot provides its address, send group questions and handoffs there, then continue independent work or end the turn. Verify the route above. Use `send --to` for replies too, never an old terminal mailbox. Omit the environment selector locally. An unmanaged worker and a manager also mail each operator block and done report once to the dispatcher `bot:Dispatcher`, besides the board. A worker's mail to a bot needs `--type status`, which runs as a bot turn and gets no reply. The group `bots` in `~/.config/slopmeister/hosts.json` names the machine where the bots run. When it names your own alias from `~/.config/slopmeister/host`, or no file names one, send without `--on`. Otherwise put `--on <that alias>` before `--to`. A bot sends without `--from`, because it has no terminal. Orca refuses `--type status` from one bot to another. A bot sends a relay, an order, a block or a done report to another bot with `--type handoff`, so a manager's block and done report to `bot:Dispatcher` take that type too. A bot on a paired computer takes `--on-client <computer> --to bot:<id>` with the ID that `orca bot list` prints. A bot answers another bot's message with `orchestration reply --id <message-id>`, which returns to the sender's host by itself.
 
-```sh
+```
 "$orca_cli" orchestration send --from "$ORCA_TERMINAL_HANDLE" --to 'run:<peer-id>' --subject 'Ownership proposal' --body '<proposal and evidence>' --json
 "$orca_cli" orchestration send --environment '<peer-environment>' --from "$ORCA_TERMINAL_HANDLE" --to 'run:<peer-id>' --subject 'Ownership proposal' --body '<proposal and evidence>' --json
 "$orca_cli" orchestration send --from "$ORCA_TERMINAL_HANDLE" --to 'bot:Dispatcher' --type status --subject 'Operator block' --body '<block and evidence>' --json

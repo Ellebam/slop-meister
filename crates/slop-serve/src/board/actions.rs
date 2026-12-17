@@ -110,11 +110,7 @@ fn display(kind: &str, t: &Value, body: &str) -> Result<String> {
     }
     if kind == "push" {
         let dir = get("directory")?;
-        return Ok(format!(
-            "python3 {} --push-only --cwd {}",
-            quote(&format!("{dir}/.claude/skills/deliver/scripts/deliver.py")),
-            quote(dir)
-        ));
+        return Ok(format!("slop deliver --push-only --cwd {}", quote(dir)));
     }
     let repo = get("repository")?;
     let n = &t["pull_request"];
@@ -267,4 +263,26 @@ pub(super) fn checked(q: &Value, a: Value, take: bool, expect: Option<&Value>) -
         return Err("no action".into());
     }
     Ok(result)
+}
+
+#[test]
+fn push_quotes_the_workspace_and_requires_the_displayed_head() {
+    let mut fresh = json!({"kind":"push","target":{"directory":"/work/task one",
+        "branch":"task","remote":"https://example.org/team/project","head":"a".repeat(40)}});
+    let action = normalize(fresh.clone()).unwrap();
+    assert_eq!(
+        action["command"],
+        "slop deliver --push-only --cwd '/work/task one'"
+    );
+    let question = json!({"actions":[action]});
+    let answer = json!({"type":"action","source":"phone","value":1});
+    let pickup = |target: &Value| checked(&question, answer.clone(), true, Some(target)).unwrap();
+    assert_eq!(pickup(&fresh)["matched"], action);
+    fresh["target"]["head"] = json!("b".repeat(40));
+    let stale = pickup(&fresh);
+    assert!(stale["matched"].is_null());
+    assert_eq!(
+        stale["reason"],
+        "the pressed action differs from the fresh read"
+    );
 }

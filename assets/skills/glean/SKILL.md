@@ -39,13 +39,9 @@ Read the bug tickets created in either week. For each one, search the local clon
 
 ### Review lines
 
-Count each plot's harvest reports and their `Independent review:` values per week, operator exceptions apart. Run this per week and host from the main checkout, and request it in the census mail for each selected additional host. It prints plot names and counts only.
+Count each plot's harvest reports and their `Independent review:` values per week, operator exceptions apart. On each host use the [result logs](../harvest/SKILL.md#result-log) changed in that week. Match the workspace in the final line to its plot. Count a report once across cleanup attempts. Leave ambiguous matches unknown. Request only plot names and counts in the census mail.
 
-```bash
-find tmp/plot-session -name '*.remove.*.log' -newermt '<start Sunday>T18:00:00Z' ! -newermt '<end Sunday>T18:00:00Z' -exec awk 'FNR == 1 { p = FILENAME; sub(/.*\//, "", p); sub(/-.*/, "", p); r[FILENAME] = p } { sub(/^- /, "") } match($0, /^Independent review: (PASS|PENDING|N\/A - operator exception|N\/A)[ :]/) { c[p " " substr($0, 21, RLENGTH - 21)]++; s[FILENAME] = 1 } END { for (x in r) { c[r[x] " reports"]++; if (!(x in s)) c[r[x] " no line"]++ } for (k in c) print k, c[k] }' {} +
-```
-
-`no line` counts reports without one. A host that did not answer is `not read`, never zero.
+`no line` counts reports without a review line. A host that did not answer is `not read`, never zero.
 
 ## 3. Attribution
 
@@ -63,8 +59,8 @@ Recap W2 only. Measure only the plots the operator selected. Each has a vault co
 
 - Its merged deliveries from step 2, with their titles, descriptions and linked tickets.
 - Its tickets closed in W2, and its open tickets that a W2 delivery, handoff or vault change names, through the board route of step 2.
-- Its handoffs. Every harvest writes its report to `tmp/plot-session/<session>.remove.*.log` in the Slopmeister main checkout of its host, and the session name starts with the plot. Read the reports changed in W2 on this host, and from the paired host directly over the pinned SSH route (`ssh -F ~/.ssh/slopmeister-remote.conf agent-host ...`, which avoids peer-mail exposure). Never request paired-host harvest reports over peer mail. When SSH is unavailable for the paired host, use the handoff comments that harvest posted on the plot's tracker, and when its tracker holds none, mark its handoffs on that host as `not read`.
-- Its vault changes, from `~/.vault-git/bin/vaultgit log --since <W2 start Sunday>T18:00:00Z --until <W2 end Sunday>T17:59:59Z --name-only --format='%cI %s' -- fields/<plot>/`. Keep the times, because Git starts a bare date at the current time of day and includes the `--until` second. Open the changed notes.
+- Its handoffs. Match the [result logs](../harvest/SKILL.md#result-log) to the selected plot by workspace. Read the reports changed in W2 on this host, and from the paired host directly over the pinned SSH route (`ssh -F ~/.ssh/slopmeister-remote.conf agent-host ...`, which avoids peer-mail exposure). Never request paired-host harvest reports over peer mail. When SSH is unavailable for the paired host, use the handoff comments that harvest posted on the plot's tracker, and when its tracker holds none, mark its handoffs on that host as `not read`.
+- Its vault changes, from `git --git-dir=<configured-cellar-git-directory> log --since <W2 start Sunday>T18:00:00Z --until <W2 end Sunday>T17:59:59Z --name-only --format='%cI %s' -- fields/<plot>/`. Keep the times, because Git starts a bare date at the current time of day and includes the `--until` second. Open the changed notes.
 
 Write the recap in this fixed form. Plots with work come in alphabetical order.
 
@@ -97,7 +93,7 @@ Before writing the note, follow [the fact review](fact-review.md). The other too
 
 ## 6. Report
 
-Before you edit, run `~/.vault-git/bin/vaultgit status --porcelain --untracked-files=all -- <path>`. Write `fields/<plot>/research/weekly/<W2 Monday>.md` with these sections:
+Before you edit, run `slop cellar status --porcelain -- <path>`. Write `fields/<plot>/research/weekly/<W2 Monday>.md` with these sections:
 
 1. Recap, the plot sections from step 4 under the heading `## Recap`.
 2. Summary, three to five sentences on what changed and what did not.
@@ -109,12 +105,12 @@ Before you edit, run `~/.vault-git/bin/vaultgit status --porcelain --untracked-f
 8. Attribution, the exposure and merge times from step 3.
 9. Not measured, the sources marked `not read` or `unknown`, the bot blocks that no issue records and the out-of-scope figures.
 
-Link the note from the Research section of `fields/<plot>/README.md` when it is the first weekly note. Commit the named paths with `slopmeister-vault commit "One line" -- <paths>` and confirm they show clean.
+Link the note from the Research section of `fields/<plot>/README.md` when it is the first weekly note. Commit the named paths with `slop cellar commit "One line" -- <paths>` and confirm they show clean.
 
 When the operator configured private publication for this report, publish the note as one private page. Otherwise return the vault note. Follow [Bloom](../bloom/SKILL.md) for the Git-ignore check, the fixed publisher and the isolated verification, with the file `bloom-glean-<W2 Monday>.html`. Do not design the page. Update the JSON of step 5 to the note's final content and fill this skill's fixed page `recap-page.html` with it:
 
-```bash
-python3 -c 'import json,sys; t,d,o=sys.argv[1:]; page=open(t).read(); data=json.dumps(json.load(open(d)),ensure_ascii=False).replace("<","\\u003c"); assert page.count("RECAP_DATA")==1; open(o,"w").write(page.replace("RECAP_DATA",data))' <this skill directory>/recap-page.html <data.json> <bloom page>
+```
+jq -ner --rawfile page "<this skill directory>/recap-page.html" --slurpfile data "<data.json>" '($page|split("RECAP_DATA")) as $p | if ($p|length)==2 and ($data|length)==1 then $p[0]+($data[0]|tojson|gsub("<";"\\u003c"))+$p[1] else error("invalid template or input") end' > "<new scratch page>"
 ```
 
 The JSON holds `period`, the week's dates, and `glance`, the recap's opening sentences. `plots` lists each plot with work as `name`, `status`, `headline`, `done`, `next` and `not_read`. A Done or Next item is `text`, its `refs` as `label` and `url`, and for Next only `waiting_on`. `quiet` lists the plots under No visible work as `name` and `not_read`. `sections` carries the note's sections 2 to 9 in order as `heading`, `paragraphs` and an optional `table` with `columns` and `rows`. Put counts in table cells as JSON numbers, and `not read` or `unknown` as text, never zero. The page derives its status bar, the waiting list, the done and next marks and the bars in the tables from this data alone. A link renders only when its URL starts with `https://`. A failed publication keeps the vault note and names its one blocker. Give the operator the summary, the verified page link and the note's path.

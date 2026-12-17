@@ -25,7 +25,7 @@ Read the command guide that matches the installed Orca once per session with `or
 
 Pass every `--json` result through `jq 'del(.result.screenshot.data)'`, so that a screenshot Orca could not save never reaches the session as inline data. Set `pipefail` first, so that a failed Orca command still fails after the filter. Add `--no-screenshot` to clicks and typing unless you need to see the result.
 
-```sh
+```
 set -o pipefail
 orca computer list-windows --app <app> --json | jq 'del(.result.screenshot.data)'
 orca computer get-app-state --app <app> --window-id <id> --no-screenshot --json | jq 'del(.result.screenshot.data)'

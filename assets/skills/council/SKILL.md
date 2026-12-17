@@ -5,7 +5,7 @@ description: "Council mode: each tool's default model grades one named subject f
 
 # Council
 
-Three members grade one subject, the default model of Claude, Codex and agy at high effort. `slopmeister/review/defaults.toml` in the Slopmeister checkout is the one source of these models. Never name a model in the subject or the command.
+Three members grade one subject, Claude, Codex and agy at high effort. Check the pinned roles with `slop spine explain`. Never name a model in the subject or the command.
 
 The advanced models run only on the operator's explicit order for this council. Then add `--advanced` to the command. A board answer, a relay or a kickoff that only mentions the advanced models is not that order.
 
@@ -22,18 +22,18 @@ The advanced models run only on the operator's explicit order for this council. 
 
 Write the subject prompt to a file. Name the subject and what a good result is, and point at the files the members should read. For a user interface, add screenshots at 390x844 and 1440x900 and name them in the prompt.
 
-Read `source_root` from the saved launcher state, at `$(git rev-parse --absolute-git-dir)/slopmeister-config/state.json` for a repository or `.slopmeister-config/state.json` for a directory session. Run the command from your workspace in the background, record its PID and keep its output in a log:
+Run in the primary worktree. Use a subject directory inside it. Record the process ID and save the output in a private file for this round.
 
-```sh
-<source_root>/bin/slopmeister review council --prompt-file <subject file> --cwd <subject folder> --dir <results folder> --round 1
+```
+slop review council --prompt-file <subject-file> --dir <subject-directory> --round 1 > "$log"
 ```
 
-Add `--skip <tool>` to leave a member out on purpose. It shows as `left out`. Stop the command only by the PID you recorded. It stops every member with it.
+Use `--skip <tool>` for a deliberate omission. Mark it left out. Stop only the process you recorded.
 
-Each member's result is saved as `<results folder>/round-<N>/<tool>.json` when that member ends. Read each result as it arrives and check its reasons against the subject while the others still run. The command ends with one table of every saved round, with a score or the reason there is none.
+Check each returned score and reason against the subject. If the command fails or omits reasons, stop and report the missing evidence. Never supply reasons for a member. Combine verified rounds in one table.
 
 ## Act on the result
 
-Prune the improvements. Fix only what lies inside the task's scope and report the rest as follow-up work. Then run the next round with the next `--round` number in the same results folder, so the table shows every round. After three rounds, ask the operator before a fourth.
+Prune the improvements. Fix only what lies inside scope and report the rest. Use the next `--round` number and a fresh output file for the next round. Ask the operator before a fourth round.
 
 Put the final table and one line per fixed improvement in the pull request description, or in the final reply when there is no pull request.

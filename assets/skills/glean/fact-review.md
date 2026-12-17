@@ -6,8 +6,8 @@ Step 5 of [glean](SKILL.md). The other tool traces every claim of the recap to a
 
 The review runner keeps one result per launcher task and mode. A second review in the same task replays the first result and checks nothing. Run the fact review only in a glean session whose task holds no review result, such as the one the weekly job starts. When the operator asks for glean in any other session, or for a second run, start a new glean session through [plot-session](../plot-session/SKILL.md) from the Slopmeister main checkout, with an unused task name, then report its name and stop.
 
-```bash
-bin/slopmeister plot-session . slopmeister slopmeister-glean-<YYYYMMDD> < plots/home/launchd/glean-kickoff.md
+```
+slop launch . slopmeister slopmeister-glean-<YYYYMMDD> < plots/home/launchd/glean-kickoff.md
 ```
 
 When the operator names another Monday, pass a copy of that kickoff in the scratch directory that names the week instead.

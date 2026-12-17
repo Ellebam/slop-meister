@@ -12,7 +12,7 @@ Follow [Choose the worker command](../plot-session/dispatcher.md#choose-the-work
 
 Use the [launcher naming rule](../plot-session/SKILL.md) and the full `<plot>-` prefix for new sessions. Recover and release existing slots by their saved names.
 
-For remote allocation, add `--host <alias>` to `slot:up`, quote paths and run status and release on the owning host. Follow `docs/remote-dispatch.md` under the invoking checkout.
+For remote allocation, add `--host <alias>` to `slop slot up`, quote paths and run status and release on the owning host. Follow `docs/remote-dispatch.md` under the invoking checkout.
 
 ## Check the work before acting
 
@@ -22,10 +22,10 @@ Containers and worktree presence prove neither active work nor availability. Kee
 
 ## The ritual
 
-1. From the Slopmeister root, run `task slot:up -- <repo> <plot> <name> [--slot <n>] [launcher args]` with the kickoff on stdin. Require the launcher's confirmed delivery. Allocation selects the lowest free number, checks actual listeners, and reports any collision. Fixed configuration, the allocation, declared commit permission, ready Compose services and successful declared repository setup must precede worker opening. Setup output remains ordinary untracked or ignored work. Inspect it before any explicit removal.
+1. From the Slopmeister root, run `slop slot up <repo> <plot> <name> [--slot <n>] [launcher args]` with the kickoff on stdin. Require the launcher's confirmed delivery. Allocation selects the lowest free number, checks actual listeners, and reports any collision. Fixed configuration, the allocation, declared commit permission, ready Compose services and successful declared repository setup must precede worker opening. Setup output remains ordinary untracked or ignored work. Inspect it before any explicit removal.
 2. Read back and report the returned allocation with the launcher's report, including the slot, worktree and ports. Do not infer resources from another slot.
-3. Run `task slot:status -- <repo>` only when asked. It reports live resources, listeners, stray ports and workers. Without a repository it lists expanded definitions and permitted cross-plot overlap. Never poll it on a loop.
-4. Release only under the operator's order or through harvest. From the main checkout, use `task slot:down -- <repo> <plot> <saved-name>`. A worker ends through harvest, whose `workspace-remove --self -- <primary-worktree>` entry also releases its slot. Other live workers and active issue claims refuse release. Stop or harvest/abandon them through their owning route first. Uncommitted tracked changes, also those an index flag hides, require `--force` with accepted loss. If its worktree was removed by hand, use the explicit `--slot <n>` recovery from the contract. Teardown targets only resources with the allocation's exact project label, data and worktree. The branch, trust entry and kickoff stay.
+3. Run `slop slot status <repo>` only when asked. It reports live resources, listeners, stray ports and workers. Without a repository it lists expanded definitions and permitted cross-plot overlap. Never poll it on a loop.
+4. Release only under the operator's order or through harvest. From the main checkout, use `slop slot down <repo> <plot> <saved-name>`. A worker ends through harvest, whose `slop workspace remove --self -- <primary-worktree>` entry also releases its slot. Other live workers and active issue claims refuse release. Stop or harvest/abandon them through their owning route first. Uncommitted tracked changes, also those an index flag hides, require `--force` with accepted loss. If its worktree was removed by hand, use the explicit `--slot <n>` recovery from the contract. Teardown targets only resources with the allocation's exact project label, data and worktree. The branch, trust entry and kickoff stay.
 
 Before terminal opening, failed preparation reverses allocation. It deletes an allocated branch only after delivery and while still at the starting commit. After opening is attempted, preserve resources and inspect the possibly live worker before cleanup. Never substitute a cleanup retry for that inspection.
 
