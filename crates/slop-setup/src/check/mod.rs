@@ -13,7 +13,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("mutate", 0),
     ],
 }];
-mod markdown;
+pub(crate) mod markdown;
 mod mutate;
 mod parity;
 
@@ -71,7 +71,7 @@ fn budget(path: &Path, text: &str, budgets: &toml::Table) -> io::Result<()> {
     Ok(())
 }
 
-fn interfaces(root: &Path, modules: &[Module]) -> io::Result<BTreeMap<String, BTreeSet<String>>> {
+fn interfaces(root: &Path, modules: &[Module]) -> io::Result<BTreeMap<String, &'static Command>> {
     let path = root.join("permissions.toml");
     let spec = render::table(&path)?;
     let commands = spec
@@ -96,7 +96,7 @@ fn interfaces(root: &Path, modules: &[Module]) -> io::Result<BTreeMap<String, BT
         {
             return Err(error());
         }
-        map.insert(id.clone(), flags);
+        map.insert(id.clone(), declared);
     }
     for id in ["render", "check"] {
         if !map.contains_key(id) {
@@ -104,6 +104,43 @@ fn interfaces(root: &Path, modules: &[Module]) -> io::Result<BTreeMap<String, BT
         }
     }
     Ok(map)
+}
+
+fn reference<'a>(
+    call: &str,
+    commands: &'a BTreeMap<String, &'static Command>,
+    path: &Path,
+) -> io::Result<Option<&'a str>> {
+    let words: Vec<_> = call.split_whitespace().collect();
+    let words = words.strip_prefix(&["--json"]).unwrap_or(&words);
+    if matches!(words, ["help"] | ["--help"] | ["--version"]) {
+        return Ok(None);
+    }
+    let words = words.strip_prefix(&["help"]).unwrap_or(words);
+    let (id, command) = commands
+        .iter()
+        .filter(|(_, cmd)| words.starts_with(cmd.path))
+        .max_by_key(|(_, cmd)| cmd.path.len())
+        .ok_or_else(|| invalid(path, 1, "unknown command"))?;
+    for word in &words[command.path.len()..] {
+        // Clap supplies help and the global JSON switch outside the command declarations.
+        if matches!(*word, "--help" | "--json") {
+            continue;
+        }
+        if let Some(flag) = word.strip_prefix("--") {
+            let (name, value) = flag
+                .split_once('=')
+                .map_or((flag, false), |(k, _)| (k, true));
+            if !command
+                .flags
+                .iter()
+                .any(|&(key, arity)| key == name && (!value || arity == 1))
+            {
+                return Err(invalid(path, 1, "unknown flag"));
+            }
+        }
+    }
+    Ok(Some(id))
 }
 
 pub(crate) fn run(args: &ArgMatches, modules: &[Module], check: bool) -> io::Result<String> {
@@ -179,7 +216,7 @@ fn inspect(
             .cloned()
             .ok_or_else(|| invalid(&root.join("models.toml"), 1, "missing token budgets"))?;
     }
-    let calls = regex::Regex::new(r"`slop ([a-z-]+)([^`]*)`").unwrap();
+    let calls = regex::Regex::new(r"`slop ([a-z-][^`]*)`").unwrap();
     for path in &files {
         let relative = path.strip_prefix(&root).map_err(io::Error::other)?;
         if lean && path.ends_with("plot.toml") {
@@ -206,7 +243,13 @@ fn inspect(
             continue;
         }
         let text = fs::read_to_string(path)?;
-        let doc = markdown::parse(path, &text)?;
+        let mut doc = markdown::parse(path, &text)?;
+        if lean && relative.starts_with("src/skills") {
+            // Compare client trees at their delivered depth. Validate source links in place.
+            if let Some(delivered) = doc.relocated(&text, relative, 1) {
+                doc.blocks = markdown::parse(path, &delivered)?.blocks;
+            }
+        }
         if lean {
             budget(relative, &text, &budgets)?;
             if relative.starts_with("plots") || relative.starts_with("src/skills") {
@@ -244,17 +287,8 @@ fn inspect(
                     .1;
                 instructions.push_str(body);
                 for call in calls.captures_iter(body) {
-                    used.insert(call[1].to_owned());
-                    let flags = commands
-                        .get(&call[1])
-                        .ok_or_else(|| invalid(path, 1, "unknown command"))?;
-                    for word in call[2]
-                        .split_whitespace()
-                        .filter_map(|s| s.strip_prefix("--"))
-                    {
-                        if !flags.contains(word) {
-                            return Err(invalid(path, 1, "unknown flag"));
-                        }
+                    if let Some(id) = reference(&call[1], &commands, path)? {
+                        used.insert(id);
                     }
                 }
                 if let Some(body) = &doc.script
@@ -268,7 +302,7 @@ fn inspect(
     }
     if lean {
         markdown::validate(&root, &docs)?;
-        if commands.keys().any(|k| !used.contains(k)) {
+        if commands.keys().any(|k| !used.contains(k.as_str())) {
             return Err(invalid(
                 &root.join("permissions.toml"),
                 1,

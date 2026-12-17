@@ -13,12 +13,12 @@ pub(super) enum Block {
     Fence(String, String),
 }
 #[derive(Default)]
-pub(super) struct Document {
+pub(crate) struct Document {
     headings: BTreeSet<String>,
-    links: Vec<(usize, String)>,
-    pub blocks: Vec<Block>,
-    pub script: Option<String>,
-    pub body: String,
+    links: Vec<(usize, usize, String)>,
+    pub(super) blocks: Vec<Block>,
+    pub(super) script: Option<String>,
+    pub(super) body: String,
 }
 
 fn anchor(text: &str) -> String {
@@ -29,7 +29,30 @@ fn anchor(text: &str) -> String {
         .replace(' ', "-")
 }
 
-pub(super) fn parse(path: &Path, text: &str) -> io::Result<Document> {
+impl Document {
+    pub(crate) fn relocated(&self, text: &str, from: &Path, extra: usize) -> Option<String> {
+        let prefix = "../".repeat(from.components().count() - 1);
+        let extra = "../".repeat(extra);
+        let mut output = String::new();
+        let mut start = 0;
+        for (_, offset, link) in &self.links {
+            if let Some(target) = link.strip_prefix(&prefix)
+                && (target.starts_with("cellar/") || target.starts_with("target-repo/"))
+            {
+                output.push_str(&text[start..*offset]);
+                output.push_str(&extra);
+                start = *offset;
+            }
+        }
+        if start == 0 {
+            return None;
+        }
+        output.push_str(&text[start..]);
+        Some(output)
+    }
+}
+
+pub(crate) fn parse(path: &Path, text: &str) -> io::Result<Document> {
     let mut doc = Document::default();
     let mut open = None;
     let mut code = String::new();
@@ -43,7 +66,14 @@ pub(super) fn parse(path: &Path, text: &str) -> io::Result<Document> {
         0
     };
     let links = Regex::new(r"\[[^\]]*\]\(([^)]+)\)").unwrap();
-    for (n, raw) in text.lines().enumerate() {
+    let mut offset = 0;
+    for (n, chunk) in text.split_inclusive('\n').enumerate() {
+        let base = offset;
+        offset += chunk.len();
+        let raw = chunk
+            .strip_suffix("\r\n")
+            .or_else(|| chunk.strip_suffix('\n'))
+            .unwrap_or(chunk);
         let line = raw.trim_start();
         if let Some((ch, len, _)) = open {
             if line.trim_end().len() >= len && line.trim_end().chars().all(|c| c == ch) {
@@ -78,10 +108,11 @@ pub(super) fn parse(path: &Path, text: &str) -> io::Result<Document> {
         } else if n >= frontmatter && !line.is_empty() {
             doc.blocks.push(Block::Text(line.trim_end().to_owned()));
         }
-        for capture in links.captures_iter(line) {
+        for capture in links.captures_iter(raw) {
             let link = &capture[1];
             if !link.starts_with("https://") && !link.starts_with("http://") {
-                doc.links.push((n + 1, link.into()));
+                let offset = base + capture.get(1).unwrap().start();
+                doc.links.push((n + 1, offset, link.into()));
             }
         }
         doc.body.push_str(line);
@@ -97,7 +128,7 @@ pub(super) fn validate(root: &Path, docs: &BTreeMap<PathBuf, Document>) -> io::R
     let mut graph = BTreeMap::new();
     for (path, doc) in docs {
         let mut edges = vec![];
-        for (line, link) in &doc.links {
+        for (line, _, link) in &doc.links {
             let (file, heading) = link.split_once('#').unwrap_or((link, ""));
             let target = if file.is_empty() {
                 path.clone()
