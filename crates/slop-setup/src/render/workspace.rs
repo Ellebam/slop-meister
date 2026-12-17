@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::bots::{self as manifest, Manifest};
 use sha2::{Digest as _, Sha256};
 use slop_core::api::{lock::Lock, paths::Paths, release::Digest};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -25,13 +26,8 @@ fn private(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
-    let base = paths.data().join("dist");
-    crate::install::parents(&base, true)?;
-    private(&base)?;
+fn inputs(paths: &Paths, overlay: &Path) -> io::Result<Tree> {
     let mut inputs = Tree::new();
-    let overlay = paths.overlay();
-    crate::install::parents(&overlay, false)?;
     for name in ["plots", "skills"] {
         let dir = overlay.join(name);
         crate::install::parents(&dir, false)?;
@@ -53,7 +49,7 @@ pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
         ("config.toml", "config.toml"),
         ("spine.toml", "spine.toml"),
     ] {
-        for parent in [&overlay, &paths.config()] {
+        for parent in [overlay, &paths.config()] {
             let path = parent.join(name);
             if path.is_symlink() {
                 return Err(io::Error::other("unsafe workspace setting"));
@@ -67,7 +63,7 @@ pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
                 {
                     return Err(io::Error::other("unsafe workspace settings"));
                 }
-                let key = if parent == &overlay {
+                let key = if parent == overlay {
                     target.to_string()
                 } else {
                     format!("host/{name}")
@@ -76,8 +72,105 @@ pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
             }
         }
     }
+    Ok(inputs)
+}
+
+fn render(root: &Path, manifest: Option<&Manifest>) -> io::Result<Tree> {
+    let mut files = build(root, |client, source| {
+        slop_policy::api::render(client, source)
+            .map_err(|_| io::Error::other("invalid permission source"))
+    })?;
+    if let Some(m) = manifest {
+        for &(tool, name, label) in CLIENTS {
+            let path = Path::new(tool).join(name);
+            if let Some((bytes, _)) = files.get_mut(&path) {
+                *bytes = m.rules.replace("{{TOOL}}", label).into_bytes();
+            }
+        }
+        for bot in &m.bots {
+            let path = Path::new("orca/bots")
+                .join(bot.name.get_ref())
+                .join("SOUL.md");
+            files.insert(path, (bot.soul.as_bytes().to_vec(), 0o600));
+        }
+    }
+    Ok(files)
+}
+
+fn stage_inputs(root: &Path, files: &Tree) -> io::Result<()> {
+    for (name, (bytes, mode)) in files {
+        if name.starts_with("src") || name.starts_with("plots") {
+            write(root, name, bytes, *mode)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn staged(root: &Path) -> io::Result<Tree> {
+    // A public checkout owns its tracked dist. Only a separate private stage
+    // may contain material from the host overlay.
+    let root = root.canonicalize()?;
+    if !root.join("src/permissions.toml").try_exists()? {
+        return render(&root, None);
+    }
+    for ancestor in root.ancestors() {
+        if ancestor.join(".git").try_exists()? || ancestor.join("Cargo.toml").try_exists()? {
+            return render(&root, None);
+        }
+    }
+    let paths = Paths::new(&crate::config::home()?)?;
+    let overlay = paths.overlay_root()?;
+    if !overlay.try_exists()? {
+        return render(&root, None);
+    }
+    private(&root)?;
+    let mut files = Tree::new();
+    for name in ["src", "plots"] {
+        let dir = root.join(name);
+        if dir.try_exists()? {
+            crate::install::parents(&dir, false)?;
+            read_tree(&root, &dir, &mut files)?;
+        }
+    }
+    files.extend(inputs(&paths, &overlay)?);
+    let stage = tempfile::tempdir_in(&root)?;
+    stage_inputs(stage.path(), &files)?;
+    let bots = manifest::load_at(&overlay, &root)?;
+    render(stage.path(), bots.as_ref())
+}
+
+pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
+    let overlay = paths.overlay_root()?;
+    let inputs = inputs(paths, &overlay)?;
+    let base = paths.data().join("dist");
+    crate::install::parents(&base, true)?;
+    private(&base)?;
+    let stage = tempfile::tempdir_in(&base)?;
+    let root = stage.path();
+    let public = || -> io::Result<()> {
+        for &(name, bytes, mode) in PUBLIC {
+            if !inputs.contains_key(Path::new(name)) {
+                write(root, Path::new(name), bytes, mode)?;
+            }
+        }
+        Ok(())
+    };
+    // A manifest can refer to shipped templates as well as private jobs.
+    let bots = if manifest::path(&overlay)?.try_exists()? {
+        public()?;
+        manifest::load_at(&overlay, root)?
+    } else {
+        None
+    };
     let mut hash = Sha256::new();
     hash.update(release.as_str());
+    if let Some(m) = &bots {
+        hash.update(Sha256::digest(crate::quality::read(&m.path, false)?));
+        hash.update(Sha256::digest(&m.rules));
+        for bot in &m.bots {
+            hash.update(Sha256::digest(&bot.soul));
+        }
+    }
     for (path, (bytes, mode)) in &inputs {
         let path = path.as_os_str().as_encoded_bytes();
         hash.update((path.len() as u64).to_le_bytes());
@@ -101,22 +194,11 @@ pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
         }
         return Ok(target);
     }
-    let stage = tempfile::tempdir_in(&base)?;
-    let root = stage.path();
-    for &(name, bytes, mode) in PUBLIC {
-        if !inputs.contains_key(Path::new(name)) {
-            write(root, Path::new(name), bytes, mode)?;
-        }
+    if bots.is_none() {
+        public()?;
     }
-    for (name, (bytes, mode)) in inputs {
-        if name.starts_with("src") || name.starts_with("plots") {
-            write(root, &name, &bytes, mode)?;
-        }
-    }
-    let mut rendered = build(root, |client, source| {
-        slop_policy::api::render(client, source)
-            .map_err(|_| io::Error::other("invalid permission source"))
-    })?;
+    stage_inputs(root, &inputs)?;
+    let mut rendered = render(root, bots.as_ref())?;
     rendered.insert(
         "permissions.toml".into(),
         (fs::read(root.join("src/permissions.toml"))?, 0o600),

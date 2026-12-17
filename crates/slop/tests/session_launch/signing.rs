@@ -8,6 +8,7 @@ fn test_path_conditional_identity_and_signing_survive_operator_commit() {
     config = home / '.config/slop'
     plot = config / 'overlay/plots/slopmeister/plot.toml'
     plot.parent.mkdir(parents=True)
+    (config / "overlay").chmod(0o700)
     declaration = Path('assets/plots/slopmeister/plot.toml').read_text()
     plot.write_text(declaration.replace('commit = "allow"', 'commit = "deny"'))
     profile = config / 'spine.toml'
