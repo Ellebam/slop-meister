@@ -106,7 +106,13 @@ fn native_guards_apply_session_policy_and_protect_linked_memory() {
             .args(["hook", name])
             .env(
                 "SLOPMEISTER_AGY_DENY",
-                r#"["command(slop deliver *)","command(*/slop deliver *)"]"#,
+                json!([
+                    "command(slop deliver *)",
+                    "command(*/slop deliver *)",
+                    "command(slop --json deliver *)",
+                    "command(*/slop --json deliver *)"
+                ])
+                .to_string(),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -133,10 +139,16 @@ fn native_guards_apply_session_policy_and_protect_linked_memory() {
         )
     };
     for line in cases()["delivery"].as_array().unwrap() {
-        let reply = agy(line.as_str().unwrap());
+        let line = line.as_str().unwrap();
+        let reply = agy(line);
+        let command = line
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .trim_end_matches(" --push-only");
         assert_eq!(reply["decision"], "deny");
         assert!(
-            reply["reason"].as_str().unwrap().contains("slop deliver"),
+            reply["reason"].as_str().unwrap().contains(command),
             "{reply}"
         );
     }

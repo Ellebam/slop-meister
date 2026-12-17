@@ -26,7 +26,7 @@ Run `slop doctor --cellar <absolute-vault>`. Before agent note edits, obtain app
 
 ## Install the chosen home entries
 
-Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates. Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup for `slop install --rollback <backup>`.
+Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates. Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup. To restore it, run `slop install --rollback <managed-path>` with the original path relative to the home directory.
 
 The `session-permissions` row shows effective Claude and Codex modes, denies and hook trust. `context-meter` is optional for compaction-count redispatch, while manual `--redispatch` works without it.
 

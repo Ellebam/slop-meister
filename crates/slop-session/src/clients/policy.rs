@@ -7,7 +7,12 @@ fn gates(s: &Value) -> Vec<String> {
     if s["directory"] == true || s["commit"] == "allow" && s["shipping"] == "allow" {
         return Vec::new();
     }
-    let mut rules = vec!["slop deliver".to_owned(), "*/slop deliver".to_owned()];
+    let mut rules = vec![
+        "slop deliver".to_owned(),
+        "*/slop deliver".to_owned(),
+        "slop --json deliver".to_owned(),
+        "*/slop --json deliver".to_owned(),
+    ];
     for cmd in [
         "push",
         "commit",
@@ -271,6 +276,8 @@ fn restricted_clients_gate_delivery_with_and_without_arguments() {
     for command in [
         "slop deliver",
         "*/slop deliver",
+        "slop --json deliver",
+        "*/slop --json deliver",
         "python3 *.agents/skills/deliver/scripts/deliver.py",
     ] {
         assert!(rules.contains(&command.to_string()), "{command}");

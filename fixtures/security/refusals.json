@@ -15,5 +15,10 @@
     [["prompt", "answer", "demo", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "key", "allow"], 1, "No matching live prompt or valid answer."]
   ],
   "reserved": ["LD_SAMPLE", "DYLD_SAMPLE", "PYTHONSAMPLE"],
-  "delivery": ["slop deliver --push-only", "/example/bin/slop deliver --push-only"]
+  "delivery": [
+    "slop deliver --push-only",
+    "/example/bin/slop deliver --push-only",
+    "slop --json deliver --push-only",
+    "/example/bin/slop --json deliver --push-only"
+  ]
 }

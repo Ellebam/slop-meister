@@ -284,7 +284,7 @@ else:
         skill=ws/tree/'skills/ci-rerun'
         assert 'slop ci rerun --run' in (skill/'SKILL.md').read_text()
         assert not (skill/'scripts').exists()
-    gates=('slop deliver *','*/slop deliver *')
+    gates=('slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *')
     if os.environ['TEST_TOOL']=='opencode':
         assert sys.argv[1:-1]==[str(ws),'-m','fixture/model','--prompt']
         config=json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])

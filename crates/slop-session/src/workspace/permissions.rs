@@ -18,6 +18,7 @@ pub(super) fn apply(
     perms: &mut Value,
     ws: &Path,
     binary: &Path,
+    home: &Path,
     s: &Value,
     source: &str,
 ) -> Result<(), String> {
@@ -130,8 +131,15 @@ pub(super) fn apply(
             )?;
         }
     }
-    for executable in ["slop", binary.to_str().ok_or("invalid release path")?] {
+    let installed = home.join(".local/bin/slop");
+    for executable in [
+        "slop",
+        binary.to_str().ok_or("invalid release path")?,
+        installed.to_str().ok_or("invalid install path")?,
+        "~/.local/bin/slop",
+    ] {
         add(vec![executable, "deliver"], ship, proof)?;
+        add(vec![executable, "--json", "deliver"], ship, proof)?;
     }
     for tree in [".agents", ".claude"] {
         let entry = ws.join(tree).join("skills/deliver/scripts/deliver.py");
@@ -152,12 +160,13 @@ pub(super) fn apply(
 
 #[test]
 fn delivery_follows_the_worker_role_for_both_clients() {
-    for (proof, shipping, category, decision) in [
-        (true, "allow", "deny", "forbidden"),
-        (false, "deny", "ask", "prompt"),
-        (false, "allow", "allow", "allow"),
+    for (proof, commit, shipping, category, decision) in [
+        (true, "allow", "allow", "deny", "forbidden"),
+        (false, "allow", "deny", "ask", "prompt"),
+        (false, "deny", "allow", "ask", "prompt"),
+        (false, "allow", "allow", "allow", "allow"),
     ] {
-        let mut state = json!({"commit":"allow", "shipping":shipping});
+        let mut state = json!({"commit":commit, "shipping":shipping});
         if proof {
             state["proof_owner"] = json!({"name":"owner"});
         }
@@ -168,6 +177,7 @@ fn delivery_follows_the_worker_role_for_both_clients() {
             &mut permissions,
             Path::new("/work"),
             Path::new("/release/slop"),
+            Path::new("/home/test"),
             &state,
             slop_policy::rules::SOURCE,
         )
@@ -176,6 +186,12 @@ fn delivery_follows_the_worker_role_for_both_clients() {
         for words in [
             vec!["slop", "deliver"],
             vec!["/release/slop", "deliver"],
+            vec!["/home/test/.local/bin/slop", "deliver"],
+            vec!["~/.local/bin/slop", "deliver"],
+            vec!["slop", "--json", "deliver"],
+            vec!["/release/slop", "--json", "deliver"],
+            vec!["/home/test/.local/bin/slop", "--json", "deliver"],
+            vec!["~/.local/bin/slop", "--json", "deliver"],
             vec!["python3", "/work/.agents/skills/deliver/scripts/deliver.py"],
         ] {
             assert!(

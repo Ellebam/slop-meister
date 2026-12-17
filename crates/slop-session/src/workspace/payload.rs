@@ -224,7 +224,7 @@ pub fn build(
         .remove("permissions")
         .ok_or("missing permission rules")?;
     let source = rules(dist)?;
-    super::permissions::apply(&mut files, &mut perms, ws, binary, s, &source)?;
+    super::permissions::apply(&mut files, &mut perms, ws, binary, home, s, &source)?;
     let mut writable = s["grants"].as_array().ok_or("missing grants")?.clone();
     writable.push(json!(ws.join(".slopmeister-tmp")));
     perms["additionalDirectories"] = json!(writable);
