@@ -168,6 +168,7 @@ jobs:
     steps:
       - *checkout
       - *python
+      - run: sudo apt-get update
       - *sandbox
       - run: *checks
       - id: workspace
