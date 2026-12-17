@@ -265,3 +265,21 @@ def test_host_global_defaults_writes_are_denied_with_simctl_hint(home, monkeypat
 )
 def test_simctl_defaults_and_defaults_reads_are_allowed(home, cmd):
     assert not _denied(event(cmd, home, "Bash"), FOLDERS, str(home))
+
+
+def test_secret_run_guard_refuses_global_defaults_and_recursion(tmp_path, monkeypatch):
+    from slopmeister.session import secret_approval, secret_run
+
+    rules = tmp_path / secret_run.RULES
+    rules.parent.mkdir(parents=True)
+    rules.write_text(json.dumps({"permissions": {"deny": []}}))
+    monkeypatch.setenv(secret_approval.WORKSPACE, str(tmp_path))
+    for blocked in (
+        ["defaults", "write", "/sim/.GlobalPreferences", "AppleLanguages"],
+        ["/usr/bin/defaults", "write", "-g", "AppleLanguages"],
+        ["sh", "-c", "echo " + "$(x " * 2000],
+    ):
+        with pytest.raises(ValueError, match="xcrun simctl spawn <udid> defaults write -g") as err:
+            secret_run.guard(blocked, "run")
+        assert "also inside op run" in str(err.value)
+    secret_run.guard(["xcrun", "simctl", "spawn", "1", "defaults", "write", "-g", "k"], "run")

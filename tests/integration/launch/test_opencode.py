@@ -127,8 +127,22 @@ def test_github_body_denies_follow_opencode_agent_rules(tmp_path):
         "gh api -X GET repos/o/r -f q=dummy",
         "gh 'api' -X GET repos/o/r -if q=dummy",
         "grep -F dummy",
+        "xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de",
+        "sh -c 'xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de'",
+        "defaults read -g AppleLanguages",
     ):
         assert [v for k, v in agent_rules if fnmatch.fnmatchcase(line, k)][-1] == "allow", line
+    for line in (
+        "defaults write -g AppleLanguages -array de",
+        "defaults write '/sim/.GlobalPreferences' AppleLanguages -array de",
+        "defaults delete /sim/.GlobalPreferences.plist AppleLanguages",
+        "/usr/bin/defaults write -g AppleLanguages -array de",
+        "/usr/bin/defaults delete /sim/.GlobalPreferences.plist AppleLanguages",
+        "sh -c 'defaults write -g AppleLanguages -array de'",
+        "bash -c '/usr/bin/defaults write /sim/.GlobalPreferences AppleLanguages -array de'",
+    ):
+        assert [v for k, v in agent_rules if fnmatch.fnmatchcase(line, k)][-1] == "deny", line
+    assert len(json.loads(record.read_text())["env"]["OPENCODE_CONFIG_CONTENT"]) < 131_000
 
 
 @pytest.mark.parametrize("where", ["on-disk", "staged", "committed"])

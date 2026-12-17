@@ -166,6 +166,24 @@ fn host_global_defaults_rules_never_preapprove_bare_writes() {
     );
     assert_eq!(
         wrapped_command(&argv(&[
+            "sh",
+            "-c",
+            "defaults write -g AppleLanguages -array de"
+        ])),
+        Decision::Deny
+    );
+    assert_eq!(
+        wrapped_command(&argv(&[
+            "env",
+            "defaults",
+            "delete",
+            "/sim/.GlobalPreferences.plist",
+            "AppleLanguages"
+        ])),
+        Decision::Deny
+    );
+    assert_eq!(
+        wrapped_command(&argv(&[
             "xcrun",
             "simctl",
             "spawn",

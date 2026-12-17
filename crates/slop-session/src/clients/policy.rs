@@ -109,6 +109,28 @@ pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, S
             guarded.insert(form, value.clone());
         }
     }
+    if bash
+        .iter()
+        .any(|(k, v)| k.starts_with("defaults ") && v.as_str() == Some("deny"))
+    {
+        let tails = [
+            "-g",
+            "-g *",
+            "-globalDomain*",
+            "NSGlobalDomain*",
+            "*.GlobalPreferences*",
+        ];
+        for action in ["write", "delete"] {
+            for tail in tails {
+                for prog in ["defaults", "/usr/bin/defaults"] {
+                    let pat = format!("{prog} *{action} {tail}");
+                    let suffix = if pat.ends_with('*') { "" } else { "?" };
+                    guarded.insert(format!("*sh -c ?{pat}{suffix}"), "deny".into());
+                    guarded.insert(pat, "deny".into());
+                }
+            }
+        }
+    }
     for rule in gates(s) {
         for form in forms(&rule, &[]) {
             guarded.insert(form, "deny".into());
@@ -263,4 +285,36 @@ pub(super) fn agy(
         .ok_or("missing agy deny list")?
         .extend(denies.clone());
     Ok((config.to_string(), Value::Array(denies).to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opencode;
+    use serde_json::{Value, json};
+    use std::path::Path;
+
+    #[test]
+    fn opencode_agent_rules_keep_global_defaults_denies_under_size_limit() {
+        let state = json!({
+            "unattended": true,
+            "directory": false,
+            "commit": "deny",
+            "shipping": "deny",
+            "grants": ["/tmp/vault"]
+        });
+        let raw = opencode(slop_policy::rules::SOURCE, Path::new("/tmp/home"), &state).unwrap();
+        assert!(raw.len() < 131_000, "config len {}", raw.len());
+        let cfg: Value = serde_json::from_str(&raw).unwrap();
+        let build = cfg["agent"]["build"]["permission"]["bash"].as_object().unwrap();
+        for key in [
+            "defaults *write -g *",
+            "/usr/bin/defaults *write -g *",
+            "defaults *write *.GlobalPreferences*",
+            "/usr/bin/defaults *delete *.GlobalPreferences*",
+            "*sh -c ?defaults *write -g *",
+            "*sh -c ?/usr/bin/defaults *write *.GlobalPreferences*",
+        ] {
+            assert_eq!(build.get(key).and_then(Value::as_str), Some("deny"), "{key}");
+        }
+    }
 }

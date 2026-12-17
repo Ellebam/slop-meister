@@ -78,6 +78,45 @@ pub(super) fn defaults_global_target(cmd: &str) -> bool {
         || words.any(is_global_path)
 }
 
+pub(crate) fn has_global_defaults_argv(args: &[&str]) -> Option<bool> {
+    let mut words = args;
+    while let Some((head, tail)) = words.split_first() {
+        if *head != "env"
+            && !head.split_once('=').is_some_and(|(key, _)| {
+                !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+        {
+            break;
+        }
+        words = tail;
+    }
+    if !words.is_empty() && defaults_global_target(&words.join(" ")) {
+        return Some(true);
+    }
+    if let Some(i) = words.iter().position(|word| {
+        matches!(
+            word.rsplit('/').next(),
+            Some("sh" | "bash" | "zsh" | "dash")
+        )
+    }) {
+        let tail = &words[i + 1..];
+        if tail.iter().any(|w| {
+            w.strip_prefix('-')
+                .is_some_and(|s| s.contains('c') && s.bytes().all(|b| b.is_ascii_alphabetic()))
+        }) {
+            for arg in tail {
+                if shell::commands(arg)?
+                    .iter()
+                    .any(|cmd| defaults_global_target(cmd))
+                {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    Some(false)
+}
+
 fn codex(
     event: &Value,
     home: &Path,

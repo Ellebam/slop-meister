@@ -61,3 +61,27 @@ def test_simctl_defaults_and_reads_stay_allowed(home, line):
 def test_non_defaults_deny_rule_still_reports_matched_rule(home):
     answer = agy_guard.decision(event("gh auth token"), str(home))
     assert answer["decision"] == "deny" and "command(gh auth token)" in answer["reason"]
+
+
+def test_opencode_defaults_guarded_covers_direct_absolute_and_shell_forms():
+    from slopmeister.opencode.launch import _defaults_guarded
+
+    assert _defaults_guarded({}) == {}
+    assert _defaults_guarded({"defaults write": "ask", "gh auth": "deny"}) == {}
+    rules = _defaults_guarded({"defaults write -g": "deny"})
+    assert len(rules) == 40
+    assert all(value == "deny" for value in rules.values())
+    for key in (
+        "defaults *write -g",
+        "defaults *write -g *",
+        "defaults *write -globalDomain*",
+        "defaults *write NSGlobalDomain*",
+        "defaults *write *.GlobalPreferences*",
+        "defaults *delete -g",
+        "/usr/bin/defaults *write -g *",
+        "/usr/bin/defaults *delete *.GlobalPreferences*",
+        "*sh -c ?defaults *write -g?",
+        "*sh -c ?defaults *write -g *",
+        "*sh -c ?/usr/bin/defaults *delete *.GlobalPreferences*",
+    ):
+        assert rules[key] == "deny", key
