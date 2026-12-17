@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 fn hex(hash: Sha256) -> String {
-    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    slop_core::api::hex::encode(&hash.finalize())
 }
 pub(super) fn key(raw: &[u8], plugins: &str) -> String {
     hex(Sha256::new().chain_update(raw).chain_update(plugins))

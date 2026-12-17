@@ -121,10 +121,10 @@ impl Context {
     }
     fn gitlab_owner(&self, root: &str, project: &Value, r: &Value) -> Result<()> {
         let branch = text(&r["ref"])?;
-        let mr = Regex::new("^refs/merge-requests/[0-9]+/(head|merge)$")
-            .unwrap()
-            .is_match(branch)
-            || r["source"] == "merge_request_event";
+        static MR: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+            Regex::new("^refs/merge-requests/[0-9]+/(head|merge)$").unwrap()
+        });
+        let mr = MR.is_match(branch) || r["source"] == "merge_request_event";
         let default = text(&project["default_branch"])?;
         if !mr && self.task(branch, text(&r["sha"])?, default)? {
             return Ok(());

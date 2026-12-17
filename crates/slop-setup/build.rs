@@ -25,7 +25,7 @@ fn collect(root: &Path, rel: &Path, out: &mut String) {
         } else if let Some(name) = name.strip_prefix("assets/home/") {
             format!("plots/home/{name}")
         } else {
-            name.trim_start_matches("assets/").to_owned()
+            name.strip_prefix("assets/").unwrap_or(name).to_owned()
         };
         let mode = if meta.permissions().mode() & 0o111 == 0 {
             0o644
@@ -49,7 +49,7 @@ fn main() {
         "src/permissions.toml",
         "src/claude/settings.json",
     ] {
-        println!("cargo:rerun-if-changed=../../{name}");
+        println!("cargo::rerun-if-changed=../../{name}");
         collect(&root, Path::new(name), &mut out);
     }
     out.push_str("]\n");

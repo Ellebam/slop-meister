@@ -1,7 +1,6 @@
 use super::*;
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
-use slop_core::state;
+use slop_core::api::{hex, state};
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::fs::MetadataExt,
@@ -9,10 +8,7 @@ use std::{
 };
 
 pub(super) fn reference(ws: &Path, dev: u64, ino: u64) -> String {
-    let key = Sha256::digest(ws.as_os_str().as_encoded_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let key = hex::sha256(ws.as_os_str().as_encoded_bytes());
     format!("{key}.{dev}.{ino}.json")
 }
 #[derive(Deserialize)]

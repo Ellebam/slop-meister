@@ -213,6 +213,15 @@ fn private_state_pins_a_digest_and_rejects_bad_or_redirected_state() {
     symlink(&file, &link).unwrap();
     assert!(state::load::<Digest>(&link).is_err());
     assert!(state::save(&link, &digest).is_err());
+    let dangling = dir.path().join("dangling");
+    symlink(dir.path().join("absent"), &dangling).unwrap();
+    assert!(state::save(&dangling, &digest).is_err());
+    let oversized = dir.path().join("oversized.json");
+    private_file(&oversized, vec![b'x'; 1024 * 1024 + 1]);
+    assert_eq!(
+        state::save(&oversized, &digest).unwrap_err().kind(),
+        ErrorKind::FileTooLarge
+    );
 }
 
 #[test]
@@ -243,6 +252,47 @@ fn process_caps_both_streams_and_times_out_a_group_holding_pipes() {
     )
     .unwrap();
     assert_eq!((result.stdout, result.code), (b"1234".to_vec(), 7));
+}
+
+#[test]
+fn process_drains_large_concurrent_streams_and_handles_early_eof() {
+    let chunk = "a".repeat(32 * 1024);
+    let out = process::run(
+        Command::new("/bin/sh").args([
+            "-c",
+            &format!("printf '%s' '{chunk}'; printf '%s' '{chunk}' >&2"),
+        ]),
+        Duration::from_secs(5),
+        64 * 1024,
+    )
+    .unwrap();
+    assert_eq!(out.code, 0);
+    assert_eq!(out.stdout.len(), 32 * 1024);
+    assert_eq!(out.stderr.len(), 32 * 1024);
+
+    // Close stdout early while stderr keeps writing, exercising single-fd polling.
+    let single = process::run(
+        Command::new("/bin/sh").args(["-c", "printf out; exec 1>&-; sleep 0.05; printf err >&2"]),
+        Duration::from_secs(5),
+        1024,
+    )
+    .unwrap();
+    assert_eq!(
+        (single.code, single.stdout, single.stderr),
+        (0, b"out".to_vec(), b"err".to_vec())
+    );
+
+    // Close both pipes before exiting, exercising the post-EOF exit backoff path.
+    let closed = process::run(
+        Command::new("/bin/sh").args(["-c", "exec 1>&- 2>&-; sleep 0.05; exit 3"]),
+        Duration::from_secs(5),
+        1024,
+    )
+    .unwrap();
+    assert_eq!(
+        (closed.code, closed.stdout, closed.stderr),
+        (3, vec![], vec![])
+    );
 }
 
 #[test]

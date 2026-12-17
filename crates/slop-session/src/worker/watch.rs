@@ -9,7 +9,7 @@ use crate::{
 };
 use clap::ArgMatches;
 use serde_json::{Value, json};
-use slop_core::api::{lock::Lock, state};
+use slop_core::api::{lock::Lock, state, validate};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs, io,
@@ -41,7 +41,6 @@ fn workers(roster: &Value) -> Result<Vec<Member>, String> {
     let items: Vec<Member> =
         serde_json::from_value(roster["workers"].clone()).map_err(|_| "invalid watch roster")?;
     let mut keys = BTreeSet::new();
-    let uuid = regex::Regex::new("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$").unwrap();
     let t = now();
     if items.len() > LIMIT
         || items.iter().any(|w| {
@@ -51,7 +50,7 @@ fn workers(roster: &Value) -> Result<Vec<Member>, String> {
                 || !keys.insert((&w.host, &w.workspace))
                 || w.nudged > t
                 || w.since > t
-                || !w.session.is_empty() && !uuid.is_match(&w.session)
+                || !w.session.is_empty() && !validate::is_uuid_lower(&w.session)
         })
     {
         return Err("invalid watch member".into());

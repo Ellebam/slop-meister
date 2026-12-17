@@ -59,9 +59,13 @@ impl Device<'_> {
         Ok(())
     }
     fn keyboard(&self) -> Result<Option<i32>> {
+        static VISIBLE: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new("isVisible=(true|false)").unwrap());
+        static REGION: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+            Regex::new(r"touchable region=SkRegion\(\(-?\d+,(-?\d+),-?\d+,-?\d+\)\)").unwrap()
+        });
         let text = self.call(&["shell", "dumpsys", "window", "InputMethod"], b"")?;
-        let states = Regex::new("isVisible=(true|false)")
-            .unwrap()
+        let states = VISIBLE
             .find_iter(&text)
             .map(|s| s.as_str())
             .collect::<Vec<_>>();
@@ -70,9 +74,7 @@ impl Device<'_> {
             ["isVisible=true"] => {}
             _ => return Err(COVERED),
         }
-        let pattern =
-            Regex::new(r"touchable region=SkRegion\(\(-?\d+,(-?\d+),-?\d+,-?\d+\)\)").unwrap();
-        let mut areas = pattern.captures_iter(&text);
+        let mut areas = REGION.captures_iter(&text);
         let y = areas.next().ok_or(COVERED)?[1]
             .parse()
             .map_err(|_| COVERED)?;
@@ -90,15 +92,12 @@ pub(super) fn approve(
 ) -> Result<&'static str> {
     let adb = args.get_one::<String>("adb").map_or("adb", String::as_str);
     let host = args.get_one::<String>("host").map(String::as_str);
-    if !Regex::new(r"^(?:~/|/)?[a-zA-Z0-9_.][a-zA-Z0-9_./-]*$")
-        .unwrap()
-        .is_match(adb)
-        || host.is_some_and(|s| {
-            !Regex::new("^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
-                .unwrap()
-                .is_match(s)
-        })
-    {
+    static ADB: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^(?:~/|/)?[a-zA-Z0-9_.][a-zA-Z0-9_./-]*$").unwrap()
+    });
+    static HOST: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new("^[a-zA-Z0-9][a-zA-Z0-9._-]*$").unwrap());
+    if !ADB.is_match(adb) || host.is_some_and(|s| !HOST.is_match(s)) {
         return Err(DEVICE);
     }
     let device = Device { adb, host };

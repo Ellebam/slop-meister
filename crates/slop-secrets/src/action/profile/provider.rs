@@ -11,8 +11,12 @@ use std::{
     },
     path::Path,
     process::{Command, Stdio},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
+
+static SERVICE_TOKEN: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^ops_[A-Za-z0-9_-]+={0,2}$").unwrap());
 
 const OP: &str = if cfg!(target_os = "macos") {
     "/opt/homebrew/bin/op"
@@ -28,11 +32,7 @@ fn account(data: &Value) -> Result<Command> {
         .strip_prefix("OP_SERVICE_ACCOUNT_TOKEN=")
         .and_then(|v| v.strip_suffix('\n'))
         .ok_or(BAD)?;
-    if !regex::Regex::new(r"^ops_[A-Za-z0-9_-]+={0,2}$")
-        .unwrap()
-        .is_match(token)
-        || bytes.len() > 16384
-    {
+    if !SERVICE_TOKEN.is_match(token) || bytes.len() > 16384 {
         return Err(BAD);
     }
     let mut op = Command::new(OP);

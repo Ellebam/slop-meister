@@ -6,7 +6,15 @@ use std::{
     fs,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
+
+static GITHUB_REMOTE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"^(?:git@github\.com:|https://github\.com/)([A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*?)(?:\.git)?$",
+    )
+    .unwrap()
+});
 
 pub const CLAIM: &str = "agent:claimed";
 
@@ -40,8 +48,7 @@ impl Repo {
         let root = path.canonicalize().map_err(|_| "missing repository")?;
         let remote = git(&root, &["remote", "get-url", "--all", "origin"])
             .map_err(|_| "repository origin missing")?;
-        let re=regex::Regex::new(r"^(?:git@github\.com:|https://github\.com/)([A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*?)(?:\.git)?$").unwrap();
-        let name = re
+        let name = GITHUB_REMOTE
             .captures(&remote)
             .ok_or("one explicit GitHub repository required")?[1]
             .to_ascii_lowercase();

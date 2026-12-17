@@ -133,10 +133,7 @@ impl Context {
         }
     }
     fn task(&self, branch: &str, sha: &str, default: &str) -> Result<bool> {
-        if !Regex::new("^[a-f0-9]{40}([a-f0-9]{24})?$")
-            .unwrap()
-            .is_match(sha)
-        {
+        if !slop_core::api::validate::is_git_sha(sha) {
             return Err(INVALID);
         }
         if branch == default {

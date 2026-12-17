@@ -7,7 +7,15 @@ pub const COMMANDS: &[Command] = &[Command {
 
 use crate::repo::{Repo, Result, fail, usage};
 use regex::Regex;
-use std::path::{Path, PathBuf};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
+
+static LINKS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]|\[[^\]]*\]\(([^)]+)\)").unwrap());
+static NUMBERED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.+) \([1-9][0-9]*\)(\.[^.]+)$").unwrap());
 
 pub(crate) fn files(dir: &Path, all: &mut Vec<PathBuf>) -> Result<()> {
     for entry in dir.read_dir()? {
@@ -25,9 +33,12 @@ pub(crate) fn files(dir: &Path, all: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn strip(text: &str) -> String {
+fn strip(text: &str) -> Cow<'_, str> {
+    if !text.contains('`') && !text.contains("~~~") {
+        return Cow::Borrowed(text);
+    }
     let mut fence = None;
-    let mut clean = String::new();
+    let mut clean = String::with_capacity(text.len());
     for line in text.lines() {
         let start = line.trim_start();
         if start.starts_with("```") || start.starts_with("~~~") {
@@ -44,31 +55,61 @@ fn strip(text: &str) -> String {
             clean.push('\n');
         }
     }
-    clean
+    Cow::Owned(clean)
 }
-fn heading(text: &str, wanted: &str) -> bool {
-    strip(text)
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim_start();
-            let s = line.trim_start_matches('#');
-            (line.starts_with('#') && s.starts_with(' '))
-                .then(|| s.trim_matches([' ', '#']).to_lowercase())
-        })
-        .any(|name| {
-            name == wanted.to_lowercase()
-                || name
-                    .split_whitespace()
-                    .map(|s| {
-                        s.chars()
-                            .filter(|c| c.is_alphanumeric() || *c == '-')
-                            .collect::<String>()
-                    })
-                    .collect::<Vec<_>>()
-                    .join("-")
-                    == wanted.to_lowercase()
-        })
+
+fn extract_headings(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for line in strip(text).lines() {
+        let line = line.trim_start();
+        let s = line.trim_start_matches('#');
+        if line.starts_with('#') && s.starts_with(' ') {
+            let name = s.trim_matches([' ', '#']).to_lowercase();
+            let slug = name
+                .split_whitespace()
+                .map(|w| {
+                    w.chars()
+                        .filter(|c| c.is_alphanumeric() || *c == '-')
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("-");
+            out.insert(name);
+            out.insert(slug);
+        }
+    }
+    out
 }
+
+fn resolve_candidate(
+    base: &Path,
+    rel: &str,
+    root: &Path,
+    known: &HashSet<&Path>,
+    canon_cache: &mut HashMap<PathBuf, Option<PathBuf>>,
+) -> Option<PathBuf> {
+    let candidate = base.join(rel);
+    // `root` is canonical and `known` holds only real non-symlink files walked from `root`,
+    // so a purely normal relative path with no trailing slash hits `known` iff canonicalize() would.
+    if !rel.is_empty()
+        && !rel.ends_with('/')
+        && Path::new(rel)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        && known.contains(candidate.as_path())
+    {
+        return Some(candidate);
+    }
+    canon_cache
+        .entry(candidate)
+        .or_insert_with_key(|c| {
+            c.canonicalize()
+                .ok()
+                .filter(|p| p.starts_with(root) && p.is_file())
+        })
+        .clone()
+}
+
 pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
     let root = r.root.canonicalize()?;
     let (area, shallow) = match args {
@@ -91,8 +132,17 @@ pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
     let mut all = Vec::new();
     files(&root, &mut all)?;
     all.sort();
-    let links = Regex::new(r"\[\[([^\]]+)\]\]|\[[^\]]*\]\(([^)]+)\)").unwrap();
-    let numbered = Regex::new(r"^(.+) \([1-9][0-9]*\)(\.[^.]+)$").unwrap();
+    let known: HashSet<&Path> = all.iter().map(PathBuf::as_path).collect();
+    let mut by_name: HashMap<String, (usize, &Path)> = HashMap::with_capacity(all.len());
+    for (idx, p) in all.iter().enumerate() {
+        if let Some(name) = p.file_name() {
+            by_name
+                .entry(name.to_string_lossy().to_ascii_lowercase())
+                .or_insert((idx, p.as_path()));
+        }
+    }
+    let mut canon_cache: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut headings: HashMap<PathBuf, Option<HashSet<String>>> = HashMap::new();
     let mut problems = Vec::new();
     for note in &all {
         if !note.starts_with(&area) || shallow && note.parent() != Some(&area) {
@@ -101,7 +151,7 @@ pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
         let name = note.file_name().unwrap().to_string_lossy();
         let label = note.strip_prefix(&root).unwrap().display();
         if name.contains(".sync-conflict-")
-            || numbered
+            || NUMBERED
                 .captures(&name)
                 .is_some_and(|m| note.with_file_name(format!("{}{}", &m[1], &m[2])).is_file())
         {
@@ -110,10 +160,12 @@ pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
         if !name.ends_with(".md") {
             continue;
         }
-        let text = strip(&crate::drive::read(note, 16 * 1024 * 1024)?);
-        for cap in links.captures_iter(&text) {
+        let raw = crate::drive::read(note, 16 * 1024 * 1024)?;
+        let text = strip(&raw);
+        let note_dir = note.parent().unwrap();
+        for cap in LINKS.captures_iter(&text) {
             let wiki = cap.get(1).is_some();
-            let dest = cap
+            let raw_dest = cap
                 .get(1)
                 .or_else(|| cap.get(2))
                 .unwrap()
@@ -122,8 +174,12 @@ pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
                 .next()
                 .unwrap()
                 .trim_end_matches('\\')
-                .trim()
-                .replace("%20", " ");
+                .trim();
+            let dest: Cow<'_, str> = if raw_dest.contains("%20") {
+                Cow::Owned(raw_dest.replace("%20", " "))
+            } else {
+                Cow::Borrowed(raw_dest)
+            };
             if !wiki && dest.contains(':') {
                 continue;
             }
@@ -133,34 +189,45 @@ pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
             } else {
                 None
             };
-            for base in [note.parent().unwrap(), &root] {
-                for candidate in [base.join(file), base.join(format!("{file}.md"))] {
-                    if found.is_none()
-                        && let Ok(p) = candidate.canonicalize()
-                        && p.starts_with(&root)
-                        && p.is_file()
-                    {
-                        found = Some(p)
+            if found.is_none() {
+                let with_md = format!("{file}.md");
+                'search: for base in [note_dir, root.as_path()] {
+                    for rel in [file, with_md.as_str()] {
+                        if let Some(p) =
+                            resolve_candidate(base, rel, &root, &known, &mut canon_cache)
+                        {
+                            found = Some(p);
+                            break 'search;
+                        }
                     }
                 }
             }
             if found.is_none() && wiki && !file.contains('/') {
-                found = all
-                    .iter()
-                    .find(|p| {
-                        p.file_name().is_some_and(|s| {
-                            s.eq_ignore_ascii_case(file)
-                                || s.to_string_lossy()
-                                    .eq_ignore_ascii_case(&format!("{file}.md"))
-                        })
-                    })
-                    .cloned();
+                let lower = file.to_ascii_lowercase();
+                let exact = by_name.get(&lower);
+                let md = by_name.get(&format!("{lower}.md"));
+                found = match (exact, md) {
+                    (Some(&(i, p)), Some(&(j, q))) => {
+                        Some(if i <= j { p } else { q }.to_path_buf())
+                    }
+                    (Some(&(_, p)), None) | (None, Some(&(_, p))) => Some(p.to_path_buf()),
+                    (None, None) => None,
+                };
             }
-            if found.is_none_or(|p| {
-                !part.is_empty()
-                    && p.extension().is_some_and(|s| s == "md")
-                    && !crate::drive::read(&p, 16 * 1024 * 1024).is_ok_and(|s| heading(&s, part))
-            }) {
+            let unresolved = match found {
+                None => true,
+                Some(p) if !part.is_empty() && p.extension().is_some_and(|s| s == "md") => {
+                    let wanted = part.to_lowercase();
+                    let set = headings.entry(p.clone()).or_insert_with(|| {
+                        crate::drive::read(&p, 16 * 1024 * 1024)
+                            .ok()
+                            .map(|s| extract_headings(&s))
+                    });
+                    !set.as_ref().is_some_and(|s| s.contains(&wanted))
+                }
+                Some(_) => false,
+            };
+            if unresolved {
                 problems.push(format!("{label}: unresolved link {dest}"));
             }
         }

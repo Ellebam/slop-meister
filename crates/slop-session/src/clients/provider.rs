@@ -5,7 +5,13 @@ use std::{
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
+    sync::LazyLock,
 };
+
+static PARTS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?(?:\*/|\z)"#).unwrap());
+static REFERENCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}").unwrap());
 const STASH: &str = "SLOPMEISTER_OPENCODE_REFERENCES";
 type References = BTreeMap<String, String>;
 
@@ -20,8 +26,8 @@ fn names(home: &Path) -> Result<BTreeSet<String>, String> {
             .join("opencode");
         vec![dir.join("opencode.json"), dir.join("opencode.jsonc")]
     };
-    let parts = Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?(?:\*/|\z)"#).unwrap();
-    let reference = Regex::new(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}").unwrap();
+    let parts = &*PARTS;
+    let reference = &*REFERENCE;
     let mut names = BTreeSet::new();
     for file in files {
         if !file

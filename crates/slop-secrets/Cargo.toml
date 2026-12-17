@@ -13,6 +13,5 @@ serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
 rustix = { workspace = true, features = ["net"] }
-sha2.workspace = true
 tempfile.workspace = true
 toml.workspace = true

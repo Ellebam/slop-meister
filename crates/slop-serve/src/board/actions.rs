@@ -1,15 +1,34 @@
 use super::{Result, field, post::text};
+use regex::Regex;
 use serde_json::{Value, json};
+use slop_core::api::{hex, validate};
+use std::sync::LazyLock;
+
+static BRANCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\z").unwrap());
+static REPOSITORY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\A[a-z0-9][a-z0-9.-]{0,252}(?::[0-9]{1,5})?(?:/[A-Za-z0-9_.-]{1,100}){2,20}\z")
+        .unwrap()
+});
+static REMOTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\A(?:(?:https://|ssh://[A-Za-z0-9._-]{1,64}@)[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[A-Za-z0-9._~/-]{1,400}|[A-Za-z0-9._-]{1,64}@[a-z0-9.-]{1,253}:[A-Za-z0-9._~/-]{1,400})\z").unwrap()
+});
+static UPDATED_AT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z\z")
+        .unwrap()
+});
 
 pub(crate) fn valid(s: &str, pattern: &str) -> bool {
-    regex::Regex::new(&format!(r"\A(?:{pattern})\z"))
+    Regex::new(&format!(r"\A(?:{pattern})\z"))
         .unwrap()
         .is_match(s)
 }
 pub(crate) fn owner(run: &str, env: &str) -> Result<()> {
-    if !valid(run, "run_[0-9a-f]{6,40}|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-        || (!env.is_empty() && !valid(env, "[a-z0-9][a-z0-9-]{0,31}"))
-    {
+    let valid_run = run
+        .strip_prefix("run_")
+        .is_some_and(|s| (6..=40).contains(&s.len()) && hex::is_lower_hex(s, s.len()))
+        || validate::is_bot(run);
+    if !valid_run || (!env.is_empty() && !validate::is_slug(env, 32)) {
         return Err("invalid owner".into());
     }
     Ok(())
@@ -33,9 +52,9 @@ fn target(key: &str, value: &Value) -> bool {
         return false;
     };
     match key {
-        "head" | "base" | "tree" => valid(s, "[a-f0-9]{40}|[a-f0-9]{64}"),
+        "head" | "base" | "tree" => validate::is_git_sha(s),
         "branch" => {
-            valid(s, "[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
+            BRANCH.is_match(s)
                 && !s.contains("..")
                 && !s.contains("//")
                 && !s.ends_with(".lock")
@@ -48,20 +67,9 @@ fn target(key: &str, value: &Value) -> bool {
                 && !s[1..].split('/').any(|p| matches!(p, "" | "." | ".."))
         }
         "forge" => matches!(s, "github" | "gitlab"),
-        "repository" => {
-            valid(
-                s,
-                "[a-z0-9][a-z0-9.-]{0,252}(?::[0-9]{1,5})?(?:/[A-Za-z0-9_.-]{1,100}){2,20}",
-            ) && !s.split('/').any(|x| matches!(x, "." | ".."))
-        }
-        "remote" => valid(
-            s,
-            "(?:https://|ssh://[A-Za-z0-9._-]{1,64}@)[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[A-Za-z0-9._~/-]{1,400}|[A-Za-z0-9._-]{1,64}@[a-z0-9.-]{1,253}:[A-Za-z0-9._~/-]{1,400}",
-        ),
-        "updated_at" => valid(
-            s,
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z",
-        ),
+        "repository" => REPOSITORY.is_match(s) && !s.split('/').any(|x| matches!(x, "." | "..")),
+        "remote" => REMOTE.is_match(s),
+        "updated_at" => UPDATED_AT.is_match(s),
         "title" => line(s, 256),
         _ => false,
     }
