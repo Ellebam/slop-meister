@@ -186,7 +186,11 @@ job = "job.md"
         cli('install','--diff')
         cli('install')
         assert (home/'.codex/AGENTS.md').read_bytes() == (dist/'codex/AGENTS.md').read_bytes()
-        assert (home/'.codex/rules/permissions.rules').read_bytes() == (dist/rules).read_bytes()
+        # Home gets the overlay denials. Launched sessions get the full policy below.
+        denials = b''.join(line for line in (dist/rules).read_bytes().splitlines(keepends=True)
+                           if b'], decision="forbidden",' in line)
+        assert b'"fixture", "blocked"' in denials
+        assert (home/'.codex/rules/permissions.rules').read_bytes() == denials
         assert (bot/'SOUL.md').read_bytes() == (dist/'orca/bots/Example/SOUL.md').read_bytes()
         assert (bot/'skills/sample').resolve() == skill.parent.resolve()
         assert (stage/'src/permissions.toml').read_bytes() == Path('src/permissions.toml').read_bytes()
