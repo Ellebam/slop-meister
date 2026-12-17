@@ -60,11 +60,10 @@ pub(super) async fn route(req: Request<Incoming>, cfg: &Config, viewer: &RefCell
         .or_insert("no-store".parse().unwrap());
     h.insert("referrer-policy", "no-referrer".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
-    h.insert(
-        "cross-origin-resource-policy",
-        "same-origin".parse().unwrap(),
-    );
-    h.insert("content-security-policy", cfg.policy.parse().unwrap());
+    h.entry("cross-origin-resource-policy")
+        .or_insert("same-origin".parse().unwrap());
+    h.entry("content-security-policy")
+        .or_insert_with(|| cfg.policy.parse().unwrap());
     res
 }
 
@@ -73,6 +72,28 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
     let control = matches!(path, "/api/sender-commands" | "/api/sender-result");
     if !cfg.allows(&req, control).unwrap_or(false) {
         return fail(403);
+    }
+    if req.method() == "GET"
+        && req.uri().query().is_none()
+        && let Some((kind, bytes)) = crate::board::dil::asset(path)
+    {
+        let mut res = reply(200, kind, Bytes::from_static(bytes));
+        if path == crate::board::dil::RENDERER {
+            res.headers_mut()
+                .insert("content-encoding", "gzip".parse().unwrap());
+            res.headers_mut().insert(
+                "cross-origin-resource-policy",
+                "cross-origin".parse().unwrap(),
+            );
+        } else if path == "/dil/frame.html" {
+            res.headers_mut().insert(
+                "content-security-policy",
+                crate::board::dil::FRAME_POLICY.parse().unwrap(),
+            );
+        }
+        res.headers_mut()
+            .insert("cache-control", "no-cache".parse().unwrap());
+        return res;
     }
     let params: Vec<(String, String)> =
         serde_urlencoded::from_str(req.uri().query().unwrap_or("")).unwrap_or_default();

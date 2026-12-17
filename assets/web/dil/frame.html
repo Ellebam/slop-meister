@@ -1,0 +1,2447 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Xt0pRnTB/zRR9nitv9aLbBhYgm1zkM3lyfkzJ3hFNto=' 'strict-dynamic'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<style>/*! tailwindcss v4.3.3 | MIT License | https://tailwindcss.com */
+@layer properties;
+.dil-scope, .dil-scope {
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New',
+    monospace;
+  --color-white: #fff;
+  --spacing: 0.25rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: calc(1 / 0.75);
+  --text-sm: 0.875rem;
+  --text-sm--line-height: calc(1.25 / 0.875);
+  --text-base: 1rem;
+  --text-base--line-height: calc(1.5 / 1);
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --animate-pulse: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --aspect-video: 16 / 9;
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  --color-border: var(--border);
+}
+:where(.dil-scope) .\@container\/card-header {
+  container-type: inline-size;
+  container-name: card-header;
+}
+:where(.dil-scope) .collapse {
+  visibility: collapse;
+}
+:where(.dil-scope) .visible {
+  visibility: visible;
+}
+:where(.dil-scope) .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-width: 0;
+}
+:where(.dil-scope) .absolute {
+  position: absolute;
+}
+:where(.dil-scope) .fixed {
+  position: fixed;
+}
+:where(.dil-scope) .relative {
+  position: relative;
+}
+:where(.dil-scope) .static {
+  position: static;
+}
+:where(.dil-scope) .-top-12 {
+  top: calc(var(--spacing) * -12);
+}
+:where(.dil-scope) .top-1 {
+  top: var(--spacing);
+}
+:where(.dil-scope) .top-1\/2 {
+  top: calc(1 / 2 * 100%);
+}
+:where(.dil-scope) .-right-12 {
+  right: calc(var(--spacing) * -12);
+}
+:where(.dil-scope) .right-1 {
+  right: var(--spacing);
+}
+:where(.dil-scope) .right-2 {
+  right: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .-bottom-12 {
+  bottom: calc(var(--spacing) * -12);
+}
+:where(.dil-scope) .-left-12 {
+  left: calc(var(--spacing) * -12);
+}
+:where(.dil-scope) .left-1\/2 {
+  left: calc(1 / 2 * 100%);
+}
+:where(.dil-scope) .left-2 {
+  left: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .isolate {
+  isolation: isolate;
+}
+:where(.dil-scope) .z-50 {
+  z-index: 50;
+}
+:where(.dil-scope) .col-start-2 {
+  grid-column-start: 2;
+}
+:where(.dil-scope) .row-span-2 {
+  grid-row: span 2 / span 2;
+}
+:where(.dil-scope) .row-start-1 {
+  grid-row-start: 1;
+}
+:where(.dil-scope) .container {
+  width: 100%;
+  @media (width >= 40rem) {
+    max-width: 40rem;
+  }
+  @media (width >= 48rem) {
+    max-width: 48rem;
+  }
+  @media (width >= 64rem) {
+    max-width: 64rem;
+  }
+  @media (width >= 80rem) {
+    max-width: 80rem;
+  }
+  @media (width >= 96rem) {
+    max-width: 96rem;
+  }
+}
+:where(.dil-scope) .-mt-4 {
+  margin-top: calc(var(--spacing) * -4);
+}
+:where(.dil-scope) .mt-2 {
+  margin-top: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .mt-4 {
+  margin-top: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .mb-1 {
+  margin-bottom: var(--spacing);
+}
+:where(.dil-scope) .mb-2 {
+  margin-bottom: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .mb-4 {
+  margin-bottom: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .-ml-4 {
+  margin-left: calc(var(--spacing) * -4);
+}
+:where(.dil-scope) .\!inline {
+  display: inline !important;
+}
+:where(.dil-scope) .\!table {
+  display: table !important;
+}
+:where(.dil-scope) .block {
+  display: block;
+}
+:where(.dil-scope) .contents {
+  display: contents;
+}
+:where(.dil-scope) .flex {
+  display: flex;
+}
+:where(.dil-scope) .grid {
+  display: grid;
+}
+:where(.dil-scope) .hidden {
+  display: none;
+}
+:where(.dil-scope) .inline {
+  display: inline;
+}
+:where(.dil-scope) .inline-block {
+  display: inline-block;
+}
+:where(.dil-scope) .inline-flex {
+  display: inline-flex;
+}
+:where(.dil-scope) .table {
+  display: table;
+}
+:where(.dil-scope) .table-caption {
+  display: table-caption;
+}
+:where(.dil-scope) .table-cell {
+  display: table-cell;
+}
+:where(.dil-scope) .table-row {
+  display: table-row;
+}
+:where(.dil-scope) .aspect-square {
+  aspect-ratio: 1 / 1;
+}
+:where(.dil-scope) .aspect-video {
+  aspect-ratio: var(--aspect-video);
+}
+:where(.dil-scope) .size-2 {
+  width: calc(var(--spacing) * 2);
+  height: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .size-3\.5 {
+  width: calc(var(--spacing) * 3.5);
+  height: calc(var(--spacing) * 3.5);
+}
+:where(.dil-scope) .size-4 {
+  width: calc(var(--spacing) * 4);
+  height: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .size-6 {
+  width: calc(var(--spacing) * 6);
+  height: calc(var(--spacing) * 6);
+}
+:where(.dil-scope) .size-8 {
+  width: calc(var(--spacing) * 8);
+  height: calc(var(--spacing) * 8);
+}
+:where(.dil-scope) .size-9 {
+  width: calc(var(--spacing) * 9);
+  height: calc(var(--spacing) * 9);
+}
+:where(.dil-scope) .size-10 {
+  width: calc(var(--spacing) * 10);
+  height: calc(var(--spacing) * 10);
+}
+:where(.dil-scope) .h-2\.5 {
+  height: calc(var(--spacing) * 2.5);
+}
+:where(.dil-scope) .h-6 {
+  height: calc(var(--spacing) * 6);
+}
+:where(.dil-scope) .h-8 {
+  height: calc(var(--spacing) * 8);
+}
+:where(.dil-scope) .h-9 {
+  height: calc(var(--spacing) * 9);
+}
+:where(.dil-scope) .h-10 {
+  height: calc(var(--spacing) * 10);
+}
+:where(.dil-scope) .h-full {
+  height: 100%;
+}
+:where(.dil-scope) .min-h-8 {
+  min-height: calc(var(--spacing) * 8);
+}
+:where(.dil-scope) .w-2\.5 {
+  width: calc(var(--spacing) * 2.5);
+}
+:where(.dil-scope) .w-72 {
+  width: calc(var(--spacing) * 72);
+}
+:where(.dil-scope) .w-auto {
+  width: auto;
+}
+:where(.dil-scope) .w-fit {
+  width: fit-content;
+}
+:where(.dil-scope) .w-full {
+  width: 100%;
+}
+:where(.dil-scope) .max-w-\[calc\(100vw-2rem\)\] {
+  max-width: calc(100vw - 2rem);
+}
+:where(.dil-scope) .max-w-full {
+  max-width: 100%;
+}
+:where(.dil-scope) .min-w-0 {
+  min-width: 0px;
+}
+:where(.dil-scope) .min-w-8 {
+  min-width: calc(var(--spacing) * 8);
+}
+:where(.dil-scope) .min-w-9 {
+  min-width: calc(var(--spacing) * 9);
+}
+:where(.dil-scope) .min-w-10 {
+  min-width: calc(var(--spacing) * 10);
+}
+:where(.dil-scope) .min-w-\[8rem\] {
+  min-width: 8rem;
+}
+:where(.dil-scope) .flex-1 {
+  flex: 1;
+}
+:where(.dil-scope) .shrink {
+  flex-shrink: 1;
+}
+:where(.dil-scope) .shrink-0 {
+  flex-shrink: 0;
+}
+:where(.dil-scope) .grow {
+  flex-grow: 1;
+}
+:where(.dil-scope) .grow-0 {
+  flex-grow: 0;
+}
+:where(.dil-scope) .basis-4\/5 {
+  flex-basis: calc(4 / 5 * 100%);
+}
+:where(.dil-scope) .basis-full {
+  flex-basis: 100%;
+}
+:where(.dil-scope) .caption-bottom {
+  caption-side: bottom;
+}
+:where(.dil-scope) .origin-\(--radix-popover-content-transform-origin\) {
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+:where(.dil-scope) .-translate-x-1\/2 {
+  --tw-translate-x: calc(calc(1 / 2 * 100%) * -1);
+  translate: var(--tw-translate-x) var(--tw-translate-y);
+}
+:where(.dil-scope) .-translate-y-1\/2 {
+  --tw-translate-y: calc(calc(1 / 2 * 100%) * -1);
+  translate: var(--tw-translate-x) var(--tw-translate-y);
+}
+:where(.dil-scope) .rotate-90 {
+  rotate: 90deg;
+}
+:where(.dil-scope) .transform {
+  transform: var(--tw-rotate-x,) var(--tw-rotate-y,) var(--tw-rotate-z,) var(--tw-skew-x,) var(--tw-skew-y,);
+}
+:where(.dil-scope) .animate-pulse {
+  animation: var(--animate-pulse);
+}
+:where(.dil-scope) .cursor-default {
+  cursor: default;
+}
+:where(.dil-scope) .cursor-pointer {
+  cursor: pointer;
+}
+:where(.dil-scope) .touch-none {
+  touch-action: none;
+}
+:where(.dil-scope) .resize {
+  resize: both;
+}
+:where(.dil-scope) .auto-rows-min {
+  grid-auto-rows: min-content;
+}
+:where(.dil-scope) .grid-rows-\[auto_auto\] {
+  grid-template-rows: auto auto;
+}
+:where(.dil-scope) .flex-col {
+  flex-direction: column;
+}
+:where(.dil-scope) .flex-wrap {
+  flex-wrap: wrap;
+}
+:where(.dil-scope) .place-content-center {
+  place-content: center;
+}
+:where(.dil-scope) .items-center {
+  align-items: center;
+}
+:where(.dil-scope) .items-start {
+  align-items: flex-start;
+}
+:where(.dil-scope) .justify-between {
+  justify-content: space-between;
+}
+:where(.dil-scope) .justify-center {
+  justify-content: center;
+}
+:where(.dil-scope) .gap-1 {
+  gap: var(--spacing);
+}
+:where(.dil-scope) .gap-1\.5 {
+  gap: calc(var(--spacing) * 1.5);
+}
+:where(.dil-scope) .gap-2 {
+  gap: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .gap-3 {
+  gap: calc(var(--spacing) * 3);
+}
+:where(.dil-scope) .gap-4 {
+  gap: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .gap-6 {
+  gap: calc(var(--spacing) * 6);
+}
+:where(.dil-scope) .gap-\[--spacing\(var\(--gap\)\)\] {
+  gap: calc(var(--spacing) * var(--gap));
+}
+:where(.dil-scope) .self-start {
+  align-self: flex-start;
+}
+:where(.dil-scope) .justify-self-end {
+  justify-self: flex-end;
+}
+:where(.dil-scope) .overflow-hidden {
+  overflow: hidden;
+}
+:where(.dil-scope) .overflow-x-auto {
+  overflow-x: auto;
+}
+:where(.dil-scope) .rounded {
+  border-radius: 0.25rem;
+}
+:where(.dil-scope) .rounded-\[2px\] {
+  border-radius: 2px;
+}
+:where(.dil-scope) .rounded-\[4px\] {
+  border-radius: 4px;
+}
+:where(.dil-scope) .rounded-full {
+  border-radius: calc(infinity * 1px);
+}
+:where(.dil-scope) .rounded-lg {
+  border-radius: var(--radius);
+}
+:where(.dil-scope) .rounded-md {
+  border-radius: calc(var(--radius) - 2px);
+}
+:where(.dil-scope) .rounded-sm {
+  border-radius: calc(var(--radius) - 4px);
+}
+:where(.dil-scope) .rounded-xl {
+  border-radius: calc(var(--radius) + 4px);
+}
+:where(.dil-scope) .border {
+  border-style: var(--tw-border-style);
+  border-width: 1px;
+}
+:where(.dil-scope) .border-t {
+  border-top-style: var(--tw-border-style);
+  border-top-width: 1px;
+}
+:where(.dil-scope) .border-b {
+  border-bottom-style: var(--tw-border-style);
+  border-bottom-width: 1px;
+}
+:where(.dil-scope) .border-\(--color-border\) {
+  border-color: var(--color-border);
+}
+:where(.dil-scope) .border-border {
+  border-color: var(--border);
+}
+:where(.dil-scope) .border-border\/50 {
+  border-color: var(--border);
+  @supports (color: color-mix(in lab, red, red)) {
+    border-color: color-mix(in oklab, var(--border) 50%, transparent);
+  }
+}
+:where(.dil-scope) .border-destructive\/30 {
+  border-color: var(--destructive);
+  @supports (color: color-mix(in lab, red, red)) {
+    border-color: color-mix(in oklab, var(--destructive) 30%, transparent);
+  }
+}
+:where(.dil-scope) .border-input {
+  border-color: var(--input);
+}
+:where(.dil-scope) .border-primary {
+  border-color: var(--primary);
+}
+:where(.dil-scope) .border-transparent {
+  border-color: transparent;
+}
+:where(.dil-scope) .bg-\(--color-bg\) {
+  background-color: var(--color-bg);
+}
+:where(.dil-scope) .bg-accent {
+  background-color: var(--accent);
+}
+:where(.dil-scope) .bg-background {
+  background-color: var(--background);
+}
+:where(.dil-scope) .bg-border {
+  background-color: var(--border);
+}
+:where(.dil-scope) .bg-card {
+  background-color: var(--card);
+}
+:where(.dil-scope) .bg-destructive {
+  background-color: var(--destructive);
+}
+:where(.dil-scope) .bg-muted {
+  background-color: var(--muted);
+}
+:where(.dil-scope) .bg-muted\/50 {
+  background-color: var(--muted);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--muted) 50%, transparent);
+  }
+}
+:where(.dil-scope) .bg-popover {
+  background-color: var(--popover);
+}
+:where(.dil-scope) .bg-primary {
+  background-color: var(--primary);
+}
+:where(.dil-scope) .bg-secondary {
+  background-color: var(--secondary);
+}
+:where(.dil-scope) .bg-transparent {
+  background-color: transparent;
+}
+:where(.dil-scope) .bg-white {
+  background-color: var(--color-white);
+}
+:where(.dil-scope) .fill-primary {
+  fill: var(--primary);
+}
+:where(.dil-scope) .object-contain {
+  object-fit: contain;
+}
+:where(.dil-scope) .object-cover {
+  object-fit: cover;
+}
+:where(.dil-scope) .p-1 {
+  padding: var(--spacing);
+}
+:where(.dil-scope) .p-2 {
+  padding: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .p-3 {
+  padding: calc(var(--spacing) * 3);
+}
+:where(.dil-scope) .p-4 {
+  padding: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .px-1\.5 {
+  padding-inline: calc(var(--spacing) * 1.5);
+}
+:where(.dil-scope) .px-2 {
+  padding-inline: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .px-2\.5 {
+  padding-inline: calc(var(--spacing) * 2.5);
+}
+:where(.dil-scope) .px-3 {
+  padding-inline: calc(var(--spacing) * 3);
+}
+:where(.dil-scope) .px-4 {
+  padding-inline: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .px-6 {
+  padding-inline: calc(var(--spacing) * 6);
+}
+:where(.dil-scope) .py-0\.5 {
+  padding-block: calc(var(--spacing) * 0.5);
+}
+:where(.dil-scope) .py-1 {
+  padding-block: var(--spacing);
+}
+:where(.dil-scope) .py-1\.5 {
+  padding-block: calc(var(--spacing) * 1.5);
+}
+:where(.dil-scope) .py-2 {
+  padding-block: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .py-3 {
+  padding-block: calc(var(--spacing) * 3);
+}
+:where(.dil-scope) .py-6 {
+  padding-block: calc(var(--spacing) * 6);
+}
+:where(.dil-scope) .pt-4 {
+  padding-top: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .pr-2 {
+  padding-right: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .pl-4 {
+  padding-left: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .pl-8 {
+  padding-left: calc(var(--spacing) * 8);
+}
+:where(.dil-scope) .text-left {
+  text-align: left;
+}
+:where(.dil-scope) .align-middle {
+  vertical-align: middle;
+}
+:where(.dil-scope) .font-mono {
+  font-family: var(--font-mono);
+}
+:where(.dil-scope) .text-base {
+  font-size: var(--text-base);
+  line-height: var(--tw-leading, var(--text-base--line-height));
+}
+:where(.dil-scope) .text-sm {
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
+:where(.dil-scope) .text-xs {
+  font-size: var(--text-xs);
+  line-height: var(--tw-leading, var(--text-xs--line-height));
+}
+:where(.dil-scope) .leading-none {
+  --tw-leading: 1;
+  line-height: 1;
+}
+:where(.dil-scope) .font-medium {
+  --tw-font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-medium);
+}
+:where(.dil-scope) .font-semibold {
+  --tw-font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-semibold);
+}
+:where(.dil-scope) .whitespace-nowrap {
+  white-space: nowrap;
+}
+:where(.dil-scope) .text-card-foreground {
+  color: var(--card-foreground);
+}
+:where(.dil-scope) .text-current {
+  color: currentcolor;
+}
+:where(.dil-scope) .text-destructive {
+  color: var(--destructive);
+}
+:where(.dil-scope) .text-foreground {
+  color: var(--foreground);
+}
+:where(.dil-scope) .text-muted-foreground {
+  color: var(--muted-foreground);
+}
+:where(.dil-scope) .text-popover-foreground {
+  color: var(--popover-foreground);
+}
+:where(.dil-scope) .text-primary {
+  color: var(--primary);
+}
+:where(.dil-scope) .text-primary-foreground {
+  color: var(--primary-foreground);
+}
+:where(.dil-scope) .text-secondary-foreground {
+  color: var(--secondary-foreground);
+}
+:where(.dil-scope) .text-white {
+  color: var(--color-white);
+}
+:where(.dil-scope) .lowercase {
+  text-transform: lowercase;
+}
+:where(.dil-scope) .tabular-nums {
+  --tw-numeric-spacing: tabular-nums;
+  font-variant-numeric: var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,);
+}
+:where(.dil-scope) .line-through {
+  text-decoration-line: line-through;
+}
+:where(.dil-scope) .underline {
+  text-decoration-line: underline;
+}
+:where(.dil-scope) .underline-offset-4 {
+  text-underline-offset: 4px;
+}
+:where(.dil-scope) .shadow {
+  --tw-shadow: 0 1px 3px 0 var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 1px 2px -1px var(--tw-shadow-color, rgb(0 0 0 / 0.1));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .shadow-md {
+  --tw-shadow: 0 4px 6px -1px var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 2px 4px -2px var(--tw-shadow-color, rgb(0 0 0 / 0.1));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .shadow-sm {
+  --tw-shadow: 0 1px 3px 0 var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 1px 2px -1px var(--tw-shadow-color, rgb(0 0 0 / 0.1));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .shadow-xl {
+  --tw-shadow: 0 20px 25px -5px var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 8px 10px -6px var(--tw-shadow-color, rgb(0 0 0 / 0.1));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .shadow-xs {
+  --tw-shadow: 0 1px 2px 0 var(--tw-shadow-color, rgb(0 0 0 / 0.05));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .ring {
+  --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .ring-ring\/50 {
+  --tw-ring-color: var(--ring);
+  @supports (color: color-mix(in lab, red, red)) {
+    --tw-ring-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+}
+:where(.dil-scope) .outline-hidden {
+  --tw-outline-style: none;
+  outline-style: none;
+  @media (forced-colors: active) {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+}
+:where(.dil-scope) .outline {
+  outline-style: var(--tw-outline-style);
+  outline-width: 1px;
+}
+:where(.dil-scope) .blur {
+  --tw-blur: blur(8px);
+  filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,);
+}
+:where(.dil-scope) .filter {
+  filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,);
+}
+:where(.dil-scope) .transition-\[color\,box-shadow\] {
+  transition-property: color,box-shadow;
+  transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--tw-duration, var(--default-transition-duration));
+}
+:where(.dil-scope) .transition-all {
+  transition-property: all;
+  transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--tw-duration, var(--default-transition-duration));
+}
+:where(.dil-scope) .transition-colors {
+  transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to;
+  transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--tw-duration, var(--default-transition-duration));
+}
+:where(.dil-scope) .transition-shadow {
+  transition-property: box-shadow;
+  transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--tw-duration, var(--default-transition-duration));
+}
+:where(.dil-scope) .transition-none {
+  transition-property: none;
+}
+:where(.dil-scope) .ease-out {
+  --tw-ease: var(--ease-out);
+  transition-timing-function: var(--ease-out);
+}
+:where(.dil-scope) .outline-none {
+  --tw-outline-style: none;
+  outline-style: none;
+}
+:where(.dil-scope) .select-none {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(.dil-scope) .selection\:bg-primary ::selection {
+  background-color: var(--primary);
+}
+:where(.dil-scope) .selection\:bg-primary::selection {
+  background-color: var(--primary);
+}
+:where(.dil-scope) .selection\:text-primary-foreground ::selection {
+  color: var(--primary-foreground);
+}
+:where(.dil-scope) .selection\:text-primary-foreground::selection {
+  color: var(--primary-foreground);
+}
+:where(.dil-scope) .file\:inline-flex::file-selector-button {
+  display: inline-flex;
+}
+:where(.dil-scope) .file\:h-7::file-selector-button {
+  height: calc(var(--spacing) * 7);
+}
+:where(.dil-scope) .file\:border-0::file-selector-button {
+  border-style: var(--tw-border-style);
+  border-width: 0px;
+}
+:where(.dil-scope) .file\:bg-transparent::file-selector-button {
+  background-color: transparent;
+}
+:where(.dil-scope) .file\:text-sm::file-selector-button {
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
+:where(.dil-scope) .file\:font-medium::file-selector-button {
+  --tw-font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-medium);
+}
+:where(.dil-scope) .file\:text-foreground::file-selector-button {
+  color: var(--foreground);
+}
+:where(.dil-scope) .placeholder\:text-muted-foreground::placeholder {
+  color: var(--muted-foreground);
+}
+@media (hover: hover) {
+  :where(.dil-scope) .hover\:bg-accent:hover {
+    background-color: var(--accent);
+  }
+  :where(.dil-scope) .hover\:bg-destructive\/90:hover {
+    background-color: var(--destructive);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    :where(.dil-scope) .hover\:bg-destructive\/90:hover {
+      background-color: color-mix(in oklab, var(--destructive) 90%, transparent);
+    }
+  }
+  :where(.dil-scope) .hover\:bg-muted:hover {
+    background-color: var(--muted);
+  }
+  :where(.dil-scope) .hover\:bg-muted\/50:hover {
+    background-color: var(--muted);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    :where(.dil-scope) .hover\:bg-muted\/50:hover {
+      background-color: color-mix(in oklab, var(--muted) 50%, transparent);
+    }
+  }
+  :where(.dil-scope) .hover\:bg-primary\/90:hover {
+    background-color: var(--primary);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    :where(.dil-scope) .hover\:bg-primary\/90:hover {
+      background-color: color-mix(in oklab, var(--primary) 90%, transparent);
+    }
+  }
+  :where(.dil-scope) .hover\:bg-secondary:hover {
+    background-color: var(--secondary);
+  }
+  :where(.dil-scope) .hover\:bg-secondary\/80:hover {
+    background-color: var(--secondary);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    :where(.dil-scope) .hover\:bg-secondary\/80:hover {
+      background-color: color-mix(in oklab, var(--secondary) 80%, transparent);
+    }
+  }
+  :where(.dil-scope) .hover\:text-accent-foreground:hover {
+    color: var(--accent-foreground);
+  }
+  :where(.dil-scope) .hover\:text-muted-foreground:hover {
+    color: var(--muted-foreground);
+  }
+  :where(.dil-scope) .hover\:underline:hover {
+    text-decoration-line: underline;
+  }
+  :where(.dil-scope) .hover\:ring-4:hover {
+    --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(4px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+}
+:where(.dil-scope) .focus\:z-10:focus {
+  z-index: 10;
+}
+:where(.dil-scope) .focus-visible\:z-10:focus-visible {
+  z-index: 10;
+}
+:where(.dil-scope) .focus-visible\:border-ring:focus-visible {
+  border-color: var(--ring);
+}
+:where(.dil-scope) .focus-visible\:ring-2:focus-visible {
+  --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .focus-visible\:ring-4:focus-visible {
+  --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(4px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .focus-visible\:ring-\[3px\]:focus-visible {
+  --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(3px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .focus-visible\:ring-destructive\/20:focus-visible {
+  --tw-ring-color: var(--destructive);
+  @supports (color: color-mix(in lab, red, red)) {
+    --tw-ring-color: color-mix(in oklab, var(--destructive) 20%, transparent);
+  }
+}
+:where(.dil-scope) .focus-visible\:ring-ring:focus-visible {
+  --tw-ring-color: var(--ring);
+}
+:where(.dil-scope) .focus-visible\:ring-ring\/50:focus-visible {
+  --tw-ring-color: var(--ring);
+  @supports (color: color-mix(in lab, red, red)) {
+    --tw-ring-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+}
+:where(.dil-scope) .focus-visible\:outline-hidden:focus-visible {
+  --tw-outline-style: none;
+  outline-style: none;
+  @media (forced-colors: active) {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+}
+:where(.dil-scope) .disabled\:pointer-events-none:disabled {
+  pointer-events: none;
+}
+:where(.dil-scope) .disabled\:cursor-not-allowed:disabled {
+  cursor: not-allowed;
+}
+:where(.dil-scope) .disabled\:opacity-50:disabled {
+  opacity: 50%;
+}
+:where(.dil-scope) .has-aria-expanded\:bg-muted\/50:has([aria-expanded="true"]) {
+  background-color: var(--muted);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--muted) 50%, transparent);
+  }
+}
+:where(.dil-scope) .has-data-\[slot\=card-action\]\:grid-cols-\[1fr_auto\]:has([data-slot="card-action"]) {
+  grid-template-columns: 1fr auto;
+}
+:where(.dil-scope) .has-\[\>svg\]\:px-1\.5:has( > svg) {
+  padding-inline: calc(var(--spacing) * 1.5);
+}
+:where(.dil-scope) .has-\[\>svg\]\:px-2\.5:has( > svg) {
+  padding-inline: calc(var(--spacing) * 2.5);
+}
+:where(.dil-scope) .has-\[\>svg\]\:px-3:has( > svg) {
+  padding-inline: calc(var(--spacing) * 3);
+}
+:where(.dil-scope) .has-\[\>svg\]\:px-4:has( > svg) {
+  padding-inline: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .aria-invalid\:border-destructive[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+:where(.dil-scope) .aria-invalid\:ring-destructive\/20[aria-invalid="true"] {
+  --tw-ring-color: var(--destructive);
+  @supports (color: color-mix(in lab, red, red)) {
+    --tw-ring-color: color-mix(in oklab, var(--destructive) 20%, transparent);
+  }
+}
+:where(.dil-scope) .data-\[disabled\]\:pointer-events-none[data-disabled] {
+  pointer-events: none;
+}
+:where(.dil-scope) .data-\[disabled\]\:opacity-50[data-disabled] {
+  opacity: 50%;
+}
+:where(.dil-scope) .data-\[highlighted\]\:bg-accent[data-highlighted] {
+  background-color: var(--accent);
+}
+:where(.dil-scope) .data-\[orientation\=horizontal\]\:h-1\.5[data-orientation="horizontal"] {
+  height: calc(var(--spacing) * 1.5);
+}
+:where(.dil-scope) .data-\[orientation\=horizontal\]\:h-full[data-orientation="horizontal"] {
+  height: 100%;
+}
+:where(.dil-scope) .data-\[orientation\=horizontal\]\:h-px[data-orientation="horizontal"] {
+  height: 1px;
+}
+:where(.dil-scope) .data-\[orientation\=horizontal\]\:w-full[data-orientation="horizontal"] {
+  width: 100%;
+}
+:where(.dil-scope) .data-\[orientation\=vertical\]\:h-full[data-orientation="vertical"] {
+  height: 100%;
+}
+:where(.dil-scope) .data-\[orientation\=vertical\]\:min-h-44[data-orientation="vertical"] {
+  min-height: calc(var(--spacing) * 44);
+}
+:where(.dil-scope) .data-\[orientation\=vertical\]\:w-1\.5[data-orientation="vertical"] {
+  width: calc(var(--spacing) * 1.5);
+}
+:where(.dil-scope) .data-\[orientation\=vertical\]\:w-auto[data-orientation="vertical"] {
+  width: auto;
+}
+:where(.dil-scope) .data-\[orientation\=vertical\]\:w-full[data-orientation="vertical"] {
+  width: 100%;
+}
+:where(.dil-scope) .data-\[orientation\=vertical\]\:w-px[data-orientation="vertical"] {
+  width: 1px;
+}
+:where(.dil-scope) .data-\[orientation\=vertical\]\:flex-col[data-orientation="vertical"] {
+  flex-direction: column;
+}
+:where(.dil-scope) .data-\[size\=sm\]\:px-2[data-size="sm"] {
+  padding-inline: calc(var(--spacing) * 2);
+}
+:where(.dil-scope) .data-\[state\=active\]\:bg-background[data-state="active"] {
+  background-color: var(--background);
+}
+:where(.dil-scope) .data-\[state\=active\]\:shadow-sm[data-state="active"] {
+  --tw-shadow: 0 1px 3px 0 var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 1px 2px -1px var(--tw-shadow-color, rgb(0 0 0 / 0.1));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .data-\[state\=checked\]\:border-primary[data-state="checked"] {
+  border-color: var(--primary);
+}
+:where(.dil-scope) .data-\[state\=checked\]\:bg-primary[data-state="checked"] {
+  background-color: var(--primary);
+}
+:where(.dil-scope) .data-\[state\=checked\]\:text-primary-foreground[data-state="checked"] {
+  color: var(--primary-foreground);
+}
+:where(.dil-scope) .data-\[state\=on\]\:bg-accent[data-state="on"] {
+  background-color: var(--accent);
+}
+:where(.dil-scope) .data-\[state\=on\]\:bg-background[data-state="on"] {
+  background-color: var(--background);
+}
+:where(.dil-scope) .data-\[state\=on\]\:text-accent-foreground[data-state="on"] {
+  color: var(--accent-foreground);
+}
+:where(.dil-scope) .data-\[state\=on\]\:shadow-sm[data-state="on"] {
+  --tw-shadow: 0 1px 3px 0 var(--tw-shadow-color, rgb(0 0 0 / 0.1)), 0 1px 2px -1px var(--tw-shadow-color, rgb(0 0 0 / 0.1));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+:where(.dil-scope) .data-\[state\=selected\]\:bg-muted[data-state="selected"] {
+  background-color: var(--muted);
+}
+:where(.dil-scope) .data-\[spacing\=default\]\:data-\[variant\=outline\]\:shadow-xs[data-spacing="default"][data-variant="outline"] {
+  --tw-shadow: 0 1px 2px 0 var(--tw-shadow-color, rgb(0 0 0 / 0.05));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+@media (width >= 48rem) {
+  :where(.dil-scope) .md\:text-sm {
+    font-size: var(--text-sm);
+    line-height: var(--tw-leading, var(--text-sm--line-height));
+  }
+}
+.dil-dark\:border-input:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *) {
+  border-color: var(--input);
+}
+.dil-dark\:bg-destructive\/60:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *) {
+  background-color: var(--destructive);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--destructive) 60%, transparent);
+  }
+}
+.dil-dark\:bg-input\/30:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *) {
+  background-color: var(--input);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--input) 30%, transparent);
+  }
+}
+@media (hover: hover) {
+  .dil-dark\:hover\:bg-accent\/50:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *):hover {
+    background-color: var(--accent);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    .dil-dark\:hover\:bg-accent\/50:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *):hover {
+      background-color: color-mix(in oklab, var(--accent) 50%, transparent);
+    }
+  }
+  .dil-dark\:hover\:bg-input\/50:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *):hover {
+    background-color: var(--input);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    .dil-dark\:hover\:bg-input\/50:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *):hover {
+      background-color: color-mix(in oklab, var(--input) 50%, transparent);
+    }
+  }
+}
+.dil-dark\:focus-visible\:ring-destructive\/40:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *):focus-visible {
+  --tw-ring-color: var(--destructive);
+  @supports (color: color-mix(in lab, red, red)) {
+    --tw-ring-color: color-mix(in oklab, var(--destructive) 40%, transparent);
+  }
+}
+.dil-dark\:aria-invalid\:ring-destructive\/40:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *)[aria-invalid="true"] {
+  --tw-ring-color: var(--destructive);
+  @supports (color: color-mix(in lab, red, red)) {
+    --tw-ring-color: color-mix(in oklab, var(--destructive) 40%, transparent);
+  }
+}
+.dil-dark\:data-\[state\=checked\]\:bg-primary:where(.dil-scope[data-theme="dark"], .dil-scope[data-theme="dark"] *)[data-state="checked"] {
+  background-color: var(--primary);
+}
+:where(.dil-scope) .\[\&_svg\]\:pointer-events-none svg {
+  pointer-events: none;
+}
+:where(.dil-scope) .\[\&_svg\]\:shrink-0 svg {
+  flex-shrink: 0;
+}
+:where(.dil-scope) .\[\&_svg\:not\(\[class\*\=\'size-\'\]\)\]\:size-3 svg:not([class*='size-']) {
+  width: calc(var(--spacing) * 3);
+  height: calc(var(--spacing) * 3);
+}
+:where(.dil-scope) .\[\&_svg\:not\(\[class\*\=\'size-\'\]\)\]\:size-4 svg:not([class*='size-']) {
+  width: calc(var(--spacing) * 4);
+  height: calc(var(--spacing) * 4);
+}
+:where(.dil-scope) .\[\&_tr\]\:border-b tr {
+  border-bottom-style: var(--tw-border-style);
+  border-bottom-width: 1px;
+}
+:where(.dil-scope) .\[\&_tr\:last-child\]\:border-0 tr:last-child {
+  border-style: var(--tw-border-style);
+  border-width: 0px;
+}
+:where(.dil-scope) .\[\&\:has\(\[role\=checkbox\]\)\]\:pr-0:has([role=checkbox]) {
+  padding-right: 0px;
+}
+:where(.dil-scope) .\[\.border-b\]\:pb-6:is(.border-b) {
+  padding-bottom: calc(var(--spacing) * 6);
+}
+:where(.dil-scope) .\[\.border-t\]\:pt-6:is(.border-t) {
+  padding-top: calc(var(--spacing) * 6);
+}
+:where(.dil-scope) .\[\&\>\[role\=checkbox\]\]\:translate-y-\[2px\] > [role=checkbox] {
+  --tw-translate-y: 2px;
+  translate: var(--tw-translate-x) var(--tw-translate-y);
+}
+:where(.dil-scope) .\[\&\>svg\]\:pointer-events-none > svg {
+  pointer-events: none;
+}
+:where(.dil-scope) .\[\&\>svg\]\:size-3 > svg {
+  width: calc(var(--spacing) * 3);
+  height: calc(var(--spacing) * 3);
+}
+:where(.dil-scope) .\[\&\>tr\]\:last\:border-b-0 > tr:last-child {
+  border-bottom-style: var(--tw-border-style);
+  border-bottom-width: 0px;
+}
+@media (hover: hover) {
+  :where(.dil-scope) a.\[a\&\]\:hover\:bg-accent:hover {
+    background-color: var(--accent);
+  }
+  :where(.dil-scope) a.\[a\&\]\:hover\:bg-destructive\/90:hover {
+    background-color: var(--destructive);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    :where(.dil-scope) a.\[a\&\]\:hover\:bg-destructive\/90:hover {
+      background-color: color-mix(in oklab, var(--destructive) 90%, transparent);
+    }
+  }
+  :where(.dil-scope) a.\[a\&\]\:hover\:bg-primary\/90:hover {
+    background-color: var(--primary);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    :where(.dil-scope) a.\[a\&\]\:hover\:bg-primary\/90:hover {
+      background-color: color-mix(in oklab, var(--primary) 90%, transparent);
+    }
+  }
+  :where(.dil-scope) a.\[a\&\]\:hover\:bg-secondary\/90:hover {
+    background-color: var(--secondary);
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    :where(.dil-scope) a.\[a\&\]\:hover\:bg-secondary\/90:hover {
+      background-color: color-mix(in oklab, var(--secondary) 90%, transparent);
+    }
+  }
+  :where(.dil-scope) a.\[a\&\]\:hover\:text-accent-foreground:hover {
+    color: var(--accent-foreground);
+  }
+  :where(.dil-scope) a.\[a\&\]\:hover\:underline:hover {
+    text-decoration-line: underline;
+  }
+}
+:where(.dil-scope) .react-flow {
+  direction: ltr;
+  --xy-edge-stroke-default: #b1b1b7;
+  --xy-edge-stroke-width-default: 1;
+  --xy-edge-stroke-selected-default: #555;
+  --xy-connectionline-stroke-default: #b1b1b7;
+  --xy-connectionline-stroke-width-default: 1;
+  --xy-attribution-background-color-default: rgba(255, 255, 255, 0.5);
+  --xy-minimap-background-color-default: #fff;
+  --xy-minimap-mask-background-color-default: rgba(240, 240, 240, 0.6);
+  --xy-minimap-mask-stroke-color-default: transparent;
+  --xy-minimap-mask-stroke-width-default: 1;
+  --xy-minimap-node-background-color-default: #e2e2e2;
+  --xy-minimap-node-stroke-color-default: transparent;
+  --xy-minimap-node-stroke-width-default: 2;
+  --xy-background-color-default: transparent;
+  --xy-background-pattern-dots-color-default: #91919a;
+  --xy-background-pattern-lines-color-default: #eee;
+  --xy-background-pattern-cross-color-default: #e2e2e2;
+  background-color: var(--xy-background-color, var(--xy-background-color-default));
+  --xy-node-color-default: inherit;
+  --xy-node-border-default: 1px solid #1a192b;
+  --xy-node-background-color-default: #fff;
+  --xy-node-group-background-color-default: rgba(240, 240, 240, 0.25);
+  --xy-node-boxshadow-hover-default: 0 1px 4px 1px rgba(0, 0, 0, 0.08);
+  --xy-node-boxshadow-selected-default: 0 0 0 0.5px #1a192b;
+  --xy-node-border-radius-default: 3px;
+  --xy-handle-background-color-default: #1a192b;
+  --xy-handle-border-color-default: #fff;
+  --xy-selection-background-color-default: rgba(0, 89, 220, 0.08);
+  --xy-selection-border-default: 1px dotted rgba(0, 89, 220, 0.8);
+  --xy-controls-button-background-color-default: #fefefe;
+  --xy-controls-button-background-color-hover-default: #f4f4f4;
+  --xy-controls-button-color-default: inherit;
+  --xy-controls-button-color-hover-default: inherit;
+  --xy-controls-button-border-color-default: #eee;
+  --xy-controls-box-shadow-default: 0 0 2px 1px rgba(0, 0, 0, 0.08);
+  --xy-edge-label-background-color-default: #ffffff;
+  --xy-edge-label-color-default: inherit;
+  --xy-resize-background-color-default: #3367d9;
+}
+:where(.dil-scope) .react-flow.dark {
+  --xy-edge-stroke-default: #3e3e3e;
+  --xy-edge-stroke-width-default: 1;
+  --xy-edge-stroke-selected-default: #727272;
+  --xy-connectionline-stroke-default: #b1b1b7;
+  --xy-connectionline-stroke-width-default: 1;
+  --xy-attribution-background-color-default: rgba(150, 150, 150, 0.25);
+  --xy-minimap-background-color-default: #141414;
+  --xy-minimap-mask-background-color-default: rgba(60, 60, 60, 0.6);
+  --xy-minimap-mask-stroke-color-default: transparent;
+  --xy-minimap-mask-stroke-width-default: 1;
+  --xy-minimap-node-background-color-default: #2b2b2b;
+  --xy-minimap-node-stroke-color-default: transparent;
+  --xy-minimap-node-stroke-width-default: 2;
+  --xy-background-color-default: #141414;
+  --xy-background-pattern-dots-color-default: #555;
+  --xy-background-pattern-lines-color-default: #333;
+  --xy-background-pattern-cross-color-default: #333;
+  --xy-node-color-default: #f8f8f8;
+  --xy-node-border-default: 1px solid #3c3c3c;
+  --xy-node-background-color-default: #1e1e1e;
+  --xy-node-group-background-color-default: rgba(240, 240, 240, 0.25);
+  --xy-node-boxshadow-hover-default: 0 1px 4px 1px rgba(255, 255, 255, 0.08);
+  --xy-node-boxshadow-selected-default: 0 0 0 0.5px #999;
+  --xy-handle-background-color-default: #bebebe;
+  --xy-handle-border-color-default: #1e1e1e;
+  --xy-selection-background-color-default: rgba(200, 200, 220, 0.08);
+  --xy-selection-border-default: 1px dotted rgba(200, 200, 220, 0.8);
+  --xy-controls-button-background-color-default: #2b2b2b;
+  --xy-controls-button-background-color-hover-default: #3e3e3e;
+  --xy-controls-button-color-default: #f8f8f8;
+  --xy-controls-button-color-hover-default: #fff;
+  --xy-controls-button-border-color-default: #5b5b5b;
+  --xy-controls-box-shadow-default: 0 0 2px 1px rgba(0, 0, 0, 0.08);
+  --xy-edge-label-background-color-default: #141414;
+  --xy-edge-label-color-default: #f8f8f8;
+}
+:where(.dil-scope) .react-flow__background {
+  background-color: var(--xy-background-color-props, var(--xy-background-color, var(--xy-background-color-default)));
+  pointer-events: none;
+  z-index: -1;
+}
+:where(.dil-scope) .react-flow__container {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  top: 0;
+  left: 0;
+}
+:where(.dil-scope) .react-flow__pane {
+  z-index: 1;
+  touch-action: none;
+}
+:where(.dil-scope) .react-flow__pane.draggable {
+  cursor: grab;
+}
+:where(.dil-scope) .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+:where(.dil-scope) .react-flow__pane.selection {
+  cursor: pointer;
+}
+:where(.dil-scope) .react-flow__viewport {
+  transform-origin: 0 0;
+  z-index: 2;
+  pointer-events: none;
+}
+:where(.dil-scope) .react-flow__renderer {
+  z-index: 4;
+}
+:where(.dil-scope) .react-flow__selection {
+  z-index: 6;
+}
+:where(.dil-scope) .react-flow__nodesselection-rect:focus, :where(.dil-scope) .react-flow__nodesselection-rect:focus-visible {
+  outline: none;
+}
+:where(.dil-scope) .react-flow__edge-path {
+  stroke: var(--xy-edge-stroke, var(--xy-edge-stroke-default));
+  stroke-width: var(--xy-edge-stroke-width, var(--xy-edge-stroke-width-default));
+  fill: none;
+}
+:where(.dil-scope) .react-flow__connection-path {
+  stroke: var(--xy-connectionline-stroke, var(--xy-connectionline-stroke-default));
+  stroke-width: var(--xy-connectionline-stroke-width, var(--xy-connectionline-stroke-width-default));
+  fill: none;
+}
+:where(.dil-scope) .react-flow .react-flow__edges {
+  position: absolute;
+}
+:where(.dil-scope) .react-flow .react-flow__edges svg {
+  overflow: visible;
+  position: absolute;
+  pointer-events: none;
+}
+:where(.dil-scope) .react-flow__edge {
+  pointer-events: visibleStroke;
+}
+:where(.dil-scope) .react-flow__edge.selectable {
+  cursor: pointer;
+}
+:where(.dil-scope) .react-flow__edge.animated path {
+  stroke-dasharray: 5;
+  animation: dashdraw 0.5s linear infinite;
+}
+:where(.dil-scope) .react-flow__edge.animated path.react-flow__edge-interaction {
+  stroke-dasharray: none;
+  animation: none;
+}
+:where(.dil-scope) .react-flow__edge.inactive {
+  pointer-events: none;
+}
+:where(.dil-scope) .react-flow__edge.selected, :where(.dil-scope) .react-flow__edge:focus, :where(.dil-scope) .react-flow__edge:focus-visible {
+  outline: none;
+}
+:where(.dil-scope) .react-flow__edge.selected .react-flow__edge-path, :where(.dil-scope) .react-flow__edge.selectable:focus .react-flow__edge-path, :where(.dil-scope) .react-flow__edge.selectable:focus-visible .react-flow__edge-path {
+  stroke: var(--xy-edge-stroke-selected, var(--xy-edge-stroke-selected-default));
+}
+:where(.dil-scope) .react-flow__edge-textwrapper {
+  pointer-events: all;
+}
+:where(.dil-scope) .react-flow__edge .react-flow__edge-text {
+  pointer-events: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+:where(.dil-scope) .react-flow__arrowhead polyline {
+  stroke: var(--xy-edge-stroke, var(--xy-edge-stroke-default));
+}
+:where(.dil-scope) .react-flow__arrowhead polyline.arrowclosed {
+  fill: var(--xy-edge-stroke, var(--xy-edge-stroke-default));
+}
+:where(.dil-scope) .react-flow__connection {
+  pointer-events: none;
+}
+:where(.dil-scope) .react-flow__connection .animated {
+  stroke-dasharray: 5;
+  animation: dashdraw 0.5s linear infinite;
+}
+:where(.dil-scope) svg.react-flow__connectionline {
+  z-index: 1001;
+  overflow: visible;
+  position: absolute;
+}
+:where(.dil-scope) .react-flow__nodes {
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+:where(.dil-scope) .react-flow__node {
+  position: absolute;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  pointer-events: all;
+  transform-origin: 0 0;
+  box-sizing: border-box;
+  cursor: default;
+}
+:where(.dil-scope) .react-flow__node.selectable {
+  cursor: pointer;
+}
+:where(.dil-scope) .react-flow__node.draggable {
+  cursor: grab;
+  pointer-events: all;
+}
+:where(.dil-scope) .react-flow__node.draggable.dragging {
+  cursor: grabbing;
+}
+:where(.dil-scope) .react-flow__nodesselection {
+  z-index: 3;
+  transform-origin: left top;
+  pointer-events: none;
+}
+:where(.dil-scope) .react-flow__nodesselection-rect {
+  position: absolute;
+  pointer-events: all;
+  cursor: grab;
+}
+:where(.dil-scope) .react-flow__handle {
+  position: absolute;
+  pointer-events: none;
+  min-width: 5px;
+  min-height: 5px;
+  width: 6px;
+  height: 6px;
+  background-color: var(--xy-handle-background-color, var(--xy-handle-background-color-default));
+  border: 1px solid var(--xy-handle-border-color, var(--xy-handle-border-color-default));
+  border-radius: 100%;
+}
+:where(.dil-scope) .react-flow__handle.connectingfrom {
+  pointer-events: all;
+}
+:where(.dil-scope) .react-flow__handle.connectionindicator {
+  pointer-events: all;
+  cursor: crosshair;
+}
+:where(.dil-scope) .react-flow__handle-bottom {
+  top: auto;
+  left: 50%;
+  bottom: 0;
+  transform: translate(-50%, 50%);
+}
+:where(.dil-scope) .react-flow__handle-top {
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+:where(.dil-scope) .react-flow__handle-left {
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%);
+}
+:where(.dil-scope) .react-flow__handle-right {
+  top: 50%;
+  right: 0;
+  transform: translate(50%, -50%);
+}
+:where(.dil-scope) .react-flow__edgeupdater {
+  cursor: move;
+  pointer-events: all;
+}
+:where(.dil-scope) .react-flow__pane.selection .react-flow__panel {
+  pointer-events: none;
+}
+:where(.dil-scope) .react-flow__panel {
+  position: absolute;
+  z-index: 5;
+  margin: 15px;
+}
+:where(.dil-scope) .react-flow__panel.top {
+  top: 0;
+}
+:where(.dil-scope) .react-flow__panel.bottom {
+  bottom: 0;
+}
+:where(.dil-scope) .react-flow__panel.top.center, :where(.dil-scope) .react-flow__panel.bottom.center {
+  left: 50%;
+  transform: translateX(-15px) translateX(-50%);
+}
+:where(.dil-scope) .react-flow__panel.left {
+  left: 0;
+}
+:where(.dil-scope) .react-flow__panel.right {
+  right: 0;
+}
+:where(.dil-scope) .react-flow__panel.left.center, :where(.dil-scope) .react-flow__panel.right.center {
+  top: 50%;
+  transform: translateY(-15px) translateY(-50%);
+}
+:where(.dil-scope) .react-flow__attribution {
+  font-size: 10px;
+  background: var(--xy-attribution-background-color, var(--xy-attribution-background-color-default));
+  padding: 2px 3px;
+  margin: 0;
+}
+:where(.dil-scope) .react-flow__attribution a {
+  text-decoration: none;
+  color: #999;
+}
+@keyframes dashdraw {
+  from {
+    stroke-dashoffset: 10;
+  }
+}
+:where(.dil-scope) .react-flow__edgelabel-renderer {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  left: 0;
+  top: 0;
+}
+:where(.dil-scope) .react-flow__viewport-portal {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  left: 0;
+  top: 0;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+:where(.dil-scope) .react-flow__minimap {
+  background: var( --xy-minimap-background-color-props, var(--xy-minimap-background-color, var(--xy-minimap-background-color-default)) );
+}
+:where(.dil-scope) .react-flow__minimap-svg {
+  display: block;
+}
+:where(.dil-scope) .react-flow__minimap-mask {
+  fill: var( --xy-minimap-mask-background-color-props, var(--xy-minimap-mask-background-color, var(--xy-minimap-mask-background-color-default)) );
+  stroke: var( --xy-minimap-mask-stroke-color-props, var(--xy-minimap-mask-stroke-color, var(--xy-minimap-mask-stroke-color-default)) );
+  stroke-width: var( --xy-minimap-mask-stroke-width-props, var(--xy-minimap-mask-stroke-width, var(--xy-minimap-mask-stroke-width-default)) );
+}
+:where(.dil-scope) .react-flow__minimap-node {
+  fill: var( --xy-minimap-node-background-color-props, var(--xy-minimap-node-background-color, var(--xy-minimap-node-background-color-default)) );
+  stroke: var( --xy-minimap-node-stroke-color-props, var(--xy-minimap-node-stroke-color, var(--xy-minimap-node-stroke-color-default)) );
+  stroke-width: var( --xy-minimap-node-stroke-width-props, var(--xy-minimap-node-stroke-width, var(--xy-minimap-node-stroke-width-default)) );
+}
+:where(.dil-scope) .react-flow__background-pattern.dots {
+  fill: var( --xy-background-pattern-color-props, var(--xy-background-pattern-color, var(--xy-background-pattern-dots-color-default)) );
+}
+:where(.dil-scope) .react-flow__background-pattern.lines {
+  stroke: var( --xy-background-pattern-color-props, var(--xy-background-pattern-color, var(--xy-background-pattern-lines-color-default)) );
+}
+:where(.dil-scope) .react-flow__background-pattern.cross {
+  stroke: var( --xy-background-pattern-color-props, var(--xy-background-pattern-color, var(--xy-background-pattern-cross-color-default)) );
+}
+:where(.dil-scope) .react-flow__controls {
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--xy-controls-box-shadow, var(--xy-controls-box-shadow-default));
+}
+:where(.dil-scope) .react-flow__controls.horizontal {
+  flex-direction: row;
+}
+:where(.dil-scope) .react-flow__controls-button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 26px;
+  width: 26px;
+  padding: 4px;
+  border: none;
+  background: var(--xy-controls-button-background-color, var(--xy-controls-button-background-color-default));
+  border-bottom: 1px solid var( --xy-controls-button-border-color-props, var(--xy-controls-button-border-color, var(--xy-controls-button-border-color-default)) );
+  color: var( --xy-controls-button-color-props, var(--xy-controls-button-color, var(--xy-controls-button-color-default)) );
+  cursor: pointer;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+:where(.dil-scope) .react-flow__controls-button svg {
+  width: 100%;
+  max-width: 12px;
+  max-height: 12px;
+  fill: currentColor;
+}
+:where(.dil-scope) .react-flow__edge.updating .react-flow__edge-path {
+  stroke: #777;
+}
+:where(.dil-scope) .react-flow__edge-text {
+  font-size: 10px;
+}
+:where(.dil-scope) .react-flow__node.selectable:focus, :where(.dil-scope) .react-flow__node.selectable:focus-visible {
+  outline: none;
+}
+:where(.dil-scope) .react-flow__node-input, :where(.dil-scope) .react-flow__node-default, :where(.dil-scope) .react-flow__node-output, :where(.dil-scope) .react-flow__node-group {
+  padding: 10px;
+  border-radius: var(--xy-node-border-radius, var(--xy-node-border-radius-default));
+  width: 150px;
+  font-size: 12px;
+  color: var(--xy-node-color, var(--xy-node-color-default));
+  text-align: center;
+  border: var(--xy-node-border, var(--xy-node-border-default));
+  background-color: var(--xy-node-background-color, var(--xy-node-background-color-default));
+}
+:where(.dil-scope) .react-flow__node-input.selectable:hover, :where(.dil-scope) .react-flow__node-default.selectable:hover, :where(.dil-scope) .react-flow__node-output.selectable:hover, :where(.dil-scope) .react-flow__node-group.selectable:hover {
+  box-shadow: var(--xy-node-boxshadow-hover, var(--xy-node-boxshadow-hover-default));
+}
+:where(.dil-scope) .react-flow__node-input.selectable.selected, :where(.dil-scope) .react-flow__node-input.selectable:focus, :where(.dil-scope) .react-flow__node-input.selectable:focus-visible, :where(.dil-scope) .react-flow__node-default.selectable.selected, :where(.dil-scope) .react-flow__node-default.selectable:focus, :where(.dil-scope) .react-flow__node-default.selectable:focus-visible, :where(.dil-scope) .react-flow__node-output.selectable.selected, :where(.dil-scope) .react-flow__node-output.selectable:focus, :where(.dil-scope) .react-flow__node-output.selectable:focus-visible, :where(.dil-scope) .react-flow__node-group.selectable.selected, :where(.dil-scope) .react-flow__node-group.selectable:focus, :where(.dil-scope) .react-flow__node-group.selectable:focus-visible {
+  box-shadow: var(--xy-node-boxshadow-selected, var(--xy-node-boxshadow-selected-default));
+}
+:where(.dil-scope) .react-flow__node-group {
+  background-color: var(--xy-node-group-background-color, var(--xy-node-group-background-color-default));
+}
+:where(.dil-scope) .react-flow__nodesselection-rect, :where(.dil-scope) .react-flow__selection {
+  background: var(--xy-selection-background-color, var(--xy-selection-background-color-default));
+  border: var(--xy-selection-border, var(--xy-selection-border-default));
+}
+:where(.dil-scope) .react-flow__nodesselection-rect:focus, :where(.dil-scope) .react-flow__nodesselection-rect:focus-visible, :where(.dil-scope) .react-flow__selection:focus, :where(.dil-scope) .react-flow__selection:focus-visible {
+  outline: none;
+}
+:where(.dil-scope) .react-flow__controls-button:hover {
+  background: var( --xy-controls-button-background-color-hover-props, var(--xy-controls-button-background-color-hover, var(--xy-controls-button-background-color-hover-default)) );
+  color: var( --xy-controls-button-color-hover-props, var(--xy-controls-button-color-hover, var(--xy-controls-button-color-hover-default)) );
+}
+:where(.dil-scope) .react-flow__controls-button:disabled {
+  pointer-events: none;
+}
+:where(.dil-scope) .react-flow__controls-button:disabled svg {
+  fill-opacity: 0.4;
+}
+:where(.dil-scope) .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+:where(.dil-scope) .react-flow__controls.horizontal .react-flow__controls-button {
+  border-bottom: none;
+  border-right: 1px solid var( --xy-controls-button-border-color-props, var(--xy-controls-button-border-color, var(--xy-controls-button-border-color-default)) );
+}
+:where(.dil-scope) .react-flow__controls.horizontal .react-flow__controls-button:last-child {
+  border-right: none;
+}
+:where(.dil-scope) .react-flow__resize-control {
+  position: absolute;
+}
+:where(.dil-scope) .react-flow__resize-control.left, :where(.dil-scope) .react-flow__resize-control.right {
+  cursor: ew-resize;
+}
+:where(.dil-scope) .react-flow__resize-control.top, :where(.dil-scope) .react-flow__resize-control.bottom {
+  cursor: ns-resize;
+}
+:where(.dil-scope) .react-flow__resize-control.top.left, :where(.dil-scope) .react-flow__resize-control.bottom.right {
+  cursor: nwse-resize;
+}
+:where(.dil-scope) .react-flow__resize-control.bottom.left, :where(.dil-scope) .react-flow__resize-control.top.right {
+  cursor: nesw-resize;
+}
+:where(.dil-scope) .react-flow__resize-control.handle {
+  width: 5px;
+  height: 5px;
+  border: 1px solid #fff;
+  border-radius: 1px;
+  background-color: var(--xy-resize-background-color, var(--xy-resize-background-color-default));
+  translate: -50% -50%;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.left {
+  left: 0;
+  top: 50%;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.right {
+  left: 100%;
+  top: 50%;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.top {
+  left: 50%;
+  top: 0;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.bottom {
+  left: 50%;
+  top: 100%;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.top.left {
+  left: 0;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.bottom.left {
+  left: 0;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.top.right {
+  left: 100%;
+}
+:where(.dil-scope) .react-flow__resize-control.handle.bottom.right {
+  left: 100%;
+}
+:where(.dil-scope) .react-flow__resize-control.line {
+  border-color: var(--xy-resize-background-color, var(--xy-resize-background-color-default));
+  border-width: 0;
+  border-style: solid;
+}
+:where(.dil-scope) .react-flow__resize-control.line.left, :where(.dil-scope) .react-flow__resize-control.line.right {
+  width: 1px;
+  transform: translate(-50%, 0);
+  top: 0;
+  height: 100%;
+}
+:where(.dil-scope) .react-flow__resize-control.line.left {
+  left: 0;
+  border-left-width: 1px;
+}
+:where(.dil-scope) .react-flow__resize-control.line.right {
+  left: 100%;
+  border-right-width: 1px;
+}
+:where(.dil-scope) .react-flow__resize-control.line.top, :where(.dil-scope) .react-flow__resize-control.line.bottom {
+  height: 1px;
+  transform: translate(0, -50%);
+  left: 0;
+  width: 100%;
+}
+:where(.dil-scope) .react-flow__resize-control.line.top {
+  top: 0;
+  border-top-width: 1px;
+}
+:where(.dil-scope) .react-flow__resize-control.line.bottom {
+  border-bottom-width: 1px;
+  top: 100%;
+}
+:where(.dil-scope) .react-flow__edge-textbg {
+  fill: var(--xy-edge-label-background-color, var(--xy-edge-label-background-color-default));
+}
+:where(.dil-scope) .react-flow__edge-text {
+  fill: var(--xy-edge-label-color, var(--xy-edge-label-color-default));
+}
+.dil-scope {
+  --dil-text-color: #0d0d0d;
+  --dil-muted-text-color: #5d5d5d;
+  --dil-control-radius: 12px;
+  --dil-item-radius: 8px;
+  --dil-success: #22825e;
+  --dil-warning: #ad751a;
+  --dil-success-surface: #e5f5ee;
+  --dil-warning-surface: #fff2d9;
+  --dil-danger-surface: #fee8e8;
+  --dil-tertiary: #8f8f8f;
+  --dil-node-selected: #343d75;
+  --dil-node-surface: #2a303b;
+  --dil-chart-height: 280px;
+  --dil-spacing: 4px;
+}
+.dil-scope:where(:not([data-dil-theme="inherit"])) {
+  --foreground: #0d0d0d;
+  --muted-foreground: #5d5d5d;
+  --secondary: #f4f4f4;
+  --muted: #f7f7f7;
+  --border: #e5e5e5;
+  --font-dil: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Helvetica, Arial,
+    sans-serif;
+}
+:where(.dil-scope) .dil-toggle-group {
+  border-radius: var(--dil-control-radius);
+  gap: var(--dil-spacing);
+}
+:where(.dil-scope) .dil-toggle-group-item {
+  border-radius: var(--dil-item-radius);
+}
+.dil-scope:where(:not([data-dil-theme="inherit"])) {
+  --background: #ffffff;
+  --foreground: var(--dil-text-color);
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+  --primary: #202020;
+  --primary-foreground: #ffffff;
+  --secondary: #f3f3f2;
+  --secondary-foreground: #242424;
+  --muted: #f6f6f5;
+  --muted-foreground: var(--dil-muted-text-color);
+  --accent: #eeeeec;
+  --accent-foreground: #171717;
+  --destructive: #cc4545;
+  --border: #e5e5e2;
+  --input: #dededb;
+  --ring: #8b8b87;
+  --radius: 0.75rem;
+  --chart-1: #6580d9;
+  --chart-2: #47a98a;
+  --chart-3: #d4a458;
+  --chart-4: #ac81cc;
+  --chart-5: #d78675;
+}
+@layer base {
+  .dil-scope {
+    position: relative;
+  }
+  .dil-scope *,
+  .dil-scope *::before,
+  .dil-scope *::after {
+    box-sizing: border-box;
+    border: 0 solid var(--border);
+  }
+  .dil-scope h1,
+  .dil-scope h2,
+  .dil-scope h3,
+  .dil-scope p {
+    margin: 0;
+  }
+  .dil-scope :is(button, input, select, textarea) {
+    color: inherit;
+    background-color: transparent;
+  }
+}
+.dil-scope {
+  color-scheme: light;
+  color: var(--foreground);
+  font-family: var(--font-dil);
+  font-size: var(--dil-font-size);
+  line-height: var(--dil-line-height);
+}
+.dil-scope:where(:not([data-dil-theme="inherit"])) {
+  background: var(--background);
+  font-size: var(--dil-font-size, 15px);
+  line-height: var(--dil-line-height, 1.65);
+}
+.dil-scope button:not(:disabled),
+.dil-scope [role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+.dil-scope button,
+.dil-scope input,
+.dil-scope textarea {
+  font: inherit;
+}
+.dil-scope[data-theme="dark"] {
+  color-scheme: dark;
+  --dil-text-color: #fafafa;
+  --dil-muted-text-color: #b5b5b5;
+  --dil-success: #5cc59a;
+  --dil-warning: #e2ad55;
+  --dil-success-surface: #1d3a2f;
+  --dil-warning-surface: #3d3020;
+  --dil-danger-surface: #432526;
+}
+.dil-scope[data-theme="dark"]:where(:not([data-dil-theme="inherit"])) {
+  --background: #171717;
+  --foreground: #fafafa;
+  --card: #202020;
+  --card-foreground: #fafafa;
+  --popover: #202020;
+  --popover-foreground: #fafafa;
+  --primary: #eeeeee;
+  --primary-foreground: #171717;
+  --secondary: #303030;
+  --secondary-foreground: #eeeeee;
+  --muted: #292929;
+  --muted-foreground: #b5b5b5;
+  --accent: #363636;
+  --accent-foreground: #fafafa;
+  --border: #454545;
+  --input: #505050;
+}
+:where(.dil-scope) .dil-document {
+  overflow-wrap: anywhere;
+}
+:where(.dil-scope) .dil-markdown {
+  display: contents;
+}
+:where(.dil-scope) .dil-markdown p {
+  margin: 0;
+}
+:where(.dil-scope) .dil-markdown h1 {
+  font-size: var(--dil-heading-1-size, 1.8rem);
+  font-weight: var(--dil-heading-weight, 650);
+  line-height: 1.25;
+  margin: 0 0 8px;
+  letter-spacing: var(--dil-heading-1-tracking, -0.035em);
+}
+:where(.dil-scope) .dil-markdown h2 {
+  font-size: var(--dil-heading-2-size, 1.25rem);
+  font-weight: var(--dil-heading-weight, 650);
+  line-height: 1.4;
+  margin: 24px 0 4px;
+  letter-spacing: var(--dil-heading-2-tracking, -0.02em);
+}
+:where(.dil-scope) .dil-markdown :where(code, pre), :where(.dil-scope) .dil-code-block pre {
+  font-family: var(--dil-font-mono, var(--font-mono, monospace));
+}
+:where(.dil-scope) .dil-markdown strong {
+  font-weight: 600;
+}
+:where(.dil-scope) .dil-markdown :where(ul, ol) {
+  margin-block: var(--dil-list-margin, 1em);
+  padding-inline-start: var(--dil-list-indent, 40px);
+}
+:where(.dil-scope) .dil-markdown :where(ul, ol) :where(ul, ol) {
+  margin-block: 0;
+}
+:where(.dil-scope) .dil-markdown ul {
+  list-style-type: disc;
+}
+:where(.dil-scope) .dil-markdown :where(ul, ol) ul {
+  list-style-type: circle;
+}
+:where(.dil-scope) .dil-markdown :where(ul, ol) :where(ul, ol) ul {
+  list-style-type: square;
+}
+:where(.dil-scope) .dil-markdown ol {
+  list-style-type: decimal;
+}
+:where(.dil-scope) .dil-markdown blockquote {
+  margin: var(--dil-quote-margin, 1em 40px);
+  padding-inline-start: var(--dil-quote-padding, 0);
+  border-inline-start: var(--dil-quote-border, 0 solid);
+  color: var(--dil-quote-color, inherit);
+}
+:where(.dil-scope) .dil-markdown-table {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+:where(.dil-scope) .dil-markdown-table:focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: -2px;
+}
+:where(.dil-scope) .dil-markdown-table > table {
+  overflow-wrap: normal;
+}
+:where(.dil-scope) .dil-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--dil-table-font-size, 14px);
+}
+:where(.dil-scope) .dil-markdown th,
+:where(.dil-scope) .dil-markdown td {
+  padding: var(--dil-table-cell-padding, 10px 12px);
+  text-align: left;
+  border-bottom: var(--dil-table-row-border, 1px solid var(--border));
+  border-inline: var(--dil-table-column-border, 0 solid);
+}
+:where(.dil-scope) .dil-markdown th {
+  background: var(--dil-table-header-background, transparent);
+}
+:where(.dil-scope) .dil-markdown pre:not(.dil-code-view, .dil-code-highlight) {
+  overflow-x: auto;
+  padding: var(--dil-code-padding, 16px);
+  background: var(--dil-code-background, var(--muted));
+  border-radius: var(--dil-code-radius, 8px);
+}
+:where(.dil-scope) .dil-flow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dil-item-gap, 12px);
+  min-width: 0;
+}
+:where(.dil-scope) .dil-layout {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+:where(.dil-scope) .dil-layout:where([data-d-component="box"], [data-d-component="row"]) {
+  gap: var(--dil-spacing, 4px);
+}
+:where(.dil-scope) .dil-row {
+  flex-direction: row;
+  align-items: center;
+}
+:where(.dil-scope) .dil-row:where(:has(> [data-d-component="title"]):has(> [data-slot="badge"])) {
+  align-items: baseline;
+}
+:where(.dil-scope) .dil-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--dil-columns, 2), minmax(0, 1fr));
+}
+:where(.dil-scope) .dil-inline p {
+  display: inline;
+}
+:where(.dil-scope) .dil-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+:where(.dil-scope) .dil-virtual-item {
+  width: 100%;
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding-bottom: var(--dil-item-gap, 12px);
+}
+:where(.dil-scope) .dil-virtual-item:focus-within {
+  z-index: 1;
+}
+:where(.dil-scope) .dil-skeleton {
+  min-height: 28px;
+  border-radius: 8px;
+  background: var(--muted);
+  animation: dil-pulse 1.5s ease-in-out infinite;
+}
+:where(.dil-scope) .dil-chart-legend {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  min-height: 32px;
+  gap: 2px;
+}
+.dil-scope .dil-legend-item {
+  font-weight: 400;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  font-size: 12px;
+  background: transparent;
+  box-shadow: none;
+  transition: opacity 150ms ease;
+}
+:where(.dil-scope) .dil-legend-item:hover {
+  background: transparent;
+}
+:where(.dil-scope) .dil-legend-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+:where(.dil-scope) .dil-legend-item[data-muted="true"] {
+  opacity: 0.625;
+}
+:where(.dil-scope) .dil-legend-item[data-hidden="true"] {
+  opacity: 0.45;
+}
+:where(.dil-scope) .dil-legend-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+:where(.dil-scope) .dil-chart-series {
+  transition: opacity 150ms ease;
+}
+:where(.dil-scope) .dil-plot {
+  display: block;
+  overflow: visible;
+  outline: none;
+}
+:where(.dil-scope) .dil-plot:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+:where(.dil-scope) .dil-plot [data-dil-mark="sector"] {
+  outline: none;
+}
+:where(.dil-scope) .dil-plot [data-dil-axis] text {
+  fill: var(--muted-foreground);
+}
+:where(.dil-scope) .dil-plot [data-dil-grid] line {
+  stroke: var(--border);
+  @supports (color: color-mix(in lab, red, red)) {
+    stroke: color-mix(in oklab, var(--border) 50%, transparent);
+  }
+}
+:where(.dil-scope) .dil-chart-pie:has(.dil-chart-series:hover, .dil-chart-series:focus-visible)
+  .dil-chart-series:not(:hover, :focus-visible) {
+  opacity: 0.625;
+}
+:where(.dil-scope) .dil-tooltip {
+  z-index: 60;
+  max-width: min(24rem, calc(100vw - 16px));
+  border-radius: 8px;
+  background: var(--foreground);
+  color: var(--background);
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
+}
+:where(.dil-scope) .dil-snap-tooltip {
+  pointer-events: none;
+}
+:where(.dil-scope) .dil-snap-tooltip [data-emphasized="true"] span {
+  font-weight: 700;
+}
+:where(.dil-scope) .dil-code-block {
+  border: var(--dil-code-border, 1px solid var(--border));
+  border-radius: var(--dil-code-radius, var(--radius));
+  background: var(
+    --dil-code-background,
+    var(--muted)
+  );
+  @supports (color: color-mix(in lab, red, red)) {
+    background: var(
+    --dil-code-background,
+    color-mix(in oklab, var(--muted) 50%, transparent)
+  );
+  }
+}
+:where(.dil-scope) .dil-code-view,
+:where(.dil-scope) .dil-code-editor :is(.dil-code-input, .dil-code-highlight) {
+  box-sizing: border-box;
+  margin: 0;
+  border: 0 solid;
+  padding: var(--dil-code-padding, 16px);
+  font-family: var(--dil-font-mono, var(--font-mono, monospace));
+  font-size: var(--dil-code-font-size, 0.75rem);
+  font-weight: 400;
+  font-style: normal;
+  line-height: var(--dil-code-line-height, 2);
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-indent: 0;
+  tab-size: var(--dil-code-tab-size, 2);
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+:where(.dil-scope) .dil-code-editor {
+  position: relative;
+}
+:where(.dil-scope) .dil-code-editor .dil-code-highlight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+:where(.dil-scope) .dil-code-editor .dil-code-highlight code,
+:where(.dil-scope) .dil-code-editor .dil-code-highlight span {
+  font: inherit;
+  letter-spacing: inherit;
+  tab-size: inherit;
+}
+:where(.dil-scope) .dil-code-editor .dil-code-input {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  resize: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  color: transparent;
+  caret-color: var(--foreground);
+  background: transparent;
+}
+:where(.dil-scope) .dil-code-editor .dil-code-input:focus-visible {
+  box-shadow: inset 0 0 0 2px
+    var(--ring, var(--primary));
+  @supports (color: color-mix(in lab, red, red)) {
+    box-shadow: inset 0 0 0 2px
+    color-mix(in oklab, var(--ring, var(--primary)) 50%, transparent);
+  }
+}
+:where(.dil-scope) .dil-code-editor .dil-code-input:disabled {
+  cursor: not-allowed;
+}
+:where(.dil-scope) .dil-code-editor textarea::selection {
+  color: transparent;
+  background: var(--primary);
+  @supports (color: color-mix(in lab, red, red)) {
+    background: color-mix(in srgb, var(--primary) 24%, transparent);
+  }
+}
+:where(.dil-scope) .dil-code-block .hljs-keyword,
+:where(.dil-scope) .dil-code-block .hljs-literal,
+:where(.dil-scope) .dil-code-block .hljs-type {
+  color: var(--dil-code-keyword, #7044a6);
+}
+:where(.dil-scope) .dil-code-block .hljs-string,
+:where(.dil-scope) .dil-code-block .hljs-attr,
+:where(.dil-scope) .dil-code-block .hljs-addition {
+  color: var(--dil-code-string, #24734f);
+}
+:where(.dil-scope) .dil-code-block .hljs-number,
+:where(.dil-scope) .dil-code-block .hljs-symbol {
+  color: var(--dil-code-number, #a15021);
+}
+:where(.dil-scope) .dil-code-block .hljs-title,
+:where(.dil-scope) .dil-code-block .hljs-built_in,
+:where(.dil-scope) .dil-code-block .hljs-tag {
+  color: var(--dil-code-title, #285ca3);
+}
+:where(.dil-scope) .dil-code-block .hljs-comment,
+:where(.dil-scope) .dil-code-block .hljs-meta {
+  color: var(--muted-foreground);
+}
+.dil-scope[data-theme="dark"] {
+  --dil-code-keyword: #c7a7f8;
+  --dil-code-string: #8bd4ae;
+  --dil-code-number: #f2b685;
+  --dil-code-title: #97bdf4;
+}
+@media (forced-colors: active) {
+  :where(.dil-scope) .dil-code-editor .dil-code-highlight {
+    visibility: hidden;
+  }
+  :where(.dil-scope) .dil-code-editor .dil-code-input {
+    color: CanvasText;
+    caret-color: CanvasText;
+  }
+  :where(.dil-scope) .dil-code-editor textarea::selection {
+    color: HighlightText;
+    background: Highlight;
+  }
+}
+:where(.dil-scope) .dil-code-block[data-word-wrap="true"] :is(pre, textarea) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:where(.dil-scope) .dil-service-node {
+  width: 160px;
+  height: 72px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--foreground);
+}
+:where(.dil-scope) .dil-service-node strong {
+  font-size: 14px;
+  line-height: 1.2;
+}
+:where(.dil-scope) .dil-service-node > span {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.2;
+}
+:where(.dil-scope) .dil-service-node[data-selected="true"] {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px var(--ring);
+  @supports (color: color-mix(in lab, red, red)) {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 35%, transparent);
+  }
+}
+@keyframes dil-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+@media (max-width: 520px) {
+  :where(.dil-scope) .dil-grid {
+    grid-template-columns: 1fr;
+  }
+  :where(.dil-scope) .dil-row[data-wrap="wrap"] {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.dil-scope) *,
+  :where(.dil-scope) *::before,
+  :where(.dil-scope) *::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}
+@property --tw-translate-x {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --tw-translate-y {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --tw-translate-z {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --tw-rotate-x {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-rotate-y {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-rotate-z {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-skew-x {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-skew-y {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-border-style {
+  syntax: "*";
+  inherits: false;
+  initial-value: solid;
+}
+@property --tw-leading {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-font-weight {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-ordinal {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-slashed-zero {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-numeric-figure {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-numeric-spacing {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-numeric-fraction {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-shadow-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-shadow-alpha {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --tw-inset-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-inset-shadow-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-inset-shadow-alpha {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --tw-ring-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-ring-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-inset-ring-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-inset-ring-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-ring-inset {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-ring-offset-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tw-ring-offset-color {
+  syntax: "*";
+  inherits: false;
+  initial-value: #fff;
+}
+@property --tw-ring-offset-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-outline-style {
+  syntax: "*";
+  inherits: false;
+  initial-value: solid;
+}
+@property --tw-blur {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-brightness {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-contrast {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-grayscale {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-hue-rotate {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-invert {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-opacity {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-saturate {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-sepia {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-drop-shadow {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-drop-shadow-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-drop-shadow-alpha {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --tw-drop-shadow-size {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-ease {
+  syntax: "*";
+  inherits: false;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+@layer properties {
+  @supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
+    :where(.dil-scope) *, :where(.dil-scope) ::before, :where(.dil-scope) ::after, :where(.dil-scope) ::backdrop {
+      --tw-translate-x: 0;
+      --tw-translate-y: 0;
+      --tw-translate-z: 0;
+      --tw-rotate-x: initial;
+      --tw-rotate-y: initial;
+      --tw-rotate-z: initial;
+      --tw-skew-x: initial;
+      --tw-skew-y: initial;
+      --tw-border-style: solid;
+      --tw-leading: initial;
+      --tw-font-weight: initial;
+      --tw-ordinal: initial;
+      --tw-slashed-zero: initial;
+      --tw-numeric-figure: initial;
+      --tw-numeric-spacing: initial;
+      --tw-numeric-fraction: initial;
+      --tw-shadow: 0 0 #0000;
+      --tw-shadow-color: initial;
+      --tw-shadow-alpha: 100%;
+      --tw-inset-shadow: 0 0 #0000;
+      --tw-inset-shadow-color: initial;
+      --tw-inset-shadow-alpha: 100%;
+      --tw-ring-color: initial;
+      --tw-ring-shadow: 0 0 #0000;
+      --tw-inset-ring-color: initial;
+      --tw-inset-ring-shadow: 0 0 #0000;
+      --tw-ring-inset: initial;
+      --tw-ring-offset-width: 0px;
+      --tw-ring-offset-color: #fff;
+      --tw-ring-offset-shadow: 0 0 #0000;
+      --tw-outline-style: solid;
+      --tw-blur: initial;
+      --tw-brightness: initial;
+      --tw-contrast: initial;
+      --tw-grayscale: initial;
+      --tw-hue-rotate: initial;
+      --tw-invert: initial;
+      --tw-opacity: initial;
+      --tw-saturate: initial;
+      --tw-sepia: initial;
+      --tw-drop-shadow: initial;
+      --tw-drop-shadow-color: initial;
+      --tw-drop-shadow-alpha: 100%;
+      --tw-drop-shadow-size: initial;
+      --tw-ease: initial;
+    }
+  }
+}
+</style><body style="margin:0"><main></main><script>(function startFrame() {
+  if (self.origin !== 'null' || self === parent) return;
+  const {port1,port2} = new MessageChannel();
+  const script = document.createElement('script');
+  script.src = './renderer.js';
+  script.onload = () => {
+    const node = document.querySelector('main');
+    port1.onmessage = ({data}) => {
+      port1.onmessage = null;
+      new ResizeObserver(() => port1.postMessage({height:node.offsetHeight})).observe(node);
+      OpenDIL.render(node, data, {
+        onControlChange: detail => port1.postMessage({detail}),
+        onError: () => port1.postMessage({error:true}),
+      });
+    };
+    parent.postMessage('dil-ready','*',[port2]);
+  };
+  document.head.append(script);
+})()</script></body>

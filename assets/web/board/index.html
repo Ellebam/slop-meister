@@ -1,6 +1,13 @@
 <!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Decision board</title><style>
 body{font:16px/1.4 system-ui,sans-serif;margin:0 auto;max-width:44rem;padding:1rem}
 form{border:1px solid #8888;border-radius:8px;margin:1rem 0;padding:1rem}
+output{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
+form:has([data-values]) .meta{margin-bottom:1rem}
+form:has([data-values]) output{margin:.75rem 0;padding:.65rem .8rem;border-radius:.5rem;background:#16826b16;font-weight:600}
+form:has([data-values]) textarea{border:1px solid #8889;border-radius:.5rem;padding:.65rem;font:inherit;resize:vertical}
+form:has([data-values]) button{min-height:44px;padding:0 1.25rem;border-radius:.5rem;background:transparent;color:inherit;border:1px solid #8889;font:inherit}
+form:has([data-values]) button:not([type=button]){border-color:transparent;background:#126859;color:white;font-weight:600}
+form:has([data-values]) button:disabled{opacity:.55}
 h2{font-size:1.1rem;margin:0 0 .5rem}.meta{color:#777;font-size:.85rem}
 label{display:block;margin:.25rem 0}textarea{box-sizing:border-box;width:100%}
 table{border-collapse:collapse;margin:.5rem 0}td,th{border:1px solid #8888;padding:.25rem .5rem}
@@ -98,21 +105,76 @@ async function send(path, body, form) {
   status.textContent = "Question " + data.number + ": " + said;
   // A refused answer keeps its form, and an accepted one leaves the other drafts alone.
   if (!reply.ok) return;
+  form.dispatchEvent(new Event('closed'));
   form.remove();
   if (!list.children.length) list.append(el("p", "No open questions."));
+}
+async function documentQuestion(form, node, q, output, sendButton) {
+  let failed = false;
+  function error() {
+    failed = true;
+    output.textContent = "Cannot show this question. Reload the page or ask for a new question.";
+    sendButton.disabled = true;
+  }
+  try {
+    const {mount} = await import("/dil/question.mjs");
+    const image = async pos => (await fetch("/api/image/" + q.number + "/" + pos)).json();
+    const unmount = await mount(node, q, image, {many:[]}, d => {
+      if (failed) return;
+      const kind = q.input.type;
+      const fields = [];
+      let answer = "";
+      if (kind === "number" || kind === "range") {
+        const values = kind === "number" ? [d.num] : [d.lo, d.hi];
+        if (values.every(Number.isInteger) && !(d.lo > d.hi)) {
+          answer = values.join(" to ");
+          fields.push(["use","yes"], ...values.map(v => ["value",v]));
+        }
+      } else if (kind === "multiple") {
+        answer = d.many.map(i => q.options[i]).join(", ");
+        fields.push(...d.many.map(i => ["value",i+1]));
+      } else if (q.options.length) {
+        answer = q.options[d.one];
+        fields.push(["choice",d.one+1]);
+      } else {
+        answer = d.text.trim();
+        fields.push(["note",answer]);
+      }
+      output.textContent = answer ? "Your answer: " + answer : "Complete your answer above.";
+      form.querySelector("[data-values]").replaceChildren(...fields.map(([name,value]) =>
+        Object.assign(el("input"), {type:"hidden", name, value})));
+      sendButton.disabled = !answer;
+    }, error);
+    if (unmount) form.addEventListener("closed", unmount, {once:true});
+  } catch { error(); }
 }
 function card(q) {
   const form = el("form");
   form.append(el("h2", q.number + ". " + q.title));
   form.append(el("div", [q.run, q.plot].filter(Boolean).join(" · "), "meta"));
-  if (q.context) form.append(el("p", q.context));
+  const dil = q.context.startsWith("#!opendil/v1\n") && !q.actions;
+  if (q.context && !dil) form.append(el("p", q.context));
   if (q.recommendation) form.append(el("p", "Recommendation: " + q.recommendation));
   if (q.table) form.append(table(q.table));
-  if (q.actions) actions(q, form); else choices(q, form);
+  const sendButton = el("button", q.actions ? "Send note" : "Send");
+  if (dil) {
+    const node = el("div"), output = el("output", "Choose an answer above.");
+    sendButton.disabled = true;
+    const fields = el("div");
+    fields.dataset.values = "";
+    form.append(node, output, fields);
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      documentQuestion(form, node, q, output, sendButton);
+    });
+    observer.observe(node);
+    form.addEventListener("closed", () => observer.disconnect(), {once:true});
+  } else if (q.actions) actions(q, form); else choices(q, form);
   const note = el("textarea");
   Object.assign(note, {name: "note", rows: 2, placeholder: "Answer or note"});
-  form.append(note);
-  form.append(el("button", q.actions ? "Send note" : "Send"));
+  if (!dil || q.input.type !== "single" || q.options.length) form.append(note);
+  form.append(sendButton);
   const remove = el("button", "Remove");
   remove.type = "button";
   remove.addEventListener("click", () => send("/api/remove/" + q.number,
@@ -120,6 +182,7 @@ function card(q) {
   form.append(remove);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (dil && sendButton.disabled) return;
     const body = new URLSearchParams(new FormData(form, event.submitter));
     body.append("token", q.token);
     send("/api/answer/" + q.number, body, form);

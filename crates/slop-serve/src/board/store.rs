@@ -195,6 +195,18 @@ pub(super) fn opened(db: &Connection) -> Result<Vec<Value>> {
             }))
         })?;
         q["images"] = Value::Array(images.collect::<rusqlite::Result<_>>()?);
+        // Older writers may have stored the marker as ordinary text.
+        if let Some(context) = q["context"].as_str()
+            && super::dil::check(
+                context,
+                &q,
+                q["options"].as_array().map_or(0, Vec::len),
+                q["images"].as_array().map_or(0, Vec::len),
+            )
+            .is_err()
+        {
+            q["context"] = json!(format!("Plain text: {context}"));
+        }
         Ok(q)
     })?;
     Ok(items.collect::<rusqlite::Result<_>>()?)

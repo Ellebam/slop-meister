@@ -1,0 +1,299 @@
+{
+  "schema": {
+    "text": {
+      "children": "inline",
+      "props": {
+        "color": "?string",
+        "size": "?\"xs\"|\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"",
+        "weight": "?\"medium\"",
+        "tabularNums": "?boolean"
+      }
+    },
+    "title": {
+      "children": "inline",
+      "props": {
+        "color": "?string",
+        "size": "?\"xs\"|\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"",
+        "weight": "?\"medium\"",
+        "tabularNums": "?boolean"
+      }
+    },
+    "caption": {
+      "children": "inline",
+      "props": {
+        "color": "?string",
+        "size": "?\"xs\"|\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"",
+        "weight": "?\"medium\"",
+        "tabularNums": "?boolean"
+      }
+    },
+    "badge": { "children": "inline", "props": { "color": "?string" } },
+    "label": { "children": "inline", "props": {} },
+    "CodeBlock": {
+      "children": "raw",
+      "props": { "language": "?string", "editable": "?boolean" }
+    },
+    "Markdown": { "children": "raw", "props": {} },
+    "AsyncImage": {
+      "children": "none",
+      "props": { "query": "string", "attachment": "?string" }
+    },
+    "box": {
+      "children": "generic",
+      "props": {
+        "padding": "?number|{x?:number,y?:number}",
+        "gap": "?number",
+        "radius": "?\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"|\"full\"|string",
+        "border": "?boolean|{size?:number,color?:string}",
+        "background": "?string",
+        "clip": "?boolean",
+        "width": "?number|string",
+        "maxWidth": "?number|string",
+        "height": "?number|string",
+        "flex": "?number|string",
+        "columns": "?number",
+        "align": "?string",
+        "justify": "?string",
+        "wrap": "?\"wrap\""
+      }
+    },
+    "row": {
+      "children": "generic",
+      "props": {
+        "padding": "?number|{x?:number,y?:number}",
+        "gap": "?number",
+        "radius": "?\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"|\"full\"|string",
+        "border": "?boolean|{size?:number,color?:string}",
+        "background": "?string",
+        "clip": "?boolean",
+        "width": "?number|string",
+        "maxWidth": "?number|string",
+        "height": "?number|string",
+        "flex": "?number|string",
+        "columns": "?number",
+        "align": "?string",
+        "justify": "?string",
+        "wrap": "?\"wrap\""
+      }
+    },
+    "grid": {
+      "children": "generic",
+      "props": {
+        "padding": "?number|{x?:number,y?:number}",
+        "gap": "?number",
+        "radius": "?\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"|\"full\"|string",
+        "border": "?boolean|{size?:number,color?:string}",
+        "background": "?string",
+        "clip": "?boolean",
+        "width": "?number|string",
+        "maxWidth": "?number|string",
+        "height": "?number|string",
+        "flex": "?number|string",
+        "columns": "?number",
+        "align": "?string",
+        "justify": "?string",
+        "wrap": "?\"wrap\""
+      }
+    },
+    "grid-item": {
+      "children": "generic",
+      "props": {
+        "padding": "?number|{x?:number,y?:number}",
+        "gap": "?number",
+        "radius": "?\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"|\"full\"|string",
+        "border": "?boolean|{size?:number,color?:string}",
+        "background": "?string",
+        "clip": "?boolean",
+        "width": "?number|string",
+        "maxWidth": "?number|string",
+        "height": "?number|string",
+        "flex": "?number|string",
+        "columns": "?number",
+        "align": "?string",
+        "justify": "?string",
+        "wrap": "?\"wrap\""
+      }
+    },
+    "spacer": { "children": "none", "props": {} },
+    "divider": { "children": "none", "props": {} },
+    "table": { "children": "table-row", "props": {} },
+    "table-row": { "children": "table-cell", "props": {} },
+    "table-cell": {
+      "children": "generic",
+      "props": {
+        "padding": "?number|{x?:number,y?:number}",
+        "gap": "?number",
+        "radius": "?\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"|\"full\"|string",
+        "border": "?boolean|{size?:number,color?:string}",
+        "background": "?string",
+        "clip": "?boolean",
+        "width": "?number|string",
+        "maxWidth": "?number|string",
+        "height": "?number|string",
+        "flex": "?number|string",
+        "columns": "?number",
+        "align": "?string",
+        "justify": "?string",
+        "wrap": "?\"wrap\""
+      }
+    },
+    "popover": { "children": "popover-trigger | popover-content", "props": {} },
+    "popover-trigger": { "children": "one button", "props": {} },
+    "popover-content": {
+      "children": "generic",
+      "props": { "side": "?\"top\"|\"bottom\"", "align": "?\"end\"|\"center\"" }
+    },
+    "carousel": { "children": "carousel-item", "props": {} },
+    "carousel-item": { "children": "generic", "props": {} },
+    "button": {
+      "children": "inline",
+      "props": {
+        "aria-label": "?string",
+        "disabled": "?boolean",
+        "variant": "?\"outline\"|\"ghost\"|\"default\"",
+        "size": "?\"sm\"|\"xs\"|\"default\"",
+        "block": "?boolean",
+        "onClick": "?callback"
+      }
+    },
+    "pressable": {
+      "children": "generic",
+      "props": {
+        "padding": "?number|{x?:number,y?:number}",
+        "gap": "?number",
+        "radius": "?\"sm\"|\"md\"|\"lg\"|\"xl\"|\"2xl\"|\"full\"|string",
+        "border": "?boolean|{size?:number,color?:string}",
+        "background": "?string",
+        "clip": "?boolean",
+        "width": "?number|string",
+        "maxWidth": "?number|string",
+        "height": "?number|string",
+        "flex": "?number|string",
+        "columns": "?number",
+        "align": "?string",
+        "justify": "?string",
+        "wrap": "?\"wrap\"",
+        "color": "?string",
+        "onClick": "?callback"
+      }
+    },
+    "input": {
+      "children": "none",
+      "props": {
+        "name": "?string",
+        "aria-label": "?string",
+        "value": "?string",
+        "placeholder": "?string",
+        "disabled": "?boolean",
+        "onChange": "?callback"
+      }
+    },
+    "slider": {
+      "children": "none",
+      "props": {
+        "name": "?string",
+        "aria-label": "?string",
+        "min": "?number",
+        "max": "?number",
+        "step": "?number",
+        "value": "?number",
+        "marks": "?{label:string}[]",
+        "disabled": "?boolean",
+        "onChange": "?callback"
+      }
+    },
+    "checkbox": {
+      "children": "inline",
+      "props": {
+        "name": "?string",
+        "checked": "?boolean",
+        "disabled": "?boolean",
+        "lineThrough": "?boolean",
+        "onChange": "?callback"
+      }
+    },
+    "radio-group": {
+      "children": "radio",
+      "props": {
+        "name": "?string",
+        "aria-label": "?string",
+        "value": "?string",
+        "direction": "?\"row\"",
+        "onChange": "?callback"
+      }
+    },
+    "radio": { "children": "inline", "props": { "value": "string" } },
+    "segmented-control": {
+      "children": "none",
+      "props": {
+        "name": "?string",
+        "aria-label": "?string",
+        "value": "?string",
+        "options": "{value:string,label:string}[]",
+        "onChange": "?callback"
+      }
+    },
+    "svg": { "children": "SVG elements", "props": {} },
+    "Chart": { "children": "none", "props": { "content": "object" } },
+    "NodeGraph": {
+      "children": "none",
+      "props": {
+        "content": "object",
+        "selectedId": "?string",
+        "onSelect": "?callback"
+      }
+    },
+    "Mermaid": { "children": "none", "props": { "source": "string" } },
+    "icon": {
+      "children": "none",
+      "props": {
+        "name": "string",
+        "size": "?\"xs\"|\"lg\"",
+        "color": "?string"
+      }
+    }
+  },
+  "svg": [
+    "svg",
+    "defs",
+    "marker",
+    "path",
+    "rect",
+    "circle",
+    "line",
+    "polyline",
+    "polygon",
+    "g",
+    "ellipse",
+    "text",
+    "tspan",
+    "linearGradient",
+    "stop"
+  ],
+  "svgProps": [
+    "viewBox",
+    "width",
+    "height",
+    "x",
+    "y",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "d",
+    "fill",
+    "stroke",
+    "strokeWidth",
+    "fontSize",
+    "fontWeight",
+    "opacity",
+    "id",
+    "markerWidth",
+    "markerHeight",
+    "refX",
+    "refY",
+    "orient",
+    "markerEnd"
+  ]
+}

@@ -1,1 +1,1 @@
-default-src 'none'; script-src 'sha256-7Z3KA1/KXGPzcnRSjQthqnWzb7SsUkk7pdk0KcJA0NY='; style-src 'sha256-uYrGjlY+JOXiUYesMOFrEiXeafZYTEDvaTv4cAT3vWs='; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+default-src 'none'; script-src 'self' 'sha256-5pqTL2906OrxhrfHm7dIw8W1pPIP3OchnyCx1OnQUO8='; style-src 'sha256-DkxKe1HvJQHh9Xqg+xhaZrnaGZNEuz7ccfeOYxsjiVk='; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'

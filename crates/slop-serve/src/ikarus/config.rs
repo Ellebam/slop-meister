@@ -131,7 +131,10 @@ impl Config {
         );
         let client = json!({"board":board,"colours":colours,"oversees":oversees});
         let mut hash = Sha256::new();
-        for asset in WEB.iter().filter(|a| a.name.starts_with("ikarus/")) {
+        for asset in WEB
+            .iter()
+            .filter(|a| a.name.starts_with("ikarus/") || a.name.starts_with("dil/"))
+        {
             hash.update(asset.name);
             hash.update(asset.digest)
         }
@@ -194,8 +197,14 @@ impl Config {
         let nav = req.uri().path() == "/"
             && single(h, "sec-fetch-mode")? == Some("navigate")
             && single(h, "sec-fetch-dest")? == Some("document");
+        // Only this static script is loaded from the opaque document.
+        let runtime = req.method() == "GET"
+            && req.uri().path() == crate::board::dil::RENDERER
+            && req.uri().query().is_none()
+            && single(h, "sec-fetch-dest")? == Some("script")
+            && single(h, "sec-fetch-mode")? == Some("no-cors");
         Ok((host == self.local || self.sites.iter().any(matches))
             && origin.is_none_or(|o| self.sites.iter().any(|s| s == o))
-            && (!matches!(site, Some("cross-site" | "same-site")) || nav))
+            && (!matches!(site, Some("cross-site" | "same-site")) || nav || runtime))
     }
 }

@@ -1,5 +1,7 @@
 pub(crate) mod actions;
 mod answers;
+pub(crate) mod dil;
+mod opendil;
 mod post;
 mod store;
 pub(crate) mod web;

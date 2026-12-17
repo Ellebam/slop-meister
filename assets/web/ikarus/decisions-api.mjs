@@ -24,7 +24,8 @@ function model(q) {
   const opts = cells(q.options) ?? [], type = q.input?.type, slider = (type === 'number' || type === 'range') && Number.isInteger(q.input.min) && Number.isInteger(q.input.max) && q.input.min < q.input.max;
   const acts = Array.isArray(q.actions) ? q.actions.map(action) : null, head = cells(q.table?.headers);
   const kind = acts ? (acts.length && acts.every(Boolean) ? 'action' : 'none') : type === 'single' ? (opts.length ? 'one' : 'text') : type === 'multiple' && opts.length ? 'many' : type === 'rank' && opts.length ? 'rank' : slider ? type : 'none';
-  return {n: q.number, token: q.token, title: q.title, ctx: str(q.context), rec: str(q.recommendation), opts, kind, min: slider ? q.input.min : 0, max: slider ? q.input.max : 0,
+  const dil = !acts && !['none','rank'].includes(kind) && str(q.context).startsWith('#!opendil/v1\n');
+  return {...(dil ? {document:{number:q.number,context:q.context,input:q.input,options:opts,images:q.images ?? []}} : {}), n: q.number, token: q.token, title: q.title, ctx: str(q.context), rec: str(q.recommendation), opts, kind, min: slider ? q.input.min : 0, max: slider ? q.input.max : 0,
     // the header row first
     table: head?.length && Array.isArray(q.table.rows) && q.table.rows.every(cells) ? [head, ...q.table.rows.map(cells)] : null,
     shots: shots(q.images), acts: kind === 'action' ? acts : null, all: kind === 'action' && acts.length > 1 && q.approve_all === true,
@@ -49,10 +50,11 @@ export function boardApi(origin) {
       return {device: ['mac', 'phone'].includes(value.device) ? value.device : 'none', questions: value.questions.map(model).filter(Boolean)};
     },
     // One screenshot of an open question as a data address. Throws when the board refuses it or sends no PNG or JPEG.
-    async image(number, position) {
+    async image(number, position, raw = false) {
       const reply = await fetch(`${origin}/api/image/${number}/${position}`, {cache: 'no-store'});
       const value = reply.ok ? await reply.json() : null;
       if (!SHOT_TYPES.includes(value?.type) || typeof value.data !== 'string' || !BASE64.test(value.data)) throw new Error('The board sent no screenshot');
+      if (raw) return value;
       return `data:${value.type};base64,${value.data}`;
     },
     answer: (question, fields) => post('answer', question, fields),

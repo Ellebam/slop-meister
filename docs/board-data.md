@@ -24,6 +24,34 @@ A non-null `actions` list makes an action question. Show one button per action a
  "approve_all": true, "posted": 1796331770}
 ```
 
+## OpenDIL documents
+
+On a known Rust board, post the [question object](board.md#question-and-answer-formats) with the exact first line `#!opendil/v1` in `context`. The marker counts toward the 4,000 character limit. Plain text keeps the existing form. Rust checks the complete document before insert, including attachment keys, enabled controls, names, bounds and choice positions. Unknown versions fail. Keep actions and ranking on plain questions.
+
+Use Markdown and stock OpenDIL components. Use quoted strings and JSON literals in braces. For code use `CodeBlock`. Leave out scripts, callbacks and directives. The upstream checker supplies the vocabulary. The table maps only controls that send answers.
+
+| Board fields | Named controls | Answer |
+|---|---|---|
+| No input or options | `input` named `answer` | `note` |
+| Options only | `radio-group` or `segmented-control` named `answer` | `choice` and `option` |
+| `multiple` | One unchecked checkbox per option named `choice1`, `choice2` and so on | Positions in `value` |
+| `number` | Slider named `answer` | Integer in `value` |
+| `range` | Sliders named `low` and `high` | Two ordered integers in `value` |
+
+Start single choices unselected. Give each option its position as a string, starting at `"1"`. Use the same order and labels as the board. Give each slider an integer `value` and matching `min` and `max`. The step is 1. Edit each slider to set the answer. The page shows the proposed answer outside the frame. Check it before pressing Send.
+
+Add `<AsyncImage query="Map" attachment="1"/>` for the first image. A radio can wrap the image and its caption. The agent route takes base64 PNG or JPEG files in `question.images`. The local page and Decisions fetch each image through its authenticated route. They give only the document and image data to the isolated frame. The parent holds the form token and sends the ordinary answer fields. The server checks them against the stored question.
+
+### Bloom
+
+Run `node host/dil/bloom.mjs < question.json > bloom-map.html` in a private workspace with the HTML file ignored. Use the same checked question object and inline base64 images. Review the text and images before publishing through Bloom. The page includes its own renderer and a copy of the images. It has no answer channel. Grove serves the page in its scripts-only sandbox.
+
+### Updating the renderer
+
+The local board and Decisions load the same renderer as Bloom. Rust serves `host/dil/bloom.js.gz` at `/dil/renderer.js`. The board opens it in a sandboxed frame with a private message channel. Grove already supplies its own sandbox, so Bloom includes the renderer directly.
+
+Build the matching OpenDIL revision with Node 24, `npm ci`, `node rust/generate.mjs --check` and `npm run build:package` in its checkout. From this checkout run `node host/dil/build.mjs /path/to/opendil --check` to verify the Rust source and vocabulary, browser assets, notices and hashes. Omit `--check` only when updating them together. Ordinary Rust builds use the committed files.
+
 ## Answering and removing
 
 `POST /api/answer/<number>` and `POST /api/remove/<number>` take form fields as `application/x-www-form-urlencoded`. Positions count from 1. Send `token` once and an optional `note`. A single choice sends `choice`. A multiple choice sends one `value` per ticked option. A rank sends one `value` per rank in rank order, with every option once. A number sends one `value` and a range sends the lower and then the upper `value`, each with `use=yes`, because without it the slider counts as unset. An action question sends `action=<position>`, or `action=all` when `approve_all` is true. A removal sends `token` alone.

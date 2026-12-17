@@ -1,0 +1,13 @@
+{
+  "version": "0.4.3",
+  "lock": "d2eecf627c4cc567da1406ca3059c61246e1390ffec8936b9ae176ac7bde1fab",
+  "hashes": {
+    "crates/slop-serve/src/board/opendil/mod.rs": "e390d21815dd5cf4aef6d716151d33190a834ade1457b42ac7a35f92b437be58",
+    "crates/slop-serve/src/board/opendil/contracts.json": "205cbe137947ad923436442536aeed6354674b2fcd6c04f9c675d6ceae2a7b4b",
+    "crates/slop-serve/src/board/opendil/LICENSE": "4923ad2e68de832462e33f74fdd5bc3d3b437188455d8c2656bf8de2c535c634",
+    "assets/web/dil/parser.mjs": "85842afd1299db0bfe506675a141881aa137c1f4f7b8af79e4f058f77be3ab48",
+    "assets/web/dil/frame.html": "c53e9b89071c96cf7022def1a7bf6526876727f65d0e5eabcd2226b96c44b1f0",
+    "host/dil/NOTICE": "5609cc378c6662d76829bc019641b319e7d96c70188b1a3776785b36a92ef070",
+    "host/dil/bloom.js.gz": "5e347c807c5abfe8141a8a9003e5136e14c2c3203d9734f0fd3224ded2020655"
+  }
+}
