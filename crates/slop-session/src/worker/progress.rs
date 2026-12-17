@@ -125,9 +125,45 @@ impl Progress {
         let mut stalled_now = Vec::new();
         let mut alert_runs = Vec::new();
         let mut need_alert = false;
+        let mut preserve_due = false;
 
         for run in runs {
             match run.state {
+                RunState::Unknown => {
+                    if let Some(track) = self.ci.runs.get(&run.id) {
+                        if track.alerted {
+                            preserve_due = true;
+                        }
+                        if track.cancelled_at.is_some() && track.restarted_at.is_none() {
+                            out.fast_tick = true;
+                        }
+                    }
+                }
+                RunState::Cancelling => {
+                    if let Some(track) = self.ci.runs.get(&run.id) {
+                        if track.alerted {
+                            preserve_due = true;
+                        }
+                        if let Some(cat) = track.cancelled_at
+                            && track.restarted_at.is_none()
+                        {
+                            if t >= cat.saturating_add(CI_STALL) {
+                                stalled_now.push(json!({
+                                    "id": run.id,
+                                    "url": run.url,
+                                    "attempt": run.attempt,
+                                    "reason": "cancel-stalled",
+                                }));
+                                alert_runs.push(run.id);
+                                if !track.alerted {
+                                    need_alert = true;
+                                }
+                            } else {
+                                out.fast_tick = true;
+                            }
+                        }
+                    }
+                }
                 RunState::ActiveOrOther => {
                     self.ci.runs.remove(&run.id);
                 }
@@ -238,7 +274,7 @@ impl Progress {
             item["runs"] = Value::Array(stalled_now);
             out.alert = Some(item);
             out.alert_runs = alert_runs;
-        } else if stalled_now.is_empty() && had_alerted {
+        } else if stalled_now.is_empty() && !preserve_due && had_alerted {
             out.clear_due = true;
         }
         out

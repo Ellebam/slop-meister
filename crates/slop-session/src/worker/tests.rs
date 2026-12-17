@@ -1,5 +1,5 @@
 use super::ci::{
-    Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget,
+    Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget, github_jobs_state,
     github_jobs_unstarted, gitlab_jobs_unstarted, parse_remote, parse_rfc3339_ms,
 };
 use super::progress::{Member, Progress};
@@ -391,4 +391,82 @@ fn negative_ci_cases_running_denied_and_gitlab() {
     assert!(parse_remote("https://user@github.com/org/repo").is_none());
     assert!(parse_remote("https://github.com/org/..").is_none());
     assert!(parse_rfc3339_ms(&json!("2026-12-15T07:17:59Z")).is_some());
+}
+
+#[test]
+fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
+    let w = member();
+    let target_deny = gh_target(false);
+    let mut p_deny = Progress::default();
+    let queued = ci_run(801, 1, RunState::QueuedUnstarted, 10 * MINUTE);
+    let first = p_deny.ci(&w, &target_deny, std::slice::from_ref(&queued), 20 * MINUTE);
+    assert!(first.alert.is_some());
+    p_deny.sent_ci(&first.alert_runs);
+
+    // A transient /jobs error (RunState::Unknown) must not clear alerted or due.json,
+    // so recovery on the next tick does not send a duplicate alert.
+    let blip = p_deny.ci(
+        &w,
+        &target_deny,
+        &[ci_run(801, 1, RunState::Unknown, 10 * MINUTE)],
+        22 * MINUTE,
+    );
+    assert!(!blip.clear_due && blip.alert.is_none());
+    let recovered = p_deny.ci(&w, &target_deny, std::slice::from_ref(&queued), 24 * MINUTE);
+    assert!(recovered.alert.is_none() && recovered.actions.is_empty());
+
+    // After cancel, jobs may finish cancelling before the run status leaves queued.
+    // Cancelling/Unknown must preserve cancelled_at so the next tick still triggers rerun.
+    let target_allow = gh_target(true);
+    let mut p_race = Progress::default();
+    let cancel = p_race.ci(
+        &w,
+        &target_allow,
+        std::slice::from_ref(&queued),
+        20 * MINUTE,
+    );
+    assert_eq!(cancel.actions.len(), 1);
+    let cancelling = p_race.ci(
+        &w,
+        &target_allow,
+        &[ci_run(801, 1, RunState::Cancelling, 10 * MINUTE)],
+        21 * MINUTE,
+    );
+    assert!(cancelling.actions.is_empty() && cancelling.fast_tick && cancelling.alert.is_none());
+    let err_blip = p_race.ci(
+        &w,
+        &target_allow,
+        &[ci_run(801, 1, RunState::Unknown, 10 * MINUTE)],
+        22 * MINUTE,
+    );
+    assert!(err_blip.actions.is_empty() && err_blip.fast_tick && err_blip.alert.is_none());
+    let rerun = p_race.ci(
+        &w,
+        &target_allow,
+        &[ci_run(801, 1, RunState::Cancelled, 10 * MINUTE)],
+        23 * MINUTE,
+    );
+    assert_eq!(
+        rerun.actions,
+        vec![CiAction::Rerun {
+            target: target_allow,
+            run_id: 801
+        }]
+    );
+
+    // github_jobs_state distinguishes cancelling jobs and truncated responses from started jobs.
+    assert_eq!(
+        github_jobs_state(&json!({
+            "total_count": 1,
+            "jobs": [{"status": "completed", "conclusion": "cancelled", "runner_id": 0, "steps": []}]
+        })),
+        RunState::Cancelling
+    );
+    assert_eq!(
+        github_jobs_state(&json!({
+            "total_count": 2,
+            "jobs": [{"status": "queued", "runner_id": 0, "steps": []}]
+        })),
+        RunState::Unknown
+    );
 }

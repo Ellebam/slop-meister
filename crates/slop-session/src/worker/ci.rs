@@ -75,7 +75,9 @@ impl Target {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RunState {
     QueuedUnstarted,
+    Cancelling,
     Cancelled,
+    Unknown,
     ActiveOrOther,
 }
 
@@ -208,39 +210,72 @@ fn github_matches(target: &Target, run: &Value) -> bool {
             .is_some_and(|n| n.eq_ignore_ascii_case(&target.project))
 }
 
-/// On GitHub Actions, queued jobs that never start can still have `started_at == created_at`.
-/// Check status, runner assignment, and steps instead of `started_at`.
-pub(super) fn github_jobs_unstarted(reply: &Value) -> bool {
-    let Some(jobs) = reply["jobs"].as_array() else {
-        return false;
-    };
-    let Some(total) = reply["total_count"].as_u64() else {
-        return false;
-    };
-    if total as usize > jobs.len() {
-        return false;
-    }
-    jobs.iter().all(|j| {
-        j["status"].as_str() == Some("queued")
-            && (j["runner_id"].is_null() || j["runner_id"].as_u64() == Some(0))
-            && (j["runner_name"].is_null() || j["runner_name"].as_str() == Some(""))
-            && (j["steps"].is_null() || j["steps"].as_array().is_some_and(Vec::is_empty))
-    })
+fn github_job_unstarted(j: &Value) -> bool {
+    (j["runner_id"].is_null() || j["runner_id"].as_u64() == Some(0))
+        && (j["runner_name"].is_null() || j["runner_name"].as_str() == Some(""))
+        && (j["steps"].is_null() || j["steps"].as_array().is_some_and(Vec::is_empty))
 }
 
-pub(super) fn gitlab_jobs_unstarted(reply: &Value) -> bool {
+/// On GitHub Actions, queued jobs that never start can still have `started_at == created_at`.
+/// Check status, runner assignment, and steps instead of `started_at`.
+/// Distinguish transient/truncated replies (`Unknown`) and mid-cancel jobs (`Cancelling`)
+/// from genuinely started jobs (`ActiveOrOther`).
+pub(super) fn github_jobs_state(reply: &Value) -> RunState {
+    let Some(jobs) = reply["jobs"].as_array() else {
+        return RunState::Unknown;
+    };
+    let Some(total) = reply["total_count"].as_u64() else {
+        return RunState::Unknown;
+    };
+    if total as usize > jobs.len() {
+        return RunState::Unknown;
+    }
+    let mut saw_cancelled = false;
+    for j in jobs {
+        if !github_job_unstarted(j) {
+            return RunState::ActiveOrOther;
+        }
+        match j["status"].as_str() {
+            Some("queued") => {}
+            Some("completed") if j["conclusion"].as_str() == Some("cancelled") => {
+                saw_cancelled = true;
+            }
+            _ => return RunState::ActiveOrOther,
+        }
+    }
+    if saw_cancelled {
+        RunState::Cancelling
+    } else {
+        RunState::QueuedUnstarted
+    }
+}
+
+pub(super) fn github_jobs_unstarted(reply: &Value) -> bool {
+    github_jobs_state(reply) == RunState::QueuedUnstarted
+}
+
+pub(super) fn gitlab_jobs_state(reply: &Value) -> RunState {
     let Some(jobs) = reply.as_array() else {
-        return false;
+        return RunState::Unknown;
     };
     if jobs.len() >= 100 {
-        return false;
+        return RunState::Unknown;
     }
-    jobs.iter().all(|j| {
+    if jobs.iter().all(|j| {
         matches!(
             j["status"].as_str(),
             Some("created" | "pending" | "preparing")
         ) && j["started_at"].is_null()
-    })
+    }) {
+        RunState::QueuedUnstarted
+    } else {
+        RunState::ActiveOrOther
+    }
+}
+
+#[cfg(test)]
+pub(super) fn gitlab_jobs_unstarted(reply: &Value) -> bool {
+    gitlab_jobs_state(reply) == RunState::QueuedUnstarted
 }
 
 fn observe_github(target: &Target, deadline: Instant) -> Result<Vec<Run>, String> {
@@ -275,8 +310,8 @@ fn observe_github(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
                 target.project
             );
             match api(target, "GET", &jobs_path, deadline) {
-                Ok(jobs) if github_jobs_unstarted(&jobs) => RunState::QueuedUnstarted,
-                _ => RunState::ActiveOrOther,
+                Ok(jobs) => github_jobs_state(&jobs),
+                Err(_) => RunState::Unknown,
             }
         } else if status == "completed" && r["conclusion"].as_str() == Some("cancelled") {
             RunState::Cancelled
@@ -328,8 +363,8 @@ fn observe_gitlab(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
                 "projects/{project}/pipelines/{id}/jobs?include_retried=false&per_page=100"
             );
             match api(target, "GET", &jobs_path, deadline) {
-                Ok(jobs) if gitlab_jobs_unstarted(&jobs) => RunState::QueuedUnstarted,
-                _ => RunState::ActiveOrOther,
+                Ok(jobs) => gitlab_jobs_state(&jobs),
+                Err(_) => RunState::Unknown,
             }
         } else {
             RunState::ActiveOrOther
