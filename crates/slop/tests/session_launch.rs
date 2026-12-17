@@ -49,7 +49,7 @@ if key=='terminal create':
     f=Path(os.environ['CODEX_HOME'])/'sessions'/('rollout-'+session+'.jsonl')
     f.parent.mkdir(exist_ok=True)
     data=[{'type':'session_meta','payload':{'cwd':str(ws),'id':session}},
-          {'type':'turn_context','payload':{'model':'fixture-model'}},
+          {'type':'turn_context','payload':{'model':os.getenv('TEST_MODEL','fixture-model')}},
           {'type':'response_item','payload':{'role':'user','content':(base/(ws.name+'.md')).read_text().rstrip()}}]
     f.write_text(''.join(json.dumps(item)+chr(10) for item in data))
     (base/'live').touch()
@@ -106,6 +106,10 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
         p=subprocess.run([sys.argv[1],'--json',*args],env=env,cwd=cwd,input='Mode: freeform\n\nCheck it.',capture_output=True,text=True,timeout=35)
         assert not p.stderr,p.stderr
         return json.loads(p.stdout)
+    import tomllib
+    light=tomllib.loads(Path('assets/spine.toml').read_text())['tier']['light']['codex']['model']
+    legacy=run('launch',str(repo),'slopmeister',name,'--redispatch','--tool','codex','--model',light,'--preflight')
+    assert legacy['result']['worker']['tier']=='light',legacy
     reply=run('launch',str(repo),'slopmeister',name,'--redispatch','--tool','codex','--model','fixture-model','--confirm-timeout','2')
     assert reply['ok'] and reply['result']['confirmed'],reply
     assert not (world.state/(name+'.tier')).exists()
@@ -433,6 +437,10 @@ fn paused_launch_and_delivered_tiers() {
     assert run('--preflight','--kind','routine')['result']['worker']['tier']=='light'
     assert 'light tier unavailable' in run('--preflight','--kind','review','--tier','light','why')['error']
     assert 'printable reason' in run('--preflight','--tier','default',' ')['error']
+    assert run('--preflight','--kind','hard','--set','worker.effort=xhigh')['result']['worker']['effort']=='xhigh'
+    assert run('--preflight','--kind','review','--set','worker.tier=advanced')['result']['worker']['tier']=='advanced'
+    config.rename(home/'models')
+    config.symlink_to(home/'models')
     override="[light.codex]\nmodel='fixture-model'\neffort='medium'\n"+end
     config.write_text(override)
     choice=run('--preflight','--kind','routine')['result']['worker']
@@ -458,12 +466,25 @@ fn paused_launch_and_delivered_tiers() {
     assert 'paused' in run('--redispatch')['error'] and (world.state/'live').exists()
     record.unlink()
     assert run('--confirm')['ok'] and json.loads(record.read_text())==expected
-    config.write_text(override.replace('light','default'))
-    promoted=run('--redispatch','--tier','default','  needs judgment  ')
-    assert promoted['ok'],promoted
-    assert json.loads(record.read_text())==dict(expected,tier='default',reason='needs judgment')
+    light=tiers['light']['codex']['model']
+    config.write_text(override.replace('light','default').replace('fixture-model',light))
+    promoted=run('--redispatch','--tier','default','  needs judgment AWS_SECRET_ACCESS_KEY=fixture  ')
+    assert 'delivery unconfirmed' in promoted['error'],promoted
+    assert json.loads(record.read_text())==expected
+    config.write_text('')
+    assert run('--redispatch','--preflight')['result']['worker']['tier']=='light'
+    transcript=next((Path(env['CODEX_HOME'])/'sessions').glob('rollout-*.jsonl'))
+    transcript.write_text(transcript.read_text().replace('fixture-model',light))
+    assert run('--confirm')['ok']
+    assert json.loads(record.read_text())==dict(expected,tier='default',model=light,reason='needs judgment [REDACTED_ENV]=[REDACTED]')
+    record.unlink()
+    config.write_text(override)
+    env['TEST_MODEL']=tiers['default']['codex']['model']
+    retired=run('--redispatch')
+    assert retired['ok'],retired
+    assert json.loads(record.read_text())==dict(expected,tier='default',kind='',model=env['TEST_MODEL'])
     config.unlink()
-    assert run('--redispatch','--preflight')['result']['worker']['tier']=='default'
+    assert run('--redispatch','--preflight')['result']['worker']['model']==env['TEST_MODEL']
 "###,
     );
 }

@@ -3,7 +3,7 @@ use crate::workspace;
 use serde_json::Value;
 use slop_core::api::config::Config;
 use slop_spine::{
-    profile::Resolved,
+    profile::{Choice, Resolved},
     ship::{child, output},
 };
 use std::{
@@ -153,6 +153,26 @@ impl Options {
     }
 }
 
+pub(crate) fn saved_worker(
+    o: &Options,
+    saved: &Resolved,
+    worker: &Value,
+) -> Result<Choice, String> {
+    let choice: Choice =
+        serde_json::from_value(worker.clone()).map_err(|_| "invalid saved worker")?;
+    if choice.tool != o.tool()
+        || !super::models::printable(&choice.model)
+        || !super::models::printable(&choice.effort)
+        || !saved
+            .tier
+            .get(&choice.tier)
+            .is_some_and(|t| t.contains_key(o.tool()))
+    {
+        return Err("invalid saved worker".into());
+    }
+    Ok(choice)
+}
+
 pub(super) fn settings(
     o: &mut Options,
     ws: &Path,
@@ -164,9 +184,8 @@ pub(super) fn settings(
         o.native.drain(i..i + 2);
         value
     });
-    let mut resolved = if let Some(row) = prior
-        && row.get("release").is_some()
-    {
+    let pinned = prior.filter(|row| row.get("release").is_some());
+    let mut resolved = if let Some(row) = pinned {
         if ["profile", "set", "kind"].iter().any(|k| o.has(k))
             || (o.has("tier") && !o.has("redispatch"))
         {
@@ -176,17 +195,7 @@ pub(super) fn settings(
             .map_err(|_| "missing pinned profile")?;
         let mut saved: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
         if let Some(worker) = row.get("worker") {
-            let choice: slop_spine::profile::Choice =
-                serde_json::from_value(worker.clone()).map_err(|_| "invalid saved worker")?;
-            if !super::models::printable(&choice.model)
-                || !super::models::printable(&choice.effort)
-                || !saved
-                    .tier
-                    .get(&choice.tier)
-                    .is_some_and(|t| t.contains_key(o.tool()))
-            {
-                return Err("invalid saved worker".into());
-            }
+            let choice = saved_worker(o, &saved, worker)?;
             saved.roles.insert("worker".into(), choice);
         }
         if saved.plot != o.plot
@@ -205,7 +214,7 @@ pub(super) fn settings(
     let record = if let Some(models) = overrides
         && o.tool() != "opencode"
     {
-        models.select(o, &mut resolved)?
+        models.select(o, &mut resolved, pinned.is_some())?
     } else {
         false
     };

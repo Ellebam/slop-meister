@@ -218,6 +218,9 @@ pub(crate) fn start(
         }
         start = json!({"workspace":ws,"task":o.name,"session":session,"tool":o.tool(),"kickoff_sha256":workspace::hash(kickoff.as_bytes()),"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()});
         if let Some(branches) = branches {
+            if o.has("redispatch") {
+                start["worker"] = json!(settings.roles["worker"]);
+            }
             start["tier"] =
                 crate::launch::tier::entry(o, &settings.roles["worker"], branches, &file("tier"));
         }
@@ -246,14 +249,13 @@ pub(crate) fn start(
     if workspace::hash(text.as_bytes()) != start["kickoff_sha256"] {
         return Err("kickoff changed".into());
     }
-    let proof = super::confirm::wait(
-        &home,
-        ws,
-        &start,
-        text,
-        &settings.roles["worker"].model,
-        o.wait()?,
-    )?;
+    // A replacement may differ from the last delivered worker until confirmation succeeds.
+    let replacement = start
+        .get("worker")
+        .map(|w| crate::launch::input::saved_worker(o, settings, w))
+        .transpose()?;
+    let worker = replacement.as_ref().unwrap_or(&settings.roles["worker"]);
+    let proof = super::confirm::wait(&home, ws, &start, text, &worker.model, o.wait()?)?;
     let mut identity = json!({"version":1,"state":"confirmed","task":o.name,"workspace":ws,"tool":o.tool(),"session_id":proof["session"]});
     if o.user_wait()
         && s["unattended"] != true
@@ -265,7 +267,13 @@ pub(crate) fn start(
     let path = self::identity(ws)?;
     state::save(&path, &identity).map_err(|_| "cannot publish confirmed identity")?;
     if let Some(entry) = start.get("tier") {
-        crate::launch::tier::save(&file("tier"), entry, &settings.roles["worker"])?;
+        crate::launch::tier::save(&file("tier"), entry, worker)?;
+        if replacement.is_some() {
+            let mut delivered = s.clone();
+            delivered["worker"] = json!(worker);
+            state::save(&dir.join("state.json"), &delivered)
+                .map_err(|_| "cannot persist delivered worker")?;
+        }
     }
     if let Some(claim) = claim {
         claim.confirm(ws, &proof)?;

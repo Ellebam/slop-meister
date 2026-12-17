@@ -257,10 +257,10 @@ impl Options {
         if default_only && self.get("tier") == Some("light") {
             return Err("light tier unavailable".into());
         }
-        if let Some(tier) = self
-            .get("tier")
-            .or((default_only && self.has("kind")).then_some("default"))
-        {
+        if default_only && matches!(request.kind, "routine" | "mechanical" | "retrieval") {
+            request.kind = "planning";
+        }
+        if let Some(tier) = self.get("tier") {
             sets.push_str(&format!("worker.tier={tier:?}\n"));
         }
         if self.tool() == "opencode"
@@ -274,6 +274,9 @@ impl Options {
             .roles
             .get_mut("worker")
             .ok_or("missing worker role")?;
+        if default_only && self.has("kind") && worker.tier == "light" {
+            return Err("light tier unavailable".into());
+        }
         if worker.tool != self.tool() {
             return Err("profile and client disagree".into());
         }

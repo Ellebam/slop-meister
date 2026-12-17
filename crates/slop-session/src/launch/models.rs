@@ -43,6 +43,9 @@ pub(super) fn load(home: &Path, tool: &str) -> Result<Overrides, String> {
         if matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
             continue;
         }
+        let path = path
+            .canonicalize()
+            .map_err(|_| format!("cannot resolve ~/{file}"))?;
         let bytes = crate::workspace::read(&path).map_err(|_| format!("cannot read ~/{file}"))?;
         let text = std::str::from_utf8(&bytes).map_err(|_| format!("invalid UTF-8 in ~/{file}"))?;
         return parse(text, tool, OffsetDateTime::now_utc())
@@ -130,7 +133,12 @@ fn foreign(settings: &Resolved, tool: &str, model: &str) -> bool {
 
 impl Overrides {
     // A named model wins unless it belongs to another client or has been taken out of service.
-    pub(super) fn select(&self, o: &Options, settings: &mut Resolved) -> Result<bool, String> {
+    pub(super) fn select(
+        &self,
+        o: &Options,
+        settings: &mut Resolved,
+        pinned: bool,
+    ) -> Result<bool, String> {
         let tool = o.tool();
         for (term, owner, pair) in &self.0 {
             if foreign(settings, owner, &pair.model) {
@@ -154,7 +162,7 @@ impl Overrides {
         let mut term = worker.tier.as_str();
         if o.has("tier") && o.has("redispatch") {
             term = "default";
-        } else if named && !o.has("redispatch") {
+        } else if named && !pinned {
             term = self
                 .0
                 .iter()
@@ -176,24 +184,26 @@ impl Overrides {
                 .or_else(|| base(t))
                 .is_some_and(|m| &m.model == wanted)
         });
-        let keep = named && !foreign(settings, tool, wanted) && (!mapped || usable);
+        let fit = !foreign(settings, tool, wanted) && (!mapped || usable);
         let override_pair = replacement(term);
-        if !requested && !named && override_pair.is_none() {
-            return Ok(false);
+        // The profile already resolved new workers, including operator model and effort settings.
+        if !o.has("redispatch") && !o.has("model") && override_pair.is_none() && fit {
+            return Ok(requested);
         }
         let pair = override_pair
             .or_else(|| base(term))
             .ok_or("unknown worker tier")?;
         let mut selected = worker.clone();
-        if !keep {
+        if !named || !fit {
             selected.model.clone_from(&pair.model);
             selected.effort.clone_from(&pair.effort);
-        } else if o.has("model") && !o.has("redispatch") {
+        } else if o.has("model") && !pinned {
             selected.effort.clone_from(&pair.effort);
         }
         selected.tier = term.into();
-        let overridden = override_pair.is_some() && (!named || &selected.model != wanted);
+        let changed = &selected.model != wanted;
+        let overridden = override_pair.is_some() && (!named || changed);
         settings.roles.insert("worker".into(), selected);
-        Ok(requested || overridden)
+        Ok(requested || overridden || (pinned && changed))
     }
 }

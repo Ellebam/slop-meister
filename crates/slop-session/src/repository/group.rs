@@ -148,6 +148,14 @@ fn record(ws: &Path, s: &Value) -> Result<Value, String> {
 }
 
 pub(crate) fn members(ws: &Path, s: &Value) -> Result<Vec<Value>, String> {
+    verified_members(ws, s, &mut BTreeSet::new())
+}
+
+pub(crate) fn verified_members(
+    ws: &Path,
+    s: &Value,
+    branches: &mut BTreeSet<String>,
+) -> Result<Vec<Value>, String> {
     if s["directory"] == true || !s["session"].is_null() {
         return Err("expected primary worktree".into());
     }
@@ -178,6 +186,12 @@ pub(crate) fn members(ws: &Path, s: &Value) -> Result<Vec<Value>, String> {
                 .any(|k| row[k] != first[k])
         {
             return Err("companion changed".into());
+        }
+        if let Some(push) = state["ship_target"]["push"]
+            .as_str()
+            .or_else(|| row["branch"].as_str())
+        {
+            branches.insert(push.into());
         }
     }
     Ok(rows.clone())

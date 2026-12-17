@@ -118,9 +118,17 @@ pub(crate) fn prepare(
     let (settings, record) =
         settings(&mut restored, &ws, prior.as_ref(), light_allowed, overrides)?;
     let o = &restored;
-    let plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
+    let mut plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
+    if !o.has("push-branch")
+        && let Some(push) = prior
+            .as_ref()
+            .and_then(|v| v["ship_target"]["push"].as_str())
+    {
+        plan.push = push.into();
+    }
+    let mut branches = plan.branches();
     if let Some(prior) = prior.as_ref().filter(|v| v["repositories"].is_array()) {
-        repository::members(&ws, prior)?;
+        repository::verified_members(&ws, prior, &mut branches)?;
     }
     let mut grants = Vec::new();
     let vault = std::env::var_os("SLOPMEISTER_VAULT")
@@ -225,10 +233,6 @@ pub(crate) fn prepare(
         }
         saved["native"] = json!(o.native);
         state = saved;
-    }
-    // Keep the original policy lock and its review binding when replacing only the worker.
-    if record && o.has("redispatch") {
-        state["worker"] = json!(settings.roles["worker"]);
     }
     if let Some(session) = o.get("resume") {
         crate::account::check_resume(&ws, session)?;
@@ -348,7 +352,6 @@ pub(crate) fn prepare(
     if o.has("reload") {
         return workspace::reload(&ws, &state, &delivery);
     }
-    let branches = record.then(|| plan.branches());
     for companion in plan.companions {
         delivery.attach(&ws, &mut state, companion)?;
     }
@@ -376,7 +379,7 @@ pub(crate) fn prepare(
         &kickoff,
         claim.as_ref(),
         policy,
-        branches,
+        record.then_some(branches),
     )?;
     if let Some(session) = o.get("resume") {
         crate::account::delivered(&ws, session)?;
