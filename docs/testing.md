@@ -6,7 +6,7 @@ Run [Rust checks](../CONTRIBUTING.md#rust-candidate) separately. Linux CI signs 
 
 From a trusted checkout, `slop update --local .` builds and runs your code with Cargo and selects it for new calls to `~/.local/bin/slop`. It requires an installed release. Use `slop update --rollback` to restore the previous version. Both binaries stay on disk. Time both switches with `python3 crates/slop-setup/tests/local.py target/debug/slop` after `cargo build --locked -p slop`.
 
-Run `cargo test --locked -p slop-setup` for render parity and `PYTHONPATH=. python3 crates/slop-setup/tests/doctor.py target/debug/slop` on both hosts. On Linux with bubblewrap, substitute `fixture.py` for [single faults](../fixtures/minimal-workspace) and run `slop check --mutate` with [external patterns](context-layer.md#private-identifier-patterns).
+Run `cargo test --locked -p slop-setup` for render parity and `PYTHONPATH=. python3 crates/slop-setup/tests/doctor.py target/debug/slop` on both hosts. On Linux with bubblewrap, run `PYTHONPATH=. python3 crates/slop-setup/tests/fixture.py target/debug/slop` to check the [sample workspace](../fixtures/minimal-workspace), including command references, links from all four clients and single faults. Run `slop check --mutate` with [external patterns](context-layer.md#private-identifier-patterns).
 
 `cargo run --locked -p xtask -- record kickoff` preserves differences. Compare with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Both implementations must match. Select one with `SLOP_PARITY_BIN=python` or `slop`.
 

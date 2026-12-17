@@ -111,7 +111,7 @@ pub fn run(root: &Path, check: bool) -> io::Result<String> {
     Ok(format!("rendered {} files", files.len()))
 }
 
-mod bots;
+pub(crate) mod bots;
 mod sources;
 use slop_policy::api::Client;
 
@@ -180,7 +180,7 @@ fn build(root: &Path, policy: impl Fn(Client, &str) -> io::Result<Vec<u8>>) -> i
             check_sources(src)?;
         }
     }
-    sources::skills(root, None, &mut out)?;
+    sources::skills(root, None, lean, &mut out)?;
     let mut declarations = BTreeMap::new();
     for name in sources::dirs(&plots)? {
         let file = plots.join(&name).join("plot.toml");
@@ -228,7 +228,7 @@ fn build(root: &Path, policy: impl Fn(Client, &str) -> io::Result<Vec<u8>>) -> i
                 )?;
             }
             out.record("plot", &name, &name);
-            sources::skills(root, Some(&name), &mut out)?;
+            sources::skills(root, Some(&name), lean, &mut out)?;
         }
         declarations.insert(name, spec);
     }

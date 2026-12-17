@@ -48,3 +48,32 @@ def test_host_job_runs_all_synthetic_host_gates() -> None:
     assert "npm --prefix host ci --ignore-scripts" in host
     assert "npx playwright install --with-deps chromium" in host
     assert "task check" not in host and "test:live" not in host
+
+
+def test_hotfix_signs_after_smoke_and_runs_the_same_suite_after_signing() -> None:
+    import yaml
+
+    jobs = yaml.safe_load((ROOT / ".github/workflows/slop.yml").read_text())["jobs"]
+    build = jobs["build"]
+    steps = build["steps"]
+    fast = next(step for step in steps if step.get("id") == "hotfix")
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in fast["if"]
+    assert "github.repository == 'Ellebam/slop-meister'" in fast["if"]
+    assert "github.base_ref == 'main'" in fast["if"]
+    assert "startsWith(github.head_ref, 'hotfix/')" in fast["if"]
+    assert 'bash .github/scripts/hotfix.sh "$BASE_COMMIT"' in fast["run"]
+    smoke = next(step for step in steps if "slop 1.0.0" in step.get("run", ""))
+    upload = next(step for step in steps if "upload-artifact" in step.get("uses", ""))
+    assert steps.index(fast) < steps.index(smoke) < steps.index(upload)
+    assert "if" not in smoke and "if" not in upload
+    assert jobs["attest"]["needs"] == ["dependencies", "build"]
+    assert "always()" not in jobs["attest"]["if"]
+    follow = jobs["followup"]
+    assert follow["needs"] == ["build", "attest"]
+    assert follow["if"] == "needs.build.outputs.hotfix == 'success'"
+    assert build["outputs"]["hotfix"] == "${{ steps.hotfix.outcome }}"
+    commands = [s["run"] for s in steps if s.get("if") == "steps.hotfix.outcome == 'skipped'"]
+    assert any("cargo test --locked --workspace" in command for command in commands)
+    assert any("tests/local.py" in command for command in commands)
+    for command in commands:
+        assert command in [s.get("run") for s in follow["steps"] if "if" not in s]

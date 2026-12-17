@@ -83,76 +83,10 @@ pub(crate) fn browser(home: &Path, apply: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn job(home: &Path, dist: &Path, name: &str, plots: &str) -> io::Result<()> {
-    if name.is_empty()
-        || name.len() > 96
-        || !name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'|' | b'-' | b'_'))
-        || name.trim() != name
-        || (name.eq_ignore_ascii_case("dispatcher") && name != "Dispatcher")
-    {
-        return Err(io::Error::other(
-            "invalid bot name, use Dispatcher for the main bot",
-        ));
-    }
-    let plots: Vec<_> = plots.split(',').map(str::trim).collect();
-    if plots.iter().any(|id| {
-        !render::safe_name(id) || !dist.join("claude/plots").join(format!("{id}.md")).is_file()
-    }) {
-        return Err(io::Error::other("select existing rendered plots"));
-    }
-    let templates = dist
-        .parent()
-        .ok_or_else(|| io::Error::other("missing workspace"))?
-        .join("plots/home/orca/bots");
-    install::parents(&templates, false)?;
-    // Minimal workspaces can use the shipped defaults without copying the bot library.
-    let load = |file: &str, fallback: &str| -> io::Result<String> {
-        if !templates.try_exists()? {
-            return Ok(fallback.to_owned());
-        }
-        String::from_utf8(crate::quality::read(&templates.join(file), false)?)
-            .map_err(|_| io::Error::other("invalid bot template"))
-    };
-    let template = if name == "Dispatcher" {
-        load(
-            "dispatcher.md",
-            include_str!("../../../../plots/home/orca/bots/dispatcher.md"),
-        )?
-    } else {
-        load(
-            "lead.md",
-            include_str!("../../../../plots/home/orca/bots/lead.md"),
-        )?
-    };
-    let shared = load(
-        "bot.md",
-        include_str!("../../../../plots/home/orca/bots/bot.md"),
-    )?;
-    let body = template
-        .split_once("\n+++\n\n")
-        .ok_or_else(|| io::Error::other("missing bot template header"))?
-        .1
-        .replace("example-app and example-client", &plots.join(", "))
-        .replace("--managed-by bot:Lead", "--managed-by 'bot:Lead'")
-        .replace("Lead", name);
-    let text = format!("{body}\nManaged plots: {}.\n\n{shared}", plots.join(", "));
-    let dir = Paths::new(home)?.overlay().join("bots").join(name);
-    install::parents(&dir, true)?;
-    let path = dir.join("SOUL.md");
-    if path.try_exists()? {
-        if crate::quality::read(&path, true)? == text.as_bytes() {
-            return Ok(());
-        }
-        return Err(io::Error::other(
-            "bot job already exists, review it before changing plots",
-        ));
-    }
-    install::atomic(&path, text.as_bytes(), None)
-}
+mod bots;
+use bots::job;
 
-fn ask(text: &str) -> io::Result<String> {
+pub(crate) fn ask(text: &str) -> io::Result<String> {
     eprint!("{text} ");
     io::stderr().flush()?;
     let mut line = String::new();
@@ -169,6 +103,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         return Err(io::Error::other("unknown onboarding step"));
     }
     let mut results = vec![];
+    let mut checks = vec![];
     let interactive =
         !args.get_flag("headless") && io::stdin().is_terminal() && !args.get_flag("json");
     if step != "browser" {
@@ -177,7 +112,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
             if let Some(values) = args.get_many::<String>("bot") {
                 let values = values.collect::<Vec<_>>();
                 for pair in values.as_chunks::<2>().0 {
-                    job(&home, &dist, pair[0], pair[1])?
+                    job(&home, &dist, pair[0], pair[1], false)?
                 }
             } else if interactive {
                 loop {
@@ -192,28 +127,28 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
                         &dist,
                         &name,
                         &ask("Which plots? Separate names with commas.")?,
+                        true,
                     )?;
                 }
             }
-            results.push("After bot creation repeat slop install. In a new chat ask each bot for its job and plots.".into());
+            checks = bots::instructions(&home, &root, interactive)?;
         }
         if interactive {
-            let preview = install::install(&home, &dist, true, None, None)?;
-            eprintln!("{preview}");
-            for path in preview
-                .lines()
-                .filter_map(|s| s.strip_prefix("preserve edited file, confirm selected reset for "))
-                .filter(|p| p.ends_with("/SOUL.md"))
-            {
-                if ask(&format!(
-                    "Back up and replace your edited {path}? Type yes to replace it."
-                ))? == "yes"
-                {
-                    results.push(install::install(&home, &dist, false, Some(path), None)?);
-                }
-            }
+            eprintln!("{}", install::install(&home, &dist, true, None, None)?);
         }
-        results.push(install::install(&home, &dist, false, None, None)?);
+        results.push(install::apply_selection(
+            &home,
+            &dist,
+            false,
+            None,
+            None,
+            &[],
+            interactive,
+        )?);
+        if !checks.is_empty() {
+            results.push("After bot creation repeat slop install.".into());
+            results.extend(checks);
+        }
     }
     if matches!(step, "all" | "browser") {
         browser(&home, true)?;
@@ -230,9 +165,14 @@ fn jobs_survive_creation_order_and_custom_souls() {
     let dist = home.join("dist");
     fs::create_dir_all(dist.join("claude/plots")).unwrap();
     fs::create_dir_all(dist.join("claude/skills")).unwrap();
+    fs::create_dir_all(home.join("plots/shop")).unwrap();
+    fs::create_dir_all(home.join("plots/home")).unwrap();
+    fs::create_dir_all(dist.join("claude/skills")).unwrap();
+    fs::write(home.join("plots/shop/plot.toml"), "[plot]").unwrap();
+    fs::write(home.join("plots/home/global.md"), "rules").unwrap();
     fs::write(dist.join("claude/plots/shop.md"), "shop").unwrap();
-    job(&home, &dist, "Dispatcher", "shop").unwrap();
-    assert!(job(&home, &dist, "dispatcher", "shop").is_err());
+    job(&home, &dist, "Dispatcher", "shop", false).unwrap();
+    assert!(job(&home, &dist, "dispatcher", "shop", false).is_err());
     let bot = home.join(".orca/bots/Dispatcher");
     fs::create_dir_all(&bot).unwrap();
     fs::write(bot.join("bot.json"), "{}").unwrap();
@@ -256,6 +196,11 @@ fn jobs_use_the_checkout_templates_at_runtime() {
     let home = temp.path().canonicalize().unwrap();
     let dist = home.join("dist");
     fs::create_dir_all(dist.join("claude/plots")).unwrap();
+    fs::create_dir_all(home.join("plots/test")).unwrap();
+    fs::create_dir_all(home.join("plots/home")).unwrap();
+    fs::create_dir_all(dist.join("claude/skills")).unwrap();
+    fs::write(home.join("plots/test/plot.toml"), "[plot]").unwrap();
+    fs::write(home.join("plots/home/global.md"), "rules").unwrap();
     fs::write(dist.join("claude/plots/test.md"), "test").unwrap();
     let templates = home.join("plots/home/orca/bots");
     fs::create_dir_all(&templates).unwrap();
@@ -265,13 +210,15 @@ fn jobs_use_the_checkout_templates_at_runtime() {
     )
     .unwrap();
     fs::write(templates.join("bot.md"), "shared wording").unwrap();
-    job(&home, &dist, "Support", "test").unwrap();
+    job(&home, &dist, "Support", "test", false).unwrap();
     let job_path = Paths::new(&home)
         .unwrap()
         .overlay()
         .join("bots/Support/SOUL.md");
     let text = fs::read_to_string(job_path).unwrap();
-    assert!(text.contains("Support on call") && text.contains("shared wording"));
+    assert!(text.contains("Support on call") && !text.contains("shared wording"));
+    let manifest = config::bots::load(&home, &home).unwrap().unwrap();
+    assert!(manifest.bots[0].soul.contains("shared wording"));
     fs::write(templates.join("lead.md"), "incomplete").unwrap();
-    assert!(job(&home, &dist, "Other", "test").is_err());
+    assert!(job(&home, &dist, "Other", "test", false).is_err());
 }
