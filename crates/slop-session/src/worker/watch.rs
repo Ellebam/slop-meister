@@ -1,5 +1,5 @@
 use super::{
-    LIMIT, ORPHAN, now, observe,
+    LIMIT, ORPHAN, ci, now, observe,
     progress::{Member, Progress},
     reminder, valid,
 };
@@ -16,7 +16,7 @@ use std::{
     os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) fn load(path: &Path) -> Result<Option<Value>, String> {
@@ -186,7 +186,7 @@ pub(crate) fn ensure() -> Result<Value, String> {
     }
     Err("timer did not acquire its lease".into())
 }
-fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<(), String> {
+fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
     let file = dir.join("stalls.json");
     let previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
     let saved = previous["workers"]
@@ -232,20 +232,47 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<(), String> {
         }
         remaining.push(member);
     }
+    // Read CI state outside the control lock with a bounded total deadline.
+    let probe_deadline = Instant::now() + Duration::from_secs(15);
+    let mut ci_data: Vec<Option<(ci::Target, Vec<ci::Run>)>> = Vec::with_capacity(items.len());
+    for w in items {
+        let mut candidates = rows.get(&w.host).into_iter().flatten().filter(|r| {
+            r["workspace"] == w.workspace && (r["live"] == true || r["state"] == ORPHAN)
+        });
+        let matched = candidates.next().filter(|r| {
+            candidates.next().is_none()
+                && r["orcaSessionId"] == w.session
+                && (r["state"] == ORPHAN) == w.session.is_empty()
+                && r["activityRead"] == true
+        });
+        let entry = matched
+            .and_then(|r| ci::Target::from_value(&r["ci"]))
+            .and_then(|target| {
+                ci::observe(&target, probe_deadline)
+                    .ok()
+                    .map(|runs| (target, runs))
+            });
+        ci_data.push(entry);
+    }
     let guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
     if load(&dir.join("roster.json"))?.as_ref() != Some(config) {
-        return Ok(());
+        return Ok(false);
     }
     if remaining != items && owner(run)? == config["owner"] {
         let roster = json!({"owner":config["owner"],"workers":remaining});
         workers(&roster)?;
         reminder::retain(dir, &remaining)?;
-        return save(&dir.join("roster.json"), &roster);
+        save(&dir.join("roster.json"), &roster)?;
+        return Ok(false);
     }
     let mut progress = Vec::new();
     let mut due = vec![];
+    let mut ci_actions: Vec<(usize, ci::Action)> = Vec::new();
+    let mut ci_alert_runs: Vec<(usize, Vec<u64>)> = Vec::new();
+    let mut ci_clear: Vec<Member> = Vec::new();
+    let mut fast_tick = false;
     let t = now();
-    for w in items {
+    for (idx, w) in items.iter().enumerate() {
         let mut p: Progress = match saved.iter().find(|r| w.matches(r)) {
             Some(r) => {
                 serde_json::from_value(r["stall"].clone()).map_err(|_| "invalid saved stall")?
@@ -274,6 +301,21 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<(), String> {
         if let Some(action) = p.stall(w, row, t) {
             due.push((progress.len(), w.item(action)))
         }
+        if let Some((target, runs)) = &ci_data[idx] {
+            let decision = p.ci(w, target, runs, t);
+            let slot = progress.len();
+            for action in decision.actions {
+                ci_actions.push((slot, action));
+            }
+            fast_tick |= decision.fast_tick;
+            if decision.clear_due {
+                ci_clear.push(w.clone());
+            }
+            if let Some(alert) = decision.alert {
+                ci_alert_runs.push((slot, decision.alert_runs));
+                due.push((slot, alert));
+            }
+        }
         progress.push(p)
     }
     let persist = |entries: &[Progress]| {
@@ -283,7 +325,22 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<(), String> {
         }
         Ok::<(), String>(())
     };
-    if !due.is_empty() && owner(run)? == config["owner"] {
+    let mut is_owner: Option<bool> = None;
+    let mut check_owner = || -> Result<bool, String> {
+        if let Some(v) = is_owner {
+            return Ok(v);
+        }
+        let v = owner(run)? == config["owner"];
+        is_owner = Some(v);
+        Ok(v)
+    };
+    if !ci_actions.is_empty() && !check_owner()? {
+        return Ok(false);
+    }
+    if !ci_clear.is_empty() && check_owner()? {
+        reminder::clear_ci(dir, &ci_clear)?;
+    }
+    if !due.is_empty() && check_owner()? {
         for (index, item) in &mut due {
             if item["review"] != "escalate" {
                 continue;
@@ -323,10 +380,45 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<(), String> {
         for (i, item) in due {
             progress[i].sent(item["review"].as_str().unwrap(), now())
         }
+        for (i, ids) in ci_alert_runs {
+            progress[i].sent_ci(&ids);
+        }
     }
+    // Persist before executing CI writes so a crash after cancel/rerun cannot loop.
     persist(&progress)?;
     drop(guard);
-    Ok(())
+    let mut unsent_cancels: Vec<(usize, String, u64)> = Vec::new();
+    let mut sent_any_cancel = false;
+    if !ci_actions.is_empty() {
+        let write_deadline = Instant::now() + Duration::from_secs(30);
+        for (slot, action) in &ci_actions {
+            let outcome = ci::execute(action, write_deadline);
+            if let ci::Action::Cancel { target, run_id } = action {
+                match outcome {
+                    ci::Outcome::NotSent => {
+                        unsent_cancels.push((*slot, target.head.clone(), *run_id));
+                    }
+                    ci::Outcome::SentOrUncertain => {
+                        sent_any_cancel = true;
+                    }
+                }
+            }
+        }
+    }
+    if !unsent_cancels.is_empty() {
+        let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
+        if load(&dir.join("roster.json"))?.as_ref() == Some(config) {
+            for (slot, head, run_id) in &unsent_cancels {
+                progress[*slot].clear_unsent_cancel(head, *run_id);
+            }
+            let current = json!({"workers":items.iter().zip(&progress).map(|(w,p)|p.record(w)).collect::<Vec<_>>()});
+            save(&file, &current)?;
+        }
+        if !sent_any_cancel {
+            fast_tick = false;
+        }
+    }
+    Ok(fast_tick)
 }
 
 pub(super) fn timer() -> Result<Value, String> {
@@ -347,8 +439,9 @@ pub(super) fn timer() -> Result<Value, String> {
         if items.is_empty() || config["owner"] != *bot {
             break;
         }
-        let _ = sample(&directory, &config, &items);
-        for _ in 0..60 {
+        let fast = sample(&directory, &config, &items).unwrap_or(false);
+        let ticks = if fast { 1 } else { 60 };
+        for _ in 0..ticks {
             std::thread::sleep(Duration::from_secs(2));
             if load(&path)?.as_ref() != Some(&config) {
                 break;
