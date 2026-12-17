@@ -300,11 +300,17 @@ fn notes_and_read_only_tools() {
     for broken in [
         "[x](missing/../other.md)\n",
         "[x](other.md/)\n",
+        "[x](other.md/.)\n",
+        "[x](./other.md) [x](./other.md/)\n",
         "[[../../etc/passwd]]\n",
     ] {
         a.note("index.md", broken);
         a.expect(&["lint"], 1);
     }
+    std::os::unix::fs::symlink(a.root().join("other.md"), a.root().join("alias.md")).unwrap();
+    a.note("index.md", "[x](alias.md) [x](alias.md/)\n");
+    a.expect(&["lint"], 1);
+    fs::remove_file(a.root().join("alias.md")).unwrap();
     fs::create_dir_all(a.root().join("nest/deep")).unwrap();
     std::os::unix::fs::symlink(a.root().join("nest/deep"), a.root().join("ln")).unwrap();
     a.note("b.md", "# Root B\n");

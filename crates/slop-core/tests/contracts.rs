@@ -256,19 +256,23 @@ fn process_caps_both_streams_and_times_out_a_group_holding_pipes() {
 
 #[test]
 fn process_drains_large_concurrent_streams_and_handles_early_eof() {
-    let chunk = "a".repeat(32 * 1024);
+    // Write 256 KiB concurrently on both stdout and stderr (> 64 KiB pipe buffer) to test backpressure.
     let out = process::run(
         Command::new("/bin/sh").args([
             "-c",
-            &format!("printf '%s' '{chunk}'; printf '%s' '{chunk}' >&2"),
+            "(dd if=/dev/zero bs=4096 count=64 2>/dev/null | tr '\\0' 'a') & \
+             (dd if=/dev/zero bs=4096 count=64 2>/dev/null | tr '\\0' 'b' >&2) & \
+             wait",
         ]),
         Duration::from_secs(5),
-        64 * 1024,
+        256 * 1024,
     )
     .unwrap();
     assert_eq!(out.code, 0);
-    assert_eq!(out.stdout.len(), 32 * 1024);
-    assert_eq!(out.stderr.len(), 32 * 1024);
+    assert_eq!(out.stdout.len(), 256 * 1024);
+    assert_eq!(out.stderr.len(), 256 * 1024);
+    assert!(out.stdout.iter().all(|&b| b == b'a'));
+    assert!(out.stderr.iter().all(|&b| b == b'b'));
 
     // Close stdout early while stderr keeps writing, exercising single-fd polling.
     let single = process::run(

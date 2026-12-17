@@ -18,10 +18,23 @@ static UPDATED_AT: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
+static IMAGE_ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A/api/image/[1-9][0-9]{0,8}/[1-9]\z").unwrap());
+static ACTION_ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A/api/(?:answer|remove)/[1-9][0-9]{0,8}\z").unwrap());
+
 pub(crate) fn valid(s: &str, pattern: &str) -> bool {
-    Regex::new(&format!(r"\A(?:{pattern})\z"))
-        .unwrap()
-        .is_match(s)
+    match pattern {
+        "/api/image/[1-9][0-9]{0,8}/[1-9]" => IMAGE_ROUTE.is_match(s),
+        "/api/(answer|remove)/[1-9][0-9]{0,8}" => ACTION_ROUTE.is_match(s),
+        "term_[A-Za-z0-9_-]{1,128}" => s
+            .strip_prefix("term_")
+            .is_some_and(|t| validate::is_word(t, 128)),
+        "msg_[A-Za-z0-9_-]{1,128}" => s
+            .strip_prefix("msg_")
+            .is_some_and(|m| validate::is_word(m, 128)),
+        _ => unreachable!("unexpected board validation pattern: {pattern}"),
+    }
 }
 pub(crate) fn owner(run: &str, env: &str) -> Result<()> {
     let valid_run = run

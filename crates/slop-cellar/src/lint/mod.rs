@@ -9,7 +9,8 @@ use crate::repo::{Repo, Result, fail, usage};
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 static LINKS: LazyLock<Regex> =
@@ -86,24 +87,23 @@ fn resolve_candidate(
     rel: &str,
     root: &Path,
     known: &HashSet<&Path>,
-    canon_cache: &mut HashMap<PathBuf, Option<PathBuf>>,
+    canon_cache: &mut HashMap<OsString, Option<PathBuf>>,
 ) -> Option<PathBuf> {
     let candidate = base.join(rel);
-    // `root` is canonical and `known` holds only real non-symlink files walked from `root`,
-    // so a purely normal relative path with no trailing slash hits `known` iff canonicalize() would.
+    // `root` is canonical and `known` holds only real non-symlink files walked from `root`.
+    // Only a path with no empty, `.` or `..` segments matches `known` iff canonicalize() would.
     if !rel.is_empty()
-        && !rel.ends_with('/')
-        && Path::new(rel)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
+        && !rel.split('/').any(|s| matches!(s, "" | "." | ".."))
         && known.contains(candidate.as_path())
     {
         return Some(candidate);
     }
+    let key = candidate.as_os_str().to_os_string();
     canon_cache
-        .entry(candidate)
-        .or_insert_with_key(|c| {
-            c.canonicalize()
+        .entry(key)
+        .or_insert_with(|| {
+            candidate
+                .canonicalize()
                 .ok()
                 .filter(|p| p.starts_with(root) && p.is_file())
         })
@@ -141,7 +141,7 @@ pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
                 .or_insert((idx, p.as_path()));
         }
     }
-    let mut canon_cache: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut canon_cache: HashMap<OsString, Option<PathBuf>> = HashMap::new();
     let mut headings: HashMap<PathBuf, Option<HashSet<String>>> = HashMap::new();
     let mut problems = Vec::new();
     for note in &all {
