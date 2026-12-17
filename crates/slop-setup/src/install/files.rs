@@ -69,3 +69,168 @@ pub(crate) fn atomic(path: &Path, data: &[u8], before: Option<&[u8]>) -> io::Res
     }
     fs::File::open(parent)?.sync_all()
 }
+
+const PRESERVE_UNSAFE: &str = "preserve file with unsafe mode";
+
+fn unsafe_mode(relative: &Path) -> io::Error {
+    io::Error::other(format!(
+        "unsafe install file mode for {}",
+        relative.to_string_lossy().escape_default()
+    ))
+}
+
+impl Install {
+    pub(super) fn plan_file(
+        &mut self,
+        path: PathBuf,
+        before: Snapshot,
+        mut bytes: Vec<u8>,
+        reset: bool,
+    ) -> io::Result<()> {
+        let relative = path.strip_prefix(&self.home).map_err(io::Error::other)?;
+        let client = settings::client(relative);
+        let soul = path.ends_with("SOUL.md");
+        let bot = relative.starts_with(".orca/bots");
+        let mut mode = if path.extension().is_some_and(|ext| ext == "sh") {
+            0o700
+        } else {
+            0o600
+        };
+        let mut adopt = false;
+        if matches!(before.value, Entry::Link(_)) {
+            return Err(io::Error::other("unsafe install link"));
+        }
+        if client {
+            bytes = settings::merge(&self.home, relative, &bytes, existing(&path)?.as_deref())?;
+        }
+        let hash = Sha256::digest(&bytes).to_vec();
+        if let Entry::File(current, old_mode) = &before.value {
+            if *current == hash {
+                return Ok(());
+            }
+            let starter = soul && bots::is_starter(&path, &read(&path, false)?)?;
+            let edited = !self.state.owns(&path, &before) && !starter;
+            if edited && (client || bot) && !reset && old_mode & 0o7022 != 0 {
+                self.report(PRESERVE_UNSAFE, &path);
+                return Ok(());
+            }
+            if old_mode & 0o7002 != 0
+                || old_mode & 0o020 != 0 && path.extension().is_none_or(|ext| ext != "md")
+            {
+                return Err(unsafe_mode(relative));
+            }
+            if path.ends_with(".codex/hooks.json")
+                || path.ends_with(".gemini/config/hooks.json")
+                || path.ends_with(".codex/config.toml")
+                || path.ends_with(".claude/settings.json")
+            {
+                mode = *old_mode;
+            }
+            if edited {
+                let approved = if soul {
+                    !self.preview
+                        && (reset || self.ask_souls)
+                        && crate::onboard::ask(&format!(
+                            "Back up and replace your edited {}? Type yes to replace it.",
+                            path.display().to_string().escape_default()
+                        ))? == "yes"
+                } else {
+                    reset
+                };
+                if !approved {
+                    if !(client || bot) || reset || self.ask_souls {
+                        self.report("preserve edited file, confirm selected reset for", &path);
+                        return Ok(());
+                    }
+                    adopt = true;
+                }
+            }
+        }
+        let verb = if adopt {
+            if client {
+                "review merge"
+            } else {
+                "review replacement"
+            }
+        } else if client && before.value != Entry::Missing {
+            "merge"
+        } else {
+            "install"
+        };
+        self.report(verb, &path);
+        self.actions.push(Change {
+            path,
+            before,
+            after: Entry::File(hash, mode),
+            bytes,
+            adopt,
+        });
+        Ok(())
+    }
+
+    pub(super) fn finish(&mut self, names: &[&Path], approval: Approval<'_>) -> io::Result<()> {
+        let review = self.actions.iter().any(|change| change.adopt);
+        let reviewed = matches!(approval, Approval::Reviewed(_));
+        if review || reviewed {
+            // A plain install can replace starter Markdown under umask 0002.
+            // Never authorize those group-writable files with a review code.
+            if (reviewed || self.preview)
+                && let Some(change) = self.actions.iter().find(
+                    |change| matches!(change.before.value, Entry::File(_, mode) if mode & 0o022 != 0),
+                )
+            {
+                let relative = change.path.strip_prefix(&self.home).map_err(io::Error::other)?;
+                if reviewed {
+                    return Err(unsafe_mode(relative));
+                }
+                self.changes.push(format!(
+                    "{}, run install first then repeat install --diff",
+                    unsafe_mode(relative)
+                ));
+                return Ok(());
+            }
+            let selection = names.iter().collect::<std::collections::BTreeSet<_>>();
+            let digest =
+                slop_core::api::hex::sha256(serde_json::to_vec(&(selection, &self.actions))?);
+            match approval {
+                Approval::Reviewed(code) if !review || code != digest => {
+                    if let Some(reason) = self
+                        .changes
+                        .iter()
+                        .find(|line| line.starts_with(PRESERVE_UNSAFE))
+                    {
+                        return Err(io::Error::other(format!("{reason}, repeat install --diff")));
+                    }
+                    return Err(io::Error::other("review changed, repeat install --diff"));
+                }
+                Approval::Reviewed(_) => {
+                    for message in &mut self.changes {
+                        if message.starts_with("review ") {
+                            *message = message.replacen("review ", "apply ", 1);
+                        }
+                    }
+                }
+                _ if self.preview => self.changes.push(format!(
+                    "To apply reviewed changes use --adopt {digest} with the same selection"
+                )),
+                _ => self
+                    .changes
+                    .push("preserved edited files, review with install --diff".into()),
+            }
+        }
+        if self.preview {
+            return Ok(());
+        }
+        for change in &self.actions {
+            if Snapshot::inspect(&change.path)? != change.before {
+                return Err(io::Error::other("target changed after review"));
+            }
+        }
+        for change in std::mem::take(&mut self.actions) {
+            if !change.adopt || reviewed {
+                self.commit(change, None)?;
+            }
+        }
+        Ok(())
+    }
+}

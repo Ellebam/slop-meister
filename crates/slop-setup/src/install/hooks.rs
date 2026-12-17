@@ -25,12 +25,21 @@ const NOTICE_SECONDS: u32 = 300;
 pub(super) fn claude(source: &Path) -> io::Result<Vec<u8>> {
     let bytes = read(source, false)?;
     let mut settings: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    rewrite(&mut settings)?;
+    Ok(serde_json::to_vec_pretty(&settings)?)
+}
+
+pub(super) fn rewrite(settings: &mut Value) -> io::Result<()> {
     let Some(hooks) = settings.get_mut("hooks") else {
-        return Ok(bytes);
+        return Ok(());
     };
     for (event, groups) in hooks.as_object_mut().ok_or_else(invalid)? {
         for group in groups.as_array_mut().ok_or_else(invalid)? {
-            for hook in group["hooks"].as_array_mut().ok_or_else(invalid)? {
+            for hook in group
+                .get_mut("hooks")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(invalid)?
+            {
                 match hook["command"].as_str() {
                     Some(OLD_NOTICE) if event == "PermissionRequest" => {
                         hook["command"] = json!(NOTICE);
@@ -51,7 +60,7 @@ pub(super) fn claude(source: &Path) -> io::Result<Vec<u8>> {
             }
         }
     }
-    Ok(serde_json::to_vec_pretty(&settings)?)
+    Ok(())
 }
 
 fn codex(value: &mut Value, path: &Path) -> io::Result<Vec<(String, String)>> {
@@ -181,10 +190,13 @@ fn set(
     Ok(())
 }
 
-pub(super) fn plan(home: &Path, source: &Path) -> io::Result<Vec<(PathBuf, Vec<u8>)>> {
+pub(super) fn plan(home: &Path, source: &Path) -> io::Result<Vec<(PathBuf, Snapshot, Vec<u8>)>> {
     let codex_path = home.join(".codex/hooks.json");
     let agy_path = home.join(".gemini/config/hooks.json");
     let config = home.join(".codex/config.toml");
+    let codex_before = Snapshot::inspect(&codex_path)?;
+    let agy_before = Snapshot::inspect(&agy_path)?;
+    let config_before = Snapshot::inspect(&config)?;
     let mut codex_hooks = load(&codex_path)?;
     let mut agy = load(&agy_path)?;
     if agy.as_object().unwrap().values().any(|v| !v.is_object()) {
@@ -194,9 +206,13 @@ pub(super) fn plan(home: &Path, source: &Path) -> io::Result<Vec<(PathBuf, Vec<u
     let registration = codex(&mut codex_hooks, &codex_path)?;
     let bytes = settings(&config, source, registration)?;
     Ok(vec![
-        (agy_path, serde_json::to_vec_pretty(&agy)?),
-        (codex_path, serde_json::to_vec_pretty(&codex_hooks)?),
-        (config, bytes),
+        (agy_path, agy_before, serde_json::to_vec_pretty(&agy)?),
+        (
+            codex_path,
+            codex_before,
+            serde_json::to_vec_pretty(&codex_hooks)?,
+        ),
+        (config, config_before, bytes),
     ])
 }
 
@@ -274,11 +290,18 @@ fn registrations_preserve_others_and_their_trust() {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&hooks, fs::Permissions::from_mode(0o644)).unwrap();
     let first = plan(&home, &source).unwrap();
-    for (file, bytes) in &first {
+    for (file, _, bytes) in &first {
         atomic(file, bytes, existing(file).unwrap().as_deref()).unwrap();
     }
     assert_eq!(hooks.metadata().unwrap().mode() & 0o777, 0o644);
-    assert_eq!(plan(&home, &source).unwrap(), first);
+    let output = |(path, _, bytes)| (path, bytes);
+    assert!(
+        plan(&home, &source)
+            .unwrap()
+            .into_iter()
+            .map(output)
+            .eq(first.into_iter().map(output))
+    );
     let saved = fs::read_to_string(&config).unwrap();
     assert!(saved.contains("# my notes\nmodel = 'custom'  # chosen after testing\n"));
     assert!(saved.contains("[features] # local\n"));
