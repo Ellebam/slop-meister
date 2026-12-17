@@ -197,7 +197,7 @@ impl Overrides {
         if !named || !fit {
             selected.model.clone_from(&pair.model);
             selected.effort.clone_from(&pair.effort);
-        } else if o.has("model") && !pinned {
+        } else if o.has("model") && !pinned && settings.profile.worker.effort.is_none() {
             selected.effort.clone_from(&pair.effort);
         }
         selected.tier = term.into();
