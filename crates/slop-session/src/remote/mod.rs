@@ -316,28 +316,14 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
         owner = Some(watch::owner(run).map_err(|e| (1, e))?);
         manager = Some(format!("{own}:{run}"));
     }
+    let _guard =
+        crate::node::guard(&options.plot, options.get("managed-by")).map_err(|e| (1, e))?;
     let status = request(&host, Operation::Preflight, json!({"host":host}), false)
         .map_err(|e| (if e == "remote unavailable" { 78 } else { 69 }, e))?;
     if status["host"] != host || status["ready"] != true {
         return Err((69, "invalid remote identity".into()));
     }
-    let mut input = String::new();
-    if !["preflight", "reload", "confirm", "issue", "note", "abandon"]
-        .iter()
-        .any(|k| options.has(k))
-    {
-        use std::io::IsTerminal;
-        if io::stdin().is_terminal() {
-            return Err((2, "missing kickoff".into()));
-        }
-        io::stdin()
-            .take(1024 * 1024 + 1)
-            .read_to_string(&mut input)
-            .map_err(|_| (2, "invalid kickoff".into()))?;
-        if input.trim().is_empty() {
-            return Err((2, "empty kickoff".into()));
-        }
-    }
+    let input = options.remote_input().map_err(|e| (2, e))?;
     let op = if options.slot {
         Operation::Slots
     } else {

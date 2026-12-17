@@ -1,0 +1,165 @@
+use crate::{usage, workspace};
+use serde::Deserialize;
+use slop_core::api::state;
+use slop_transcripts::reader;
+use std::path::{Path, PathBuf};
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Identity {
+    version: u8,
+    state: String,
+    pub workspace: PathBuf,
+    pub task: String,
+    pub tool: String,
+    pub session_id: String,
+    pub manager_run: Option<String>,
+    pub terminal: Option<String>,
+}
+
+pub(crate) fn path(ws: &Path) -> Result<PathBuf, String> {
+    Ok(workspace::home()?.state().join("launch").join(format!(
+        "{}.json",
+        workspace::hash(ws.as_os_str().as_encoded_bytes())
+    )))
+}
+impl Identity {
+    pub fn read(ws: &Path) -> Result<Self, String> {
+        let file = path(ws)?;
+        workspace::private(file.parent().unwrap())?;
+        let i: Self = state::load(&file).map_err(|_| "unknown launch identity")?;
+        if i.version != 1
+            || i.state != "confirmed"
+            || i.workspace != ws
+            || ws.canonicalize().ok().as_deref() != Some(ws)
+            || !crate::plots::name(&i.task)
+            || ws.file_name().and_then(|v| v.to_str()) != Some(&i.task)
+            || !matches!(i.tool.as_str(), "codex" | "claude" | "agy" | "opencode")
+            || !regex::Regex::new("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+                .unwrap()
+                .is_match(&i.session_id)
+            || i.manager_run.is_some() != i.terminal.is_some()
+            || i.manager_run.is_some() && !matches!(i.tool.as_str(), "claude" | "codex")
+        {
+            return Err("unconfirmed task identity".into());
+        }
+        Ok(i)
+    }
+    pub fn count(&self) -> Result<u64, &'static str> {
+        count(&self.workspace, &self.tool, &self.session_id)
+    }
+
+    pub(crate) fn checked_run(&self) -> Result<String, &'static str> {
+        let id = self.bound_run()?;
+        if crate::board::clear(&id) != Ok(true) {
+            return Err("question-not-clear");
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn bound_run(&self) -> Result<String, &'static str> {
+        use crate::{board, clients::orca, mail};
+        let bad = "unconfirmed-run";
+        let path = super::records()
+            .map_err(|_| bad)?
+            .join(format!("{}.run", self.task));
+        let bytes = board::transport::read(&path, 200, true).map_err(|_| bad)?;
+        for file in [&path, &path.with_extension("orca")] {
+            use std::os::unix::fs::MetadataExt;
+            if !file.symlink_metadata().is_ok_and(|m| {
+                m.is_file()
+                    && m.nlink() == 1
+                    && m.mode() & 0o077 == 0
+                    && m.uid() == rustix::process::getuid().as_raw()
+            }) {
+                return Err(bad);
+            }
+        }
+        let id = std::str::from_utf8(&bytes).map_err(|_| bad)?.trim();
+        let saved =
+            board::transport::read(&path.with_extension("orca"), 256, true).map_err(|_| bad)?;
+        let handle = crate::clients::known(&self.workspace, &home()?, &self.task)
+            .map_err(|_| bad)?
+            .ok_or(bad)?;
+        if !mail::id(&handle, "term_")
+            || !mail::id(id, "run_")
+            || std::str::from_utf8(&saved).map_err(|_| bad)?.trim() != handle
+            || self.terminal.as_deref().is_some_and(|t| t != handle)
+        {
+            return Err(bad);
+        }
+        let binding = orca(&["orchestration", "run-current", "--from", &handle, "--full"])
+            .map_err(|_| bad)?;
+        let run = &binding["run"];
+        if run["id"] != id
+            || run["coordinator_handle"] != handle
+            || run["legacy"] != 0
+            || run["objective"] != self.task
+        {
+            return Err(bad);
+        }
+        Ok(id.to_owned())
+    }
+}
+
+pub(crate) fn home() -> Result<PathBuf, &'static str> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or("unavailable-meter")
+}
+pub(crate) fn count(ws: &Path, tool: &str, session: &str) -> Result<u64, &'static str> {
+    let home = home()?;
+    if tool == "agy" {
+        let root = home.join(".gemini/antigravity-cli");
+        let records = reader::agy_bindings(&root.join("conversation_summaries.db"))
+            .map_err(|_| "unavailable-meter")?;
+        if !records
+            .iter()
+            .any(|b| b.id == session && !b.child && b.workspaces.iter().any(|s| Path::new(s) == ws))
+        {
+            return Err("unknown-session");
+        }
+        let path = root
+            .join("brain")
+            .join(session)
+            .join(".system_generated/logs/transcript.jsonl");
+        return reader::measure(&path)
+            .ok()
+            .filter(|(r, _)| !r.batch.truncated)
+            .map(|(r, _)| r.compactions)
+            .ok_or("unknown-figures");
+    }
+    let mut matched = None;
+    for (client, folder) in usage::ROOTS {
+        let root = home.join(folder);
+        if client != tool || !root.try_exists().map_err(|_| "unavailable-meter")? {
+            continue;
+        }
+        for path in usage::paths(&root, client).map_err(|_| "unavailable-meter")? {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if !(stem == session || (tool == "codex" && stem.ends_with(&format!("-{session}")))) {
+                continue;
+            }
+            if matched.replace(path).is_some() {
+                return Err("unknown-session");
+            }
+        }
+    }
+    let (r, d) =
+        reader::measure(&matched.ok_or("unknown-session")?).map_err(|_| "unavailable-meter")?;
+    if d.cwd.as_deref() != Some(ws) || d.session.as_deref() != Some(session) || d.role.is_some() {
+        return Err("unknown-session");
+    }
+    if r.batch.truncated
+        || d.model.is_none()
+        || !r.current.zip(r.peak).is_some_and(|(n, max)| n <= max)
+        || tool == "codex" && r.window.unwrap_or(0) == 0
+    {
+        return Err("unknown-figures");
+    }
+    Ok(r.compactions)
+}

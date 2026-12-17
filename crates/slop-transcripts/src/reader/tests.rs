@@ -258,3 +258,44 @@ fn fifo(path: &std::path::Path) {
             .success()
     );
 }
+
+#[test]
+fn agy_only_completed_compactions_count_toward_restart() {
+    let completed = r##"{"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","content":"# Resuming from a compaction\nsummary"}"##;
+    let ignored = concat!(
+        r##"{"type":"CHECKPOINT","source":"SYSTEM","status":"RUNNING","content":"# Resuming from a compaction"}"##,
+        "\n",
+        r#"{"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","content":"unrelated checkpoint"}"#,
+        "\n"
+    );
+    for (events, count) in [(format!("{completed}\n"), 1), (ignored.to_owned(), 0)] {
+        let (_dir, path) = file(&events);
+        let r = super::report(&path, &[], 4096).unwrap();
+        assert!(!r.batch.truncated);
+        assert_eq!(r.compactions, count);
+    }
+}
+
+#[test]
+fn measured_startup_and_streamed_event_keep_no_prompt() {
+    let kickoff = r#"{"type":"user","message":{"content":[{"type":"text","text":"hidden π"}]}}"#;
+    let attachment = r#"{"type":"attachment","attachment":{"type":"tools","names":["mcp__demo__list"],"content":"hidden"}}"#;
+    let first = CLAUDE.replace(
+        "\"assistant\",",
+        "\"assistant\",\"timestamp\":\"2026-01-01T00:00:00Z\",",
+    );
+    let (_dir, path) = file(format!(
+        "{kickoff}\n{attachment}\n{first}{}",
+        CLAUDE.replace(":5,", ":9,")
+    ));
+    let (report, details) = super::measure(&path).unwrap();
+    assert_eq!(details.kickoff, Some(9));
+    assert_eq!(details.attachments[0].bytes, 6);
+    assert_eq!(details.events.len(), 1);
+    assert_eq!(
+        details.events[0].timestamp.as_deref(),
+        Some("2026-01-01T00:00:00Z")
+    );
+    assert_eq!(details.events[0].output, Some(9));
+    assert!(!String::from_utf8_lossy(&report.batch.cursor).contains("hidden"));
+}

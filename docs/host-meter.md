@@ -2,6 +2,26 @@
 
 The host meter is **off by default**. When enabled it checks local workers every two minutes. It can restart a worker at the compaction limit. Use `host:local` as recovery owner only after you enable it. Otherwise keep a verified bot or dispatcher as recovery owner. If none can act, report the gap.
 
+## Check recovery with slop
+
+Run `slop --json meter run --dry-run` to see which workers qualify without reserving or starting a session. The Rust command reads local transcripts directly. Check that the task, workspace and native session match. A worker needs at least three compactions, one live agent, an ended turn and an explicit empty wait. Proof workers and workers with another recovery owner stay out.
+
+An `owner-held` result leaves the request available for a later run. Check the host drain and plot owner. For `unconfirmed-run`, check that the saved terminal and Run still match the live workspace.
+
+For `question-not-clear`, check the [decision board](board.md), including outstanding answers. An unreadable board also blocks recovery. For `unknown-mode`, check the first five lines of the saved kickoff for `Mode: spine` or `Mode: freeform`.
+
+`slop meter run` checks the worker and Run again, records the session under `~/.local/state/slop/` and calls the worker's pinned release with `launch --redispatch`. If the result is `launch-unconfirmed`, inspect the workspace and delivery record before any further action. A missing reply does not establish that the launch failed.
+
+## Transfer plot ownership
+
+Check `slop node status --host <old>`. A timeout allows no takeover. Use `slop node drain --host <old>` to hold dispatch and restart. From the successor bot's chat, run `slop node takeover --plot <plot> --from <old>`. Check the returned owner and confirmed hosts. Resolve incomplete worker records, claims or pending board questions before resuming. Approvals stay on the original Run and machine.
+
+Only an explicit operator order can replace a drain with `--attested "<old> cannot act or restart for <plot>. Successor is <new>."` Use the actual host aliases and plot name. Keep the isolated writer stopped until it can return under a drain. Drain the temporary owner before running `slop node handback --plot <plot>` from the original bot. A returning primary that missed the transfer must be drained and see matching transfer records on the other hosts.
+
+After handback, check `slop node status --host <alias>` on both hosts. A drain sets earlier returns to generation zero in `active`. A new handback restores them only when all hosts confirm the same return records. The original host resumes unrelated launches once every returned plot is active at its recorded generation. The temporary host checks the return against the original host before it lifts its drain. It stays drained while it owns another plot or awaits another return. Retrying an old handback cannot lift a later drain.
+
+If the reply is lost or the command reports a committed handback with an unconfirmed drain, compare the plot, owner and generation on both hosts. If the original host is active for that generation and the other host still awaits confirmation, restore the route back to the original host and repeat the same handback. This confirms the return without transferring ownership again.
+
 ## Enable or update
 
 Set up Context Meter for Claude and Codex. The agy client uses its own local store. Run `bin/slopmeister host-meter run --dry-run` from the checkout to see the action list without starting workers. Check the reported worker, owner and outstanding questions first.

@@ -94,6 +94,15 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
     let bad = Refusal::Protocol(Error::InvalidRequest);
     let payload = request.payload();
     match request.op() {
+        Operation::Node | Operation::WorkerStatus => {
+            check(payload["host"].as_str().ok_or(bad)?, "core")?;
+            if request.op() == Operation::Node {
+                crate::node::remote(payload)
+            } else {
+                crate::worker::status::remote(payload)
+            }
+            .map_err(|_| bad)
+        }
         Operation::Preflight => {
             let host = payload["host"].as_str().ok_or(bad)?;
             if payload.as_object().unwrap().len() != 1 {

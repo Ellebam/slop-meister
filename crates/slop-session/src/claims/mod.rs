@@ -273,6 +273,15 @@ pub(crate) fn lifecycle(
     {
         return Err("inconsistent issue association".into());
     }
+    // Abandon runs under the launcher's existing roster lock.
+    let _owner = if action == "inspect" || stop.is_some() {
+        None
+    } else {
+        Some(crate::node::guard(
+            saved["plot"].as_str().ok_or("missing plot")?,
+            saved["manager_run"].as_str(),
+        )?)
+    };
     let issue = repo.issue(id)?;
     let processes = crate::workspace::occupants(ws)?;
     if action == "inspect" {

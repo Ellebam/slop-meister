@@ -1,0 +1,122 @@
+use super::watch::{load, save};
+use crate::clients::orca;
+use serde_json::{Value, json};
+use std::path::Path;
+const PROMPT: &str = "Check .slopmeister-tmp/worker-watch/due.json in your folder. Verify each worker under Manage sessions before you act. Follow Automatic context redispatch for redispatch, over-limit and count-unknown. Only the listed owner can restart a worker. host:local runs automatically.";
+
+fn valid(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+fn pending(id: &str) -> Result<bool, String> {
+    if !valid(id) {
+        return Err("invalid reminder id".into());
+    }
+    if orca(&["automations", "show", id, "--environment", "local"])
+        .is_ok_and(|v| v["automation"]["id"] == id)
+    {
+        return Ok(true);
+    }
+    let list = orca(&["automations", "list", "--environment", "local"])?;
+    let rows = list["automations"]
+        .as_array()
+        .filter(|a| a.iter().all(|v| v["id"].as_str().is_some_and(valid)))
+        .ok_or("incomplete reminder list")?;
+    Ok(rows.iter().any(|r| r["id"] == id))
+}
+fn remove(id: &str) -> Result<(), String> {
+    if !valid(id)
+        || orca(&["automations", "remove", id, "--environment", "local"]).is_err() && pending(id)?
+    {
+        return Err("unconfirmed watch reminder removal".into());
+    }
+    Ok(())
+}
+pub(super) fn cancel(dir: &Path) -> Result<(), String> {
+    let path = dir.join("due.json");
+    if let Some(saved) = load(&path)? {
+        remove(saved["reminder"].as_str().ok_or("invalid reminder")?)?;
+        std::fs::remove_file(path).map_err(|_| "cannot clear watch reminder")?;
+    }
+    Ok(())
+}
+
+pub(super) fn retain(dir: &Path, remaining: &[super::progress::Member]) -> Result<(), String> {
+    let path = dir.join("due.json");
+    let Some(mut pending) = load(&path)? else {
+        return Ok(());
+    };
+    let workers = pending["workers"].as_array_mut().ok_or("invalid notice")?;
+    workers.retain(|v| {
+        remaining.iter().any(|w| {
+            v["host"] == w.host && v["workspace"] == w.workspace && v["orcaSessionId"] == w.session
+        })
+    });
+    if workers.is_empty() {
+        cancel(dir)
+    } else {
+        save(&path, &pending)
+    }
+}
+
+pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String> {
+    let path = dir.join("due.json");
+    let mut previous = load(&path)?.unwrap_or_else(|| json!({"workers":[]}));
+    let workers = previous["workers"].as_array_mut().ok_or("invalid notice")?;
+    let stall = |v: &Value| matches!(v["review"].as_str(), Some("nudge" | "escalate" | "daily"));
+    for item in due {
+        workers.retain(|v| {
+            stall(item) != stall(v)
+                || ["host", "workspace", "orcaSessionId"]
+                    .iter()
+                    .any(|k| v[k] != item[k])
+        });
+        workers.push(item.clone());
+    }
+    if let Some(id) = previous["reminder"].as_str()
+        && pending(id)?
+    {
+        save(&path, &previous)?;
+        if pending(id)? {
+            return Ok(());
+        }
+    }
+    let time = time::OffsetDateTime::now_utc() + time::Duration::minutes(1);
+    let at = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        time.year(),
+        time.month() as u8,
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second()
+    );
+    let reply = orca(&[
+        "automations",
+        "create",
+        "--environment",
+        "local",
+        "--name",
+        "Worker stall check",
+        "--bot",
+        run.strip_prefix("bot:").ok_or("not a bot")?,
+        "--once",
+        "--by",
+        &at,
+        "--prompt",
+        PROMPT,
+    ])?;
+    let id = reply["automation"]["id"]
+        .as_str()
+        .filter(|s| valid(s))
+        .ok_or("unconfirmed watch reminder")?;
+    previous["reminder"] = id.into();
+    if let Err(e) = save(&path, &previous) {
+        remove(id)?;
+        return Err(e);
+    }
+    Ok(())
+}

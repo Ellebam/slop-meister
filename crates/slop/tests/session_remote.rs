@@ -20,10 +20,11 @@ shift 2
 while [ "$1" = -o ]; do shift 2; done
 test "$#" = 3 && test "$1" = -- && test "$2" = sample && test "$3" = ".local/bin/slop remote-stdio" || exit 255
 echo called >> "$HOME/calls"
+export HOME="$TEST_REMOTE_HOME"
 exec "$EXE" remote-stdio
 ''')
     helper.chmod(0o700)
-    env=dict(PATH=str(home)+':'+os.environ['PATH'],HOME=str(home),EXE=sys.argv[1])
+    env=dict(PATH=str(home)+':'+os.environ['PATH'],HOME=str(home),TEST_REMOTE_HOME=str(home),EXE=sys.argv[1])
     local=home/'.config/slop'
     local.mkdir(mode=0o700,parents=True)
     for name,text in [('host','sample'),('hosts.json','{"agent_hosts":{"hosts":{"sample":{}}}}'),('config.toml','[features]\nslots=true\n')]:
@@ -75,6 +76,14 @@ exec "$EXE" remote-stdio
     binary.write_bytes(b'pinned')
     binary.chmod(0o755)
     (data/'current').symlink_to('releases/'+digest)
+    # Each side of a launch holds its own node lock.
+    sender=home/'sender'
+    sender.mkdir(mode=0o700)
+    (sender/'.ssh').mkdir(mode=0o700)
+    route=sender/'.ssh/slopmeister-remote.conf'
+    route.write_text(config.read_text())
+    route.chmod(0o600)
+    env['HOME']=str(sender)
     env['PATH']=str(home)+':/usr/bin:/bin'
     args=('launch','slopmeister','slopmeister-remote','--directory','--tool','codex','--preflight')
     refused=run(*args)

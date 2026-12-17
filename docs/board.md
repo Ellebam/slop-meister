@@ -23,7 +23,9 @@ Without the file or its `mode`, the mode is `remote` when the hosts file names a
 
 ## Fallback order
 
-A question goes to the remote board first, then to the local board, then to Orca Needs you. Only `post` moves on, and only when it cannot reach the remote board. Over SSH it first sends a `list`, which stores nothing, because SSH reports a dropped connection after a stored post the same way as an unreachable machine. A post that drops after a reached `list` is tried once more and never moves, and the board returns the stored number for the same question of the same Run. After two drops, `post` fails and says to run it again with `--board remote`. A refusal stays a refusal.
+A question goes to the remote board, then local, then Orca Needs you. Only `post` can fall back, and only before sending to an unreachable board. SSH first checks reachability with `list`. After a lost reply, the Python client retries once there. A refusal stands.
+
+After a lost reply, `slop board post` lists the same Run on the same board. Only one matching question without attached images permits one identical post to recover the URL. The number must match. On `uncertain_mutation`, check that board before acting. Never switch boards.
 
 `post` prints `"board": "remote"` or `"board": "local"` with the number. Record that board next to each question number in the task notes. Each board issues its own numbers, so `pickup` and `withdraw` need `--board remote` or `--board local`, the board that issued the number. `list` takes the same flag and reads the configured mode without it. The two boards are never synced. After each failure to reach a board, [the board skill](../src/skills/board/SKILL.md#when-no-board-takes-the-question) owns the next step and decides whether that rerun is still allowed.
 
@@ -75,7 +77,7 @@ Keep secrets and credentials off the board, screenshots included, and use their 
 | One request | 16 KiB |
 | One connection | 10 seconds |
 
-A dead session leaves its question on the board until the operator removes it, or someone withdraws it, or picks it up once answered, with that Run and machine. An answered question that its Run never picks up stays stored. A removed one stays stored too, but Ikarus no longer shows it. No question expires.
+Questions never expire. After a session stops, the operator can still remove its question. Its Run and machine can withdraw an open question or pick up an answer or removal. Both stay stored until pickup. Ikarus hides removals.
 
 ## Setup
 
