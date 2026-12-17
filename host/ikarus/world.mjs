@@ -67,7 +67,7 @@ export function liveWorld(opts, clock = Date.now) {
       basis: Number.isSafeInteger(s.estimateSessions) && s.estimateSessions >= 0 ? s.estimateSessions : null,
       stepUsual: Number.isSafeInteger(s.stepUsualSeconds) && s.stepUsualSeconds >= 0 ? s.stepUsualSeconds : null,
       stepUsualSessions: Number.isSafeInteger(s.stepUsualSessions) && s.stepUsualSessions >= 0 ? s.stepUsualSessions : null, todoDone, todoTotal, overP: null, turn,
-      activeAt: ['dispatcher', 'bot'].includes(s.role) ? time(s.activeAt) : null, tokenUse: tokenUseOf(s.tokenUse), mgr: text(s.manager, 128), mgrHost: text(s.managerHost, 28), icon: /^[a-f0-9]{12}$/.test(s.iconRevision) ? s.iconRevision : '', manages: ['manager', 'dispatcher', 'bot'].includes(s.role), bot: ['dispatcher', 'bot'].includes(s.role), dispatcher: s.role === 'dispatcher'});
+      activeAt: ['dispatcher', 'bot'].includes(s.role) ? time(s.activeAt) : null, botId: text(s.botId, 128), tokenUse: tokenUseOf(s.tokenUse), mgr: text(s.manager, 128), mgrHost: text(s.managerHost, 28), icon: /^[a-f0-9]{12}$/.test(s.iconRevision) ? s.iconRevision : '', manages: ['manager', 'dispatcher', 'bot'].includes(s.role), bot: ['dispatcher', 'bot'].includes(s.role), dispatcher: s.role === 'dispatcher'});
   }
   // the manager of a session is the one other session with the manager's name on the manager's host. None or several: no manager.
   function links() {
@@ -201,6 +201,7 @@ export function liveWorld(opts, clock = Date.now) {
       machine.finished = host?.finished?.status === 'read' && Array.isArray(host.finished.tasks) ? {status: 'read', tasks: host.finished.tasks}
         : {status: host?.finished?.status === 'off' ? 'off' : 'unavailable', tasks: []};
     }
+    W.canShow = state.canShow === true;
     ingest(state.events, now); sessions(state, now); markRecent(state.events, now); W.hasState = true;
   };
   W.applyEvents = delta => { if (!delta || !Array.isArray(delta.events) || !delta.events.length) return; const now = clock(); ingest(delta.events, now); markRecent(delta.events, now); };
