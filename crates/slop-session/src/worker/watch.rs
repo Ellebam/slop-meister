@@ -267,7 +267,7 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
     }
     let mut progress = Vec::new();
     let mut due = vec![];
-    let mut ci_actions = Vec::new();
+    let mut ci_actions: Vec<(usize, ci::Action)> = Vec::new();
     let mut ci_alert_runs: Vec<(usize, Vec<u64>)> = Vec::new();
     let mut ci_clear: Vec<Member> = Vec::new();
     let mut fast_tick = false;
@@ -303,14 +303,17 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
         }
         if let Some((target, runs)) = &ci_data[idx] {
             let decision = p.ci(w, target, runs, t);
-            ci_actions.extend(decision.actions);
+            let slot = progress.len();
+            for action in decision.actions {
+                ci_actions.push((slot, action));
+            }
             fast_tick |= decision.fast_tick;
             if decision.clear_due {
                 ci_clear.push(w.clone());
             }
             if let Some(alert) = decision.alert {
-                ci_alert_runs.push((progress.len(), decision.alert_runs));
-                due.push((progress.len(), alert));
+                ci_alert_runs.push((slot, decision.alert_runs));
+                due.push((slot, alert));
             }
         }
         progress.push(p)
@@ -384,10 +387,35 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
     // Persist before executing CI writes so a crash after cancel/rerun cannot loop.
     persist(&progress)?;
     drop(guard);
+    let mut unsent_cancels: Vec<(usize, String, u64)> = Vec::new();
+    let mut sent_any_cancel = false;
     if !ci_actions.is_empty() {
         let write_deadline = Instant::now() + Duration::from_secs(30);
-        for action in &ci_actions {
-            let _ = ci::execute(action, write_deadline);
+        for (slot, action) in &ci_actions {
+            let outcome = ci::execute(action, write_deadline);
+            if let ci::Action::Cancel { target, run_id } = action {
+                match outcome {
+                    ci::Outcome::NotSent => {
+                        unsent_cancels.push((*slot, target.head.clone(), *run_id));
+                    }
+                    ci::Outcome::SentOrUncertain => {
+                        sent_any_cancel = true;
+                    }
+                }
+            }
+        }
+    }
+    if !unsent_cancels.is_empty() {
+        let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
+        if load(&dir.join("roster.json"))?.as_ref() == Some(config) {
+            for (slot, head, run_id) in &unsent_cancels {
+                progress[*slot].clear_unsent_cancel(head, *run_id);
+            }
+            let current = json!({"workers":items.iter().zip(&progress).map(|(w,p)|p.record(w)).collect::<Vec<_>>()});
+            save(&file, &current)?;
+        }
+        if !sent_any_cancel {
+            fast_tick = false;
         }
     }
     Ok(fast_tick)

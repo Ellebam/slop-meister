@@ -90,6 +90,12 @@ pub(super) struct Run {
     pub url: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    SentOrUncertain,
+    NotSent,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Cancel { target: Target, run_id: u64 },
@@ -396,49 +402,56 @@ pub(super) fn observe(target: &Target, deadline: Instant) -> Result<Vec<Run>, St
 }
 
 /// Re-verify ownership and exact state immediately before issuing a GitHub write.
-pub(super) fn execute(action: &Action, deadline: Instant) -> Result<(), String> {
+/// Returns `Outcome::NotSent` only when preflight stops before any POST is sent.
+pub(super) fn execute(action: &Action, deadline: Instant) -> Outcome {
     match action {
         Action::Cancel { target, run_id } => {
             if !target.can_restart() {
-                return Err("restart not permitted".into());
+                return Outcome::NotSent;
             }
             let prefix = format!("repos/{}/actions/runs/{run_id}", target.project);
-            let run = api(target, "GET", &prefix, deadline)?;
+            let Ok(run) = api(target, "GET", &prefix, deadline) else {
+                return Outcome::NotSent;
+            };
             if !github_matches(target, &run)
                 || run["id"].as_u64() != Some(*run_id)
                 || run["run_attempt"].as_u64().unwrap_or(1) != 1
                 || run["status"].as_str() != Some("queued")
             {
-                return Err("run state changed before cancel".into());
+                return Outcome::NotSent;
             }
-            let jobs = api(
+            let Ok(jobs) = api(
                 target,
                 "GET",
                 &format!("{prefix}/jobs?filter=latest&per_page=100"),
                 deadline,
-            )?;
+            ) else {
+                return Outcome::NotSent;
+            };
             if !github_jobs_unstarted(&jobs) {
-                return Err("run job started before cancel".into());
+                return Outcome::NotSent;
             }
-            api(target, "POST", &format!("{prefix}/cancel"), deadline)?;
-            Ok(())
+            let _ = api(target, "POST", &format!("{prefix}/cancel"), deadline);
+            Outcome::SentOrUncertain
         }
         Action::Rerun { target, run_id } => {
             if !target.can_restart() {
-                return Err("restart not permitted".into());
+                return Outcome::NotSent;
             }
             let prefix = format!("repos/{}/actions/runs/{run_id}", target.project);
-            let run = api(target, "GET", &prefix, deadline)?;
+            let Ok(run) = api(target, "GET", &prefix, deadline) else {
+                return Outcome::NotSent;
+            };
             if !github_matches(target, &run)
                 || run["id"].as_u64() != Some(*run_id)
                 || run["run_attempt"].as_u64().unwrap_or(1) != 1
                 || run["status"].as_str() != Some("completed")
                 || run["conclusion"].as_str() != Some("cancelled")
             {
-                return Err("run not cancelled before rerun".into());
+                return Outcome::NotSent;
             }
-            api(target, "POST", &format!("{prefix}/rerun"), deadline)?;
-            Ok(())
+            let _ = api(target, "POST", &format!("{prefix}/rerun"), deadline);
+            Outcome::SentOrUncertain
         }
     }
 }

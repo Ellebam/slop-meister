@@ -516,4 +516,26 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
         })),
         RunState::Unknown
     );
+
+    // If cancel preflight refused before any POST, clearing unsent cancel prevents
+    // rerunning a workflow that another caller later cancels.
+    let target_ext = gh_target(true);
+    let mut p_ext = Progress::default();
+    let c = p_ext.ci(&w, &target_ext, std::slice::from_ref(&queued), 20 * MINUTE);
+    assert_eq!(c.actions.len(), 1);
+    p_ext.clear_unsent_cancel(&target_ext.head, 801);
+    let running = p_ext.ci(
+        &w,
+        &target_ext,
+        &[ci_run(801, 1, RunState::ActiveOrOther, 10 * MINUTE)],
+        21 * MINUTE,
+    );
+    assert!(running.actions.is_empty() && !running.fast_tick);
+    let ext_cancelled = p_ext.ci(
+        &w,
+        &target_ext,
+        &[ci_run(801, 1, RunState::Cancelled, 10 * MINUTE)],
+        22 * MINUTE,
+    );
+    assert!(ext_cancelled.actions.is_empty() && ext_cancelled.alert.is_none());
 }

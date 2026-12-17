@@ -219,6 +219,10 @@ elif method == "GET" and "/jobs" in path:
 elif method == "GET" and "/actions/runs/" in path:
     rid = int(path.split("/actions/runs/")[1])
     run = next(r for r in state["runs"] if r["id"] == rid)
+    if state.get("preflight_start") == rid:
+        run["status"] = "in_progress"
+        state["preflight_start"] = None
+        state_path.write_text(json.dumps(state))
     print(json.dumps(run))
 elif method == "POST" and path.endswith("/cancel"):
     rid = int(path.split("/actions/runs/")[1].split("/")[0])
@@ -414,6 +418,34 @@ else:
         assert due["workers"][0]["review"] == "ci-stalled"
         assert due["workers"][0]["runs"][0]["reason"] == "gitlab"
         assert writes_log.read_text() == ""
+    finally:
+        worker("watch", "--run", "bot:Demo")
+        wait_timer_stop()
+
+    # 3d) Job starts before cancel preflight -> no cancel sent, external cancellation triggers no rerun.
+    writes_log.write_text("")
+    env["TEST_WORKERS"] = json.dumps(dict(truncated=False, worktrees=[dict(path=str(repo_gh), agents=[done_agent])]))
+    run_ext, jobs_ext = gh_run(2003, head_gh, "queued", 1, 12, False)
+    gh_state.write_text(
+        json.dumps(dict(runs=[run_ext], jobs={"2003": jobs_ext}, rerun_started_at=iso_ago(1), preflight_start=2003))
+    )
+    try:
+        worker("watch", "--run", "bot:Demo", "--member", "local", str(repo_gh), session, "0")
+        for _ in range(80):
+            if json.loads(gh_state.read_text()).get("preflight_start") is None:
+                break
+            time.sleep(0.05)
+        assert writes_log.read_text() == "", writes_log.read_text()
+        state_ext = json.loads(gh_state.read_text())
+        state_ext["runs"][0]["status"] = "completed"
+        state_ext["runs"][0]["conclusion"] = "cancelled"
+        gh_state.write_text(json.dumps(state_ext))
+        worker("watch", "--run", "bot:Demo", "--member", "local", str(repo_gh), session, "1")
+        for _ in range(40):
+            if writes_log.read_text():
+                break
+            time.sleep(0.05)
+        assert writes_log.read_text() == "", f"external cancel must not trigger rerun: {writes_log.read_text()}"
     finally:
         worker("watch", "--run", "bot:Demo")
         wait_timer_stop()

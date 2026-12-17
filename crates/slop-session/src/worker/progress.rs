@@ -106,6 +106,20 @@ impl Progress {
             }
         }
     }
+    /// Clear a pending cancellation only when preflight proved no POST /cancel was sent.
+    pub fn clear_unsent_cancel(&mut self, head: &str, run_id: u64) {
+        if self.ci.head != head {
+            return;
+        }
+        if let Some(track) = self.ci.runs.get_mut(&run_id)
+            && track.restarted_at.is_none()
+        {
+            track.cancelled_at = None;
+            if !track.alerted {
+                self.ci.runs.remove(&run_id);
+            }
+        }
+    }
 
     pub fn ci(&mut self, w: &Member, target: &CiTarget, runs: &[CiRun], t: u64) -> CiDecision {
         let mut out = CiDecision::default();
