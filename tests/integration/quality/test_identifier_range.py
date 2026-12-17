@@ -185,7 +185,8 @@ def test_feed_ignores_git_that_closed_its_input_before_the_flush():
 
 
 def _limited(megabytes: int):
-    return lambda: resource.setrlimit(resource.RLIMIT_AS, (megabytes * MIB,) * 2)
+    size = megabytes * MIB
+    return lambda: resource.setrlimit(resource.RLIMIT_AS, (size, size))
 
 
 def _binary_files(root: Path, sizes: tuple[int, ...]) -> None:
@@ -214,7 +215,14 @@ def test_range_reads_binary_blobs_one_at_a_time(tmp_path):
 @ADDRESS_LIMIT
 def test_range_refuses_one_object_beyond_memory_without_a_traceback(tmp_path):
     root = _fixture(tmp_path)
-    _binary_files(root, (70,))
+    # Ordinary binary data needs no decoded copy. A BOM-marked note still does.
+    with (root / "note.txt").open("wb") as stream:
+        stream.write("public".encode("utf-16"))
+        stream.truncate(80 * MIB)
+    git(root, "add", "note.txt")
+    git(root, "commit", "-qm", "Add large note")
+    git(root, "rm", "-q", "note.txt")
+    git(root, "commit", "-qm", "Remove large note")
     result = _quality(root, limit=_limited(128))
     assert result.returncode != 0
     assert "cannot read one Git object in the available memory" in result.stderr
@@ -267,3 +275,81 @@ def test_unusable_pull_request_text_fails_closed(tmp_path, kind):
     assert result.returncode != 0 and "pull request text" in result.stderr
     assert PROBE not in result.stdout + result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_binary_contents_pass_but_paths_and_disguised_text_still_refuse(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (root / ".gitattributes").write_text("*.gif diff\n*.gz -diff\n")
+    for name, prefix in (("clip.gif", b"GIF89a\x01\0"), ("page.gz", b"\x1f\x8b\x08\0")):
+        (root / name).write_bytes(prefix + PROBE.encode())
+    git(root, "add", "clip.gif", "page.gz", ".gitattributes")
+    git(root, "commit", "-qm", "Add media")
+    assert identifiers.findings(root) == []
+
+    (root / f"{PROBE}.gif").write_bytes(b"GIF89a\x01\0")
+    short = _commit(root, "note.gz", PROBE, "-m", "Add text")
+    blocked = _quality(root)
+    assert blocked.returncode != 0
+    assert "committable path #" in blocked.stdout
+    assert "note.gz:1: field identifier" in blocked.stdout
+    assert f"commit:{short}: field identifier" in blocked.stdout
+    assert PROBE not in blocked.stdout + blocked.stderr
+
+
+def test_compact_js_symbols_pass_but_text_and_other_source_still_refuse(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (tmp_path / "private-patterns").write_text(r"\bxyz\b|\.x\.yz\b")
+    padding = "a=0;" * 300
+    compact = padding + "let x=0,xyz=2;function f(){return this.x.yz(xyz)}"
+    _commit(root, "bundle.js", compact, "-m", "Add bundle")
+    assert identifiers.findings(root) == []
+
+    text = "\n".join([compact, padding + 'log("one,xyz,two");', "/*", compact, "*/", "let xyz=1;"])
+    short = _commit(root, "text.mjs", text, "-m", "Add literals")
+    assert identifiers.findings(root) == [
+        *(f"text.mjs:{number}: field identifier" for number in (1, 2, 4, 6)),
+        f"commit:{short}: field identifier",
+    ]
+    _commit(root, "text.mjs", "public", "-m", "Remove literals")
+    (root / "plain.txt").write_text(compact)
+    blocked = _quality(root)
+    assert blocked.returncode != 0
+    assert blocked.stdout.splitlines() == [
+        "plain.txt:1: field identifier",
+        f"commit:{short}: field identifier",
+    ]
+    assert "xyz" not in blocked.stdout + blocked.stderr
+
+
+def test_bundle_text_survives_nested_expressions_and_malformed_quotes(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (tmp_path / "private-patterns").write_text(r"\bxyz\b|\blonger\b|\.x\.yz\b")
+    padding = "a=0;" * 250
+    lines = [
+        "/* comment */" + padding + "const r=/one,xyz,two/;",
+        padding + "log(`one,${f({p:g(xyz)})},xyz,two`);",
+        padding + "log(`one,${f({p:g(xyz)})},two`);",
+        padding + "obj.x.yz;",
+        padding + "f(longer);",
+        padding + "xyz();",
+        padding + "log('one,xyz,two",
+    ]
+    (root / "page.cjs").write_text("\n".join(lines))
+    assert identifiers.findings(root) == [
+        f"page.cjs:{number}: field identifier" for number in (1, 2, 4, 5, 6, 7)
+    ]
+
+
+def test_binary_probe_does_not_apply_to_pr_text_or_link_targets(tmp_path, monkeypatch):
+    root = _fixture(tmp_path)
+    monkeypatch.setenv(identifiers.PATTERN_VARIABLE, str(tmp_path / "private-patterns"))
+    (root / "pointer.js").symlink_to(f"/srv/{PROBE}/missing")
+    body = tmp_path / "body.md"
+    body.write_bytes(b"Title\0\n" + PROBE.encode())
+    assert identifiers.findings(root, body) == [
+        "pointer.js:1: field identifier",
+        "pr-text:2: field identifier",
+    ]

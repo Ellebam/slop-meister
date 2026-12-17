@@ -11,15 +11,15 @@ import threading
 from typing import IO
 
 from slopmeister.errors import SlopmeisterError
-from slopmeister.quality import inventory
+from slopmeister.quality import identifier_content, inventory
 
 LISTING = "git ls-files -co --exclude-standard | LC_ALL=C sort"
 PATTERN_VARIABLE = "SLOPMEISTER_PRIVATE_PATTERNS"
 RANGE_BASE = "origin/main"
-# NUL cannot occur in a commit header or a text patch, so it splits the log unambiguously.
-LOG_FORMAT = "--format=%x00%h%n%an %ae%n%cn %ce%n%B%x00"
-# Git shows a file with NUL in its first 8000 bytes as binary and omits its text from a patch.
-GIT_BINARY_PROBE = 8000
+LOG_FORMAT = "--format=%x00%H %h%n%an %ae%n%cn %ce%n%B%x00"
+COMMIT = re.compile(r"(?m)^\0[0-9a-f]{40,64} ")
+HIDDEN_BLOB = re.compile(r"(?m)^index [0-9a-f,]+\.\.([0-9a-f]{40,64})(?: [0-7]+)?\nBinary files ")
+POSTIMAGE = re.compile(r"(?m)^index [0-9a-f,]+\.\.([0-9a-f]{40,64})(?: [0-7]+)?$")
 PR_TEXT_REFUSAL = "pull request text needs a pattern file and a readable file"
 BATCH_REFUSAL = "git cat-file failed"
 MEMORY_REFUSAL = "range check cannot read one Git object in the available memory"
@@ -53,26 +53,29 @@ def _pattern(root: Path) -> re.Pattern[str] | None:
         raise SlopmeisterError("cannot read or compile private identifier patterns") from None
 
 
-def _lines(path: Path) -> list[str]:
-    if path.is_symlink():
-        return [str(path.readlink())]
-    return _decode(path.read_bytes())
-
-
-def _index_lines(root: Path, relative: str) -> list[str]:
-    command = ["git", "-C", str(root), "cat-file", "blob", f":{relative}"]
+def _blob(root: Path, name: str) -> str:
+    what = "a launcher path from the Git index" if name.startswith(":") else "a Git blob"
+    command = ["git", "-C", str(root), "cat-file", "blob", name]
     try:
         result = subprocess.run(command, capture_output=True, timeout=inventory.COMMAND_TIMEOUT)
     except subprocess.TimeoutExpired as error:
-        raise SlopmeisterError("reading a launcher path from the Git index timed out") from error
+        raise SlopmeisterError(f"reading {what} timed out") from error
     if result.returncode:
-        raise SlopmeisterError("cannot read a launcher path from the Git index")
-    return _decode(result.stdout)
+        raise SlopmeisterError(f"cannot read {what}")
+    return identifier_content.decode(result.stdout)
 
 
-def _decode(data: bytes) -> list[str]:
-    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
-    return data.decode(encoding, errors="replace").splitlines()
+def _tree_hits(root: Path, path: str, delivered: bool, pattern: re.Pattern[str]) -> Iterator[int]:
+    file = root / path
+    if not delivered and file.is_symlink():
+        if pattern.search(str(file.readlink())):
+            yield 1
+        return
+    text = _blob(root, f":{path}") if delivered else identifier_content.decode(file.read_bytes())
+    compact = identifier_content.compact_collisions(path, text, pattern)
+    for number, line in enumerate(text.splitlines(), 1):
+        if line not in compact and pattern.search(line):
+            yield number
 
 
 def _git(root: Path, *args: str) -> str:
@@ -86,6 +89,25 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout
 
 
+def _patch_hit(root: Path, diff: str, pattern: re.Pattern[str]) -> bool:
+    # Read the full postimage only on a hit. A hunk can start inside a comment or literal.
+    header, _, patch = diff.partition("\n@@")
+    if any(pattern.search(line) for line in header.splitlines() if not line.startswith("-")):
+        return True
+    hits = [
+        line for line in patch.splitlines() if not line.startswith("-") and pattern.search(line)
+    ]
+    if not hits:
+        return False
+    index = POSTIMAGE.search(header)
+    if not index or re.search(r"(?m) (?:120000|160000)$", header):
+        return True
+    path = header.rpartition("\n+++ ")[2].rstrip('\t"')
+    text = _blob(root, index[1])
+    compact = identifier_content.compact_collisions(path, text, pattern)
+    return bool(text) and any(line.removeprefix("+") not in compact for line in hits)
+
+
 def _range(root: Path, pattern: re.Pattern[str]) -> list[str]:
     """Each commit since `origin/main` whose header, added lines or added binary blob match.
 
@@ -97,26 +119,30 @@ def _range(root: Path, pattern: re.Pattern[str]) -> list[str]:
         "log",
         "--cc",
         "-p",
+        "-U0",
+        "--full-index",
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
         LOG_FORMAT,
         f"{base}..HEAD",
     )
-    records = log.split("\0")[1:]
     found = []
-    for header, patch in zip(records[::2], records[1::2], strict=True):
+    for record in COMMIT.split(log)[1:]:
+        header, _, patch = record.partition("\0")
         short, _, text = header.partition("\n")
-        added = [line for line in patch.splitlines() if not line.startswith("-")]
-        if any(pattern.search(line) for line in (text, *added)):
+        diffs = re.split(r"(?m)(?=^diff )", patch)
+        if pattern.search(text) or any(_patch_hit(root, diff, pattern) for diff in diffs):
             found.append(f"commit:{short}: field identifier")
-    found += [hit for hit in _binary_blobs(root, base, pattern) if hit not in found]
+    # A repository can mark plain text as -diff. Include those postimages in the blob scan.
+    hidden = set(HIDDEN_BLOB.findall(log))
+    found += [hit for hit in _binary_blobs(root, base, pattern, hidden) if hit not in found]
     if pattern.search(_git(root, "branch", "--show-current")):
         found.append("branch: field identifier")
     return found
 
 
-def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
+def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str], hidden: set[str]) -> list[str]:
     """The commit that adds each binary-shown blob of the range, read as the tree check reads."""
     objects = _git(root, "rev-list", "--objects", "--no-object-names", f"{base}..HEAD")
     argv = ["git", "-C", str(root), "cat-file", "--batch"]
@@ -128,7 +154,7 @@ def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
         feed = threading.Thread(target=_feed, args=(batch.stdin, objects.encode()))
         feed.start()
         try:
-            names = list(_matching(batch.stdout, pattern, len(objects.split())))
+            names = list(_matching(batch.stdout, pattern, len(objects.split()), hidden))
         except MemoryError:
             raise SlopmeisterError(MEMORY_REFUSAL) from None
         feed.join()
@@ -138,7 +164,9 @@ def _binary_blobs(root: Path, base: str, pattern: re.Pattern[str]) -> list[str]:
     return list(dict.fromkeys(hits))
 
 
-def _matching(stream: IO[bytes], pattern: re.Pattern[str], count: int) -> Iterator[str]:
+def _matching(
+    stream: IO[bytes], pattern: re.Pattern[str], count: int, hidden: set[str]
+) -> Iterator[str]:
     """Each blob Git shows as binary that holds a term, read one at a time, so one large file
     never shares memory with the next. A missing or short reply refuses, never passes."""
     for _ in range(count):
@@ -150,8 +178,12 @@ def _matching(stream: IO[bytes], pattern: re.Pattern[str], count: int) -> Iterat
         data = stream.read(int(size))
         if len(data) != int(size) or stream.read(1) != b"\n":
             raise SlopmeisterError(BATCH_REFUSAL)
-        binary = kind == b"blob" and b"\0" in data[:GIT_BINARY_PROBE]
-        if binary and any(pattern.search(line) for line in _decode(data)):
+        binary = kind == b"blob" and (
+            name.decode() in hidden or b"\0" in data[: identifier_content.BINARY_PROBE]
+        )
+        if binary and any(
+            pattern.search(line) for line in identifier_content.decode(data).splitlines()
+        ):
             yield name.decode()
         del data
 
@@ -185,7 +217,7 @@ def _pr_text(path: Path, pattern: re.Pattern[str] | None) -> list[str]:
     if pattern is None or not path.is_file():
         raise SlopmeisterError(PR_TEXT_REFUSAL)
     try:
-        lines = _lines(path)
+        lines = identifier_content.decode(path.read_bytes(), text_only=True).splitlines()
     except OSError:
         raise SlopmeisterError(PR_TEXT_REFUSAL) from None
     return [
@@ -215,8 +247,6 @@ def findings(
         if pattern.search(relative):
             where = f"committable path #{position}"
             found.append(f"{where}: field identifier, list with: {LISTING} | sed -n {position}p")
-        lines = _index_lines(root, relative) if relative in delivered else _lines(root / relative)
-        for number, line in enumerate(lines, 1):
-            if pattern.search(line):
-                found.append(f"{where}:{number}: field identifier")
+        for number in _tree_hits(root, relative, relative in delivered, pattern):
+            found.append(f"{where}:{number}: field identifier")
     return found + _range(root, pattern) + pull_request
