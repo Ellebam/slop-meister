@@ -175,12 +175,18 @@ pub(super) fn merge(
     if path == Path::new(RULES) {
         return codex(old.unwrap_or_default(), source);
     }
-    let mut host = object(old.unwrap_or(b"{}"))?;
+    let original = object(old.unwrap_or(b"{}"))?;
+    let mut host = original.clone();
     let source = object(source)?;
     if path == Path::new(CLAUDE) {
         claude(&mut host, &source)?;
     } else {
         agy(home, &mut host, source)?;
+    }
+    if let Some(bytes) = old
+        && host == original
+    {
+        return Ok(bytes.to_vec());
     }
     Ok(serde_json::to_vec_pretty(&host)?)
 }

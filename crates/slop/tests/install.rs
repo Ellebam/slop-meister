@@ -353,3 +353,6 @@ prefix_rule(pattern=["other"], decision="forbidden", justification="deny")
     assert!(rules.starts_with("# local\nprefix_rule(pattern=[\"other\"]"));
     assert!(!rules.contains("allow"));
 }
+
+#[path = "install/preferences.rs"]
+mod preferences;
