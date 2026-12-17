@@ -3,7 +3,13 @@ use slop_core::Command;
 pub const COMMANDS: &[Command] = &[
     Command {
         path: &["install"],
-        flags: &[("all", 0), ("diff", 0), ("reset", 1), ("rollback", 1)],
+        flags: &[
+            ("all", 0),
+            ("diff", 0),
+            ("reset", 1),
+            ("rollback", 1),
+            ("adopt", 1),
+        ],
     },
     Command {
         path: &["install", "drift"],
@@ -29,6 +35,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const TARGETS: &[(&str, &str)] = &[
+    ("claude/CLAUDE.md", ".claude/CLAUDE.md"),
+    ("codex/AGENTS.md", ".codex/AGENTS.md"),
+    ("agy/AGENTS.md", ".gemini/AGENTS.md"),
+    ("opencode/AGENTS.md", ".config/opencode/AGENTS.md"),
+    ("codex/config.toml", ".codex/config.toml"),
+    ("claude/settings.json", ".claude/settings.json"),
+    (
+        "codex/rules/permissions.rules",
+        ".codex/rules/permissions.rules",
+    ),
+    ("agy/settings.json", ".gemini/antigravity-cli/settings.json"),
+    (
+        "opencode/permission.json",
+        ".config/opencode/permission.json",
+    ),
+];
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct State {
@@ -39,6 +63,10 @@ struct State {
     writing: Option<(PathBuf, Vec<u8>)>,
     files: BTreeMap<PathBuf, Vec<u8>>,
     backups: BTreeMap<PathBuf, (PathBuf, Vec<u8>)>,
+    #[serde(default)]
+    undo: BTreeMap<PathBuf, rollback::Undo>,
+    #[serde(default)]
+    intent: Option<rollback::Intent>,
 }
 struct Install {
     file: PathBuf,
@@ -47,13 +75,17 @@ struct Install {
     preview: bool,
     ask_souls: bool,
     changes: Vec<String>,
+    actions: Vec<Change>,
 }
 
 pub(crate) mod clean;
 mod files;
 mod hooks;
+mod rollback;
+mod settings;
 use files::existing;
 pub(crate) use files::{atomic, parents};
+use rollback::{Change, Entry, Snapshot};
 
 impl Install {
     fn report(&mut self, verb: &str, path: &Path) {
@@ -71,82 +103,6 @@ impl Install {
             &serde_json::to_vec(&self.state)?,
             existing(&self.file)?.as_deref(),
         )
-    }
-    fn apply(&mut self, path: &Path, bytes: &[u8], reset: bool) -> io::Result<()> {
-        parents(path.parent().unwrap(), false)?;
-        let before = existing(path)?;
-        if let Some((pending, hash)) = &self.state.writing
-            && pending == path
-        {
-            if before
-                .as_ref()
-                .is_some_and(|b| &Sha256::digest(b)[..] == hash)
-            {
-                self.state.files.insert(path.into(), hash.clone());
-            }
-            self.state.writing = None;
-            if !self.preview {
-                self.save()?;
-            }
-        }
-        if before.as_deref() == Some(bytes) {
-            return Ok(());
-        }
-        if let Some(old) = before.as_ref() {
-            let owned = self
-                .state
-                .files
-                .get(path)
-                .is_some_and(|hash| hash.as_slice() == &Sha256::digest(old)[..]);
-            let soul = path.ends_with("SOUL.md");
-            let placeholder = soul && bots::is_starter(path, old)?;
-            if !owned && !placeholder {
-                let approved = if soul {
-                    !self.preview
-                        && (reset || self.ask_souls)
-                        && crate::onboard::ask(&format!(
-                            "Back up and replace your edited {}? Type yes to replace it.",
-                            path.display().to_string().escape_default()
-                        ))? == "yes"
-                } else {
-                    reset
-                };
-                if !approved {
-                    self.report("preserve edited file, confirm selected reset for", path);
-                    return Ok(());
-                }
-            }
-        }
-        self.report("install", path);
-        if self.preview {
-            return Ok(());
-        }
-        if let Some(old) = before.as_ref() {
-            let base = self.file.parent().unwrap().join("backups");
-            parents(&base, true)?;
-            let info = base.metadata()?;
-            if info.mode() & 0o077 != 0 || info.uid() != rustix::process::getuid().as_raw() {
-                return Err(io::Error::other("unsafe backup directory"));
-            }
-            let mut backup = tempfile::NamedTempFile::new_in(&base)?;
-            backup.write_all(old)?;
-            backup.as_file().sync_all()?;
-            if read(backup.path(), true)? != *old {
-                return Err(io::Error::other("backup verification failed"));
-            }
-            let (_, saved) = backup.keep()?;
-            self.state
-                .backups
-                .insert(path.into(), (saved, Sha256::digest(old).to_vec()));
-            fs::File::open(base)?.sync_all()?;
-        }
-        let hash = Sha256::digest(bytes).to_vec();
-        self.state.writing = Some((path.into(), hash.clone()));
-        self.save()?;
-        atomic(path, bytes, before.as_deref())?;
-        self.state.writing = None;
-        self.state.files.insert(path.into(), hash);
-        self.save()
     }
 }
 
@@ -176,17 +132,47 @@ pub(crate) fn apply_selection(
     names: &[&Path],
     ask_souls: bool,
 ) -> io::Result<String> {
+    select(
+        home,
+        dist,
+        preview,
+        reset,
+        rollback,
+        names,
+        if ask_souls {
+            Approval::Ask
+        } else {
+            Approval::None
+        },
+    )
+}
+
+enum Approval<'a> {
+    None,
+    Ask,
+    Reviewed(&'a str),
+}
+
+fn select(
+    home: &Path,
+    dist: &Path,
+    preview: bool,
+    reset: Option<&str>,
+    rollback: Option<&str>,
+    names: &[&Path],
+    approval: Approval<'_>,
+) -> io::Result<String> {
     if !names.is_empty() && (reset.is_some() || rollback.is_some()) {
         return Err(io::Error::other("select names or one reset or rollback"));
     }
     if reset.is_some() && rollback.is_some() {
         return Err(io::Error::other("select reset or rollback"));
     }
-    let selected = reset.or(rollback);
+    let selected = reset;
     let root = dist
         .parent()
         .ok_or_else(|| io::Error::other("missing workspace"))?;
-    let manifest = config::bots::load(home, root)?;
+
     let base = Paths::new(home)?.state();
     parents(&base, !preview)?;
     let _lock = if preview {
@@ -207,9 +193,20 @@ pub(crate) fn apply_selection(
         file,
         state,
         preview,
-        ask_souls,
+        ask_souls: matches!(approval, Approval::Ask),
         changes: vec![],
+        actions: vec![],
     };
+    session.reconcile(false)?;
+    session.recover_file()?;
+    if let Some(name) = rollback {
+        if Path::new(name).is_absolute() {
+            return Err(io::Error::other("invalid rollback path"));
+        }
+        session.restore(home.join(name))?;
+        return Ok(session.changes.join("\n"));
+    }
+    let manifest = config::bots::load(home, root)?;
     parents(dist, false)?;
     let roster = bots::Roster::new(home, manifest.as_ref(), false)?;
     let bots = &roster.homes;
@@ -223,23 +220,7 @@ pub(crate) fn apply_selection(
         })
         .collect();
     let mut files = vec![];
-    for (source, target) in [
-        ("claude/CLAUDE.md", ".claude/CLAUDE.md"),
-        ("codex/AGENTS.md", ".codex/AGENTS.md"),
-        ("agy/AGENTS.md", ".gemini/AGENTS.md"),
-        ("opencode/AGENTS.md", ".config/opencode/AGENTS.md"),
-        ("codex/config.toml", ".codex/config.toml"),
-        ("claude/settings.json", ".claude/settings.json"),
-        (
-            "codex/rules/permissions.rules",
-            ".codex/rules/permissions.rules",
-        ),
-        ("agy/settings.json", ".gemini/antigravity-cli/settings.json"),
-        (
-            "opencode/permission.json",
-            ".config/opencode/permission.json",
-        ),
-    ] {
+    for &(source, target) in TARGETS {
         let src = dist.join(source);
         if src.try_exists()? {
             files.push((src, home.join(target)))
@@ -272,8 +253,8 @@ pub(crate) fn apply_selection(
         parents(config.parent().unwrap(), false)?;
         let plan = hooks::plan(home, &config)?;
         files.retain(|(source, _)| source != &config);
-        for (path, bytes) in plan {
-            session.apply(&path, &bytes, true)?;
+        for (path, original, bytes) in plan {
+            session.plan_file(path, original, bytes, true)?;
         }
         found = true;
     }
@@ -285,20 +266,8 @@ pub(crate) fn apply_selection(
         }
         found = true;
         parents(src.parent().unwrap(), false)?;
-        let bytes = if rollback.is_some() {
-            let (backup, hash) = session
-                .state
-                .backups
-                .get(&path)
-                .filter(|(p, _)| p.parent() == Some(base.join("backups").as_path()))
-                .ok_or_else(|| io::Error::other("no recorded backup"))?;
-            parents(backup.parent().unwrap(), false)?;
-            let data = read(backup, true)?;
-            if &Sha256::digest(&data)[..] != hash {
-                return Err(io::Error::other("backup integrity mismatch"));
-            }
-            data
-        } else if let Some(data) = generated.remove(&path) {
+        let before = Snapshot::inspect(&path)?;
+        let bytes = if let Some(data) = generated.remove(&path) {
             data
         } else if src == config {
             hooks::settings(&path, &src, vec![])?
@@ -311,11 +280,7 @@ pub(crate) fn apply_selection(
         } else {
             read(&src, false)?
         };
-        session.apply(&path, &bytes, selected.is_some())?;
-        if rollback.is_some() && !preview {
-            session.state.files.remove(&path);
-            session.save()?;
-        }
+        session.plan_file(path, before, bytes, selected.is_some())?;
     }
     if !found && skills.is_none() {
         return Err(io::Error::other("no matching rendered files"));
@@ -326,6 +291,7 @@ pub(crate) fn apply_selection(
             skills::sync(&mut session, bot, &skills)?
         }
     }
+    session.finish(names, approval)?;
     if !preview && selected.is_none() && names.is_empty() {
         session
             .changes
@@ -340,12 +306,24 @@ pub(crate) fn apply_selection(
 
 pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
     let preview = drift || args.get_flag("diff");
-    let option = |name: &str| {
-        args.try_get_one::<String>(name)
-            .ok()
-            .flatten()
-            .map(String::as_str)
+    let option = |name: &str| -> io::Result<Option<&str>> {
+        let Some(mut values) = args.try_get_many::<String>(name).ok().flatten() else {
+            return Ok(None);
+        };
+        let value = values.next().map(String::as_str);
+        if values.next().is_some() {
+            return Err(io::Error::other("repeated install option"));
+        }
+        Ok(value)
     };
+    let reset = option("reset")?;
+    let rollback = option("rollback")?;
+    let adopt = option("adopt")?;
+    if adopt.is_some() && (preview || reset.is_some() || rollback.is_some()) {
+        return Err(io::Error::other(
+            "choose adoption or diff, reset or rollback",
+        ));
+    }
     let names = args
         .get_many::<std::ffi::OsString>("operands")
         .into_iter()
@@ -354,18 +332,18 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
         .collect::<Vec<_>>();
     if !drift
         && args.get_flag("all")
-        && (!names.is_empty() || option("reset").is_some() || option("rollback").is_some())
+        && (!names.is_empty() || reset.is_some() || rollback.is_some())
     {
         return Err(io::Error::other("choose --all or a selection"));
     }
-    let result = apply_selection(
+    let result = select(
         &config::home()?,
         &std::env::current_dir()?.join("dist"),
         preview,
-        option("reset"),
-        option("rollback"),
+        reset,
+        rollback,
         &names,
-        false,
+        adopt.map_or(Approval::None, Approval::Reviewed),
     )?;
     if drift && result != "no changes" {
         return Err(io::Error::other(result));
