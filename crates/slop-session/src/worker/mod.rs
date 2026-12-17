@@ -24,6 +24,7 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 pub(crate) mod activity;
+mod ci;
 mod progress;
 mod reminder;
 mod watch;
@@ -238,7 +239,7 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
             for key in ["notesAt", "workAt"] {
                 r[key] = stamp(&data[key], t).into()
             }
-            for key in ["removed", "owner", "waiting"] {
+            for key in ["removed", "owner", "waiting", "ci"] {
                 r[key] = data[key].clone()
             }
         }

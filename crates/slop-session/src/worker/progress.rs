@@ -1,7 +1,12 @@
-use super::{MINUTE, ORPHAN};
+use super::{
+    MINUTE, ORPHAN,
+    ci::{Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 const STALL: u64 = 15 * MINUTE;
+const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
 const DAY: u64 = 1440 * MINUTE;
 
@@ -25,6 +30,30 @@ impl Member {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub(super) struct CiRunTrack {
+    pub cancelled_at: Option<u64>,
+    pub restarted_at: Option<u64>,
+    pub alerted: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub(super) struct CiState {
+    pub head: String,
+    pub runs: BTreeMap<u64, CiRunTrack>,
+}
+
+#[derive(Default)]
+pub(super) struct CiDecision {
+    pub actions: Vec<CiAction>,
+    pub alert: Option<Value>,
+    pub alert_runs: Vec<u64>,
+    pub clear_due: bool,
+    pub fast_tick: bool,
+}
+
 // Existing watchers store fields in declaration order. Append only.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -46,6 +75,7 @@ pub(super) struct Progress {
     limited: bool,
     uncounted: i64,
     pub board: Option<Value>,
+    ci: CiState,
 }
 
 impl Progress {
@@ -55,18 +85,163 @@ impl Progress {
     pub fn record(&self, w: &Member) -> Value {
         json!({"host":w.host,"workspace":w.workspace,"session":w.session,
             "stall":[self.latest,self.work,self.response,self.notices,self.last_notice,self.eligible,self.restart,self.resumed,self.unread,self.quiet,
-            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board]})
+            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board,self.ci]})
     }
     pub fn sent(&mut self, review: &str, t: u64) {
         match review {
             "redispatch" => self.offered = self.turn.clone(),
             "over-limit" => self.limited = true,
             "count-unknown" => self.uncounted = -1,
+            "ci-stalled" => {}
             _ => {
                 self.notices = if review == "nudge" { 1 } else { 2 };
                 self.last_notice = t
             }
         }
+    }
+    pub fn sent_ci(&mut self, run_ids: &[u64]) {
+        for id in run_ids {
+            if let Some(track) = self.ci.runs.get_mut(id) {
+                track.alerted = true;
+            }
+        }
+    }
+
+    pub fn ci(&mut self, w: &Member, target: &CiTarget, runs: &[CiRun], t: u64) -> CiDecision {
+        let mut out = CiDecision::default();
+        if self.ci.head != target.head {
+            if self.ci.runs.values().any(|r| r.alerted) {
+                out.clear_due = true;
+            }
+            self.ci = CiState {
+                head: target.head.clone(),
+                runs: BTreeMap::new(),
+            };
+        }
+        let had_alerted = self.ci.runs.values().any(|r| r.alerted);
+        let seen: BTreeSet<u64> = runs.iter().map(|r| r.id).collect();
+        self.ci.runs.retain(|id, _| seen.contains(id));
+
+        let mut stalled_now = Vec::new();
+        let mut alert_runs = Vec::new();
+        let mut need_alert = false;
+
+        for run in runs {
+            match run.state {
+                RunState::ActiveOrOther => {
+                    self.ci.runs.remove(&run.id);
+                }
+                RunState::Cancelled => {
+                    let Some(track) = self.ci.runs.get_mut(&run.id) else {
+                        continue;
+                    };
+                    if track.cancelled_at.is_none() {
+                        continue;
+                    }
+                    if track.restarted_at.is_none() && run.attempt == 1 && target.can_restart() {
+                        track.restarted_at = Some(t);
+                        out.actions.push(CiAction::Rerun {
+                            target: target.clone(),
+                            run_id: run.id,
+                        });
+                    } else if let Some(rat) = track.restarted_at
+                        && run.attempt == 1
+                        && t >= rat.saturating_add(CI_STALL)
+                    {
+                        stalled_now.push(json!({
+                            "id": run.id,
+                            "url": run.url,
+                            "attempt": run.attempt,
+                            "reason": "restart-failed",
+                        }));
+                        alert_runs.push(run.id);
+                        if !track.alerted {
+                            need_alert = true;
+                        }
+                    }
+                }
+                RunState::QueuedUnstarted => {
+                    if let Some(track) = self.ci.runs.get(&run.id) {
+                        if let Some(rat) = track.restarted_at {
+                            let start = rat.max(run.queued_at);
+                            if t >= start.saturating_add(CI_STALL) {
+                                stalled_now.push(json!({
+                                    "id": run.id,
+                                    "url": run.url,
+                                    "attempt": run.attempt,
+                                    "reason": "restarted-stalled",
+                                }));
+                                alert_runs.push(run.id);
+                                if !track.alerted {
+                                    need_alert = true;
+                                }
+                            }
+                            continue;
+                        }
+                        if let Some(cat) = track.cancelled_at {
+                            if t >= cat.saturating_add(CI_STALL) {
+                                stalled_now.push(json!({
+                                    "id": run.id,
+                                    "url": run.url,
+                                    "attempt": run.attempt,
+                                    "reason": "cancel-stalled",
+                                }));
+                                alert_runs.push(run.id);
+                                if !track.alerted {
+                                    need_alert = true;
+                                }
+                            } else {
+                                out.fast_tick = true;
+                            }
+                            continue;
+                        }
+                    }
+                    if t < run.queued_at.saturating_add(CI_STALL) {
+                        continue;
+                    }
+                    if target.can_restart() && run.attempt == 1 {
+                        let track = self.ci.runs.entry(run.id).or_default();
+                        track.cancelled_at = Some(t);
+                        out.actions.push(CiAction::Cancel {
+                            target: target.clone(),
+                            run_id: run.id,
+                        });
+                        out.fast_tick = true;
+                    } else {
+                        let reason = if target.provider == Provider::Gitlab {
+                            "gitlab"
+                        } else if !target.shipping {
+                            "shipping-denied"
+                        } else {
+                            "already-restarted"
+                        };
+                        let track = self.ci.runs.entry(run.id).or_default();
+                        stalled_now.push(json!({
+                            "id": run.id,
+                            "url": run.url,
+                            "attempt": run.attempt,
+                            "reason": reason,
+                        }));
+                        alert_runs.push(run.id);
+                        if !track.alerted {
+                            need_alert = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if need_alert {
+            let mut item = w.item("ci-stalled");
+            item["head"] = target.head.clone().into();
+            item["branch"] = target.branch.clone().into();
+            item["runs"] = Value::Array(stalled_now);
+            out.alert = Some(item);
+            out.alert_runs = alert_runs;
+        } else if stalled_now.is_empty() && had_alerted {
+            out.clear_due = true;
+        }
+        out
     }
 
     pub fn review(&mut self, w: &Member, r: &Value, t: u64) -> Option<Value> {

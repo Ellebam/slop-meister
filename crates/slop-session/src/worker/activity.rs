@@ -2,7 +2,7 @@ use regex::Regex;
 use rustix::fs::OFlags;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use slop_core::api::{hex, process};
+use slop_core::api::{hex, process, state, validate};
 use std::os::unix::{
     ffi::OsStrExt,
     fs::{MetadataExt, OpenOptionsExt},
@@ -236,6 +236,58 @@ impl Activity {
         Ok(())
     }
 }
+fn git_text(ws: &Path, args: &[&str]) -> Option<String> {
+    let bytes = git(ws, args).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn ci_target(ws: &Path) -> Option<Value> {
+    if ws.join(".git").is_symlink() || !ws.join(".git").try_exists().ok()? {
+        return None;
+    }
+    let gitdir = git_text(ws, &["rev-parse", "--absolute-git-dir"])?;
+    let dir = PathBuf::from(gitdir).join("slopmeister-config");
+    crate::workspace::private(&dir).ok()?;
+    let saved: Value = state::load(&dir.join("state.json")).ok()?;
+    if saved["version"] != 3
+        || saved["worktree"] != json!(ws)
+        || saved["directory"] != false
+        || !saved["proof_owner"].is_null()
+    {
+        return None;
+    }
+    let ship = &saved["ship_target"];
+    let remote = ship["remote"].as_str().filter(|s| !s.is_empty())?;
+    let local_branch = ship["branch"].as_str().filter(|s| !s.is_empty())?;
+    if git_text(ws, &["remote", "get-url", "--all", "origin"]).as_deref() != Some(remote)
+        || git_text(ws, &["remote", "get-url", "--push", "--all", "origin"]).as_deref()
+            != Some(remote)
+        || git_text(ws, &["branch", "--show-current"]).as_deref() != Some(local_branch)
+    {
+        return None;
+    }
+    let head = git_text(ws, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])?;
+    if !validate::is_git_sha(&head) {
+        return None;
+    }
+    let branch = ship["push"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(local_branch);
+    let (provider, host, project) = super::ci::parse_remote(remote)?;
+    let shipping = saved["shipping"] == "allow";
+    Some(json!({
+        "provider": provider,
+        "host": host,
+        "project": project,
+        "branch": branch,
+        "head": head,
+        "shipping": shipping,
+    }))
+}
+
 pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
     let mut a = Activity::default();
     if ws.canonicalize()? != ws || !own(&ws.symlink_metadata()?) {
@@ -289,6 +341,6 @@ pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
     });
     Ok(
         json!({"notesAt":notes_at,"workAt":(a.work>0).then_some(a.work),"removed":hex::encode(&a.digest.finalize()),
-        "owner":text.as_deref().and_then(owner),"waiting":waiting}),
+        "owner":text.as_deref().and_then(owner),"waiting":waiting,"ci":ci_target(ws)}),
     )
 }

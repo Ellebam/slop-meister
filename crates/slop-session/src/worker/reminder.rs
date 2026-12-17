@@ -2,7 +2,7 @@ use super::watch::{load, save};
 use crate::clients::orca;
 use serde_json::{Value, json};
 use std::path::Path;
-const PROMPT: &str = "Check .slopmeister-tmp/worker-watch/due.json in your folder. Verify each worker under Manage sessions before you act. Follow Automatic context redispatch for redispatch, over-limit and count-unknown. Only the listed owner can restart a worker. host:local runs automatically.";
+const PROMPT: &str = "Check .slopmeister-tmp/worker-watch/due.json in your folder. Verify each worker under Manage sessions before you act. Follow Automatic context redispatch for redispatch, over-limit and count-unknown. Only the listed owner can restart a worker. host:local runs automatically. For ci-stalled, check the listed runs and reason; the watch will not restart them again.";
 
 fn valid(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -62,14 +62,49 @@ pub(super) fn retain(dir: &Path, remaining: &[super::progress::Member]) -> Resul
     }
 }
 
+pub(super) fn clear_ci(dir: &Path, cleared: &[super::progress::Member]) -> Result<(), String> {
+    if cleared.is_empty() {
+        return Ok(());
+    }
+    let path = dir.join("due.json");
+    let Some(mut pending) = load(&path)? else {
+        return Ok(());
+    };
+    let workers = pending["workers"].as_array_mut().ok_or("invalid notice")?;
+    let before = workers.len();
+    workers.retain(|v| {
+        v["review"] != "ci-stalled"
+            || !cleared.iter().any(|w| {
+                v["host"] == w.host
+                    && v["workspace"] == w.workspace
+                    && v["orcaSessionId"] == w.session
+            })
+    });
+    if workers.len() == before {
+        return Ok(());
+    }
+    if workers.is_empty() {
+        cancel(dir)
+    } else {
+        save(&path, &pending)
+    }
+}
+
+fn class(v: &Value) -> u8 {
+    match v["review"].as_str() {
+        Some("nudge" | "escalate" | "daily") => 0,
+        Some("ci-stalled") => 2,
+        _ => 1,
+    }
+}
+
 pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String> {
     let path = dir.join("due.json");
     let mut previous = load(&path)?.unwrap_or_else(|| json!({"workers":[]}));
     let workers = previous["workers"].as_array_mut().ok_or("invalid notice")?;
-    let stall = |v: &Value| matches!(v["review"].as_str(), Some("nudge" | "escalate" | "daily"));
     for item in due {
         workers.retain(|v| {
-            stall(item) != stall(v)
+            class(item) != class(v)
                 || ["host", "workspace", "orcaSessionId"]
                     .iter()
                     .any(|k| v[k] != item[k])

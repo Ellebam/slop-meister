@@ -59,6 +59,7 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
             "response",
             "owner",
             "waiting",
+            "ci",
         ] {
             r.as_object_mut().unwrap().remove(key);
         }
