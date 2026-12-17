@@ -198,7 +198,7 @@ fn api(target: &Target, method: &str, path: &str, deadline: Instant) -> Result<V
     serde_json::from_str(trimmed).map_err(|_| "invalid ci json".into())
 }
 
-fn github_matches(target: &Target, run: &Value) -> bool {
+pub(super) fn github_matches(target: &Target, run: &Value) -> bool {
     run["id"].as_u64().is_some_and(|n| n > 0)
         && run["head_branch"].as_str() == Some(target.branch.as_str())
         && run["head_sha"].as_str() == Some(target.head.as_str())
@@ -230,23 +230,27 @@ pub(super) fn github_jobs_state(reply: &Value) -> RunState {
     if total as usize > jobs.len() {
         return RunState::Unknown;
     }
+    let mut saw_queued = false;
     let mut saw_cancelled = false;
     for j in jobs {
         if !github_job_unstarted(j) {
             return RunState::ActiveOrOther;
         }
         match j["status"].as_str() {
-            Some("queued") => {}
+            Some("queued") => saw_queued = true,
             Some("completed") if j["conclusion"].as_str() == Some("cancelled") => {
                 saw_cancelled = true;
             }
+            Some("completed") if j["conclusion"].as_str() == Some("skipped") => {}
             _ => return RunState::ActiveOrOther,
         }
     }
     if saw_cancelled {
         RunState::Cancelling
-    } else {
+    } else if jobs.is_empty() || saw_queued {
         RunState::QueuedUnstarted
+    } else {
+        RunState::ActiveOrOther
     }
 }
 

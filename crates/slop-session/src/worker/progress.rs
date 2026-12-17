@@ -165,7 +165,16 @@ impl Progress {
                     }
                 }
                 RunState::ActiveOrOther => {
-                    self.ci.runs.remove(&run.id);
+                    if let Some(track) = self.ci.runs.get(&run.id)
+                        && let Some(cat) = track.cancelled_at
+                        && track.restarted_at.is_none()
+                        && run.attempt == 1
+                        && t < cat.saturating_add(CI_STALL)
+                    {
+                        out.fast_tick = true;
+                    } else {
+                        self.ci.runs.remove(&run.id);
+                    }
                 }
                 RunState::Cancelled => {
                     let Some(track) = self.ci.runs.get_mut(&run.id) else {

@@ -1,6 +1,6 @@
 use super::ci::{
     Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget, github_jobs_state,
-    github_jobs_unstarted, gitlab_jobs_unstarted, parse_remote, parse_rfc3339_ms,
+    github_jobs_unstarted, github_matches, gitlab_jobs_unstarted, parse_remote, parse_rfc3339_ms,
 };
 use super::progress::{Member, Progress};
 use super::*;
@@ -391,6 +391,28 @@ fn negative_ci_cases_running_denied_and_gitlab() {
     assert!(parse_remote("https://user@github.com/org/repo").is_none());
     assert!(parse_remote("https://github.com/org/..").is_none());
     assert!(parse_rfc3339_ms(&json!("2026-12-15T07:17:59Z")).is_some());
+
+    // Fork, wrong-repo, wrong-branch, and wrong-head runs must fail closed.
+    let valid_run = json!({
+        "id": 900,
+        "head_branch": target_allow.branch,
+        "head_sha": target_allow.head,
+        "repository": {"full_name": "Ellebam/slop-meister"},
+        "head_repository": {"full_name": "Ellebam/slop-meister"},
+    });
+    assert!(github_matches(&target_allow, &valid_run));
+    let mut fork = valid_run.clone();
+    fork["head_repository"]["full_name"] = "stranger/slop-meister".into();
+    assert!(!github_matches(&target_allow, &fork));
+    let mut wrong_repo = valid_run.clone();
+    wrong_repo["repository"]["full_name"] = "stranger/slop-meister".into();
+    assert!(!github_matches(&target_allow, &wrong_repo));
+    let mut wrong_branch = valid_run.clone();
+    wrong_branch["head_branch"] = "other-branch".into();
+    assert!(!github_matches(&target_allow, &wrong_branch));
+    let mut wrong_sha = valid_run;
+    wrong_sha["head_sha"] = "ffffffffffffffffffffffffffffffffffffffff".into();
+    assert!(!github_matches(&target_allow, &wrong_sha));
 }
 
 #[test]
@@ -440,6 +462,14 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
         22 * MINUTE,
     );
     assert!(err_blip.actions.is_empty() && err_blip.fast_tick && err_blip.alert.is_none());
+    // An intermediate in-progress `if: always()` job before final cancellation keeps cancelled_at.
+    let always_job = p_race.ci(
+        &w,
+        &target_allow,
+        &[ci_run(801, 1, RunState::ActiveOrOther, 10 * MINUTE)],
+        22 * MINUTE + 2000,
+    );
+    assert!(always_job.actions.is_empty() && always_job.fast_tick && always_job.alert.is_none());
     let rerun = p_race.ci(
         &w,
         &target_allow,
@@ -454,7 +484,24 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
         }]
     );
 
-    // github_jobs_state distinguishes cancelling jobs and truncated responses from started jobs.
+    // github_jobs_state handles skipped conditional jobs, cancelling jobs, and truncated responses.
+    assert_eq!(
+        github_jobs_state(&json!({
+            "total_count": 2,
+            "jobs": [
+                {"status": "completed", "conclusion": "skipped", "runner_id": 0, "steps": []},
+                {"status": "queued", "runner_id": 0, "steps": []}
+            ]
+        })),
+        RunState::QueuedUnstarted
+    );
+    assert_eq!(
+        github_jobs_state(&json!({
+            "total_count": 1,
+            "jobs": [{"status": "completed", "conclusion": "skipped", "runner_id": 0, "steps": []}]
+        })),
+        RunState::ActiveOrOther
+    );
     assert_eq!(
         github_jobs_state(&json!({
             "total_count": 1,
