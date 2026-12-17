@@ -1,1 +1,1 @@
-Run commands from the repo root and inspect output and rendered `dist/` files. Include the changed command or instruction scenario, expected result, a falsification case and `bin/slopmeister mutate` on changed Python lines (`task check` alone is not proof).
+Run commands from the repo root and inspect output and rendered `dist/` files. Include the changed command or instruction scenario, expected result, a falsification case and `cargo run --locked -p xtask -- mutate --file <source>` on changed Rust sources (`task check` alone is not proof).

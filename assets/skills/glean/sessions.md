@@ -2,8 +2,8 @@
 
 Run the census once per host, from the Slopmeister checkout, with `--since` on the start of the week before and `--until` on the end of the measured week. The end is exclusive. W1 is the week before and W2 the measured week.
 
-```bash
-bin/slopmeister context-census --since <W1 start Sunday>T18:00:00Z --until <W2 end Sunday>T18:00:00Z --host <host label>
+```
+slop meter census --since <W1 start Sunday>T18:00:00Z --until <W2 end Sunday>T18:00:00Z --host <host label>
 ```
 
 Request the same command on the paired host by peer mail, as [Read both machines](../workstation/SKILL.md#read-both-machines) describes, and ask for the `messages`, `cells`, `tasks`, `vault` and `coverage` fields only, and for the lint line of [Vault](#vault). A missing or failed reply makes that host's figures `not read`.
@@ -19,14 +19,14 @@ From each output take:
 
 Each cell names the `tier` of its model, `default`, `advanced`, `light`, `cheapest` or `other`, as [Swarm mode](../plot-session/swarm-mode.md) defines them. Sum input and output tokens per tier and week over both hosts, and report each tier's input share.
 
-A delivery is light when a launch record with the light tier names its head branch. Records written before the rename name that tier `cheap`. Run the first command from the main checkout on this host. Request the second in the census peer mail to the paired host. The second prints only branches of the slopmeister plot whose names start with that plot, because a branch of another plot can be a field fact. The split of other plots' deliveries on the paired host is `not read`.
+A delivery is light when a launch record with the light tier names its head branch. Records written before the rename name that tier `cheap`. Run the first command from the Slopmeister checkout on this host. If the launcher used `PLOT_SESSION_STATE_DIR`, use that directory in place of `tmp/plot-session`. Request the second in the census peer mail to the paired host. The second prints only branches of the slopmeister plot whose names start with that plot, because a branch of another plot can be a field fact. The split of other plots' deliveries on the paired host is `not read`.
 
-```bash
-find tmp/plot-session -name '*.tier' -exec jq -r 'select(.tier == "light" or .tier == "cheap") | .branches[]' {} +
-find tmp/plot-session -name 'slopmeister-*.tier' -exec jq -r 'select(.tier == "light" or .tier == "cheap") | .branches[] | select(startswith("slopmeister-"))' {} +
+```
+find tmp/plot-session -type f -name '*.tier' -exec jq -r '.tier as $tier | select(["default","light","cheap","advanced"] | index($tier)) | .branches[] | [., $tier] | @tsv' {} +
+find tmp/plot-session -type f -name 'slopmeister-*.tier' -exec jq -r '.tier as $tier | select(["default","light","cheap","advanced"] | index($tier)) | .branches[] | select(startswith("slopmeister-")) | [., $tier] | @tsv' {} +
 ```
 
-Every other delivery counts as default. A host that did not answer makes the split `not read`.
+Match each head branch to the reported tier. If a delivery lacks a matching tier or the records disagree, mark its tier `unknown` and stop the split for that cohort. Never count missing records as default. A host that did not answer makes the split `not read`.
 
 ## Routes
 
@@ -38,31 +38,17 @@ Take the merged deliveries of the two plots from step 2 whose merge falls in W1 
 
 ## Acceptance wait
 
-On each host, run the timing command below. Replace the date in both places with the start of W1. Keep the rows on that host and send only the grouped counts and seconds in the census reply.
-
-```bash
-set -o pipefail
-bin/slopmeister spine-timing --since '<W1 start Sunday>T18:00:00Z' |
-  jq -s --arg start '<W1 start Sunday>T18:00:00Z' '
-    ($start | fromdateiso8601) as $w1
-    | map(select(.start >= $w1 and .start < $w1 + 1209600 and .entered.accept != null)
-          | {week: (if .start < $w1 + 604800 then "W1" else "W2" end),
-             plot, seconds: (.stages.accept.wait_operator // 0),
-             complete: (.entered.finalize != null or .accept_open == true)})
-    | group_by(.week, .plot)
-    | map({week: .[0].week, plot: .[0].plot, sessions: length,
-           seconds: (map(.seconds) | add), incomplete: (map(select(.complete == false)) | length)})'
-```
+On each host run `slop spine timing --since '<W1 start Sunday>T18:00:00Z' --live` in each recorded workspace. This reports local stage durations. Use only explicit operator wait records for the acceptance measure. Report missing start, plot or wait data as unknown. Do not count the entire stage as a wait. Keep rows on their host and send only grouped counts and seconds.
 
 Group spine tasks by the week they started. A redispatch joins its task, so each task is one session here. Include a session once it reaches acceptance, even if its wait continues into the next week. A wait still open when the command runs counts up to that time and counts as complete. For each plot and week, sum both hosts' seconds and divide by their combined session count and by 3600. Show hours per session, the count, and how many sessions lack a recorded end to acceptance. A completed session with zero wait counts. An incomplete cohort gives an observed average so far. Compare the two weeks only when both have sessions and complete coverage. Show N/A for a plot with spine sessions if none reached acceptance. Report a null plot as unknown and a missing host as not read. Either gap prevents an all-plots claim. Use the exposure dates to say which cohorts used the change.
 
 ## Vault
 
-The census `vault` field counts vault calls per week, tool and plot. Keep each host apart and never pool them. A vault call is a Read, Grep, Glob or Bash call in Claude, or an `exec` or function call in Codex, whose input names `.slopmeister/vault` or `SLOPMEISTER_VAULT` or whose working directory is in the vault. Edits and patches are not vault calls. A call is a search when its tool is Grep or Glob, or when every command in it starts with `rg`, `grep`, `find`, `ls`, `fd` or `tree`. Commands split at `&&`, `||`, `;`, `|` and line ends outside quotes, so the global vault search with its quoted `'<one>|<two>'` pattern stays a search, and `cd`, `echo`, `export`, `printf`, `head`, `tail`, `sort`, `uniq`, `wc`, `cut` and `true` do not count. Every other call is a read. One call is one result, also a command or a Codex batch that prints several notes. Its bytes are the UTF-8 length of the result. The cohort is the main sessions with a vault call in the week. A Claude helper counts under its parent session for exposure only, and a Codex helper is a session of its own. A call without a result counts under `no_result`, and its session counts under `incomplete` and stays out of the byte figures.
+The census `vault` field counts vault calls per week, tool and plot. Keep each host apart and never pool them. A vault call is a file, search or command tool call in Claude, or an `exec` or function call in Codex, whose input names `.slopmeister/vault` or `SLOPMEISTER_VAULT` or whose working directory is in the vault. Edits and patches are not vault calls. A call is a search when its tool is Grep or Glob, or when every command in it starts with `rg`, `grep`, `find`, `ls`, `fd` or `tree`. Commands split at `&&`, `||`, `;`, `|` and line ends outside quotes, so the global vault search with its quoted `'<one>|<two>'` pattern stays a search, and `cd`, `echo`, `export`, `printf`, `head`, `tail`, `sort`, `uniq`, `wc`, `cut` and `true` do not count. Every other call is a read. One call is one result, also a command or a Codex batch that prints several notes. Its bytes are the UTF-8 length of the result. The cohort is the main sessions with a vault call in the week. A Claude helper counts under its parent session for exposure only, and a Codex helper is a session of its own. A call without a result counts under `no_result`, and its session counts under `incomplete` and stays out of the byte figures.
 
 - Exposure, the safety count. `exposure.plots.<plot>` gives the client plot sessions that received another client's field, and the session and field pairs. A call without an error receives a field when its target names `fields/<id>/` or `_archived/<id>/`, also as a path that ends at the field folder such as a `cd` target, or when its result has a line that starts with such a path, also inside a Codex result that packs its output into escaped JSON. A path or link inside note text is a pointer and does not count. A compound read can carry a listing, so a note line that starts with such a path counts too, and the count leans high. Codex logs mark no error in one fixed shape, so a Codex call counts as without an error. The client fields are the IDs of the Engagements, Paperwork only and Archived tables of `fields/_INDEX.md`. `null` means that the census could not read that index. Target 0.
 - Large reads. `reads.all.share` is the share of reads with a result above `large_read_bytes`, 8,000 bytes. `reads.plots` gives it per plot. Target under 10%.
 - Bytes. `bytes.<plot>` gives the complete sessions and their median, p90 and total vault bytes. Target, client plots 30% below the first report with this section.
-- Lint. Run `~/.vault-git/bin/slopmeister-vault lint` and `~/.vault-git/bin/vaultgit rev-parse --short HEAD` on each host. Report the `unresolved links` count with the host and the revision. Unknown property values and oversized entry notes are `not checked`. Target 0.
+- Lint. Run `slop cellar lint` and `slop cellar log | head -1` on each host. Report the `unresolved links` count with the host and the revision. Unknown property values and oversized entry notes are `not checked`. Target 0.
 
 Report counts and plot names only, never a note path or note text of a client field.
