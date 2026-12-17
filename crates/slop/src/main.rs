@@ -47,7 +47,7 @@ fn add(
         command = command.about(help);
     }
     if name == "launch" || slot {
-        command = command.about("Start or recover a session").arg(
+        command = command.about("Launch or recover a session").arg(
             Arg::new("native")
                 .last(true)
                 .num_args(0..)
