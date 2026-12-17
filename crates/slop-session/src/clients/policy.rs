@@ -116,17 +116,30 @@ pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, S
         let tails = [
             "-g",
             "-g *",
+            "?-g?",
+            "?-g? *",
             "-globalDomain*",
+            "?-globalDomain?*",
             "NSGlobalDomain*",
+            "?NSGlobalDomain?*",
             "*.GlobalPreferences*",
         ];
+        let progs = [
+            "defaults",
+            "/usr/bin/defaults",
+            "env *defaults",
+            "*=* *defaults",
+        ];
+        let shell_progs = ["defaults", "/usr/bin/defaults", "env *defaults"];
         for action in ["write", "delete"] {
             for tail in tails {
-                for prog in ["defaults", "/usr/bin/defaults"] {
+                for prog in progs {
+                    guarded.insert(format!("{prog} *{action} {tail}"), "deny".into());
+                }
+                for prog in shell_progs {
                     let pat = format!("{prog} *{action} {tail}");
                     let suffix = if pat.ends_with('*') { "" } else { "?" };
                     guarded.insert(format!("*sh -c ?{pat}{suffix}"), "deny".into());
-                    guarded.insert(pat, "deny".into());
                 }
             }
         }
@@ -308,10 +321,14 @@ mod tests {
         let build = cfg["agent"]["build"]["permission"]["bash"].as_object().unwrap();
         for key in [
             "defaults *write -g *",
+            "defaults *write ?NSGlobalDomain?*",
+            "env *defaults *write -g *",
+            "*=* *defaults *write -g *",
             "/usr/bin/defaults *write -g *",
             "defaults *write *.GlobalPreferences*",
             "/usr/bin/defaults *delete *.GlobalPreferences*",
             "*sh -c ?defaults *write -g *",
+            "*sh -c ?env *defaults *write -g *",
             "*sh -c ?/usr/bin/defaults *write *.GlobalPreferences*",
         ] {
             assert_eq!(build.get(key).and_then(Value::as_str), Some("deny"), "{key}");

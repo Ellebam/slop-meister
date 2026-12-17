@@ -69,19 +69,26 @@ def test_opencode_defaults_guarded_covers_direct_absolute_and_shell_forms():
     assert _defaults_guarded({}) == {}
     assert _defaults_guarded({"defaults write": "ask", "gh auth": "deny"}) == {}
     rules = _defaults_guarded({"defaults write -g": "deny"})
-    assert len(rules) == 40
+    assert len(rules) == 126
     assert all(value == "deny" for value in rules.values())
     for key in (
         "defaults *write -g",
         "defaults *write -g *",
+        "defaults *write ?-g?",
+        "defaults *write ?-g? *",
         "defaults *write -globalDomain*",
+        "defaults *write ?-globalDomain?*",
         "defaults *write NSGlobalDomain*",
+        "defaults *write ?NSGlobalDomain?*",
         "defaults *write *.GlobalPreferences*",
         "defaults *delete -g",
         "/usr/bin/defaults *write -g *",
+        "env *defaults *write -g *",
+        "*=* *defaults *write -g *",
         "/usr/bin/defaults *delete *.GlobalPreferences*",
         "*sh -c ?defaults *write -g?",
         "*sh -c ?defaults *write -g *",
+        "*sh -c ?env *defaults *write -g *",
         "*sh -c ?/usr/bin/defaults *delete *.GlobalPreferences*",
     ):
         assert rules[key] == "deny", key

@@ -134,11 +134,17 @@ def test_github_body_denies_follow_opencode_agent_rules(tmp_path):
         assert [v for k, v in agent_rules if fnmatch.fnmatchcase(line, k)][-1] == "allow", line
     for line in (
         "defaults write -g AppleLanguages -array de",
+        'defaults write "NSGlobalDomain" AppleLanguages -array de',
+        "defaults write '-g' AppleLanguages -array de",
+        'defaults write "-globalDomain" AppleLanguages -array de',
         "defaults write '/sim/.GlobalPreferences' AppleLanguages -array de",
         "defaults delete /sim/.GlobalPreferences.plist AppleLanguages",
         "/usr/bin/defaults write -g AppleLanguages -array de",
+        "env FOO=1 /usr/bin/defaults -currentHost write -g AppleLanguages -array de",
+        "FOO=1 defaults write -g AppleLanguages -array de",
         "/usr/bin/defaults delete /sim/.GlobalPreferences.plist AppleLanguages",
         "sh -c 'defaults write -g AppleLanguages -array de'",
+        "sh -c 'env FOO=1 /usr/bin/defaults -currentHost write -g AppleLanguages -array de'",
         "bash -c '/usr/bin/defaults write /sim/.GlobalPreferences AppleLanguages -array de'",
     ):
         assert [v for k, v in agent_rules if fnmatch.fnmatchcase(line, k)][-1] == "deny", line

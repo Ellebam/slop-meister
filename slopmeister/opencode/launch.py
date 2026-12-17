@@ -41,13 +41,26 @@ def quoted_forms(rule: str, literal: tuple[str, ...] = ()) -> list[str]:
 def _defaults_guarded(bash: dict[str, str]) -> dict[str, str]:
     if not any(k.startswith("defaults ") and v == "deny" for k, v in bash.items()):
         return {}
-    tails = ("-g", "-g *", "-globalDomain*", "NSGlobalDomain*", "*.GlobalPreferences*")
+    tails = (
+        "-g",
+        "-g *",
+        "?-g?",
+        "?-g? *",
+        "-globalDomain*",
+        "?-globalDomain?*",
+        "NSGlobalDomain*",
+        "?NSGlobalDomain?*",
+        "*.GlobalPreferences*",
+    )
+    progs = ("defaults", "/usr/bin/defaults", "env *defaults", "*=* *defaults")
+    shell_progs = ("defaults", "/usr/bin/defaults", "env *defaults")
     guarded: dict[str, str] = {}
     for action in ("write", "delete"):
         for tail in tails:
-            for prog in ("defaults", "/usr/bin/defaults"):
+            for prog in progs:
+                guarded[f"{prog} *{action} {tail}"] = "deny"
+            for prog in shell_progs:
                 pat = f"{prog} *{action} {tail}"
-                guarded[pat] = "deny"
                 guarded[f"*sh -c ?{pat}{'' if pat.endswith('*') else '?'}"] = "deny"
     return guarded
 
