@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 pub(crate) fn parents(dir: &Path, create: bool) -> io::Result<()> {
     let mut path = PathBuf::new();
     for part in dir.components() {
@@ -49,6 +50,12 @@ pub(crate) fn atomic(path: &Path, data: &[u8], before: Option<&[u8]>) -> io::Res
             return Err(io::Error::other("unsafe hook file mode"));
         }
         tmp.as_file().set_permissions(meta.permissions())?;
+    }
+    if path.ends_with(".claude/bot-housekeeping-hook.sh")
+        || path.ends_with(".claude/notes-after-compaction.sh")
+    {
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o700))?;
     }
     tmp.as_file().sync_all()?;
     parents(parent, false)?;

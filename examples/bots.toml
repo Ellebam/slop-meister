@@ -1,0 +1,24 @@
+version = 1
+global = "plots/home/global.md"
+shared = "plots/home/orca/bots/bot.md"
+
+[[bots]]
+name = "Dispatcher"
+host = "mac"
+role = "manager"
+plots = []
+skills = ["plot-session", "board"]
+tool = "claude"
+model = "default"
+job = "plots/home/orca/bots/dispatcher.md"
+
+[[bots]]
+name = "Lead"
+host = "mac"
+role = "plot"
+plots = ["example-app", "example-client"]
+skills = ["plot-session", "board", "workstation"]
+tool = "codex"
+model = "default"
+effort = "high"
+job = "plots/home/orca/bots/lead.md"

@@ -15,6 +15,7 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
+pub(crate) mod bots;
 pub(crate) mod skills;
 use crate::{config, quality::read};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,7 @@ struct Install {
     home: PathBuf,
     state: State,
     preview: bool,
+    ask_souls: bool,
     changes: Vec<String>,
 }
 
@@ -96,21 +98,23 @@ impl Install {
                 .files
                 .get(path)
                 .is_some_and(|hash| hash.as_slice() == &Sha256::digest(old)[..]);
-            let placeholder = path.ends_with("SOUL.md")
-                && std::str::from_utf8(old).is_ok_and(|s| {
-                    s.trim()
-                        == format!(
-                            "Describe {} here",
-                            path.parent()
-                                .unwrap()
-                                .file_name()
-                                .unwrap()
-                                .to_string_lossy()
-                        )
-                });
-            if !owned && !placeholder && !reset {
-                self.report("preserve edited file, confirm selected reset for", path);
-                return Ok(());
+            let soul = path.ends_with("SOUL.md");
+            let placeholder = soul && bots::is_starter(path, old)?;
+            if !owned && !placeholder {
+                let approved = if soul {
+                    !self.preview
+                        && (reset || self.ask_souls)
+                        && crate::onboard::ask(&format!(
+                            "Back up and replace your edited {}? Type yes to replace it.",
+                            path.display().to_string().escape_default()
+                        ))? == "yes"
+                } else {
+                    reset
+                };
+                if !approved {
+                    self.report("preserve edited file, confirm selected reset for", path);
+                    return Ok(());
+                }
             }
         }
         self.report("install", path);
@@ -146,6 +150,14 @@ impl Install {
     }
 }
 
+fn expand_home(home: &Path, text: &str) -> io::Result<Vec<u8>> {
+    let value = serde_json::to_string(home)?;
+    let text = text.replace("$HOME", &value[1..value.len() - 1]);
+    serde_json::from_str::<serde_json::Value>(&text)
+        .map_err(|_| io::Error::other("invalid bot settings"))?;
+    Ok(text.into_bytes())
+}
+
 pub(crate) fn install(
     home: &Path,
     dist: &Path,
@@ -153,15 +165,16 @@ pub(crate) fn install(
     reset: Option<&str>,
     rollback: Option<&str>,
 ) -> io::Result<String> {
-    apply_selection(home, dist, preview, reset, rollback, &[])
+    apply_selection(home, dist, preview, reset, rollback, &[], false)
 }
-fn apply_selection(
+pub(crate) fn apply_selection(
     home: &Path,
     dist: &Path,
     preview: bool,
     reset: Option<&str>,
     rollback: Option<&str>,
     names: &[&Path],
+    ask_souls: bool,
 ) -> io::Result<String> {
     if !names.is_empty() && (reset.is_some() || rollback.is_some()) {
         return Err(io::Error::other("select names or one reset or rollback"));
@@ -170,6 +183,10 @@ fn apply_selection(
         return Err(io::Error::other("select reset or rollback"));
     }
     let selected = reset.or(rollback);
+    let root = dist
+        .parent()
+        .ok_or_else(|| io::Error::other("missing workspace"))?;
+    let manifest = config::bots::load(home, root)?;
     let base = Paths::new(home)?.state();
     parents(&base, !preview)?;
     let _lock = if preview {
@@ -190,10 +207,12 @@ fn apply_selection(
         file,
         state,
         preview,
+        ask_souls,
         changes: vec![],
     };
     parents(dist, false)?;
-    let bots = skills::bots(home)?;
+    let roster = bots::Roster::new(home, manifest.as_ref(), false)?;
+    let bots = &roster.homes;
     let link_bots: Vec<_> = bots
         .iter()
         .filter(|bot| {
@@ -226,37 +245,7 @@ fn apply_selection(
             files.push((src, home.join(target)))
         }
     }
-    for bot in &bots {
-        let name = bot.file_name().unwrap();
-        let job = Paths::new(home)?
-            .overlay()
-            .join("bots")
-            .join(name)
-            .join("SOUL.md");
-        parents(job.parent().unwrap(), false)?;
-        let soul = if job.try_exists()? {
-            job
-        } else {
-            dist.join("orca/bots").join(name).join("SOUL.md")
-        };
-        if soul.try_exists()? {
-            files.push((soul, bot.join("SOUL.md")))
-        }
-    }
-    for bot in &bots {
-        let own = dist
-            .join("claude/bots")
-            .join(bot.file_name().unwrap())
-            .join("settings.json.tmpl");
-        let template = if own.try_exists()? {
-            own
-        } else {
-            dist.join("claude/bots/bot-settings.json.tmpl")
-        };
-        if template.try_exists()? {
-            files.push((template, bot.join(".claude/settings.json")));
-        }
-    }
+    let mut generated = roster.plan(home, dist, manifest.as_ref(), &mut files)?;
     if names.iter().any(|name| {
         name.is_absolute()
             || !files.iter().any(|(_, p)| home.join(name) == *p)
@@ -267,7 +256,13 @@ fn apply_selection(
         return Err(io::Error::other("unknown managed install path"));
     }
     let skills = if !link_bots.is_empty() && selected.is_none() {
-        Some(skills::inventory(home, dist)?)
+        let inventory = skills::inventory(home, dist)?;
+        Some(
+            link_bots
+                .iter()
+                .map(|bot| roster.skills(home, bot, &inventory))
+                .collect::<io::Result<Vec<_>>>()?,
+        )
     } else {
         None
     };
@@ -303,6 +298,8 @@ fn apply_selection(
                 return Err(io::Error::other("backup integrity mismatch"));
             }
             data
+        } else if let Some(data) = generated.remove(&path) {
+            data
         } else if src == config {
             hooks::settings(&path, &src, vec![])?
         } else if src == dist.join("claude/settings.json") {
@@ -310,11 +307,7 @@ fn apply_selection(
         } else if src.ends_with("settings.json.tmpl") || src.ends_with("bot-settings.json.tmpl") {
             let text = String::from_utf8(read(&src, false)?)
                 .map_err(|_| io::Error::other("invalid settings template"))?;
-            let value = serde_json::to_string(&home)?;
-            let text = text.replace("$HOME", &value[1..value.len() - 1]);
-            serde_json::from_str::<serde_json::Value>(&text)
-                .map_err(|_| io::Error::other("invalid bot settings"))?;
-            text.into_bytes()
+            expand_home(home, &text)?
         } else {
             read(&src, false)?
         };
@@ -328,10 +321,15 @@ fn apply_selection(
         return Err(io::Error::other("no matching rendered files"));
     }
     if let Some(skills) = skills {
-        skills::recover(&mut session, &bots)?;
-        for bot in link_bots {
+        skills::recover(&mut session, bots)?;
+        for (bot, skills) in link_bots.into_iter().zip(skills) {
             skills::sync(&mut session, bot, &skills)?
         }
+    }
+    if !preview && selected.is_none() && names.is_empty() {
+        session
+            .changes
+            .extend(roster.pending.into_iter().map(bots::offer));
     }
     Ok(if session.changes.is_empty() {
         "no changes".into()
@@ -367,6 +365,7 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
         option("reset"),
         option("rollback"),
         &names,
+        false,
     )?;
     if drift && result != "no changes" {
         return Err(io::Error::other(result));

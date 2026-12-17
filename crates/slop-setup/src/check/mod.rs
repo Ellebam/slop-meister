@@ -328,6 +328,7 @@ fn inspect(
         }
     }
     if stages.contains(&"render") {
+        crate::config::bots::load(&crate::config::home()?, &root)?;
         render::run(&root, true)?;
         if lean {
             parity::check(&root, &docs)?

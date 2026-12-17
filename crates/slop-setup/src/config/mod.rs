@@ -1,3 +1,4 @@
+pub(crate) mod bots;
 use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[

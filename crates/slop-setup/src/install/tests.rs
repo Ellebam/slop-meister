@@ -142,7 +142,8 @@ fn refuse_an_altered_backup_and_invalid_selection() {
             false,
             None,
             None,
-            &[Path::new(name), Path::new("../bad")]
+            &[Path::new(name), Path::new("../bad")],
+            false
         )
         .is_err()
     );
@@ -168,7 +169,7 @@ fn refuse_an_altered_backup_and_invalid_selection() {
 fn proof_bot_selection_never_installs_other_targets() {
     let (_temp, home, dist) = workspace();
     let dir = Path::new(".orca/bots/Build | Manager/skills");
-    let run = || apply_selection(&home, &dist, false, None, None, &[dir]);
+    let run = || apply_selection(&home, &dist, false, None, None, &[dir], false);
     run().unwrap();
     let link = home.join(dir).join("demo");
     assert!(link.join("SKILL.md").is_file());
@@ -176,13 +177,13 @@ fn proof_bot_selection_never_installs_other_targets() {
     assert!(!home.join(".claude").exists());
     let moved = home.join("moved");
     fs::rename(&dist, &moved).unwrap();
-    apply_selection(&home, &moved, false, None, None, &[dir]).unwrap();
+    apply_selection(&home, &moved, false, None, None, &[dir], false).unwrap();
     assert_eq!(
         fs::read_link(&link).unwrap(),
         moved.join("claude/skills/demo")
     );
     fs::rename(moved.join("claude/skills/demo"), home.join("retired")).unwrap();
-    apply_selection(&home, &moved, false, None, None, &[dir]).unwrap();
+    apply_selection(&home, &moved, false, None, None, &[dir], false).unwrap();
     assert!(!link.is_symlink());
 }
 
@@ -210,4 +211,125 @@ fn reset_preserves_owner_settings_and_does_not_register_hooks() {
     assert!(!home.join(".codex/hooks.json").exists());
     install(&home, &dist, false, None, Some(name)).unwrap();
     assert_eq!(fs::read(&config).unwrap(), initial);
+}
+
+#[test]
+fn empty_home_matches_shipped_jobs_and_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let dist = root.join("dist");
+    let paths = Paths::new(&home).unwrap();
+    atomic(&paths.config().join("host"), b"mac", None).unwrap();
+    atomic(
+        &paths.overlay().join("slop/bots.toml"),
+        include_bytes!("../../../../examples/bots.toml"),
+        None,
+    )
+    .unwrap();
+    for name in ["Dispatcher", "Lead"] {
+        let dir = home.join(".orca/bots").join(name.to_lowercase());
+        atomic(
+            &dir.join("bot.json"),
+            format!(r#"{{"name":"{name}","skillProjects":[]}}"#).as_bytes(),
+            None,
+        )
+        .unwrap();
+    }
+    install(&home, &dist, false, None, None).unwrap();
+    for name in ["dispatcher", "lead"] {
+        let dir = home.join(".orca/bots").join(name);
+        assert_eq!(
+            fs::read(dir.join("SOUL.md")).unwrap(),
+            fs::read(dist.join(format!("orca/bots/{name}/SOUL.md"))).unwrap()
+        );
+        let template = if name == "lead" {
+            "lead/settings.json.tmpl"
+        } else {
+            "bot-settings.json.tmpl"
+        };
+        let expected = fs::read_to_string(dist.join("claude/bots").join(template))
+            .unwrap()
+            .replace("$HOME", home.to_str().unwrap());
+        assert_eq!(
+            fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
+            expected
+        );
+        assert!(dir.join("skills/plot-session/SKILL.md").is_file());
+    }
+    for file in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
+        let hook = home.join(".claude").join(file);
+        assert_eq!(
+            fs::read(&hook).unwrap(),
+            fs::read(root.join("plots/home/claude").join(file)).unwrap()
+        );
+        assert_ne!(hook.metadata().unwrap().mode() & 0o100, 0);
+    }
+    assert_eq!(
+        install(&home, &dist, true, None, None).unwrap(),
+        "no changes"
+    );
+}
+
+#[test]
+fn bot_template_denies_survive_plot_permissions() {
+    let (_temp, home, dist) = workspace();
+    let paths = Paths::new(&home).unwrap();
+    atomic(&paths.config().join("host"), b"mac", None).unwrap();
+    let overlay = paths.overlay();
+    atomic(
+        &overlay.join("bots.toml"),
+        br#"version=1
+global="rules.md"
+shared="rules.md"
+[[bots]]
+name="Dispatcher"
+host="mac"
+role="manager"
+plots=["shop"]
+skills=[]
+tool="claude"
+model="default"
+job="rules.md"
+"#,
+        None,
+    )
+    .unwrap();
+    atomic(&overlay.join("rules.md"), b"rules", None).unwrap();
+    atomic(
+        &overlay.join("plots/shop/plot.toml"),
+        b"[target]\nservice_actions=['shop-read']",
+        None,
+    )
+    .unwrap();
+    atomic(
+        &dist.join("claude/settings.json"),
+        include_bytes!("../../../../dist/claude/settings.json"),
+        None,
+    )
+    .unwrap();
+    let template = include_str!("../../../../dist/claude/bots/bot-settings.json.tmpl").replace(
+        r#""deny": ["#,
+        r#""deny": ["Bash(* bot item set --ask*)","Bash(* bot item set * --ask*)","#,
+    );
+    atomic(
+        &dist.join("claude/bots/bot-settings.json.tmpl"),
+        template.as_bytes(),
+        None,
+    )
+    .unwrap();
+    let target = ".orca/bots/Dispatcher/.claude/settings.json";
+    install(&home, &dist, false, Some(target), None).unwrap();
+    let output = fs::read_to_string(home.join(target)).unwrap();
+    for guard in [
+        "Bash(* bot item set --ask*)",
+        "Bash(* bot item set * --ask*)",
+        "Dispatcher/.claude/service-actions/**)",
+    ] {
+        assert!(output.contains(guard), "lost {guard}");
+    }
 }

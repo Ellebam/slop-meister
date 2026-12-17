@@ -1,47 +1,53 @@
 use super::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Permissions {
     deny: Vec<String>,
     allow: Vec<String>,
     #[serde(rename = "additionalDirectories")]
-    dirs: [&'static str; 2],
+    dirs: [String; 2],
 }
 
-#[derive(Serialize)]
-struct Settings<'a> {
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
     #[serde(rename = "autoCompactWindow")]
-    window: &'a Value,
-    attribution: &'a Value,
+    window: Value,
+    attribution: Value,
     permissions: Permissions,
     hooks: Hooks,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Hooks {
     #[serde(rename = "SessionStart")]
     compact: Vec<Start>,
     #[serde(rename = "UserPromptSubmit")]
     watch: Vec<Watch>,
 }
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Start {
-    matcher: &'static str,
+    matcher: String,
     hooks: Vec<Action>,
 }
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Watch {
     hooks: Vec<Action>,
 }
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Action {
-    r#type: &'static str,
+    r#type: String,
     command: String,
 }
 
-fn settings(claude: &Value) -> io::Result<Settings<'_>> {
+fn settings(claude: &Value) -> io::Result<Settings> {
     let permissions = &claude["permissions"];
     let mut deny: Vec<String> = serde_json::from_value(permissions["deny"].clone())?;
     deny.retain(|rule| {
@@ -64,7 +70,7 @@ fn settings(claude: &Value) -> io::Result<Settings<'_>> {
         allow.push(format!("Bash($HOME/.vault-git/bin/{cmd} *)"));
     }
     let housekeeping = |verb: &str| Action {
-        r#type: "command",
+        r#type: "command".into(),
         command: format!("~/.claude/bot-housekeeping-hook.sh {verb}"),
     };
     let mut compact = vec![];
@@ -82,23 +88,23 @@ fn settings(claude: &Value) -> io::Result<Settings<'_>> {
                 .as_str()
                 .ok_or_else(|| io::Error::other("invalid compact hook"))?;
             hooks.push(Action {
-                r#type: "command",
+                r#type: "command".into(),
                 command: command.into(),
             });
         }
         hooks.push(housekeeping("compact"));
         compact.push(Start {
-            matcher: "compact",
+            matcher: "compact".into(),
             hooks,
         });
     }
     Ok(Settings {
-        window: &claude["autoCompactWindow"],
-        attribution: &claude["attribution"],
+        window: claude["autoCompactWindow"].clone(),
+        attribution: claude["attribution"].clone(),
         permissions: Permissions {
             deny,
             allow,
-            dirs: ["$HOME/.slopmeister/vault", checkout],
+            dirs: ["$HOME/.slopmeister/vault".into(), checkout.into()],
         },
         hooks: Hooks {
             compact,
@@ -181,20 +187,45 @@ pub(super) fn render(
         out.record("settings", name, "home");
         Ok(())
     };
-    add("bot-settings.json.tmpl", &settings(&claude)?)?;
+    let base = settings(&claude)?;
+    add("bot-settings.json.tmpl", &base)?;
     for (name, actions) in reads {
         if !safe_name(&name) {
             return Err(io::Error::other("unsafe bot permission path"));
         }
-        let mut s = settings(&claude)?;
-        let root = format!("$HOME/.orca/bots/{name}/.claude/service-actions");
-        for id in actions {
-            s.permissions
-                .allow
-                .push(format!("Bash({root}/{id}/entry.py *)"))
-        }
-        s.permissions.deny.push(format!("Edit(/{root}/**)"));
+        let s = for_folder(settings(&claude)?, &name, actions.into_iter())?;
         add(&format!("{name}/settings.json.tmpl"), &s)?;
     }
     Ok(())
+}
+
+fn for_folder<'b>(
+    mut s: Settings,
+    name: &str,
+    actions: impl Iterator<Item = &'b str>,
+) -> io::Result<Settings> {
+    let root = format!("$HOME/.orca/bots/{name}/.claude/service-actions");
+    for id in actions {
+        if !safe_name(name) {
+            return Err(io::Error::other("unsafe bot permission path"));
+        }
+        s.permissions
+            .allow
+            .push(format!("Bash({root}/{id}/entry.py *)"));
+        let deny = format!("Edit(/{root}/**)");
+        if !s.permissions.deny.contains(&deny) {
+            s.permissions.deny.push(deny);
+        }
+    }
+    Ok(s)
+}
+
+pub(crate) fn for_install(template: &[u8], folder: &str, actions: &[String]) -> io::Result<String> {
+    // Use the rendered bot policy, which can include denies absent from general settings.
+    let settings = for_folder(
+        serde_json::from_slice(template)?,
+        folder,
+        actions.iter().map(String::as_str),
+    )?;
+    Ok(serde_json::to_string_pretty(&settings)? + "\n")
 }

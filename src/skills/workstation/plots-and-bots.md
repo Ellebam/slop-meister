@@ -2,6 +2,18 @@
 
 Run commands in the public checkout. Keep private project names, job files and local changes out of public commits.
 
+## Phone access and dispatch
+
+Choose either or both phone routes in `docs/phone-access.md`. The Claude app uses the phone-service entry in the home install, after interactive Remote Control consent. Orca Mobile uses the pairing steps in Orca setup, with Relay and the optional faster tailnet path. Verify the phone away from Wi-Fi and record what remains unproven. Desktop login is still needed for Orca on either system.
+
+Open Orca and add your main checkout as a repository through its UI. Do not register `~/.slopmeister/sessions/` in Orca, because the launcher registers each directory session as its own folder, as the Orca guide says. Run [Check and repair](SKILL.md#check-and-repair) and resolve launcher requirements before starting a dispatcher. A pending optional device check is not a verified feature. From an Orca terminal in the checkout:
+
+```bash
+task dispatch -- claude slopmeister-dispatcher
+```
+
+Use `codex` instead of `claude` for a Codex dispatcher. From another terminal or the Claude phone session, use `task dispatch -- --open claude slopmeister-dispatcher`. Confirm the dispatcher starts in the intended Orca workspace and answers a read-only request. `docs/session-walkthrough.md` explains the subsequent worker, testing and harvest steps.
+
 ## Plots
 
 1. Show the launchable rows of `task plot -- --list`. Skip templates. Ask which work areas and repositories the user wants. Keep existing plots unless asked to change them.
@@ -10,12 +22,12 @@ Run commands in the public checkout. Keep private project names, job files and l
 
 ## Bots
 
-1. Offer the optional Dispatcher and leads for the selected plots. Ask which bots to set up and which plots each lead manages. Use the machine named in the hosts file's `bots` group. If the user declines bots, skip their setup.
-2. Reuse bots with a `~/.orca/bots/<folder>/bot.json`. Have the user create missing bots in Orca. An earlier install may have left a folder without that file. Ask the user to move it aside before creation so Orca does not choose a suffixed name. Never create an Orca folder yourself.
-3. Start with `plots/home/orca/bots/dispatcher.md` and `lead.md`. Keep the main bot's exact name `Dispatcher` and empty plots list because workers trust that relay name. For each lead adapt the job, address, name and plots to its real folder and assignments. Keep `bot.md` for shared rules. Avoid duplicate service actions in one bot.
-4. Run `bin/slopmeister render` and `task home:diff`. If a job lacks live text, [save the change](#save-a-change-in-a-bot) first. Ask before replacing a user's instructions. Install only the chosen entries with `task home:install -- .orca/bots/<folder>/SOUL.md .orca/bots/<folder>/.claude/settings.json .orca/bots/<folder>/.claude/service-actions`. The last entry establishes folder trust so the bot's denies apply. Install backs up replaced files under `~/.slopmeister-backup/`.
-5. Follow [Full permission](#full-permission) once for this group.
-6. Link this checkout under each bot's Skills. Run `bin/slopmeister workstation doctor`. Resolve any `bots` problem. Ask each bot in a new chat for its job and plots and compare the reply with the job file.
+1. Ask which bots the user wants and which plots each manages. Skip declined bots. Keep the optional main name exactly `Dispatcher` because workers trust that name. Start from `dispatcher.md` and `lead.md` in `plots/home/orca/bots/`. Reuse existing choices. Never change project permissions as part of this step.
+2. Follow `docs/orca.md` for the private manifest. With the Rust release installed, run `~/.local/bin/slop onboard --step bots` from the checkout. Supply new names, hosts, roles, plots, skills, tools, models and job text from the answers. Check `~/.local/bin/slop check` and `~/.local/bin/slop install --diff`. On each requested host compare `orca bot list --environment local --json` with the manifest and `bot.json`. Never make the folder yourself, rename a live bot or create a duplicate. Stop on incomplete or conflicting identity.
+3. For each missing bot check `orca bot create --help`. Use direct creation if supported. Otherwise run the generated `orca bot create --offer` in the authorized bot chat, verifying the arguments against the request first. Use only supported options. Add model and effort when supported. For a paired host use `--on` with its exact alias and omit unsupported remote worktrees. Use the Mac desktop skill for the matching creation card and any missing Bot settings, including project links. Without a bot chat use the Mac creation form. On Linux route desktop work to the authorized paired Mac agent. If no route works, report the missing capability. Do not assign setup steps to the user.
+4. Verify one new ID on the right host. Run `~/.local/bin/slop install` there after registration. Keep user text unless the user approves replacement after reviewing it. [Save edits](#save-a-change-in-a-bot) first. Use the selected reset with its verified backup only for approved text. Run `~/.local/bin/slop install --diff` and `~/.local/bin/slop doctor`. Resolve placeholder jobs, missing links and settings. Do not link a second copy of a skill.
+5. For the Python installer only, use the same job templates with one job file per bot named for the folder. Run `bin/slopmeister render`, `task home:diff`, then the authorized `task home:install` for the selected bot entries including `.claude/service-actions`. Check with `bin/slopmeister workstation doctor`. Keep the [Full permission](#full-permission) choice separate for either installer.
+6. In a fresh chat for each requested bot, ask “What is your job and which plots do you manage?” Compare the answer with the job and assigned plots. Report missing or mismatched replies as unfinished.
 
 ## Full permission
 
@@ -33,6 +45,6 @@ To reverse this choice, ask the workstation agent **Undo full permission**. Use 
 
 ## Save a change in a bot
 
-An edit in Orca changes the installed `SOUL.md`. The installer keeps files with extra lines, installs other entries and reports which jobs need attention. It compares with the new render and previous committed renders in this checkout. Missing history can make an old line look new. A deletion alone does not count as an added line and can come back.
+An edit in Orca changes the installed `SOUL.md`. Review the difference with the user. For Rust, save approved job text in the manifest's job file without shared rules or secrets. Check and install again. Restore the selected backup as described in `docs/orca.md` if needed.
 
-Review the local diff with the user. Put approved changes in the job file, leaving out secrets. Ask before discarding anything. Render again, review the diff and repeat the named install. Keep job changes and renders together in your own private history.
+For Python, move approved edits into the checkout job, render and review the diff before repeating the named install. Python checks added lines against committed renders. A deletion alone can come back. Keep private jobs and renders out of public commits.
