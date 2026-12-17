@@ -77,6 +77,7 @@ pub(super) fn settings(policy: &Policy) -> Settings {
             s.action
         ));
     }
+    deny.extend(policy.bot_guards().map(|p| format!("command({p})")));
     Settings {
         permissions: Permissions { allow, deny },
         tool_permission: "always-proceed",

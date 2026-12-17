@@ -210,9 +210,9 @@ fn tools(home: &Path) -> io::Result<Vec<String>> {
         };
         let required = tool.get("required").and_then(|v| v.as_bool()) == Some(true)
             || id == "rclone"
-                && home
-                    .join(".config/systemd/user/drive-sync-vault.timer")
-                    .is_file();
+                && ["drive-sync-vault.timer", "slop-drive-cellar.timer"]
+                    .iter()
+                    .any(|name| home.join(".config/systemd/user").join(name).is_file());
         if let Some(login) = tool.get("login_check").and_then(|v| v.as_str())
             && !login.starts_with("external:")
         {
@@ -242,14 +242,15 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
         Ok(s) => format!("legacy: review, {s}"),
         Err(_) => "legacy: unknown, check old install paths".into(),
     });
-    rows.extend(services::rows(&home));
+    let config = config::load(&home)?;
+    let serve = config.get("features.serve").and_then(|v| v.as_bool()) == Some(true);
+    rows.extend(services::rows(&home, serve));
     rows.extend(git_rows(&root, &home).unwrap_or_else(|_| {
         [
             "git:identity: unknown, check Git".into(),
             "git:signing: unknown, check Git".into(),
         ]
     }));
-    let config = config::load(&home)?;
     let cellar = args
         .get_one::<String>("cellar")
         .map(String::as_str)

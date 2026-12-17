@@ -1,5 +1,4 @@
 use super::{LOST, Result};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use slop_core::api::{envelope::Operation, hosts};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -124,38 +123,41 @@ pub(crate) fn read(path: &Path, limit: u64, protected: bool) -> Result<Vec<u8>> 
     Ok(bytes)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Settings {
-    mode: Option<String>,
-    port: Option<u16>,
-    actions: Option<bool>,
-    ikarus_origins: Option<String>,
+pub(super) fn config_dir() -> Result<PathBuf> {
+    Ok(slop_core::api::paths::Paths::new(&home()?)
+        .map_err(|_| INVALID)?
+        .config())
 }
 
-pub(super) fn mode() -> Result<Option<String>> {
-    let path = home()?.join(".config/slopmeister/board.json");
+fn read_mode(dir: &Path) -> Result<Option<String>> {
+    let path = dir.join("board.json");
     if path
         .symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
         return Ok(None);
     }
-    let data: Value = serde_json::from_slice(&read(&path, 4096, true)?).map_err(|_| INVALID)?;
-    if !data
-        .as_object()
-        .is_some_and(|o| o.values().all(|v| !v.is_null()))
-    {
-        return Err(INVALID);
+    slop_core::api::config::board_mode(&read(&path, 4096, true)?).map_err(|_| INVALID)
+}
+
+pub(super) fn mode() -> Result<Option<String>> {
+    let dir = config_dir()?;
+    let selected = read_mode(&dir)?;
+    if selected.is_some() || dir.join("hosts.json").try_exists().map_err(|_| INVALID)? {
+        return Ok(selected);
     }
-    let settings: Settings = serde_json::from_value(data).map_err(|_| INVALID)?;
-    let _ = (settings.actions, settings.ikarus_origins);
-    if settings.port.is_some_and(|p| p < 1024)
-        || !matches!(settings.mode.as_deref(), None | Some("local" | "remote"))
-    {
-        return Err(INVALID);
+    // Before adoption, detect a remote route without ever sending to a legacy endpoint.
+    let old = home()?.join(".config/slopmeister");
+    let remote = match read_mode(&old)?.as_deref() {
+        Some(mode) => mode == "remote",
+        None => !hosts::read(&old.join("hosts.json"), hosts::Part::Board)
+            .map_err(|_| INVALID)?
+            .is_empty(),
+    };
+    if remote {
+        return Err("legacy remote board detected, run slop onboard --adopt-existing");
     }
-    Ok(settings.mode)
+    Ok(None)
 }
 
 pub(super) enum Endpoint {
@@ -167,6 +169,7 @@ pub(super) enum Endpoint {
 impl Endpoint {
     pub(super) fn resolve(name: Option<&str>, config: Option<&str>) -> Result<Self> {
         let preference = match name {
+            None if config.is_some() => Some("remote".to_owned()),
             None => mode()?,
             Some(n) => Some(n.to_owned()),
         };
@@ -178,7 +181,7 @@ impl Endpoint {
         let path = if let Some(file) = config {
             std::path::absolute(file).map_err(|_| INVALID)?
         } else {
-            let dir = home()?.join(".config/slopmeister");
+            let dir = config_dir()?;
             let list =
                 hosts::read(&dir.join("hosts.json"), hosts::Part::Board).map_err(|_| INVALID)?;
             let Some(host) = list.first() else {
@@ -283,7 +286,7 @@ pub(super) fn lifecycle(op: &str) -> Result<Value> {
         process::{Command, Stdio},
         time::Instant,
     };
-    mode()?;
+    read_mode(&config_dir()?)?;
     let status = || match Endpoint::Local.call(&json!({"op":"status"})) {
         Ok(mut v) if v["board"] == "local" => {
             v["running"] = true.into();

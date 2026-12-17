@@ -176,6 +176,10 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
     added=run('workspace','repository','add','--workspace',str(ws),'--repo',str(extra))
     assert added['ok'] and len(repositories.members(ws))==3,added
     assert not run('workspace','repository','add','--workspace',str(ws),'--repo',str(extra))['ok']
+    checkout=root/'private-checkout'
+    checkout.mkdir(mode=0o700)
+    (home/'.config/slop').mkdir(parents=True,exist_ok=True)
+    (home/'.config/slop/overlay').symlink_to(checkout)
     overlay=home/'.config/slop/overlay/plots/slopmeister/target.md'
     overlay.parent.mkdir(parents=True,exist_ok=True)
     overlay.write_text('Updated fixture rules.\n')

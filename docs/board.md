@@ -11,7 +11,7 @@ The board runs in one of two modes, with the same code and the same SQLite store
 - `local` is a board on this machine for its one user, with no Tailscale and no sudo, on macOS and Linux. It listens on `127.0.0.1` only and serves its own answer page at `http://127.0.0.1:8447/` by default. It has no notifier, so a session picks up an answer by its number on its own. This is the default on a machine without a remote board.
 - `remote` is the board on one Linux machine of your [hosts file](agent-hosts.md#the-hosts-file). The operator answers in Ikarus Decisions on the phone or the computer over Tailscale. [Ikarus](../host/ikarus/README.md) is the optional live page of your agent sessions, and Decisions is its view of the open board questions. The board's own address answers with one line that points to Ikarus Decisions.
 
-The setting `~/.config/slopmeister/board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
+`slop board` reads `board.json`, `host` and `hosts.json` from `~/.config/slop/`. The Python client reads them from `~/.config/slopmeister/`. The file `board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
 
 ```json
 {"mode": "local", "port": 8447, "actions": false, "ikarus_origins": "http://127.0.0.1:8790"}
@@ -23,7 +23,9 @@ Without the file or its `mode`, the mode is `remote` when the hosts file names a
 
 ## Fallback order
 
-A question goes to the remote board, then local, then Orca Needs you. Only `post` can fall back, and only before sending to an unreachable board. SSH first checks reachability with `list`. After a lost reply, the Python client retries once there. A refusal stands.
+`slop board` stops on remote failure. For legacy remote settings, run `slop onboard --adopt-existing`. Switching to local requires `--board local`.
+
+The Python client tries remote, local, then Orca Needs you. Only `post` falls back before sending. SSH checks reachability with `list`. Python retries a lost reply once there. A refusal stands.
 
 After a lost reply, `slop board post` lists the same Run on the same board. Only one matching question without attached images permits one identical post to recover the URL. The number must match. On `uncertain_mutation`, check that board before acting. Never switch boards.
 

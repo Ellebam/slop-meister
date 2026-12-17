@@ -83,6 +83,7 @@ pub(crate) fn browser(home: &Path, apply: bool) -> io::Result<()> {
     Ok(())
 }
 
+mod adopt;
 mod bots;
 use bots::job;
 
@@ -96,6 +97,9 @@ pub(crate) fn ask(text: &str) -> io::Result<String> {
 
 pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let home = config::home()?;
+    if args.get_flag("adopt-existing") {
+        return adopt::run(&home, args);
+    }
     let root = std::env::current_dir()?;
     let dist = root.join("dist");
     let step = args.get_one::<String>("step").map_or("all", String::as_str);

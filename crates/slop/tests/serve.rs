@@ -179,15 +179,19 @@ fn local_board() {
         let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
         let home = &sandbox.home().canonicalize().unwrap();
         let port = local_config(home, actions);
-        let mut server = Server(
-            sandbox
-                .command(SLOP)
-                .env("XDG_STATE_HOME", home.join("state"))
-                .args(["serve", "board", "--local", "--config"])
-                .arg(home.join("local.json"))
-                .spawn()
-                .unwrap(),
-        );
+        let mut command = sandbox.command(SLOP);
+        command
+            .env("HOME", home)
+            .env("XDG_STATE_HOME", home.join("state"))
+            .args(["serve", "board", "--local"]);
+        if actions {
+            command.arg("--config").arg(home.join("local.json"));
+        } else {
+            let config = home.join(".config/slop");
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::copy(home.join("local.json"), config.join("board.json")).unwrap();
+        }
+        let mut server = Server(command.spawn().unwrap());
         for _ in 0..500 {
             if home.join("state/slopmeister/board/agent.sock").exists() {
                 break;

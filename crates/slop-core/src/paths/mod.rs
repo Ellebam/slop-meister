@@ -23,6 +23,41 @@ impl Paths {
     pub fn overlay(&self) -> PathBuf {
         self.config().join("overlay")
     }
+    /// Only the overlay entry itself may link to a private checkout.
+    pub fn overlay_root(&self) -> io::Result<PathBuf> {
+        let path = self.overlay();
+        if self.0.join(".config").is_symlink() || self.config().is_symlink() {
+            return Err(io::Error::other("unsafe configuration directory"));
+        }
+        let root = match path.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(path),
+            Err(e) => return Err(e),
+            Ok(m) if m.is_symlink() => path.canonicalize()?,
+            Ok(_) => path,
+        };
+        let m = root.symlink_metadata()?;
+        if !m.is_dir() || m.uid() != rustix::process::getuid().as_raw() || m.mode() & 0o022 != 0 {
+            return Err(io::Error::other("unsafe overlay root"));
+        }
+        for name in [
+            "config.toml",
+            "permissions.toml",
+            "spine.toml",
+            "plots",
+            "skills",
+            "slop",
+            "bots.toml",
+            "slop/bots.toml",
+        ] {
+            if root.join(name).is_symlink() {
+                return Err(io::Error::other("unsafe link inside overlay"));
+            }
+        }
+        if root.join("bots.toml").try_exists()? && root.join("slop/bots.toml").try_exists()? {
+            return Err(io::Error::other("two bot manifests in overlay"));
+        }
+        Ok(root)
+    }
     pub fn data(&self) -> PathBuf {
         self.0.join(".local/share/slop")
     }
@@ -83,7 +118,7 @@ pub(crate) fn read(path: &Path, limit: u64, private: bool) -> io::Result<Vec<u8>
     Ok(bytes)
 }
 
-pub(crate) fn optional(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub fn optional(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     match read(path, limit, false) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err)
