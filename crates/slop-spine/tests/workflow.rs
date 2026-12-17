@@ -253,29 +253,6 @@ fn rejects_stale_failed_and_foreign_records_before_every_write() {
     );
 }
 #[test]
-fn review_replay_and_pickup_are_scoped() {
-    let w = World::new("");
-    assert_eq!(w.slop(PLAN)["round"], 1);
-    assert_eq!(w.slop(PLAN)["round"], 1);
-    w.slop(REPLACE);
-    assert_eq!(w.slop(PLAN)["round"], 2);
-    w.fails(REPLACE, "round limit");
-    let mut args = REPLACE.to_vec();
-    args.extend(["--board-answer", "37"]);
-    w.fails(&args, "pickup-37");
-    let mut receipt = json!({"number":37,"task":"demo","run":"other","environment":"local","mode":"plan","round":3,"at":1});
-    let path = w.dir.join("pickup-37.json");
-    state::save(&path, &receipt).unwrap();
-    w.fails(&args, "foreign board");
-    receipt["run"] = json!("worker");
-    state::save(&path, &receipt).unwrap();
-    w.slop(&args);
-    assert_eq!(w.slop(PLAN)["round"], 3);
-    w.fails(&args, "already used");
-    assert_eq!(w.slop(&["spine", "timing", "--live"])[2]["round"], 3);
-}
-
-#[test]
 fn active_models_pauses_and_observed_values() {
     let w = World::new("");
     let path = w.home.join(".config/slop/models.toml");

@@ -15,6 +15,8 @@ pub struct Observation {
     pub effort: String,
     pub passed: bool,
     pub score: Option<u8>,
+    #[serde(flatten)]
+    pub(super) evidence: super::evidence::Evidence,
 }
 fn parse(bytes: &[u8], selection: &Choice, council: bool) -> Result<Observation> {
     let value: serde_json::Value =
@@ -65,7 +67,7 @@ pub fn execute(
     let model = &selection.model;
     let effort = &selection.effort;
     let mut input = tempfile::tempfile().map_err(|e| e.to_string())?;
-    writeln!(input,"Review read-only. Report JSON with model, effort, passed (boolean) and score (1 to 10). Do not reproduce private inputs.\n{prompt}").map_err(|e|e.to_string())?;
+    writeln!(input,"Review read-only. Report JSON with model, effort, passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action) and guide scenarios (id, status, reason). Do not reproduce secrets, logs or private inputs.\n{prompt}").map_err(|e|e.to_string())?;
     input.rewind().map_err(|e| e.to_string())?;
     match selection.tool.as_str() {
         "claude" => cmd.args([

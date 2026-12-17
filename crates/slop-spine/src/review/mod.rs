@@ -26,6 +26,10 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
 ];
+mod evidence;
+mod pickup;
+pub use pickup::PendingPickup;
+use pickup::Pickup;
 pub(crate) mod models;
 pub(crate) mod runner;
 use crate::{Result, arg, candidate, digest, lock::Session, now, read};
@@ -45,6 +49,20 @@ pub struct Verdict {
     pub head: String,
     pub mode: String,
     pub owner: String,
+    #[serde(flatten)]
+    evidence: evidence::Evidence,
+}
+impl Verdict {
+    fn output(&self) -> Result<serde_json::Value> {
+        if self.code != 0 {
+            return Err(format!(
+                "failed {} review: {}",
+                self.mode,
+                serde_json::json!(self.evidence)
+            ));
+        }
+        Ok(serde_json::json!(self))
+    }
 }
 #[derive(Serialize, Deserialize, Default)]
 struct History {
@@ -52,17 +70,6 @@ struct History {
     active: BTreeMap<String, Verdict>,
     exceptions: BTreeMap<String, Pickup>,
     next: BTreeMap<String, u32>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Pickup {
-    number: u64,
-    task: String,
-    run: String,
-    environment: String,
-    mode: String,
-    round: u32,
-    at: i64,
 }
 fn history(s: &Session) -> Result<History> {
     if s.dir
@@ -112,35 +119,6 @@ fn cap(s: &Session, mode: &str) -> u32 {
         s.settings.profile.review.max_rounds.into()
     }
 }
-fn exception(
-    s: &Session,
-    h: &mut History,
-    mode: &str,
-    next: u32,
-    number: Option<&str>,
-) -> Result<()> {
-    let number = number
-        .and_then(|n| n.parse::<u64>().ok())
-        .filter(|n| *n > 0)
-        .ok_or("round limit reached, need a positive --board-answer")?;
-    if h.exceptions.contains_key(&number.to_string()) {
-        return Err("board answer already used".into());
-    }
-    let pickup: Pickup = s.load(&format!("pickup-{number}.json"))?;
-    if pickup.number != number
-        || pickup.task != s.launch.task
-        || pickup.environment != s.launch.environment
-        || pickup.run != s.launch.run
-        || pickup.mode != mode
-        || pickup.round != next
-        || pickup.at <= 0
-        || pickup.at > now()
-    {
-        return Err("foreign board pickup or wrong round".into());
-    }
-    h.exceptions.insert(number.to_string(), pickup);
-    Ok(())
-}
 fn landed(s: &Session, head: &str) -> bool {
     let base = s
         .git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
@@ -149,22 +127,11 @@ fn landed(s: &Session, head: &str) -> bool {
         .unwrap_or_else(|| "refs/remotes/origin/main".into());
     candidate::oid(head) && s.git(&["merge-base", "--is-ancestor", head, &base]).is_ok()
 }
-fn replace(
-    s: &Session,
-    mode: &str,
-    k: &str,
-    args: &clap::ArgMatches,
-    mut h: History,
-) -> Result<serde_json::Value> {
-    let Some(old) = h.active.remove(k) else {
-        return Ok(serde_json::json!({"next_round":h.next.get(k).copied().unwrap_or(1)}));
-    };
-    if old.owner != s.binding() || old.mode != mode {
-        return Err("foreign review".into());
-    }
+fn next_round(s: &Session, h: &History, old: &Verdict) -> Result<u32> {
+    let mode = old.mode.as_str();
     let diff = key("diff", &old.tool);
     let landed_diff = if mode == "diff" {
-        Some(&old)
+        Some(old)
     } else {
         h.active.get(&diff).or_else(|| h.rounds.get(&diff)?.last())
     };
@@ -175,14 +142,40 @@ fn replace(
             && s.git(&["merge-base", "--is-ancestor", &old.head, &v.head])
                 .is_ok()
     });
-    let next = if reset {
-        1
+    if reset {
+        Ok(1)
     } else {
-        old.round.checked_add(1).ok_or("round overflow")?
-    };
+        old.round
+            .checked_add(1)
+            .ok_or_else(|| "round overflow".into())
+    }
+}
+fn replace(
+    s: &Session,
+    mode: &str,
+    k: &str,
+    args: &clap::ArgMatches,
+    mut h: History,
+) -> Result<serde_json::Value> {
     let answer = arg(args, "board-answer");
+    if answer
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|n| h.exceptions.contains_key(&n.to_string()))
+    {
+        return Err("board answer already used".into());
+    }
+    let Some(old) = h.active.remove(k) else {
+        if answer.is_some() {
+            return Err("no active review".into());
+        }
+        return Ok(serde_json::json!({"next_round":h.next.get(k).copied().unwrap_or(1)}));
+    };
+    if old.owner != s.binding() || old.mode != mode {
+        return Err("foreign review".into());
+    }
+    let next = next_round(s, &h, &old)?;
     if next > cap(s, mode) {
-        exception(s, &mut h, mode, next, answer)?;
+        pickup::consume(s, &mut h, &old, next, answer)?;
     } else if answer.is_some() {
         return Err("board answer not required".into());
     }
@@ -191,8 +184,7 @@ fn replace(
     s.save("reviews.json", &h)?;
     Ok(serde_json::json!({"next_round":next}))
 }
-pub fn require(s: &Session, mode: &str, id: &str) -> Result<()> {
-    let h = history(s)?;
+fn matching<'a>(s: &Session, h: &'a History, mode: &str, id: &str) -> Result<&'a Verdict> {
     let role = if mode == "diff" {
         "end_reviewer"
     } else {
@@ -206,7 +198,10 @@ pub fn require(s: &Session, mode: &str, id: &str) -> Result<()> {
     if v.owner != s.binding() || v.subject != id || v.mode != mode || v.tool != *tool {
         return Err(format!("foreign {mode} review"));
     }
-    if v.code != 0 {
+    Ok(v)
+}
+pub fn require(s: &Session, mode: &str, id: &str) -> Result<()> {
+    if matching(s, &history(s)?, mode, id)?.code != 0 {
         return Err(format!("failed {mode} review"));
     }
     Ok(())
@@ -236,15 +231,15 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         return replace(s, mode, &k, args, h);
     }
     let id = subject(s, mode)?;
-    if let Some(saved) = h.active.get(&k) {
-        require(s, mode, &id)?;
-        return Ok(serde_json::json!(saved));
+    if h.active.contains_key(&k) {
+        return matching(s, &h, mode, &id)?.output();
     }
     let round = h.next.remove(&k).unwrap_or(1);
     if round > cap(s, mode)
-        && !h.exceptions.values().any(|e| {
-            e.round == round && e.mode == mode && e.task == s.launch.task && e.run == s.launch.run
-        })
+        && !h
+            .exceptions
+            .values()
+            .any(|e| e.round == round && e.mode == mode && e.belongs_to(s))
     {
         return Err("round not authorized".into());
     }
@@ -314,6 +309,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         head,
         mode: mode.into(),
         owner: s.binding(),
+        evidence: observed.evidence,
     };
     h.active.insert(k, v.clone());
     s.save("reviews.json", &h)?;
@@ -327,8 +323,5 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         round,
         "worker",
     )?;
-    if v.code != 0 {
-        return Err(format!("failed {mode} review"));
-    }
-    Ok(serde_json::json!(v))
+    v.output()
 }

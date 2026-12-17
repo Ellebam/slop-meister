@@ -1,3 +1,4 @@
+mod pickup;
 use super::*;
 
 #[test]
@@ -56,8 +57,19 @@ printf '{"model":"%s","effort":"high","passed":true}' "$model""#,
 fn council_and_review_refuse_paid_or_incomplete_runs() {
     let w = World::new("");
     let args = ["review", "council", "--prompt-file", "demo-NOTES.md"];
+    script(
+        &w.home.join("bin/codex"),
+        r#"echo '{"model":"gpt-6.2-sol","effort":"high","passed":true,"score":8,
+        "reason":"Works offline","findings":[{"message":"Guide complete","raw":"discard"}],
+        "scenarios":[{"id":"offline","status":"passed","reason":"token=discard"}]}'"#,
+    );
     let result = w.slop(&args);
     assert_eq!(result["agy"]["score"], 8);
+    let grade = &result["codex"];
+    assert_eq!(grade["reason"], "Works offline");
+    assert_eq!(grade["findings"][0]["message"], "Guide complete");
+    assert_eq!(grade["scenarios"][0]["status"], "passed");
+    assert!(!grade.to_string().contains("discard"));
     let path = w.home.join(".gemini/antigravity-cli/settings.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, r#"{"useG1Credits":true}"#).unwrap();
@@ -211,17 +223,34 @@ fn rejects_mismatched_metadata_and_failed_review() {
     w.fails(&args, "mismatch");
     script(
         &tool,
-        r#"echo '{"model":"claude-fable-5-2","effort":"high","passed":false}'"#,
+        r#"echo '{"model":"claude-fable-5-2","effort":"high","structured_output":{"passed":false,
+          "reason":"Missing case","findings":[{"title":"No retry","raw":"discard"}],
+          "scenarios":[{"id":"retry","status":"fail","reason":"Bearer discard"}]}}'"#,
     );
-    w.fails(&args, "failed diff");
+    for _ in 0..2 {
+        w.fails(&args, "No retry");
+    }
+    let history = w.dir.join("reviews.json");
+    let failed: Value = state::load(&history).unwrap();
+    let verdict = &failed["active"]["diff"];
+    assert_eq!(verdict["reason"], "Missing case");
+    assert_eq!(verdict["scenarios"][0]["status"], "fail");
+    assert!(!failed.to_string().contains("discard"));
     w.fails(DELIVER, "failed diff");
     w.absent();
     w.slop(&["review", "replace", "--mode", "diff"]);
     script(
         &tool,
-        r#"echo '{"model":"claude-fable-5-2","effort":"high","passed":true}'"#,
+        r#"echo '{"model":"claude-fable-5-2","effort":"high","result":"{\"passed\":true,\"reasons\":[\"Fixed\"],\"scenarios\":[{\"id\":\"retry\",\"status\":\"pass\"}]}"}'"#,
     );
-    assert_eq!(w.slop(&args)["model"], "claude-fable-5-2");
+    let result = w.slop(&args);
+    assert_eq!(result["model"], "claude-fable-5-2");
+    assert_eq!(result["reasons"][0], "Fixed");
+    assert_eq!(result["scenarios"][0]["status"], "pass");
+    assert_eq!(w.slop(&args), result);
+    let saved: Value = state::load(&history).unwrap();
+    assert_eq!(saved["rounds"]["diff"][0], *verdict);
+    assert_eq!(saved["active"]["diff"], result);
 }
 
 #[test]
