@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::symlink;
 
 pub(crate) fn bots(home: &Path) -> io::Result<Vec<PathBuf>> {
     let base = home.join(".orca/bots");
@@ -100,49 +99,36 @@ pub(super) fn sync(
         }
     }
     for (link, target) in desired {
-        let owned = install.state.links.get(&link).cloned();
-        let actual = match current(&link) {
-            Ok(value) if value.is_none() || value == owned => value,
-            _ => {
+        let before = match current(&link) {
+            Ok(_) => Snapshot::inspect(&link)?,
+            Err(_) => {
                 install.report("preserve foreign skill", &link);
                 continue;
             }
         };
-        if actual == target && actual == owned {
+        if before.value != Entry::Missing && !install.state.owns(&link, &before) {
+            install.report("preserve foreign skill", &link);
             continue;
         }
-        install.report(if target.is_some() { "link" } else { "unlink" }, &link);
-        if install.preview {
+        let after = target.map_or(Entry::Missing, Entry::Link);
+        if before.value == after {
             continue;
         }
-        parents(&dir, true)?;
-        let tmp = tempfile::tempdir_in(&dir)?;
-        let pending = tmp.path().join("skill");
-        if let Some(path) = &target {
-            symlink(path, &pending)?;
-            let meta = pending.symlink_metadata()?;
-            install.state.pending = Some((link.clone(), path.clone(), meta.dev(), meta.ino()));
-            install.save()?;
-        }
-        parents(&dir, false)?;
-        if current(&link)? != actual {
-            return Err(io::Error::other("skill changed before replacement"));
-        }
-        if let Some(path) = target {
-            if actual.is_none() {
-                fs::hard_link(&pending, &link)?
+        install.report(
+            if after == Entry::Missing {
+                "unlink"
             } else {
-                fs::rename(pending, &link)?
-            }
-            install.state.links.insert(link, path);
-            install.state.pending = None;
-        } else {
-            if actual.is_some() {
-                fs::remove_file(&link)?
-            }
-            install.state.links.remove(&link);
-        }
-        install.save()?;
+                "link"
+            },
+            &link,
+        );
+        install.actions.push(Change {
+            path: link,
+            before,
+            after,
+            bytes: vec![],
+            adopt: false,
+        });
     }
     Ok(())
 }
