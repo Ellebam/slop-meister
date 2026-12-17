@@ -5,12 +5,19 @@ use super::transport::{self, Result};
 use crate::{approval::origin, op, tier};
 use regex::Regex;
 use serde_json::Value;
-use slop_core::api::{release::Digest, state};
+use slop_core::api::{hex, release::Digest, state};
 use std::{
     env, fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
+
+static ISSUE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9_]{0,106}-[1-9][0-9]{0,15}$").unwrap());
+static ORIGIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^https://[A-Za-z0-9.-]+(?::([0-9]+))?(?:/[A-Za-z0-9_-]+)*/?$").unwrap()
+});
 
 pub(super) const BAD: &str = "CONFIG_INVALID";
 pub(super) const INVALID: &str = "ARGUMENTS_NOT_SUPPORTED";
@@ -25,9 +32,7 @@ pub(super) fn number(s: &str) -> bool {
     !s.is_empty() && s.len() <= 20 && !s.starts_with('0') && s.bytes().all(|c| c.is_ascii_digit())
 }
 pub(super) fn issue(s: &str) -> bool {
-    Regex::new(r"^[A-Z][A-Z0-9_]{0,106}-[1-9][0-9]{0,15}$")
-        .unwrap()
-        .is_match(s)
+    ISSUE.is_match(s)
 }
 
 fn validate(data: &Value, action: &str) -> Result<()> {
@@ -99,8 +104,7 @@ fn validate(data: &Value, action: &str) -> Result<()> {
         return number(field(data, "app_id")?).then_some(()).ok_or(BAD);
     }
     let addr = field(data, "origin")?;
-    let caps = Regex::new(r"^https://[A-Za-z0-9.-]+(?::([0-9]+))?(?:/[A-Za-z0-9_-]+)*/?$").unwrap();
-    let groups = caps.captures(addr).ok_or(BAD)?;
+    let groups = ORIGIN.captures(addr).ok_or(BAD)?;
     if groups
         .get(1)
         .is_some_and(|s| s.as_str().parse::<u16>().unwrap_or(0) == 0)
@@ -174,11 +178,7 @@ pub(crate) fn load(action: &str) -> Result<Value> {
     Ok(data)
 }
 pub(super) fn hash(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::sha256(bytes)
 }
 
 #[test]

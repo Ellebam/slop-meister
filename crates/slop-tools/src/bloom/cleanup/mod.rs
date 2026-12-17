@@ -64,10 +64,11 @@ pub(crate) fn config(path: &Path) -> Result<Value> {
     {
         return Err("unexpected setting".into());
     }
+    static ORIGIN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^https://[a-z0-9][a-z0-9.-]*\.ts\.net:8443/?$").unwrap()
+    });
     let url = cfg["base_url"].as_str().ok_or("url")?;
-    if url.len() > 256
-        || !regex::Regex::new(r"^https://[a-z0-9][a-z0-9.-]*\.ts\.net:8443/?$")?.is_match(url)
-    {
+    if url.len() > 256 || !ORIGIN.is_match(url) {
         return Err("invalid origin".into());
     }
     cfg["base_url"] = Value::from(url.trim_end_matches('/'));
@@ -99,8 +100,15 @@ pub(super) fn lock(cfg: &Value) -> Result<(File, File)> {
 pub(super) fn prune(dir: &File, keep: Option<&str>) -> Result<(usize, u64)> {
     let mut files = vec![];
     let mut size = 0u64;
-    let page = regex::Regex::new(r"^[0-9a-f]{32}\.html$")?;
-    let part = regex::Regex::new(r"^\.[0-9a-f]{32}\.part$")?;
+    let is_page = |name: &str| {
+        name.strip_suffix(".html")
+            .is_some_and(|s| slop_core::api::hex::is_lower_hex(s, 32))
+    };
+    let is_part = |name: &str| {
+        name.strip_prefix('.')
+            .and_then(|s| s.strip_suffix(".part"))
+            .is_some_and(|s| slop_core::api::hex::is_lower_hex(s, 32))
+    };
     for entry in fs::Dir::read_from(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_str().map_err(|_| UNKNOWN)?;
@@ -111,7 +119,7 @@ pub(super) fn prune(dir: &File, keep: Option<&str>) -> Result<(usize, u64)> {
         if FileType::from_raw_mode(m.st_mode) != FileType::RegularFile
             || m.st_uid != rustix::process::getuid().as_raw()
             || m.st_nlink != 1
-            || !(part.is_match(name) || page.is_match(name))
+            || !(is_part(name) || is_page(name))
         {
             return Err(UNKNOWN.into());
         }

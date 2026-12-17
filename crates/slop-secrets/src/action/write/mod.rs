@@ -17,7 +17,15 @@ use super::{
     profile::{INVALID, hash, issue, number},
     transport::Result,
 };
+use regex::Regex;
 use serde_json::{Value, json};
+use slop_core::api::hex;
+use std::sync::LazyLock;
+
+static TIMESTAMP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4}$").unwrap());
+static PROJECT_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[A-Z][A-Z0-9_]{0,254}$").unwrap());
 const RESPONSE: &str = "RESPONSE_INVALID";
 const CHANGED: &str = "CONTENT_CHANGED";
 const MAX_TARGETS: usize = 3;
@@ -35,10 +43,7 @@ fn items(body: &str) -> Result<Vec<Value>> {
     Ok(entries)
 }
 fn timestamp(input: &str) -> bool {
-    regex::Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4}$")
-        .unwrap()
-        .is_match(input)
-        && input.is_ascii()
+    TIMESTAMP.is_match(input) && input.is_ascii()
 }
 pub(super) fn validate(action: &str, a: &[String]) -> Result<()> {
     if a.len() < 4
@@ -52,11 +57,7 @@ pub(super) fn validate(action: &str, a: &[String]) -> Result<()> {
     let jira = action == "jira-write";
     let forms = match (action, a[0].as_str()) {
         ("jira-write", "--create")
-            if a.len() == 4
-                && a[2] == "--fields"
-                && regex::Regex::new("^[A-Z][A-Z0-9_]{0,254}$")
-                    .unwrap()
-                    .is_match(&a[1]) =>
+            if a.len() == 4 && a[2] == "--fields" && PROJECT_KEY.is_match(&a[1]) =>
         {
             return items(&a[3]).map(|_| ());
         }
@@ -334,8 +335,7 @@ pub(super) fn checked(
     for (line, key) in written.iter().zip(&expected) {
         let digest = line["payload_sha256"].as_str().ok_or(invalid)?;
         if line["target"] != *key
-            || digest.len() != 64
-            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || !hex::is_hex(digest, 64)
             || !(line["version_unconfirmed"] == true
                 || line["updated"].as_str().is_some_and(timestamp)
                 || line["version"].is_u64())

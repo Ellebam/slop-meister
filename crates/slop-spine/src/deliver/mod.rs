@@ -14,7 +14,11 @@ pub const COMMANDS: &[Command] = &[Command {
 use crate::{Result, arg, candidate, lock::Session, read, receipt::Record, review, ship};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{path::Path, sync::LazyLock};
+
+static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^v?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$").unwrap()
+});
 mod github;
 
 fn records(s: &Session, id: &str) -> Result<()> {
@@ -75,10 +79,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches) -> Result<Value> {
     };
     let mut tag_push = None;
     if let Some(t) = tag {
-        if !Regex::new(r"^v?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$")
-            .unwrap()
-            .is_match(t)
-        {
+        if !PRERELEASE.is_match(t) {
             return Err("only prerelease tags allowed".into());
         }
         let name = format!("refs/tags/{t}");

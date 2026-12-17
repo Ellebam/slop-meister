@@ -241,10 +241,9 @@ pub(crate) fn clear(run: &str) -> Result<bool> {
     if !local && !remote && !offline {
         return Ok(mode.as_deref() != Some("remote"));
     }
-    if !regex::Regex::new("^run_[a-f0-9]{6,40}$")
-        .unwrap()
-        .is_match(run)
-    {
+    if !run.strip_prefix("run_").is_some_and(|s| {
+        (6..=40).contains(&s.len()) && slop_core::api::hex::is_lower_hex(s, s.len())
+    }) {
         return Err(BAD);
     }
     for (enabled, name) in [(remote, "remote"), (local, "local")] {

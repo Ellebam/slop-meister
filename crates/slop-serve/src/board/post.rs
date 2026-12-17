@@ -2,8 +2,7 @@ use super::{Result, actions, field};
 use base64::prelude::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use slop_core::api::boardwire::Question;
+use slop_core::api::{boardwire::Question, hex, validate};
 use std::io::Read;
 
 pub(super) fn text(s: &str, limit: usize, required: bool) -> Result<&str> {
@@ -102,7 +101,7 @@ fn table(mut spec: Value) -> Result<Value> {
 fn details(q: &mut Question, plot: &str) -> Result<Value> {
     let mut d = json!({});
     if !plot.is_empty() {
-        if !actions::valid(plot, "[a-z0-9][a-z0-9-]*") {
+        if !validate::is_slug(plot, usize::MAX) {
             return Err("invalid plot".into());
         }
         d["plot"] = json!(plot)
@@ -135,10 +134,7 @@ fn details(q: &mut Question, plot: &str) -> Result<Value> {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::sha256(bytes)
 }
 // Python uses sorted compact JSON with ensure_ascii=True for its retry key.
 fn key(content: Value) -> String {

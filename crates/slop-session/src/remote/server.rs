@@ -195,9 +195,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                         .join("hosts.json");
                     if local != bot
                         || sender == host
-                        || !regex::Regex::new("^bot:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
-                            .unwrap()
-                            .is_match(bot)
+                        || !slop_core::api::validate::is_bot(bot)
                         || !hosts::read(&inventory, Part::Bots)
                             .is_ok_and(|v| v.iter().any(|s| s == sender))
                     {

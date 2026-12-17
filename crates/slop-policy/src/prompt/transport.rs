@@ -1,7 +1,7 @@
 use super::{Launch, session_id};
-use regex::Regex;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use serde_json::Value;
+use slop_core::api::validate;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -20,23 +20,27 @@ pub(super) struct Route<'a> {
 
 impl<'a> Route<'a> {
     pub fn new(route: &'a str, terminal: &'a str, orca: &'a Path) -> Option<Self> {
-        if !Regex::new(r"^term_[A-Za-z0-9_-]{1,128}$")
-            .unwrap()
-            .is_match(terminal)
+        if !terminal
+            .strip_prefix("term_")
+            .is_some_and(|s| validate::is_word(s, 128))
         {
             return None;
         }
-        let re =
-            Regex::new(r"^(?:([a-z0-9][a-z0-9-]{0,63}):)?(bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63})$")
-                .unwrap();
-        let matched = re.captures(route)?;
-        let host = matched.get(1).map(|name| name.as_str());
-        if matches!(host, Some("local" | "bot")) {
+        let (host, bot) = if route.starts_with("bot:") {
+            (None, route)
+        } else {
+            let (h, b) = route.split_once(':')?;
+            if !validate::is_slug(h, 64) || matches!(h, "local" | "bot") {
+                return None;
+            }
+            (Some(h), b)
+        };
+        if !validate::is_bot(bot) {
             return None;
         }
         Some(Self {
             host,
-            bot: matched.get(2)?.as_str(),
+            bot,
             terminal,
             orca,
         })
@@ -96,9 +100,8 @@ impl<'a> Route<'a> {
             until,
         )?;
         let id = current["runId"].as_str()?;
-        Regex::new("^run_[A-Za-z0-9_-]{1,128}$")
-            .unwrap()
-            .is_match(id)
+        id.strip_prefix("run_")
+            .is_some_and(|s| validate::is_word(s, 128))
             .then(|| format!("run:{id}"))
     }
 

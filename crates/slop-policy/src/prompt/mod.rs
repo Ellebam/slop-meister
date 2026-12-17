@@ -15,10 +15,11 @@ mod record;
 mod tests;
 mod transport;
 
+#[cfg(test)]
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::Digest;
+use slop_core::api::{hex, validate};
 use std::env;
 use std::fs::File;
 use std::io::Read;
@@ -33,10 +34,7 @@ const INPUT: usize = 16 * 1024;
 const WRITER: usize = 512 * 1024;
 
 fn hash(bytes: &[u8]) -> String {
-    sha2::Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::sha256(bytes)
 }
 
 fn workspace_id(ws: &Path) -> String {
@@ -59,9 +57,7 @@ struct Identity {
 }
 
 pub(crate) fn session_id(s: &str) -> bool {
-    Regex::new("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
-        .unwrap()
-        .is_match(s)
+    validate::is_uuid_lower(s)
 }
 
 struct Launch {
@@ -95,9 +91,7 @@ impl Launch {
             || id.state != "confirmed"
             || id.workspace != ws
             || id.task != ws.file_name()?.to_str()?
-            || !Regex::new("^[a-z0-9][a-z0-9-]{0,63}$")
-                .unwrap()
-                .is_match(&id.task)
+            || !validate::is_slug(&id.task, 64)
             || !session_id(&id.session_id)
             || !matches!(id.tool.as_str(), "codex" | "claude")
         {
@@ -181,10 +175,7 @@ fn ask(
         .ok()?
         .read_exact(&mut random)
         .ok()?;
-    let key = random
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let key = hex::encode(&random);
     let mut record = action(&launch.identity, event, home, &key)?;
     let task = &launch.identity.task;
     let send_by = until.min(Instant::now() + Duration::from_secs(8));

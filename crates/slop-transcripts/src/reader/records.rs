@@ -1,7 +1,7 @@
 use super::{Unavailable, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+use slop_core::api::hex;
 use std::collections::BTreeMap;
 
 pub(super) type Counts = [Option<u64>; 4];
@@ -106,8 +106,7 @@ impl Summary {
                 }
                 if let Some(id) = id.or_else(|| row["uuid"].as_str().filter(|s| !s.is_empty())) {
                     // A streamed update replaces the earlier count without keeping the original id.
-                    let key = Sha256::digest(id.as_bytes());
-                    let key = String::from_iter(key.iter().map(|b| format!("{b:02x}")));
+                    let key = hex::sha256(id.as_bytes());
                     if !self.keyed(key, counts)? {
                         return Ok(());
                     }

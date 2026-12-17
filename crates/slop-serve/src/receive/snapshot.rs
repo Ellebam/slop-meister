@@ -3,6 +3,7 @@ use crate::board::Result;
 use base64::prelude::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use slop_core::api::hex;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const MAX: u64 = 9_007_199_254_740_991;
@@ -107,12 +108,7 @@ fn icon_revision(value: &str) -> Option<String> {
             return None;
         }
     }
-    Some(
-        Sha256::digest(bytes)[..6]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
+    Some(hex::encode(&Sha256::digest(bytes)[..6]))
 }
 
 fn session(s: &Value, node: &str, previous: &Value) -> Result<Value> {

@@ -80,7 +80,7 @@ fn private(path: &Path) -> Result<()> {
     check_dir(path)
 }
 fn validate_profile(s: &str) -> Result<()> {
-    if !Regex::new("^[a-z0-9][a-z0-9-]{0,31}$").unwrap().is_match(s) {
+    if !slop_core::api::validate::is_slug(s, 32) {
         return Err(PROFILE);
     }
     Ok(())
