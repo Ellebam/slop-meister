@@ -174,10 +174,10 @@ impl Browser {
         self.guard()
     }
     fn tabs(&self) -> Result<Vec<(usize, bool)>> {
+        static TAB: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new(r"(?m)^- (\d+):( \(current\))? .*").unwrap());
         let listed = self.tool(false, &["-s=job", "tab-list"], false)?;
-        Regex::new(r"(?m)^- (\d+):( \(current\))? .*")
-            .unwrap()
-            .captures_iter(&listed)
+        TAB.captures_iter(&listed)
             .map(|m| Ok((m[1].parse().map_err(|_| TOOL)?, m.get(2).is_some())))
             .collect()
     }

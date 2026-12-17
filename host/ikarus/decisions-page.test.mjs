@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {standInBoard, startIkarus, question} from './decisions-board.fixture.mjs';
+import {createServer} from './server.mjs';
 
 const QUESTIONS = [question(7, {title: 'Which day for the release?', options: ['Tuesday', 'Thursday']}), question(9, {title: 'Keep the old route?', options: ['Keep', 'Drop']})];
 
@@ -201,4 +202,36 @@ test('on a phone the written answer stays whole above the keyboard and its input
     await page.keyboard.insertText('x');
     assert.equal(await page.evaluate(() => document.querySelector('#dq-scroll').scrollTop), top, 'typing on desktop scrolls the question');
   } finally { await ikarus.stop(); await board.stop(); }
+});
+
+test('on the Node viewer without /dil/ routes, OpenDIL questions fall back to the escaped plain form on desktop and phone', {timeout: 120000}, async () => {
+  for (const viewport of [{width: 1440, height: 900}, {width: 390, height: 844}]) {
+    const ikarus = await startIkarus({create: createServer});
+    const questions = [
+      question(11, {title: 'Which day for the OpenDIL release?', context: '#!opendil/v1\nPick a day\n\n<radio-group name="answer"><radio value="1">Tuesday</radio><radio value="2">Thursday</radio></radio-group>', options: ['Tuesday', 'Thursday']}),
+      question(12, {title: 'Second OpenDIL question?', context: '#!opendil/v1\nPick again\n\n<radio-group name="answer"><radio value="1">Alpha</radio><radio value="2">Beta</radio></radio-group>', options: ['Alpha', 'Beta']}),
+    ];
+    const board = await standInBoard(questions, [ikarus.origin]);
+    ikarus.config.board = board.origin;
+    try {
+      const page = await ikarus.open(viewport);
+      await page.waitForFunction(() => document.querySelector('#g-dz b')?.textContent === '2');
+      await page.locator('#g-dz').click();
+      await page.locator('#dq-scroll .opt', {hasText: 'Thursday'}).waitFor();
+      assert.equal(await page.locator('#dq-scroll .opt').count(), 2);
+      assert.equal(await page.locator('#dq-scroll [data-dil]').count(), 0);
+      assert.equal(await page.locator('#dq-scroll radio-group').count(), 0, 'OpenDIL markup must stay escaped text in plain fallback');
+      assert.ok(!(await page.locator('#dq-scroll').innerText()).includes('Question unavailable'));
+      assert.equal(await page.evaluate(() => { const s = document.getElementById('dq-scroll'); return s.scrollWidth > s.clientWidth; }), false);
+      await page.locator('#dq-scroll .opt', {hasText: 'Thursday'}).click();
+      await page.locator('#dq-foot [data-send]:not([aria-disabled])').click();
+      await page.locator('#dz-bar', {hasText: 'No. 11 sent'}).waitFor();
+      assert.equal(board.answers.get(11), 'token=token-11&choice=2&note=');
+      // After the first missing /dil/question.mjs load, later OpenDIL questions render directly without retrying /dil/.
+      await page.locator('#dq-scroll .opt', {hasText: 'Beta'}).waitFor();
+      assert.equal(ikarus.asked.filter(r => r.url.endsWith('/dil/question.mjs')).length, 1);
+      assert.deepEqual(ikarus.errors.filter(text => !/Failed to load resource.*404/.test(text)), []);
+      await page.close();
+    } finally { await ikarus.stop(); await board.stop(); }
+  }
 });

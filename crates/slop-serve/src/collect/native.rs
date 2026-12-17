@@ -3,7 +3,7 @@ use crate::receive::snapshot::{millis, now};
 use base64::prelude::*;
 use rustix::fs::OFlags;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use slop_core::api::hex;
 use slop_transcripts::api::{Usage, activity};
 use std::{
     fs,
@@ -37,10 +37,7 @@ pub(super) fn small(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>>
     Ok(bytes)
 }
 fn digest(s: &str) -> String {
-    Sha256::digest(s)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::sha256(s.as_bytes())
 }
 
 fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<()> {

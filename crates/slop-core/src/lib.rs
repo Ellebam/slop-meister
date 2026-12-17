@@ -3,6 +3,7 @@ pub mod boardwire;
 pub mod config;
 pub mod doctor;
 pub mod envelope;
+pub mod hex;
 pub mod hosts;
 pub mod lock;
 pub mod paths;
@@ -10,6 +11,7 @@ pub mod process;
 pub mod release;
 pub mod state;
 pub mod units;
+pub mod validate;
 
 pub struct Command {
     pub path: &'static [&'static str],

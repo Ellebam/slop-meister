@@ -8,9 +8,16 @@ use std::{
     io::{ErrorKind, Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
+    sync::LazyLock,
     thread::sleep,
     time::{Duration, Instant},
 };
+
+static TARGET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-z_][a-z0-9_.-]{0,31}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$").unwrap()
+});
+static ALIAS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$").unwrap());
 
 pub(super) struct Sender {
     command: Command,
@@ -53,11 +60,7 @@ impl Sender {
             return Ok(None);
         };
         let alias = env::var("IKARUS_SEND_HOST_KEY_ALIAS").unwrap_or_default();
-        if !Regex::new(r"^[a-z_][a-z0-9_.-]{0,31}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")?
-            .is_match(&target)
-            || !alias.is_empty()
-                && !Regex::new(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")?.is_match(&alias)
-        {
+        if !TARGET.is_match(&target) || !alias.is_empty() && !ALIAS.is_match(&alias) {
             return Err("destination".into());
         }
         let mut command = Command::new("/usr/bin/ssh");

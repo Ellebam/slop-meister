@@ -1,19 +1,18 @@
 use super::*;
-use sha2::{Digest as _, Sha256};
-use slop_core::api::{paths::Paths, release::Digest, state};
+use slop_core::api::{hex, paths::Paths, release::Digest, state, validate};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::{env, fs};
+use std::{env, fs, sync::LazyLock};
+
+static PATH_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_. -]+$").unwrap());
+static HOST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9.-]*$").unwrap());
 
 const BAD: &str = "invalid or unconfirmed session";
 const FOREIGN: &str = "CI target outside this session";
 const CHANGED: &str = "pinned workspace changed";
 
 fn sha256(bytes: impl AsRef<[u8]>) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::sha256(bytes)
 }
 pub(crate) fn owner(home: &Path) -> Result<PathBuf> {
     let raw = PathBuf::from(env::var_os("SLOPMEISTER_SESSION_WORKSPACE").ok_or(BAD)?);
@@ -34,14 +33,9 @@ pub(crate) fn owner(home: &Path) -> Result<PathBuf> {
         || id["version"] != 1
         || id["workspace"] != path.to_str().ok_or(BAD)?
         || path.file_name().and_then(|n| n.to_str()) != Some(text(&id["task"])?)
-        || !Regex::new("^[a-z0-9][a-z0-9-]{0,63}$")
-            .unwrap()
-            .is_match(text(&id["task"])?)
+        || !validate::is_slug(text(&id["task"])?, 64)
         || !matches!(tool, "opencode" | "codex" | "claude" | "agy")
-        || (tool != "opencode"
-            && !Regex::new("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
-                .unwrap()
-                .is_match(session))
+        || (tool != "opencode" && !validate::is_uuid_lower(session))
         || (legacy && (!id["manager_run"].is_null() || !id["terminal"].is_null()))
         || (tool == "codex" && env::var_os("CODEX_THREAD_ID").is_some_and(|s| s != session))
     {
@@ -228,17 +222,16 @@ fn origin(remote: &str) -> Result<(String, String, Provider)> {
     };
     let (host, path) = url.split_once('/').ok_or(INVALID)?;
     let host = host.to_ascii_lowercase();
-    let name = Regex::new("^[A-Za-z0-9_. -]+$").unwrap();
     let path = path
         .strip_suffix(".git")
         .unwrap_or(path)
         .replace("%20", " ");
     let parts = path.split('/').collect::<Vec<_>>();
-    if !Regex::new("^[a-z0-9][a-z0-9.-]*$").unwrap().is_match(&host)
+    if !HOST_NAME.is_match(&host)
         || parts.len() < 2
         || parts
             .iter()
-            .any(|p| matches!(*p, "." | "..") || !name.is_match(p))
+            .any(|p| matches!(*p, "." | "..") || !PATH_NAME.is_match(p))
     {
         return Err(INVALID);
     }

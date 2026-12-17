@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {configuration,allowed,createServer} from './server.mjs';
+import {configuration,allowed,createServer,assets} from './server.mjs';
 import {commandFor} from './source.mjs';
-import {mkdtemp,writeFile,symlink,rm,realpath} from 'node:fs/promises';
+import {mkdtemp,writeFile,symlink,rm,realpath,readdir,readFile} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {join} from 'node:path';
@@ -99,5 +99,19 @@ test('the page may connect to the decision board only where the setting names it
       assert.equal((await request(address,'/decisions-board.fixture.mjs')).status,404);
       for(const path of ['/api/config','/api/answer/7','/'])assert.equal((await request(address,path,{},'POST')).status,405,path);
     }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  }
+});
+
+test('served Ikarus frontend assets stay in exact byte parity with assets/web/ikarus', async () => {
+  const hostDir = fileURLToPath(new URL('./', import.meta.url));
+  const embeddedDir = fileURLToPath(new URL('../../assets/web/ikarus/', import.meta.url));
+  const served = [...new Set([...assets.values()].map(([name]) => name))].sort();
+  const entries = await readdir(embeddedDir, {withFileTypes: true});
+  for (const entry of entries) assert.ok(entry.isFile(), `expected regular file in assets/web/ikarus: ${entry.name}`);
+  const embedded = entries.map(entry => entry.name).sort();
+  assert.deepEqual(embedded, served, 'assets/web/ikarus file list drifted from host/ikarus/server.mjs assets');
+  for (const name of served) {
+    const [hostBytes, embeddedBytes] = await Promise.all([readFile(join(hostDir, name)), readFile(join(embeddedDir, name))]);
+    assert.ok(hostBytes.equals(embeddedBytes), `frontend asset drifted between host/ikarus/${name} and assets/web/ikarus/${name}`);
   }
 });

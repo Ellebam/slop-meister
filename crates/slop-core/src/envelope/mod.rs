@@ -1,6 +1,25 @@
+use crate::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, ErrorKind, Write};
+
+struct LimitedCounter {
+    count: usize,
+    limit: usize,
+}
+
+impl Write for LimitedCounter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.count = self.count.saturating_add(buf.len());
+        if self.count > self.limit {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 const MIB: usize = 1024 * 1024;
 const MAX_FRAME: usize = 128 * MIB;
@@ -81,7 +100,7 @@ impl Request {
         }
         let frame: Frame = serde_json::from_slice(&line).map_err(|_| bad())?;
         let id = frame.request_id;
-        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !hex::is_hex(&id, 32) {
             return Err(bad());
         }
         let refuse = |e| Reply::failure(Some(&id), e);
@@ -102,8 +121,13 @@ impl Request {
         {
             return Err(refuse(Error::InvalidRequest));
         }
-        if serde_json::to_vec(&payload).map_err(|_| bad())?.len() > limit {
-            return Err(refuse(Error::PayloadTooLarge));
+        let mut counter = LimitedCounter { count: 0, limit };
+        if let Err(err) = serde_json::to_writer(&mut counter, &payload) {
+            return Err(if err.io_error_kind() == Some(ErrorKind::FileTooLarge) {
+                refuse(Error::PayloadTooLarge)
+            } else {
+                bad()
+            });
         }
         Ok(Self {
             v: 1,

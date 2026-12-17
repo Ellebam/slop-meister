@@ -137,7 +137,10 @@ pub(super) fn wait(
             .unwrap_or_else(|| home.join(".claude"))
             .join("projects")
     };
-    let re = regex::Regex::new(r"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$").unwrap();
+    static JSONL_UUID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$").unwrap()
+    });
+    let re = &*JSONL_UUID;
     loop {
         let live = workspace::occupants(ws)?;
         if live.len() > 1 {

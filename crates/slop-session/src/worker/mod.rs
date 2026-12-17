@@ -29,8 +29,7 @@ mod reminder;
 mod watch;
 use clap::ArgMatches;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use slop_core::api::envelope::Operation;
+use slop_core::api::{envelope::Operation, hex};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -136,7 +135,7 @@ fn row(ws: &str, repo: &str, a: &Value, t: u64) -> Value {
     };
     json!({"workspace":ws,"repo":repo,"tool":tool,"orcaSessionId":text(&a["orcaSessionId"]),"live":a["hasLivePty"]==true,
         "interrupted":a["interrupted"]!=false,"state":state,"stateMinutes":stamp(&a["updatedAt"],t).map(|s|(t-s)/MINUTE),"wait":wait,"waitAt":wait_at,
-        "last":last,"responseAt":done,"response":(!last.is_empty()).then(||hex(Sha256::digest(last.as_bytes()).as_slice()))})
+        "last":last,"responseAt":done,"response":(!last.is_empty()).then(||hex::sha256(last.as_bytes()))})
 }
 
 pub(crate) fn local(paths: &[&str]) -> Result<Value, String> {
@@ -305,15 +304,6 @@ pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<Value,
         _ => Err("invalid worker command".into()),
     }
 }
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        write!(s, "{b:02x}").unwrap();
-    }
-    s
-}
-
 #[cfg(test)]
 mod tests;
 

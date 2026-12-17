@@ -7,7 +7,13 @@ use hyper::{Request, body::Incoming};
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{env, path::PathBuf};
+use slop_core::api::hex;
+use std::{env, path::PathBuf, sync::LazyLock};
+
+static BOT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[a-zA-Z][a-zA-Z0-9_-]{0,63}$").unwrap());
+static PROJECT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9._-]{0,63}$").unwrap());
 
 pub(super) struct Config {
     pub nodes: Vec<String>,
@@ -78,10 +84,8 @@ impl Config {
         }
         let colours = table("IKARUS_COLOURS")?;
         let oversees = table("IKARUS_OVERSEES")?;
-        let bot = Regex::new("^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")?;
-        let project = Regex::new("^[a-z0-9][a-z0-9._-]{0,63}$")?;
         for (k, v) in colours.as_object().into_iter().flatten() {
-            if !bot.is_match(k)
+            if !BOT.is_match(k)
                 || k != &k.to_ascii_lowercase()
                 || v.as_u64().is_none_or(|i| i >= 11)
             {
@@ -90,12 +94,12 @@ impl Config {
         }
         for (k, v) in oversees.as_object().into_iter().flatten() {
             let rows = v.as_array().ok_or("projects")?;
-            if !bot.is_match(k)
+            if !BOT.is_match(k)
                 || !(2..=20).contains(&rows.len())
                 || rows
                     .iter()
                     .enumerate()
-                    .any(|(i, x)| !project.is_match(text(x)) || rows[..i].contains(x))
+                    .any(|(i, x)| !PROJECT.is_match(text(x)) || rows[..i].contains(x))
             {
                 return Err("projects".into());
             }
@@ -138,7 +142,7 @@ impl Config {
             hash.update(asset.name);
             hash.update(asset.digest)
         }
-        let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let digest = hex::encode(&hash.finalize());
         let base = format!("./v/{}/", &digest[..12]);
         let html = WEB
             .iter()

@@ -1,6 +1,19 @@
 use crate::{Result, candidate::oid, lock::Session, ship};
 use regex::Regex;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
+
+static GITHUB: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:git@github\.com:|https://github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$",
+    )
+    .unwrap()
+});
+static REVIEW_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^Independent review: (?:PASS|PENDING|N/A) - .+$").unwrap());
+static REVIEW_TRACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?im)^[^A-Za-z\n]*independent\W+review\b").unwrap());
+static FOLLOWS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Follows #[0-9]+$").unwrap());
 
 pub struct Request {
     repo: String,
@@ -19,17 +32,16 @@ impl Request {
         notes: bool,
     ) -> Result<Self> {
         let saved = &s.launch.ship_target;
-        let github=Regex::new(r"^(?:git@github\.com:|https://github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$").unwrap();
-        let repo = github
+        let repo = GITHUB
             .captures(&saved.remote)
             .ok_or("PR needs a saved GitHub origin")?[1]
             .to_owned();
         if branch != saved.branch || title.trim().is_empty() {
             return Err("invalid PR title or push branch".into());
         }
-        let lines = Regex::new(r"(?m)^Independent review: (?:PASS|PENDING|N/A) - .+$").unwrap();
-        let trace = Regex::new(r"(?im)^[^A-Za-z\n]*independent\W+review\b").unwrap();
-        if notes && trace.is_match(body) || !notes && lines.find_iter(body).count() != 1 {
+        if notes && REVIEW_TRACE.is_match(body)
+            || !notes && REVIEW_LINE.find_iter(body).count() != 1
+        {
             return Err("invalid independent review line".into());
         }
         let identity = ship::output(ship::child(s.repo(), "gh")?.args([
@@ -101,8 +113,7 @@ impl Request {
             }
         }
         if let Some((_, n, previous)) = last {
-            let follows = Regex::new(r"(?m)^Follows #[0-9]+$").unwrap();
-            if !follows
+            if !FOLLOWS
                 .find_iter(&self.body)
                 .map(|m| m.as_str())
                 .eq([format!("Follows #{n}")])

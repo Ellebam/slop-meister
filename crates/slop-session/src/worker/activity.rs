@@ -2,7 +2,7 @@ use regex::Regex;
 use rustix::fs::OFlags;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use slop_core::api::process;
+use slop_core::api::{hex, process};
 use std::os::unix::{
     ffi::OsStrExt,
     fs::{MetadataExt, OpenOptionsExt},
@@ -12,8 +12,16 @@ use std::{
     io::{self, Read},
     path::{Component, Path, PathBuf},
     process::Command,
+    sync::LazyLock,
     time::Duration,
 };
+
+static OWNER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(host:[a-z0-9][a-z0-9-]*|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|run:run_[a-zA-Z0-9_-]+)$",
+    )
+    .unwrap()
+});
 
 const MAX_FILES: usize = 50000;
 fn own(m: &fs::Metadata) -> bool {
@@ -56,12 +64,7 @@ pub(crate) fn owner(head: &str) -> Option<&str> {
     let [address] = owners.as_slice() else {
         return None;
     };
-    Regex::new(
-        r"^(host:[a-z0-9][a-z0-9-]*|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|run:run_[a-zA-Z0-9_-]+)$",
-    )
-    .unwrap()
-    .is_match(address)
-    .then_some(*address)
+    OWNER.is_match(address).then_some(*address)
 }
 
 fn git(ws: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
@@ -285,7 +288,7 @@ pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
             .any(|reason| !reason.eq_ignore_ascii_case("none"))
     });
     Ok(
-        json!({"notesAt":notes_at,"workAt":(a.work>0).then_some(a.work),"removed":super::hex(a.digest.finalize().as_slice()),
+        json!({"notesAt":notes_at,"workAt":(a.work>0).then_some(a.work),"removed":hex::encode(&a.digest.finalize()),
         "owner":text.as_deref().and_then(owner),"waiting":waiting}),
     )
 }

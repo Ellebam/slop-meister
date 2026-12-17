@@ -289,6 +289,47 @@ fn notes_and_read_only_tools() {
     a.note("index.md", "[[other#Absent]]\n");
     a.expect(&["lint"], 1);
     a.expect(&["lint", "--area", "../other"], 2);
+    // Verify fast-path link resolution preserves exact filesystem and sorted-order semantics.
+    fs::create_dir_all(a.root().join("sub")).unwrap();
+    a.note(
+        "sub/child.md",
+        "[ok](../other#sample-topic)\n[[OTHER#Sample topic]]\n",
+    );
+    a.note("index.md", "[[other#Sample topic]]\n");
+    a.run(&["lint"]);
+    for broken in [
+        "[x](missing/../other.md)\n",
+        "[x](other.md/)\n",
+        "[x](other.md/.)\n",
+        "[x](./other.md) [x](./other.md/)\n",
+        "[[../../etc/passwd]]\n",
+    ] {
+        a.note("index.md", broken);
+        a.expect(&["lint"], 1);
+    }
+    std::os::unix::fs::symlink(a.root().join("other.md"), a.root().join("alias.md")).unwrap();
+    a.note("index.md", "[x](alias.md) [x](alias.md/)\n");
+    a.expect(&["lint"], 1);
+    fs::remove_file(a.root().join("alias.md")).unwrap();
+    fs::create_dir_all(a.root().join("nest/deep")).unwrap();
+    std::os::unix::fs::symlink(a.root().join("nest/deep"), a.root().join("ln")).unwrap();
+    a.note("b.md", "# Root B\n");
+    a.note("index.md", "[x](ln/../b.md)\n");
+    a.expect(&["lint"], 1);
+    fs::remove_file(a.root().join("ln")).unwrap();
+    fs::create_dir_all(a.root().join("a")).unwrap();
+    fs::create_dir_all(a.root().join("z")).unwrap();
+    a.note("a/foo.md", "# Real\n");
+    a.note("z/foo", "plain\n");
+    a.note("index.md", "[[foo#Absent]]\n");
+    a.expect(&["lint"], 1);
+    a.note("index.md", "[[other#Sample topic]]\n");
+    a.run(&["lint"]);
+    std::os::unix::fs::symlink(a.root().join("other.md"), a.root().join("copy.md")).unwrap();
+    a.note("copy (1).md", "# Dup\n");
+    a.expect(&["lint"], 1);
+    fs::remove_file(a.root().join("copy (1).md")).unwrap();
+    fs::remove_file(a.root().join("copy.md")).unwrap();
     fs::create_dir(a.root().join("To-Do")).unwrap();
     let tasks = "## Active\n- [ ] pending 📅 2020-01-01\n- [x] complete\n  detail\n## Done\n";
     a.note("To-Do/demo.md", tasks);

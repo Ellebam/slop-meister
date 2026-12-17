@@ -2,6 +2,14 @@ use super::*;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
+use std::sync::LazyLock;
+
+static HOST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5})?$").unwrap()
+});
+static TABS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^### Open tabs\n(?:- .*\n?)*").unwrap());
+static TOKENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[^\s<>"']+"#).unwrap());
 const FIELD: &str = "BROWSER_FIELD_REFUSED";
 const STEP: &str = "BROWSER_STEP_REFUSED";
 const UNRESOLVED: &str = "BROWSER_CREDENTIAL_UNRESOLVED";
@@ -16,10 +24,7 @@ pub(super) fn address(raw: &str) -> Result<(&str, &str)> {
     let base = raw.split('?').next().unwrap();
     let rest = base.strip_prefix("https://").ok_or(URL)?;
     let host = rest.split('/').next().ok_or(URL)?;
-    if !Regex::new(r"^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5})?$")
-        .unwrap()
-        .is_match(host)
-    {
+    if !HOST.is_match(host) {
         return Err(URL);
     }
     let (origin, path) = base.split_at(8 + host.len());
@@ -27,10 +32,8 @@ pub(super) fn address(raw: &str) -> Result<(&str, &str)> {
 }
 
 pub(super) fn redact(out: &str) -> String {
-    let tabs = Regex::new(r"(?m)^### Open tabs\n(?:- .*\n?)*").unwrap();
-    let tokens = Regex::new(r#"[^\s<>"']+"#).unwrap();
-    tokens
-        .replace_all(&tabs.replace_all(out, ""), |caps: &regex::Captures<'_>| {
+    TOKENS
+        .replace_all(&TABS.replace_all(out, ""), |caps: &regex::Captures<'_>| {
             let token = &caps[0];
             let tail = token.find(['?', '#']).filter(|i| {
                 token[*i..].contains('=') || token.starts_with('/') || token[..*i].contains("://")

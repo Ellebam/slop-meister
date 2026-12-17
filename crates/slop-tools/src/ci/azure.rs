@@ -58,8 +58,9 @@ impl Context {
             .filter(|s| s["result"] == "failed")
             .map(|s| text(&s["identifier"]))
             .collect::<Result<Vec<_>>>()?;
-        let valid = Regex::new("^[A-Za-z_][A-Za-z_0-9]*$").unwrap();
-        if names.is_empty() || names.iter().any(|n| !valid.is_match(n)) {
+        static VALID: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new("^[A-Za-z_][A-Za-z_0-9]*$").unwrap());
+        if names.is_empty() || names.iter().any(|n| !VALID.is_match(n)) {
             return Err("invalid or missing retryable stage");
         }
         for name in names {
@@ -87,10 +88,9 @@ impl Context {
                 && p["lastMergeCommit"]["commitId"] == r["sourceVersion"]
         };
         let key = format!("repositoryId={}", text(&repo["id"])?);
-        if let Some(id) = Regex::new("^refs/pull/([0-9]+)/merge$")
-            .unwrap()
-            .captures(branch)
-        {
+        static PULL: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new("^refs/pull/([0-9]+)/merge$").unwrap());
+        if let Some(id) = PULL.captures(branch) {
             let pr = self.az(
                 "git",
                 "pullRequests",

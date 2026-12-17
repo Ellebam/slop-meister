@@ -34,9 +34,11 @@ impl Context {
             }
             return Ok(first);
         }
-        let pattern =
+        static PATTERN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
             Regex::new(r"FAILED ([A-Za-z0-9_./-]+(?:::[A-Za-z0-9_]+)+(?:\[[A-Za-z0-9_.-]+\])?)")
-                .unwrap();
+                .unwrap()
+        });
+        let pattern = &*PATTERN;
         for j in self.pages(&format!("{}/attempts/1/jobs", run.prefix), Some("jobs"))? {
             if !matches!(j["conclusion"].as_str(), Some("failure" | "timed_out")) {
                 continue;

@@ -25,8 +25,7 @@ pub const COMMANDS: &[&[slop_core::Command]] = &[
     receipt::COMMANDS,
 ];
 
-use sha2::{Digest, Sha256};
-use slop_core::api::paths::Paths;
+use slop_core::api::{hex, paths::Paths, validate};
 use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, String>;
 
@@ -37,10 +36,7 @@ fn home() -> Result<Paths> {
     .map_err(|e| e.to_string())
 }
 fn digest(data: impl AsRef<[u8]>) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::sha256(data)
 }
 fn read(path: &Path, private: bool) -> Result<String> {
     use rustix::fs::OFlags;
@@ -110,11 +106,7 @@ fn timestamp(d: toml::value::Datetime) -> Result<i64> {
         - i64::from(minutes) * 60)
 }
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    validate::is_word(id, 128)
 }
 fn arg<'a>(args: &'a clap::ArgMatches, name: &str) -> Option<&'a str> {
     args.try_get_one::<String>(name)

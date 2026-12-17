@@ -26,9 +26,8 @@ fn joining_preserves_peer_and_nudge_and_refuses_owner_change() {
 }
 
 use crate::{clients::orca, workspace::private};
-use regex::Regex;
 use serde_json::{Value, json};
-use slop_core::api::{lock::Lock, state};
+use slop_core::api::{lock::Lock, state, validate};
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},
@@ -38,19 +37,13 @@ use std::{
 pub fn owner(run: &str) -> Result<Value, String> {
     let selector = run
         .strip_prefix("bot:")
-        .filter(|s| {
-            Regex::new("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
-                .unwrap()
-                .is_match(s)
-        })
+        .filter(|s| validate::is_ident(s, 64))
         .ok_or("manager requires a local bot")?;
     let handle = std::env::var("ORCA_AGENT_SESSION_ID").map_err(|_| "missing manager chat")?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let bots = Path::new(&std::env::var_os("HOME").ok_or("missing HOME")?).join(".orca/bots");
     let record = cwd.join("bot.json");
-    if !Regex::new("^[a-zA-Z0-9_-]{1,128}$")
-        .unwrap()
-        .is_match(&handle)
+    if !validate::is_word(&handle, 128)
         || cwd.parent() != Some(&bots)
         || !record.symlink_metadata().is_ok_and(|m| {
             m.is_file() && m.uid() == rustix::process::getuid().as_raw() && m.len() <= 65536
@@ -111,12 +104,9 @@ pub fn join(directory: &Path, owner: &Value, member: &Value) -> Result<(), Strin
         || ws.len() > 4096
         || ws.chars().any(char::is_control)
         || ws[1..].split('/').any(|s| matches!(s, "" | "." | ".."))
-        || !member["session"].as_str().is_some_and(|s| {
-            s.is_empty()
-                || Regex::new("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
-                    .unwrap()
-                    .is_match(s)
-        })
+        || !member["session"]
+            .as_str()
+            .is_some_and(|s| s.is_empty() || validate::is_uuid_lower(s))
         || !member["nudged"].is_u64()
         || !member["since"].is_u64()
     {

@@ -26,7 +26,7 @@ pub static WEB: &[Asset] = include!(concat!(env!("OUT_DIR"), "/web.rs"));
 
 #[test]
 fn web_assets_are_self_contained() {
-    use sha2::{Digest, Sha256};
+    use slop_core::api::hex;
     use std::io::Read;
     let module = WEB
         .iter()
@@ -43,12 +43,6 @@ fn web_assets_are_self_contained() {
             .read_to_end(&mut bytes)
             .unwrap();
         assert_eq!(bytes, asset.raw);
-        assert_eq!(
-            asset.digest,
-            Sha256::digest(asset.raw)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        );
+        assert_eq!(asset.digest, hex::sha256(asset.raw));
     }
 }

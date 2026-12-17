@@ -1,6 +1,9 @@
 use crate::paths;
+use rustix::fs::OFlags;
 use serde::{Serialize, de::DeserializeOwned};
+use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use tempfile::NamedTempFile;
 
@@ -13,11 +16,27 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
 }
 
 pub fn save(path: &Path, state: &impl Serialize) -> io::Result<()> {
-    match path.symlink_metadata() {
-        Ok(_) => {
-            paths::read(path, LIMIT, true)?;
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
+    match OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(path)
+    {
+        Ok(file) => {
+            paths::check_file(&file, 0o077)?;
+            if file.metadata()?.len() > LIMIT {
+                return Err(ErrorKind::FileTooLarge.into());
+            }
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            // Reject dangling symlinks rather than replacing them silently.
+            if path.symlink_metadata().is_ok() {
+                return Err(io::Error::new(
+                    ErrorKind::PermissionDenied,
+                    "unsafe file owner, type or mode",
+                ));
+            }
+        }
         Err(e) => return Err(e),
     }
     let bytes = serde_json::to_vec(state)
