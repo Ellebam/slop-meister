@@ -16,6 +16,7 @@ use std::{
 
 pub(super) fn records(home: &Path) -> PathBuf {
     std::env::var_os("PLOT_SESSION_STATE_DIR")
+        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".slopmeister/checkout/tmp/plot-session"))
 }
@@ -174,6 +175,7 @@ pub(crate) fn start(
     kickoff: &str,
     claim: Option<&Claim>,
     policy: super::Policy,
+    branches: Option<std::collections::BTreeSet<String>>,
 ) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let ws = Path::new(s["worktree"].as_str().ok_or("missing workspace")?);
@@ -215,6 +217,10 @@ pub(crate) fn start(
             claim.pending(ws, &o.plot, &file("md"))?;
         }
         start = json!({"workspace":ws,"task":o.name,"session":session,"tool":o.tool(),"kickoff_sha256":workspace::hash(kickoff.as_bytes()),"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()});
+        if let Some(branches) = branches {
+            start["tier"] =
+                crate::launch::tier::entry(o, &settings.roles["worker"], branches, &file("tier"));
+        }
         state::save(&pending, &start).map_err(|_| "cannot save pending launch")?;
         let created = orca(&[
             "terminal",
@@ -258,6 +264,9 @@ pub(crate) fn start(
     }
     let path = self::identity(ws)?;
     state::save(&path, &identity).map_err(|_| "cannot publish confirmed identity")?;
+    if let Some(entry) = start.get("tier") {
+        crate::launch::tier::save(&file("tier"), entry, &settings.roles["worker"])?;
+    }
     if let Some(claim) = claim {
         claim.confirm(ws, &proof)?;
     }

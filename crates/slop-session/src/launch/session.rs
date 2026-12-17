@@ -26,6 +26,13 @@ pub(crate) fn prepare(
 ) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let paths = workspace::home()?;
+    let launching =
+        dispatcher.is_none() && !o.has("reload") && !o.has("confirm") && !o.has("abandon");
+    let mut overrides = if launching && !o.has("redispatch") {
+        Some(super::models::load(&home, o.tool())?)
+    } else {
+        None
+    };
     let mut pin = Pin::select(None)?;
     let dist = render(&paths, &pin.release).map_err(|e| format!("workspace render failed: {e}"))?;
     let plot_root = dist.join("plots");
@@ -68,11 +75,6 @@ pub(crate) fn prepare(
     if o.has("note") && target["tasks"].as_str() != Some("vault") {
         return Err("note requires vault tasks".into());
     }
-    if o.get("tier") == Some("light")
-        && target.get("light_tier").and_then(|v| v.as_str()) != Some("on")
-    {
-        return Err("light tier unavailable".into());
-    }
     let reuse = ["redispatch", "confirm", "reload", "abandon"]
         .iter()
         .any(|key| o.has(key));
@@ -109,7 +111,12 @@ pub(crate) fn prepare(
         None
     };
     let mut restored = super::recovery::restore(o, prior.as_ref())?;
-    let settings = settings(&mut restored, &ws, prior.as_ref())?;
+    if launching && o.has("redispatch") {
+        overrides = Some(super::models::load(&home, restored.tool())?);
+    }
+    let light_allowed = target.get("light_tier").and_then(|v| v.as_str()) == Some("on");
+    let (settings, record) =
+        settings(&mut restored, &ws, prior.as_ref(), light_allowed, overrides)?;
     let o = &restored;
     let plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
     if let Some(prior) = prior.as_ref().filter(|v| v["repositories"].is_array()) {
@@ -218,6 +225,10 @@ pub(crate) fn prepare(
         }
         saved["native"] = json!(o.native);
         state = saved;
+    }
+    // Keep the original policy lock and its review binding when replacing only the worker.
+    if record && o.has("redispatch") {
+        state["worker"] = json!(settings.roles["worker"]);
     }
     if let Some(session) = o.get("resume") {
         crate::account::check_resume(&ws, session)?;
@@ -337,6 +348,7 @@ pub(crate) fn prepare(
     if o.has("reload") {
         return workspace::reload(&ws, &state, &delivery);
     }
+    let branches = record.then(|| plan.branches());
     for companion in plan.companions {
         delivery.attach(&ws, &mut state, companion)?;
     }
@@ -357,7 +369,15 @@ pub(crate) fn prepare(
     if let Some((name, open)) = dispatcher {
         return crate::dispatch::start(o, &state, &settings, name, open);
     }
-    let result = clients::start(o, &state, &settings, &kickoff, claim.as_ref(), policy)?;
+    let result = clients::start(
+        o,
+        &state,
+        &settings,
+        &kickoff,
+        claim.as_ref(),
+        policy,
+        branches,
+    )?;
     if let Some(session) = o.get("resume") {
         crate::account::delivered(&ws, session)?;
     }

@@ -1,0 +1,93 @@
+use super::Options;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use slop_core::api::state;
+use slop_spine::profile::Choice;
+use std::{collections::BTreeSet, io::Write, path::Path};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    tier: String,
+    kind: String,
+    reason: String,
+    model: String,
+    branches: BTreeSet<String>,
+}
+
+fn redact(text: &str) -> String {
+    use regex::Regex;
+    let credentials = Regex::new(concat!(
+        r"(?i)\b(?:gh[pousr]_[a-z0-9]{36,}|github_pat_\w{22,}|sk-[\w-]{16,}|",
+        r"(?:secret|notion)_[\w-]{12,}|AKIA[A-Z0-9]{16}|xox[abprs]-[\w-]{10,}|",
+        r"AIza[\w-]{35}|glpat-[\w-]{20,}|op://\S+|Bearer\s+[\w.-]{16,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)",
+    ))
+    .unwrap();
+    let assignment = Regex::new(concat!(
+        r#"(?i)((?:token|secret|password|passwd|passphrase|api[_-]?key|credentials?|auth|--user)["']?\s*[:=]\s*|"#,
+        r#"--[\w-]*(?:token|secret|password|auth|user|key)\s+)(?:"[^"]*"|'[^']*'|[^\s]+)"#
+    )).unwrap();
+    let userinfo = Regex::new(r"://[^\s/@]+@").unwrap();
+    let text = userinfo.replace_all(text, "://[REDACTED]@");
+    assignment
+        .replace_all(
+            &credentials.replace_all(&text, "[REDACTED]"),
+            "${1}[REDACTED]",
+        )
+        .into_owned()
+}
+
+pub(crate) fn entry(
+    o: &Options,
+    worker: &Choice,
+    branches: BTreeSet<String>,
+    path: &Path,
+) -> Value {
+    let earlier = if o.has("redispatch") {
+        state::load::<Record>(path).ok()
+    } else {
+        None
+    };
+    let mut record = earlier.unwrap_or_else(|| Record {
+        tier: String::new(),
+        kind: o.get("kind").unwrap_or_default().into(),
+        reason: String::new(),
+        model: String::new(),
+        branches,
+    });
+    record.tier.clone_from(&worker.tier);
+    record.model.clone_from(&worker.model);
+    if let [_, reason] = o.all("tier") {
+        record.reason = redact(reason.trim());
+    }
+    json!(record)
+}
+
+pub(crate) fn save(path: &Path, entry: &Value, worker: &Choice) -> Result<(), String> {
+    let record: Record =
+        serde_json::from_value(entry.clone()).map_err(|_| "invalid pending tier")?;
+    if record.model != worker.model || record.tier != worker.tier {
+        return Err("pending tier disagrees with worker".into());
+    }
+    // Replace even a planted link without ever opening the old path for writing.
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    writeln!(
+        file,
+        "{}",
+        serde_json::to_string(&record).map_err(|e| e.to_string())?
+    )
+    .map_err(|e| e.to_string())?;
+    file.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
+fn credential_in_override_reason_is_not_persisted() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    assert_eq!(
+        redact(&format!("token {token} failed")),
+        "token [REDACTED] failed"
+    );
+    assert_eq!(redact("password='two words'"), "password=[REDACTED]");
+}

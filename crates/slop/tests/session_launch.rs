@@ -108,6 +108,7 @@ fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
         return json.loads(p.stdout)
     reply=run('launch',str(repo),'slopmeister',name,'--redispatch','--tool','codex','--model','fixture-model','--confirm-timeout','2')
     assert reply['ok'] and reply['result']['confirmed'],reply
+    assert not (world.state/(name+'.tier')).exists()
     result=run('workspace','check','--verify-only',str(ws))
     assert result['result']=={'worktree':str(ws),'task':name,'verified':True},result
     rules=ws/'AGENTS.md'
@@ -397,6 +398,72 @@ print(json.dumps(reply))
     assert count()==before+1 and (world.state/'claimed').read_text().splitlines()==['claimed']
     roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
     assert sum(worker['workspace']==str(ws) for worker in roster['workers'])==1
+"###,
+    );
+}
+
+#[test]
+fn paused_launch_and_delivered_tiers() {
+    run_session(
+        r###"
+    world.state.mkdir()
+    data=home/'.local/share/slop'
+    release=Path('releases')/hashlib.sha256(b'pinned').hexdigest()
+    executable(data/release/'slop','pinned').chmod(0o755)
+    (data/'current').symlink_to(release)
+    env={k:v for k,v in world.env.items() if not k.startswith('GIT_') and k!='PLOT_SESSION_NO_LAUNCH'}
+    env['PATH']=str(home/'.local/bin')+':'+env['PATH']
+    def run(*args, tool='codex'):
+        p=subprocess.run([sys.argv[1],'--json','launch',str(repo),'slopmeister',name,'--tool',tool,
+                          '--confirm-timeout','2',*args],env=env,cwd=home,input='Mode: freeform\n\nCheck it.',
+                         capture_output=True,text=True,timeout=15)
+        return json.loads(p.stdout)
+    config=home/'.config/slopmeister/models.toml'
+    config.parent.mkdir(parents=True,exist_ok=True)
+    record=world.state/(name+'.tier')
+    end='until=2099-01-01T00:00:00Z'
+    for tool in ('claude','agy','codex'):
+        config.write_text(f"[pause.{tool}]\nreason='quota'\n{end}")
+        for flags in [(),('--preflight',)]:
+            reply=run(*flags,tool=tool)
+            assert not reply['ok'] and tool+' is paused until' in reply['error'] and 'quota' in reply['error'],reply
+        assert not ws.exists() and not record.exists() and not (world.state/'calls').exists()
+    pause=config.read_text()
+    config.write_text(pause.replace('2099','2000'))
+    assert run('--preflight','--kind','routine')['result']['worker']['tier']=='light'
+    assert 'light tier unavailable' in run('--preflight','--kind','review','--tier','light','why')['error']
+    assert 'printable reason' in run('--preflight','--tier','default',' ')['error']
+    override="[light.codex]\nmodel='fixture-model'\neffort='medium'\n"+end
+    config.write_text(override)
+    choice=run('--preflight','--kind','routine')['result']['worker']
+    assert choice==dict(tier='light',model='fixture-model',effort='medium',tool='codex'),choice
+    assert run('--preflight','--model','alias')['result']['worker']['model']=='alias'
+    import tomllib
+    tiers=tomllib.loads(Path('assets/spine.toml').read_text())['tier']
+    for tool in ('claude','codex'):
+        model=tiers['light'][tool]['model']
+        assert run('--preflight','--model',model)['result']['worker']==choice
+    assert not record.exists()
+    second=target(root/'companion')
+    other=home/'other'
+    other.write_text('preserve')
+    record.symlink_to(other)
+    reply=run('--kind','routine','--repository',str(second),'--push-branch',str(second),'feature')
+    assert not record.is_symlink() and other.read_text()=='preserve',reply
+    assert reply['ok'] and reply['result']['confirmed'],reply
+    expected=dict(tier='light',kind='routine',reason='',model='fixture-model',branches=['feature',name])
+    assert record.stat().st_mode&0o777==0o600 and record.read_bytes().endswith(b'\n')
+    assert json.loads(record.read_text())==expected
+    config.write_text(pause)
+    assert 'paused' in run('--redispatch')['error'] and (world.state/'live').exists()
+    record.unlink()
+    assert run('--confirm')['ok'] and json.loads(record.read_text())==expected
+    config.write_text(override.replace('light','default'))
+    promoted=run('--redispatch','--tier','default','  needs judgment  ')
+    assert promoted['ok'],promoted
+    assert json.loads(record.read_text())==dict(expected,tier='default',reason='needs judgment')
+    config.unlink()
+    assert run('--redispatch','--preflight')['result']['worker']['tier']=='default'
 "###,
     );
 }

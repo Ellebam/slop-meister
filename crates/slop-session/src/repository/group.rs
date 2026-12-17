@@ -58,6 +58,13 @@ pub(crate) struct Member {
     roots: Vec<String>,
     push: String,
 }
+impl Plan {
+    pub(crate) fn branches(&self) -> BTreeSet<String> {
+        std::iter::once(self.push.clone())
+            .chain(self.companions.iter().map(|m| m.push.clone()))
+            .collect()
+    }
+}
 impl Member {
     fn new(ws: &Path, repo: PathBuf, name: &str, branch: &str) -> Result<Self, String> {
         let base = repo

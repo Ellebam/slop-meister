@@ -198,6 +198,16 @@ impl Options {
         {
             return Err("expected default or light tier".into());
         }
+        if let [_, reason] = self.all("tier") {
+            let reason = reason.trim();
+            if !models::printable(reason) || reason.starts_with('-') || reason.chars().count() > 200
+            {
+                return Err("--tier needs one printable reason of at most 200 characters".into());
+            }
+        }
+        if self.has("redispatch") && (self.has("kind") || self.get("tier") == Some("light")) {
+            return Err("redispatch only supports --tier default <reason>".into());
+        }
         self.wait()?;
         self.native_effort().map(|_| ())
     }
@@ -219,7 +229,7 @@ impl Options {
             .filter(|s| (1..=3600).contains(s))
             .ok_or_else(|| "confirmation wait must be 1 to 3600 seconds".into())
     }
-    pub fn profile(&self) -> Result<slop_spine::profile::Resolved, String> {
+    fn profile(&self, light_allowed: bool) -> Result<slop_spine::profile::Resolved, String> {
         use slop_spine::profile::{Request, load};
         let mut request = Request::new(&self.plot);
         request.kind = self.get("kind").unwrap_or("planning");
@@ -238,7 +248,19 @@ impl Options {
             };
             sets.push_str(&format!("{k}={value}\n"));
         }
-        if let Some(tier) = self.get("tier") {
+        let default_only = !light_allowed
+            || self.tool() == "agy"
+            || self.has("proof-for")
+            || self.has("weekly-update")
+            || self.has("weekly-housekeeping")
+            || matches!(self.get("kind"), Some("review" | "testing"));
+        if default_only && self.get("tier") == Some("light") {
+            return Err("light tier unavailable".into());
+        }
+        if let Some(tier) = self
+            .get("tier")
+            .or((default_only && self.has("kind")).then_some("default"))
+        {
             sets.push_str(&format!("worker.tier={tier:?}\n"));
         }
         if self.tool() == "opencode"
@@ -263,8 +285,10 @@ impl Options {
 }
 
 pub(crate) mod input;
+mod models;
 mod recovery;
 mod session;
+pub(crate) mod tier;
 pub(crate) use session::{execute, prepare};
 pub(crate) fn run(
     args: &[&str],
