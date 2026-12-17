@@ -3,7 +3,7 @@ use crate::workspace;
 use serde_json::Value;
 use slop_core::api::config::Config;
 use slop_spine::{
-    profile::Resolved,
+    profile::{Choice, Resolved},
     ship::{child, output},
 };
 use std::{
@@ -153,36 +153,71 @@ impl Options {
     }
 }
 
+pub(crate) fn saved_worker(
+    o: &Options,
+    saved: &Resolved,
+    worker: &Value,
+) -> Result<Choice, String> {
+    let choice: Choice =
+        serde_json::from_value(worker.clone()).map_err(|_| "invalid saved worker")?;
+    if choice.tool != o.tool()
+        || !super::models::printable(&choice.model)
+        || !super::models::printable(&choice.effort)
+        || !saved
+            .tier
+            .get(&choice.tier)
+            .is_some_and(|t| t.contains_key(o.tool()))
+    {
+        return Err("invalid saved worker".into());
+    }
+    Ok(choice)
+}
+
 pub(super) fn settings(
     o: &mut Options,
     ws: &Path,
     prior: Option<&Value>,
-) -> Result<Resolved, String> {
+    light_allowed: bool,
+    overrides: Option<super::models::Overrides>,
+) -> Result<(Resolved, bool), String> {
     let effort = o.native_effort()?.map(|(i, value)| {
         o.native.drain(i..i + 2);
         value
     });
-    if let Some(row) = prior
-        && row.get("release").is_some()
-    {
-        if ["profile", "set", "tier", "kind"].iter().any(|k| o.has(k)) {
+    let pinned = prior.filter(|row| row.get("release").is_some());
+    let mut resolved = if let Some(row) = pinned {
+        if ["profile", "set", "kind"].iter().any(|k| o.has(k))
+            || (o.has("tier") && !o.has("redispatch"))
+        {
             return Err("cannot change the pinned spine profile".into());
         }
         let text = fs::read_to_string(workspace::location(ws)?.join("spine.lock.toml"))
             .map_err(|_| "missing pinned profile")?;
-        let saved: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
+        let mut saved: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
+        if let Some(worker) = row.get("worker") {
+            let choice = saved_worker(o, &saved, worker)?;
+            saved.roles.insert("worker".into(), choice);
+        }
         if saved.plot != o.plot
             || saved.roles.get("worker").is_none_or(|r| {
                 r.tool != o.tool()
                     || o.get("model").is_some_and(|m| m != r.model)
-                    || effort.is_some_and(|e| e != r.effort)
+                    || effort.as_ref().is_some_and(|e| *e != r.effort)
             })
         {
             return Err("pinned worker mismatch".into());
         }
-        return Ok(saved);
-    }
-    let mut resolved = o.profile()?;
+        saved
+    } else {
+        o.profile(light_allowed)?
+    };
+    let record = if let Some(models) = overrides
+        && o.tool() != "opencode"
+    {
+        models.select(o, &mut resolved, pinned.is_some())?
+    } else {
+        false
+    };
     if let Some(value) = effort {
         resolved
             .roles
@@ -190,7 +225,7 @@ pub(super) fn settings(
             .ok_or("missing worker")?
             .effort = value;
     }
-    Ok(resolved)
+    Ok((resolved, record))
 }
 
 pub(super) fn mode(o: &Options, prior: Option<&Value>) -> Result<bool, String> {

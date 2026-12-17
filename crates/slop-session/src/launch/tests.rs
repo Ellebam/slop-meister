@@ -61,6 +61,21 @@ fn launch_preflight_and_installed_replay() {
             String::from_utf8_lossy(&out.stderr)
         );
     };
+    let config = home.join(".config/slopmeister");
+    fs::create_dir_all(&config).unwrap();
+    let file = config.join("models.toml");
+    fs::write(
+        &file,
+        "[pause.codex]\nreason='weekly limit'\nuntil=2099-01-01T12:00:00+01:00",
+    )
+    .unwrap();
+    run("paused");
+    assert!(!ws.exists());
+    fs::write(
+        file,
+        "[pause.claude]\nreason='quota'\nuntil=2099-01-01T00:00:00Z",
+    )
+    .unwrap();
     run("preflight");
     assert!(!ws.exists());
     run("launch");
@@ -118,7 +133,7 @@ fn inside_guest() {
         return;
     }
     let mut flags = BTreeMap::from([("directory".into(), vec![])]);
-    if mode == "preflight" {
+    if matches!(mode.as_str(), "preflight" | "paused") {
         flags.insert("preflight".into(), vec![]);
     }
     let options = Options {
@@ -140,9 +155,33 @@ fn inside_guest() {
         None,
         None,
     );
-    if mode == "preflight" {
+    if mode == "paused" {
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("codex is paused until 2099-01-01T12:00:00+01:00")
+                && error.contains("weekly limit"),
+            "{error}"
+        );
+    } else if mode == "preflight" {
         assert_eq!(result.unwrap()["preflight"], true);
     } else {
         assert!(result.unwrap_err().contains("Orca"));
+    }
+}
+
+#[test]
+fn expiry_is_exclusive_and_invalid_entries_block_other_tools() {
+    use time::OffsetDateTime;
+    let end = OffsetDateTime::from_unix_timestamp(0).unwrap();
+    let pause = "[pause.claude]\nreason='quota'\nuntil=1970-01-01T01:00:00+01:00";
+    assert!(models::parse(pause, "claude", end).is_ok());
+    assert!(models::parse(pause, "claude", end - time::Duration::SECOND).is_err());
+    for invalid in [
+        format!("{pause}\nextra=1"),
+        pause.replace("+01:00", ""),
+        pause.replace("quota", " "),
+        pause.replace("claude", "unknown"),
+    ] {
+        assert!(models::parse(&invalid, "codex", end).is_err(), "{invalid}");
     }
 }
