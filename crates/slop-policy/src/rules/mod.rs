@@ -76,11 +76,24 @@ pub struct Policy {
     pub self_release: Rule,
 }
 
+fn bot_guard(prefix: &str) -> bool {
+    matches!(prefix, "* bot item set --ask*" | "* bot item set * --ask*")
+}
+
 impl Policy {
+    // These are complete globs, not command prefixes for the general clients.
+    pub fn bot_guards(&self) -> impl Iterator<Item = &str> {
+        self.command
+            .iter()
+            .flat_map(Rule::prefixes)
+            .filter(|p| bot_guard(p))
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = (&str, &Rule)> {
         self.command
             .iter()
             .flat_map(|rule| rule.prefixes().map(move |p| (p, rule)))
+            .filter(|(p, _)| !bot_guard(p))
     }
 }
 
@@ -96,13 +109,20 @@ pub fn parse(source: &str) -> Result<Policy, Unavailable> {
         if rule.prefix.is_some() == rule.prefixes.is_some()
             || rule.prefixes().next().is_none()
             || rule.why.trim().is_empty()
-            || rule
-                .prefixes()
-                .any(|p| !prefix.is_match(p) || !seen.insert(p))
             || (rule.allow_unless.is_some() && rule.ask_when.is_some())
             || rule.deny_tokens.is_some() && rule.decision == Action::Deny
         {
             return Err(Unavailable);
+        }
+        for p in rule.prefixes() {
+            let valid = if bot_guard(p) {
+                rule.decision == Action::Deny && !rule.remote_write && !rule.terminal_input
+            } else {
+                prefix.is_match(p)
+            };
+            if !valid || !seen.insert(p) {
+                return Err(Unavailable);
+            }
         }
         let intent = [
             &rule.allow_unless,
@@ -133,7 +153,11 @@ pub fn parse(source: &str) -> Result<Policy, Unavailable> {
     if policy.order.trim().is_empty()
         || policy.board_action.trim().is_empty()
         || policy.command.is_empty()
-        || policy.exact.iter().any(|p| !seen.contains(p.as_str()))
+        || policy.self_release.prefixes().any(bot_guard)
+        || policy
+            .exact
+            .iter()
+            .any(|p| bot_guard(p) || !seen.contains(p.as_str()))
         || folders.why.trim().is_empty()
         || folders.paths.is_empty()
         || folders
@@ -154,6 +178,53 @@ mod tests {
     use crate::api::Decision;
     use std::os::unix::fs::PermissionsExt;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn only_explicit_denies_can_use_bot_globs() {
+        use super::{SOURCE, parse};
+
+        let guard = "* bot item set --ask*";
+        let prefix = format!("prefix = '{guard}'");
+        let valid =
+            format!("{SOURCE}\n[[command]]\n{prefix}\ndecision = 'deny'\nwhy = 'Use the board'\n");
+        let policy = parse(&valid).unwrap();
+        assert!(policy.bot_guards().eq([guard]));
+        assert!(
+            policy
+                .entries()
+                .map(|(p, _)| p)
+                .eq(parse(SOURCE).unwrap().entries().map(|(p, _)| p))
+        );
+
+        for bad in [
+            "*",
+            "* bot item set *",
+            "* bot item * --ask*",
+            "* bot item set --*",
+            "* bot item set --ask* *",
+            "gh *",
+            "gh issue*",
+        ] {
+            assert!(parse(&valid.replace(guard, bad)).is_err(), "{bad}");
+        }
+        let release = SOURCE
+            .lines()
+            .find(|line| line.starts_with("self_release ="))
+            .unwrap();
+        let invalid_release =
+            format!("self_release = {{ {prefix}, decision = 'deny', why = 'Use the board' }}");
+        for invalid in [
+            valid.replace("'deny'", "'allow'"),
+            valid.replace("'deny'", "'needs_intent'"),
+            format!("{valid}terminal_input = true"),
+            format!("{valid}remote_write = true"),
+            valid.replace(&prefix, &format!("prefixes = ['{guard}', '{guard}']")),
+            valid.replace("exact = [", &format!("exact = ['{guard}', ")),
+            SOURCE.replace(release, &invalid_release),
+        ] {
+            assert!(parse(&invalid).is_err());
+        }
+    }
 
     #[test]
     fn pinned_policy_must_be_readable_and_enforced() {

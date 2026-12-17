@@ -73,7 +73,7 @@ impl Config {
             sessions="~/.slop/sessions"
         };
         config.add(defaults, Source::Default)?;
-        config.file(&paths.overlay().join("config.toml"), Source::Overlay)?;
+        config.file(&paths.overlay_root()?.join("config.toml"), Source::Overlay)?;
         config.file(&paths.config().join("config.toml"), Source::Host)?;
         for (key, value) in env {
             let key = match key {
@@ -158,4 +158,31 @@ impl Config {
         }
         "set".into()
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    mode: Option<String>,
+    port: Option<u16>,
+    actions: Option<bool>,
+    ikarus_origins: Option<String>,
+}
+
+pub fn board_mode(bytes: &[u8]) -> io::Result<Option<String>> {
+    let data: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if !data
+        .as_object()
+        .is_some_and(|o| o.values().all(|v| !v.is_null()))
+    {
+        return Err(invalid());
+    }
+    let settings: Settings = serde_json::from_value(data).map_err(|_| invalid())?;
+    let _ = (settings.actions, settings.ikarus_origins);
+    if settings.port.is_some_and(|p| p < 1024)
+        || !matches!(settings.mode.as_deref(), None | Some("local" | "remote"))
+    {
+        return Err(invalid());
+    }
+    Ok(settings.mode)
 }

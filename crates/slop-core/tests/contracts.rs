@@ -31,6 +31,7 @@ fn config_reports_each_winning_layer_and_environment_cannot_set_authority() {
     let home = tempdir().unwrap();
     let paths = Paths::new(home.path()).unwrap();
     fs::create_dir_all(paths.overlay()).unwrap();
+    fs::set_permissions(paths.overlay(), Permissions::from_mode(0o700)).unwrap();
     private_file(
         paths.overlay().join("config.toml"),
         r#"
