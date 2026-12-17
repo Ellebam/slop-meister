@@ -5,7 +5,7 @@ description: Log into an authorized HTTPS service in an agent Chrome profile of 
 
 # Browser login
 
-Use this skill's [browser entry](scripts/browser.py) through Python 3. It works in a named, persistent Chrome profile for agents, never in the operator's Chrome. Each session gets its own tab in that profile's window, and the entry acts and reports only on that tab and the popups it opens. Sign-ins stay in the profile for the next session that uses it. Credential steps go through the entry's own consumer. Other page work uses the pinned Playwright tool installed by `task browser:install`. Input stays on the task's tab without moving keyboard focus. Report missing prerequisites. Do not install them without authority.
+Use `slop browser`. It works in a named, persistent Chrome profile for agents, never in the operator's Chrome. Each session gets its own tab in that profile's window, and the entry acts and reports only on that tab and the popups it opens. Sign-ins stay in the profile for the next session that uses it. Credential steps go through the entry's own consumer. Other page work uses the pinned Playwright tool for the selected browser. Check the profile with `slop onboard --step browser` only during authorized setup. Input stays on the task's tab without moving keyboard focus. Report missing prerequisites. Do not install them without authority.
 
 ## Bound the task
 
@@ -17,12 +17,12 @@ Allow five active minutes from the first browser action to verified result. Reco
 
 ## Start and work on the page
 
-Use the absolute path to this skill's entry as `<entry>`. Run these through native execution. On a sandboxed Mac, request the tool's existing native escalation for the first browser start instead of first trying to launch inside the sandbox. Use that native route for subsequent commands that need app access. Do not change permission rules or sandbox settings.
+Run these through native execution. On a sandboxed Mac, request the tool's existing native escalation for the first browser start instead of first trying to launch inside the sandbox. Use that native route for subsequent commands that need app access. Do not change permission rules or sandbox settings.
 
-```sh
-python3 <entry> start --profile <plot> https://service.example/login
-python3 <entry> run <state> snapshot
-python3 <entry> run <state> eval '() => location.href'
+```
+slop browser start --profile <plot> https://service.example/login
+slop browser run <state> snapshot
+slop browser run <state> eval '() => location.href'
 ```
 
 `--profile` names the profile. Use the name of your plot, which your session instructions give as the project of this session, unless the task names another profile. Names use lowercase letters, digits and dashes. A new profile starts with the operator's extensions, settings and bookmarks, but with no cookies, passwords, sign-ins or extension data. The first `start` of a profile opens its Chrome, and the last `close` ends it. `start` asks for no approval. Keep the state path. Parallel jobs each get their own state and tab. `BROWSER_READY` gives the profile and the address the page reached as `url`. On a Linux desktop with no monitor, `start` returns `BROWSER_NO_MONITOR`, and [recovery](recover.md) gives its private-display route. Run `start` at most twice for one login. The same error twice means stop and report it. Call a cause you have not proven a hypothesis. The page starts at 1280 by 800 pixels. `run <state> <command> [arguments]` passes one Playwright command to the task page and prints its result. Its output shows every page address without its query and fragment. Read one non-secret parameter by name through `eval`. References such as `e12` and CSS selectors name elements. Clicks scroll them into view. Actions save snapshots inside the state. Snapshot after navigation, because references change.
@@ -60,14 +60,14 @@ After submission, check a known authenticated control or the requested non-secre
 
 Use the [submit report](login.md#submit-report) to distinguish an HTTP refusal from a connection failure. Use the guarded `snapshot` for visible error text.
 
-```sh
-python3 <entry> run <state> eval '() => ({path: location.pathname, passwordFieldPresent: !!document.querySelector("input[type=password]")})'
+```
+slop browser run <state> eval '() => ({path: location.pathname, passwordFieldPresent: !!document.querySelector("input[type=password]")})'
 ```
 
 Never read credential values or print account credentials. A cached dashboard does not prove authentication. Complete the authorized read-only task and verify a fresh protected read. Searching, filtering, sorting and opening items are ordinary reading.
 
-```sh
-python3 <entry> close <state>
+```
+slop browser close <state>
 ```
 
 Close the exact state on success, refusal and error, and at the deadline as the time limit above says. Expect `BROWSER_CLOSED` and absence of that state directory. `tabs_left` names a tab the route lost, so pass it to the operator. If closure is unconfirmed, retain its path and report it. Close closes the tabs of this state, ends its connection and deletes its downloads, screenshots and page tool files. Other sessions of the profile keep their tabs. The last close of a profile also ends its Chrome and its private display. The profile stays signed in, so op approval gates new credential retrieval rather than every use of an existing session. Login authority never authorizes an outward change. Record requested and observed model, host, authenticated result, active elapsed time, approval wait and cleanup. Blocked is not pass.

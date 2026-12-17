@@ -1,3 +1,4 @@
+mod adversarial;
 pub mod api;
 use std::ffi::OsStr;
 use std::fs;
@@ -10,6 +11,10 @@ pub struct Sandbox(tempfile::TempDir);
 
 impl Sandbox {
     pub fn new(mock: &Path) -> io::Result<Self> {
+        Self::with_mock(|_| mock.canonicalize())
+    }
+
+    fn with_mock(create: impl FnOnce(&Path) -> io::Result<std::path::PathBuf>) -> io::Result<Self> {
         // A launcher TMPDIR can exceed the Unix socket path limit.
         let root = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
@@ -19,7 +24,7 @@ impl Sandbox {
                 .mode(0o700)
                 .create(root.path().join(dir))?;
         }
-        let target = mock.canonicalize()?;
+        let target = create(root.path())?;
         for program in [
             "git",
             "gh",

@@ -47,7 +47,7 @@ Set `merge_repository` to the saved GitHub `owner/repo`, `merge_number` to the P
 
 When the plot supplies a merge-tree prerequisite, run its literal block immediately before the block below in the same native tool action, joined with `&&`. A failed prerequisite stops the action. Run this whole block as one native tool action. Do not split its comparison from its pinned merge. The fresh snapshot must still be open, on the saved base and head, from the same repository and mergeable. Only UNKNOWN gets three reads, two seconds apart. Every guard refusal exits nonzero with a named reason and makes no merge call. A failed merge stops without retry.
 
-```bash
+```
 (
     merge_refuse() { printf 'MERGE REFUSED: %s\n' "$*" >&2; exit 1; }
     : "${merge_repository:?MERGE REFUSED: set merge_repository}"

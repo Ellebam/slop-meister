@@ -6,7 +6,7 @@ description: "Board: where a decision board is set up, put every question you ow
 
 The decision board is the private store of open agent questions, which the operator answers once each, on a local board's own page or, for a remote board, in Ikarus Decisions on the phone or the computer. It is an optional part of a setup. Where it is set up, it is the first route for every question you owe the operator, except a decision it cannot grant, which a bot asks as Needs you and every other session asks in chat only. The fallback order is the remote board, the local board, then [Needs you](#when-no-board-takes-the-question). Chat still carries your one message. [The board document](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md) owns the contract, the limits and hosting.
 
-Post only a question the existing rules already let you ask, after `ripe`. The board adds no new reason to ask and removes no gate. A managed worker mails its question to its manager, which posts it. An [action button](#action-buttons) or exact-action consent question is the exception, because the session that runs the action posts it.
+After `ripe`, ask only permitted questions. All gates still apply. Managed workers mail questions to their manager to post. For [action buttons](#action-buttons) and exact-action consent, including "One more review round" above the cap, the acting worker posts and runs `slop board pickup --once` in the same Run and environment. A manager pickup cannot grant a worker another round.
 
 ## What an answer means
 
@@ -38,14 +38,14 @@ The operator's answer on the item counts like a verified board answer, for exact
 
 Every command names your own Orca Run, the mailbox recorded in your task notes. [Communicate](../plot-session/communicate.md#establish-the-route) shows it. The Run addresses the question and notice. It is no login, so never name another session's Run. A bot without a Run names its bot address, `bot:<name>`.
 
-```bash
-python3 <this skill directory>/scripts/board.py post --run <own-run-id> [--image <screenshot>]... < <question file>
-python3 <this skill directory>/scripts/board.py list --run <own-run-id> [--board <board>]
-python3 <this skill directory>/scripts/board.py pickup --run <own-run-id> --number <number> --board <board>
-python3 <this skill directory>/scripts/board.py withdraw --run <own-run-id> --number <number> --board <board>
+```
+slop board post --run <own-run-id> [--image <screenshot>]... < <question file>
+slop board list --run <own-run-id> [--board <board>]
+slop board pickup --run <own-run-id> --number <number> --board <board>
+slop board withdraw --run <own-run-id> --number <number> --board <board>
 ```
 
-A remote board works on its own machine and on every machine whose hosts file names it, through the pinned SSH route that [remote dispatch](https://github.com/Ellebam/slop-meister/blob/main/docs/remote-dispatch.md) sets up. A local board runs on this machine only and needs no network. `~/.config/slopmeister/board.json` can pick the mode, and `task board:start` starts a local board. [The board document](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md#modes) owns both modes.
+A remote board works on its own machine and on every machine whose hosts file names it, through the pinned SSH route that [remote dispatch](https://github.com/Ellebam/slop-meister/blob/main/docs/remote-dispatch.md) sets up. A local board runs on this machine only and needs no network. `~/.config/slopmeister/board.json` can pick the mode, and `slop board start` starts a local board. [The board document](https://github.com/Ellebam/slop-meister/blob/main/docs/board.md#modes) owns both modes.
 
 1. Write the question as one JSON object in a file in your scratch directory. `title` is required and has at most 200 characters. `context` has at most 4000 and `recommendation` at most 1000. `options` is a list of at most six texts of at most 300 characters each. The delivered command adds the plot. Choose the format from [Formats](#formats). Make the first option your recommendation and offer only real options. The operator can always add a written note. Ikarus Decisions shows `context` and `recommendation` as Markdown and links only the form `[text](https://...)`, so write each link that way. A manager names the owning worker in the title and posts one question per open worker decision.
 2. Run `post`. It prints the question's number, its `board`, `remote` or `local`, and, as `url`, the board link. Record all three in the task notes, and pass that board as `--board` to every later command for the number, because only the issuing board knows it. `post` moves to the local board only when it cannot reach the remote board, and the two boards never sync. When the connection drops after it reached the remote board, `post` tries once more and never moves. Send your one chat message as the existing rules shape it, and name the board number and the board link in it. When `post` fails because no board answers, also after that second try, follow [When no board takes the question](#when-no-board-takes-the-question).
