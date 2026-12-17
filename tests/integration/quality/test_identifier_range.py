@@ -36,8 +36,8 @@ def _fixture(tmp_path: Path) -> Path:
     return root
 
 
-def _commit(root: Path, name: str, text: str, *extra: str) -> str:
-    (root / name).write_text(text)
+def _commit(root: Path, name: str, text: str, *extra: str, encoding: str = "utf-8") -> str:
+    (root / name).write_text(text, encoding=encoding)
     git(root, "add", name)
     git(root, "commit", "-q", *extra)
     return git(root, "rev-parse", "--short", "HEAD").strip()
@@ -73,11 +73,11 @@ def test_range_names_the_commit_that_carries_a_term(tmp_path, where):
     short = _commit(root, "notes.md", text, *extra)
     if where == "added line":
         # The tree check would find the term too, so only the range can name a removed one.
-        short_removed = _commit(root, "notes.md", "public\n", "-m", "Remove the term")
-        assert short_removed != short
+        assert _commit(root, "notes.md", "public\n", "-m", "Remove the term") != short
     result = _quality(root)
     assert result.returncode != 0
     assert result.stdout.splitlines() == [f"commit:{short}: field identifier"]
+    assert identifiers._range(root, re.compile(PROBE)) == result.stdout.splitlines()
     assert PROBE not in result.stdout + result.stderr
 
 
@@ -90,20 +90,37 @@ def test_range_reads_a_removed_note_git_shows_as_binary(tmp_path):
     assert PROBE not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("kept", (True, False))
-def test_range_names_the_merge_that_first_adds_a_binary_blob(tmp_path, kept):
-    """Bug: a UTF-16 note that only a merge resolution adds crashed the check, or named the commit
-    that later removed it."""
-    root = _fixture(tmp_path)
+def _start_merge(root: Path, kind: str) -> None:
+    if kind != "utf-16":
+        _commit(root, ".gitattributes", "notes.md -diff\n", "-m", "Hide notes")
+    if kind == "delete-modify":
+        _commit(root, "notes.md", "old\n", "-m", "Add notes")
     git(root, "checkout", "-q", "-b", "side")
+    if kind == "delete-modify":
+        git(root, "rm", "notes.md")
     _commit(root, "side.md", "side\n", "-m", "Work on the side")
     git(root, "checkout", "-q", "task")
-    _commit(root, "task.md", "task\n", "-m", "Work on the task")
-    git(root, "merge", "-q", "--no-commit", "side")
-    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
-    git(root, "add", "notes.md")
-    git(root, "commit", "-q", "-m", "Merge the side work")
-    merge = git(root, "rev-parse", "--short", "HEAD").strip()
+    if kind == "delete-modify":
+        _commit(root, "notes.md", "updated\n", "-m", "Change notes")
+        with pytest.raises(subprocess.CalledProcessError):
+            git(root, "merge", "-q", "--no-commit", "side")
+    else:
+        _commit(root, "task.md", "task\n", "-m", "Work on the task")
+        git(root, "merge", "-q", "--no-commit", "side")
+
+
+@pytest.mark.parametrize("kind", ("utf-16", "new", "delete-modify"))
+@pytest.mark.parametrize("kept", (True, False))
+def test_range_names_the_merge_that_first_adds_a_binary_blob(tmp_path, kept, kind):
+    """A combined diff can put mode lines before the binary marker for hidden text."""
+    root = _fixture(tmp_path)
+    _start_merge(root, kind)
+    encoding = "utf-16" if kind == "utf-16" else "utf-8"
+    merge = _commit(root, "notes.md", f"public\n{PROBE}\n", "-m", "Merge notes", encoding=encoding)
+    if kind != "utf-16":
+        patch = git(root, "show", "--format=", "--cc", "HEAD")
+        mode = "new file mode " if kind == "new" else "mode 100644,000000.."
+        assert f"\n{mode}" in patch and "\nBinary files " in patch
     if not kept:
         git(root, "rm", "-q", "notes.md")
         git(root, "commit", "-q", "-m", "Remove the notes")
@@ -115,12 +132,8 @@ def test_range_names_the_merge_that_first_adds_a_binary_blob(tmp_path, kept):
 
 
 def _removed_binary_note(root: Path) -> str:
-    """A BOM-marked UTF-16 note with the term that the branch adds and cleans. Git prints it as
-    binary without its text, so only its blob has the term."""
-    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
-    git(root, "add", "notes.md")
-    git(root, "commit", "-q", "-m", "Add notes")
-    short = git(root, "rev-parse", "--short", "HEAD").strip()
+    """Git hides the UTF-16 note as binary, so only its blob has the term."""
+    short = _commit(root, "notes.md", f"public\n{PROBE}\n", "-m", "Add notes", encoding="utf-16")
     _commit(root, "notes.md", "public\n", "-m", "Clean the notes")
     return short
 
@@ -159,10 +172,7 @@ def test_range_names_the_adding_commit_before_an_earlier_dated_deletion(tmp_path
     as the adding commit."""
     root = _fixture(tmp_path)
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-02T00:00:00")
-    (root / "notes.md").write_bytes(f"public\n{PROBE}\n".encode("utf-16"))
-    git(root, "add", "notes.md")
-    git(root, "commit", "-q", "-m", "Add notes")
-    adds = git(root, "rev-parse", "--short", "HEAD").strip()
+    adds = _commit(root, "notes.md", f"public\n{PROBE}\n", "-m", "Add notes", encoding="utf-16")
     git(root, "checkout", "-q", "-b", "side")
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00")
     git(root, "rm", "-q", "notes.md")

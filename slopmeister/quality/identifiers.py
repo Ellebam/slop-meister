@@ -18,7 +18,6 @@ PATTERN_VARIABLE = "SLOPMEISTER_PRIVATE_PATTERNS"
 RANGE_BASE = "origin/main"
 LOG_FORMAT = "--format=%x00%H %h%n%an %ae%n%cn %ce%n%B%x00"
 COMMIT = re.compile(r"(?m)^\0[0-9a-f]{40,64} ")
-HIDDEN_BLOB = re.compile(r"(?m)^index [0-9a-f,]+\.\.([0-9a-f]{40,64})(?: [0-7]+)?\nBinary files ")
 POSTIMAGE = re.compile(r"(?m)^index [0-9a-f,]+\.\.([0-9a-f]{40,64})(?: [0-7]+)?$")
 PR_TEXT_REFUSAL = "pull request text needs a pattern file and a readable file"
 BATCH_REFUSAL = "git cat-file failed"
@@ -89,9 +88,8 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def _patch_hit(root: Path, diff: str, pattern: re.Pattern[str]) -> bool:
+def _patch_hit(root: Path, header: str, patch: str, pattern: re.Pattern[str]) -> bool:
     # Read the full postimage only on a hit. A hunk can start inside a comment or literal.
-    header, _, patch = diff.partition("\n@@")
     if any(pattern.search(line) for line in header.splitlines() if not line.startswith("-")):
         return True
     # Git quotes unchanged source in hunk headers. The partition consumed the first @@.
@@ -131,14 +129,20 @@ def _range(root: Path, pattern: re.Pattern[str]) -> list[str]:
         f"{base}..HEAD",
     )
     found = []
+    hidden: set[str] = set()
     for record in COMMIT.split(log)[1:]:
         header, _, patch = record.partition("\0")
         short, _, text = header.partition("\n")
-        diffs = re.split(r"(?m)(?=^diff )", patch)
-        if pattern.search(text) or any(_patch_hit(root, diff, pattern) for diff in diffs):
+        hit = bool(pattern.search(text))
+        for diff in re.split(r"(?m)(?=^diff )", patch):
+            header, _, hunks = diff.partition("\n@@")
+            # Git can hide text with -diff and put mode lines after the index in a merge.
+            if "\nBinary files " in header and (index := POSTIMAGE.search(header)):
+                hidden.add(index[1])
+            if not hit and _patch_hit(root, header, hunks, pattern):
+                hit = True
+        if hit:
             found.append(f"commit:{short}: field identifier")
-    # A repository can mark plain text as -diff. Include those postimages in the blob scan.
-    hidden = set(HIDDEN_BLOB.findall(log))
     found += [hit for hit in _binary_blobs(root, base, pattern, hidden) if hit not in found]
     if pattern.search(_git(root, "branch", "--show-current")):
         found.append("branch: field identifier")
