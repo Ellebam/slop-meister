@@ -1,7 +1,14 @@
 #[test]
 fn gate_and_proof_delivery() {
-    super::run_session(
-        r###"
+    super::run_session(&format!("    high = True\n{DELIVERY}"));
+}
+
+#[test]
+fn gate_and_proof_delivery_with_optional_tester() {
+    super::run_session(&format!("    high = False\n{DELIVERY}"));
+}
+
+const DELIVERY: &str = r###"
     world.state.mkdir()
     data = home / '.local/share/slop'
     pinned = '#!/bin/sh\nexec "$TEST_SLOP" "$@"\n'
@@ -44,9 +51,11 @@ fn gate_and_proof_delivery() {
         git(checkout,'remote','add','origin',str(remote))
     config = home/'.config/slop/spine.toml'
     config.parent.mkdir(parents=True,exist_ok=True)
-    config.write_text('[plot.slopmeister.mutation]\ncommand=["test","-s","change"]\ntimeout_s=10\n')
+    hook = 'mutation' if high else 'gate'
+    config.write_text(f'[plot.slopmeister.{hook}]\ncommand=["test","-s","change"]\ntimeout_s=10\n')
     config.chmod(0o600)
-    slop(home,*launch_args,'--set','stability=high','--repository',str(second))
+    stability = 'high' if high else 'normal'
+    slop(home,*launch_args,'--set','stability='+stability,'--repository',str(second))
     companion = ws/'.slopmeister-repos/second'
     def freeze(member,text):
         (member/'change').write_text(text)
@@ -57,8 +66,8 @@ fn gate_and_proof_delivery() {
     failed = slop(ws,'spine','gate',error='failed gate record')
     assert 'exit 1' in failed and 'slop spine explain' in failed, failed
     first = freeze(ws,'one')
-    other = freeze(companion,'two')
-    assert slop(ws,'spine','gate','--cwd',str(ws))['depth']=='mutation'
+    other = freeze(companion,'broken' if high else 'two')
+    assert slop(ws,'spine','gate','--cwd',str(ws))['depth']==('mutation' if high else 'standard')
     child = repo/'.worktrees/slopmeister-proof'
     (world.state/'live').unlink()
     env.update(TEST_OWNER=str(ws),TEST_WS=str(child))
@@ -94,8 +103,12 @@ fn gate_and_proof_delivery() {
     slop(ws,*pickup,error='failed tester')
     send(first)
     slop(ws,*pickup)
-    send(other)
-    assert slop(companion,*pickup)['candidate']==other
+    send(other,'fail')
+    slop(companion,*pickup,error='failed tester')
+    if high:
+        other = freeze(companion,'two')
+        send(other)
+        assert slop(companion,*pickup)['candidate']==other
 
     executable(root/'bin/codex', '''#!/usr/bin/env python3
 from pathlib import Path
@@ -120,6 +133,13 @@ print('{"model":"gpt-6.2-sol","effort":"high","passed":true}')
     slop(ws,*check,'--push-only',error='--check')
     assert 'second' in slop(ws,*push,error='gate.json')
     slop(companion,'spine','gate')
+    if not high:
+        slop(ws,*check,error='failed tester')
+        slop(companion,*push,error='failed tester')
+        sys.exit(0)
+    slop(ws,*check,error='recheck')
+    send(other,kind='recheck')
+    slop(companion,'spine','receipt','recheck','--run','run_proof')
     send(first,'fail')
     slop(companion,*check,error='proof changed')
     send(first)
@@ -163,6 +183,4 @@ print('{"model":"gpt-6.2-sol","effort":"high","passed":true}')
     assert not slop(ws,*status)['current']
     slop(ws,*review,error='members changed')
     slop(companion,*push,error='members changed')
-"###,
-    );
-}
+"###;

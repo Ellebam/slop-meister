@@ -38,15 +38,24 @@ impl Record {
     }
 
     pub fn check(&self, s: &Session, kind: &str, id: &str) -> Result<()> {
+        self.validate(s, kind, id)?;
+        self.success()
+    }
+
+    fn success(&self) -> Result<()> {
+        if self.code != 0 {
+            return Err(format!("failed {} record", self.kind));
+        }
+        Ok(())
+    }
+
+    fn validate(&self, s: &Session, kind: &str, id: &str) -> Result<()> {
         if (matches!(kind, "gate" | "bench") && self.run != s.launch.run)
             || self.kind != kind
             || self.owner != s.binding()
             || self.candidate != id
         {
             return Err(format!("foreign {kind} record"));
-        }
-        if self.code != 0 {
-            return Err(format!("failed {kind} record"));
         }
         if kind == "gate" && s.settings.profile.stability == "high" && self.depth != "mutation" {
             return Err("gate requires mutation depth".into());
@@ -190,8 +199,14 @@ pub fn accept(s: &Session, args: &clap::ArgMatches) -> Result<serde_json::Value>
     if proof.run != run {
         return Err("foreign proof Run".into());
     }
-    proof.check(s, kind, &candidate::current(s)?.id)?;
+    proof.validate(s, kind, &candidate::current(s)?.id)?;
+    // A verified failure must replace any prior pass and trigger recheck on a fix.
     s.save(&format!("{kind}.json"), &proof)?;
+    proof.success().map_err(|e| {
+        format!(
+            "{e} saved, fix the failure, freeze the corrected candidate and request fresh proof"
+        )
+    })?;
     Ok(serde_json::json!(proof))
 }
 
