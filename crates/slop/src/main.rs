@@ -17,6 +17,12 @@ fn add(
         *parent = next;
     }
     let help = match (parent.get_name(), name) {
+        ("slop", "quality" | "check") => Some(
+            "Scan --root and outgoing history from origin/HEAD. Add --pr-text FILE to scan a PR. Use --inventory for leak checks alone.",
+        ),
+        ("mail", "bot-clear-push") => Some(
+            "Verify --head (git rev-parse HEAD) and a clean --workspace before sending. --base requires an ancestor. --check-leak scans files and outgoing history from origin/HEAD.",
+        ),
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),
         ("serve", "board-notify") => Some("Deliver pending Board notices"),

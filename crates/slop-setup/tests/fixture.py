@@ -1,6 +1,5 @@
 """One change at a time against the same public workspace, through the release CLI."""
 
-import os
 from pathlib import Path
 import shutil
 import stat
@@ -8,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from slopmeister.quality import identifiers
+from outgoing import outgoing
 
 
 def snapshot(root: Path) -> dict:
@@ -165,58 +164,6 @@ def overlay_faults(root, notes, run):
     shutil.rmtree(root / "plots/alpha/skills")
     run("render")
     run("check")
-
-
-def outgoing(root, folder, env, run):
-    pr = folder / "body"
-    pr.write_text("SYNTHETIC_99\n")
-    run("quality", "--pr-text", pr, fails="pr-text:1")
-    run("check")
-
-    def git(*args):
-        return subprocess.run(
-            ["git", "-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", *args],
-            cwd=root,
-            env=env,
-            text=True,
-            capture_output=True,
-            check=True,
-            timeout=30,
-        ).stdout.strip()
-
-    git("init", "-q", "-b", "main")
-    git("add", ".")
-    git("commit", "-qm", "Start fixture")
-    git("update-ref", "refs/remotes/origin/main", "HEAD")
-    git("switch", "-qc", "candidate")
-    os.environ["SLOPMEISTER_PRIVATE_PATTERNS"] = str(folder / "patterns")
-    assert identifiers.findings(root, pr) == ["pr-text:1: field identifier"]
-    prepare = "src/skills/prepare/SKILL.md"
-    file = root / prepare
-    original = file.read_bytes()
-    file.write_bytes(original + b"SYNTHETIC_99\n")
-    line = len(file.read_bytes().splitlines())
-    assert identifiers.findings(root) == [f"{prepare}:{line}: field identifier"]
-    run("quality", fails=f"{prepare}:{line}:")
-    file.write_bytes(original)
-    run("quality")
-    binary_history(root, git, run)
-
-
-def binary_history(root, git, run):
-    (root / ".gitattributes").write_text("sample.txt -diff\n")
-    git("add", ".gitattributes")
-    for name, data in (("sample.bin", b"\0SYNTHETIC_99"), ("sample.txt", b"SYNTHETIC_99")):
-        (root / name).write_bytes(data)
-        git("add", name)
-        git("commit", "-qm", "Write fixture")
-        short = git("rev-parse", "--short", "HEAD")
-        git("rm", "-q", name)
-        git("commit", "-qm", "Retire fixture")
-        # Rust scans raw bytes. Python skips binary content but still checks text hidden by Git.
-        expected = [] if name == "sample.bin" else [f"commit:{short}: field identifier"]
-        assert identifiers.findings(root) == expected
-        run("quality", fails=f"commit:{short}:")
 
 
 def installs(root, home, run):

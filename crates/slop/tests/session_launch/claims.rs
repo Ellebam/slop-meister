@@ -25,6 +25,12 @@ print(json.dumps(reply))
 """)
     repo=target(root/'claimed')
     subprocess.run(['git','-C',str(repo),'remote','add','origin','https://github.com/example/demo.git'],check=True,env=env)
+    (repo/'.claude/commands').mkdir(parents=True)
+    (repo/'.claude/commands/x.md').write_text('COMMITTED_77')
+    (repo/'.mcp.json').write_text('{}')
+    (repo/'AGENTS.md').write_text('upstream')
+    subprocess.run(['git','add','.'],cwd=repo,env=env,check=True)
+    subprocess.run(['git','-c','user.name=Sample','-c','user.email=sample@example.invalid','commit','-qm','Config'],cwd=repo,env=env,check=True)
     name='slopmeister-managed'
     ws=repo/'.worktrees'/name
     (overlay.parent/'plot.toml').unlink()
@@ -76,10 +82,38 @@ print(json.dumps(reply))
     assert not (ws.parent/other).exists()
     head=subprocess.check_output(['git','-C',str(ws),'rev-parse','HEAD'],env=env,text=True).strip()
     push=['mail','bot-clear-push','--workspace',str(ws),'--host','sample','--to','term_fixture','--subject','test','--body',head,'--head',head]
-    verified=run(*push)
+    git=['git','-C',str(ws)]
+    subprocess.run(git+['update-ref','refs/remotes/origin/main',head],check=True,env=env)
+    subprocess.run(git+['symbolic-ref','refs/remotes/origin/HEAD','refs/remotes/origin/main'],check=True,env=env)
+    patterns=root/'patterns'
+    patterns.write_text('SYNTHETIC_99')
+    patterns.chmod(0o600)
+    env['SLOPMEISTER_PRIVATE_PATTERNS']=str(patterns)
+    verified=run(*push,'--check-leak')
     assert verified['ok'] and verified['result']['cleared'],verified
+    assert verified['result']['checks']['leak_scan'] is True
+    assert not (ws/'.claude/commands/x.md').exists()
+    patterns.write_text('COMMITTED_77')
+    denied=run(*push,'--check-leak')['result']
+    assert denied['checks']['leak_scan'] is False and denied['sent'] is False,denied
+    patterns.write_text('SYNTHETIC_99')
+    leak=ws/'untracked'
+    leak.write_bytes(b'\xffSYNTHETIC_99')
+    blocked=run(*push,'--check-leak')
+    assert blocked['result']['checks']['leak_scan'] is False and blocked['result']['sent'] is False,blocked
+    assert 'SYNTHETIC_99' not in str(blocked) and '--inventory' in blocked['result']['error']
+    leak.unlink()
+    env['HOME']=str(home)
+    delivered=ws/'AGENTS.md'
+    original=delivered.read_bytes()
+    delivered.write_bytes(original+b'changed')
+    denied=run('quality','--inventory','--root',str(ws))
+    assert not denied['ok'] and 'workspace check' in str(denied),denied
+    delivered.write_bytes(original)
+    assert run('quality','--inventory','--root',str(ws))['ok']
+    env['HOME']=str(sender)
     stale=run(*push[:-3],'deadbee','--head','deadbee')
-    assert not stale['ok'] and not stale['result']['sent'],stale
+    assert not stale['ok'] and not stale['result']['sent'] and '--head' in stale['result']['error'],stale
     assert (world.state/'calls').read_text().splitlines().count('orchestration send')==1
     assert count()==before+1 and (world.state/'claimed').read_text().splitlines()==['claimed']
     roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())

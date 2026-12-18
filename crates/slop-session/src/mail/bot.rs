@@ -198,10 +198,10 @@ pub(super) fn run(command: &str, m: &ArgMatches) -> Result<Value> {
     let mut receipt = json!({"note_updated":false});
     let clear = command == "bot-clear-push";
     if clear {
-        let (pass, checks) = push::check(m, host, subject, &message)?;
-        if !pass {
+        let (failure, checks) = push::check(m, host, subject, &message)?;
+        if let Some(hint) = failure {
             return Ok(
-                json!({"ok":false,"cleared":false,"sent":false,"checks":checks,"error":"fail-closed push verification did not pass; nothing sent"}),
+                json!({"ok":false,"cleared":false,"sent":false,"checks":checks,"error":format!("Nothing sent. {hint}")}),
             );
         }
         receipt["checks"] = checks;
