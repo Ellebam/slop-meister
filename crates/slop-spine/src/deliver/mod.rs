@@ -21,6 +21,16 @@ static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
 });
 mod github;
 
+fn support_review(s: &Session) -> &'static str {
+    if s.settings.end_review == "disabled" {
+        "disabled"
+    } else if s.settings.roles["support"].tool == s.settings.roles["worker"].tool {
+        "same_tool"
+    } else {
+        "independent"
+    }
+}
+
 fn records(s: &Session, id: &str) -> Result<()> {
     if s.settings.plan_required {
         review::require_plan(s)?;
@@ -106,6 +116,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches) -> Result<Value> {
     }
     let mut result =
         json!({"sha":sha,"branch":branch,"pushed":pushed,"end_review":s.settings.end_review});
+    result["support_review"] = json!(support_review(s));
     if let Some(t) = tag {
         result["tag"] = json!(t);
         result["tag_pushed"] = json!(tag_push.is_some());
