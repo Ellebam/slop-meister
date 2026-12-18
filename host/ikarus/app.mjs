@@ -39,11 +39,20 @@ if (E && !demo) {
     if (checked === links || Date.now() - readAt < READ_AGAIN_MS) return;
     const link = links; readAt = Date.now() + STREAM_STALE_MS; // one read at a time
     // A busy page handles a reply seconds after it came, so a short time limit would drop a good first reply and lose the page's own release.
-    const got = await fetch(new URL('./api/version', location.href), {signal: AbortSignal.timeout(STREAM_STALE_MS)}).then(reply => reply.ok ? reply.json() : null).catch(() => null);
-    readAt = Date.now();
-    if (got?.integrity !== true || typeof got.revision !== 'string' || !/^[a-f0-9]{40}$/.test(got.revision)
-      || typeof got.content !== 'string' || !/^[a-f0-9]{64}$/.test(got.content)) return;
-    if (embedded && !got.content.startsWith(got.revision)) return;
+    const signal = AbortSignal.timeout(STREAM_STALE_MS);
+    let got;
+    try {
+      const reply = await fetch(new URL('./api/version', location.href), {signal, redirect: 'error'});
+      if (!reply.ok) return;
+      got = await reply.json();
+      if (got?.integrity !== true || typeof got.revision !== 'string' || !/^[a-f0-9]{40}$/.test(got.revision)
+        || typeof got.content !== 'string' || !/^[a-f0-9]{64}$/.test(got.content)) return;
+      if (embedded && !got.content.startsWith(got.revision)) {
+        // A rollback to Node reports a Git revision. Confirm its unversioned page before switching.
+        const page = await fetch(new URL('./', location.href), {signal, redirect: 'error', cache: 'no-store'});
+        if (!page.ok || !(await page.text()).includes('<script type="module" src="./app.mjs"></script>')) return;
+      }
+    } catch { return; } finally { readAt = Date.now(); }
     checked = link;
     try {
       if (embedded) {
