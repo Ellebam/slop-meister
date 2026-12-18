@@ -135,5 +135,26 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
         run(&["read-tree", "--reset", "-u", &c.tree])?;
         run(&["repack", "-a", "-d"])?;
     }
+    if let Some(allocation) = &s.launch.allocation {
+        use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
+        const SLOT: &str = ".slot.env";
+        const MAX_SLOT_BYTES: usize = 65536;
+        if allocation != SLOT {
+            return Err("unknown slot allocation".into());
+        }
+        let contents =
+            crate::read(&s.repo().join(SLOT), true).map_err(|_| "unsafe slot allocation")?;
+        if contents.is_empty() || contents.len() > MAX_SLOT_BYTES {
+            return Err("unsafe slot allocation".into());
+        }
+        // Never follow or overwrite a path supplied by the frozen tree.
+        OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(dest.join(SLOT))
+            .and_then(|mut file| file.write_all(contents.as_bytes()))
+            .map_err(|_| "cannot stage slot allocation")?;
+    }
     Ok(())
 }

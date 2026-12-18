@@ -303,6 +303,52 @@ cat "$HOME/reply""#
 }
 
 #[test]
+fn frozen_checkouts_use_only_the_recorded_slot() {
+    use std::os::unix::fs::symlink;
+    let w = World::new(
+        "mutation={command=['sh','-c','pwd > \"$HOME/gate-path\" && grep -qx SLOT=2 .slot.env'],timeout_s=10}\n[profile.default]\nstability='high'\nend_reviewer.tool='agy'",
+    );
+    fs::write(w.repo.join(".git/info/exclude"), ".slot.env\n").unwrap();
+    let slot = w.repo.join(".slot.env");
+    fs::write(&slot, "SLOT=2\n").unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o600)).unwrap();
+    w.slop(&["candidate", "freeze"]);
+    let gate = ["spine", "gate"];
+    w.fails(&gate, "exit 2");
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["allocation"] = json!(".slot.env");
+    state::save(&path, &launch).unwrap();
+    assert_eq!(w.slop(&gate)["code"], 0);
+    script(
+        &w.home.join("bin/agy"),
+        &format!(
+            r#"pwd > "$HOME/review-path"
+grep -qx SLOT=2 .slot.env
+{AGY}"#
+        ),
+    );
+    w.slop(&["review", "run", "--mode", "end", "--prompt", "Check slot"]);
+    for marker in ["gate-path", "review-path"] {
+        let cwd = fs::read_to_string(w.home.join(marker)).unwrap();
+        assert!(!Path::new(cwd.trim()).exists());
+    }
+    fs::write(&slot, vec![b'x'; 65537]).unwrap();
+    w.fails(&gate, "unsafe slot allocation");
+    fs::remove_file(&slot).unwrap();
+    w.fails(&gate, "unsafe slot allocation");
+    symlink(w.repo.join("demo-NOTES.md"), &slot).unwrap();
+    w.fails(&gate, "unsafe slot allocation");
+    fs::remove_file(&slot).unwrap();
+    fs::write(&slot, "SLOT=2\n").unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o600)).unwrap();
+    w.git(&["add", "-f", ".slot.env"]);
+    w.git(&["commit", "-m", "Supply a conflicting slot file"]);
+    w.slop(&["candidate", "freeze"]);
+    w.fails(&gate, "cannot stage slot allocation");
+}
+
+#[test]
 fn cli_telemetry_controls_the_verdict() {
     let w = World::new("");
     let codex = w.home.join("bin/codex");
