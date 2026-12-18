@@ -84,11 +84,86 @@ impl Request {
                 .args(["--repo", &format!("github.com/{}", self.repo)]),
         )
     }
+    fn follow_up(&self, s: &Session, sha: &str, row: &Value) -> Result<()> {
+        let n = row["number"].to_string();
+        let previous = row["headRefOid"]
+            .as_str()
+            .filter(|v| oid(v))
+            .ok_or("invalid prior PR head")?;
+        let landed = row["mergeCommit"]["oid"]
+            .as_str()
+            .filter(|v| oid(v))
+            .ok_or("invalid landed commit")?;
+        let missing = "missing follow-up changes, base new work on the landed commit";
+        if previous == sha || landed == sha {
+            return Err(missing.into());
+        }
+        let fields =
+            "number,state,baseRefName,headRefName,headRefOid,headRepository,mergedAt,mergeCommit";
+        let confirmed: Value = serde_json::from_str(&self.gh(s, &["view", &n, "--json", fields])?)
+            .map_err(|_| "invalid merged PR")?;
+        if fields.split(',').any(|k| confirmed[k] != row[k]) {
+            return Err("merged PR changed, refresh its history".into());
+        }
+        let tip = ship::remote(s, &format!("refs/heads/{}", self.base))?
+            .ok_or("missing default branch")?;
+        s.git(&["merge-base", "--is-ancestor", landed, &tip])
+            .map_err(|_| "cannot verify landing on default branch, fetch origin")?;
+        let base = s.git(&["merge-base", "--all", &tip, sha])?;
+        let tree = |id: &str| -> Result<String> {
+            let hash = s.git(&["rev-parse", &format!("{id}^{{tree}}")])?;
+            if !oid(&hash) {
+                return Err("invalid Git tree".into());
+            }
+            Ok(hash)
+        };
+        let current = tree(sha)?;
+        let prior_base = s.git(&["merge-base", "--all", previous, sha])?;
+        if !oid(&base)
+            || !oid(&prior_base)
+            || tree(&base)? == current
+            || (prior_base == previous && tree(previous)? == current)
+        {
+            return Err(missing.into());
+        }
+        // An existing branch may still extend the exact prior head.
+        if prior_base == previous {
+            return Ok(());
+        }
+        s.git(&["merge-base", "--is-ancestor", landed, sha])
+            .map_err(|_| missing)?;
+        let parents = s.git(&["rev-list", "--parents", "-1", landed])?;
+        let fields: Vec<_> = parents.split_whitespace().collect();
+        let [commit, parent] = fields.as_slice() else {
+            return Err("unverified rewrite, expected a squash".into());
+        };
+        // Recreate the merge on its actual base, including unrelated changes on shared paths.
+        if *commit != landed
+            || !oid(parent)
+            || !s
+                .git(&["rev-list", "--first-parent", &tip, &format!("^{parent}")])?
+                .lines()
+                .any(|id| id == landed)
+            || !oid(&s.git(&["merge-base", "--all", parent, previous])?)
+            || s.git(&["merge-tree", "--write-tree", parent, previous])? != tree(landed)?
+        {
+            return Err("unverified squash, check the exact prior head and landing".into());
+        }
+        Ok(())
+    }
     pub fn current(&self, s: &Session, sha: &str) -> Result<Option<Value>> {
-        let data=self.gh(s,&["list","--head",&self.branch,"--state","all","--limit","1000","--json","number,url,state,body,title,baseRefName,headRefName,headRefOid,headRepository,mergedAt"])?;
+        let data = self.gh(s, &[
+            "list", "--head", &self.branch, "--state", "all", "--limit", "1000", "--json",
+            "number,url,state,body,title,baseRefName,headRefName,headRefOid,headRepository,mergedAt,mergeCommit",
+        ])?;
         let rows: Vec<Value> = serde_json::from_str(&data).map_err(|_| "invalid PR response")?;
+        if rows.len() >= 1000 {
+            return Err("ambiguous PR history, list truncated".into());
+        }
+        let mut merged = std::collections::BTreeMap::new();
+        let mut numbers = std::collections::BTreeSet::new();
         let mut open = None;
-        let mut last = None;
+
         for row in rows {
             if row["baseRefName"] != self.base
                 || row["headRefName"] != self.branch
@@ -99,38 +174,37 @@ impl Request {
                 return Err("foreign pull request".into());
             }
             let number = row["number"].as_u64().ok_or("invalid PR number")?;
+            if number == 0 || !numbers.insert(number) {
+                return Err("ambiguous PR number".into());
+            }
             match row["state"].as_str() {
                 Some("OPEN") if open.is_none() => open = Some(row),
                 Some("MERGED") => {
                     let when = row["mergedAt"]
                         .as_str()
-                        .ok_or("invalid merge time")?
-                        .to_owned();
-                    let head = row["headRefOid"]
-                        .as_str()
-                        .ok_or("missing PR head")?
-                        .to_owned();
-                    last = last.max(Some((when, number, head)));
+                        .and_then(|v| v.parse::<toml::value::Datetime>().ok())
+                        .ok_or("invalid merge time")?;
+                    if merged.insert(crate::timestamp(when)?, row).is_some() {
+                        return Err("ambiguous merge order".into());
+                    }
                 }
                 _ => return Err("closed or ambiguous PR".into()),
             }
         }
-        if let Some((_, n, previous)) = last {
+        if let Some((_, row)) = merged.last_key_value() {
+            let n = &row["number"];
             if !FOLLOWS
                 .find_iter(&self.body)
                 .map(|m| m.as_str())
                 .eq([format!("Follows #{n}")])
             {
-                return Err("incorrect predecessor line".into());
+                return Err(format!(
+                    "incorrect predecessor line, include exactly Follows #{n}"
+                ));
             }
-            if open.is_none()
-                && (!oid(&previous)
-                    || previous == sha
-                    || s.git(&["merge-base", "--is-ancestor", &previous, sha])
-                        .is_err())
-            {
-                return Err("missing follow-up commits".into());
-            }
+            self.follow_up(s, sha, row)?;
+        } else if FOLLOWS.is_match(&self.body) {
+            return Err("no merged predecessor for this branch".into());
         }
         Ok(open)
     }

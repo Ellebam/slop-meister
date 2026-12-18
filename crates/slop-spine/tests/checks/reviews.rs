@@ -151,11 +151,149 @@ echo '{"model":"claude-opus-5-5","effort":"high","passed":true}'"#,
     let result = w.slop(END);
     assert_eq!(result["head"], head);
     assert_eq!(result["subject"], candidate["id"]);
-    w.git(&["update-ref", "refs/remotes/origin/main", &head]);
-    for mode in ["end", "diff"] {
-        assert_eq!(
-            w.slop(&["review", "replace", "--mode", mode])["next_round"],
-            1
-        );
+    let squash = w.git(&[
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "main",
+        "-m",
+        "Squash verified change",
+    ]);
+    let saved: Value = state::load(&w.dir.join("reviews.json")).unwrap();
+    for tip in [&head, &squash] {
+        w.git(&["update-ref", "refs/remotes/origin/main", tip]);
+        for mode in ["end", "diff"] {
+            assert_eq!(
+                w.slop(&["review", "replace", "--mode", mode, "--status"])["next_round"],
+                1
+            );
+            assert_eq!(
+                w.slop(&["review", "replace", "--mode", mode])["next_round"],
+                1
+            );
+        }
+        state::save(&w.dir.join("reviews.json"), &saved).unwrap();
     }
+}
+
+#[test]
+fn follow_up_on_verified_squash_only() {
+    let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
+    state::save(&path, &launch).unwrap();
+    let shared = w.repo.join(".gitignore");
+    let common = "*-NOTES.md\n1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    fs::write(&shared, common).unwrap();
+    w.git(&["commit", "-am", "Prepare shared file"]);
+    w.git(&["branch", "-f", "main"]);
+    fs::write(&shared, format!("{common}feature\n")).unwrap();
+    w.git(&["commit", "-am", "Change last line"]);
+    let prior = w.git(&["rev-parse", "HEAD"]);
+    w.git(&["checkout", "main"]);
+    fs::write(&shared, format!("base\n{common}")).unwrap();
+    w.git(&["commit", "-am", "Change first line"]);
+    w.git(&["merge", "--squash", "feature"]);
+    w.git(&["commit", "-m", "Land change"]);
+    let landed = w.git(&["rev-parse", "HEAD"]);
+    w.git(&["push", "origin", "main"]);
+    w.git(&["checkout", "feature"]);
+    w.git(&["rebase", "--onto", "main", &prior]);
+    let file = w.home.join("pr.json");
+    let row = json!({"number":7,"state":"MERGED","headRefOid":prior,"headRefName":"feature","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"mergedAt":"2026-01-01T00:00:00Z","mergeCommit":{"oid":landed}});
+    fs::write(&file, json!([row]).to_string()).unwrap();
+    script(
+        &w.home.join("bin/git"),
+        r#"case "$1" in
+remote) echo https://github.com/example/demo.git ;;
+merge-tree) test ! -f "$HOME/broken" || exit 128; exec /usr/bin/git "$@" ;;
+*) exec /usr/bin/git "$@" ;;
+esac"#,
+    );
+    script(
+        &w.home.join("bin/gh"),
+        r#"case "$1 $2" in
+"repo view") echo '{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"}}' ;;
+"pr list") if test -f "$HOME/create"; then cat "$HOME/open.json"; else cat "$HOME/pr.json"; fi ;;
+"pr view") if test "$3" = 7; then cat "$HOME/pr-view.json"; else echo '{"mergeable":"MERGEABLE"}'; fi ;;
+"pr create") touch "$HOME/create" ;;
+*) exit 1 ;;
+esac"#,
+    );
+    fs::write(w.home.join("pr-view.json"), row.to_string()).unwrap();
+    let body = w.home.join("body");
+    fs::write(&body, "Independent review: N/A - disabled\nFollows #7").unwrap();
+    fs::set_permissions(&body, fs::Permissions::from_mode(0o600)).unwrap();
+    let args = [
+        "deliver",
+        "--title",
+        "Next",
+        "--body-file",
+        body.to_str().unwrap(),
+    ];
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    w.fails(&args, "follow-up");
+    w.absent();
+    fs::write(w.repo.join("change"), "two").unwrap();
+    w.git(&["commit", "-am", "Next change"]);
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    for bad in [
+        json!([row, row]),
+        json!([{ "state":"CLOSED","number":7,"headRefName":"feature","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"}}]),
+    ] {
+        fs::write(&file, bad.to_string()).unwrap();
+        w.fails(&args, "ambiguous");
+        w.absent();
+    }
+    for field in ["headRefOid", "mergeCommit", "headRefName"] {
+        let mut bad = row.clone();
+        bad[field] = json!("wrong");
+        fs::write(&file, json!([bad]).to_string()).unwrap();
+        w.fails(
+            &args,
+            if field == "headRefName" {
+                "foreign"
+            } else {
+                "invalid"
+            },
+        );
+        w.absent();
+    }
+    fs::write(&file, json!([row]).to_string()).unwrap();
+    let view = w.home.join("pr-view.json");
+    let mut changed = row.clone();
+    let forged = w.git(&[
+        "commit-tree",
+        "main~2^{tree}",
+        "-p",
+        "main~2",
+        "-m",
+        "Forged",
+    ]);
+    changed["headRefOid"] = json!(forged);
+    fs::write(&view, changed.to_string()).unwrap();
+    w.fails(&args, "merged PR changed");
+    w.absent();
+    fs::write(&file, json!([changed]).to_string()).unwrap();
+    w.fails(&args, "unverified squash");
+    w.absent();
+    fs::write(&view, row.to_string()).unwrap();
+    fs::write(&file, json!([row]).to_string()).unwrap();
+    let broken = w.home.join("broken");
+    fs::write(&broken, "").unwrap();
+    w.fails(&args, "git failed");
+    w.absent();
+    fs::remove_file(broken).unwrap();
+    let head = w.git(&["rev-parse", "HEAD"]);
+    let open = json!({"number":8,"state":"OPEN","headRefOid":head,"headRefName":"feature","baseRefName":"main","headRepository":row["headRepository"],"title":"Next","url":"https://github.com/example/demo/pull/8","body":"Independent review: N/A - disabled\nFollows #7\n\nEnd review is disabled."});
+    fs::write(w.home.join("open.json"), json!([row, open]).to_string()).unwrap();
+    assert_eq!(w.slop(&args)["pr_action"], "created");
+    assert!(w.home.join("create").exists());
+    assert!(
+        w.git(&["ls-remote", "origin", "refs/heads/feature"])
+            .starts_with(&w.git(&["rev-parse", "HEAD"]))
+    );
 }
