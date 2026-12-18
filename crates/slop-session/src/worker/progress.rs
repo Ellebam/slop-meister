@@ -106,18 +106,42 @@ impl Progress {
             }
         }
     }
-    /// Clear a pending cancellation only when preflight proved no POST /cancel was sent.
-    pub fn clear_unsent_cancel(&mut self, head: &str, run_id: u64) {
+    // A proposed write is not durable until its own preflight succeeds.
+    pub fn reserve(&mut self, head: &str, action: CiAction, t: u64) -> bool {
+        if self.ci.head != head {
+            return false;
+        }
+        let track = self.ci.runs.entry(action.id()).or_default();
+        match action {
+            CiAction::Cancel(_) if track.cancelled_at.is_none() && track.restarted_at.is_none() => {
+                track.cancelled_at = Some(t)
+            }
+            CiAction::Rerun(_) if track.cancelled_at.is_some() && track.restarted_at.is_none() => {
+                track.restarted_at = Some(t)
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn clear_unsent(&mut self, head: &str, action: CiAction, t: u64) {
         if self.ci.head != head {
             return;
         }
-        if let Some(track) = self.ci.runs.get_mut(&run_id)
-            && track.restarted_at.is_none()
-        {
-            track.cancelled_at = None;
-            if !track.alerted {
-                self.ci.runs.remove(&run_id);
+        let Some(track) = self.ci.runs.get_mut(&action.id()) else {
+            return;
+        };
+        match action {
+            CiAction::Cancel(_)
+                if track.cancelled_at == Some(t) && track.restarted_at.is_none() =>
+            {
+                track.cancelled_at = None
             }
+            CiAction::Rerun(_) if track.restarted_at == Some(t) => track.restarted_at = None,
+            _ => return,
+        }
+        if *track == CiRunTrack::default() {
+            self.ci.runs.remove(&action.id());
         }
     }
 
@@ -134,160 +158,94 @@ impl Progress {
         }
         let had_alerted = self.ci.runs.values().any(|r| r.alerted);
         let seen: BTreeSet<u64> = runs.iter().map(|r| r.id).collect();
-        self.ci.runs.retain(|id, _| seen.contains(id));
+        // A run missing from one page does not prove a previous POST failed.
+        self.ci
+            .runs
+            .retain(|id, track| seen.contains(id) || track.cancelled_at.is_some());
 
         let mut stalled_now = Vec::new();
-        let mut alert_runs = Vec::new();
         let mut need_alert = false;
         let mut preserve_due = false;
-
         for run in runs {
-            match run.state {
-                RunState::Unknown => {
-                    if let Some(track) = self.ci.runs.get(&run.id) {
-                        if track.alerted {
-                            preserve_due = true;
-                        }
-                        if track.cancelled_at.is_some() && track.restarted_at.is_none() {
-                            out.fast_tick = true;
-                        }
+            let id = run.id;
+            let track = self.ci.runs.get(&id);
+            let cancel = track.and_then(|r| r.cancelled_at);
+            let restart = track.and_then(|r| r.restarted_at);
+            let overdue = |start: u64| t >= start.saturating_add(CI_STALL);
+            let reason = match run.state {
+                RunState::Unknown | RunState::Cancelling => {
+                    preserve_due |= track.is_some_and(|r| r.alerted);
+                    if restart.is_some() || cancel.is_none() {
+                        continue;
                     }
-                }
-                RunState::Cancelling => {
-                    if let Some(track) = self.ci.runs.get(&run.id) {
-                        if track.alerted {
-                            preserve_due = true;
-                        }
-                        if let Some(cat) = track.cancelled_at
-                            && track.restarted_at.is_none()
-                        {
-                            if t >= cat.saturating_add(CI_STALL) {
-                                stalled_now.push(json!({
-                                    "id": run.id,
-                                    "url": run.url,
-                                    "attempt": run.attempt,
-                                    "reason": "cancel-stalled",
-                                }));
-                                alert_runs.push(run.id);
-                                if !track.alerted {
-                                    need_alert = true;
-                                }
-                            } else {
-                                out.fast_tick = true;
-                            }
-                        }
+                    if run.state == RunState::Unknown || !cancel.is_some_and(overdue) {
+                        out.fast_tick = true;
+                        continue;
                     }
+                    "cancel-stalled"
                 }
                 RunState::ActiveOrOther => {
-                    if let Some(track) = self.ci.runs.get(&run.id)
-                        && let Some(cat) = track.cancelled_at
-                        && track.restarted_at.is_none()
-                        && run.attempt == 1
-                        && t < cat.saturating_add(CI_STALL)
+                    if cancel.is_some_and(|t| !overdue(t)) && restart.is_none() && run.attempt == 1
                     {
                         out.fast_tick = true;
-                    } else {
-                        self.ci.runs.remove(&run.id);
+                    } else if cancel.is_none() || run.attempt > 1 {
+                        self.ci.runs.remove(&id);
+                    } else if let Some(track) = self.ci.runs.get_mut(&id) {
+                        track.alerted = false;
                     }
+                    continue;
                 }
                 RunState::Cancelled => {
-                    let Some(track) = self.ci.runs.get_mut(&run.id) else {
-                        continue;
-                    };
-                    if track.cancelled_at.is_none() {
+                    let Some(cancelled) = cancel else { continue };
+                    if run.attempt != 1 {
                         continue;
                     }
-                    if track.restarted_at.is_none() && run.attempt == 1 && target.can_restart() {
-                        track.restarted_at = Some(t);
-                        out.actions.push(CiAction::Rerun {
-                            target: target.clone(),
-                            run_id: run.id,
-                        });
-                    } else if let Some(rat) = track.restarted_at
-                        && run.attempt == 1
-                        && t >= rat.saturating_add(CI_STALL)
-                    {
-                        stalled_now.push(json!({
-                            "id": run.id,
-                            "url": run.url,
-                            "attempt": run.attempt,
-                            "reason": "restart-failed",
-                        }));
-                        alert_runs.push(run.id);
-                        if !track.alerted {
-                            need_alert = true;
+                    if let Some(sent) = restart {
+                        if !overdue(sent) {
+                            continue;
                         }
+                        "restart-failed"
+                    } else if !target.can_restart() {
+                        "shipping-denied"
+                    } else {
+                        out.actions.push(CiAction::Rerun(id));
+                        if !overdue(cancelled) {
+                            continue;
+                        }
+                        "restart-pending"
                     }
                 }
                 RunState::QueuedUnstarted => {
-                    if let Some(track) = self.ci.runs.get(&run.id) {
-                        if let Some(rat) = track.restarted_at {
-                            let start = rat.max(run.queued_at);
-                            if t >= start.saturating_add(CI_STALL) {
-                                stalled_now.push(json!({
-                                    "id": run.id,
-                                    "url": run.url,
-                                    "attempt": run.attempt,
-                                    "reason": "restarted-stalled",
-                                }));
-                                alert_runs.push(run.id);
-                                if !track.alerted {
-                                    need_alert = true;
-                                }
-                            }
+                    if let Some(sent) = restart {
+                        if !overdue(sent.max(run.queued_at)) {
                             continue;
                         }
-                        if let Some(cat) = track.cancelled_at {
-                            if t >= cat.saturating_add(CI_STALL) {
-                                stalled_now.push(json!({
-                                    "id": run.id,
-                                    "url": run.url,
-                                    "attempt": run.attempt,
-                                    "reason": "cancel-stalled",
-                                }));
-                                alert_runs.push(run.id);
-                                if !track.alerted {
-                                    need_alert = true;
-                                }
-                            } else {
-                                out.fast_tick = true;
-                            }
+                        "restarted-stalled"
+                    } else if let Some(sent) = cancel {
+                        if !overdue(sent) {
+                            out.fast_tick = true;
                             continue;
                         }
-                    }
-                    if t < run.queued_at.saturating_add(CI_STALL) {
+                        "cancel-stalled"
+                    } else if !overdue(run.queued_at) {
+                        continue;
+                    } else if target.provider == Provider::Gitlab {
+                        "gitlab"
+                    } else if !target.shipping {
+                        "shipping-denied"
+                    } else if run.attempt == 0 {
+                        "unknown-attempt"
+                    } else if run.attempt != 1 {
+                        "already-restarted"
+                    } else {
+                        out.actions.push(CiAction::Cancel(id));
                         continue;
                     }
-                    if target.can_restart() && run.attempt == 1 {
-                        let track = self.ci.runs.entry(run.id).or_default();
-                        track.cancelled_at = Some(t);
-                        out.actions.push(CiAction::Cancel {
-                            target: target.clone(),
-                            run_id: run.id,
-                        });
-                        out.fast_tick = true;
-                    } else {
-                        let reason = if target.provider == Provider::Gitlab {
-                            "gitlab"
-                        } else if !target.shipping {
-                            "shipping-denied"
-                        } else {
-                            "already-restarted"
-                        };
-                        let track = self.ci.runs.entry(run.id).or_default();
-                        stalled_now.push(json!({
-                            "id": run.id,
-                            "url": run.url,
-                            "attempt": run.attempt,
-                            "reason": reason,
-                        }));
-                        alert_runs.push(run.id);
-                        if !track.alerted {
-                            need_alert = true;
-                        }
-                    }
                 }
-            }
+            };
+            need_alert |= !self.ci.runs.entry(id).or_default().alerted;
+            out.alert_runs.push(id);
+            stalled_now.push(json!({"id":id,"url":run.url,"attempt":run.attempt,"reason":reason}));
         }
 
         if need_alert {
@@ -295,10 +253,13 @@ impl Progress {
             item["head"] = target.head.clone().into();
             item["branch"] = target.branch.clone().into();
             item["runs"] = Value::Array(stalled_now);
+            item["next"] = "Check the run URL, attempt and runner availability. Verify the current head and shipping permission before acting. Do not repeat an uncertain write.".into();
             out.alert = Some(item);
-            out.alert_runs = alert_runs;
         } else if stalled_now.is_empty() && !preserve_due && had_alerted {
             out.clear_due = true;
+            for track in self.ci.runs.values_mut() {
+                track.alerted = false;
+            }
         }
         out
     }
