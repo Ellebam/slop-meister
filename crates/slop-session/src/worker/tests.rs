@@ -102,27 +102,15 @@ fn stalled_ci_restarts_once_including_waiting_on_ci() {
 
     // At 10 minutes: cancels once and requests fast tick for rerun.
     let cancel = p.ci(&w, &target, &[queued], 110 * MINUTE);
-    assert_eq!(
-        cancel.actions,
-        vec![CiAction::Cancel {
-            target: target.clone(),
-            run_id: 49425025817
-        }]
-    );
+    assert_eq!(cancel.actions, vec![CiAction::Cancel(49425025817)]);
     assert!(cancel.alert.is_none());
-    assert!(cancel.fast_tick);
+    assert!(p.reserve(&target.head, cancel.actions[0], 110 * MINUTE));
 
     // Persisting across timer restart preserves cancel state and sends rerun once cancelled.
     p = roundtrip(&p, &w);
     let cancelled = ci_run(49425025817, 1, RunState::Cancelled, 100 * MINUTE);
     let rerun = p.ci(&w, &target, &[cancelled], 111 * MINUTE);
-    assert_eq!(
-        rerun.actions,
-        vec![CiAction::Rerun {
-            target: target.clone(),
-            run_id: 49425025817
-        }]
-    );
+    assert_eq!(rerun.actions, vec![CiAction::Rerun(49425025817)]);
     assert!(rerun.alert.is_none());
 }
 
@@ -134,6 +122,7 @@ fn restarted_ci_alerts_manager_once_without_second_restart() {
     let run1 = ci_run(500, 1, RunState::QueuedUnstarted, 100 * MINUTE);
     let d1 = p.ci(&w, &target, &[run1], 110 * MINUTE);
     assert_eq!(d1.actions.len(), 1);
+    assert!(p.reserve(&target.head, d1.actions[0], 110 * MINUTE));
     let d2 = p.ci(
         &w,
         &target,
@@ -141,6 +130,7 @@ fn restarted_ci_alerts_manager_once_without_second_restart() {
         111 * MINUTE,
     );
     assert_eq!(d2.actions.len(), 1);
+    assert!(p.reserve(&target.head, d2.actions[0], 111 * MINUTE));
 
     // Attempt 2 queued: no alert before 10 minutes after restart.
     let run2 = ci_run(500, 2, RunState::QueuedUnstarted, 111 * MINUTE);
@@ -185,12 +175,13 @@ fn cancel_then_failed_rerun_alerts_instead_of_staying_silent() {
     let w = member();
     let mut p = Progress::default();
     let target = gh_target(true);
-    let _ = p.ci(
+    let cancel = p.ci(
         &w,
         &target,
         &[ci_run(600, 1, RunState::QueuedUnstarted, 10 * MINUTE)],
         20 * MINUTE,
     );
+    assert!(p.reserve(&target.head, cancel.actions[0], 20 * MINUTE));
     let rerun = p.ci(
         &w,
         &target,
@@ -198,6 +189,7 @@ fn cancel_then_failed_rerun_alerts_instead_of_staying_silent() {
         21 * MINUTE,
     );
     assert_eq!(rerun.actions.len(), 1);
+    assert!(p.reserve(&target.head, rerun.actions[0], 21 * MINUTE));
     // Rerun failed, so run stays attempt 1 completed/cancelled: alert after 10 minutes, no second rerun.
     let still_cancelled = ci_run(600, 1, RunState::Cancelled, 10 * MINUTE);
     assert!(
@@ -224,13 +216,7 @@ fn two_workflow_runs_per_head_tracked_independently() {
     let running = ci_run(101, 1, RunState::ActiveOrOther, 10 * MINUTE);
     let stalled = ci_run(102, 1, RunState::QueuedUnstarted, 10 * MINUTE);
     let d1 = p.ci(&w, &target, &[running, stalled], 20 * MINUTE);
-    assert_eq!(
-        d1.actions,
-        vec![CiAction::Cancel {
-            target: target.clone(),
-            run_id: 102
-        }]
-    );
+    assert_eq!(d1.actions, vec![CiAction::Cancel(102)]);
 
     // Two stalled runs on a new head: both get one restart each.
     let mut target2 = target;
@@ -240,16 +226,7 @@ fn two_workflow_runs_per_head_tracked_independently() {
     let d2 = p.ci(&w, &target2, &[r1, r2], 40 * MINUTE);
     assert_eq!(
         d2.actions,
-        vec![
-            CiAction::Cancel {
-                target: target2.clone(),
-                run_id: 201
-            },
-            CiAction::Cancel {
-                target: target2,
-                run_id: 202
-            },
-        ]
+        vec![CiAction::Cancel(201), CiAction::Cancel(202),]
     );
 }
 
@@ -448,6 +425,7 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
         20 * MINUTE,
     );
     assert_eq!(cancel.actions.len(), 1);
+    assert!(p_race.reserve(&target_allow.head, cancel.actions[0], 20 * MINUTE));
     let cancelling = p_race.ci(
         &w,
         &target_allow,
@@ -476,13 +454,7 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
         &[ci_run(801, 1, RunState::Cancelled, 10 * MINUTE)],
         23 * MINUTE,
     );
-    assert_eq!(
-        rerun.actions,
-        vec![CiAction::Rerun {
-            target: target_allow,
-            run_id: 801
-        }]
-    );
+    assert_eq!(rerun.actions, vec![CiAction::Rerun(801)]);
 
     // github_jobs_state handles skipped conditional jobs, cancelling jobs, and truncated responses.
     assert_eq!(
@@ -523,7 +495,8 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
     let mut p_ext = Progress::default();
     let c = p_ext.ci(&w, &target_ext, std::slice::from_ref(&queued), 20 * MINUTE);
     assert_eq!(c.actions.len(), 1);
-    p_ext.clear_unsent_cancel(&target_ext.head, 801);
+    assert!(p_ext.reserve(&target_ext.head, c.actions[0], 20 * MINUTE));
+    p_ext.clear_unsent(&target_ext.head, c.actions[0], 20 * MINUTE);
     let running = p_ext.ci(
         &w,
         &target_ext,
@@ -538,4 +511,123 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
         22 * MINUTE,
     );
     assert!(ext_cancelled.actions.is_empty() && ext_cancelled.alert.is_none());
+}
+
+#[test]
+fn offline_board_keeps_the_group_reminder() {
+    // Isolate the simulated bot and its environment from other tests.
+    if std::env::var_os("TEST_WATCH_CHILD").is_some() {
+        let home = std::env::current_dir().unwrap();
+        assert_eq!(
+            home,
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".orca/bots/demo")
+        );
+        let dir = home.join(".slopmeister-tmp/worker-watch");
+        let workers = [1, 1, 0].map(|nudged| {
+            let path = tempfile::tempdir_in(&home).unwrap().keep();
+            Member {
+                workspace: path.to_str().unwrap().into(),
+                session: String::new(),
+                nudged,
+                ..member()
+            }
+        });
+        let config =
+            json!({"owner":{"workspace":home,"run":"bot:Demo","handle":"chat"},"workers":workers});
+        watch::save(&dir.join("roster.json"), &config).unwrap();
+        for _ in 0..2 {
+            watch::sample(&dir, &config, &workers).unwrap();
+        }
+        let due = watch::load(&dir.join("due.json")).unwrap().unwrap();
+        let rows = due["workers"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["review"], "escalate");
+        assert!(rows[0]["board"]["error"].is_string());
+        assert_eq!(rows[1]["review"], "escalate");
+        assert_eq!(rows[2]["review"], "nudge");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let bot = home.join(".orca/bots/demo");
+    std::fs::create_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
+    std::fs::write(bot.join("bot.json"), r#"{"id":"demo"}"#).unwrap();
+    let calls = home.join("calls");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "worker::tests::offline_board_keeps_the_group_reminder",
+            "--nocapture",
+        ])
+        .current_dir(bot)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("TEST_WATCH_CHILD", "1")
+        .env("ORCA_AGENT_SESSION_ID", "chat")
+        .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
+        .env("TEST_CALLS", &calls)
+        .env(
+            "PLOT_SESSION_ORCA",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
+        )
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_to_string(calls)
+            .unwrap()
+            .matches("automations")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn proposed_writes_do_not_spend_a_restart() {
+    let w = member();
+    let mut p = Progress::default();
+    let target = gh_target(true);
+    let queued = ci_run(9, 1, RunState::QueuedUnstarted, MINUTE);
+    let propose = |p: &mut Progress| p.ci(&w, &target, std::slice::from_ref(&queued), 11 * MINUTE);
+    let cancel = propose(&mut p);
+    let mut recovered = roundtrip(&p, &w);
+    assert_eq!(cancel.actions.len(), 1);
+    assert_eq!(propose(&mut recovered).actions, cancel.actions);
+    assert!(p.reserve(&target.head, cancel.actions[0], 11 * MINUTE));
+    // A partial observation after a lost cancel reply cannot authorize a second POST.
+    let mut partial = roundtrip(&p, &w);
+    partial.ci(&w, &target, &[], 11 * MINUTE);
+    assert!(propose(&mut partial).actions.is_empty());
+    let cancelled = [ci_run(9, 1, RunState::Cancelled, MINUTE)];
+    let rerun = CiAction::Rerun(9);
+    assert_eq!(p.ci(&w, &target, &cancelled, 12 * MINUTE).actions, [rerun]);
+    p = roundtrip(&p, &w);
+    assert_eq!(p.ci(&w, &target, &cancelled, 13 * MINUTE).actions, [rerun]);
+    assert!(p.reserve(&target.head, rerun, 13 * MINUTE));
+    assert_eq!(
+        ci::post(&target, "unused", std::time::Instant::now()),
+        ci::Outcome::NotSent
+    );
+    p.clear_unsent(&target.head, rerun, 13 * MINUTE);
+    p = roundtrip(&p, &w);
+    let mut denied = roundtrip(&p, &w);
+    let blocked = denied.ci(&w, &gh_target(false), &cancelled, 14 * MINUTE);
+    assert!(blocked.actions.is_empty());
+    assert_eq!(
+        blocked.alert.unwrap()["runs"][0]["reason"],
+        "shipping-denied"
+    );
+    let retry = p.ci(&w, &target, &cancelled, 22 * MINUTE);
+    assert_eq!(retry.actions, [rerun]);
+    assert_eq!(retry.alert.unwrap()["runs"][0]["reason"], "restart-pending");
+    assert!(p.reserve(&target.head, rerun, 22 * MINUTE));
+    p.clear_unsent("other", rerun, 22 * MINUTE);
+    p.clear_unsent(&target.head, rerun, 13 * MINUTE);
+    assert!(
+        roundtrip(&p, &w)
+            .ci(&w, &target, &cancelled, 23 * MINUTE)
+            .actions
+            .is_empty()
+    );
 }

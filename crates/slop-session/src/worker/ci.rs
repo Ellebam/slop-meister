@@ -96,10 +96,10 @@ pub(super) enum Outcome {
     NotSent,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
-    Cancel { target: Target, run_id: u64 },
-    Rerun { target: Target, run_id: u64 },
+    Cancel(u64),
+    Rerun(u64),
 }
 
 fn valid_branch(branch: &str) -> bool {
@@ -179,10 +179,7 @@ pub(super) fn parse_rfc3339_ms(v: &Value) -> Option<u64> {
     u64::try_from(ms).ok()
 }
 
-fn api(target: &Target, method: &str, path: &str, deadline: Instant) -> Result<Value, String> {
-    let remaining = deadline
-        .checked_duration_since(Instant::now())
-        .ok_or("ci probe timed out")?;
+fn command(target: &Target, method: &str, path: &str) -> Command {
     let bin = match target.provider {
         Provider::Github => "gh",
         Provider::Gitlab => "glab",
@@ -191,17 +188,23 @@ fn api(target: &Target, method: &str, path: &str, deadline: Instant) -> Result<V
     cmd.args(["api", "--hostname", &target.host, "--method", method, path])
         .env("GH_PROMPT_DISABLED", "1")
         .env("GLAB_PROMPT_DISABLED", "1");
-    let out = process::run(&mut cmd, remaining.min(Duration::from_secs(10)), 8 << 20)
-        .map_err(|_| "ci command failed")?;
+    cmd
+}
+
+fn get(target: &Target, path: &str, deadline: Instant) -> Result<Value, String> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or("ci probe timed out")?;
+    let out = process::run(
+        &mut command(target, "GET", path),
+        remaining.min(Duration::from_secs(10)),
+        8 << 20,
+    )
+    .map_err(|_| "ci command failed")?;
     if out.code != 0 {
         return Err("ci api error".into());
     }
-    let text = String::from_utf8(out.stdout).map_err(|_| "invalid ci response")?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() && method == "POST" {
-        return Ok(Value::Null);
-    }
-    serde_json::from_str(trimmed).map_err(|_| "invalid ci json".into())
+    serde_json::from_slice(&out.stdout).map_err(|_| "invalid ci json".into())
 }
 
 pub(super) fn github_matches(target: &Target, run: &Value) -> bool {
@@ -233,7 +236,7 @@ pub(super) fn github_jobs_state(reply: &Value) -> RunState {
     let Some(total) = reply["total_count"].as_u64() else {
         return RunState::Unknown;
     };
-    if total as usize > jobs.len() {
+    if total != jobs.len() as u64 {
         return RunState::Unknown;
     }
     let mut saw_queued = false;
@@ -260,6 +263,7 @@ pub(super) fn github_jobs_state(reply: &Value) -> RunState {
     }
 }
 
+#[cfg(test)]
 pub(super) fn github_jobs_unstarted(reply: &Value) -> bool {
     github_jobs_state(reply) == RunState::QueuedUnstarted
 }
@@ -295,7 +299,7 @@ fn observe_github(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
         encode(&target.branch),
         target.head
     );
-    let reply = api(target, "GET", &path, deadline)?;
+    let reply = get(target, &path, deadline)?;
     let list = reply["workflow_runs"]
         .as_array()
         .ok_or("invalid github runs")?;
@@ -305,7 +309,7 @@ fn observe_github(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
             continue;
         }
         let id = r["id"].as_u64().unwrap();
-        let attempt = r["run_attempt"].as_u64().filter(|n| *n > 0).unwrap_or(1);
+        let attempt = r["run_attempt"].as_u64().unwrap_or_default();
         let Some(status) = r["status"].as_str() else {
             continue;
         };
@@ -319,7 +323,7 @@ fn observe_github(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
                 "repos/{}/actions/runs/{id}/jobs?filter=latest&per_page=100",
                 target.project
             );
-            match api(target, "GET", &jobs_path, deadline) {
+            match get(target, &jobs_path, deadline) {
                 Ok(jobs) => github_jobs_state(&jobs),
                 Err(_) => RunState::Unknown,
             }
@@ -340,6 +344,9 @@ fn observe_github(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
         });
     }
     runs.sort_by_key(|r| r.id);
+    if runs.windows(2).any(|pair| pair[0].id == pair[1].id) {
+        return Err("duplicate GitHub run".into());
+    }
     Ok(runs)
 }
 
@@ -350,7 +357,7 @@ fn observe_gitlab(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
         encode(&target.branch),
         target.head
     );
-    let reply = api(target, "GET", &path, deadline)?;
+    let reply = get(target, &path, deadline)?;
     let list = reply.as_array().ok_or("invalid gitlab pipelines")?;
     let mut runs = Vec::new();
     for p in list {
@@ -372,7 +379,7 @@ fn observe_gitlab(target: &Target, deadline: Instant) -> Result<Vec<Run>, String
             let jobs_path = format!(
                 "projects/{project}/pipelines/{id}/jobs?include_retried=false&per_page=100"
             );
-            match api(target, "GET", &jobs_path, deadline) {
+            match get(target, &jobs_path, deadline) {
                 Ok(jobs) => gitlab_jobs_state(&jobs),
                 Err(_) => RunState::Unknown,
             }
@@ -401,57 +408,57 @@ pub(super) fn observe(target: &Target, deadline: Instant) -> Result<Vec<Run>, St
     }
 }
 
-/// Re-verify ownership and exact state immediately before issuing a GitHub write.
-/// Returns `Outcome::NotSent` only when preflight stops before any POST is sent.
-pub(super) fn execute(action: &Action, deadline: Instant) -> Outcome {
-    match action {
-        Action::Cancel { target, run_id } => {
-            if !target.can_restart() {
-                return Outcome::NotSent;
-            }
-            let prefix = format!("repos/{}/actions/runs/{run_id}", target.project);
-            let Ok(run) = api(target, "GET", &prefix, deadline) else {
-                return Outcome::NotSent;
-            };
-            if !github_matches(target, &run)
-                || run["id"].as_u64() != Some(*run_id)
-                || run["run_attempt"].as_u64().unwrap_or(1) != 1
-                || run["status"].as_str() != Some("queued")
-            {
-                return Outcome::NotSent;
-            }
-            let Ok(jobs) = api(
-                target,
-                "GET",
-                &format!("{prefix}/jobs?filter=latest&per_page=100"),
-                deadline,
-            ) else {
-                return Outcome::NotSent;
-            };
-            if !github_jobs_unstarted(&jobs) {
-                return Outcome::NotSent;
-            }
-            let _ = api(target, "POST", &format!("{prefix}/cancel"), deadline);
-            Outcome::SentOrUncertain
-        }
-        Action::Rerun { target, run_id } => {
-            if !target.can_restart() {
-                return Outcome::NotSent;
-            }
-            let prefix = format!("repos/{}/actions/runs/{run_id}", target.project);
-            let Ok(run) = api(target, "GET", &prefix, deadline) else {
-                return Outcome::NotSent;
-            };
-            if !github_matches(target, &run)
-                || run["id"].as_u64() != Some(*run_id)
-                || run["run_attempt"].as_u64().unwrap_or(1) != 1
-                || run["status"].as_str() != Some("completed")
-                || run["conclusion"].as_str() != Some("cancelled")
-            {
-                return Outcome::NotSent;
-            }
-            let _ = api(target, "POST", &format!("{prefix}/rerun"), deadline);
-            Outcome::SentOrUncertain
+impl Action {
+    pub fn id(self) -> u64 {
+        match self {
+            Self::Cancel(id) | Self::Rerun(id) => id,
         }
     }
+
+    pub fn preflight(self, target: &Target, deadline: Instant) -> Option<String> {
+        if !target.can_restart() {
+            return None;
+        }
+        let prefix = format!("repos/{}/actions/runs/{}", target.project, self.id());
+        let run = get(target, &prefix, deadline).ok()?;
+        if !github_matches(target, &run) || run["id"] != self.id() || run["run_attempt"] != 1 {
+            return None;
+        }
+        let op = match self {
+            Self::Cancel(_) if run["status"] == "queued" => "cancel",
+            Self::Rerun(_) if run["status"] == "completed" && run["conclusion"] == "cancelled" => {
+                "rerun"
+            }
+            _ => return None,
+        };
+        let jobs = get(
+            target,
+            &format!("{prefix}/jobs?filter=latest&per_page=100"),
+            deadline,
+        )
+        .ok()?;
+        if jobs["jobs"].as_array()?.iter().any(|job| {
+            job.get("run_id").is_some_and(|id| id != self.id())
+                || job.get("run_attempt").is_some_and(|attempt| attempt != 1)
+        }) {
+            return None;
+        }
+        match (self, github_jobs_state(&jobs)) {
+            (_, RunState::QueuedUnstarted) | (Self::Rerun(_), RunState::Cancelling) => {
+                Some(format!("{prefix}/{op}"))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn post(target: &Target, path: &str, deadline: Instant) -> Outcome {
+    let mut cmd = command(target, "POST", path);
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Outcome::NotSent;
+    }
+    // Once handed to the client even a timeout or a lost response may mean success.
+    let _ = process::run(&mut cmd, remaining.min(Duration::from_secs(10)), 8 << 20);
+    Outcome::SentOrUncertain
 }

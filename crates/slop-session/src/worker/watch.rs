@@ -42,23 +42,32 @@ fn workers(roster: &Value) -> Result<Vec<Member>, String> {
         serde_json::from_value(roster["workers"].clone()).map_err(|_| "invalid watch roster")?;
     let mut keys = BTreeSet::new();
     let t = now();
-    if items.len() > LIMIT
-        || items.iter().any(|w| {
-            !valid(&w.workspace)
-                || !crate::plots::name(&w.host)
-                || w.host.len() > 64
-                || !keys.insert((&w.host, &w.workspace))
-                || w.nudged > t
-                || w.since > t
-                || !w.session.is_empty() && !validate::is_uuid_lower(&w.session)
-        })
-    {
-        return Err("invalid watch member".into());
+    if items.len() > LIMIT {
+        return Err(format!("watch supports at most {LIMIT} workers"));
+    }
+    for (index, w) in items.iter().enumerate() {
+        let reason = if !valid(&w.workspace) {
+            "use an absolute workspace path without . or .."
+        } else if !crate::plots::name(&w.host) || w.host.len() > 64 {
+            "use a valid host alias"
+        } else if !keys.insert((&w.host, &w.workspace)) {
+            "remove the duplicate host and workspace"
+        } else if w.nudged > t || w.since > t {
+            "use a past Unix timestamp in milliseconds or 0"
+        } else if !w.session.is_empty() && !validate::is_uuid_lower(&w.session) {
+            "use the lowercase session UUID or none"
+        } else {
+            continue;
+        };
+        return Err(format!("--member {}: {reason}", index + 1));
     }
     Ok(items)
 }
 pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
-    let bot = owner(m.get_one::<String>("run").ok_or("missing manager")?)?;
+    let run = m.get_one::<String>("run").ok_or(
+        "Use --run bot:<name> and repeat --member <host> <absolute-path> <session-id|none> <nudge-ms|0> for each worker. Omit --member to stop the watch.",
+    )?;
+    let bot = owner(run).map_err(|e| format!("{e}. Use --run bot:<name> in that bot's chat."))?;
     let directory = dir()?;
     fs::DirBuilder::new()
         .mode(0o700)
@@ -71,29 +80,26 @@ pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
     let old = load(&config)?.unwrap_or_default();
     let same = old["owner"] == bot;
     let rows = old["workers"].as_array();
-    let args: Vec<_> = m
-        .get_many::<String>("member")
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
     let mut items = vec![];
-    for group in args.chunks(4) {
-        let [host, path, id, n] = group else {
-            return Err("invalid member".into());
-        };
-        let session = if *id == "none" {
-            ""
-        } else if id.is_empty() {
-            return Err("empty session".into());
-        } else {
-            id
-        };
-        let stamp = n.parse::<u64>().map_err(|_| "invalid nudge")?;
+    for group in m.get_occurrences::<String>("member").into_iter().flatten() {
+        let [host, path, id, n] = group
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| "invalid --member")?;
+        if id.is_empty() {
+            return Err("--member needs a session UUID or none".into());
+        }
+        let stamp = n
+            .parse::<u64>()
+            .map_err(|_| "--member needs the last nudge time in Unix milliseconds or 0")?;
         let mut item = Member {
             host: host.to_string(),
             workspace: path.to_string(),
-            session: session.into(),
+            session: if id == "none" {
+                String::new()
+            } else {
+                id.clone()
+            },
             nudged: stamp,
             since: now(),
         };
@@ -113,21 +119,20 @@ pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
     }
     save(&config, &roster)?;
     drop(lock);
-    if !items.is_empty() {
-        ensure()?;
+    if items.is_empty() {
+        return Ok(json!({"watch":"stopped","active":0}));
     }
-    Ok(json!({"watch":if items.is_empty(){"stopped"}else{"armed"},"active":items.len()}))
+    let mut status = ensure()?;
+    if matches!(status["watch"].as_str(), Some("alive" | "restarted")) {
+        status["watch"] = "armed".into();
+    }
+    Ok(status)
 }
 
 fn lease(directory: &Path, bot: &Value) -> Result<PathBuf, String> {
     let id = bot["handle"]
         .as_str()
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 128
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-        })
+        .filter(|s| validate::is_word(s, 128))
         .ok_or("invalid bot chat")?;
     Ok(directory.join(format!("timer-{id}")))
 }
@@ -144,20 +149,45 @@ pub(crate) fn ensure() -> Result<Value, String> {
     let Some(config) = load(&directory.join("roster.json"))? else {
         return Ok(json!({"watch":"idle","active":0}));
     };
-    let n = workers(&config)?.len();
-    if n == 0 {
+    let items = workers(&config)?;
+    if items.is_empty() {
         return Ok(json!({"watch":"idle","active":0}));
     }
     let bot = &config["owner"];
+    let chat = env::var("ORCA_AGENT_SESSION_ID");
     let path = lease(&directory, bot)?;
     if bot["workspace"] != json!(directory.parent().unwrap().parent().unwrap())
-        || env::var("ORCA_AGENT_SESSION_ID").is_ok_and(|v| bot["handle"] != v)
+        || chat.as_ref().is_ok_and(|v| bot["handle"] != *v)
     {
         return Ok(json!({"watch":"skipped","active":0}));
     }
+    let status = |state: &str| {
+        let mut result = json!({"watch":state,"active":items.len()});
+        if chat.is_ok() {
+            let due = load(&directory.join("due.json"))?.unwrap_or_default();
+            let mut board = 0;
+            let mut ci = 0;
+            for row in due["workers"].as_array().into_iter().flatten() {
+                if items.iter().any(|w| {
+                    row["host"] == w.host
+                        && row["workspace"] == w.workspace
+                        && row["orcaSessionId"] == w.session
+                }) {
+                    board += usize::from(row["board"]["error"].is_string());
+                    ci += usize::from(row["review"] == "ci-stalled");
+                }
+            }
+            if board + ci > 0 {
+                result["board_errors"] = board.into();
+                result["ci_alerts"] = ci.into();
+                result["next"] = "Check references and run reasons in .slopmeister-tmp/worker-watch/due.json before acting.".into();
+            }
+        }
+        Ok::<_, String>(result)
+    };
     match Lock::acquire(&path) {
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-            return Ok(json!({"watch":"alive","active":n}));
+            return status("alive");
         }
         Err(_) => return Err("unsafe watch lease".into()),
         Ok(guard) => drop(guard),
@@ -177,7 +207,7 @@ pub(crate) fn ensure() -> Result<Value, String> {
         .map_err(|_| "cannot start installed watch timer")?;
     for _ in 0..100 {
         if Lock::acquire(&path).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock) {
-            return Ok(json!({"watch":"restarted","active":n}));
+            return status("restarted");
         }
         if child.try_wait().map_err(|_| "timer unavailable")?.is_some() {
             break;
@@ -186,9 +216,20 @@ pub(crate) fn ensure() -> Result<Value, String> {
     }
     Err("timer did not acquire its lease".into())
 }
-fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
+fn member_row<'a>(w: &Member, rows: &'a [Value]) -> Option<&'a Value> {
+    let mut candidates = rows
+        .iter()
+        .filter(|r| r["workspace"] == w.workspace && (r["live"] == true || r["state"] == ORPHAN));
+    candidates.next().filter(|r| {
+        candidates.next().is_none()
+            && r["orcaSessionId"] == w.session
+            && (r["state"] == ORPHAN) == w.session.is_empty()
+    })
+}
+
+pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
     let file = dir.join("stalls.json");
-    let previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
+    let mut previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
     let saved = previous["workers"]
         .as_array()
         .ok_or("invalid saved stalls")?;
@@ -234,25 +275,17 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
     }
     // Read CI state outside the control lock with a bounded total deadline.
     let probe_deadline = Instant::now() + Duration::from_secs(15);
-    let mut ci_data: Vec<Option<(ci::Target, Vec<ci::Run>)>> = Vec::with_capacity(items.len());
+    let unknown = json!({"state":"unknown"});
+    let mut samples = Vec::with_capacity(items.len());
     for w in items {
-        let mut candidates = rows.get(&w.host).into_iter().flatten().filter(|r| {
-            r["workspace"] == w.workspace && (r["live"] == true || r["state"] == ORPHAN)
-        });
-        let matched = candidates.next().filter(|r| {
-            candidates.next().is_none()
-                && r["orcaSessionId"] == w.session
-                && (r["state"] == ORPHAN) == w.session.is_empty()
-                && r["activityRead"] == true
-        });
-        let entry = matched
-            .and_then(|r| ci::Target::from_value(&r["ci"]))
-            .and_then(|target| {
-                ci::observe(&target, probe_deadline)
-                    .ok()
-                    .map(|runs| (target, runs))
-            });
-        ci_data.push(entry);
+        let row = rows
+            .get(&w.host)
+            .and_then(|rows| member_row(w, rows))
+            .unwrap_or(&unknown);
+        let ci = ci::Target::from_value(&row["ci"])
+            .filter(|_| row["activityRead"] == true)
+            .and_then(|target| Some((ci::observe(&target, probe_deadline).ok()?, target)));
+        samples.push((row, ci));
     }
     let guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
     if load(&dir.join("roster.json"))?.as_ref() != Some(config) {
@@ -267,12 +300,12 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
     }
     let mut progress = Vec::new();
     let mut due = vec![];
-    let mut ci_actions: Vec<(usize, ci::Action)> = Vec::new();
+    let mut ci_actions = Vec::new();
     let mut ci_alert_runs: Vec<(usize, Vec<u64>)> = Vec::new();
     let mut ci_clear: Vec<Member> = Vec::new();
     let mut fast_tick = false;
     let t = now();
-    for (idx, w) in items.iter().enumerate() {
+    for (slot, (w, (row, ci))) in items.iter().zip(&samples).enumerate() {
         let mut p: Progress = match saved.iter().find(|r| w.matches(r)) {
             Some(r) => {
                 serde_json::from_value(r["stall"].clone()).map_err(|_| "invalid saved stall")?
@@ -283,30 +316,15 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
             p = Progress::default();
             p.since = w.since
         }
-        let mut candidates = rows.get(&w.host).into_iter().flatten().filter(|r| {
-            r["workspace"] == w.workspace && (r["live"] == true || r["state"] == ORPHAN)
-        });
-        let unknown = json!({"state":"unknown"});
-        let row = candidates
-            .next()
-            .filter(|r| {
-                candidates.next().is_none()
-                    && r["orcaSessionId"] == w.session
-                    && (r["state"] == ORPHAN) == w.session.is_empty()
-            })
-            .unwrap_or(&unknown);
         if let Some(item) = p.review(w, row, t) {
-            due.push((progress.len(), item))
+            due.push((slot, item))
         }
         if let Some(action) = p.stall(w, row, t) {
-            due.push((progress.len(), w.item(action)))
+            due.push((slot, w.item(action)))
         }
-        if let Some((target, runs)) = &ci_data[idx] {
+        if let Some((runs, target)) = ci {
             let decision = p.ci(w, target, runs, t);
-            let slot = progress.len();
-            for action in decision.actions {
-                ci_actions.push((slot, action));
-            }
+            ci_actions.extend(decision.actions.into_iter().map(|a| (slot, target, a)));
             fast_tick |= decision.fast_tick;
             if decision.clear_due {
                 ci_clear.push(w.clone());
@@ -318,62 +336,61 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
         }
         progress.push(p)
     }
-    let persist = |entries: &[Progress]| {
+    let mut persist = |entries: &[Progress]| {
         let current = json!({"workers":items.iter().zip(entries).map(|(w,p)|p.record(w)).collect::<Vec<_>>()});
         if current != previous {
-            save(&file, &current)?
+            save(&file, &current)?;
+            previous = current;
         }
         Ok::<(), String>(())
     };
-    let mut is_owner: Option<bool> = None;
-    let mut check_owner = || -> Result<bool, String> {
-        if let Some(v) = is_owner {
-            return Ok(v);
-        }
-        let v = owner(run)? == config["owner"];
-        is_owner = Some(v);
-        Ok(v)
-    };
-    if !ci_actions.is_empty() && !check_owner()? {
+    if !(ci_actions.is_empty() && ci_clear.is_empty() && due.is_empty())
+        && owner(run)? != config["owner"]
+    {
         return Ok(false);
     }
-    if !ci_clear.is_empty() && check_owner()? {
-        reminder::clear_ci(dir, &ci_clear)?;
-    }
-    if !due.is_empty() && check_owner()? {
+    reminder::clear_ci(dir, &ci_clear)?;
+    if !due.is_empty() {
+        let mut board_failed = false;
         for (index, item) in &mut due {
             if item["review"] != "escalate" {
                 continue;
             }
             let i = *index;
-            let key = hash(
-                json!([items[i], progress[i].last_wake()])
-                    .to_string()
-                    .as_bytes(),
-            );
-            item["reference"] = key[..16].into();
-            let pending = progress[i].board.is_some();
-            if !pending {
-                progress[i].board = Some(json!({"pending":true}));
-                persist(&progress)?;
-            }
-            if progress[i]
-                .board
-                .as_ref()
-                .is_some_and(|v| v["pending"] == true)
+            let key = json!([items[i], progress[i].last_wake()]).to_string();
+            let reference = &hash(key.as_bytes())[..16];
+            item["reference"] = reference.into();
+            if let Some(receipt) = &progress[i].board
+                && receipt["pending"] != true
             {
-                match crate::board::escalate(run, &key[..16], pending) {
+                item["board"] = receipt.clone();
+                continue;
+            }
+            let recover = progress[i].board.is_some();
+            if !board_failed {
+                if !recover {
+                    progress[i].board = Some(json!({"pending":true}));
+                    persist(&progress)?;
+                }
+                match crate::board::escalate(run, reference, recover) {
                     Ok(receipt) => progress[i].board = Some(receipt),
-                    Err("uncertain_mutation") => return Err("board escalation unconfirmed".into()),
-                    Err(_) => {
-                        progress[i].board = None;
-                        persist(&progress)?;
-                        return Err("board unavailable".into());
+                    Err(error) => {
+                        // Never turn a failed reconciliation into permission to post again.
+                        board_failed = true;
+                        if !recover && error != "uncertain_mutation" {
+                            progress[i].board = None;
+                        }
                     }
                 }
                 persist(&progress)?;
             }
-            item["board"] = progress[i].board.clone().unwrap();
+            item["board"] = if !board_failed {
+                progress[i].board.clone().unwrap()
+            } else if progress[i].board.is_some() {
+                json!({"error":"unconfirmed","next":"Check the original board for this reference. Do not repost."})
+            } else {
+                json!({"error":"unavailable","next":"Check the worker and board availability. Do not nudge again."})
+            };
         }
         let notice: Vec<_> = due.iter().map(|(_, v)| v.clone()).collect();
         reminder::deliver(dir, run, &notice)?;
@@ -384,38 +401,45 @@ fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> 
             progress[i].sent_ci(&ids);
         }
     }
-    // Persist before executing CI writes so a crash after cancel/rerun cannot loop.
     persist(&progress)?;
     drop(guard);
-    let mut unsent_cancels: Vec<(usize, String, u64)> = Vec::new();
-    let mut sent_any_cancel = false;
-    if !ci_actions.is_empty() {
-        let write_deadline = Instant::now() + Duration::from_secs(30);
-        for (slot, action) in &ci_actions {
-            let outcome = ci::execute(action, write_deadline);
-            if let ci::Action::Cancel { target, run_id } = action {
-                match outcome {
-                    ci::Outcome::NotSent => {
-                        unsent_cancels.push((*slot, target.head.clone(), *run_id));
-                    }
-                    ci::Outcome::SentOrUncertain => {
-                        sent_any_cancel = true;
-                    }
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    for (slot, target, action) in ci_actions {
+        let Some(path) = action.preflight(target, deadline) else {
+            continue;
+        };
+        // A board wait or forge read can outlive the worker's shipping grant.
+        let w = &items[slot];
+        let selected = BTreeSet::from([w.workspace.as_str()]);
+        let Ok((fresh, _)) = observe(&w.host, Some(&selected)) else {
+            continue;
+        };
+        let current = member_row(w, &fresh).and_then(|r| ci::Target::from_value(&r["ci"]));
+        if current.as_ref() != Some(target) || Instant::now() >= deadline {
+            continue;
+        }
+        let guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
+        if load(&dir.join("roster.json"))?.as_ref() != Some(config) {
+            return Ok(false);
+        }
+        let stamp = now();
+        if !progress[slot].reserve(&target.head, action, stamp) {
+            continue;
+        }
+        // Save just this write before releasing the lock. A lost POST reply consumes it.
+        persist(&progress)?;
+        drop(guard);
+        match ci::post(target, &path, deadline) {
+            ci::Outcome::SentOrUncertain => fast_tick |= matches!(action, ci::Action::Cancel(_)),
+            ci::Outcome::NotSent => {
+                let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
+                if load(&dir.join("roster.json"))?.as_ref() == Some(config) {
+                    progress[slot].clear_unsent(&target.head, action, stamp);
+                    persist(&progress)?;
                 }
+                break;
             }
-        }
-    }
-    if !unsent_cancels.is_empty() {
-        let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
-        if load(&dir.join("roster.json"))?.as_ref() == Some(config) {
-            for (slot, head, run_id) in &unsent_cancels {
-                progress[*slot].clear_unsent_cancel(head, *run_id);
-            }
-            let current = json!({"workers":items.iter().zip(&progress).map(|(w,p)|p.record(w)).collect::<Vec<_>>()});
-            save(&file, &current)?;
-        }
-        if !sent_any_cancel {
-            fast_tick = false;
         }
     }
     Ok(fast_tick)
