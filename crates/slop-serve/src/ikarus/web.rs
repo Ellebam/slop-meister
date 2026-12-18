@@ -1,8 +1,5 @@
 use super::{Config, Viewer, frame};
-use crate::{
-    WEB,
-    receive::snapshot::{iso, now, text},
-};
+use crate::{WEB, receive::snapshot::text};
 use base64::prelude::*;
 use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::{
@@ -135,10 +132,7 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
     let mut v = viewer.borrow_mut();
     match path {
         "/api/config" => data(200, &cfg.client),
-        "/api/version" => data(
-            200,
-            &json!({"revision":"unreleased","content":cfg.digest,"integrity":false,"checkedAt":iso(now())}),
-        ),
+        "/api/version" => data(200, &cfg.version),
         "/api/state" => data(200, &v.live.state),
         "/api/icon" => {
             let Some((png, rev)) = v.live.icon(param("id").unwrap_or("")) else {
@@ -185,9 +179,8 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
         }
         "/" => reply(200, "text/html; charset=utf-8", cfg.index.clone()),
         _ => {
-            let prefix = format!("/v/{}/", &cfg.digest[..12]);
             let name = path
-                .strip_prefix(&prefix)
+                .strip_prefix(&cfg.prefix)
                 .unwrap_or_else(|| path.trim_start_matches('/'));
             let kind = if name.ends_with(".mjs") {
                 "text/javascript; charset=utf-8"
@@ -218,7 +211,7 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
                 res.headers_mut()
                     .insert("content-encoding", "gzip".parse().unwrap());
             }
-            if path.starts_with(&prefix) {
+            if path.starts_with(&cfg.prefix) {
                 immutable(&mut res)
             }
             res

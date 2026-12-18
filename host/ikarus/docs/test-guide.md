@@ -76,7 +76,9 @@ CI=true node --test host/ikarus/decisions-real-board.test.mjs
 
 Expect every case to pass. The first command uses invented questions and a stand-in board on a second loopback address. The viewer names the board only in `/api/config` and in its content security policy, and refuses every POST with 405. Each answer type sends the board's form fields on a desktop and a phone viewport, and a `<script>` tag in a question shows as text. A second press after a send answers nothing. A simulated phone keyboard leaves the answer visible. Screenshots appear above the details, and a release change restores the draft without submitting it.
 
-The second command starts the real decision board from this checkout with disposable state. The local board serves both screenshots and clears them after the answer. Expect the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
+At 390 by 844 with touch and at 1440 by 900, try both light and dark browser settings. Select an option, type a note and press **Super cryptic** twice. Only the fixed reply may leave. Interrupt the first request and reopen the question. Check that the draft and selection remain, then retry. An approval question must receive no action. While a quick reply is pending, Z can still undo a separate held answer and an update must wait.
+
+The second command starts the real decision board from this checkout with disposable state. Check that pickup after **Super cryptic** returns the fixed note with both `choice` and `option` null. The local board serves both screenshots and clears them after the answer. Expect the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
 
 The OpenDIL test starts a disposable Rust board. Check that the local page shows the rating question and decodes its private PNG at desktop and phone widths. Set 7, press Send and expect the owner to pick up 7 once. In Decisions, press Undo after Send. The board must still show an open question and the draft and slider must both show 7. Move the slider to 8 and back to 7. Press the title to unlock Send and send again. Bloom uses the same document in Grove without a board request. Run `cargo test --locked -p slop --test serve` for invalid documents and pickup through the Rust client.
 
@@ -95,7 +97,7 @@ node --test host/ikarus/manage.test.mjs
 cargo test --locked -p slop --test ikarus
 ```
 
-Expect every case to pass. The release check refuses a changed file. The receiver checks the sender and refuses stale or unauthorized requests.
+Expect every case to pass. Follow the [local viewer check](../README.md#try-the-rust-viewer-locally) with the matching checkout. The embedded doctor must also reject a proxy that serves a changed script, plain or compressed, with a matching version report. The browser retries failed checks and reloads once after a verified change. The Node release check still refuses a changed file. The receiver checks the sender and refuses stale or unauthorized requests.
 
 ### The whole host gate
 

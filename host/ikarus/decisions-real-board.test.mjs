@@ -308,3 +308,21 @@ test('OpenDIL shows a private image and sends the selected number once through t
   assert.equal(await frame.getByRole('slider').count(),0);
   assert.deepEqual(ikarus.errors,[]);
 });
+
+test('Super cryptic sends a note alone to the local Rust board', {timeout: 90000}, async t => {
+  const {ikarus, call, origin} = await startBoard(t);
+  const {number} = call('post', {question: {title: 'Which day?', options: ['Tuesday', 'Thursday']}});
+  ikarus.config.board = origin;
+  const page = await ikarus.open();
+  await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '1');
+  await page.locator('#g-dz').click();
+  await page.locator('#dq-scroll .opt').first().click();
+  const reply = page.getByRole('button', {name: 'Super cryptic', exact: true});
+  assert.ok(await reply.isVisible(), 'Super cryptic is available beside Send');
+  await reply.click();
+  await page.locator('#dz-bar', {hasText: `No. ${number} sent`}).waitFor();
+  const {answer} = call('take', {number});
+  assert.deepEqual(answer, {choice: null, option: null, note: 'Super cryptic, did not understand anything.', source: 'local'});
+  assert.equal(await page.locator('#g-dz b').innerText(), '0');
+  assert.deepEqual(ikarus.errors, []);
+});

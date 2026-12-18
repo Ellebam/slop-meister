@@ -39,7 +39,7 @@ test ! -L "$data/previous"
 test "$(digest "$slop")" = "$original"
 cp -R crates xtask assets Cargo.toml Cargo.lock rust-toolchain.toml "$checkout/"
 cp -R fixtures/minimal-workspace "$checkout/fixtures/"
-cp host/dil/bloom.js.gz "$checkout/host/dil/"
+cp host/dil/bloom.js.gz host/dil/hashes.json "$checkout/host/dil/"
 cd "$checkout"
 cargo build --locked -p slop --bin slop
 source_file=crates/slop/src/main.rs

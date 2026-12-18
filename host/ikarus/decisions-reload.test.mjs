@@ -99,3 +99,38 @@ test('a page that never read its own release reloads once after a lost connectio
     assert.deepEqual(ikarus.errors.filter(text => !/Failed to load resource|ERR_/.test(text)), []);
   } finally { V?.stop(); await ikarus.stop(); await board.stop(); await installed.remove(); }
 });
+
+test('embedded page retries an unreleased reply and checks its own URL before accepting the first release', {timeout: 90000}, async t => {
+  const viewer = await startIkarus();
+  t.after(() => viewer.stop());
+  const page = await viewer.open();
+  const next = {revision: NEXT, content: 'b'.repeat(64), integrity: true};
+  const replies = [{revision: 'unreleased', integrity: false}, {...next, content: 'a'.repeat(64)}, next];
+  let reads = 0, loads = 0;
+  await page.route('**/api/version', route => route.fulfill({json: replies[reads++] ?? next}));
+  await page.reload();
+  let beforeReload;
+  page.on('request', request => { if (request.isNavigationRequest()) beforeReload = reads; });
+  page.on('load', () => loads++);
+  await page.waitForEvent('load', {timeout: 55000});
+  assert.equal(beforeReload, 3, 'invalid replies must not trigger a reload');
+  await page.waitForFunction(() => window.__ikarus?.frames > 10);
+  assert.equal(loads, 1, 'a stale page must not keep reloading for the same release');
+});
+
+test('an embedded tab follows a rollback to a verified Node release', {timeout: 90000}, async t => {
+  const installed = await installReleases(NEW);
+  const node = await startIkarus({create: installed.servers[0]}), viewer = await startIkarus();
+  t.after(async () => { await viewer.stop(); await node.stop(); await installed.remove(); });
+  const page = await viewer.open();
+  const version = await page.request.get(node.origin + '/api/version'), index = await page.request.get(node.origin + '/');
+  assert.equal((await version.json()).integrity, true);
+  // Switch the release and page together just after loading the versioned entry point.
+  let switched = false;
+  await page.route(viewer.origin + '/', route => switched ? route.fulfill({response: index}) : route.continue());
+  await page.route('**/api/version', route => { switched = true; return route.fulfill({response: version}); });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('script[type=module]')?.getAttribute('src') === './app.mjs', null, {timeout: 20000});
+  await page.waitForFunction(() => window.__ikarus?.frames > 10);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('ikarus-release')), null);
+});

@@ -3,6 +3,7 @@
 import {esc, inline} from './decisions-md.mjs';
 import {LIMIT, count, foot, ansOf, recDraft, approval, fields, quick} from './decisions-form.mjs';
 
+const CRYPTIC = 'Super cryptic, did not understand anything.';
 const {min, max, round} = Math, HALF = .5, MINW = 360;
 
 export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, uiState = D.E.uiState;
@@ -33,7 +34,7 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
     if ('dz' in ds) return D.toggle(true);
     if ('undo' in ds) { const h = D.heldOf(+ds.undo); if (!h) return; D.keep(() => D.undo(h)); scroll.scrollTop = 0; return D.into(); }
     const q = D.shown(); if (!q || S.sent[q.n] || q.closed) return; const d = D.draft(q), note = d.note.trim(), was = D.locked(q);
-    const sends = 'rec' in ds || 'approve' in ds || 'only' in ds || 'send' in ds || ds.remove === '2';
+    const sends = 'cryptic' in ds || 'rec' in ds || 'approve' in ds || 'only' in ds || 'send' in ds || ds.remove === '2';
     if (!sends && t.closest('#dq')) D.unlock();
     // an option changes in its place, so its mark moves softly and the rest of the pane stays
     if ('rank' in ds) { const i = +ds.rank, r = d.rank.indexOf(i); r >= 0 ? d.rank.splice(r, 1) : d.rank.push(i);
@@ -45,6 +46,7 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
     if ('remove' in ds && ds.remove !== '2') { D.keep(() => { S.confirm = ds.remove === '1' ? q.n : 0; }); (S.confirm ? D.foot.querySelector('[data-remove="0"]') : scroll.querySelector('[data-remove="1"]'))?.focus({preventScroll: true}); return; }
     if (!D.armed()) return D.into(); // every press below sends. A press inside the guard only puts the focus on the question.
     if (was) { for (const b of D.foot.querySelectorAll('[data-lock]')) b.setAttribute('data-hold', ''); D.guard(); return D.unlock(); } // the first press on a locked button switches it on and sends nothing. The guard holds it, so a double press sends nothing too.
+    if ('cryptic' in ds) return D.keep(() => D.send(q, 'quick', '', CRYPTIC, fields(q, {note: CRYPTIC, text: CRYPTIC}, 'only')));
     if ('rec' in ds) return D.keep(() => D.send(q, 'sent', inline(ansOf(q, recDraft(q))), note, fields(q, d, 'rec')));
     if ('approve' in ds) return D.keep(() => D.send(q, 'approved', esc(approval(q, ds.approve)), note, fields(q, d, ds.approve)));
     if ('only' in ds) return D.keep(() => D.send(q, 'sent', '', note, fields(q, d, 'only')));
@@ -97,7 +99,7 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
     if (e.altKey || (typing ? !(k === 'Enter' && (e.ctrlKey || e.metaKey)) : e.ctrlKey || e.metaKey)) return;
     if (k === 'j' || k === 'k') return D.nav(k === 'j' ? 1 : -1);
     if (k === 'f') { if (!e.repeat) D.keep(() => { S.full = !S.full; uiState?.update(s => { s.dz.full = S.full; }); }); return; }
-    if (k === 'z' && S.held.length && !typing) { if (!e.repeat) { D.keep(() => D.undo(D.heldOf(S.sel) || S.held.at(-1))); scroll.scrollTop = 0; D.into(); } return; }
+    if (k === 'z' && S.held.length && !typing) { if (!e.repeat) { D.keep(() => D.undo(S.held.find(h => h.n === S.sel) || S.held.at(-1))); scroll.scrollTop = 0; D.into(); } return; }
     if (D.oneColumn() || !here) return; // the question is not on the screen, or the operator works in the scene, so no key answers it
     if (k === 'Enter') { if (!dz.contains(t) || t.tagName === 'A') return; if (t.tagName === 'BUTTON' && !t.classList.contains('rk')) { if (e.repeat) e.preventDefault(); return; } e.preventDefault(); const b = quick(D, typing); if (!e.repeat && b && !b.hasAttribute('data-hold')) b.click(); return; } // Enter sends only from inside Decisions; a held Enter on a button answers nothing
     if (k === ' ' && e.repeat && dz.contains(t) && t.tagName === 'BUTTON') { e.preventDefault(); return; }

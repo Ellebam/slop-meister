@@ -192,3 +192,54 @@ test('a screenshot that failed to load tries again on the next view, and one of 
     assert.deepEqual(ikarus.errors, ['Failed to load resource: net::ERR_FAILED']);
   } finally { await ikarus.stop(); await board.stop(); }
 });
+
+for (const viewport of [{width: 390, height: 844}, {width: 1440, height: 900}]) for (const colorScheme of ['light', 'dark']) {
+  test(`Super cryptic survives a failed send without leaking a draft or approving at ${viewport.width}x${viewport.height} ${colorScheme}`, {timeout: 120000}, async t => {
+    const ikarus = await startIkarus(), board = await standInBoard(QUESTIONS().filter(q => [1, 7].includes(q.number)), [ikarus.origin]);
+    t.after(async () => { await ikarus.stop(); await board.stop(); });
+    ikarus.config.board = board.origin;
+    const page = await ikarus.open(viewport), bar = page.locator('#dz-bar');
+    await page.emulateMedia({colorScheme});
+    assert.ok(await page.evaluate(s => matchMedia(`(prefers-color-scheme: ${s})`).matches, colorScheme));
+    await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '2');
+    await page.locator('#g-dz').click();
+    const button = page.getByRole('button', {name: 'Super cryptic', exact: true});
+    const tap = async () => {
+      assert.ok(await button.evaluate(b => {
+        const r = b.getBoundingClientRect();
+        return r.height >= 44 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+          && b.scrollWidth <= b.clientWidth && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+      }));
+      await (viewport.width === 390 ? button.tap() : button.click());
+    };
+    const note = page.locator('[data-note]');
+    await page.locator('.opt').nth(1).click();
+    await note.fill('private draft');
+    const pending = Promise.withResolvers(), posts = [];
+    await page.route('**/api/answer/*', route => {
+      posts.push(route.request().postData());
+      return posts.length === 1 ? pending.resolve(route) : route.continue();
+    });
+    await tap();
+    assert.match(await bar.innerText(), /No\. 1 goes to the board/);
+    const first = await pending.promise;
+    assert.equal(await button.getAttribute('aria-disabled'), 'true');
+    await button.evaluate(b => b.click());
+    const body = 'token=token-1&note=Super+cryptic%2C+did+not+understand+anything.';
+    assert.deepEqual(posts, [body]);
+    await first.abort();
+    await bar.getByRole('alert').filter({hasText: 'not stored'}).waitFor();
+    await bar.locator('[data-q="1"]').click();
+    assert.match(await page.locator('#dq-scroll [role=alert]').innerText(), /cannot reach the board/);
+    assert.ok(await page.locator('[data-one="1"]').isChecked());
+    assert.equal(await note.inputValue(), 'private draft');
+    await tap();
+    await bar.filter({hasText: 'No. 1 sent'}).waitFor();
+    await page.locator('#dq-title').click();
+    assert.equal(await page.locator('[data-approve]').count(), 3);
+    await tap();
+    await bar.filter({hasText: 'No. 7 sent'}).waitFor();
+    assert.deepEqual(posts, [body, body, body.replace('token-1', 'token-7')]);
+    assert.equal(await button.count(), 0);
+  });
+}
