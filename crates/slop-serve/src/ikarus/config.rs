@@ -1,14 +1,18 @@
 use crate::{
-    WEB,
-    board::{Result, web::single},
-    receive::{host, snapshot::text},
+    Asset, WEB,
+    board::{Result, dil, web::single},
+    receive::{
+        host,
+        snapshot::{iso, now, text},
+    },
 };
+use flate2::bufread::GzDecoder;
 use hyper::{Request, body::Incoming};
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use slop_core::api::hex;
-use std::{env, path::PathBuf, sync::LazyLock};
+use std::{env, io::Read, path::PathBuf, sync::LazyLock};
 
 static BOT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-zA-Z][a-zA-Z0-9_-]{0,63}$").unwrap());
@@ -23,7 +27,8 @@ pub(super) struct Config {
     pub local: String,
     pub sites: Vec<String>,
     pub policy: String,
-    pub digest: String,
+    pub version: Value,
+    pub prefix: String,
     pub index: String,
 }
 
@@ -55,6 +60,37 @@ fn site(value: &str, hosted: bool) -> Result<()> {
         return Err("origin".into());
     }
     Ok(())
+}
+
+// These bytes never change after startup. Check both encodings before reporting their identity.
+fn release(assets: &[Asset], renderer: &[u8]) -> Result<(String, bool)> {
+    let mut hash = Sha256::new();
+    let mut intact = true;
+    for asset in assets
+        .iter()
+        .filter(|a| a.name.starts_with("ikarus/") || a.name.starts_with("dil/"))
+    {
+        let digest = hex::sha256(asset.raw);
+        hash.update(asset.name);
+        hash.update(&digest);
+        let mut decoded = Vec::new();
+        let mut gzip = GzDecoder::new(asset.gzip);
+        intact &= digest == asset.digest
+            && gzip
+                .by_ref()
+                .take(asset.raw.len() as u64 + 1)
+                .read_to_end(&mut decoded)
+                .is_ok()
+            && decoded == asset.raw
+            && gzip.into_inner().is_empty();
+    }
+    // The shared renderer is shipped as a separate, pinned gzip file.
+    let pins: Value = serde_json::from_str(include_str!("../../../../host/dil/hashes.json"))?;
+    let digest = hex::sha256(renderer);
+    intact &= pins["hashes"]["host/dil/bloom.js.gz"] == digest;
+    hash.update(dil::RENDERER);
+    hash.update(digest);
+    Ok((hex::encode(&hash.finalize()), intact))
 }
 
 impl Config {
@@ -134,21 +170,18 @@ impl Config {
             board.as_ref().map(|b| format!(" {b}")).unwrap_or_default()
         );
         let client = json!({"board":board,"colours":colours,"oversees":oversees});
-        let mut hash = Sha256::new();
-        for asset in WEB
-            .iter()
-            .filter(|a| a.name.starts_with("ikarus/") || a.name.starts_with("dil/"))
-        {
-            hash.update(asset.name);
-            hash.update(asset.digest)
-        }
-        let digest = hex::encode(&hash.finalize());
-        let base = format!("./v/{}/", &digest[..12]);
+        let (_, renderer) = dil::asset(dil::RENDERER).ok_or("renderer")?;
+        let (digest, integrity) = release(WEB, renderer)?;
+        let version = json!({
+            "revision": &digest[..40], "content": digest,
+            "integrity": integrity, "checkedAt": iso(now())
+        });
+        let prefix = format!("/v/{}/", &digest[..12]);
         let html = WEB
             .iter()
             .find(|a| a.name == "ikarus/index.html")
             .ok_or("index")?;
-        let index = std::str::from_utf8(html.raw)?.replace("./", &base);
+        let index = std::str::from_utf8(html.raw)?.replace("./", &format!(".{prefix}"));
         Ok(Self {
             nodes,
             dir,
@@ -157,7 +190,8 @@ impl Config {
             local,
             sites,
             policy,
-            digest,
+            version,
+            prefix,
             index,
         })
     }
@@ -211,4 +245,26 @@ impl Config {
             && origin.is_none_or(|o| self.sites.iter().any(|s| s == o))
             && (!matches!(site, Some("cross-site" | "same-site")) || nav || runtime))
     }
+}
+
+#[test]
+fn damaged_viewer_assets_fail_integrity() {
+    let (_, renderer) = crate::board::dil::asset(crate::board::dil::RENDERER).unwrap();
+    let file = WEB.iter().find(|a| a.name == "ikarus/app.mjs").unwrap();
+    let mut asset = Asset { ..*file };
+    let check = |file: &Asset, bytes: &[u8]| release(std::slice::from_ref(file), bytes).unwrap().1;
+    assert!(check(&asset, renderer));
+    assert!(!check(&asset, b"wrong renderer"));
+    asset.digest = "wrong digest";
+    assert!(!check(&asset, renderer));
+    asset.digest = file.digest;
+    asset.raw = b"wrong script";
+    assert!(!check(&asset, renderer));
+    asset.raw = file.raw;
+    asset.gzip = WEB
+        .iter()
+        .find(|a| a.name == "ikarus/style.css")
+        .unwrap()
+        .gzip;
+    assert!(!check(&asset, renderer));
 }

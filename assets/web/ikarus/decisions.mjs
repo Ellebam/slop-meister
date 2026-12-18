@@ -52,7 +52,7 @@ export function startDecisions(E, origin) {
   D.armed = () => !E.leaving && performance.now() >= S.arm;
   // the open questions in the order of the queue
   D.order = () => { const o = D.Q.filter(q => !S.sent[q.n] && !q.closed); return S.sort === 'agent' ? [...new Set(o.map(D.whoKey))].flatMap(k => o.filter(q => D.whoKey(q) === k)) : o; };
-  D.heldOf = n => S.held.find(h => h.n === n);
+  D.heldOf = n => S.sent[n]?.pending || S.held.find(h => h.n === n);
   D.shown = () => dz.hidden ? null : D.byN(S.sel) || null;
   D.oneColumn = () => S.list && getComputedStyle(D.dq).display === 'none'; // the queue stands in place of the question
 
@@ -68,11 +68,13 @@ export function startDecisions(E, origin) {
   D.unlock = () => { if (!S.lock) return; unread.delete(S.lock); S.lock = 0; const hold = !D.armed();
     for (const b of D.foot.querySelectorAll('[data-lock]')) { b.removeAttribute('data-lock'); if (!hold) { b.removeAttribute('aria-disabled'); b.classList.add('lit'); } }
     const w = D.foot.querySelector('.why'); if (w) { w.textContent = hold ? 'Send comes on in a moment.' : 'Send is on.'; w.classList.toggle('on', !hold); w.toggleAttribute('data-soon', hold); } D.hint(); }; // the line stays, so no button moves under the pointer. It turns green only when Send is on.
-  // Each answer stays in the page for its own 5 s with Undo in the receipt. Then it leaves. A later send does not shorten the hold of an earlier one.
+  // An immediate reply must not displace a held answer from Undo.
   // `ans` is markup that is escaped already. `fields` is what the board gets.
   D.send = (q, how, ans, note, fields) => { if (!D.armed()) return; const l = D.order(), nx = l[l.indexOf(q) + 1] || l.find(o => o !== q);
     S.sent[q.n] = {how, ans, note}; delete S.why[q.n]; if (S.fail === q.n) S.fail = 0; S.last = {n: q.n, at: nx ? nx.n : 0}; S.confirm = 0; S.sel = nx ? nx.n : 0; lock(S.sel);
-    const h = {n: q.n, q, how, fields, t: performance.now()}; h.timer = setTimeout(leave, HOLD, h); S.held.push(h); D.guard(); focus(nx); };
+    const h = {n: q.n, q, how, fields, t: performance.now()}; D.guard(); focus(nx);
+    if (how === 'quick') { S.sent[q.n].pending = h; leave(h); }
+    else { S.held.push(h); h.timer = setTimeout(leave, HOLD, h); } };
   // Undo gives the question of one held answer back as it was, with its draft. The guard holds here too, so the press after Undo sends nothing.
   D.undo = h => { if (!h || h.going) return; clearTimeout(h.timer); S.held.splice(S.held.indexOf(h), 1); delete S.sent[h.n]; S.last = null; S.confirm = 0; S.list = false; S.sel = h.n; lock(h.n); D.guard(); focus(h.q); };
   // a new state of one answer changes only the receipt and the word in the queue row, so a field or a slider in use keeps the finger
@@ -84,6 +86,7 @@ export function startDecisions(E, origin) {
   async function leave(h) { if (h.going) return; h.going = true; clearTimeout(h.timer); mark(h); let reply;
     try { reply = await (h.how === 'removed' ? api.remove(h.q) : api.answer(h.q, h.fields)); } catch { reply = {error: 'Decisions cannot reach the board. Answer in the chat of the agent.'}; }
     const at = S.held.indexOf(h); if (at >= 0) S.held.splice(at, 1);
+    else delete S.sent[h.n].pending;
     if (reply.outcome === 'stored') { if (!S.held.length) S.last = {n: h.n, at: S.sel}; mark(h); } // the bar keeps its place, so nothing jumps under the pointer
     else { delete S.sent[h.n]; if (S.last?.n === h.n) S.last = null; if (reply.outcome) h.q.closed = true;
       S.why[h.n] = `Not stored: ${reply.outcome ? CLOSED[reply.outcome] ?? 'the board says ' + reply.outcome : reply.error}`; S.fail = h.n; D.keep(null, D.shown() !== h.q); }
@@ -177,7 +180,7 @@ export function startDecisions(E, origin) {
   // With `E.leaving` the old page stays in use until the new one arrives. It sends nothing in that time, and it stores its drafts again when it goes.
   let typed = -TYPING, kept = null; try { kept = JSON.parse(sessionStorage.getItem(KEPT)); } catch { /* no storage, or no JSON */ }
   dz.addEventListener('input', () => { typed = performance.now(); });
-  E.keepDrafts = () => !S.held.length && !S.fail && performance.now() - typed >= TYPING && store();
+  E.keepDrafts = () => !S.held.length && !S.fail && !Object.values(S.sent).some(s => s.pending) && performance.now() - typed >= TYPING && store();
   function store() { if (kept) return true; // the board gave no question yet, so the stored drafts stay as they are
     try { sessionStorage.setItem(KEPT, JSON.stringify({open: !dz.hidden, sel: S.sel, draft: Object.fromEntries(D.order().filter(q => S.draft[q.n]).map(q => [q.n, S.draft[q.n]]))})); return true; } catch { return false; } }
   function takeDrafts() { for (const q of D.order()) { const raw = kept.draft?.[q.n]; if (raw && typeof raw === 'object') S.draft[q.n] = draftOf(q, raw); } sessionStorage.removeItem(KEPT); }

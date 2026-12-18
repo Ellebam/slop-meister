@@ -22,6 +22,10 @@ For two machines, use `IKARUS_SEND_TARGET=user@host` with continuous collection,
 
 When a sender supports reveal, open Agents, select a connected worker and choose **Open in Orca**. The viewer and receiver check the latest snapshot. The sender checks that the terminal is still connected before asking Orca to show it. A stale snapshot or a bot cannot trigger the switch.
 
+To check a running Rust viewer, use the reviewed checkout that supplied its web files. Set `IKARUS_PORT` to the printed loopback port or set `IKARUS_ORIGIN` to the private HTTPS address. Run `node host/ikarus/manage.mjs doctor --embedded` from the repository root. Expect `Ikarus viewer health, runtime content and integrity match`. If it fails, check the address and build before switching viewers.
+
+The viewer checks its embedded files at startup. The doctor compares the served page, scripts, styles and question renderer with your local files, including the compressed responses. The revision in `/api/version` is the first 40 hex digits of the content hash. It changes with the web files. Use the signed build record to verify the binary and Git commit. The older `doctor <commit>` command checks a Node service.
+
 ## How it fits together
 
 Ikarus has three parts:
@@ -78,6 +82,8 @@ A fact that the feed does not carry reads `unknown`, never an invented value.
 ## Decisions
 
 The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the Ikarus server. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
+
+Tap **Super cryptic** to send “Super cryptic, did not understand anything.” immediately. This sends only that note, even if you selected an option or wrote a draft. It approves no action. You cannot undo this reply. If it fails, reopen the question to see your draft and try again. For an ordinary answer, tap **Undo** or press **Z** during the five-second wait.
 
 Tap a screenshot above the question details to see it full size. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
 

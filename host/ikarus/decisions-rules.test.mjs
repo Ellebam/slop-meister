@@ -129,7 +129,7 @@ test('a new question that arrives while the operator types leaves the question i
 test('Remove on a desktop browser: the question stands in place of the send buttons, and the board gets the token alone', {timeout: 120000}, async t => {
   const {page, board, chip, on, stored, bar} = await decisions(t, three()), foot = selector => page.locator('#dq-foot ' + selector);
   await page.locator('#dq-scroll [data-remove="1"]').click();
-  assert.match(await foot('.why').innerText(), /Remove question 1 from the board\?/); assert.equal(await foot('[data-rec], [data-send]').count(), 0, 'nothing else can send');
+  assert.match(await foot('.why').innerText(), /Remove question 1 from the board\?/); assert.equal(await foot('[data-rec], [data-send], [data-cryptic]').count(), 0, 'nothing else can send');
   await foot('[data-remove="0"]').click(); assert.equal(await foot('[data-rec]').count(), 1); assert.equal(await chip(), '3');
   await page.locator('#dq-scroll [data-remove="1"]').click(); await on('#dq-foot [data-remove="2"]');
   assert.match(await bar(), /No\. 1 removal held for 5 s/); assert.equal(await chip(), '2');
@@ -220,4 +220,20 @@ test('a bot question with an empty environment matches only spruce, multi-host s
   await page.locator('#dz-tools [data-sort="agent"]').click();
   assert.deepEqual(await page.locator('#dz-body .grp h3 .gt').allTextContents(), ['Arlo Mac', 'Arlo spruce', 'Bob']);
   assert.deepEqual(await page.locator('#dz-body .grp').evaluateAll(all => all.map(g => [...g.querySelectorAll('.qrow')].map(r => r.dataset.q))), [['1'], ['2', '3'], ['4']]);
+});
+
+test('Super cryptic leaves Undo and Z available and defers reload until the board replies', {timeout: 90000}, async t => {
+  const {page, on, title, stored} = await decisions(t, three());
+  const pending = Promise.withResolvers();
+  await page.route('**/api/answer/2', route => pending.resolve(route));
+  await on('#dq-foot [data-rec]');
+  await page.locator('#dq-title').click();
+  await on('#dq-foot [data-cryptic]');
+  const request = await pending.promise;
+  assert.ok(await page.locator('#dz-bar [data-undo="1"]').isVisible());
+  await page.keyboard.press('z');
+  assert.equal(await title(), 'Question 1');
+  assert.equal(await page.evaluate(() => window.__ikarus.keepDrafts()), false, 'reload waits for the pending reply');
+  await request.continue();
+  assert.equal(await stored(2), 'token=token-2&note=Super+cryptic%2C+did+not+understand+anything.');
 });

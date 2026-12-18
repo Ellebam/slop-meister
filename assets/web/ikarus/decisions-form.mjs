@@ -61,6 +61,7 @@ export function foot(D, q) { const S = D.S;
   if (S.confirm === q.n) return `<p class="why" role="status">Remove question ${q.n} from the board? ${esc(D.nameOf(q))} gets a notice and no answer.</p><div class="acts"><button type="button" class="da need" data-remove="2"${hold && ' aria-disabled="true"' + hold}>Remove question ${q.n}</button><button type="button" class="da" data-remove="0">Keep question ${q.n}</button></div><p class="keys"></p>`;
   const d = D.draft(q), a = ansOf(q, d), note = d.note.trim(), plus = note ? ' and your note' : '', lk = D.locked(q) ? ' data-lock' : '', dim = hold || lk ? ` aria-disabled="true"${hold}${lk}` : '', n = q.acts?.length;
   const B = (cls, attr, label, off) => `<button type="button" class="da ${cls}" ${attr}${off ? ' disabled' : dim} title="${label.replace(/<[^>]+>/g, '')}">${verb(label)}</button>`, only = note ? B('', 'data-only', 'Send only your note') : '', withNote = note ? ' with your note' : '';
+  const cryptic = B('', 'data-cryptic', 'Super cryptic');
   const acts = q.kind === 'action' ? only + q.acts.map((x, i) => B('need', `data-approve="${i + 1}"`, n > 1 ? `Approve${q.all ? ' only' : ''} ${esc(x.name)} ${i + 1}${withNote}` : `Approve this ${esc(x.name)}${withNote}`)).join('') + (q.all ? B('need', 'data-approve="all"', `Approve all ${n} actions${withNote}`) : '')
     : q.kind === 'text' ? B('go', 'data-send', d.text.trim() ? 'Send your written answer' : 'Write your answer to send', !d.text.trim())
     : a ? only + B('go one', 'data-send', `Send: ${inline(a, false)}${plus}`)
@@ -68,7 +69,7 @@ export function foot(D, q) { const S = D.S;
     : only + B('go', 'data-send', `${q.kind === 'rank' ? `Rank all ${q.opts.length} options` : WANT[q.kind]} to send`, true);
   // an approval names its exact target beside its button, so the target is in view at each scroll place and on the phone half sheet
   const tgt = q.kind === 'action' ? q.acts.map((x, i) => `<p class="tgt">${n > 1 ? `${i + 1}. ` : ''}${esc(x.name)} · ${esc(targetLine(x))}</p>`).join('') : '';
-  return `${tgt}${lk && acts.includes(' data-lock') ? '<p class="why" role="status">Send is off until you scroll, choose or press once.</p>' : ''}<div class="acts">${acts}</div><p class="keys"></p>`;
+  return `${tgt}${lk ? '<p class="why" role="status">Send is off until you scroll, choose or press once.</p>' : ''}<div class="acts">${cryptic}${acts}</div><p class="keys"></p>`;
 }
 
 // the button that Enter presses. An approval is never one of them.
