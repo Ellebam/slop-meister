@@ -371,3 +371,27 @@ fn end_pickup_after_operator_commit() {
         assert_eq!(w.slop(&end)["head"], head);
     }
 }
+
+#[test]
+fn neon_approval_cannot_replace_the_pinned_reviewer() {
+    let w = World::new("[profile.default]\nreview.max_rounds=1");
+    worker_inbox(&w);
+    w.slop(&["candidate", "freeze"]);
+    w.slop(DIFF);
+    let end = ["review", "run", "--mode", "end", "--prompt", "Check"];
+    let pair = ["--direction", "codex-to-agy"];
+    w.slop(&end);
+    w.slop(&[&end[..], &pair].concat());
+    let replace = ["review", "replace", "--mode", "end"];
+    let status = w.slop(&[&replace[..], &pair, &["--status"]].concat());
+    state::save(&w.home.join("held"), &status).unwrap();
+    grant(&w, "end", 42);
+    let approval = ["--board-answer", "42"];
+    w.fails(&[&replace[..], &approval].concat(), "foreign board");
+    assert_eq!(
+        w.slop(&[&replace[..], &pair, &approval].concat())["next_round"],
+        2
+    );
+    assert_eq!(w.slop(&[&end[..], &pair].concat())["round"], 2);
+    assert_eq!(w.slop(&end)["round"], 1);
+}

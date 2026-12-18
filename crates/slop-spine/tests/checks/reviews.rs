@@ -303,3 +303,50 @@ esac"#,
             .starts_with(&w.git(&["rev-parse", "HEAD"]))
     );
 }
+
+#[test]
+fn requested_neon_keeps_the_pinned_end_review() {
+    let w = World::new("");
+    let candidate = w.slop(&["candidate", "freeze"]);
+    let mut run = END.to_vec();
+    run.extend([
+        "--direction",
+        "codex-to-agy",
+        "--candidate",
+        candidate["id"].as_str().unwrap(),
+    ]);
+    let replace = [
+        "review",
+        "replace",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+    ];
+    for direction in ["codex-to-codex", "claude-to-agy"] {
+        w.fails(
+            &[END, &["--direction", direction]].concat(),
+            "direction differs",
+        );
+        w.fails(&[&replace[..5], &[direction]].concat(), "direction differs");
+    }
+    let pinned = w.slop(END);
+    assert_eq!(pinned["tool"], "claude");
+    let settings = w.home.join(".gemini/antigravity-cli/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"useG1Credits":true}"#).unwrap();
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+    w.fails(&run, "paid credits");
+    fs::remove_file(settings).unwrap();
+    let neon = w.slop(&run);
+    assert_eq!(neon["model"], "gemini-4-neon-high");
+    assert_eq!(w.slop(&run), neon);
+    let status = [&replace[..], &["--status"]].concat();
+    assert_eq!(w.slop(&status)["previous"], neon);
+    assert_eq!(w.slop(&replace)["next_round"], 2);
+    assert_eq!(w.slop(&status)["current"], false);
+    assert_eq!(w.slop(&run)["round"], 2);
+    assert_eq!(w.slop(END), pinned);
+    let history: Value = state::load(&w.dir.join("reviews.json")).unwrap();
+    assert_eq!(history["rounds"]["end:agy"][0], neon);
+}

@@ -125,8 +125,13 @@ fn subject(s: &Session, mode: &str) -> Result<String> {
         s.review_id(&snapshot(s, mode)?.id)
     }
 }
-fn key(mode: &str, tool: &str) -> String {
-    if tool == "agy" {
+const NEON: &str = "end:agy";
+
+fn key(s: &Session, mode: &str, tool: &str) -> String {
+    // Preserve the history and round limit of sessions already pinned to agy.
+    if mode == "end" && tool == "agy" && s.settings.roles["end_reviewer"].tool != "agy" {
+        NEON.into()
+    } else if tool == "agy" {
         format!("{mode}-agy")
     } else {
         mode.into()
@@ -187,12 +192,25 @@ fn replace(
     s.save("reviews.json", &h)?;
     Ok(serde_json::json!({"next_round":next}))
 }
-fn matching<'a>(s: &Session, h: &'a History, mode: &str, id: &str) -> Result<&'a Verdict> {
-    let role = role(s, mode)?;
-    let tool = &s.settings.roles.get(role).ok_or("review disabled")?.tool;
+fn pinned<'a>(s: &'a Session, mode: &str) -> Result<&'a str> {
+    Ok(&s
+        .settings
+        .roles
+        .get(role(s, mode)?)
+        .ok_or("review disabled")?
+        .tool)
+}
+
+fn matching<'a>(
+    s: &Session,
+    h: &'a History,
+    mode: &str,
+    id: &str,
+    tool: &str,
+) -> Result<&'a Verdict> {
     let v = h
         .active
-        .get(&key(mode, tool))
+        .get(&key(s, mode, tool))
         .ok_or_else(|| format!("missing {mode} review"))?;
     if mode == "end" {
         let c = snapshot(s, mode)?;
@@ -207,13 +225,13 @@ fn matching<'a>(s: &Session, h: &'a History, mode: &str, id: &str) -> Result<&'a
             "review members changed, check slop candidate status in each workspace and use slop review replace --mode {mode} --status in the primary"
         ));
     }
-    if v.owner != s.binding() || v.subject != id || v.mode != mode || v.tool != *tool {
+    if v.owner != s.binding() || v.subject != id || v.mode != mode || v.tool != tool {
         return Err(format!("foreign {mode} review"));
     }
     Ok(v)
 }
 pub fn require(s: &Session, mode: &str, id: &str) -> Result<()> {
-    if matching(s, &history(s)?, mode, id)?.code != 0 {
+    if matching(s, &history(s)?, mode, id, pinned(s, mode)?)?.code != 0 {
         return Err(format!("failed {mode} review"));
     }
     Ok(())
@@ -244,13 +262,27 @@ pub(crate) fn run(
     let mode = arg(args, "mode").ok_or("missing review mode")?;
     let role = role(s, mode)?;
     let choice = s.settings.roles.get(role).ok_or("end reviewer disabled")?;
+    let worker = &s.settings.roles["worker"].tool;
+    let requested;
+    let choice = match arg(args, "direction") {
+        None => choice,
+        Some(pair) if pair == format!("{worker}-to-{}", choice.tool) => choice,
+        Some(pair) if mode == "end" && pair == format!("{worker}-to-agy") => {
+            let model = s.settings.tier["default"]
+                .get("agy")
+                .ok_or("missing agy tier")?;
+            requested = crate::profile::Choice {
+                tool: "agy".into(),
+                tier: "default".into(),
+                model: model.model.clone(),
+                effort: model.effort.clone(),
+            };
+            &requested
+        }
+        _ => return Err("direction differs from pinned review route".into()),
+    };
     let tool = &choice.tool;
-    if let Some(direction) = arg(args, "direction")
-        && direction != format!("{}-to-{tool}", s.settings.roles["worker"].tool)
-    {
-        return Err("direction differs from pinned review route".into());
-    }
-    let k = key(mode, tool);
+    let k = key(s, mode, tool);
     let mut h = history(s)?;
     if replacing {
         return replace(s, mode, &k, args, h);
@@ -263,7 +295,7 @@ pub(crate) fn run(
         return Err("candidate differs".into());
     }
     if h.active.contains_key(&k) {
-        return matching(s, &h, mode, &id)?.output();
+        return matching(s, &h, mode, &id, tool)?.output();
     }
     let round = h.next.remove(&k).unwrap_or(1);
     if round > cap(s, mode) && !pickup::authorized(s, &h, &k, round)? {
