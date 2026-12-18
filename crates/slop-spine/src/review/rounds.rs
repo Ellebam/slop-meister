@@ -1,0 +1,73 @@
+use super::{History, Result, Session, Verdict, candidate, key};
+
+pub(super) fn default_tip(s: &Session) -> Option<String> {
+    let base = s
+        .git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
+        .ok()
+        .filter(|r| r.starts_with("refs/remotes/origin/"))
+        .unwrap_or_else(|| "refs/remotes/origin/main".into());
+    s.git(&["rev-parse", "--verify", &base])
+        .ok()
+        .filter(|id| candidate::oid(id))
+}
+
+pub(super) fn ancestor(s: &Session, head: &str, tip: &str) -> bool {
+    candidate::oid(head)
+        && candidate::oid(tip)
+        && s.git(&["merge-base", "--is-ancestor", head, tip]).is_ok()
+}
+
+fn squashed(s: &Session, v: &Verdict, tip: &str) -> Result<bool> {
+    if v.default_tip == tip || !ancestor(s, &v.default_tip, tip) {
+        return Ok(false);
+    }
+    // Compare paths, modes and full before/after blob IDs. Unrelated base changes
+    // survive a squash, so comparing the entire tree would miss the delivery.
+    let base = s.git(&["merge-base", &v.head, tip])?;
+    let diff = s.git(&[
+        "diff",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        &base,
+        &v.head,
+    ])?;
+    if diff.is_empty() {
+        return Ok(false);
+    }
+    let changes = s.git(&[
+        "log",
+        "--first-parent",
+        "--no-merges",
+        "--format=format:%x00",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        &format!("{}..{tip}", v.default_tip),
+    ])?;
+    Ok(changes
+        .split('\0')
+        .any(|entry| entry.trim_matches('\n') == diff))
+}
+
+pub(super) fn next_round(s: &Session, h: &History, old: &Verdict) -> Result<u32> {
+    let diff = key("diff", &s.settings.roles["support"].tool);
+    let reviewed = if matches!(old.mode.as_str(), "diff" | "end") {
+        Some(old)
+    } else {
+        h.active.get(&diff).or_else(|| h.rounds.get(&diff)?.last())
+    };
+    if let Some(v) = reviewed
+        && v.at >= old.at
+        && v.owner == old.owner
+        && ancestor(s, &old.head, &v.head)
+        && !ancestor(s, &v.head, &v.default_tip)
+        && let Some(tip) = default_tip(s)
+        && (ancestor(s, &v.head, &tip) || squashed(s, v, &tip).unwrap_or(false))
+    {
+        return Ok(1);
+    }
+    old.round
+        .checked_add(1)
+        .ok_or_else(|| "round overflow".into())
+}

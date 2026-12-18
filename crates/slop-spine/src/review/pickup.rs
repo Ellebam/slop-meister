@@ -21,7 +21,7 @@ pub(super) struct Pickup {
 }
 
 // The launcher records a role in state.json and the actual Orca Run in the task inbox.
-fn board_run(s: &Session) -> Result<String> {
+pub(super) fn board_run(s: &Session) -> Result<String> {
     if s.launch.run.starts_with("run_") {
         return Ok(s.launch.run.clone());
     }
@@ -38,11 +38,25 @@ fn board_run(s: &Session) -> Result<String> {
     Ok(run.trim_end().into())
 }
 
-fn fresh(at: i64, current: i64) -> bool {
+pub(super) fn fresh(at: i64, current: i64) -> bool {
     at > 0 && (0..LIFETIME).contains(&current.saturating_sub(at))
 }
 
 impl Pickup {
+    pub(super) fn new(s: &Session, number: u64, run: &str, old: &Verdict, round: u32) -> Self {
+        Self {
+            number,
+            task: s.launch.task.clone(),
+            run: run.into(),
+            environment: s.launch.environment.clone(),
+            mode: old.mode.clone(),
+            owner: old.owner.clone(),
+            subject: old.subject.clone(),
+            round,
+            at: now(),
+        }
+    }
+
     pub(super) fn belongs_to(&self, s: &Session) -> bool {
         self.owner == s.binding()
             && self.task == s.launch.task
@@ -83,11 +97,22 @@ impl PendingPickup {
             if old.round < cap(s, &old.mode) || old.owner != s.binding() {
                 continue;
             }
+            // A CI fix needs its support approval before its end review can run.
+            if old.mode == "end"
+                && h.active.values().any(|v| {
+                    v.mode == "diff"
+                        && (v.code != 0 || super::subject(s, "diff").as_ref() != Ok(&v.subject))
+                })
+            {
+                continue;
+            }
             // Delivery keeps earlier passing verdicts active while a later review runs.
             let earlier = h.active.values().any(|other| {
                 matches!(
                     (old.mode.as_str(), other.mode.as_str()),
-                    ("plan", "diff" | "security") | ("diff", "security")
+                    ("plan", "diff" | "security" | "end")
+                        | ("diff", "security" | "end")
+                        | ("security", "end")
                 )
             });
             if earlier
@@ -103,17 +128,7 @@ impl PendingPickup {
             }
         }
         let (old, round) = target.ok_or("no capped review")?;
-        let pickup = Pickup {
-            number,
-            task: s.launch.task.clone(),
-            run: run.into(),
-            environment: environment.into(),
-            mode: old.mode.clone(),
-            owner: old.owner.clone(),
-            subject: old.subject.clone(),
-            round,
-            at: now(),
-        };
+        let pickup = Pickup::new(s, number, run, old, round);
         Ok(Self { session, pickup })
     }
 

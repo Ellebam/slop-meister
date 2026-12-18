@@ -1,11 +1,11 @@
 ---
 name: cross-tool-review
-description: Independent review by the other tool, automatically at spine steps 3 and 6 and before a freeform delivery's push, or explicitly for an ad-hoc review. Verify and prune the findings.
+description: Check a plan, guided diff or final candidate with the pinned reviewer. Verify and prune the findings.
 ---
 
 # Cross-tool review
 
-The other tool reviews the plan or proved diff like a colleague's pull request, running what it needs in the real implementation and changing nothing. Review every new spine plan at step 3 (unchanged follow-ups follow `execute-plan`). Run one diff check for every delivery changing executed behavior (including skills, plots and globals) at spine step 6 and in freeform before first push (including harvest's `deliver`), unless the operator excepts that named delivery (`deliver` step 2). When [Review a done result](../plot-session/manage.md#review-a-done-result) also requires a separate end review with CI, keep both diff reviews, start the end review on the pushed head when CI starts, and replace that old head's end review under the round cap below if CI forces a new commit. Documentation-only work changing no executed instruction records `Independent review: N/A`.
+Support reviews each new spine plan at step 3 (unchanged follow-ups follow `execute-plan`). Run a guided support check at step 6 or before the first freeform push, including harvest's `deliver`, for every delivery changing executed behavior, including skills, plots and globals. Only the operator can except a named delivery (`deliver` step 2). Documentation changing no executed instruction records `Independent review: N/A`. Keep the separate end review when [Review a done result](../plot-session/manage.md#review-a-done-result) requires it.
 
 Support, the independent tester and the Reviewer each prove the change in the real implementation (including any declared end-to-end environment, from a clean checkout of the frozen head before the push question) and add at least one input or flow of their own beyond the worker's guide. For changes with a visible UI, capture and verify phone (`390x844`) and desktop (`1440x900`) screenshots (for `desktop`-skill windows, keep its no-copy rule and describe the viewed screenshot in text).
 
@@ -13,11 +13,16 @@ Reviews stay short and end: check real gaps and bugs affecting acceptance, users
 
 ## Result boundary
 
-One completed result exists per canonical subject, launcher-confirmed task identity and mode. Repeating a command replays that result even if prompt, direction or model changed. A candidate-bound result replays only that candidate identity and blocks substitution. A separate launched phase has its own launcher task and result.
+A task has one active result per mode. Repeating a command for the same subject replays that result. A different candidate or route cannot reuse it. Keep the guided `diff` and final `end` results separate even when both reviewers use the same tool. Start `--mode end` on the pushed head alongside CI.
 
 Check for a saved verdict even after a failure. Retry once when the log shows a network or capacity failure and the process exited. Diagnose any other or second failure. Inspect uncertain process state and stop, never reinvoke while the original call may be live. Add no marker, lock, attempt ledger, fingerprint or collection phase.
 
-Replace a result only on operator order or for a new subject or delivery, never from findings alone or to recheck a fix pass. `slop review replace` archives the result, counts rounds per mode and delivery (agy apart per [agy reviewer](agy.md), keeping the count on a squash merge or Git error) and enforces the pinned cap. An additional round needs a verified operator answer and its matching single-use pickup receipt. If pickup produced no receipt, stop and report the missing receipt. Never write one yourself. On refusal, the worker posts its own exact-action consent question and uses `slop board pickup --once` in that same Run and environment. A manager relay cannot supply the receipt. Name what still fails and what abandoning loses, with choices "One more review round" and "Abandon this attempt and restart the task" (abandon via [recovery](../plot-session/recovery.md)). No manager, bot or Hypergrowth grant may open round 3 alone. Each valid receipt opens at most one round. The operator’s actual answer decides whether to proceed.
+Replace only for a new subject, delivery or validated extra round. Findings alone never trigger another review. For a CI fix, freeze the new commit and renew its gates. Replace `diff` and run support with the guide before pushing. Replace `end` separately and run it alongside CI on the new pushed commit. Neither old result counts.
+
+`slop review replace` archives one result. Refresh the remote default branch first. The round count resets on a verified merge or matching squash. Unknown history keeps the count. At the configured limit, explain what still fails and what abandoning loses. Each extra round needs one fresh approval for that mode. Hypergrowth alone gives none.
+
+- Ask the saved managing bot to verify the request and reply in its own chat with only the exact `Approve <mode> round <n> <digest>` line from the refusal. Use `--manager-answer <chat-id>` while that is its latest reply.
+- Or post a worker board question with choices "One more review round" and "Abandon this attempt and restart the task". Use `slop board pickup --once` in the same Run and environment. Use `--board-answer <number>` only with the matching single-use receipt for the first choice without a note. A relay cannot supply it. Report missing receipts. Follow [recovery](../plot-session/recovery.md) on abandonment.
 
 ## Procedure
 
@@ -43,12 +48,12 @@ Respect native approval and sandbox requirements for the pinned command.
 
 To review a final candidate, supply `--candidate` with the frozen digest and keep that snapshot through the independent check.
 
-When specifying `--direction` use `<worker>-to-<reviewer>` from the pinned roles. Use same-tool pairs or the [agy reviewer](agy.md) only when requested. For the diff, run `slop review run --mode diff --cwd <absolute-worktree> --candidate <digest> --guide <absolute-guide> --prompt-file <prompt>`. Use `--read-dir` only for required directories within the workspace. Stop if the subject, service slot or reviewer cannot support the guide.
+Use `--direction <worker>-to-<reviewer>` from the pinned roles. For support run `slop review run --mode diff --cwd <absolute-worktree> --candidate <digest> --guide <absolute-guide> --prompt-file <prompt>`. Disclose same-tool support. For the final check use `--mode end` with the pinned end reviewer and omit `--guide`. Follow [agy reviewer](agy.md) for agy. Use `--read-dir` only for required directories within the workspace. Stop if the subject, service slot or reviewer cannot support the check.
 
-Exact replacement (archives the result, launches nothing):
+To archive a result without launching a review, run the following command.
 
 ```
-slop review replace --mode <plan|diff> --cwd <reviewed checkout> [--board-answer <number>]
+slop review replace --mode <plan|diff|end|security> --cwd <reviewed checkout> [--board-answer <number> | --manager-answer <chat-id>]
 ```
 
 The runner checks the model, effort and review subject. Require the exact verdict, Security Lens, findings and guide evidence. Stop if the result omits required evidence, even on exit zero. Never infer scenario results from a pass flag. Keep the private result path for replay. Check every quote against its named file and mark an unverifiable scenario `could_not_run`.

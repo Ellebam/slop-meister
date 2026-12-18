@@ -60,11 +60,14 @@ impl Request {
         {
             return Err("repository or default differs".into());
         }
-        let body = if s.settings.end_review == "independent" {
+        let mut body = if s.settings.end_review == "independent" {
             body.into()
         } else {
             format!("{body}\n\nEnd review is {}.", s.settings.end_review)
         };
+        if super::support_review(s) == "same_tool" {
+            body.push_str("\n\nThe support reviewer uses the worker’s tool.");
+        }
         Ok(Self {
             repo,
             branch: branch.into(),
