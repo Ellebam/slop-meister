@@ -187,7 +187,7 @@ pub(super) fn status(s: &Session, h: &History, mode: &str, k: &str) -> Result<Va
             result["question"] = question(&grant, role);
             result["next"] = format!("slop --json review replace --mode {mode} --status | jq -e '.result.question' | slop board post --run {}", grant.run).into();
             result["pickup"] = format!(
-                "slop board pickup --once --run {} --number <number>",
+                "slop board pickup --once --run {} --board <board> --number <number>",
                 grant.run
             )
             .into();
@@ -207,6 +207,7 @@ pub(super) fn status(s: &Session, h: &History, mode: &str, k: &str) -> Result<Va
 pub struct PendingPickup {
     session: Session,
     pickup: Pickup,
+    used: bool,
 }
 
 impl PendingPickup {
@@ -221,7 +222,7 @@ impl PendingPickup {
             return Err("foreign board owner");
         }
         let h = history(s).map_err(|_| "invalid review history")?;
-        let wrong = "review target differs, check slop review replace --mode <mode> --status";
+        let wrong = "review target differs, check slop review replace --mode <mode> --status. Use slop board withdraw --run <run> --board <board> --number <number> for stale requests before take or after expiry";
         let mode = q["context"]
             .as_str()
             .and_then(|v| v.strip_prefix("Review "))
@@ -229,17 +230,39 @@ impl PendingPickup {
             .ok_or(wrong)?
             .0;
         let role = super::role(s, mode).map_err(|_| wrong)?;
-        let tool = &s.settings.roles.get(role).ok_or(wrong)?.tool;
-        let old = h
-            .active
-            .get(&super::key(mode, tool))
-            .filter(|v| v.mode == mode)
-            .ok_or(wrong)?;
-        let round = next_round(s, &h, old).map_err(|_| wrong)?;
-        if round <= cap(s, mode) {
-            return Err("no capped review");
-        }
-        let mut pickup = target(s, &h, old, round, false).map_err(|_| wrong)?;
+        let number = q["number"].as_u64().ok_or(wrong)?;
+        let used = h.exceptions.get(&number.to_string());
+        // After replace, a lost ack can only confirm the exact receipt already spent.
+        let pickup = if let Some(spent) = used {
+            let saved: Pickup = s
+                .load(&format!("pickup-{number}.json"))
+                .map_err(|_| wrong)?;
+            if saved.owner != s.binding()
+                || saved.run != run
+                || saved.mode != mode
+                || saved.number != number
+                || q["answer"]["taken_at"] != saved.at
+                || spent != &saved
+            {
+                return Err("board answer already used");
+            }
+            saved
+        } else {
+            let tool = &s.settings.roles.get(role).ok_or(wrong)?.tool;
+            let old = h
+                .active
+                .get(&super::key(mode, tool))
+                .filter(|v| v.mode == mode)
+                .ok_or(wrong)?;
+            let round = next_round(s, &h, old).map_err(|_| wrong)?;
+            if round <= cap(s, mode) {
+                return Err("no capped review");
+            }
+            let mut pickup = target(s, &h, old, round, false).map_err(|_| wrong)?;
+            pickup.number = number;
+            pickup.at = old.at;
+            pickup
+        };
         let expected = question(&pickup, role);
         if ["title", "context", "options"]
             .iter()
@@ -251,12 +274,11 @@ impl PendingPickup {
         {
             return Err(wrong);
         }
-        pickup.number = q["number"].as_u64().ok_or(wrong)?;
-        if h.exceptions.contains_key(&pickup.number.to_string()) {
-            return Err("board answer already used");
-        }
-        pickup.at = old.at;
-        Ok(Self { session, pickup })
+        Ok(Self {
+            session,
+            pickup,
+            used: used.is_some(),
+        })
     }
 
     pub fn save(&mut self, at: i64) -> std::result::Result<String, &'static str> {
@@ -279,6 +301,12 @@ impl PendingPickup {
         std::fs::File::open(&s.dir)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| disk)?;
+        if self.used {
+            return Ok(format!(
+                "Answer already used. Check slop review replace --mode {} --status",
+                self.pickup.mode
+            ));
+        }
         Ok(format!(
             "slop review replace --mode {} --board-answer {}",
             self.pickup.mode, self.pickup.number

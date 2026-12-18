@@ -51,8 +51,11 @@ fn drive(
     mode: &str,
 ) -> Output {
     let (run, choice) = answer;
+    let held = w.home.join("held");
     let status = if operations == ["read"] {
         json!({"question":{"title":"Unbound","context":""}})
+    } else if held.exists() {
+        state::load(&held).unwrap()
     } else {
         w.slop(&["review", "replace", "--mode", mode, "--status"])
     };
@@ -89,6 +92,7 @@ fn drive(
                 let options = ["One more review round", "Abandon this attempt and restart the task"];
                 let mut reply = json!({"number":number,"state":"answered","title":question["title"],"context":question["context"],"options":options,
                     "answer":{"choice":choice,"option":options[choice-1],"note":note,"source":"local"}});
+                if held.exists() { reply["answer"]["taken_at"] = status["previous"]["at"].clone(); }
                 if operation == "take" && choice == 1 && note.is_empty() {
                     if let Some(read) = req["expect"].get("review") {
                         assert_eq!(read, &reply);
@@ -96,7 +100,7 @@ fn drive(
                     reply["answer"]["taken_at"] = status["previous"]["at"].clone();
                     if let Some(ack) = req["expect"].get("review_ack") {
                         assert_eq!(ack, &reply);
-                        if *op == "lost-ack" { return; }
+                        if *op == "lost-ack" { state::save(&held, &status).unwrap(); return; }
                     }
                 }
                 if *op == "remove" {
@@ -159,7 +163,7 @@ fn review_replay_and_pickup_are_scoped() {
     let lost: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(lost["result"]["acknowledged"], false);
     let original = fs::read(&path).unwrap();
-    grant(&w, "plan", 37);
+    ok(pickup(&w, RUN, 1, &["read", "take", "lost-ack"]));
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -191,6 +195,7 @@ fn review_replay_and_pickup_are_scoped() {
     w.fails(&args, "invalid pickup-37");
     state::save(&path, &receipt).unwrap();
     assert_eq!(w.slop(&args)["next_round"], 3);
+    grant(&w, "plan", 37);
     w.fails(&args, "already used");
     assert_eq!(w.slop(PLAN)["round"], 3);
     w.fails(&args, "already used");
