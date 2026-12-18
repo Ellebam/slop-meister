@@ -174,7 +174,7 @@ pub(crate) fn load(action: &str) -> Result<Value> {
 
 fn worker(action: &str) -> Result<Value> {
     let id = origin::identity()?;
-    if action.ends_with("-write") && !matches!(id.tool.as_str(), "codex" | "claude") {
+    if !matches!(id.tool.as_str(), "codex" | "claude") {
         return Err(BAD);
     }
     let state: Value = state::load(&state_file(&id.workspace)?).map_err(|_| BAD)?;

@@ -13,7 +13,8 @@ fn action_config_binds_each_client_and_readonly_mode() {
     let profile = json!({"plot":"sample","action":"jira-read","vault_id":"a".repeat(26),"vault_name":"sample","account_id":"b".repeat(26),"token_file":"/unused","origin":"https://example.invalid","expected_user":"sample","pat_ref":"op://sample/item/field"});
     state::save(&dir.join("jira-read.json"), &profile).unwrap();
     let ws = home.path().join("worker");
-    let session = json!({"plot":"sample","service_actions":["jira-write"],"worktree":ws});
+    let session =
+        json!({"plot":"sample","service_actions":["jira-read","jira-write"],"worktree":ws});
     let mut files = Files::new();
     let mut config = String::new();
     apply(
@@ -25,7 +26,17 @@ fn action_config_binds_each_client_and_readonly_mode() {
         slop_policy::rules::SOURCE,
     )
     .unwrap();
+    for path in files.keys() {
+        let root = path.split('/').next().unwrap();
+        assert!(
+            super::check::ROOTS.contains(&root),
+            "unmanaged worker file {path}"
+        );
+    }
     for tool in ["codex", "claude"] {
+        let (bytes, mode) = &files[&format!(".{tool}/service-actions/jira-read/config.json")];
+        assert_eq!(*mode, 0o400);
+        assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), profile);
         let (bytes, mode) = &files[&format!(".{tool}/service-actions/jira-write/config.json")];
         assert_eq!(*mode, 0o400);
         let value: Value = serde_json::from_slice(bytes).unwrap();
@@ -75,12 +86,7 @@ pub(super) fn apply(
             servers[&name] = json!({"command":binary,"args":args});
             codex.push_str(&format!("\n[mcp_servers.{name}]\ncommand={}\nargs={args}\nrequired=true\ntool_timeout_sec=960\n",json!(binary)));
         }
-        let tools: &[&str] = if write {
-            &["claude", "codex"]
-        } else {
-            &["claude", "codex", "agy", "opencode"]
-        };
-        for &tool in tools {
+        for tool in ["claude", "codex"] {
             if write {
                 let policy: toml::Table =
                     source_rules.parse().map_err(|_| "invalid service policy")?;
