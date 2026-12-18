@@ -137,18 +137,41 @@ fn codex(old: &[u8], source: &[u8]) -> io::Result<Vec<u8>> {
     let mut text = std::str::from_utf8(old).map_err(|_| invalid())?.to_owned();
     for line in std::str::from_utf8(source).map_err(|_| invalid())?.lines() {
         // Match the renderer's two JSON arguments without evaluating a rules file.
-        let Some((pattern, suffix)) = line
+        let Some((pattern, decision)) = line
             .strip_prefix("prefix_rule(pattern=")
             .and_then(|rule| rule.strip_suffix(')'))
-            .and_then(|rule| rule.split_once(r#", decision="forbidden""#))
+            .and_then(|rule| rule.split_once(", decision="))
         else {
             continue;
         };
-        if serde_json::from_str::<Vec<String>>(pattern).is_err()
-            || !(suffix.is_empty()
-                || suffix
-                    .strip_prefix(", justification=")
-                    .is_some_and(|why| serde_json::from_str::<String>(why).is_ok()))
+        let Ok(parsed) = serde_json::from_str::<Vec<String>>(pattern) else {
+            continue;
+        };
+        let tokens: Vec<_> = parsed.iter().map(String::as_str).collect();
+        let suffix = if let Some(rest) = decision.strip_prefix(r#""forbidden""#) {
+            rest
+        } else if let Some(rest) = decision.strip_prefix(r#""allow""#)
+            && matches!(
+                tokens.as_slice(),
+                ["op", "run"]
+                    | [
+                        "slop",
+                        "action",
+                        "jira-read" | "confluence-read" | "asc-read"
+                    ]
+                    | ["az", "repos", "list" | "show"]
+                    | ["az", "repos", "pr", "list" | "show"]
+                    | ["az", "pipelines", "build" | "runs", "list" | "show"]
+            )
+        {
+            rest
+        } else {
+            continue;
+        };
+        if !(suffix.is_empty()
+            || suffix
+                .strip_prefix(", justification=")
+                .is_some_and(|why| serde_json::from_str::<String>(why).is_ok()))
             || text.lines().any(|existing| existing.trim() == line)
         {
             continue;

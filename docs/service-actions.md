@@ -1,14 +1,18 @@
 # Selected service actions
 
-For the Rust candidate, enable `service_actions` and `onepassword` under `[features]` in `~/.config/slop/config.toml` (owned by you, `0600`). In a confirmed worker session with a pinned release and selected profile, `slop action jira-read --issue DEMO-1` returns the private result file path.
+Enable Rust `service_actions` and `onepassword` under `[features]` in your private `~/.config/slop/config.toml` (`0600`). Confirmed workers with a pinned release and installed Orca bots in their homes use `slop action jira-read --issue DEMO-1` for a private result file.
 
-Plots declare fixed actions. Exact read entries need no approval. [Writes](service-actions-native.md) wait for the operator's Home Assistant tap on each command in both permission modes. `src/permissions.toml` owns both decisions. New sessions get the consumer and its non-secret profile. This is separate from the [two-tier secret route](1password-access.md).
+Run lookups from the registered bot home in Claude, agy, Codex or OpenCode. Repeat `slop install` after changing profiles or projects. The installer stores references in `.slop/bot.json`. Keep results private and share only permitted data.
+
+Bots automatically use the sole matching project. For shared actions specify the project first, as in `slop action jira-read --plot demo --issue DEMO-1`. Missing profiles never select another account. Unknown projects and repeated selectors fail.
+
+`src/permissions.toml` allows reads. Each worker [write](service-actions-native.md) requires a Home Assistant tap in either permission mode, separate from [tier approvals](1password-access.md).
 
 ## Declare and provision
 
-Add `service_actions = ["jira-read", "confluence-read"]` to the selected plot's `[target]` table. An omitted or empty list delivers no action code, profile or prompt rule. Unknown actions fail delivery. Adding another integration requires an explicit plot/action declaration and a checked-in consumer, not an arbitrary command or URL argument.
+Set `service_actions = ["jira-read", "confluence-read"]` under the plot's `[target]`. An empty or omitted list delivers nothing. Unknown actions fail delivery. Each integration needs a declaration and checked-in consumer. Arbitrary commands and URLs are forbidden.
 
-Each service has one machine-local connection profile, `~/.config/slopmeister/access/<plot>/jira-read.json` or `confluence-read.json`, owned by the operator with mode `0600`. Reads and selected writes reuse its routing, expected identity and credential references. Delivery derives the declared action and removes read-only query settings for a writer. Field vault notes own the access facts and secret references. The profile is validated runtime input, never credential values or write authority. Keep it outside Slopmeister and the vault's shared document files.
+Keep operator-owned `0600` profiles at `~/.config/slopmeister/access/<plot>/jira-read.json` or `confluence-read.json`, outside Slopmeister and shared notes. Reads and writes share routing, expected identity and credential references. Delivery sets the action and drops read queries for writers. Profiles contain no credentials or write authority. Field notes own access facts and references.
 
 ```json
 {

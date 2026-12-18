@@ -20,12 +20,15 @@ service_read = { decision = "allow", why = "The fixed delivered reader only retr
 private_memory = { paths = ["~/.claude/projects/*/memory", "~/.codex/memories", "~/.codex/memories_v2"], why = "The vault is the only memory. Claude denies file edits in these client memory folders, and a Codex home hook refuses patches there, also from a shell. Other shell writes stay uncovered." }
 [[command]]
 prefixes = [
+  "slop action jira-read", "slop action confluence-read", "slop action asc-read",
+  "az repos list", "az repos show", "az repos pr list", "az repos pr show",
+  "az pipelines build list", "az pipelines build show", "az pipelines runs list", "az pipelines runs show",
   "gh issue view", "gh issue list", "gh issue status", "gh pr view", "gh pr list", "gh pr diff",
   "gh pr checks", "gh pr status", "gh run view", "gh run list", "gh run watch", "gh repo view",
   "gh repo list", "gh search", "gh release view", "gh release list", "gh workflow view", "gh workflow list", "gh label list",
 ]
 decision = "allow"
-why = "Reading GitHub issues, pull requests, runs, releases, workflows, labels and repository metadata changes nothing"
+why = "Reading GitHub, Azure DevOps and installed service data changes nothing"
 
 [[command]]
 prefixes = [

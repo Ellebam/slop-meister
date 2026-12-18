@@ -93,7 +93,7 @@ fn allowed(home: &Path, path: &Path) -> io::Result<bool> {
         && !matches!(*bot, "" | "." | "..")
     {
         match rest {
-            ["SOUL.md"] | [".claude", "settings.json"] => return Ok(false),
+            ["SOUL.md"] | [".claude", "settings.json"] | [".slop", "bot.json"] => return Ok(false),
             ["skills", name] if crate::render::safe_name(name) => return Ok(true),
             _ => {}
         }

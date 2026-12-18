@@ -1,15 +1,23 @@
+#[path = "install/binary.rs"]
+mod binary;
+
 use slop_core::api::{paths::Paths, release::Digest};
 use slop_testkit::api::Sandbox;
 use std::{fs, path::Path, process::Command};
 
-fn run(scenario: &str) -> Sandbox {
+fn run(managed_bot: bool, scenario: &str) -> Sandbox {
     let binary = env!("CARGO_BIN_EXE_slop");
     let sandbox = Sandbox::new(Path::new(binary)).unwrap();
     let output = Command::new("python3")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
-        .args(["-c", scenario, binary])
+        .args(["-c", scenario])
+        .arg(if managed_bot {
+            binary::slop(&sandbox)
+        } else {
+            binary.into()
+        })
         .arg(sandbox.home())
         .output()
         .unwrap();
@@ -23,7 +31,9 @@ fn run(scenario: &str) -> Sandbox {
 
 #[test]
 fn adoption_only_writes_reviewed_config() {
-    run(r#"
+    run(
+        false,
+        r#"
 import os, pty, subprocess, sys, tomllib
 from pathlib import Path
 def exercise(home):
@@ -109,12 +119,15 @@ def exercise(home):
     adopt('--headless',error=b'unsafe')
     assert not list(sessions.iterdir())
 exercise(Path(sys.argv[2]).resolve())
-"#);
+"#,
+    );
 }
 
 #[test]
 fn private_render_install_and_launch_share_overlay_inputs() {
-    let sandbox = run(r#"
+    let sandbox = run(
+        true,
+        r#"
 from pathlib import Path
 import subprocess, shutil, sys
 def exercise(root):
@@ -186,11 +199,18 @@ job = "job.md"
         cli('install','--diff')
         cli('install')
         assert (home/'.codex/AGENTS.md').read_bytes() == (dist/'codex/AGENTS.md').read_bytes()
-        # Home gets the overlay denials. Launched sessions get the full policy below.
-        denials = b''.join(line for line in (dist/rules).read_bytes().splitlines(keepends=True)
-                           if b'], decision="forbidden",' in line)
-        assert b'"fixture", "blocked"' in denials
-        assert (home/'.codex/rules/permissions.rules').read_bytes() == denials
+        # Home gets every denial and just the lookup grants. Sessions get the full policy.
+        installed = (home/'.codex/rules/permissions.rules').read_bytes().splitlines()
+        denials = [line for line in (dist/rules).read_bytes().splitlines()
+                   if b'], decision="forbidden",' in line]
+        assert any(b'"fixture", "blocked"' in line for line in denials)
+        assert [line for line in installed if line not in denials] == [
+            line for line in (dist/rules).read_bytes().splitlines()
+            if line.startswith((b'prefix_rule(pattern=["slop", "action",',
+                                b'prefix_rule(pattern=["az",',
+                                b'prefix_rule(pattern=["op", "run"]'))
+            and b'], decision="allow",' in line]
+        assert [line for line in installed if line in denials] == denials
         assert (bot/'SOUL.md').read_bytes() == (dist/'orca/bots/Example/SOUL.md').read_bytes()
         assert (bot/'skills/sample').resolve() == skill.parent.resolve()
         assert (stage/'src/permissions.toml').read_bytes() == Path('src/permissions.toml').read_bytes()
@@ -205,7 +225,8 @@ job = "job.md"
     assert not (dist/'codex/skills/sample').exists()
     manifest.unlink()
 exercise(Path(sys.argv[2]).resolve())
-"#);
+"#,
+    );
     let root = sandbox.home().canonicalize().unwrap();
     let paths = Paths::new(&root.join("home")).unwrap();
     let release = Digest::try_from("2".repeat(64)).unwrap();
@@ -227,7 +248,9 @@ exercise(Path(sys.argv[2]).resolve())
 
 #[test]
 fn configured_remote_board_never_posts_locally() {
-    run(r#"
+    run(
+        false,
+        r#"
 import json, os, socketserver, subprocess, sys, threading
 from pathlib import Path
 calls = []
@@ -278,5 +301,6 @@ def exercise(home):
         assert 'invalid board settings' in cli('list')
         assert calls == ['list'] * 4, calls
 exercise(Path(sys.argv[2]).resolve())
-"#);
+"#,
+    );
 }

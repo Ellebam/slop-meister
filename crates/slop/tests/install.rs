@@ -1,3 +1,6 @@
+#[path = "install/binary.rs"]
+mod binary;
+
 use slop_testkit::api::Sandbox;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
@@ -9,12 +12,11 @@ fn put(home: &Path, name: &str, data: &[u8]) {
 }
 
 fn install(sandbox: &Sandbox, args: &[&str]) -> String {
-    let output = sandbox
-        .command(env!("CARGO_BIN_EXE_slop"))
-        .arg("install")
-        .args(args)
-        .output()
-        .unwrap();
+    run_install(sandbox.command(env!("CARGO_BIN_EXE_slop")), args)
+}
+
+fn run_install(mut command: std::process::Command, args: &[&str]) -> String {
+    let output = command.arg("install").args(args).output().unwrap();
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -224,7 +226,8 @@ fn migrate_and_restore() {
     let rules = fs::read_to_string(home.join(RULES)).unwrap();
     assert!(rules.as_bytes().starts_with(ORIGINALS[4].1));
     assert!(rules.contains("decision=\"forbidden\""));
-    assert!(!rules.contains("decision=\"allow\""));
+    assert!(rules.contains(r#"pattern=["op", "run"], decision="allow""#));
+    assert!(!rules.contains(r#"pattern=["gh", "pr", "view"]"#));
     assert_eq!(install(&sandbox, &["--diff"]).trim(), "no changes");
     assert_eq!(install(&sandbox, &[]).trim(), "no changes");
     for (path, data) in ORIGINALS {
@@ -356,3 +359,6 @@ prefix_rule(pattern=["other"], decision="forbidden", justification="deny")
 
 #[path = "install/preferences.rs"]
 mod preferences;
+
+#[path = "install/bot_actions.rs"]
+mod bot_actions;

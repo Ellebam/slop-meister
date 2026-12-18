@@ -162,10 +162,10 @@ pub(super) fn render(
                         .filter(|s| safe_name(s))
                         .ok_or_else(invalid)?;
                     if !id.ends_with("-write") {
-                        reads
-                            .entry(name.to_string())
-                            .or_insert_with(Vec::new)
-                            .push(id);
+                        let list = reads.entry(name.to_string()).or_insert_with(Vec::new);
+                        if !list.contains(&id) {
+                            list.push(id);
+                        }
                     }
                 }
             }
@@ -197,39 +197,45 @@ pub(super) fn render(
         if !safe_name(&name) {
             return Err(io::Error::other("unsafe bot permission path"));
         }
-        let s = for_folder(settings(&claude, &policy)?, &name, actions.into_iter())?;
+        let mut s = settings(&claude, &policy)?;
+        if plots
+            .with_file_name("slopmeister")
+            .join("render/bots.py")
+            .is_file()
+        {
+            legacy_rules(&mut s, &name, actions);
+        } else {
+            protect_profiles(&mut s, &name);
+        }
         add(&format!("{name}/settings.json.tmpl"), &s)?;
     }
     Ok(())
 }
 
-fn for_folder<'b>(
-    mut s: Settings,
-    name: &str,
-    actions: impl Iterator<Item = &'b str>,
-) -> io::Result<Settings> {
+// Keep the checked-in Python renderer's output until its checkout is retired.
+fn legacy_rules(s: &mut Settings, name: &str, actions: Vec<&str>) {
     let root = format!("$HOME/.orca/bots/{name}/.claude/service-actions");
     for id in actions {
-        if !safe_name(name) {
-            return Err(io::Error::other("unsafe bot permission path"));
-        }
         s.permissions
             .allow
             .push(format!("Bash({root}/{id}/entry.py *)"));
-        let deny = format!("Edit(/{root}/**)");
-        if !s.permissions.deny.contains(&deny) {
-            s.permissions.deny.push(deny);
-        }
     }
-    Ok(s)
+    s.permissions.deny.push(format!("Edit(/{root}/**)"));
 }
 
-pub(crate) fn for_install(template: &[u8], folder: &str, actions: &[String]) -> io::Result<String> {
-    // Use the rendered bot policy, which can include denies absent from general settings.
-    let settings = for_folder(
-        serde_json::from_slice(template)?,
-        folder,
-        actions.iter().map(String::as_str),
-    )?;
+fn protect_profiles(s: &mut Settings, folder: &str) {
+    for dir in [".claude/service-actions", ".slop"] {
+        s.permissions
+            .deny
+            .push(format!("Edit(/$HOME/.orca/bots/{folder}/{dir}/**)"));
+    }
+}
+
+pub(crate) fn for_install(template: &[u8], folder: &str) -> io::Result<String> {
+    let mut settings: Settings = serde_json::from_slice(template)?;
+    if !safe_name(folder) {
+        return Err(io::Error::other("unsafe bot permission path"));
+    }
+    protect_profiles(&mut settings, folder);
     Ok(serde_json::to_string_pretty(&settings)? + "\n")
 }

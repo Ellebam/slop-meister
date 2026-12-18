@@ -7,7 +7,9 @@ use regex::Regex;
 use serde_json::Value;
 use slop_core::api::{hex, release::Digest, state};
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -133,10 +135,44 @@ fn state_file(ws: &Path) -> Result<PathBuf> {
     }
     Ok(root.join("state.json"))
 }
-pub(crate) fn load(action: &str) -> Result<Value> {
+fn enabled() -> Result<()> {
     if !op::enabled("service_actions") || !op::enabled("onepassword") {
         return Err("service_actions or onepassword is disabled");
     }
+    Ok(())
+}
+
+pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value, &'a [OsString])> {
+    enabled()?;
+    if env::var_os(origin::WORKSPACE).is_none()
+        && let Some(bot) = op::bot::installed()?
+    {
+        let plots = bot["actions"][action].as_object().ok_or(BAD)?;
+        let (plot, args) = match argv {
+            [flag, name, rest @ ..] if flag == "--plot" => (name.to_str().ok_or(INVALID)?, rest),
+            [flag] if flag == "--plot" => return Err(INVALID),
+            _ if plots.len() == 1 => (plots.keys().next().unwrap().as_str(), argv),
+            _ => return Err("PLOT_REQUIRED: specify --plot before the lookup"),
+        };
+        if args.iter().any(|a| a == "--plot") {
+            return Err(INVALID);
+        }
+        let data = plots.get(plot).ok_or(BAD)?;
+        if data["plot"] != plot {
+            return Err(BAD);
+        }
+        validate(data, action)?;
+        return Ok((data.clone(), args));
+    }
+    Ok((worker(action)?, argv))
+}
+
+pub(crate) fn load(action: &str) -> Result<Value> {
+    enabled()?;
+    worker(action)
+}
+
+fn worker(action: &str) -> Result<Value> {
     let id = origin::identity()?;
     if !matches!(id.tool.as_str(), "codex" | "claude") {
         return Err(BAD);
