@@ -8,6 +8,10 @@ import {runtimeFiles, releaseManifest, releaseVersion, verifyStoredRelease} from
 import {createHash} from 'node:crypto';
 import {assets} from './server.mjs';
 import {fileURLToPath} from 'node:url';
+import http from 'node:http';
+import {once} from 'node:events';
+import {gzipSync} from 'node:zlib';
+import {startIkarus} from './decisions-board.fixture.mjs';
 
 test('managed release activation preserves the old release and refuses path substitution', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-release-')));
@@ -83,4 +87,39 @@ test('doctor compares deployed runtime content across unrelated commits and reje
   await assert.rejects(inspect('doctor',revision,{IKARUS_ORIGIN:'http://viewer.example.test'}),/Hosting requires HTTPS/);
   remote.content='0'.repeat(64);await assert.rejects(inspect('doctor',revision),/content or integrity mismatch/);
   remote.content=manifest.content;remote.integrity=false;await assert.rejects(inspect('doctor',revision),/content or integrity mismatch/);
+});
+
+test('embedded doctor checks the reviewed files even when the version claim looks right', async t => {
+  const viewer = await startIkarus();
+  t.after(() => viewer.stop());
+  const version = await (await fetch(viewer.origin + '/api/version')).json();
+  assert.equal(version.integrity, true);
+  assert.match(version.content, /^[a-f0-9]{64}$/);
+  assert.equal(version.revision, version.content.slice(0, 40));
+  assert.ok(Number.isFinite(Date.parse(version.checkedAt)));
+  await inspect('doctor', '--embedded', {IKARUS_PORT: new URL(viewer.origin).port});
+
+  let claim = version, damage = '';
+  const proxy = http.createServer((req, res) => {
+    if (req.url === '/api/version') return res.end(JSON.stringify(claim));
+    const encoding = req.headers['accept-encoding'];
+    if (damage && req.url.endsWith('/app.mjs') && damage === encoding) {
+      if (damage === 'gzip') res.setHeader('content-encoding', 'gzip');
+      return res.end(damage === 'gzip' ? gzipSync('changed') : 'changed');
+    }
+    http.get(viewer.origin + req.url, {headers: {'accept-encoding': encoding}}, upstream => {
+      res.writeHead(upstream.statusCode, upstream.headers);
+      upstream.pipe(res);
+    }).on('error', () => res.destroy());
+  }).listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  t.after(() => proxy.close());
+  const check = () => inspect('doctor', '--embedded', {IKARUS_PORT: String(proxy.address().port)});
+  await check();
+  for (const change of [{revision: [version.revision]}, {content: '0'.repeat(64)}, {integrity: false}]) {
+    claim = {...version, ...change};
+    await assert.rejects(check, /integrity mismatch/);
+  }
+  claim = version;
+  for (damage of ['identity', 'gzip']) await assert.rejects(check, /asset mismatch.*app\.mjs/);
 });

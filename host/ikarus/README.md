@@ -22,6 +22,10 @@ For two machines, use `IKARUS_SEND_TARGET=user@host` with continuous collection,
 
 When a sender supports reveal, open Agents, select a connected worker and choose **Open in Orca**. The viewer and receiver check the latest snapshot. The sender checks that the terminal is still connected before asking Orca to show it. A stale snapshot or a bot cannot trigger the switch.
 
+To check a running Rust viewer, use the reviewed checkout that supplied its web files. Set `IKARUS_PORT` to the printed loopback port or set `IKARUS_ORIGIN` to the private HTTPS address. Run `node host/ikarus/manage.mjs doctor --embedded` from the repository root. Expect `Ikarus viewer health, runtime content and integrity match`. If it fails, check the address and build before switching viewers.
+
+The viewer checks its embedded files at startup. The doctor compares the served page, scripts, styles and question renderer with your local files, including the compressed responses. The revision in `/api/version` is the first 40 hex digits of the content hash. It changes with the web files. Use the signed build record to verify the binary and Git commit. The older `doctor <commit>` command checks a Node service.
+
 ## How it fits together
 
 Ikarus has three parts:

@@ -1,6 +1,8 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFile, realpath, symlink, rename, unlink, lstat} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
+import {readdir, readFile, realpath, symlink, rename, unlink, lstat} from 'node:fs/promises';
 import {join, resolve, dirname, isAbsolute, normalize} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {releaseVersion, releaseManifest, verifyStoredRelease} from './release.mjs';
@@ -35,6 +37,54 @@ export async function rollback(root) {
   await activate(root, previous.split('/').at(-1), {rollback: true});
 }
 
+async function checkEmbedded(origin, version) {
+  const root = new URL('../../assets/web/', import.meta.url);
+  const files = new Map(), hash = createHash('sha256');
+  const add = (name, bytes) => hash.update(name).update(createHash('sha256').update(bytes).digest('hex'));
+  for (const dir of ['dil', 'ikarus']) {
+    const entries = await readdir(new URL(dir + '/', root), {withFileTypes: true});
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^[a-z0-9.-]+$/.test(entry.name)) throw Error('Invalid web asset');
+      const name = dir + '/' + entry.name;
+      files.set(name, await readFile(new URL(name, root)));
+    }
+  }
+  for (const name of [...files.keys()].sort()) add(name, files.get(name));
+  const renderer = await readFile(new URL('../dil/bloom.js.gz', import.meta.url));
+  add('/dil/renderer.js', renderer);
+  const content = hash.digest('hex');
+  if (version.content !== content || version.revision !== content.slice(0, 40)) throw Error('Viewer integrity mismatch');
+
+  // Use only reviewed paths. Compare decoded bytes so a different gzip compressor is harmless.
+  const signal = AbortSignal.timeout(30000);
+  async function check(path, expected, encoding = 'identity') {
+    const reply = await fetch(new URL(path, origin), {signal, redirect: 'error', headers: {'Accept-Encoding': encoding}});
+    const error = Error('Viewer asset mismatch at ' + path);
+    if (!reply.ok || (reply.headers.get('content-encoding') ?? 'identity') !== encoding) {
+      await reply.body?.cancel();
+      throw error;
+    }
+    let offset = 0;
+    for await (const chunk of reply.body) {
+      if (!expected.subarray(offset, offset + chunk.length).equals(chunk)) throw error;
+      offset += chunk.length;
+    }
+    if (offset !== expected.length) throw error;
+  }
+  const prefix = '/v/' + content.slice(0, 12) + '/';
+  const index = files.get('ikarus/index.html').toString().replaceAll('./', '.' + prefix);
+  await check('/', Buffer.from(index));
+  for (const [name, bytes] of files) {
+    if (name.startsWith('dil/')) await check('/' + name, bytes);
+    else if (name !== 'ikarus/index.html') {
+      const path = prefix + name.slice('ikarus/'.length);
+      await check(path, bytes);
+      await check(path, bytes, 'gzip');
+    }
+  }
+  await check('/dil/renderer.js', gunzipSync(renderer), 'gzip');
+}
+
 export async function inspect(command, revision, env = process.env) {
   if (command === 'status') {
     if(process.platform==='darwin'){
@@ -50,8 +100,12 @@ export async function inspect(command, revision, env = process.env) {
     const response = await fetch(url, {signal: AbortSignal.timeout(5000),redirect:'error'});
     let body='';for await(const chunk of response.body){body+=Buffer.from(chunk).toString('utf8');if(Buffer.byteLength(body)>1024)throw Error('Version response limit');}
     const value = JSON.parse(body);
-    const expected=await releaseManifest(fileURLToPath(new URL('./',import.meta.url)),revision);
-    if (!response.ok || !/^[a-f0-9]{40}$/.test(value.revision) || value.content!==expected.content || value.integrity !== true) throw Error('Viewer health, content or integrity mismatch');
+    if (!response.ok || value?.integrity !== true || typeof value.revision !== 'string' || !/^[a-f0-9]{40}$/.test(value.revision)) throw Error('Viewer health, content or integrity mismatch');
+    if (revision === '--embedded') await checkEmbedded(url.origin, value);
+    else {
+      const expected = await releaseManifest(fileURLToPath(new URL('./', import.meta.url)), revision);
+      if (value.content !== expected.content) throw Error('Viewer health, content or integrity mismatch');
+    }
     process.stdout.write('Ikarus viewer health, runtime content and integrity match\n'); return;
   }
   throw Error('Unsupported read');

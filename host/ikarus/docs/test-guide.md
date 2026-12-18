@@ -97,7 +97,7 @@ node --test host/ikarus/manage.test.mjs
 cargo test --locked -p slop --test ikarus
 ```
 
-Expect every case to pass. The release check refuses a changed file. The receiver checks the sender and refuses stale or unauthorized requests.
+Expect every case to pass. Follow the [local viewer check](../README.md#try-the-rust-viewer-locally) with the matching checkout. The embedded doctor must also reject a proxy that serves a changed script, plain or compressed, with a matching version report. The browser retries failed checks and reloads once after a verified change. The Node release check still refuses a changed file. The receiver checks the sender and refuses stale or unauthorized requests.
 
 ### The whole host gate
 

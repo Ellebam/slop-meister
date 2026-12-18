@@ -25,7 +25,9 @@ const E = demo ? boot(makeMix(), demoWorld, () => DEMO_TAG) : boot(makeMix(), op
 if (E && !demo) {
   const STREAM_STALE_MS = 30000, WAKE_STALE_MS = 20000;
   // An open page reloads when the server runs a new release. Each new connection reads the release once, on a message of the feed, and a failed read runs again on a later message.
-  // `ownRelease` is the release of this page: the one it reads on its first connection. Without that read the page cannot know its own release and reloads once.
+  // A deployment can change between loading this module and the first feed message.
+  // Only the unversioned Node page needs to learn its own revision from the first connection.
+  const embedded = /\/v\/([a-f0-9]{12})\/app\.mjs$/.exec(new URL(import.meta.url).pathname)?.[1];
   // The target stays in the tab before the reload, so a page never reloads twice for one release. Without that storage it does not reload.
   const READ_AGAIN_MS = 5000, TARGET = 'ikarus-release';
   let links = 0, checked = 0, readAt = 0, ownRelease = '', target = '', renewTimer = 0;
@@ -39,10 +41,24 @@ if (E && !demo) {
     // A busy page handles a reply seconds after it came, so a short time limit would drop a good first reply and lose the page's own release.
     const got = await fetch(new URL('./api/version', location.href), {signal: AbortSignal.timeout(STREAM_STALE_MS)}).then(reply => reply.ok ? reply.json() : null).catch(() => null);
     readAt = Date.now();
-    if (got?.revision === 'unreleased' && !ownRelease) { checked = link; return; } // a checkout has no release
-    if (got?.integrity !== true || typeof got.revision !== 'string' || !/^[a-f0-9]{40}$/.test(got.revision)) return;
+    if (got?.integrity !== true || typeof got.revision !== 'string' || !/^[a-f0-9]{40}$/.test(got.revision)
+      || typeof got.content !== 'string' || !/^[a-f0-9]{64}$/.test(got.content)) return;
+    if (embedded && !got.content.startsWith(got.revision)) return;
     checked = link;
-    try { if (!ownRelease && (link === 1 || sessionStorage.getItem(TARGET) === got.revision)) { ownRelease = got.revision; sessionStorage.removeItem(TARGET); } } catch { return; }
+    try {
+      if (embedded) {
+        if (got.content.startsWith(embedded)) {
+          ownRelease = got.revision;
+          sessionStorage.removeItem(TARGET);
+        } else if (sessionStorage.getItem(TARGET) === got.revision) {
+          target = '';
+          return;
+        }
+      } else if (!ownRelease && (link === 1 || sessionStorage.getItem(TARGET) === got.revision)) {
+        ownRelease = got.revision;
+        sessionStorage.removeItem(TARGET);
+      }
+    } catch { return; }
     target = got.revision === ownRelease ? '' : got.revision; renew();
   };
   let feed = null, lastSeen = Date.now(), connectAt = Date.now(), retryDelay = 1000, retryTimer = 0;
