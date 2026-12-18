@@ -3,8 +3,24 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
-const ROWS: usize = 8;
-const BYTES: usize = 256;
+const BUDGET: usize = 32 * 1024;
+// Reserve keys, array delimiters and the five numeric omission counters.
+const METADATA: usize = 512;
+
+pub(super) fn available(history: &super::History) -> super::Result<usize> {
+    // Leave room for the verdict envelope and the next replacement before paying for a run.
+    let used = serde_json::to_vec(history)
+        .map_err(|e| e.to_string())?
+        .len();
+    let remaining = (1024 * 1024usize).saturating_sub(used + 4096);
+    if remaining < METADATA {
+        return Err(
+            "review history full, preserve the results and start a new task before reviewing"
+                .into(),
+        );
+    }
+    Ok(remaining.min(BUDGET))
+}
 
 // Check the entire decoded field before truncation. A partial credential is still sensitive.
 fn text(value: &Value) -> Option<Value> {
@@ -24,10 +40,7 @@ fn text(value: &Value) -> Option<Value> {
     if PRIVATE.is_match(s) {
         return Some("[REDACTED]".into());
     }
-    let line = s[..s.floor_char_boundary(BYTES)]
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(line.into())
 }
 
@@ -56,11 +69,35 @@ pub(super) struct Evidence(Map<String, Value>);
 
 impl<'de> Deserialize<'de> for Evidence {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let input = Value::deserialize(d)?;
-        let mut clean = Map::new();
-        if let Some(reason) = text(&input["reason"]) {
-            clean.insert("reason".into(), reason);
+        Ok(Self::project(&Value::deserialize(d)?, BUDGET, false))
+    }
+}
+
+pub(super) fn replay<'de, D: Deserializer<'de>>(d: D) -> Result<Evidence, D::Error> {
+    Ok(Evidence::project(&Value::deserialize(d)?, BUDGET, true))
+}
+
+impl Evidence {
+    pub(super) fn fit(self, budget: usize) -> Self {
+        if budget == BUDGET {
+            self
+        } else {
+            Self::project(&Value::Object(self.0), budget, true)
         }
+    }
+
+    fn project(input: &Value, budget: usize, replay: bool) -> Self {
+        let mut clean = Map::new();
+        let mut omitted = Map::new();
+        let mut left = budget - METADATA;
+        let mut keep = |value: &Value| {
+            let cost = value.to_string().len() + 1;
+            if cost > left {
+                return false;
+            }
+            left -= cost;
+            true
+        };
         let findings = &[
             "severity",
             "file",
@@ -72,21 +109,43 @@ impl<'de> Deserialize<'de> for Evidence {
         ][..];
         let scenarios = &["id", "status", "reason", "result"][..];
         for (key, fields) in [
+            ("reason", &[][..]),
             ("reasons", &[][..]),
             ("findings", findings),
             ("scenarios", scenarios),
             ("guide_findings", &["scenario", "problem"][..]),
         ] {
-            if let Some(items) = input[key].as_array() {
-                let rows = items
+            let mut lost = if replay {
+                input["omitted"][key].as_u64().unwrap_or(0)
+            } else {
+                0
+            };
+            if key == "reason" {
+                if let Some(reason) = text(&input[key]) {
+                    if keep(&reason) {
+                        clean.insert(key.into(), reason);
+                    } else {
+                        lost = 1;
+                    }
+                }
+            } else if let Some(items) = input[key].as_array() {
+                let rows: Vec<_> = items
                     .iter()
-                    .take(ROWS)
                     .filter_map(|v| row(v, fields))
+                    .filter(&mut keep)
                     .collect();
+                lost = lost.saturating_add((items.len() - rows.len()) as u64);
                 clean.insert(key.into(), Value::Array(rows));
             }
+            if lost > 0 {
+                omitted.insert(key.into(), lost.into());
+            }
         }
-        Ok(Self(clean))
+        if !omitted.is_empty() {
+            clean.insert("incomplete_evidence".into(), true.into());
+            clean.insert("omitted".into(), Value::Object(omitted));
+        }
+        Self(clean)
     }
 }
 
@@ -103,8 +162,12 @@ fn bounded_fields_mask_before_cutting_and_ignore_raw_payloads() {
     assert_eq!(safe["reason"], "[REDACTED]");
     assert_eq!(safe["reasons"][5], "a b");
     assert_eq!(safe["scenarios"][0]["id"], "task-one");
-    assert_eq!(safe["findings"].as_array().unwrap().len(), ROWS);
-    assert!(safe["findings"][0]["title"].as_str().unwrap().len() <= BYTES);
+    let kept = safe["findings"].as_array().unwrap().len();
+    assert!(kept > 8 && kept < 100);
+    assert_eq!(safe["omitted"]["findings"], 100 - kept);
+    assert_eq!(safe["incomplete_evidence"], true);
+    assert!(safe.to_string().len() <= 32 * 1024);
+    assert!(safe["findings"][0]["title"].as_str().unwrap().len() > 256);
     assert!(!safe.to_string().contains("hidden"));
 }
 
@@ -119,4 +182,33 @@ fn keep_review_locations_and_comparisons() {
     ] {
         assert_eq!(text(&Value::from(s)), Some(s.into()));
     }
+}
+
+#[test]
+fn repeated_large_reviews_still_fit_session_state() {
+    use slop_core::api::state;
+    let mut history = super::History::default();
+    let mut verdict: super::Verdict = serde_json::from_value(serde_json::json!({
+        "subject":"subject","code":0,"model":"model","effort":"high","tool":"test",
+        "round":1,"at":1,"head":"","mode":"plan","owner":"owner",
+        "findings":["ok ".repeat(10400)]
+    }))
+    .unwrap();
+    for round in 1..=100 {
+        let Ok(budget) = available(&history) else {
+            break;
+        };
+        verdict.round = round;
+        let mut next = verdict.clone();
+        next.evidence = next.evidence.fit(budget);
+        history.rounds.entry("plan".into()).or_default().push(next);
+    }
+    assert!(available(&history).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reviews.json");
+    state::save(&path, &history).unwrap();
+    let replay: super::History = state::load(&path).unwrap();
+    let rows = &replay.rounds["plan"];
+    assert!(rows.len() > 32);
+    assert_eq!(rows.last().unwrap().evidence.0["omitted"]["findings"], 1);
 }

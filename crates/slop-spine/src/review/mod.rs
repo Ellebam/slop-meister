@@ -55,7 +55,7 @@ pub struct Verdict {
     pub default_tip: String,
     pub mode: String,
     pub owner: String,
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "evidence::replay")]
     evidence: evidence::Evidence,
 }
 impl Verdict {
@@ -249,6 +249,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
     {
         return Err("round not authorized".into());
     }
+    let budget = evidence::available(&h)?;
     let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
     let mut prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
         (Some(path), None) => read(Path::new(path), false)?,
@@ -321,7 +322,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         default_tip,
         mode: mode.into(),
         owner: s.binding(),
-        evidence: observed.evidence,
+        evidence: observed.evidence.fit(budget),
     };
     h.active.insert(k, v.clone());
     s.save("reviews.json", &h)?;
