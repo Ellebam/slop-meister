@@ -116,6 +116,8 @@ pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
     workers(&roster)?;
     if !same || items.is_empty() {
         reminder::cancel(&directory)?
+    } else if old != roster {
+        reminder::retain(&directory, &items)?
     }
     save(&config, &roster)?;
     drop(lock);
