@@ -79,6 +79,7 @@ fn remote_launch_needs_local_inventory_and_bounded_options() {
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_slop"))
             .env_clear()
+            .env("SLOP_BOARD_CONFIG", "/dev/null/board.json")
             .arg("remote-stdio")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -97,6 +98,9 @@ fn remote_launch_needs_local_inventory_and_bounded_options() {
         assert_eq!(value["request_id"], id);
         assert_eq!(value["exit_code"], wanted);
         assert_eq!(value["ok"], false);
+        if wanted == 78 {
+            assert_eq!(value["error"], "unavailable");
+        }
     }
 }
 

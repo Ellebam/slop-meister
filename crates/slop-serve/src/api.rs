@@ -6,6 +6,7 @@ use slop_core::api::{
     units::{ServerRole, Unit},
 };
 use slop_transcripts::api::Batch;
+use std::{ffi::OsStr, path::Path};
 
 pub use crate::COMMANDS;
 pub const CHECKS: &[Check] = &[];
@@ -65,12 +66,24 @@ pub fn serve(role: ServerRole) -> Result<(), Unavailable> {
     .map_err(|_| Unavailable)
 }
 
+fn board_config(path: Option<&OsStr>) -> &Path {
+    Path::new(path.unwrap_or_else(|| crate::board::CONFIG.as_ref()))
+}
+
 pub fn board(request: &AgentRequest) -> Result<AgentReply, Unavailable> {
-    let path = std::env::var_os("SLOP_BOARD_CONFIG").ok_or(Unavailable)?;
-    let config = crate::board::settings(path.as_ref()).map_err(|_| Unavailable)?;
+    let path = std::env::var_os("SLOP_BOARD_CONFIG");
+    let config = crate::board::settings(board_config(path.as_deref())).map_err(|_| Unavailable)?;
     let value = serde_json::to_value(request).map_err(|_| Unavailable)?;
     let reply = crate::board::call(&config, &value).map_err(|_| Unavailable)?;
     serde_json::from_value(reply).map_err(|_| Unavailable)
+}
+
+#[test]
+fn remote_board_defaults_only_without_an_override() {
+    assert_eq!(board_config(None), Path::new(crate::board::CONFIG));
+    for path in ["custom.json", ""] {
+        assert_eq!(board_config(Some(path.as_ref())), Path::new(path));
+    }
 }
 
 pub fn collect(node: &str, batch: &Batch) -> Result<(), Unavailable> {

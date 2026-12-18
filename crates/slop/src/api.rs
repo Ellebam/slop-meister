@@ -32,7 +32,7 @@ pub const MODULES: &[Module] = &[
 ];
 #[test]
 fn setup_accepts_the_declarations_without_owning_the_services() {
-    use slop_core::api::boardwire::{AgentReply, AgentRequest, Operation};
+    use slop_core::api::boardwire::{AgentReply, AgentRequest};
     let paths = slop_core::api::paths::Paths::new(std::path::Path::new("/example")).unwrap();
     let checks: Vec<_> = MODULES.iter().map(|m| m.1).collect();
     let units: Vec<_> = MODULES.iter().map(|m| m.2).collect();
@@ -40,14 +40,7 @@ fn setup_accepts_the_declarations_without_owning_the_services() {
     assert!(setup::units(&paths, &units).is_err());
     assert_eq!(policy::wrapped_command(&[]), policy::Decision::Deny);
     assert!(tools::run_action("disabled", &[]).is_err());
-    let board: fn(&AgentRequest) -> Result<AgentReply, slop_core::api::Unavailable> =
-        session::board;
-    let request = AgentRequest {
-        run: "sample".into(),
-        environment: "".into(),
-        operation: Operation::List,
-    };
-    for call in [board, serve::board] {
-        assert!(call(&request).is_err())
-    }
+    // Check the shared interface without contacting a configured board.
+    type Board = fn(&AgentRequest) -> Result<AgentReply, slop_core::api::Unavailable>;
+    let _: [Board; 2] = [session::board, serve::board];
 }
