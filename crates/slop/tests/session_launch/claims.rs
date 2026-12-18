@@ -25,10 +25,17 @@ print(json.dumps(reply))
 """)
     repo=target(root/'claimed')
     subprocess.run(['git','-C',str(repo),'remote','add','origin','https://github.com/example/demo.git'],check=True,env=env)
-    (repo/'.claude/commands').mkdir(parents=True)
-    (repo/'.claude/commands/x.md').write_text('COMMITTED_77')
-    (repo/'.mcp.json').write_text('{}')
-    (repo/'AGENTS.md').write_text('upstream')
+    tracked={
+        '.claude/commands/x.md':'COMMITTED_77',
+        '.claude/settings.local.json':'{}',
+        '.codex/config.toml':'CODEX_MARKER_77',
+        'nested/.agents/settings':'NESTED_MARKER_77',
+        '.mcp.json':'{}',
+        'AGENTS.md':'upstream',
+    }
+    for path,content in tracked.items():
+        (repo/path).parent.mkdir(parents=True,exist_ok=True)
+        (repo/path).write_text(content)
     subprocess.run(['git','add','.'],cwd=repo,env=env,check=True)
     subprocess.run(['git','-c','user.name=Sample','-c','user.email=sample@example.invalid','commit','-qm','Config'],cwd=repo,env=env,check=True)
     name='slopmeister-managed'
@@ -93,9 +100,13 @@ print(json.dumps(reply))
     assert verified['ok'] and verified['result']['cleared'],verified
     assert verified['result']['checks']['leak_scan'] is True
     assert not (ws/'.claude/commands/x.md').exists()
-    patterns.write_text('COMMITTED_77')
-    denied=run(*push,'--check-leak')['result']
-    assert denied['checks']['leak_scan'] is False and denied['sent'] is False,denied
+    assert not (ws/'nested/.agents/settings').exists()
+    assert 'CODEX_MARKER_77' not in (ws/'.codex/config.toml').read_text()
+    for marker in ('COMMITTED_77','CODEX_MARKER_77','NESTED_MARKER_77'):
+        patterns.write_text(marker)
+        denied=run(*push,'--check-leak')['result']
+        assert denied['checks']['leak_scan'] is False and denied['sent'] is False,denied
+        assert marker not in str(denied)
     patterns.write_text('SYNTHETIC_99')
     leak=ws/'untracked'
     leak.write_bytes(b'\xffSYNTHETIC_99')
@@ -104,6 +115,12 @@ print(json.dumps(reply))
     assert 'SYNTHETIC_99' not in str(blocked) and '--inventory' in blocked['result']['error']
     leak.unlink()
     env['HOME']=str(home)
+    local=ws/'.claude/settings.local.json'
+    assert not local.exists()
+    local.write_text('SYNTHETIC_99')
+    denied=run('quality','--inventory','--root',str(ws))
+    assert not denied['ok'] and 'private identifier' in str(denied) and 'SYNTHETIC_99' not in str(denied),denied
+    local.unlink()
     delivered=ws/'AGENTS.md'
     original=delivered.read_bytes()
     delivered.write_bytes(original+b'changed')

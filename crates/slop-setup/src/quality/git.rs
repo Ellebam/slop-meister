@@ -1,6 +1,6 @@
 use super::{BUNDLE, LIMIT, MANIFEST, SOURCE, bundle, scan};
 use regex::Regex;
-use slop_core::{api::validate::is_git_sha, process};
+use slop_core::{api::validate::is_git_sha, process, state};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -40,7 +40,19 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-fn verify(root: &Path) -> io::Result<()> {
+#[derive(serde::Deserialize)]
+struct Launcher {
+    roots: Vec<PathBuf>,
+    allocation: Option<PathBuf>,
+    files: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+fn launcher(root: &Path) -> io::Result<Option<Launcher>> {
+    let dir = text(root, &["rev-parse", "--absolute-git-dir"])?;
+    let path = Path::new(dir.trim_end_matches('\n')).join("slopmeister-config/state.json");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
     let bad = || {
         io::Error::other(
             "unverified launcher copies, run slop workspace check --verify-only on --root",
@@ -62,12 +74,20 @@ fn verify(root: &Path) -> io::Result<()> {
     {
         return Err(bad());
     }
-    Ok(())
+    let mut session: Launcher = state::load(&path).map_err(|_| bad())?;
+    session
+        .roots
+        .retain(|p| Some(p) != session.allocation.as_ref());
+    Ok(Some(session))
 }
 
 pub(super) fn files(root: &Path, pattern: &Regex) -> io::Result<Vec<PathBuf>> {
     let names = text(root, &["ls-files", "-tco", "--exclude-standard", "-z"])?;
-    let mut verified = false;
+    let session = if names.split_terminator('\0').any(|s| s.starts_with("S ")) {
+        launcher(root)?
+    } else {
+        None
+    };
     let mut files = vec![];
     for entry in names.split_terminator('\0') {
         let (tag, name) = entry
@@ -76,36 +96,28 @@ pub(super) fn files(root: &Path, pattern: &Regex) -> io::Result<Vec<PathBuf>> {
         scan(pattern, name.as_bytes(), "file name")?;
         let file = root.join(name);
         let meta = fs::symlink_metadata(&file);
-        if tag == "S" {
-            // A skip bit alone does not establish that the launcher owns the disk copy.
-            let absent = meta
-                .as_ref()
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-            let config = matches!(
-                name,
-                "AGENTS.md" | "CLAUDE.md" | "AGENTS.override.md" | "CLAUDE.local.md" | ".mcp.json"
-            ) || [".agents", ".claude", ".codex"]
-                .iter()
-                .any(|r| Path::new(name).starts_with(r));
-            let replacement = matches!(name, "AGENTS.md" | "CLAUDE.md" | ".claude/settings.json")
-                && meta.as_ref().is_ok_and(|m| m.is_file());
-            if config && (absent || replacement || meta.as_ref().is_ok_and(|m| m.is_dir())) {
-                if !verified {
-                    verify(root)?;
-                    verified = true;
-                }
-                git(
-                    root,
-                    &["diff-index", "--cached", "--quiet", "HEAD", "--", name],
-                )
-                .map_err(|_| {
-                    io::Error::other("launcher index differs from HEAD, inspect git diff --cached")
-                })?;
-                scan(
-                    pattern,
-                    &git(root, &["cat-file", "blob", &format!(":{name}")])?,
-                    "launcher index",
-                )?;
+        if tag == "S"
+            && let Some(session) = &session
+            && session.roots.iter().any(|r| Path::new(name).starts_with(r))
+        {
+            git(
+                root,
+                &["diff-index", "--cached", "--quiet", "HEAD", "--", name],
+            )
+            .map_err(|_| {
+                io::Error::other("launcher index differs from HEAD, inspect git diff --cached")
+            })?;
+            scan(
+                pattern,
+                &git(root, &["cat-file", "blob", &format!(":{name}")])?,
+                "launcher index",
+            )?;
+            // Mutable local settings omitted from the verified file list still need a disk scan.
+            if session.files.contains_key(name)
+                || meta
+                    .as_ref()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            {
                 continue;
             }
         }
