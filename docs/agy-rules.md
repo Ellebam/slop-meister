@@ -13,10 +13,10 @@ How the render turns each kind of the [permission contract](permissions.md) into
 | `exact` | Requires the exact operator order. |
 | `terminal_input` | Denied, see [bot homes](agy.md#global-settings). |
 | `remote_write` | No change, because the launcher refuses agy proof sessions. |
-| `service_action` | `command(regex:.*/service-actions/<action>/entry\.py)` deny. The launcher refuses such plots. |
+| `service_action` | Check the selected native integration and per-plot grants before use. |
 | `private_memory` | `write_file` deny on each folder up to its first wildcard, and `command(apply_patch)` deny. |
 | `order`, `board_action` | Reach the worker through the agreement. |
-| `self_release` | `command(regex:.*/bin/slopmeister <prefix>)` with the entry's decision. |
+| `self_release` | `command(regex:.*/slop <prefix>)` with the entry's decision. |
 | `ci_rerun`, `service_read` | Run under `command(*)`. `write_file` is denied on `~/.local/state/slopmeister` and, at launch only, the `ci-rerun` and `deliver` skill folders. |
 
 agy rules carry no why. The guard checks shell commands only, so file tools and shell writes still reach the private memory folders. agy keeps its own Knowledge Items under `~/.gemini/antigravity/knowledge` with no setting to turn them off.

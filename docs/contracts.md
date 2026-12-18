@@ -24,11 +24,11 @@ Repeating a rule in the kickoff creates a second version to keep current. Keep t
 
 For an issue another team maintains, put missing details in the kickoff brief. State unresolved acceptance criteria as questions.
 
-Use the existing [weekly glean report](../src/skills/glean/SKILL.md) to measure the results.
+Use the existing [weekly glean report](../assets/skills/glean/SKILL.md) to measure the results.
 
 ## Write the kickoff
 
-Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff. The launching bot (or standalone dispatcher) chooses the mode from the kind of work, as the [session procedure](../src/skills/plot-session/SKILL.md#compose-the-kickoff) explains.
+Start the supplied brief with `Mode: spine` or `Mode: freeform`. The Codex launcher prepends the session name, so the mode appears on line three of its final kickoff. The launching bot (or standalone dispatcher) chooses the mode from the kind of work, as the [session procedure](../assets/skills/plot-session/SKILL.md#compose-the-kickoff) explains.
 
 Include:
 
@@ -38,7 +38,7 @@ Include:
 - Constraints the global rules, plot or launch flags don't already cover.
 - For a temporary rule, the issue that will remove the need for it.
 
-Use the [launcher procedure](../src/skills/plot-session/SKILL.md) (and [Manage sessions](../src/skills/plot-session/manage.md) for bots) to prepare and launch it.
+Use the [launcher procedure](../assets/skills/plot-session/SKILL.md) (and [Manage sessions](../assets/skills/plot-session/manage.md) for bots) to prepare and launch it.
 
 ## Give the task one checkable goal
 
@@ -52,7 +52,7 @@ Done when:
   for each helper.
 ```
 
-Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../src/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../src/skills/plot-session/manage.md#review-a-done-result) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code and `agy` have no native goal tool and keep the block in the task notes.
+Each entry is a command with its expected result or a state a session can observe. The worker's [local QA](../assets/skills/local-qa/SKILL.md) runs each entry and records the result, except the live check, which runs at the end of the spine. The bot reruns each entry before the merge, except an owed live check that needs the merge, install or deploy, as [Manage sessions](../assets/skills/plot-session/manage.md#review-a-done-result) says. A Codex worker also sets its native goal from the block through the `create_goal` model tool, confirmed in `codex-cli 0.171.0` with the `goals` feature on. Claude Code and `agy` have no native goal tool and keep the block in the task notes.
 
 ## Authorize bounded selection
 
@@ -77,8 +77,8 @@ task kickoff:check -- - < kickoff.md
 > [!NOTE]
 > This is a pattern check. Paraphrases can pass, and a task about a rule can trigger that rule's pattern. Read the brief yourself. For a task-paragraph false positive, the launching bot or dispatcher may proceed after inspecting the named line.
 
-The [checker](../slopmeister/workstation/kickoff.py), `bin/slopmeister kickoff`, prints its rule table with `--rules`. Its [pytest integration tests](../tests/integration/workstation/test_kickoff_check.py) require a probe for every rule and keep the original and trimmed briefs as [fixtures](../tests/data/kickoff/).
+The [checker](../crates/slop-session/src/kickoff/mod.rs) accepts a file or stdin with `slop kickoff check -`. The [command tests](../crates/slop/tests/session.rs) verify valid briefs and diagnostics.
 
 ## Finish or pause
 
-You end a session with one order, in any words, and it runs [harvest](../src/skills/harvest/SKILL.md): groom, the ticket and pull request actions the plot allows and the state calls for, the report, then its own worktree removal. An unfinished ticket stays open with the handoff, and its session ends while its worktree stays. A stop at a gate, on request or out of context is a pause. The notes file and a handoff stay, nothing is closed and the claim stays. See [pause and resume](session-walkthrough.md#pause-and-resume) for the relaunch command.
+You end a session with one order, in any words, and it runs [harvest](../assets/skills/harvest/SKILL.md): groom, the ticket and pull request actions the plot allows and the state calls for, the report, then its own worktree removal. An unfinished ticket stays open with the handoff, and its session ends while its worktree stays. A stop at a gate, on request or out of context is a pause. The notes file and a handoff stay, nothing is closed and the claim stays. See [pause and resume](session-walkthrough.md#pause-and-resume) for the relaunch command.

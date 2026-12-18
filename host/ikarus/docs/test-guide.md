@@ -4,15 +4,14 @@ These scenarios show that Ikarus draws real agent work without leaking private d
 
 ## Set up a fresh checkout
 
-Follow the [contributor setup](../../../CONTRIBUTING.md#set-up) for Node, Task and uv. Then, from the repository root:
+Follow the [contributor setup](../../../CONTRIBUTING.md#set-up) for Node, Task and Rust. Then, from the repository root:
 
 ```sh
-uv sync --locked --group host
 npm --prefix host ci --ignore-scripts
 (cd host && npx --no-install playwright install chromium)
 ```
 
-Use Cargo with the Rust toolchain pinned at the repository root and Python 3.14. The browser suite builds `slop` and opens its embedded pages. The Node version change tests also run two Node releases.
+Use Cargo with the Rust toolchain pinned at the repository root. The browser suite builds `slop` and opens its embedded pages.
 
 Each browser scenario starts its own server on a free loopback port and closes it again. None of them reads Orca, real session files, credentials or an outside service. When Chromium is missing system libraries, that is a setup problem to fix, not a scenario to skip. Run the scenarios on Linux, as CI does.
 
@@ -25,7 +24,7 @@ cargo test --locked -p slop --test ikarus
 node --test host/ikarus/browser.test.mjs
 ```
 
-The tests replay a synthetic inventory with Python timing data, compare the snapshot with the Node projection and send two snapshots over one connection. In Chromium, open Agents, select the garden worker and choose Open in Orca. The test sender confirms the exact handle. An old file, a bot, a removed sender and a request from another origin must fail. On a paired Mac, also verify that the real Orca window selects the connected test terminal and stays put after it disconnects.
+The tests replay a synthetic inventory with Rust timing data, compare the snapshot with the Node projection and send two snapshots over one connection. In Chromium, open Agents, select the garden worker and choose Open in Orca. The test sender confirms the exact handle. An old file, a bot, a removed sender and a request from another origin must fail. On a paired Mac, also verify that the real Orca window selects the connected test terminal and stays put after it disconnects.
 
 ### Source privacy: only allowed facts leave the machine
 
@@ -77,9 +76,9 @@ CI=true node --test host/ikarus/decisions-real-board.test.mjs
 
 Expect every case to pass. The first command uses invented questions and a stand-in board on a second loopback address. The viewer names the board only in `/api/config` and in its content security policy, and refuses every POST with 405. Each answer type sends the board's form fields on a desktop and a phone viewport, and a `<script>` tag in a question shows as text. A second press after a send answers nothing. A simulated phone keyboard leaves the answer visible. Screenshots appear above the details, and a release change restores the draft without submitting it.
 
-The second command starts the real decision board from this checkout, or from the checkout that `IKARUS_BOARD_SOURCE` names. With `CI=true` a missing board fails the case instead of skipping it. The local board serves both screenshots and clears them after the answer. Expect the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
+The second command starts the real decision board from this checkout with disposable state. The local board serves both screenshots and clears them after the answer. Expect the line `the board stored all types (mac and phone), removed Q9, and refused non-operators`.
 
-The OpenDIL test starts a disposable Rust board. Check that the local page shows the rating question and decodes its private PNG at desktop and phone widths. Set 7, press Send and expect the owner to pick up 7 once. In Decisions, press Undo after Send. The board must still show an open question and the draft and slider must both show 7. Move the slider to 8 and back to 7. Press the title to unlock Send and send again. Bloom uses the same document in Grove without a board request. Run `cargo test --locked -p slop --test serve python_client` for invalid documents and pickup through the Python client.
+The OpenDIL test starts a disposable Rust board. Check that the local page shows the rating question and decodes its private PNG at desktop and phone widths. Set 7, press Send and expect the owner to pick up 7 once. In Decisions, press Undo after Send. The board must still show an open question and the draft and slider must both show 7. Move the slider to 8 and back to 7. Press the title to unlock Send and send again. Bloom uses the same document in Grove without a board request. Run `cargo test --locked -p slop --test serve` for invalid documents and pickup through the Rust client.
 
 ### Bot images and colours
 
@@ -93,10 +92,10 @@ Expect every case to pass and one line `frames: <n> ms per frame for eight bots 
 
 ```sh
 node --test host/ikarus/manage.test.mjs
-uv run --locked --group host pytest -q host/tests
+cargo test --locked -p slop --test ikarus
 ```
 
-Expect every case to pass. The release check refuses a changed file. The role gives each sender its own forced command with its name and source address, and refuses a repeated name, key or address before it changes the authorization file. The rendered units carry the host settings, and a Mac collector always gets its own `IKARUS_HOST`.
+Expect every case to pass. The release check refuses a changed file. The receiver checks the sender and refuses stale or unauthorized requests.
 
 ### The whole host gate
 
@@ -111,7 +110,7 @@ Expect both to pass. `task host:test` checks the syntax of every Ikarus file and
 
 These need a deployed host and a real phone, so the tests above cannot prove them:
 
-- After `task host:ikarus:deploy`, run `task host:ikarus:doctor`. Expect the running release to match `current` and its manifest.
+- Compare the running binary with the verified release and inspect the viewer and collector service status.
 - Open the page on a real phone with at least a dozen agents. Every waiting and working agent shows its name, and the Agents panel drags smoothly.
 - With a Mac collector, read `/api/state` and confirm each machine names the released revision and sends events younger than one minute.
 - With a remote board, answer one test question in Decisions on the phone and one on the computer, then read both with the board's pickup command.

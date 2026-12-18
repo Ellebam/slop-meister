@@ -1,8 +1,0 @@
-# One local host-meter pass, started by slopmeister-host-meter.timer. See docs/launcher-recovery.md.
-[Unit]
-Description=Slopmeister per-host context meter and redispatch
-
-[Service]
-Type=oneshot
-Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-ExecStart="%h/.slopmeister/checkout/bin/slopmeister" host-meter run

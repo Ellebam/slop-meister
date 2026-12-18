@@ -1,163 +1,183 @@
+use super::*;
+
 #[test]
-fn test_path_conditional_identity_and_signing_survive_operator_commit() {
-    super::run_session(
-        r###"
-    world.state.mkdir()
-    name = 'slopmeister-signed'
-    ws = repo / '.worktrees' / name
-    config = home / '.config/slop'
-    plot = config / 'overlay/plots/slopmeister/plot.toml'
-    plot.parent.mkdir(parents=True)
-    (config / "overlay").chmod(0o700)
-    declaration = Path('assets/plots/slopmeister/plot.toml').read_text()
-    plot.write_text(declaration.replace('commit = "allow"', 'commit = "deny"'))
-    profile = config / 'spine.toml'
-    profile.write_text('''[plot.slopmeister]
+fn conditional_identity_and_signing_survive_operator_commit() {
+    let name = "slopmeister-signed";
+    let mut t = World::new(name);
+    let home = &t.home;
+    let ws = &t.ws;
+    let root = &t.root;
+    let config = home.join(".config/slop");
+    put(
+        config.join("overlay/plots/slopmeister/plot.toml"),
+        PLOT.replace("commit = \"allow\"", "commit = \"deny\""),
+    );
+    put(
+        config.join("spine.toml"),
+        r#"[plot.slopmeister]
 profile = "default"
 gate = {command = ["test", "-f", "application.txt"], timeout_s = 10}
 [profile.default.end_reviewer]
 enabled = false
-''')
-    profile.chmod(0o600)
-    pinned = '#!/bin/sh\nexec "$TEST_SLOP" "$@"\n'
-    data = home / '.local/share/slop'
-    release = Path('releases') / hashlib.sha256(pinned.encode()).hexdigest()
-    executable(data / release / 'slop', pinned).chmod(0o755)
-    (data / 'current').symlink_to(release)
-    env = {k:v for k,v in world.env.items() if not k.startswith(('GIT_AUTHOR_', 'GIT_COMMITTER_'))}
-    del env['GIT_CEILING_DIRECTORIES'], env['PLOT_SESSION_NO_LAUNCH']
-    env.update(TEST_SLOP=sys.argv[1], TEST_WS=str(ws), TEST_TOOL='codex', LANG='C')
-
-    def git(path, *args):
-        return subprocess.run(['git', *args], cwd=path, env=env, check=True,
-                              stdout=subprocess.PIPE, text=True, timeout=15).stdout.strip()
-
-    def slop(path, *args):
-        p = subprocess.run([sys.argv[1], '--json', *args], env=env, cwd=path,
-                           input='Mode: freeform\n\nCheck it.', capture_output=True, text=True, timeout=35)
-        assert p.returncode == 0, (args, p.stdout, p.stderr)
-        return json.loads(p.stdout)['result']
-
-    def doctor(path, signing):
-        report = subprocess.run([sys.argv[1], 'doctor'], cwd=path, env=env, text=True,
-                                capture_output=True, check=True, timeout=60).stdout
-        assert 'git:identity: ok' in report.splitlines()
-        rows = [line.split(',')[0] for line in report.splitlines() if line.startswith('git:signing:')]
-        assert rows == [f'git:signing: {signing}'], rows
-        assert email not in report and 'global@example.invalid' not in report
-        assert str(root / 'public') not in report and str(root / 'global') not in report
-
-    def check_commit(path, name, address):
-        git(path, 'verify-commit', 'HEAD')
-        actual = git(path, 'show', '-s', '--format=%an %ae %cn %ce %GS', 'HEAD')
-        assert actual == f'{name} {address} {name} {address} {address}', actual
-
-    remote = root / 'origin.git'
-    git(repo, 'clone', '--bare', '.', remote)
-    git(repo, 'remote', 'add', 'origin', remote)
-    outside = target(root / 'outside')
-    git(outside, 'clone', '--bare', '.', root / 'outside.git')
-    git(outside, 'remote', 'add', 'origin', root / 'outside.git')
-    email = 'public@users.noreply.github.com'
-    allowed = root / 'allowed'
-    with allowed.open('w') as signers:
-        for label, address in [('global', 'global@example.invalid'), ('public', email)]:
-            key = root / label
-            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key],
-                           env=env, check=True, timeout=10)
-            signers.write(f'{address} ' + key.with_suffix('.pub').read_text())
-
-    env['XDG_CONFIG_HOME'] = str(home / '.config')
-    files = {
-        home / '.gitconfig': '[user]\nname = Home\n',
-        config.parent / 'git/config': '[user]\nname = XDG\n',
-        Path(env['GIT_CONFIG_GLOBAL']): f'''[user]
-    name = Global
-    email = global@example.invalid
-    signingkey = {root}/global
-[gpg]
-    format = ssh
-[gpg "ssh"]
-    allowedSignersFile = {allowed}
-[commit]
-    gpgsign = true
-[includeIf "gitdir:{repo}/"]
-    path = {root}/conditional
-''',
-        root / 'conditional': f'''[user]
-    name = Public
-    email = {email}
-    signingkey = {root}/public
-''',
-    }
-    for path, content in files.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
-
-    def check_configs():
-        for path, content in files.items():
-            assert path.read_bytes() == content.encode(), path
-
-    executable(home / '.local/bin/codex', '''#!/usr/bin/env python3
-from pathlib import Path
-import os
-assert not any(k.startswith(('GIT_AUTHOR_', 'GIT_COMMITTER_')) for k in os.environ)
-assert Path.cwd() == Path(os.environ['TEST_WS'])
-with (Path.home() / 'starts').open('a') as starts:
-    print(Path.cwd(), file=starts)
-''')
-    launch_args = ['launch', str(repo), 'slopmeister', name, '--tool', 'codex',
-                   '--model', 'fixture-model', '--confirm-timeout', '2']
-    assert slop(home, *launch_args, '--repository', str(outside))['confirmed']
-    check_configs()
-    assert slop(home, *launch_args, '--redispatch')['confirmed']
-    assert (home / 'starts').read_text().splitlines() == [str(ws), str(ws)]
-    check_configs()
-
-    # The companion sits inside the matched tree but has its own Git directory.
-    companion = ws / '.slopmeister-repos' / outside.name
-    (companion / 'application.txt').write_text('companion')
-    git(companion, 'add', 'application.txt')
-    slop(companion, 'candidate', 'freeze')
-    slop(companion, 'spine', 'gate')
-    git(companion, 'commit', '-m', 'Global checkpoint')
-    check_commit(companion, 'Global', 'global@example.invalid')
-    state = Path(git(ws, 'rev-parse', '--absolute-git-dir')) / 'slopmeister-config/state.json'
-    original = state.read_bytes()
-    assert json.loads(original)['commit'] == 'deny'
-    change = ws / 'application.txt'
-    change.write_text('signed\n')
-    git(ws, 'add', change.name)
-    slop(ws, 'candidate', 'freeze')
-    git(ws, 'commit', '-m', 'Signed checkpoint')
-    check_commit(ws, 'Public', email)
-    head = git(ws, 'rev-parse', 'HEAD')
-    slop(ws, 'candidate', 'verify-commit', '--commit', head)
-    slop(ws, 'candidate', 'freeze')
-    slop(ws, 'spine', 'gate')
-    refused = subprocess.run([sys.argv[1], '--json', 'deliver', '--push-only'], cwd=ws,
-                             env=dict(env, GIT_AUTHOR_NAME='Override'), text=True,
-                             capture_output=True, timeout=15)
-    assert refused.returncode and 'Git context override' in json.loads(refused.stdout)['error']
-    assert slop(ws, 'deliver', '--push-only')['pushed']
-    assert git(remote, 'rev-parse', name) == head
-    git(remote, 'verify-commit', name)
-    check_configs()
-
-    doctor(ws, 'ok')
-    change.write_text('signer missing\n')
-    git(ws, 'add', change.name)
-    staged = git(ws, 'write-tree')
-    (root / 'public').unlink()
-    doctor(ws, 'problem')
-    doctor(companion, 'ok')
-    failed = subprocess.run(['git', 'commit', '-m', 'Unsigned checkpoint'], cwd=ws, env=env,
-                            capture_output=True, text=True, timeout=15)
-    assert failed.returncode and 'No private key found' in failed.stderr, failed.stderr
-    assert git(ws, 'rev-parse', 'HEAD') == head
-    assert git(ws, 'write-tree') == staged
-    assert state.read_bytes() == original
-    check_configs()
-"###,
+"#,
     );
+    let remote = t.origin(&t.repo);
+    let outside = t.target("outside");
+    t.origin(&outside);
+    let email = "public@users.noreply.github.com";
+    let global = "global@example.invalid";
+    let mut allowed = String::new();
+    for (name, address) in [("global", global), ("public", email)] {
+        let key = root.join(name);
+        assert!(
+            t.cmd(home, "ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f", path(&key)])
+                .status()
+                .unwrap()
+                .success()
+        );
+        allowed.push_str(&format!("{address} {}", text(key.with_extension("pub"))));
+    }
+    put(root.join("allowed"), allowed);
+    t.env
+        .insert("XDG_CONFIG_HOME", path(&home.join(".config")).into());
+    t.env
+        .insert("GIT_CONFIG_GLOBAL", path(&root.join("gitconfig")).into());
+    t.env.insert("TEST_TOOL", "codex".into());
+    let r = path(root);
+    let files = [
+        (home.join(".gitconfig"), "[user]\nname = Home\n".to_owned()),
+        (
+            home.join(".config/git/config"),
+            "[user]\nname = XDG\n".to_owned(),
+        ),
+        (
+            root.join("gitconfig"),
+            format!(
+                r#"[user]
+name = Global
+email = {global}
+signingkey = {r}/global
+[gpg]
+format = ssh
+[gpg "ssh"]
+allowedSignersFile = {r}/allowed
+[commit]
+gpgsign = true
+[includeIf "gitdir:{}/"]
+path = {r}/conditional
+"#,
+                t.repo.display()
+            ),
+        ),
+        (
+            root.join("conditional"),
+            format!("[user]\nname = Public\nemail = {email}\nsigningkey = {r}/public\n"),
+        ),
+    ];
+    for (p, s) in &files {
+        put(p, s);
+    }
+    let unchanged = || {
+        for (p, s) in &files {
+            assert_eq!(text(p), *s);
+        }
+    };
+    executable(
+        home.join(".local/bin/codex"),
+        r#"#!/bin/sh
+set -eu
+if env | grep -Eq '^GIT_(AUTHOR|COMMITTER)_'; then exit 1; fi
+test "$PWD" = "$TEST_WS"
+echo "$PWD" >> "$HOME/starts"
+"#,
+    );
+    for args in [&["--repository", path(&outside)][..], &["--redispatch"]] {
+        let reply =
+            t.launch(&[&["--tool", "codex", "--model", "fixture-model"][..], args].concat());
+        assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+        unchanged();
+    }
+    assert_eq!(
+        text(home.join("starts")).lines().collect::<Vec<_>>(),
+        [path(ws); 2]
+    );
+    let companion = ws.join(".slopmeister-repos/outside");
+    let state = t.config(ws).join("state.json");
+    let original = text(&state);
+    assert_eq!(read(&state)["commit"], "deny");
+    for (member, author, address) in [(&companion, "Global", global), (ws, "Public", email)] {
+        put(member.join("application.txt"), "signed\n");
+        t.git(member, &["add", "application.txt"]);
+        t.ok(member, &["candidate", "freeze"]);
+        if member == &companion {
+            t.ok(member, &["spine", "gate"]);
+        }
+        t.git(member, &["commit", "-m", "Signed checkpoint"]);
+        t.git(member, &["verify-commit", "HEAD"]);
+        assert_eq!(
+            t.git(
+                member,
+                &["show", "-s", "--format=%an %ae %cn %ce %GS", "HEAD"]
+            ),
+            format!("{author} {address} {author} {address} {address}")
+        );
+    }
+    let head = t.git(ws, &["rev-parse", "HEAD"]);
+    t.ok(ws, &["candidate", "verify-commit", "--commit", &head]);
+    t.ok(ws, &["candidate", "freeze"]);
+    t.ok(ws, &["spine", "gate"]);
+    let denied = t
+        .cmd(ws, SLOP)
+        .env("GIT_AUTHOR_NAME", "Override")
+        .args(["--json", "deliver", "--push-only"])
+        .output()
+        .unwrap();
+    assert!(
+        !denied.status.success()
+            && String::from_utf8_lossy(&denied.stdout).contains("Git context override")
+    );
+    assert_eq!(t.ok(ws, &["deliver", "--push-only"])["pushed"], true);
+    assert_eq!(t.git(&remote, &["rev-parse", name]), head);
+    t.git(&remote, &["verify-commit", name]);
+    unchanged();
+    let doctor = |cwd: &Path, status: &str| {
+        let out = t.cmd(cwd, SLOP).arg("doctor").output().unwrap();
+        assert!(out.status.success());
+        let report = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            report.contains("git:identity: ok")
+                && report.contains(&format!("git:signing: {status}")),
+            "{report}"
+        );
+        for hidden in [
+            email,
+            global,
+            &format!("{r}/public"),
+            &format!("{r}/global"),
+        ] {
+            assert!(!report.contains(hidden));
+        }
+    };
+    doctor(ws, "ok");
+    put(ws.join("application.txt"), "signer missing\n");
+    t.git(ws, &["add", "application.txt"]);
+    let staged = t.git(ws, &["write-tree"]);
+    fs::remove_file(root.join("public")).unwrap();
+    doctor(ws, "problem");
+    doctor(&companion, "ok");
+    let failed = t
+        .cmd(ws, "git")
+        .args(["commit", "-m", "Unsigned checkpoint"])
+        .output()
+        .unwrap();
+    assert!(
+        !failed.status.success()
+            && String::from_utf8_lossy(&failed.stderr).contains("No private key found"),
+        "{failed:?}"
+    );
+    assert_eq!(t.git(ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(t.git(ws, &["write-tree"]), staged);
+    assert_eq!(text(state), original);
+    unchanged();
 }

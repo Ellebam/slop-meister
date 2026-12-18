@@ -1,6 +1,6 @@
 # Phone access on macOS and Ubuntu
 
-You can talk to your **Orca bots**, check active workers, and approve actions from your phone using two independent routes: **Orca Mobile** and the **Claude app**. Both require signed-in apps and a running workstation. Complete [workstation setup](../src/skills/workstation/SKILL.md) first.
+You can talk to your **Orca bots**, check active workers, and approve actions from your phone using two independent routes: **Orca Mobile** and the **Claude app**. Both require signed-in apps and a running workstation. Complete [workstation setup](../assets/skills/workstation/SKILL.md) first.
 
 [Overview](../README.md) · [All documentation](README.md) · [Orca and bots](orca.md)
 
@@ -17,13 +17,13 @@ A Claude phone session can also request tier-two secrets and item metadata direc
 
 Pair Orca Mobile following [Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold). Once paired:
 
-1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Hypergrowth](../src/skills/plot-session/hypergrowth.md).
+1. Open your bots host in **Orca Mobile** and open any manager bot's chat to ask for status, start tasks, answer routine questions, or toggle [Hypergrowth](../assets/skills/plot-session/hypergrowth.md).
 2. In Orca Mobile's **Workspace options**, enable **Hide sleeping** and disable **Except default branch**. Your list then shows only workspaces with a live terminal, an unread dot, or an active status, hiding idle checkouts across all your devices.
 3. Open **Agent Dashboard** to see sessions under **Working**, **Needs You**, and **Done**. Keep mobile OS push notifications off under the [privacy rule](orca.md#steps-the-managed-settings-cannot-hold).
 
 ### Orca Mobile's two network paths
 
-Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `bin/slopmeister workstation doctor`.
+Your phone reaches Orca over your Tailscale tailnet when Tailscale VPN is on, and switches automatically to **Orca Relay** when Tailscale is off, provided you paired with **Orca Relay** ([Orca onboarding](orca.md#steps-the-managed-settings-cannot-hold)). A LAN-only pairing has no Relay fallback and drops the connection whenever your tailnet is off. If neither path connects, Orca is closed or signed out on the host. Reopen Orca and run `slop doctor`.
 
 Orca's phone connection and Home Assistant approval notifications are completely separate. Follow the [host guide](../host/README.md#home-assistant-and-private-https) for Tailscale certificates, HA proxy trust, and companion URLs, and test both from your phone with Wi-Fi off.
 
@@ -33,8 +33,8 @@ On macOS, a `launchd` user agent keeps `claude remote-control` running inside yo
 
 | Platform | Source template | Installed unit | Status / restart |
 |---|---|---|---|
-| **macOS** | `plots/home/launchd/local.claude-remote-control.plist.tmpl` | `~/Library/LaunchAgents/local.claude-remote-control.plist` | `launchctl print gui/$(id -u)/local.claude-remote-control` / `launchctl kickstart -k gui/$(id -u)/local.claude-remote-control` |
-| **Linux** | `plots/home/systemd/claude-remote-control.service` | `~/.config/systemd/user/claude-remote-control.service` | `systemctl --user status claude-remote-control.service` / `systemctl --user restart claude-remote-control.service` |
+| **macOS** | `assets/home/launchd/local.claude-remote-control.plist.tmpl` | `~/Library/LaunchAgents/local.claude-remote-control.plist` | `launchctl print gui/$(id -u)/local.claude-remote-control` / `launchctl kickstart -k gui/$(id -u)/local.claude-remote-control` |
+| **Linux** | `assets/home/systemd/claude-remote-control.service` | `~/.config/systemd/user/claude-remote-control.service` | `systemctl --user status claude-remote-control.service` / `systemctl --user restart claude-remote-control.service` |
 
 The service connects outbound to the Anthropic API for your signed-in account, exits after roughly ten minutes without network, and restarts automatically. Output goes to `/dev/null` while Claude still writes normal session transcripts under `~/.claude/projects/`, so treat phone chats like desk chats. Pass `--debug-file` to a manual run if you need logs.
 
@@ -42,7 +42,7 @@ The service connects outbound to the Anthropic API for your signed-in account, e
 
 1. Run `claude` once in your checkout to accept the workspace trust prompt.
 2. Run `claude remote-control` once in the checkout, answer `y` to `Enable Remote Control?`, and stop it. The background agent inherits that choice.
-3. Install the agent: `task home:install -- Library/LaunchAgents/local.claude-remote-control.plist`.
+3. Review the [macOS template](../assets/home/launchd/local.claude-remote-control.plist.tmpl) and arrange installation with the host administrator.
 4. Confirm it is running: `launchctl print gui/$(id -u)/local.claude-remote-control | grep -E "state|last exit"` should show `state = running`.
 5. Sign into the Claude app on your phone with the same account and verify this Mac appears.
 6. Sitting at the Mac, open a phone session and have it run `task dispatch -- --open claude --host-name`. Confirm the Orca terminal opens without an OS prompt on screen, then close that terminal if you do not need it.
@@ -54,7 +54,7 @@ The shipped templates expect `~/.local/bin/claude` and the `~/.slopmeister/check
 
 ### One-time Linux setup
 
-Run `task home:install -- .config/systemd/user/claude-remote-control.service`. The installer writes the unit, enables and restarts it, and turns on `loginctl enable-linger` so the Claude route returns after a reboot even before desktop login. If any step fails, run `systemctl --user enable --now claude-remote-control.service` and `loginctl enable-linger` directly. The doctor checks `systemd:claude-remote-control` and `linger`.
+Review the remote-control unit with the host administrator before enabling it. Check the service status and the login on the selected machine.
 
 For multi-machine setups, see [Remote dispatch](remote-dispatch.md).
 

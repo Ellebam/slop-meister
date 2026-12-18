@@ -2,9 +2,9 @@
 
 The operator decides which review inputs may be sent to which providers. The policy below is an example for recording that decision. It grants no consent until the operator adopts it. For an authorized review, carry the actual inputs, destination and existing consent into its execution justification.
 
-Whenever Antigravity (`agy`) is installed, [council](../src/skills/council/SKILL.md) includes it automatically across every plot (as long as `useG1Credits` stays off), and on-request `agy` reviews also send inputs to Google. Treat Google through `agy` as a covered read-only review destination before installing `agy`. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
+Whenever Antigravity (`agy`) is installed, [council](../assets/skills/council/SKILL.md) includes it automatically across every plot (as long as `useG1Credits` stays off), and on-request `agy` reviews also send inputs to Google. Treat Google through `agy` as a covered read-only review destination before installing `agy`. The same no-change instruction, secret filtering, output redaction, and mutation checks apply.
 
-[Overview](../README.md) · [Review procedure](../src/skills/cross-tool-review/SKILL.md)
+[Overview](../README.md) · [Review procedure](../assets/skills/cross-tool-review/SKILL.md)
 
 ## Configure the deciding layer
 
@@ -14,7 +14,7 @@ Codex reads local reviewer instructions from the top-level `[auto_review].policy
 
 The example policy records approval for requested Slopmeister and vault reviews through OpenAI Codex and Anthropic Claude Code. It preserves every other approval requirement and reviewer safeguard. The requested diff check includes execution of its guide in the isolated checkout. This grants no implementation, unrelated send or additional destination authority.
 
-The [global agreement](../plots/home/global.md#real-world-changes) owns current operator orders and marked relays. The [board skill](../src/skills/board/SKILL.md) owns verified answers. [Permission input](../src/skills/plot-session/manage.md#permission-input) covers an actual client prompt to a managed worker.
+The [global agreement](../assets/home/global.md#real-world-changes) owns current operator orders and marked relays. The [board skill](../assets/skills/board/SKILL.md) owns verified answers. [Permission input](../assets/skills/plot-session/manage.md#permission-input) covers an actual client prompt to a managed worker.
 
 ## Apply the policy once
 
@@ -48,7 +48,7 @@ Set `--cwd` to the worktree being reviewed. A disposable calling session can rev
 
 For required documents outside that worktree, `review --read-dir /absolute/directory` names additional read directories. Repeat it for each required directory. Paths must identify existing directories, with no relative paths, control characters or filesystem-root grants. The runner resolves them before execution. Quote paths containing spaces. A directory includes its descendants, so nested documents need no separate grant. Directory-subject reviews with `--subject-manifest` cannot use `--read-dir`. The runner refuses that combination before loading inputs or replaying a verdict. Include all required inputs in the frozen subject.
 
-The restricted Claude reviewer uses auto mode and only `Bash,Read,Grep,Glob`. It gets these directories through native `--add-dir`. The runner passes only the deny rules and classifier guidance from its own [rendered settings](../slopmeister/render/settings.py). Missing or malformed rules stop the review. Home hooks and the reviewed checkout cannot set these rules. Additional directories use the same permission rules as the original directory. See [Claude working directories](https://code.claude.com/docs/en/permissions#working-directories).
+The restricted Claude reviewer uses auto mode and only `Bash,Read,Grep,Glob`. It gets these directories through native `--add-dir`. The runner passes only the deny rules and classifier guidance from its own [rendered settings](../crates/slop-policy/src/render/mod.rs). Missing or malformed rules stop the review. Home hooks and the reviewed checkout cannot set these rules. Additional directories use the same permission rules as the original directory. See [Claude working directories](https://code.claude.com/docs/en/permissions#working-directories).
 
 Codex runs without its sandbox, because the diff check runs the test guide, and receives no `--add-dir`. It keeps `on-request` approvals with `auto_review`, as an ask-first session on Linux, because bypass mode needs a plot's opt-in. Both directions may run commands and tests, are told never to change the reviewed files, and gain no edit tools. The runner compares the tree of every file Git sees before and after the review and refuses a verdict when it differs. Ignored files are not compared.
 
@@ -78,6 +78,6 @@ If the supported configuration cannot produce the required behavior, keep accept
 
 ## Replacement boundary
 
-The generated per-session Claude and Codex rules allow the ordinary `review review` command only through the expanded absolute `bin/slopmeister` in the launcher's saved `source_root`. The executable, not just the subcommand, must match the delivered allow. The reviewed checkout's binary, a relative path and a raw client do not inherit it. Keep the process working directory and `--cwd` at the reviewed checkout. Claude runs without a Bash sandbox, so the command reaches the reviewer and result store directly and still passes through the narrow allow rule. Both clients also allow `review replace` through the same executable. The `cross-tool-review` replacement rule decides when it may run. Replacement removes one exact result and launches nothing. Direct state writes remain outside routine workspace permissions.
+The generated per-session Claude and Codex rules allow the ordinary `slop review run` command only through the expanded absolute `slop` in the launcher's saved `source_root`. The executable, not just the subcommand, must match the delivered allow. The reviewed checkout's binary, a relative path and a raw client do not inherit it. Keep the process working directory and `--cwd` at the reviewed checkout. Claude runs without a Bash sandbox, so the command reaches the reviewer and result store directly and still passes through the narrow allow rule. Both clients also allow `review replace` through the same executable. The `cross-tool-review` replacement rule decides when it may run. Replacement removes one exact result and launches nothing. Direct state writes remain outside routine workspace permissions.
 
 Live proof must exercise ordinary prompt-free review, replay and prompt-free exact replacement in fresh Claude and Codex sessions. An unattended caller can prove that path. It cannot prove consumption of an automatic approval policy. Approval-policy consumption and the replacement boundary may be claimed only for the tools and implementations whose probe evidence is retained.

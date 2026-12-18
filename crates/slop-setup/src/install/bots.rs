@@ -110,7 +110,11 @@ impl<'a> Roster<'a> {
             }
             if !self.homes.is_empty() && dist.join("claude/settings.json").is_file() {
                 for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
-                    let src = dist.parent().unwrap().join("plots/home/claude").join(hook);
+                    let src = crate::render::workspace::source(
+                        dist.parent().unwrap(),
+                        Path::new("plots/home/claude"),
+                    )
+                    .join(hook);
                     let path = home.join(".claude").join(hook);
                     files.push((src, path));
                 }

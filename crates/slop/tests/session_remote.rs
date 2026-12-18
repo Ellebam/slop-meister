@@ -1,19 +1,24 @@
-use std::process::Command;
+mod session_common;
+use session_common::*;
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    process::{Command, Stdio},
+};
 
 #[test]
 fn dedicated_route_and_remote_role_required_before_slot_reads() {
-    let output=Command::new("python3").arg("-B").arg("-c").arg(r###"
-from pathlib import Path
-import tempfile,subprocess,sys,json,os
-with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-    home=Path(tmp).resolve()
-    ssh=home/'.ssh'
-    ssh.mkdir(mode=0o700)
-    config=ssh/'slopmeister-remote.conf'
-    config.write_text('Host sample\n')
-    config.chmod(0o600)
-    helper=home/'ssh'
-    helper.write_text('''#!/bin/sh
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+    let home = sandbox.home().canonicalize().unwrap();
+    let ssh = home.join(".ssh");
+    let config = ssh.join("slopmeister-remote.conf");
+    let route = "Host sample\n";
+    write_file(&config, route, 0o600);
+    write_file(
+        &home.join("ssh"),
+        r#"#!/bin/sh
 set -eu
 test "$1" = -F
 shift 2
@@ -22,91 +27,139 @@ test "$#" = 3 && test "$1" = -- && test "$2" = sample && test "$3" = ".local/bin
 echo called >> "$HOME/calls"
 export HOME="$TEST_REMOTE_HOME"
 exec "$EXE" remote-stdio
-''')
-    helper.chmod(0o700)
-    env=dict(PATH=str(home)+':'+os.environ['PATH'],HOME=str(home),TEST_REMOTE_HOME=str(home),EXE=sys.argv[1])
-    local=home/'.config/slop'
-    local.mkdir(mode=0o700,parents=True)
-    for name,text in [('host','sample'),('hosts.json','{"agent_hosts":{"hosts":{"sample":{}}}}'),('config.toml','[features]\nslots=true\n')]:
-        (local/name).write_text(text)
-        (local/name).chmod(0o600)
-    def run(*cmd):
-        p=subprocess.run([sys.argv[1],'--json',*cmd,'--host','sample'],cwd=home,env=env,input=b'Mode: freeform\n\nCheck it.\n',capture_output=True,timeout=10)
-        return json.loads(p.stdout)
-    assert run('slot','status',str(home))['ok']
-    dotfiles=home/'dotfiles'
-    dotfiles.mkdir(mode=0o700)
-    ssh.rename(home/'settings')
-    (dotfiles/'ssh').symlink_to(home/'settings')
-    ssh.symlink_to('dotfiles/ssh')
-    linked=run('slot','status',str(home))
-    assert linked['ok'],linked
-    calls=(home/'calls').read_text()
-    dotfiles.chmod(0o777)
-    assert not run('slot','status',str(home))['ok']
-    assert (home/'calls').read_text()==calls
-    dotfiles.chmod(0o700)
-    config.rename(home/'route')
-    config.symlink_to('../route')
-    (home/'route').chmod(0o666)
-    assert not run('slot','status',str(home))['ok']
-    assert (home/'calls').read_text()==calls
-    (home/'route').chmod(0o600)
-    config.write_text('Host sample\nHost *\n  AddressFamily inet\n  IdentitiesOnly yes\n')
-    assert run('slot','status',str(home))['ok']
-    calls=(home/'calls').read_text()
-    for bad in ['Host *', 'Host *\nHost sample', 'Host sample\nHost s*',
-                'Host sample\nHost *\nInclude extra', 'Host sample\nHost sample']:
-        config.write_text(bad+'\n')
-        assert not run('slot','status',str(home))['ok']
-        assert (home/'calls').read_text()==calls
-    config.write_text('Host sample\n')
-    (local/'host').write_text('different')
-    assert not run('slot','status',str(home))['ok']
-    assert not run('claims','inspect','--workspace',str(home))['ok']
-    calls=(home/'calls').read_text()
-    assert len(calls.splitlines())==5
-    (local/'host').write_text('sample')
-    (local/'config.toml').write_text('[features]\norca=true\n')
-    import hashlib
-    digest=hashlib.sha256(b'pinned').hexdigest()
-    data=home/'.local/share/slop'
-    binary=data/'releases'/digest/'slop'
-    binary.parent.mkdir(parents=True)
-    binary.write_bytes(b'pinned')
-    binary.chmod(0o755)
-    (data/'current').symlink_to('releases/'+digest)
-    # Each side of a launch holds its own node lock.
-    sender=home/'sender'
-    sender.mkdir(mode=0o700)
-    (sender/'.ssh').mkdir(mode=0o700)
-    route=sender/'.ssh/slopmeister-remote.conf'
-    route.write_text(config.read_text())
-    route.chmod(0o600)
-    env['HOME']=str(sender)
-    env['PATH']=str(home)+':/usr/bin:/bin'
-    args=('launch','slopmeister','slopmeister-remote','--directory','--tool','codex','--preflight')
-    refused=run(*args)
-    assert not refused['ok'] and 'client tools' in refused['error'],refused
-    clients=home/'.local/bin'
-    clients.mkdir()
-    (clients/'claude').symlink_to('/usr/bin/true')
-    (clients/'codex').write_text('#!/bin/sh\nexit 0\n')
-    assert not run(*args)['ok']
-    (clients/'codex').chmod(0o700)
-    ready=run(*args)
-    assert ready['ok'] and ready['result']['release']==digest,ready
-    assert ready['result']['worker']['tool']=='codex'
-    ws=home/'.slop/sessions/slopmeister-remote'
-    assert not ws.exists()
-    ws.mkdir(parents=True)
-    duplicate=run(*args[:-1])
-    assert not duplicate['ok'] and 'existing workspace' in duplicate['error'],duplicate
-    assert not list(ws.iterdir())
-"###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+"#,
+        0o700,
     );
+    let local = home.join(".config/slop");
+    let host = local.join("host");
+    write_file(&host, "sample", 0o600);
+    write_file(
+        &local.join("hosts.json"),
+        r#"{"agent_hosts":{"hosts":{"sample":{}}}}"#,
+        0o600,
+    );
+    write_file(
+        &local.join("config.toml"),
+        "[features]\nslots=true\n",
+        0o600,
+    );
+    let run = |sender: &Path, args: &[&str]| {
+        let exe = env!("CARGO_BIN_EXE_slop");
+        let mut child = Command::new(exe)
+            .env_clear()
+            .current_dir(&home)
+            .env("HOME", sender)
+            .env("EXE", exe)
+            .env("TEST_REMOTE_HOME", &home)
+            .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+            .arg("--json")
+            .args(args)
+            .args(["--host", "sample"])
+            .stdout(Stdio::piped())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"Mode: freeform\n\nCheck it.\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let status = |ok| {
+        let v = run(&home, &["slot", "status", home.to_str().unwrap()]);
+        assert_eq!(v["ok"], ok, "{v}");
+    };
+    status(true);
+    let dotfiles = home.join("dotfiles");
+    private_dir(&dotfiles);
+    fs::rename(&ssh, home.join("settings")).unwrap();
+    symlink(home.join("settings"), dotfiles.join("ssh")).unwrap();
+    symlink("dotfiles/ssh", &ssh).unwrap();
+    status(true);
+    let calls = || {
+        fs::read_to_string(home.join("calls"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o777)).unwrap();
+    status(false);
+    assert_eq!(calls(), 2);
+    fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(&config, home.join("route")).unwrap();
+    symlink("../route", &config).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o666)).unwrap();
+    status(false);
+    assert_eq!(calls(), 2);
+    write_file(
+        &home.join("route"),
+        "Host sample\nHost *\n  AddressFamily inet\n  IdentitiesOnly yes\n",
+        0o600,
+    );
+    status(true);
+    for value in [
+        "Host *",
+        "Host *\nHost sample",
+        "Host sample\nHost s*",
+        "Host sample\nHost *\nInclude extra",
+        "Host sample\nHost sample",
+    ] {
+        fs::write(&config, format!("{value}\n")).unwrap();
+        status(false);
+        assert_eq!(calls(), 3);
+    }
+    fs::write(&config, route).unwrap();
+    fs::write(&host, "different").unwrap();
+    status(false);
+    assert_eq!(
+        run(
+            &home,
+            &["claims", "inspect", "--workspace", home.to_str().unwrap()]
+        )["ok"],
+        false
+    );
+    assert_eq!(calls(), 5);
+    fs::write(host, "sample").unwrap();
+    fs::write(local.join("config.toml"), "[features]\norca=true\n").unwrap();
+    let digest = release(&home, b"pinned", true);
+    let sender = home.join("sender");
+    write_file(&sender.join(".ssh/slopmeister-remote.conf"), route, 0o600);
+    let args = [
+        "launch",
+        "slopmeister",
+        "slopmeister-remote",
+        "--directory",
+        "--tool",
+        "codex",
+        "--preflight",
+    ];
+    let refused = run(&sender, &args);
+    assert!(
+        refused["error"].as_str().unwrap().contains("client tools"),
+        "{refused}"
+    );
+    let clients = home.join(".local/bin");
+    let codex = clients.join("codex");
+    write_file(&codex, "#!/bin/sh\nexit 0\n", 0o600);
+    symlink("/usr/bin/true", clients.join("claude")).unwrap();
+    assert_eq!(run(&sender, &args)["ok"], false);
+    fs::set_permissions(codex, fs::Permissions::from_mode(0o700)).unwrap();
+    let ready = run(&sender, &args);
+    assert_eq!(ready["result"]["release"], digest, "{ready}");
+    assert_eq!(ready["result"]["worker"]["tool"], "codex");
+    let ws = home.join(".slop/sessions/slopmeister-remote");
+    assert!(!ws.exists());
+    private_dir(&ws);
+    let duplicate = run(&sender, &args[..6]);
+    assert!(
+        duplicate["error"]
+            .as_str()
+            .unwrap()
+            .contains("existing workspace"),
+        "{duplicate}"
+    );
+    assert_eq!(ws.read_dir().unwrap().count(), 0);
 }

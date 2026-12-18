@@ -1,4 +1,3 @@
-use super::render::PAUSE;
 use super::*;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -12,15 +11,17 @@ fn executable(file: &Path) {
 fn primary_calendar_and_runtime_pause() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap().join("a & b");
-    executable(&home.join(".local/bin/slopmeister-weekly"));
     for (name, day, date) in [
         ("weekly", 1, "Mon *-*-* 08:00:00"),
         ("glean", 0, "Sun *-*-* 20:30:00"),
     ] {
-        let unit = WORKSTATION.iter().find(|u| u.args == [name]).unwrap();
+        let unit = WORKSTATION
+            .iter()
+            .find(|u| u.args == ["node", "schedule", name])
+            .unwrap();
         let linux = systemd(unit);
         assert!(linux[1].1.contains(date));
-        assert!(linux[0].1.contains(PAUSE));
+        assert!(linux[0].1.contains(&format!("node schedule {name}")));
         let xml = plist(unit, home.to_str().unwrap());
         assert!(xml.contains(&format!("<key>Weekday</key><integer>{day}</integer>")));
         assert!(xml.contains("a &amp; b/.local/bin"));
@@ -29,32 +30,60 @@ fn primary_calendar_and_runtime_pause() {
             "<key>Hour</key><integer>{}</integer><key>Minute</key><integer>{}</integer>",
             time.0, time.1
         )));
-        assert!(xml.contains("slopmeister-weekly"));
-        let run = || {
-            let out = std::process::Command::new("/bin/sh")
-                .env_clear()
-                .env("HOME", &home)
-                .args(["-c", PAUSE, "slop", name])
-                .output()
-                .unwrap();
-            assert!(out.status.success());
-            String::from_utf8(out.stdout).unwrap()
-        };
-        assert_eq!(run(), "");
+        assert!(xml.contains(&format!("<string>schedule</string><string>{name}</string>")));
+        let run = || schedule::prepare(&home, name).unwrap();
+        assert!(run().is_none());
         let cfg = home.join(".config/slopmeister");
         std::fs::create_dir_all(&cfg).unwrap();
-        std::fs::write(cfg.join(format!("{name}.json")), "{}").unwrap();
+        let file = cfg.join(format!("{name}.json"));
+        std::fs::write(
+            &file,
+            r#"{"plot":"example","repository":"~/","checkout":"~/"}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(schedule::prepare(&home, name).is_err());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let command = run().unwrap();
+        assert_eq!(command.get_current_dir().unwrap(), home);
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], "launch");
+        assert_eq!(args[1], home);
+        assert!(
+            args[3]
+                .to_str()
+                .unwrap()
+                .starts_with(&format!("example-{name}-"))
+        );
+        if name == "weekly" {
+            assert_eq!(args[4..], ["--weekly-update", "--tool", "claude"]);
+        } else {
+            assert_eq!(args.len(), 4);
+        }
         for folder in [cfg, home.join(".config/slop")] {
             std::fs::create_dir_all(&folder).unwrap();
             let marker = folder.join(format!("{name}-paused"));
             std::fs::write(&marker, "").unwrap();
-            assert_eq!(run(), "");
+            assert!(run().is_none());
             std::fs::remove_file(&marker).unwrap();
             symlink("missing", &marker).unwrap();
-            assert_eq!(run(), "");
+            assert!(run().is_none());
             std::fs::remove_file(marker).unwrap();
-            assert_eq!(run(), format!("{name}\n"));
+            assert!(run().is_some());
         }
+        for bad in [
+            r#"{"plot":"-bad","repository":"~/","checkout":"~/"}"#,
+            r#"{"plot":"valid","checkout":"~/","repository":"relative"}"#,
+            r#"{"plot":"valid","repository":"~/","checkout":"~/","extra":1}"#,
+            &" ".repeat(8193),
+        ] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(schedule::prepare(&home, name).is_err());
+        }
+        std::fs::remove_file(&file).unwrap();
+        symlink("missing", &file).unwrap();
+        assert!(schedule::prepare(&home, name).is_err());
+        assert!(schedule::prepare(&home, "../job").is_err());
     }
 }
 

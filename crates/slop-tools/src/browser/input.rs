@@ -178,11 +178,11 @@ impl Browser {
         for (name, src) in [
             (
                 "input.cjs",
-                include_str!("../../../../src/skills/browser-login/scripts/input.cjs"),
+                include_str!("../../../../assets/browser/input.cjs"),
             ),
             (
                 "posts.cjs",
-                include_str!("../../../../src/skills/browser-login/scripts/posts.cjs"),
+                include_str!("../../../../assets/browser/posts.cjs"),
             ),
         ] {
             fs::OpenOptions::new()

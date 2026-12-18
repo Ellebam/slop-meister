@@ -326,7 +326,7 @@ impl Allocation {
 }
 
 #[test]
-fn python_reads_sorted_allocation_and_duplicate_is_preserved() {
+fn allocation_is_sorted_and_duplicate_writes_preserve_it() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(FILE);
     let env = BTreeMap::from([
@@ -337,10 +337,10 @@ fn python_reads_sorted_allocation_and_duplicate_is_preserved() {
     write(&file, &env).unwrap();
     assert!(write(&file, &BTreeMap::new()).is_err());
     assert_eq!(read(&file).unwrap(), env);
-    let python=Process::new("python3").current_dir(concat!(env!("CARGO_MANIFEST_DIR"),"/../.."))
-        .args(["-B","-c","from slopmeister.slots.allocation import read; from pathlib import Path; import sys; a=read(Path(sys.argv[1])); assert (a.target,a.slot,a.name)==('demo',2,'demo-test')"])
-        .arg(&file).status().unwrap();
-    assert!(python.success());
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "SLOT=2\nSLOT_NAME=demo-test\nSLOT_TARGET=demo\n"
+    );
 }
 mod down;
 pub(crate) use down::{execute, owned, run};

@@ -1,17 +1,31 @@
-use std::process::Command;
+mod session_common;
+use session_common::*;
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    process::Command,
+};
+
+const SLOP: &str = env!("CARGO_BIN_EXE_slop");
+
+fn cli(home: &Path) -> Command {
+    let mut cmd = Command::new(SLOP);
+    cmd.env_clear().env("HOME", home).current_dir(home).env(
+        "PATH",
+        format!("{}/.local/bin:/usr/bin:/bin", home.display()),
+    );
+    cmd
+}
 
 #[test]
 fn opencode_start_routes_only_selected_references_and_preserves_args() {
-    let output=Command::new("python3").arg("-B").arg("-c").arg(r###"
-from pathlib import Path
-import tempfile,subprocess,sys,json,os
-with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-    home=Path(tmp).resolve()
-    tools=home/'.local/bin'
-    tools.mkdir(parents=True)
-    env=dict(PATH=str(tools)+':/usr/bin:/bin',HOME=str(home),UNRELATED='op://example/item/unrelated')
-    client=tools/'opencode'
-    client.write_text('''#!/bin/sh
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+    let home = sandbox.home().canonicalize().unwrap();
+    let client = home.join(".local/bin/opencode");
+    write_file(
+        &client,
+        r#"#!/bin/sh
 set -eu
 test "$UNRELATED" = "op://example/item/unrelated"
 test -z "${SLOPMEISTER_OP_RUN-}"
@@ -20,10 +34,12 @@ test "$1" = --prompt
 test "$2" = "a b"
 test "${PROVIDER-}" = fixture
 echo started
-''')
-    client.chmod(0o700)
-    wrapper=tools/'op'
-    wrapper.write_text('''#!/bin/sh
+"#,
+        0o700,
+    );
+    write_file(
+        &home.join(".local/bin/op"),
+        r#"#!/bin/sh
 set -eu
 test "$1" = run && test "$2" = --
 test "$SLOPMEISTER_SECRET_BROKER" = 1
@@ -34,84 +50,129 @@ shift 2
 export PROVIDER=fixture SLOPMEISTER_OP_RUN=1
 touch "$HOME/wrapper"
 exec "$@"
-''')
-    wrapper.chmod(0o700)
-    config=home/'.config/opencode/opencode.jsonc'
-    config.parent.mkdir(parents=True)
-    config.write_text('// {env:MISS}\n{"apiKey":"{env:PROVIDER}"}')
-    refs=home/'.config/slopmeister/opencode.env'
-    def run():
-        return subprocess.run([sys.argv[1],'opencode','start','--',str(client),'--prompt','a b'],cwd=home,env=env,capture_output=True,timeout=10)
-    p=run()
-    assert p.returncode!=0 and not (home/'wrapper').exists()
-    refs.parent.mkdir(parents=True)
-    refs.write_text('PROVIDER=op://example/item/provider\nEXTRA=op://example/item/extra\n')
-    refs.chmod(0o600)
-    p=run()
-    assert p.returncode==0 and p.stdout==b'started\n' and not p.stderr and (home/'wrapper').is_file(),p.returncode
-    (home/'wrapper').unlink()
-    env['PROVIDER']='fixture'
-    p=run()
-    assert p.returncode==0 and not (home/'wrapper').exists()
-"###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
+"#,
+        0o700,
+    );
+    write_file(
+        &home.join(".config/opencode/opencode.jsonc"),
+        "// {env:MISS}\n{\"apiKey\":\"{env:PROVIDER}\"}",
+        0o600,
+    );
+    let mut cmd = cli(&home);
+    cmd.env("UNRELATED", "op://example/item/unrelated")
+        .args(["opencode", "start", "--"])
+        .arg(client)
+        .args(["--prompt", "a b"]);
+    let marker = home.join("wrapper");
+    assert!(!cmd.output().unwrap().status.success() && !marker.exists());
+    write_file(
+        &home.join(".config/slopmeister/opencode.env"),
+        "PROVIDER=op://example/item/provider\nEXTRA=op://example/item/extra\n",
+        0o600,
+    );
+    let out = cmd.output().unwrap();
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        out.status.success() && out.stderr.is_empty() && marker.is_file(),
+        "{out:?}"
+    );
+    assert_eq!(out.stdout, b"started\n");
+    fs::remove_file(&marker).unwrap();
+    assert!(
+        cmd.env("PROVIDER", "fixture")
+            .output()
+            .unwrap()
+            .status
+            .success()
+            && !marker.exists()
     );
 }
 
 #[test]
 fn dispatcher_prepares_a_private_standing_session_without_starting_a_worker() {
-    let result=Command::new("python3").arg("-B").arg("-c").arg(r###"
-from pathlib import Path
-import tempfile,subprocess,sys,json,os,tomllib
-with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-    home=Path(tmp).resolve()
-    tools=home/'.local/bin'
-    tools.mkdir(parents=True)
-    env=dict(PATH=str(tools)+':/usr/bin:/bin',HOME=str(home),DISPATCH_NO_LAUNCH='1',DISPATCH_STATE_DIR=str(home/'records'))
-    for tool in ('claude','codex'):
-        (tools/tool).symlink_to('/usr/bin/true')
-    import hashlib
-    digest=hashlib.sha256(b'pinned').hexdigest()
-    data=home/'.local/share/slop'
-    binary=data/'releases'/digest/'slop'
-    binary.parent.mkdir(parents=True)
-    binary.write_bytes(b'pinned')
-    binary.chmod(0o755)
-    (data/'current').symlink_to('releases/'+digest)
-    host=home/'.config/slop/host'
-    host.parent.mkdir(parents=True)
-    host.write_text('guest')
-    host.chmod(0o600)
-    def run(*args):
-        p=subprocess.run([sys.argv[1],'--json',*args],cwd=home,env=env,capture_output=True,text=True,timeout=20)
-        assert p.stdout and not p.stderr,(p.returncode,p.stderr)
-        return json.loads(p.stdout)
-    result=run('dispatch','codex','--host-name','--model','fixture')
-    assert result['ok'],result
-    row=result['result']
-    ws=Path(row['workspace'])
-    assert ws.name.startswith('dispatcher-guest-codex-codex-') and row['skipped']
-    state=json.loads((ws/'.slopmeister-config/state.json').read_text())
-    assert state['run']=='dispatcher' and state['release']==digest and not state['unattended']
-    assert run('workspace','check',str(ws))['ok']
-    kickoff=Path(row['kickoff'])
-    assert kickoff.stat().st_mode&0o777==0o600 and kickoff.read_text().startswith('slopmeister-dispatcher=guest-codex role=standing')
-    assert '--model fixture' in row['command'] and 'approval_policy=' in row['command']
-    assert tomllib.loads((home/'.codex/config.toml').read_text())['projects'][str(ws)]['trust_level']=='trusted'
-    for flags in [('agy',),('codex','--open'),('codex','../bad'),('codex','name','--host-name')]:
-        assert not run('dispatch',*flags)['ok']
-    assert len(list(ws.parent.iterdir()))==1
-    other=run('dispatch','claude','worker')
-    assert other['ok'],other
-    assert '--permission-mode auto' in other['result']['command']
-    assert json.loads((home/'.claude.json').read_text())['projects'][other['result']['workspace']]['hasTrustDialogAccepted']
-"###).arg(env!("CARGO_BIN_EXE_slop")).env_clear().env("PATH",std::env::var_os("PATH").unwrap()).output().unwrap();
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+    let home = sandbox.home().canonicalize().unwrap();
+    let digest = release(&home, b"pinned", true);
+    private_dir(&home.join(".local/bin"));
+    for client in ["claude", "codex"] {
+        symlink("/usr/bin/true", home.join(".local/bin").join(client)).unwrap();
+    }
+    write_file(&home.join(".config/slop/host"), "guest", 0o600);
+    let run = |args: &[&str]| {
+        let out = cli(&home)
+            .env("DISPATCH_NO_LAUNCH", "1")
+            .env("DISPATCH_STATE_DIR", home.join("records"))
+            .args(["--json", "dispatch"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.stderr.is_empty(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let reply = run(&["codex", "--host-name", "--model", "fixture"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let row = &reply["result"];
+    let workspace = row["workspace"].as_str().unwrap();
+    let ws = Path::new(workspace);
     assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+        ws.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("dispatcher-guest-codex-codex-")
+    );
+    assert_eq!(row["skipped"], true);
+    let read =
+        |path| serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
+    let state = read(ws.join(".slopmeister-config/state.json"));
+    assert_eq!(state["run"], "dispatcher");
+    assert_eq!(state["release"], digest);
+    assert_eq!(state["unattended"], false);
+    assert!(
+        cli(&home)
+            .args(["workspace", "check", workspace])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let kickoff = Path::new(row["kickoff"].as_str().unwrap());
+    assert_eq!(
+        kickoff.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        fs::read_to_string(kickoff)
+            .unwrap()
+            .starts_with("slopmeister-dispatcher=guest-codex role=standing")
+    );
+    let cmd = row["command"].as_str().unwrap();
+    assert!(cmd.contains("--model fixture") && cmd.contains("approval_policy="));
+    let config: toml::Table =
+        toml::from_str(&fs::read_to_string(home.join(".codex/config.toml")).unwrap()).unwrap();
+    assert_eq!(
+        config["projects"][workspace]["trust_level"].as_str(),
+        Some("trusted")
+    );
+    for flags in [
+        &["agy"][..],
+        &["codex", "--open"],
+        &["codex", "../bad"],
+        &["codex", "name", "--host-name"],
+    ] {
+        assert_eq!(run(flags)["ok"], false);
+    }
+    assert_eq!(ws.parent().unwrap().read_dir().unwrap().count(), 1);
+    let other = run(&["claude", "worker"]);
+    assert_eq!(other["ok"], true, "{other}");
+    assert!(
+        other["result"]["command"]
+            .as_str()
+            .unwrap()
+            .contains("--permission-mode auto")
+    );
+    assert_eq!(
+        read(home.join(".claude.json"))["projects"][other["result"]["workspace"].as_str().unwrap()]
+            ["hasTrustDialogAccepted"],
+        true
     );
 }

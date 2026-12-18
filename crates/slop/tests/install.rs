@@ -138,6 +138,22 @@ const ORIGINALS: &[(&str, &[u8])] = &[
     (".gemini/config/hooks.json", b"{\"other\":{\"note\":\"SENTINEL\"}}"),
 ];
 
+fn stage_settings(home: &Path, files: &[&str]) {
+    use slop_core::api::{paths::Paths, release::Digest};
+    let isolated = home.join("public");
+    fs::create_dir(&isolated).unwrap();
+    let paths = Paths::new(&isolated).unwrap();
+    let tree = slop_setup::api::workspace_tree(&paths, &Digest::try_from("0".repeat(64)).unwrap())
+        .unwrap();
+    for file in files {
+        put(
+            home,
+            &format!("dist/{file}"),
+            &fs::read(tree.join(file)).unwrap(),
+        );
+    }
+}
+
 fn workstation() -> Sandbox {
     let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
     let home = sandbox.home();
@@ -158,20 +174,13 @@ fn workstation() -> Sandbox {
         b"[features]\nmemories=false",
     );
     put(home, "dist/claude/CLAUDE.md", b"new file");
-    put(
+    stage_settings(
         home,
-        "dist/claude/settings.json",
-        include_bytes!("../../../dist/claude/settings.json"),
-    );
-    put(
-        home,
-        "dist/codex/rules/permissions.rules",
-        include_bytes!("../../../dist/codex/rules/permissions.rules"),
-    );
-    put(
-        home,
-        "dist/agy/settings.json",
-        include_bytes!("../../../dist/agy/settings.json"),
+        &[
+            "claude/settings.json",
+            "codex/rules/permissions.rules",
+            "agy/settings.json",
+        ],
     );
     sandbox
 }

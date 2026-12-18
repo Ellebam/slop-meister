@@ -1,26 +1,31 @@
 use super::*;
+use slop_core::api::hex::sha256;
 
 // Only retire exact copies of the old entry points. Mixed settings need a migration.
-const LEGACY: &[(&str, &[u8])] = &[
+const LEGACY: &[(&str, &str)] = &[
     (
         ".local/bin/slopmeister-prompt",
-        include_bytes!("../../../../plots/home/bin/slopmeister-prompt"),
+        "0cc6797065e6d7caca1bdede7e34a7ca7882a6eb2e7e4638f1cb10de3bc1a41a",
     ),
     (
         ".local/bin/slopmeister-vault",
-        include_bytes!("../../../../plots/vault/bin/slopmeister-vault"),
+        "ebf2a16f93faa116c954e997bd3072ca6aa6e32db36e20304f02088bb0ae56df",
     ),
     (
         ".vault-git/bin/slopmeister-vault",
-        include_bytes!("../../../../plots/vault/bin/slopmeister-vault"),
+        "ebf2a16f93faa116c954e997bd3072ca6aa6e32db36e20304f02088bb0ae56df",
     ),
     (
         ".vault-git/bin/vault-lock.py",
-        include_bytes!("../../../../plots/vault/bin/vault-lock.py"),
+        "d8402cb69dc4c0bdc5153390180a24a25e1a1299e31a9d4f0a25b4481fb4aa21",
     ),
 ];
 
 pub(crate) fn run(home: &Path, apply: bool) -> io::Result<String> {
+    clean(home, apply, LEGACY)
+}
+
+fn clean(home: &Path, apply: bool, legacy: &[(&str, &str)]) -> io::Result<String> {
     let state = Paths::new(home)?.state();
     parents(&state, apply)?;
     let _guard = if apply {
@@ -54,7 +59,7 @@ pub(crate) fn run(home: &Path, apply: bool) -> io::Result<String> {
             }
         }
     }
-    for &(name, expected) in LEGACY {
+    for &(name, expected) in legacy {
         let file = home.join(name);
         parents(file.parent().unwrap(), false)?;
         if file.is_symlink() {
@@ -64,7 +69,7 @@ pub(crate) fn run(home: &Path, apply: bool) -> io::Result<String> {
         let Some(data) = existing(&file)? else {
             continue;
         };
-        if data == expected {
+        if sha256(data) == expected {
             report.push(format!("retire {name}"));
             remove.push((file, expected));
         } else {
@@ -92,7 +97,7 @@ pub(crate) fn run(home: &Path, apply: bool) -> io::Result<String> {
             let target = saved.join(relative);
             parents(target.parent().unwrap(), true)?;
             parents(file.parent().unwrap(), false)?;
-            if existing(&file)?.as_deref() != Some(expected) {
+            if existing(&file)?.map(sha256).as_deref() != Some(expected) {
                 return Err(io::Error::other("entry changed before retirement"));
             }
             fs::rename(file, target)?;
@@ -113,7 +118,14 @@ fn legacy_cleanup_preserves_edits_and_stops_on_live_references() {
     let file = home.join(LEGACY[0].0);
     let other = home.join(LEGACY[1].0);
     let hooks = home.join(".codex/hooks.json");
-    atomic(&file, LEGACY[0].1, None).unwrap();
+    let digest = sha256(b"wrapper");
+    let mut entries = LEGACY.to_vec();
+    entries[0].1 = &digest;
+    let run = |home: &Path, apply| clean(home, apply, &entries);
+    atomic(&file, b"wrapper", None).unwrap();
+    let link = home.join(LEGACY[2].0);
+    parents(link.parent().unwrap(), true).unwrap();
+    std::os::unix::fs::symlink(&file, &link).unwrap();
     atomic(&other, b"mine", None).unwrap();
     atomic(&hooks, b"slopmeister-prompt", None).unwrap();
     assert!(run(&home, false).unwrap().contains("retire"));
@@ -122,5 +134,6 @@ fn legacy_cleanup_preserves_edits_and_stops_on_live_references() {
     fs::remove_file(hooks).unwrap();
     assert!(run(&home, true).unwrap().contains("saved under"));
     assert!(!file.exists());
+    assert!(link.is_symlink());
     assert_eq!(fs::read(other).unwrap(), b"mine");
 }

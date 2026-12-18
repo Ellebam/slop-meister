@@ -15,24 +15,24 @@ A plot combines shared rules with a project's own answers. The renderer turns th
 
 ## Sources
 
-Each plot lives under [plots/](../plots/). [code](../plots/code/plot.md) and [freeform](../plots/freeform/plot.md) are bases. [slopmeister](../plots/slopmeister/) composes directly on code. [inject](../plots/inject/) is a middle plot that other plots compose on.
+Shipped plots live under [assets/plots/](../assets/plots/). [code](../assets/plots/code/plot.md) and [freeform](../assets/plots/freeform/plot.md) are bases. [slopmeister](../assets/plots/slopmeister/) composes directly on code. [inject](../assets/plots/inject/) is a middle plot that other plots compose on.
 
 | File or field | Rule |
 |---|---|
-| [plot.md](../plots/code/plot.md) | A base document. It cannot share a directory with plot.toml. |
-| [plot.toml](../plots/slopmeister/plot.toml) | Makes a directory a composing plot. Requires `[plot] base`. |
+| [plot.md](../assets/plots/code/plot.md) | A base document. It cannot share a directory with plot.toml. |
+| [plot.toml](../assets/plots/slopmeister/plot.toml) | Makes a directory a composing plot. Requires `[plot] base`. |
 | `base` | The base or middle plot this one composes on. A plot without a repository uses freeform, and a freeform plot may still use a repository worktree. |
 | `open-points` | On a middle plot only, the markers it leaves open for the plots composing on it. |
 | `<point>.md` | Fills the matching marker. An empty file explicitly opts out. |
 | `skills/` | Optional plot-owned procedures, see [below](#plot-procedure-trees). |
 
-A base declares each insertion point on its own line, `{{FILL:project}}` for example, and [project.md](../plots/slopmeister/project.md) in the composing plot fills it. Every marker needs a fragment and every fragment needs a marker. Point names use lowercase letters, digits and hyphens. Apart from `skills/`, a plot directory holds only plot.toml and fragments, and hidden entries are ignored.
+A base declares each insertion point on its own line, `{{FILL:project}}` for example, and [project.md](../assets/plots/slopmeister/project.md) in the composing plot fills it. Every marker needs a fragment and every fragment needs a marker. Point names use lowercase letters, digits and hyphens. Apart from `skills/`, a plot directory holds only plot.toml and fragments, and hidden entries are ignored.
 
-A middle plot keeps exactly the markers its `open-points` names and has no render of its own. It composes on a base document, so at most one middle plot sits between a base and a launchable plot. The [example application](../plots/example-app/plot.toml) demonstrates direct composition on code with project fragments and a plot-owned skill.
+A middle plot keeps exactly the markers its `open-points` names and has no render of its own. It composes on a base document, so at most one middle plot sits between a base and a launchable plot. The [example application](../assets/plots/example-app/plot.toml) demonstrates direct composition on code with project fragments and a plot-owned skill.
 
 ## Declaration
 
-Each composing plot has exactly one plot.toml. A `[target]` table makes it launchable. The shipped inventory has nine directories: `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `home`, `inject`, `slopmeister` and `vault`. The five directories `code`, `freeform`, `home`, `inject` and `vault` are non-launchable. `task plot -- --list` includes all plot directories. A non-launchable directory has `template` in its second column and `-` in the remaining columns. The table name is only technical, it names no second concept beside the plot.
+Each composing plot has exactly one plot.toml. A `[target]` table makes it launchable. The shipped inventory has nine directories: `code`, `example-app`, `example-client`, `example-notes`, `freeform`, `home`, `inject`, `slopmeister` and `vault`. The five directories `code`, `freeform`, `home`, `inject` and `vault` are non-launchable. `slop plots list` includes all plot directories. A non-launchable directory has `template` in its second column and `-` in the remaining columns. The table name is only technical, it names no second concept beside the plot.
 
 ```toml
 [plot]
@@ -59,13 +59,13 @@ none = true
 | `service_actions` | Optional fixed read and write actions, see [service actions](service-actions.md). |
 | `mcp_servers` | Optional `[target.mcp_servers.<name>]` tables, each exactly `command` and `args`, which launched Claude sessions of this plot load beside strict MCP and Codex sessions read as optional servers from the delivered `.codex/config.toml`. Pin package versions. A plot with a write action cannot declare one. |
 | `unattended` | Optional. `true` starts the plot's sessions in bypass mode (required for `agy` workers, excluded for an optional standing dispatcher), see [ask-first and unattended plots](permissions.md). Omitted, they ask first. |
-| `night_mode` | Retired. A plot that still sets it is refused with a message that names [Hypergrowth](../src/skills/plot-session/hypergrowth.md), which a bot holds and which is the only unattended grant. |
-| `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../src/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
+| `night_mode` | Retired. A plot that still sets it is refused with a message that names [Hypergrowth](../assets/skills/plot-session/hypergrowth.md), which a bot holds and which is the only unattended grant. |
+| `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../assets/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |
-| `[hypergrowth] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when a Hypergrowth grant accepts this plot's work, see [Hypergrowth](../src/skills/plot-session/hypergrowth.md#acceptance). Session rules name the value. |
+| `[hypergrowth] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when a Hypergrowth grant accepts this plot's work, see [Hypergrowth](../assets/skills/plot-session/hypergrowth.md#acceptance). Session rules name the value. |
 | `[plot] seed` | `true` records that outside configuration was reviewed into Slopmeister. It changes nothing at runtime. |
 
-The [shared validator](../slopmeister/plots/declaration.py) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `task plot -- <name>` reads one plot, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field and `--list` for the whole source directory inventory as TSV. Template rows cannot be used to launch a session. Tests point `PLOT_DECLARATIONS` at another declaration directory.
+The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `slop plots show <name>` reads one plot, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field and `--list` for the whole source directory inventory as TSV. Template rows cannot be used to launch a session. Tests point `PLOT_DECLARATIONS` at another declaration directory.
 
 ## The rendered shape
 
@@ -74,13 +74,13 @@ The base owns the single H1, the section headings and their order. Fragments add
 - A fragment cannot add an H1 outside a code fence. Subsections, and H2 sections at a tail point, are allowed.
 - Headings use ATX syntax. Backtick and tilde fences count as code.
 - Fragments are inserted once, top to bottom, with trailing whitespace removed. Nested markers fail except at a middle plot's open points.
-- `{{TOOL}}` is substituted after composition. [dist/](../dist/) receives one plot file per rendered tool (`claude` and `codex`) and one row per plot in its [manifest](../dist/manifest.tsv). `agy` and OpenCode reuse the Codex rendering (`AGENTS.md` and `.agents/skills/`).
+- `{{TOOL}}` is substituted after composition. `dist/` receives one plot file per rendered tool (`claude` and `codex`). `agy` and OpenCode reuse the Codex rendering (`AGENTS.md` and `.agents/skills/`).
 
-A shared procedure under [src/skills/](../src/skills/) can carry tool blocks, each opened by a `{{TOOL:claude}}` or `{{TOOL:codex}}` line and closed by a `{{/TOOL}}` line. Everything outside the blocks is shared. Blocks cannot nest, appear in frontmatter or appear in plot sources, and code fences do not exempt them from validation.
+A shared procedure under [assets/skills/](../assets/skills/) can carry tool blocks, each opened by a `{{TOOL:claude}}` or `{{TOOL:codex}}` line and closed by a `{{/TOOL}}` line. Everything outside the blocks is shared. Blocks cannot nest, appear in frontmatter or appear in plot sources, and code fences do not exempt them from validation.
 
 ## Plot procedure trees
 
-Every procedure under [src/skills/](../src/skills/) reaches every session. A plot adds to that set with `skills/<name>/` folders in its own directory, and the folders are the whole declaration, so a plot cannot lose a shared procedure by forgetting to name it.
+Every procedure under [assets/skills/](../assets/skills/) reaches every session. A plot adds to that set with `skills/<name>/` folders in its own directory, and the folders are the whole declaration, so a plot cannot lose a shared procedure by forgetting to name it.
 
 | Folder contents | Meaning | Constraint |
 |---|---|---|
@@ -96,7 +96,7 @@ Plot procedures render under `dist/<tool>/targets/<plot>/skills/`, with manifest
 
 ## Procedure fill-in points
 
-[local-qa](../src/skills/local-qa/SKILL.md) and [test-guide](../src/skills/test-guide/SKILL.md) describe generic work but need a project's commands. They name headings in the agreement's `Proving it here` section, and each composing plot fills them.
+[local-qa](../assets/skills/local-qa/SKILL.md) and [test-guide](../assets/skills/test-guide/SKILL.md) describe generic work but need a project's commands. They name headings in the agreement's `Proving it here` section, and each composing plot fills them.
 
 | Point | Project supplies |
 |---|---|
@@ -107,11 +107,11 @@ Plot procedures render under `dist/<tool>/targets/<plot>/skills/`, with manifest
 The base owns each heading and a generic lead sentence, and an empty fragment leaves that generic rule alone. These procedures carry no double-brace tokens and render identically for both tools.
 
 > [!IMPORTANT]
-> Heading text binds procedure and agreement, so rename both together. A new point needs a fragment in every plot on that base. The [renderer tests](../tests/integration/render/test_procedures.py) catch either side moving alone.
+> Heading text binds procedure and agreement, so rename both together. A new point needs a fragment in every plot on that base. The [renderer tests](../crates/slop/tests/setup.rs) catch either side moving alone.
 
 ## What fails the render
 
-The [renderer](../slopmeister/render/build.py) reads only repository sources and is deterministic, two renders are byte-identical. `bin/slopmeister render --check` compares against the committed [dist/](../dist/), and every failure names the file to fix.
+The [renderer](../crates/slop-setup/src/render/mod.rs) reads only repository sources and is deterministic, two renders are byte-identical. `slop render --check` compares against the local `dist/`, and every failure names the file to fix.
 
 | Area | Rejected input |
 |---|---|
@@ -121,4 +121,4 @@ The [renderer](../slopmeister/render/build.py) reads only repository sources and
 | Procedure trees | A patch on a missing shared procedure, an added file nothing references, unsupported Claude metadata, a symlink. |
 | Tokens | An unsupported double-brace token, a malformed or nested tool block, a marker in a forbidden place. |
 
-The [global source](../plots/home/global.md) is installed separately and composes with no plot. [Vault tooling](../plots/vault/) and [test data](../tests/data/) are not plots.
+The [global source](../assets/home/global.md) is installed separately and composes with no plot. [Vault tooling](../assets/plots/vault/) and [test data](../fixtures/) are not plots.

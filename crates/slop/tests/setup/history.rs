@@ -1,0 +1,144 @@
+use super::*;
+
+fn init(t: &Setup, format: &str, branch: &str) {
+    t.git(&["init", &format!("--object-format={format}"), "-b", branch]);
+    t.git(&["add", "."]);
+    t.git(&["commit", "--allow-empty", "-qm", "Start fixture"]);
+    let origin = format!("refs/remotes/origin/{branch}");
+    t.git(&["update-ref", &origin, "HEAD"]);
+    t.check(&["quality"], "origin/HEAD");
+    t.git(&["symbolic-ref", "refs/remotes/origin/HEAD", &origin]);
+    t.git(&["switch", "-qc", "candidate"]);
+}
+
+#[test]
+fn outgoing_history_scans_deleted_files_including_hidden_diffs() {
+    let t = minimal();
+    let pr = t.root.join("body");
+    put(&pr, "SYNTHETIC_99\n");
+    t.check(&["quality", "--pr-text", pr.to_str().unwrap()], "pr-text:1");
+    init(&t, "sha1", "main");
+    let file = t.cwd.join("src/skills/prepare/SKILL.md");
+    let original = text(&file);
+    let changed = original.clone() + "SYNTHETIC_99\n";
+    fs::write(&file, &changed).unwrap();
+    t.check(
+        &["quality"],
+        &format!("src/skills/prepare/SKILL.md:{}:", changed.lines().count()),
+    );
+    fs::write(file, original).unwrap();
+    t.ok(&["quality"]);
+    put(t.cwd.join(".gitattributes"), "sample.txt -diff\n");
+    t.git(&["add", ".gitattributes"]);
+    for (name, data) in [
+        ("sample.bin", "\0SYNTHETIC_99"),
+        ("sample.txt", "SYNTHETIC_99"),
+    ] {
+        put(t.cwd.join(name), data);
+        t.git(&["add", name]);
+        t.git(&["commit", "-qm", "Write fixture"]);
+        let short = t.git(&["rev-parse", "--short", "HEAD"]);
+        t.git(&["rm", "-q", name]);
+        t.git(&["commit", "-qm", "Retire fixture"]);
+        t.check(&["quality"], &format!("commit:{short}:"));
+    }
+}
+
+#[test]
+fn replacing_a_bundle_and_its_manifest_is_detected_in_index_and_history() {
+    let mut t = Setup::new();
+    t.cwd = t.root.join("app");
+    fs::create_dir(&t.cwd).unwrap();
+    put(t.root.join("patterns"), "SYNTHETIC_99\n");
+    init(&t, "sha256", "trunk");
+    let dil = t.cwd.join("host/dil");
+    fs::create_dir_all(&dil).unwrap();
+    for file in ["bloom.js.gz", "build.mjs", "hashes.json"] {
+        copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../host/dil")
+                .join(file),
+            dil.join(file),
+        );
+    }
+    t.git(&["add", "."]);
+    t.git(&["commit", "-qm", "Reviewed bundle"]);
+    let scan = ["quality", "--inventory"];
+    t.ok(&scan);
+    let source = dil.join("build.mjs");
+    let original = text(&source);
+    fs::write(&source, "SYNTHETIC_99").unwrap();
+    t.check(&scan, "private identifier");
+    fs::write(source, original).unwrap();
+    fs::write(dil.join("bloom.js.gz"), "replacement").unwrap();
+    let path = dil.join("hashes.json");
+    let mut manifest: serde_json::Value = serde_json::from_str(&text(&path)).unwrap();
+    manifest["hashes"]["host/dil/bloom.js.gz"] = slop_core::api::hex::sha256("replacement").into();
+    fs::write(path, manifest.to_string()).unwrap();
+    t.check(&scan, "unreviewed bundle");
+    t.git(&["add", "host/dil"]);
+    t.git(&["restore", "--worktree", "--source=HEAD", "host/dil"]);
+    t.check(&scan, "unreviewed bundle");
+    t.git(&["commit", "-qm", "Unreviewed"]);
+    t.git(&["commit", "-qam", "Restore"]);
+    t.check(&scan, "unreviewed bundle");
+}
+
+#[test]
+fn doctor_checks_the_effective_git_identity_without_disclosing_it() {
+    let mut t = minimal();
+    let repo = t.root.join("conditional");
+    t.git(&["init", "-q", repo.to_str().unwrap()]);
+    t.cwd = repo;
+    put(
+        t.home.join(".gitconfig"),
+        format!(
+            "[includeIf \"gitdir:{}/\"]\n path = identity\n",
+            t.cwd.display()
+        ),
+    );
+    let signer = t.root.join("fixture");
+    let mut keygen = t.cmd("ssh-keygen");
+    keygen
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&signer);
+    t.run(keygen, "", "");
+    let identity = t.home.join("identity");
+    let original = format!(
+        "[user]\n name = Sample\n email = test@example.invalid\n signingkey = {}.pub\n[gpg]\n format = ssh\n[commit]\n gpgsign = true\n",
+        signer.display()
+    );
+    put(&identity, &original);
+    let check = |t: &Setup, identity: &str, signing: &str| {
+        let report = t.ok(&["doctor"]);
+        assert!(
+            !report.contains("test@example.invalid") && !report.contains(signer.to_str().unwrap())
+        );
+        assert!(
+            report.contains(&format!("git:identity: {identity}"))
+                && report.contains(&format!("git:signing: {signing}")),
+            "{report}"
+        );
+    };
+    check(&t, "ok", "ok");
+    let mut commit = t.cmd("git");
+    commit.args(["commit", "--allow-empty", "-qm", "Check signer"]);
+    t.run(commit, "", "");
+    let linked = t.root.join("linked");
+    t.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        linked.to_str().unwrap(),
+    ]);
+    t.cwd = linked;
+    check(&t, "ok", "ok");
+    fs::rename(&signer, t.root.join("retired")).unwrap();
+    check(&t, "ok", "problem");
+    assert_eq!(text(identity), original);
+    let other = t.root.join("unmatched");
+    t.git(&["init", "-q", other.to_str().unwrap()]);
+    t.cwd = other;
+    check(&t, "problem", "ok, optional");
+}

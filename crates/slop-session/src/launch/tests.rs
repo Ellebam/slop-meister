@@ -37,7 +37,7 @@ fn launch_preflight_and_installed_replay() {
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env(
                 "PLOT_DECLARATIONS",
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plots"),
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/plots"),
             )
             .env("PLOT_SESSION_ORCA", "/nonexistent-fixture")
             .env("SESSION_CASE", mode)
@@ -147,10 +147,9 @@ fn inside_guest() {
     let result = execute(
         &options,
         |_, _| {
-            Ok(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../dist")
-                .canonicalize()
-                .unwrap())
+            Ok(crate::workspace::tests::distribution(
+                &std::path::PathBuf::from(std::env::var_os("HOME").unwrap()),
+            ))
         },
         None,
         None,

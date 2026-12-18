@@ -95,7 +95,12 @@ fn native_guards_apply_session_policy_and_protect_linked_memory() {
     let home = lab.home();
     let settings = home.join(".gemini/antigravity-cli/settings.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    fs::write(&settings, include_bytes!("../../../dist/agy/settings.json")).unwrap();
+    fs::write(
+        &settings,
+        slop_policy::api::render(slop_policy::api::Client::Agy, slop_policy::rules::SOURCE)
+            .unwrap(),
+    )
+    .unwrap();
     fs::set_permissions(settings, fs::Permissions::from_mode(0o644)).unwrap();
     let memory = home.join(".codex/memories");
     fs::create_dir_all(&memory).unwrap();

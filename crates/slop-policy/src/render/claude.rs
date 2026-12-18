@@ -74,7 +74,7 @@ fn bash(form: String) -> String {
 
 pub(super) fn settings(policy: &Policy) -> Result<Settings, Unavailable> {
     let mut settings: Settings =
-        serde_json::from_str(include_str!("../../../../src/claude/settings.json"))
+        serde_json::from_str(include_str!("../../../../assets/claude/settings.json"))
             .map_err(|_| Unavailable)?;
     let soft = &mut settings.auto_mode.soft_deny;
     soft.push("$defaults".into());

@@ -1,12 +1,12 @@
 # Test the Rust candidate
 
-Run [Rust checks](../CONTRIBUTING.md#rust-candidate) separately. After `cargo build --locked -p slop`, run `PYTHONPATH=. python3 crates/slop-setup/tests/doctor.py target/debug/slop` on both hosts. On Linux with bubblewrap, substitute `fixture.py` for `doctor.py` to check [four clients](../fixtures/minimal-workspace) and single faults. Check [private patterns](context-layer.md#private-identifier-patterns) with `slop check --mutate`. Run `cargo test -p slop-setup tart_twenty_reloads -- --ignored` only in Tart.
+Run the [workspace checks](../CONTRIBUTING.md#rust-candidate) first. Use `cargo test --locked -p slop --test setup` for doctor, drift, signed history and [four-client fixtures](../fixtures/minimal-workspace). Set `SLOP_SETUP_BINARY` to an absolute path to check a built release. On Linux use bubblewrap for sandbox checks. Run `slop check --mutate` with [private patterns](context-layer.md#private-identifier-patterns).
 
-Time local update and rollback with `python3 crates/slop-setup/tests/local.py target/debug/slop`. The [two-host drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) also includes push, signing and verification.
+Build with `cargo build --locked -p slop`. Time the local update, failed build and rollback with `bash crates/slop-setup/tests/local.sh "$PWD/target/debug/slop"`. The [two-host drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) also checks signing and verification. Run `cargo test -p slop-setup tart_twenty_reloads -- --ignored` only in Tart.
 
 Run `cargo test --locked -p slop --test adversarial --test session_launch`. [Refusal fixtures](../fixtures/security/refusals.json) check proof roles, guards, prompts and disabled services before external contact. Workspace tests cover approval, transport, write receipts and ownership. On disposable launches, expect occupied release and dirty removal to fail. Release open claims, reconcile closed issues with `slop claims close`, then remove the worktree. Verify the branch survives and the pin disappears.
 
-`cargo run --locked -p xtask -- record kickoff` preserves differences. Compare with `cargo test --locked -p slop-testkit --test parity -- --nocapture`. Both implementations must match. Select one with `SLOP_PARITY_BIN=python` or `slop`.
+Run `cargo test --locked -p slop --test session` to check kickoff input, rule diagnostics, plot permissions and slot assignments. Run `cargo run --locked -p xtask -- assets` to check the tracked asset inventory, file types, executable bits and commands in instructions.
 
 ## Prove a delivery
 
@@ -18,23 +18,16 @@ Run one `slop review run --mode diff --candidate ID --prompt-file PROMPT --guide
 
 ## Stage the Rust workspace
 
-The installer reads `dist/` in its working directory. Running it from the source checkout selects the legacy instructions even if `slop render --check` passes. From the matching source root, use a trusted `slop` on PATH and a fresh private directory. Stop on any error.
+Use a fresh checkout matching the trusted `slop` binary on PATH. The public renderer reads `assets/` and composes instructions in a private temporary directory. It writes local output to `dist/`. The installer reads that output. Stop on any error.
 
 ```sh
-stage=$(mktemp -d)
-mkdir -p "$stage/src/claude"
-cp -R assets/skills "$stage/src/"
-cp -R assets/plots "$stage/"
-cp -R assets/home "$stage/plots/"
-cp src/permissions.toml "$stage/src/"
-cp src/claude/settings.json "$stage/src/claude/"
-cd "$stage"
 slop render
 slop render --check
-slop install --diff .claude/CLAUDE.md .codex/AGENTS.md
+preview=$(mktemp -d)
+HOME="$preview" slop install --diff .claude/CLAUDE.md .codex/AGENTS.md
 ```
 
-Check both rendered global files for `slop cellar status`. After approval run `slop install .claude/CLAUDE.md .codex/AGENTS.md` there. Compare each installed file with its counterpart under `dist/claude` or `dist/codex`. Repeat the preview and expect no changes. Use a disposable home for tests.
+Read both global files and inspect `dist/{claude,codex}/plots/slopmeister.md`. The preview must leave the disposable home unchanged. For a real setup follow [home install](home-install.md). Keep machine-specific overlays outside the public tree.
 
 ## Developer tasks
 

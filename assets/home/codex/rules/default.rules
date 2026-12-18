@@ -39,7 +39,5 @@ prefix_rule(pattern=["ps", "-p"], decision="allow")
 prefix_rule(pattern=["lsof"], decision="allow")
 prefix_rule(pattern=["curl"], decision="allow")
 prefix_rule(pattern=["xcrun", "simctl", "list", "devices", "booted"], decision="allow")
-# Slopmeister cross-tool launch shapes. $HOME/.slopmeister/checkout is the operator's main slopmeister checkout,
-# spelled out in the live file, Codex reads a ~ or a variable as an opaque script that no rule matches.
-prefix_rule(pattern=["$HOME/.slopmeister/checkout/bin/slopmeister", "review", "review"], decision="allow", justification="Slopmeister cross-tool review, read-only reviewer with a persisted verdict")
-prefix_rule(pattern=["task", "plot-session"], decision="allow", justification="Slopmeister launcher, needs Orca and process listing")
+prefix_rule(pattern=["slop", "review", "run"], decision="allow", justification="Slopmeister cross-tool review, read-only reviewer with a persisted verdict")
+prefix_rule(pattern=["slop", "launch"], decision="allow", justification="Slopmeister launcher, needs Orca and process listing")

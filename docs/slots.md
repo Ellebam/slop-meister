@@ -1,8 +1,8 @@
 # Run sessions beside each other
 
-A slot gives each worktree ports and optional Compose resources. Dispatch using [Choose the worker command](../src/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
+A slot gives each worktree ports and optional Compose resources. Dispatch using [Choose the worker command](../assets/skills/plot-session/dispatcher.md#choose-the-worker-command). Freeform sessions without stack resources may use the plain launcher.
 
-[Overview](../README.md) · [All documentation](README.md) · [Slot procedure](../src/skills/slot/SKILL.md)
+[Overview](../README.md) · [All documentation](README.md) · [Slot procedure](../assets/skills/slot/SKILL.md)
 
 ## Commands
 
@@ -14,7 +14,7 @@ task slot:down -- <repo> <plot> <name> [--force] [--slot <n>]
 
 A same-plot session can pass repeated `--repository <checkout>` launcher arguments. The primary holds the one session allocation. Companion source repositories do not each consume a slot. The combined acceptance command uses that allocation, and teardown checks and removes the recorded companions before the primary. A task needing another resource policy follows the existing scope decision.
 
-Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them near twenty characters. `slot:up` checks the full plot prefix before claiming resources. `slot:down` keeps accepting existing names. Recover a saved slot through [launcher redispatch](../src/skills/plot-session/SKILL.md) with its exact name.
+Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them near twenty characters. `slot:up` checks the full plot prefix before claiming resources. `slot:down` keeps accepting existing names. Recover a saved slot through [launcher redispatch](../assets/skills/plot-session/SKILL.md) with its exact name.
 
 > [!IMPORTANT]
 > Every slot hands off to the same launcher preparation, with the kickoff and launcher arguments. The declaration independently selects agent commit permission.
@@ -49,7 +49,7 @@ Read the project's compose files and environment examples first. Reuse its varia
 
 `task slot:status` reports permitted cross-plot overlap because plots may run separately. Allocation checks live listeners before using ports.
 
-Run `bin/slopmeister plots --list` to validate and list every plot declaration. `task check` covers the command through the [layered slot tests](../tests/integration/slots/). The [shared validator](../slopmeister/plots/declaration.py) supplies normalised rows through `task plot -- --slots <name>`. Resources are never rendered into session instructions.
+Run `slop plots list` to validate and list every plot declaration. `task check` covers the command through the [layered slot tests](../crates/slop/tests/session_launch/clients.rs). The [shared validator](../crates/slop-session/src/plots/mod.rs) supplies normalised rows through `slop plots show <name>`. Resources are never rendered into session instructions.
 
 ## Allocate a slot
 
@@ -61,7 +61,7 @@ Run `bin/slopmeister plots --list` to validate and list every plot declaration. 
 6. Resolve the repository-owned compose manifest inside that prepared worktree and wait for every declared service. Running services must be healthy when they declare a health check, and completed one-shot services must exit zero. A missing, unhealthy or nonzero-exit service reverses allocation.
 7. Run declared setup, record generated output digests and open the worker only after setup succeeds. Setup has a 900-second limit and its owned children are stopped before rollback. Failure retains a private `setup.log`.
 
-Startup failure saves services' `docker compose logs --no-color --timestamps` before teardown. Workers use `tmp/slots/<name>.failed-<unique>/compose.log`, or `<SLOT_STATE_DIR>/<name>.failed-<unique>/compose.log`. Directory mode 700 and log mode 600 protect sensitive data. Evidence survives teardown. Delete it after diagnosis. `bin/slopmeister workstation clean` lists such folders older than 24 hours and removes them with `--apply`. Collection failure preserves startup errors and partial logs.
+Startup failure saves services' `docker compose logs --no-color --timestamps` before teardown. Workers use `tmp/slots/<name>.failed-<unique>/compose.log`, or `<SLOT_STATE_DIR>/<name>.failed-<unique>/compose.log`. Directory mode 700 and log mode 600 protect sensitive data. Evidence survives teardown. Delete it after diagnosis. `slop install clean` lists such folders older than 24 hours and removes them with `--apply`. Collection failure preserves startup errors and partial logs.
 
 The launcher refuses tracked delivery basenames. Preparation, Compose or setup failure before terminal opening reverses allocation. `SLOT_LAUNCHER` refuses Compose and setup declarations. After allocation delivery, reversal deletes the branch only at its starting commit, permitting retry. Earlier failures keep it. After terminal opening is attempted, resources stay up because a worker may exist. Inspect it before cleanup.
 
@@ -71,7 +71,7 @@ The step 6 diff check's `--slot-target <plot>` borrows the calling worker's exis
 
 ## Independent checks
 
-Add `--slot-target <plot>` to `review review --mode diff --guide <absolute-guide>` when its guide needs services. The check borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot or Compose project. Different worker slots can be checked concurrently. A second check of the same worker refuses. Directory subjects cannot take a slot.
+Add `--slot-target <plot>` to `slop review run --mode diff --guide <absolute-guide>` when its guide needs services. The check borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot or Compose project. Different worker slots can be checked concurrently. A second check of the same worker refuses. Directory subjects cannot take a slot.
 
 The check discards all disposable worker-slot data before testing and again on return, including application records, authentication state and uploaded objects. Preserve needed evidence outside disposable slot data before starting. The worker must not use its slot while the check holds it. Repository application entrypoints enforce this exclusion. Arbitrary external clients are not fenced by the advisory lease.
 
@@ -91,7 +91,7 @@ After the review command ends and its cause is resolved, recover the exact worke
 task slot:down -- <repo> <plot> <worker-name> --slot <n>
 ```
 
-Workspace removal and `bin/slopmeister workstation clean` keep a check run that a lease names, held or not, and print this command. When a check lease exists, this command restores the worker and releases only that lease. It does not release the worker slot. Recovery refuses a live review lock, changed ownership, remaining checker or failed restoration, including with `--force`. Legacy separate tester records are preserved for explicit repair, never interpreted as worker leases.
+Workspace removal and `slop install clean` keep a check run that a lease names, held or not, and print this command. When a check lease exists, this command restores the worker and releases only that lease. It does not release the worker slot. Recovery refuses a live review lock, changed ownership, remaining checker or failed restoration, including with `--force`. Legacy separate tester records are preserved for explicit repair, never interpreted as worker leases.
 
 ## Inspect live work
 
@@ -104,6 +104,6 @@ Status makes two `lsof` passes, for listeners and working directories. A listene
 
 ## Check the mechanism
 
-The [unit](../tests/unit/slots/), [integration](../tests/integration/slots/) and [native](../tests/native/slots/) suites use scratch repositories, [fixture definitions](../tests/support/slot_commands.py), suppressed launches and disposable listeners. Their overrides are `PLOT_DECLARATIONS`, `SLOT_STATE_DIR`, the non-Compose launcher double `SLOT_LAUNCHER`, and a test-owned `CODEX_HOME`.
+The [unit](../crates/slop-session/src/slots/), [integration](../crates/slop/tests/session_launch/clients.rs) and [native](../crates/slop/tests/session.rs) suites use scratch repositories, [fixture definitions](../crates/slop-session/src/slots/mod.rs), suppressed launches and disposable listeners. Their overrides are `PLOT_DECLARATIONS`, `SLOT_STATE_DIR`, the non-Compose launcher double `SLOT_LAUNCHER`, and a test-owned `CODEX_HOME`.
 
-The suite does not touch Docker. Real container, volume and network behaviour needs the separate local QA run described by the [procedure](../src/skills/slot/SKILL.md). A borrowed stack needs one real Compose diff check, proving the same worker resources remain and no checker checkout or lease remains.
+The suite does not touch Docker. Real container, volume and network behaviour needs the separate local QA run described by the [procedure](../assets/skills/slot/SKILL.md). A borrowed stack needs one real Compose diff check, proving the same worker resources remain and no checker checkout or lease remains.

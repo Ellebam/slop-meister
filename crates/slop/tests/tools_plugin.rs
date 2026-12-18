@@ -23,26 +23,27 @@ enabled = false
     .unwrap();
     fs::write(
         &bin,
-        r#"#!/usr/bin/env python3
-import sys,os,json,pathlib
-home = pathlib.Path(os.environ["HOME"])
-for line in sys.stdin:
-    v=json.loads(line)
-    if v["method"]=="hooks/list":
-        assert pathlib.Path(os.environ["CODEX_HOME"]) != home/".codex"
-        hooks = [dict(key=p+":"+e+":1:0", pluginId=p, source="plugin", enabled=True,
-                      eventName=e, trustStatus="modified",currentHash="sha256:a/sha256:b")
-                 for p,e in [("demo@local","Stop"),("demo@local","Start"),("other@local","Stop")]]
-        result={"data":[{"hooks":hooks}]}
-    elif v["method"]=="config/read":
-        result={"layers":[{"name":{"type":"user"},"version":"test-version"}]}
-    elif v["method"]=="config/batchWrite":
-        assert pathlib.Path(os.environ["CODEX_HOME"])==home/".codex"
-        (home/"written").write_text(json.dumps(v["params"]))
-        result={"status":"ok"}
-    else:
-        continue
-    print(json.dumps({"id":v["id"],"result":result}),flush=True)
+        r#"#!/usr/bin/env node
+const lines = require('node:readline').createInterface({input: process.stdin})
+const home = process.env.HOME
+lines.on('line', line => {
+  const {id, method, params} = JSON.parse(line)
+  let result
+  if (method === 'hooks/list') {
+    if (process.env.CODEX_HOME === home+'/.codex') process.exit(2)
+    const hooks = [['demo@local','Stop'], ['demo@local','Start'], ['other@local','Stop']]
+      .map(([pluginId,eventName]) => ({pluginId,eventName,key:[pluginId,eventName,1,0].join(':'),
+        source:'plugin',enabled:true,trustStatus:'modified',currentHash:'sha256:a/sha256:b'}))
+    result = {data:[{hooks}]}
+  } else if (method === 'config/read') {
+    result = {layers:[{name:{type:'user'},version:'test-version'}]}
+  } else if (method === 'config/batchWrite') {
+    if (process.env.CODEX_HOME !== home+'/.codex') process.exit(2)
+    require('node:fs').writeFileSync(home+'/written', JSON.stringify(params))
+    result = {status:'ok'}
+  } else return
+  console.log(JSON.stringify({id,result}))
+})
 "#,
     )
     .unwrap();

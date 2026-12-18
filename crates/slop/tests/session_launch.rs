@@ -1,355 +1,230 @@
-use std::{path::Path, process::Command};
+mod session_common;
+use serde_json::{Value, json};
+use session_common::*;
+use slop_core::api::hex::sha256;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
 #[path = "session_launch/claims.rs"]
 mod claims;
+#[path = "session_launch/clients.rs"]
+mod clients;
 #[path = "session_launch/gates.rs"]
 mod gates;
+#[path = "session_launch/live.rs"]
+mod live;
+#[path = "session_launch/recovery.rs"]
+mod recovery;
 #[path = "session_launch/signing.rs"]
 mod signing;
 #[path = "session_launch/tiers.rs"]
 mod tiers;
 
-fn run_session(scenario: &str) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let setup = r###"
-from tests.integration.launch.helpers import machine,launch,target,executable
-from pathlib import Path
-import tempfile,hashlib,subprocess,sys,json,os
-with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-    root=Path(tmp).resolve()
-    world=machine(root)
-    repo=target(root/'repo')
-    name='slopmeister-replay'
-    ws=repo/'.worktrees'/name
-    home=root/'home'
-    fake=root/'bin/orca'
-    executable(fake,'''#!/usr/bin/env python3
-from pathlib import Path
-import os,json,sys
-ws=Path(os.environ['TEST_WS'])
-base=Path(os.environ['PLOT_SESSION_STATE_DIR'])
-key=' '.join(sys.argv[1:3])
-with (base/'calls').open('a') as calls:
-    print(key,file=calls)
-owner=os.getenv('TEST_OWNER')
-handle='term_proof' if owner else 'term_fixture'
-session='00000000-0000-4000-8000-00000000000'+('2' if owner else '1')
-row={}
-if key=='orchestration send':row={'messageId':'msg_test','requestId':'req_test'}
-if key=='bot list': row={'bots':[{'name':'sample','id':'sample-id'}]}
-if key=='bot chats':row={'bot':'sample','chats':[{'self':True,'id':'chat'}]}
-if key.startswith('orchestration run-'):
-    caller=sys.argv[sys.argv.index('--from')+1]
-    task=Path(owner).name if owner and caller=='term_fixture' else ws.name
-    run='run_abcdef12' if os.getenv('TEST_GROUP') and caller=='term_fixture' else caller.replace('term_', 'run_')
-    binding={'id':run,'objective':task,'coordinator_handle':caller,'legacy':0}
-    row={'run':None if key.endswith('current') and not (base/(task+'.run')).exists() else binding}
-if key=='repo list': row={'repos':[]}
-if key=='terminal list': row={'truncated':False,'terminals':[]}
-if key=='terminal list' and (base/'live').exists():
-    row['terminals']=[{'handle':handle,'worktreePath':str(ws)}]
-if key=='terminal list' and owner:
-    row['terminals'].append({'handle':'term_fixture','worktreePath':owner})
-if key=='terminal close':
-    row={'close':{'handle':'term_fixture','ptyKilled':True}}
-    (base/'live').unlink()
-if key=='terminal create':
-    row={'terminal':{'handle':handle}}
-    if 'TEST_TOOL' in os.environ:
-        (base/'live').touch()
-        import subprocess
-        subprocess.run([base/(ws.name+'.command')],env=dict(os.environ,ORCA_TERMINAL_HANDLE=handle),check=True)
-    f=Path(os.environ['CODEX_HOME'])/'sessions'/('rollout-'+session+'.jsonl')
-    f.parent.mkdir(exist_ok=True)
-    data=[{'type':'session_meta','payload':{'cwd':str(ws),'id':session}},
-          {'type':'turn_context','payload':{'model':os.getenv('TEST_MODEL','fixture-model')}},
-          {'type':'response_item','payload':{'role':'user','content':(base/(ws.name+'.md')).read_text().rstrip()}}]
-    f.write_text(''.join(json.dumps(item)+chr(10) for item in data))
-    (base/'live').touch()
-if key=='worktree ps':row={'worktrees':[{'path':str(ws),'agents':[{'orcaSessionId':session,'hasLivePty':True}]}]}
-print(json.dumps({'ok':True,'result':row}))
-''')
-    executable(root/'bin/lsof','''#!/bin/sh
-if test -f "$PLOT_SESSION_STATE_DIR/live"; then
-    printf 'p%s\\nc%s\\nn%s\\n' "$TEST_PID" "${TEST_TOOL:-codex}" "$TEST_WS"
-fi
-exit 0
-''')
-    world.env.update(PLOT_SESSION_ORCA=str(fake), TEST_WS=str(ws),TEST_PID=str(os.getpid()))
-"###;
-    let hooks = serde_json::json!({"slopmeister-guard":{"PreToolUse":[{
-        "matcher":"run_command",
-        "hooks":[{"type":"command","command":slop_policy::hooks::AGY_GUARD,"timeout":10}]
-    }]}});
-    let result = Command::new("python3")
-        .current_dir(root)
-        .arg("-c")
-        .arg(format!("{setup}{scenario}"))
-        .arg(env!("CARGO_BIN_EXE_slop"))
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env("TEST_HOOKS", hooks.to_string())
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+const SLOP: &str = env!("CARGO_BIN_EXE_slop");
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const PLOT: &str = include_str!("../../../assets/plots/slopmeister/plot.toml");
+
+fn text(path: impl AsRef<Path>) -> String {
+    fs::read_to_string(path).unwrap()
+}
+fn read(path: impl AsRef<Path>) -> Value {
+    serde_json::from_str(&text(path)).unwrap()
+}
+fn path(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+fn put(p: impl AsRef<Path>, s: impl AsRef<[u8]>) {
+    write_file(p.as_ref(), s, 0o600);
+}
+fn executable(p: impl AsRef<Path>, s: impl AsRef<[u8]>) {
+    write_file(p.as_ref(), s, 0o700);
+}
+struct World {
+    _sandbox: slop_testkit::api::Sandbox,
+    root: PathBuf,
+    home: PathBuf,
+    tools: PathBuf,
+    repo: PathBuf,
+    ws: PathBuf,
+    state: PathBuf,
+    env: BTreeMap<&'static str, String>,
+    kickoff: &'static str,
 }
 
-#[test]
-fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
-    run_session(
-        &[r###"
-    launch(world,str(repo),'slopmeister',name,'--tool','codex')
-    note=ws/(name+'-NOTES.md')
-    note.write_text('keep me')
-    digest=hashlib.sha256(b'pinned').hexdigest()
-    data=home/'.local/share/slop'
-    binary=data/'releases'/digest/'slop'
-    executable(binary,'pinned')
-    binary.chmod(0o755)
-    (data/'current').symlink_to('releases/'+digest)
-    env={k:v for k,v in world.env.items() if not k.startswith('GIT_') and k!='PLOT_SESSION_NO_LAUNCH'}
-    env['PATH']=str(home/'.local/bin')+':'+env['PATH']
-    cwd=home
-    def run(*args):
-        p=subprocess.run([sys.argv[1],'--json',*args],env=env,cwd=cwd,input='Mode: freeform\n\nCheck it.',capture_output=True,text=True,timeout=35)
-        assert not p.stderr,p.stderr
-        return json.loads(p.stdout)
-    import tomllib
-    light=tomllib.loads(Path('assets/spine.toml').read_text())['tier']['light']['codex']['model']
-    legacy=run('launch',str(repo),'slopmeister',name,'--redispatch','--tool','codex','--model',light,'--preflight')
-    assert legacy['result']['worker']['tier']=='light',legacy
-    reply=run('launch',str(repo),'slopmeister',name,'--redispatch','--tool','codex','--model','fixture-model','--confirm-timeout','2')
-    assert reply['ok'] and reply['result']['confirmed'],reply
-    assert not (world.state/(name+'.tier')).exists()
-    result=run('workspace','check','--verify-only',str(ws))
-    assert result['result']=={'worktree':str(ws),'task':name,'verified':True},result
-    rules=ws/'AGENTS.md'
-    original=rules.read_bytes()
-    rules.write_bytes(original+b'changed')
-    drift=run('workspace','check','--verify-only',str(ws))
-    assert not drift['ok'] and 'changed' in drift['error'],drift
-    rules.write_bytes(original)
-    assert run('workspace','check','--verify-only',str(ws))['ok']
-    identity=home/'.local/state/slop/launch'/(hashlib.sha256(str(ws).encode()).hexdigest()+'.json')
-    assert identity.stat().st_mode&0o777==0o600
-    assert json.loads(identity.read_text())['session_id']==reply['result']['session']
-    stop=['launch',str(repo),'slopmeister',name,'--tool','codex','--abandon','--handoff']
-    assert not run(*stop,str(home/'no-handoff'))['ok']
-    assert (world.state/'live').exists() and identity.exists()
-    stopped=run(*stop,str(note))
-    assert stopped['ok'] and stopped['result']['abandoned'],stopped
-    assert not identity.exists() and not (world.state/'live').exists()
-    assert note.read_text()=='keep me'
-    assert (world.state/'calls').read_text().splitlines().count('terminal create')==1
-    cwd=home/'.orca/bots/sample'
-    cwd.mkdir(parents=True)
-    (cwd/'bot.json').write_text('{"id":"sample-id"}')
-    import fcntl
-    watch=cwd/'.slopmeister-tmp/worker-watch'
-    watch.mkdir(mode=0o700,parents=True)
-    lease=(watch/'timer-chat').open('w')
-    os.fchmod(lease.fileno(),0o600)
-    fcntl.flock(lease,fcntl.LOCK_EX)
-    name='slopmeister-group'
-    ws=repo/'.worktrees'/name
-    env.update(TEST_WS=str(ws),ORCA_AGENT_SESSION_ID='chat')
-    second=target(root/'companion')
-    new=['launch',str(repo),'slopmeister',name,'--tool','codex','--model','fixture-model','--managed-by','bot:sample','--confirm-timeout','2']
-    assert not run(*new,'--repository',str(repo),'--preflight')['ok'] and not ws.exists()
-    assert not run(*new,'--push-branch',str(second),'feature','--preflight')['ok'] and not ws.exists()
-    effort='model_reasoning_effort="high"'
-    reply=run(*new,'--repository',str(second),'--push-branch',str(second),'feature','--','--no-alt-screen','-c',effort)
-    assert reply['ok'],reply
-    import tomllib
-    trusted=tomllib.loads((Path(env['CODEX_HOME'])/'config.toml').read_text())['projects']
-    assert trusted[str(repo)]['trust_level']=='trusted' and str(ws) not in trusted
-    roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
-    assert len(roster['workers'])==1 and roster['workers'][0]['workspace']==str(ws)
-    companion=ws/'.slopmeister-repos'/second.name
-    for member in (ws,companion):
-        for entry in ('AGENTS.md','CLAUDE.md'):
-            agreement=(member/entry).read_text()
-            assert 'slop cellar status --porcelain -- <path>' in agreement
-            assert 'slop cellar commit' in agreement and '.vault-git/bin/' not in agreement
-    from slopmeister.session import repositories
-    assert len(repositories.members(ws))==2
-    assert repositories.read(companion)['ship_target']['push']=='feature'
-    status=run('workspace','repository','status','--workspace',str(ws))
-    assert status['ok'] and len(status['result']['repositories'])==2,status
-    extra=target(root/'extra')
-    added=run('workspace','repository','add','--workspace',str(ws),'--repo',str(extra))
-    assert added['ok'] and len(repositories.members(ws))==3,added
-    assert not run('workspace','repository','add','--workspace',str(ws),'--repo',str(extra))['ok']
-    checkout=root/'private-checkout'
-    checkout.mkdir(mode=0o700)
-    (home/'.config/slop').mkdir(parents=True,exist_ok=True)
-    (home/'.config/slop/overlay').symlink_to(checkout)
-    overlay=home/'.config/slop/overlay/plots/slopmeister/target.md'
-    overlay.parent.mkdir(parents=True,exist_ok=True)
-    overlay.write_text('Updated fixture rules.\n')
-    settings=ws/'.claude/access-settings.json'
-    original=settings.stat().st_ino
-    assert run('launch',str(repo),'slopmeister',name,'--tool','codex','--reload')['ok']
-    assert settings.stat().st_ino==original,'reload replaced native settings'
-    assert 'Updated fixture rules.' in (ws/'AGENTS.md').read_text()
-    assert 'Updated fixture rules.' in (companion/'AGENTS.md').read_text()
-    assert run('workspace','check','--verify-only',str(ws))['ok']
-    assert (world.state/'calls').read_text().splitlines().count('terminal create')==2
-    cwd=home
-    env.pop('ORCA_AGENT_SESSION_ID')
-    restart=['launch',str(repo),'slopmeister',name,'--tool','codex','--redispatch','--confirm-timeout','2']
-    fence=home/'.local/state/slop/roster.json'
-    fence.write_text(json.dumps(dict(drained=digest,plots={},active={})))
-    fence.chmod(0o600)
-    held=run(*restart)
-    assert not held['ok'] and 'drained' in held['error'] and (world.state/'live').exists(),held
-    fence.unlink()
-    assert not run(*restart,'--model','different')['ok'] and (world.state/'live').exists()
-    assert not run(*restart,'--','-c','model_reasoning_effort="low"')['ok'] and (world.state/'live').exists()
-    restarted=run(*restart,'--model','fixture-model','--','--no-alt-screen','-c',effort)
-    assert restarted['ok'],restarted
-    command=(world.state/(name+'.command')).read_text()
-    assert '--no-alt-screen' in command and 'fixture-model' in command and command.count(effort)==1
-    assert repositories.read(ws)['manager_run']=='bot:sample'
-    assert len(json.loads((home/'.orca/bots/sample/.slopmeister-tmp/worker-watch/roster.json').read_text())['workers'])==1
-    remove=['workspace','remove',str(ws)]
-    assert not run(*remove,'--force')['ok'] and ws.exists()
-    own=['workspace','remove','--self','--stop-only',str(ws)]
-    env.update(ORCA_TERMINAL_HANDLE='term_other')
-    refused=run(*own)
-    assert not refused['ok'] and 'calling worker' in refused['error'] and (world.state/'live').exists(),refused
-    env.update(ORCA_TERMINAL_HANDLE='term_fixture')
-    stopped=run(*own)
-    assert stopped['ok'] and stopped['result']['pending'],stopped
-    import time
-    log=Path(stopped['result']['log'])
-    for _ in range(100):
-        if 'workspace kept' in log.read_text():break
-        time.sleep(0.05)
-    assert log.stat().st_mode&0o777==0o600 and 'Check it.' in log.read_text() and 'workspace kept' in log.read_text(),log.read_text()
-    assert not (world.state/'live').exists() and companion.exists()
-    env.pop('ORCA_TERMINAL_HANDLE')
-    (companion/'keep.txt').write_text('unsaved')
-    assert not run(*remove)['ok'] and (companion/'keep.txt').exists()
-    (companion/'keep.txt').unlink()
-    removed=run(*remove)
-    assert removed['ok'] and not ws.exists(),removed
-    assert subprocess.run(['git','-C',str(second),'show-ref','--verify','--quiet','refs/heads/'+name],env=env).returncode==0
-    name='slopmeister-slot'
-    ws=repo/'.worktrees'/name
-    env.update(TEST_WS=str(ws),SLOT_STATE_DIR=str(home/'slots'))
-    import socket
-    with socket.socket() as probe:
-        probe.bind(('0.0.0.0',0))
-        port=probe.getsockname()[1]
-    declaration=Path('assets/plots/slopmeister/plot.toml').read_text().replace('none = true',f'max = 2\n[slots.ports]\nSAMPLE_PORT = {port-2}')
-    (overlay.parent/'plot.toml').write_text(declaration)
-    slot=['slot','up',str(repo),'slopmeister',name,'--slot','2','--tool','codex','--model','fixture-model','--confirm-timeout','2']
-    reply=run(*slot)
-    assert reply['ok'],reply
-    data=home/'slots/slopmeister-slot2'
-    allocation=(ws/'.slot.env').read_bytes()
-    assigned=f'SAMPLE_PORT={port}'.encode()
-    assert allocation==(data/'.slot.env').read_bytes() and assigned in allocation.splitlines()
-    down=['slot','down',str(repo),'slopmeister',name,'--slot','2']
-    assert not run(*down,'--force')['ok'] and data.exists()
-    (world.state/'live').unlink()
-    (ws/'.slot.env').write_bytes(allocation.replace(assigned,f'SAMPLE_PORT={port-1}'.encode()))
-    assert not run(*down)['ok'] and ws.exists() and data.exists()
-    (ws/'.slot.env').write_bytes(allocation)
-    assert not run('workspace','remove',str(ws),'--force')['ok']
-    released=run(*down)
-    assert released['ok'] and not ws.exists() and not data.exists(),released
-    assert not (identity.parent/(hashlib.sha256(str(ws).encode()).hexdigest()+'.json')).exists()
-    data=home/'.local/share/slop'
-    pinned='#!/bin/sh\nexec "$TEST_SLOP" "$@"\n'
-    digest=hashlib.sha256(pinned.encode()).hexdigest()
-    binary=data/'releases'/digest/'slop'
-    executable(binary,pinned)
-    binary.chmod(0o755)
-    (data/'current').unlink()
-    (data/'current').symlink_to('releases/'+digest)
-    (overlay.parent/'plot.toml').write_text(declaration.replace('shipping = "allow"','shipping = "deny"'))
-    env.update(TEST_SLOP=sys.argv[1],SLOPMEISTER_PROMPT_ROUTE='bot:foreign')
-    client="""#!/usr/bin/env python3
-from pathlib import Path
-import json,sys,os,time,sqlite3,datetime
-ws=Path.cwd()
-store=Path.home()/'.gemini/antigravity-cli'
-base=Path(os.environ['PLOT_SESSION_STATE_DIR'])
-session='00000000-0000-4000-8000-000000000002'
-if sys.argv[1]=='session':
-    print(json.dumps([dict(created=int(time.time()*1000),directory=str(ws),id=session)]))
-elif sys.argv[1]=='export':
-    info=dict(id=session,directory=str(ws))
-    text=(base/(ws.name+'.md')).read_text().rstrip()
-    print(json.dumps(dict(info=info,messages=[dict(info=dict(role='user'),parts=[dict(type='text',text=text)]),dict(info=dict(role='assistant',providerID='fixture',modelID='model'))])))
-else:
-    assert os.environ['SLOPMEISTER_PROMPT_ROUTE']==''
-    assert os.environ['SLOPMEISTER_SECRET_BROKER']=='1'
-    assert sys.argv[-1]==(base/(ws.name+'.md')).read_text().rstrip()
-    for tree in ('.agents','.claude'):
-        skill=ws/tree/'skills/ci-rerun'
-        assert 'slop ci rerun --run' in (skill/'SKILL.md').read_text()
-        assert not (skill/'scripts').exists()
-    gates=('slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *')
-    if os.environ['TEST_TOOL']=='opencode':
-        assert sys.argv[1:-1]==[str(ws),'-m','fixture/model','--prompt']
-        config=json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])
-        assert config['permission']['bash']['git push *']=='deny'
-        assert all(config['permission']['bash'][gate]=='deny' for gate in gates)
-        assert config['permission']['bash']['fixture blocked *']=='deny'
-        assert config['agent']['build']['permission']['bash']['?git? ?push? *']=='deny'
-    else:
-        assert sys.argv[-2]=='-i'
-        assert json.loads(sys.argv[2])['trustedWorkspaces']==[str(ws)]
-        denied=json.loads(os.environ['SLOPMEISTER_AGY_DENY'])
-        assert 'command(git push *)' in denied
-        assert all(f'command({gate})' in denied for gate in gates)
-        with sqlite3.connect(store/'conversation_summaries.db') as db:
-            db.execute('create table conversation_summaries(conversation_id,workspace_uris,last_modified_time)')
-            db.execute('insert into conversation_summaries values(?,?,CURRENT_TIMESTAMP)',(session,json.dumps([ws.as_uri()])))
-        folder=store/'brain'/session/'.system_generated/logs'
-        folder.mkdir(parents=True)
-        now=datetime.datetime.now(datetime.UTC).isoformat()
-        user=dict(type='USER_INPUT',created_at=now,content='<USER_REQUEST>'+chr(10)+sys.argv[-1]+chr(10)+'</USER_REQUEST>')
-        model=dict(type='PLANNER_RESPONSE',model='fixture/model')
-        for file in ('transcript.jsonl','transcript_full.jsonl'):
-            (folder/file).write_text(json.dumps(user)+chr(10)+json.dumps(model)+chr(10))
-"""
-    for tool in ('opencode','agy'):
-        name='slopmeister-'+tool
-        ws=repo/'.worktrees'/name
-        env.update(TEST_WS=str(ws),TEST_TOOL=tool)
-        executable(root/'bin'/tool,client)
-        args=['launch',str(repo),'slopmeister',name,'--tool',tool,'--model','fixture/model','--confirm-timeout','3']
-        rules=home/'.config/slop/overlay/permissions.toml'
-        if tool=='opencode':
-            rules.write_text(Path('src/permissions.toml').read_text().replace('"glab auth", "glab config"','"glab auth", "glab config", "fixture blocked"'))
-            rules.chmod(0o600)
-        if tool=='agy':
-            rules.unlink()
-            refused=run(*args,'--preflight')
-            assert not refused['ok'] and 'agy guard' in refused['error'] and not ws.exists(),refused
-            store=home/'.gemini/antigravity-cli'
-            store.mkdir(parents=True,exist_ok=True)
-            (store/'settings.json').write_bytes(Path('dist/agy/settings.json').read_bytes())
-            (store/'settings.json').chmod(0o644)
-            hooks=home/'.gemini/config/hooks.json'
-            hooks.parent.mkdir(parents=True,exist_ok=True)
-            hooks.write_text(os.environ['TEST_HOOKS'])
-            (home/'.local/bin/slop').symlink_to(sys.argv[1])
-        reply=run(*args)
-        assert reply['ok'] and reply['result']['session'].endswith('0002'),reply
-        mailbox=world.state/(name+'.run')
-        assert mailbox.read_text().strip()=='run_fixture' and mailbox.stat().st_mode&0o777==0o600
-        assert run('workspace','check','--verify-only',str(ws))['ok']
-        (world.state/'live').unlink()
-"###,claims::SCENARIO].concat(),
-    );
+impl World {
+    fn new(name: &str) -> Self {
+        let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+        let root = sandbox.home().canonicalize().unwrap();
+        let home = root.join("home");
+        let tools = root.join("tools");
+        let repo = root.join("repo");
+        let ws = repo.join(".worktrees").join(name);
+        let state = root.join("state");
+        for name in ["vault", "claude", "codex"] {
+            private_dir(&root.join(name));
+        }
+        executable(home.join(".local/bin/codex"), "#!/bin/sh\nexit 0\n");
+        executable(
+            tools.join("claude"),
+            "#!/bin/sh\n[ \"$1\" = agents ] && echo '[]'\nexit 0\n",
+        );
+        executable(tools.join("pgrep"), "#!/bin/sh\nexit 1\n");
+        for name in ["gh", "glab", "az", "rclone", "tailscale", "ssh"] {
+            symlink("/bin/false", tools.join(name)).unwrap();
+        }
+        executable(
+            tools.join("lsof"),
+            r#"#!/bin/sh
+if test -f "$PLOT_SESSION_STATE_DIR/live"; then
+    printf 'p%s\nc%s\nn%s\n' "$TEST_PID" "${TEST_TOOL:-codex}" "$TEST_WS"
+fi
+exit 0
+"#,
+        );
+        executable(
+            tools.join("orca"),
+            "#!/bin/sh\nexec node \"$TEST_ORCA\" \"$@\"\n",
+        );
+        let mut env = BTreeMap::new();
+        for (k, v) in [
+            ("HOME", &home),
+            ("TEST_WS", &ws),
+            ("PLOT_SESSION_STATE_DIR", &state),
+            ("CODEX_HOME", &root.join("codex")),
+            ("CLAUDE_CONFIG_DIR", &root.join("claude")),
+            ("PLOT_SESSION_ROOT", &root.join("sessions")),
+            ("PLOT_SESSION_ORCA", &tools.join("orca")),
+            ("SLOPMEISTER_VAULT", &root.join("vault")),
+            (
+                "TEST_ORCA",
+                &Path::new(ROOT).join("fixtures/session/launch.cjs"),
+            ),
+            ("XDG_STATE_HOME", &root.join("xdg")),
+        ] {
+            env.insert(k, path(v).to_owned());
+        }
+        let paths = std::env::join_paths(
+            [home.join(".local/bin"), tools.clone()]
+                .into_iter()
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        env.insert("PATH", paths.into_string().unwrap());
+        env.insert("TEST_PID", std::process::id().to_string());
+        env.insert("TEST_SLOP", SLOP.into());
+        env.insert("GIT_CONFIG_NOSYSTEM", "1".into());
+        env.insert("LANG", "C".into());
+        put(
+            home.join(".gitconfig"),
+            "[user]\nname=Test\nemail=test@example.test\n",
+        );
+        release(&home, b"#!/bin/sh\nexec \"$TEST_SLOP\" \"$@\"\n", true);
+        let t = Self {
+            _sandbox: sandbox,
+            root,
+            home,
+            tools,
+            repo,
+            ws,
+            state,
+            env,
+            kickoff: "Mode: freeform\n\nCheck it.",
+        };
+        t.target("repo");
+        t
+    }
+    fn cmd(&self, cwd: &Path, program: &str) -> Command {
+        let mut cmd = Command::new(program);
+        cmd.env_clear().envs(&self.env).current_dir(cwd);
+        cmd
+    }
+    fn git(&self, cwd: &Path, args: &[&str]) -> String {
+        let out = self.cmd(cwd, "git").args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+    fn target(&self, name: &str) -> PathBuf {
+        let repo = self.root.join(name);
+        private_dir(&repo);
+        self.git(&repo, &["init", "-b", "main"]);
+        self.git(&repo, &["commit", "--allow-empty", "-m", "init"]);
+        repo
+    }
+    fn origin(&self, repo: &Path) -> PathBuf {
+        let remote = repo.with_extension("git");
+        self.git(repo, &["clone", "-q", "--bare", ".", path(&remote)]);
+        self.git(repo, &["remote", "add", "origin", path(&remote)]);
+        remote
+    }
+    fn reply(&self, cwd: &Path, args: &[&str]) -> Value {
+        let mut child = self
+            .cmd(cwd, SLOP)
+            .arg("--json")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(self.kickoff.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let v: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{args:?} {out:?}"));
+        assert_eq!(v["ok"], out.status.success(), "{args:?} {v}");
+        v
+    }
+    fn ok(&self, cwd: &Path, args: &[&str]) -> Value {
+        let v = self.reply(cwd, args);
+        assert_eq!(v["ok"], true, "{args:?} {v}");
+        v["result"].clone()
+    }
+    fn error(&self, cwd: &Path, args: &[&str], error: &str) -> Value {
+        let v = self.reply(cwd, args);
+        assert!(
+            v["ok"] == false && v["error"].as_str().is_some_and(|s| s.contains(error)),
+            "{args:?} {v}"
+        );
+        v
+    }
+    fn launch(&self, args: &[&str]) -> Value {
+        self.reply(
+            &self.home,
+            &[
+                &[
+                    "launch",
+                    path(&self.repo),
+                    "slopmeister",
+                    self.ws.file_name().unwrap().to_str().unwrap(),
+                    "--confirm-timeout",
+                    "3",
+                ][..],
+                args,
+            ]
+            .concat(),
+        )
+    }
+    fn config(&self, ws: &Path) -> PathBuf {
+        PathBuf::from(self.git(ws, &["rev-parse", "--absolute-git-dir"])).join("slopmeister-config")
+    }
+}
+
+fn manager(t: &mut World) -> (PathBuf, slop_core::api::lock::Lock) {
+    let bot = t.home.join(".orca/bots/sample");
+    put(bot.join("bot.json"), r#"{"id":"sample-id"}"#);
+    let watch = bot.join(".slopmeister-tmp/worker-watch");
+    private_dir(&watch);
+    let lock = slop_core::api::lock::Lock::acquire(&watch.join("timer-chat")).unwrap();
+    t.env.insert("ORCA_AGENT_SESSION_ID", "chat".into());
+    (bot, lock)
 }

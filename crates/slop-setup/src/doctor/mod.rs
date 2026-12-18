@@ -165,8 +165,9 @@ fn executable(cmd: &str) -> bool {
     })
 }
 fn tools(home: &Path) -> io::Result<Vec<String>> {
-    let spec: toml::Table = toml::from_str(include_str!("../../../../src/workstation-tools.toml"))
-        .map_err(io::Error::other)?;
+    let spec: toml::Table =
+        toml::from_str(include_str!("../../../../assets/workstation-tools.toml"))
+            .map_err(io::Error::other)?;
     let mut rows = vec![];
     let platform = if cfg!(target_os = "macos") {
         "darwin"

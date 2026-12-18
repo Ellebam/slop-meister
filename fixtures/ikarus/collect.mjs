@@ -9,7 +9,7 @@ import {joinProgress} from '../../host/ikarus/facts.mjs';
 
 const [binary, directory] = process.argv.slice(2);
 const home = process.env.HOME, workspace = join(home, 'garden');
-const launch = join(home, '.local/state/slopmeister/launch'), sessions = join(home, '.codex/sessions');
+const launch = join(home, '.local/state/slop/launch'), sessions = join(home, '.codex/sessions');
 const config = join(workspace, '.slopmeister-config');
 const key = createHash('sha256').update(workspace).digest('hex');
 const id = 'a4d184fc-ef88-4ee9-9316-383efbf02a43';
@@ -26,18 +26,39 @@ const records = [
 ];
 writeFileSync(join(sessions, id + '.jsonl'), records.map(r => JSON.stringify({...r, timestamp}) + '\n').join(''));
 const file = join(home, 'inventory.json');
-// Use the timing producer itself for a recorded sequence of review and retry events.
-const row = JSON.parse(execFileSync('python3', ['-c', `
-import json
-from slopmeister.threads.timing.events import Session
-from slopmeister.threads.timing.progress import timings
-session = Session(tool="codex", mode="spine", activity=[1700000000, 1700000040],
-                  command_starts=[(1700000010, "review-plan"), (1700000020, "review-diff"), (1700000030, "review-diff")])
-print(json.dumps(dict(name="garden", tool=session.tool, **timings(session, 1700000040))))
-`]));
+// Replay remains offline. Read the completion from a real log after its workspace is gone.
+const row = {name: 'garden', tool: 'codex', state: 'known', stage: 'diff-review',
+  step_started_at: 1700000020, started_at: 1700000000, extra_rounds: 1};
 const end = Math.floor(Date.now() / 1000);
-const history = ['garden', 'orchard'].map((name, i) => ({name, tool: 'codex', session: 'fixture' + i, repo: 'plants',
-  start: end - 180, end, entered: {finalize: end - 1}, stages: {implement: {model: 10, tool: 4, wait_operator: 40}}}));
+const done = 'a4d184fc-ef88-4ee9-9316-383efbf02a44';
+const log = [
+  {type: 'session_meta', payload: {cwd: join(home, 'plants/.worktrees/orchard'), id: done}},
+  {type: 'event_msg', payload: {type: 'user_message', message: 'Mode: spine\n\nomit-me'}},
+  {type: 'response_item', payload: {type: 'function_call', name: 'exec_command', arguments: JSON.stringify({cmd: 'slop review run --mode diff'})}},
+  {type: 'event_msg', payload: {type: 'agent_message', message: '**Result** ready **Your move**'}},
+  {type: 'event_msg', payload: {type: 'task_complete'}},
+  {type: 'event_msg', payload: {type: 'user_message', message: '/harvest'}},
+  {type: 'event_msg', payload: {type: 'task_complete'}},
+];
+writeFileSync(join(sessions, done + '.jsonl'), log.map((r, i) =>
+  JSON.stringify({...r, timestamp: new Date((end - 60 + i * 10) * 1000).toISOString()}) + '\n').join(''));
+const patterns = join(home, 'private-patterns');
+function timing() {
+  const output = execFileSync(binary, ['spine-timing', '--since', new Date((end - 3600) * 1000).toISOString()],
+    {encoding: 'utf8', env: {HOME: home, SLOPMEISTER_PRIVATE_PATTERNS: patterns}});
+  assert(!output.includes('omit-me') && !output.includes(home));
+  return JSON.parse(output);
+}
+assert.equal(timing().name, null);
+writeFileSync(patterns, 'orchard|plants', {mode: 0o600});
+assert(!JSON.stringify(timing()).match(/orchard|plants/));
+writeFileSync(patterns, 'omit-me');
+const reading = timing();
+assert.equal(reading.entered.finalize, end - 10);
+assert.equal(reading.stages['diff-review'].model, 20);
+assert.equal(reading.repo, 'plants');
+assert.equal(reading.name, 'orchard');
+const history = [reading, {...reading, name: 'garden', session: id}];
 save(file, {history, terminals: [{agentIdentity: 'codex', handle: 'term_1', worktreePath: workspace, connected: true, preview: 'omit-me'}],
   runs: [{id: 'run_1', coordinator_handle: 'term_1'}], messages: [{id: 'msg_1', type: 'question', subject: 'omit-me', from_handle: 'term_1'}], progress: [row]});
 function sample() {
@@ -53,6 +74,8 @@ assert.equal(first.host.status, 'live');
 const tasks = parseFinished(history.map(r => JSON.stringify(r)).join('\n'), Date.now());
 assert.deepEqual(first.host.finished, finishedFor({status: 'read', at: Date.now(), tasks},
   {inventoryComplete: true, sessions: [worker]}, Date.now()));
+assert.equal(first.host.finished.tasks.length, 1);
+assert.equal(first.host.finished.tasks[0].seconds, 40);
 assert.equal(first.aliases['pine:run:run_1'], 'pine:term_1');
 assert.deepEqual(first.events.map(e => e.kind), ['request', 'command']);
 assert.equal(first.events[1].program, 'git');

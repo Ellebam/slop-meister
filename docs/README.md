@@ -17,7 +17,7 @@ New to Slopmeister? Start with the [Getting started guide](../README.md#get-star
 |---|---|
 | [Overview & quick start](../README.md) | What Slopmeister is, how bots and workers fit together, and how to onboard a machine. |
 | [One session, start to finish](session-walkthrough.md) | Watch a search-box task move through planning, independent review, local QA, and harvest. |
-| [Orca & bots](orca.md) | Set up Orca, define manager bots in `plots/home/orca/bots/`, pair your phone, and use Agent Dashboard. |
+| [Orca & bots](orca.md) | Set up Orca, define manager bots in `assets/home/orca/bots/`, pair your phone, and use Agent Dashboard. |
 | [Antigravity CLI (`agy`)](agy.md) | Add Google Gemini workers, read-only reviewers, and council grades alongside Claude Code and Codex. |
 | [Skills index](skills.md) | Every shared procedure (`sow`, `implement`, `local-qa`, `deliver`, `harvest`, `council`, and more) in one table. |
 
@@ -27,7 +27,7 @@ New to Slopmeister? Start with the [Getting started guide](../README.md#get-star
 
 | I need to… | Go here |
 |---|---|
-| Set up a workstation, diagnose a failed launch, or update tools | Say "onboard me" in the repo to run the [workstation skill](../src/skills/workstation/SKILL.md) (see [Get started](../README.md#get-started)) |
+| Set up a workstation, diagnose a failed launch, or update tools | Say "onboard me" in the repo to run the [workstation skill](../assets/skills/workstation/SKILL.md) (see [Get started](../README.md#get-started)) |
 | Install selected home files, command rules, and memory switch-off | [Home install](home-install.md) |
 | Set up Orca, bots, phone pairing, and safe agent controls | [Orca & bots](orca.md) |
 | Set up Antigravity (`agy`) with Gemini models | [Antigravity CLI (`agy`)](agy.md) and [agy permission rules](agy-rules.md) |
@@ -42,11 +42,11 @@ New to Slopmeister? Start with the [Getting started guide](../README.md#get-star
 
 | I need to… | Go here |
 |---|---|
-| Launch or manage workers through a bot (or directly) | [Walkthrough](session-walkthrough.md#start-a-task) and [the launcher skill](../src/skills/plot-session/SKILL.md) |
+| Launch or manage workers through a bot (or directly) | [Walkthrough](session-walkthrough.md#start-a-task) and [the launcher skill](../assets/skills/plot-session/SKILL.md) |
 | Launch and inspect workers on a paired remote machine | [Remote dispatch](remote-dispatch.md) |
 | Stop, replace, reload rules in, or recover a worker | [Launcher recovery](launcher-recovery.md) |
 | Run parallel app stacks and isolated ports | [Slots](slots.md) and [Slot release](slot-release.md) |
-| End or hand back a session cleanly | [Harvest](../src/skills/harvest/SKILL.md) |
+| End or hand back a session cleanly | [Harvest](../assets/skills/harvest/SKILL.md) |
 | Remove a retired worktree or recover failed cleanup | [Workspace removal](workspace-removal.md) |
 | Run scheduled weekly recaps or dependency updates | [Weekly sessions](weekly-sessions.md) |
 | Read or update GitLab issues, epics, and merge requests | [GitLab through glab](gitlab.md) |
@@ -73,7 +73,7 @@ New to Slopmeister? Start with the [Getting started guide](../README.md#get-star
 | Start a local Markdown vault and enable Git history | [Vault version control](vault-version-control.md) |
 | Sync a vault or read Google Drive documents | [Drive access](drive-access.md) |
 | Diagnose scheduled vault commits or macOS access | [Scheduled history](vault-history-scheduled.md) and [macOS vault access](vault-history-macos.md) |
-| Keep repo docs and vault notes tidy | [Groom](../src/skills/groom/SKILL.md) |
+| Keep repo docs and vault notes tidy | [Groom](../assets/skills/groom/SKILL.md) |
 | Configure review consent for Claude, Codex, and `agy` | [Review consent](review-consent.md) |
 | Contribute changes, run checks, or cut a release | [Contributing](../CONTRIBUTING.md), [Testing](testing.md), and [Releases](releases.md) |
 | Check size limits or CI/workstation test boundaries | [Size budgets](budgets.md), [Testing environments](testing-environments.md), and [Session testing](testing-sessions.md) |
@@ -85,21 +85,21 @@ Additional reference contracts cover [review consent](review-consent.md), [issue
 
 | Question | Read |
 |---|---|
-| Which Python modules own each command, and what can they import? | [Architecture](architecture.md) |
-| Which daily tools are required or optional, and how are they installed? | [Workstation tool catalog](../src/workstation-tools.toml) |
+| Which crate owns each command and what can it use? | [Architecture](architecture.md) |
+| Which daily tools are required or optional, and how are they installed? | [Workstation tool catalog](../assets/workstation-tools.toml) |
 | What does a worker receive, and how do bots and workers share work? | [Session walkthrough](session-walkthrough.md#what-the-worker-receives) and [Who works on a task](../README.md#who-works-on-a-task) |
 | What does each skill do, and who starts it? | [Skills index](skills.md) |
-| What rules does a Slopmeister worker load? | [Rendered agreement](../dist/codex/plots/slopmeister.md) |
+| What rules does a Slopmeister worker load? | [Render and inspect the agreement](testing-rust.md#stage-the-rust-workspace) |
 | What belongs in a GitHub issue versus a kickoff brief? | [Task briefs](contracts.md) |
 | How does a plot route workers to project knowledge? | [Context and ownership](context-layer.md) |
 | How do plot fragments compile into tool-specific files? | [Plot composition](plot-shape.md) |
 | What does the launcher prepare, and how does each tool start? | [The launcher](launcher.md) and [Native worker startup](launcher-native.md) |
 | Where are command permissions defined and enforced? | [Permission contract](permissions.md) |
-| Where are plots and default, advanced, and light models declared? | [Plot declarations](plot-shape.md#declaration) and [default models](../slopmeister/review/defaults.toml) |
+| Where are plots and default, advanced, and light models declared? | [Plot declarations](plot-shape.md#declaration) and [default models](../assets/spine.toml) |
 
 ## Find a procedure
 
 The [skills index](skills.md) lists every shared skill, what it does, when it runs, and who invokes it.
 
 > [!TIP]
-> Returning to an in-progress task? Open its root `*-NOTES.md` file, find your current step in the [spine](../plots/code/plot.md#the-spine), and jump straight to that procedure in the [skills index](skills.md). Your notes carry the decisions already made.
+> Returning to an in-progress task? Open its root `*-NOTES.md` file, find your current step in the [spine](../assets/plots/code/plot.md#the-spine), and jump straight to that procedure in the [skills index](skills.md). Your notes carry the decisions already made.

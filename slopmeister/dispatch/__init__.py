@@ -1,1 +1,0 @@
-"""Standing dispatcher command."""

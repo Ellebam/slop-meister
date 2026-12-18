@@ -166,18 +166,14 @@ test('a slow reading is killed with its helpers at the limit and is reaped befor
 });
 
 test('a killed reading whose output a process outside its group keeps open ends after the grace', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-progress-'))), pids = join(root, 'pids'), helper = join(root, 'holder.py');
+  const root = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-progress-'))), pids = join(root, 'pids'), helper = join(root, 'holder.cjs');
   const holders = async () => (await readFile(pids, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
   try {
     // The holder starts its own session, so the group kill misses it, and it keeps the reading's output pipe open.
-    // It records its PID only after it left the group. Python starts fast enough to escape well within the 3 s limit on a loaded host.
-    await writeFile(helper, `import os, sys
-if os.fork(): sys.exit(0)
-os.setsid()
-with open(sys.argv[1], 'a') as pids: pids.write(f'{os.getpid()}\\n')
-os.execvp('sleep', ['sleep', '30'])
-`);
-    const held = await program(root, `python3 -I '${helper}' '${pids}'\nsleep 30`);
+    await writeFile(helper, `require('node:child_process').spawn('/bin/sh',
+      ['-c', 'echo $$ >> "$1"; exec sleep 30', 'holder', process.argv[2]],
+      {detached:true, stdio:'inherit'}).unref();`);
+    const held = await program(root, `'${process.execPath}' '${helper}' '${pids}'\nsleep 30`);
     for (const kill of ['timeout', 'abort']) {
       const controller = new AbortController(), guard = new AbortController(), started = Date.now(), before = (await holders()).length;
       const reading = readProgress(null, kill === 'timeout' ? {program: held, now: 5000, elapsed: DEADLINE - 3000} : {program: held, now: 5000, signal: controller.signal});

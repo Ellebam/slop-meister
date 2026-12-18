@@ -38,6 +38,7 @@ pub fn run(command: &[&str], matches: &ArgMatches, modules: &[Module]) -> Option
         ["install", "clean"] => crate::config::home()
             .and_then(|home| crate::install::clean::run(&home, matches.get_flag("apply"))),
         ["node", "gc" | "server-gc"] => crate::gc::run(command[1] == "server-gc"),
+        ["node", "schedule"] => crate::units::schedule::run(matches),
         ["node", "units"] => crate::units::run(modules, matches.get_flag("check")),
         ["onboard"] => crate::onboard::run(matches),
         ["doctor"] => crate::doctor::run(matches, modules),

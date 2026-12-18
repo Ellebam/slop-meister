@@ -1,6 +1,6 @@
 # App Store Connect read action
 
-`asc-read` is a [selected read action](service-actions.md) for one App Store Connect app. It reads builds with their "What to Test" texts, App Store versions and TestFlight feedback with screenshots. It runs with no approval, like the other reads, and it never writes. `src/service-actions/instructions.md` owns the forms and results, delivered read-only into each worker's `service-actions/instructions.md` alongside the compact summary in `AGENTS.md` and `CLAUDE.md`.
+`asc-read` is a [selected read action](service-actions.md) for one App Store Connect app. It reads builds with their "What to Test" texts, App Store versions and TestFlight feedback with screenshots. It runs with no approval, like the other reads, and it never writes. `docs/service-actions.md` owns the forms and results, delivered read-only into each worker's `service-actions/instructions.md` alongside the compact summary in `AGENTS.md` and `CLAUDE.md`.
 
 ## Key and item
 
@@ -37,7 +37,7 @@ The provider signs a fresh ES256 token for each run, valid for ten minutes. `/us
 
 The entry creates one private `0700` folder inside the read's result folder for each read. It keeps that folder only after a successful read that saved an image, and removes it after a failure or cancellation.
 
-An image download carries no credentials, follows no redirect and makes exactly one HTTPS request to the bare host name, with no user part or port. The link travels to curl through a private pipe, never in its arguments. Its host must match an entry in `SCREENSHOT_HOSTS` in `slopmeister/session/service_actions/asc.py` exactly. It holds `tf-feedback.itunes.apple.com`, the host an authorized live feedback read showed. Any other host reports `HOST_NOT_ALLOWED` with its host. Add a host only after a live read shows that Apple uses it. The provider stops reading at 8 MiB per image and 64 MiB per read, even when the server sends no length. It saves PNG and JPEG content only, under generated names with mode `0600`.
+An image download carries no credentials, follows no redirect and makes exactly one HTTPS request to the bare host name, with no user part or port. The link travels to curl through a private pipe, never in its arguments. Its host must match an entry in `SCREENSHOT_HOSTS` in `crates/slop-secrets/src/action` exactly. It holds `tf-feedback.itunes.apple.com`, the host an authorized live feedback read showed. Any other host reports `HOST_NOT_ALLOWED` with its host. Add a host only after a live read shows that Apple uses it. The provider stops reading at 8 MiB per image and 64 MiB per read, even when the server sends no length. It saves PNG and JPEG content only, under generated names with mode `0600`.
 
 ## Limits
 

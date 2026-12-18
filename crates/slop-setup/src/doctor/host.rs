@@ -166,11 +166,9 @@ fn private_files(home: &Path) -> bool {
 
 pub(super) fn rows(home: &Path) -> Vec<String> {
     let mut rows = orca().to_vec();
-    let link = home.join(".slopmeister/checkout");
     rows.push(row(
         "checkout",
-        link.is_symlink() && link.join("bin/slopmeister").is_file()
-            || home.join(".local/share/slop/current/slop").is_file(),
+        home.join(".local/share/slop/current/slop").is_file(),
         "check installed release",
     ));
     rows.push(row(

@@ -58,10 +58,10 @@ jobs:
           git diff --exit-code --quiet "$HEAD_COMMIT" HEAD
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add "$TARGET"
-      - &python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          python-version: "3.14"
+          node-version: "24"
       - &sandbox
         name: Install Markdown sandbox
         run: sudo apt-get install -y bubblewrap
@@ -105,9 +105,8 @@ jobs:
         run: &setup |
           set -euo pipefail
           bin="$PWD/slop-$TARGET"
-          python3 crates/slop-setup/tests/local.py "$bin"
-          PYTHONPATH=. python3 crates/slop-setup/tests/doctor.py "$bin"
-          PYTHONPATH=. python3 crates/slop-setup/tests/fixture.py "$bin"
+          bash crates/slop-setup/tests/local.sh "$bin"
+          SLOP_SETUP_BINARY="$bin" cargo test --locked -p slop --test setup
           scratch=$(mktemp -d)
           cp -R fixtures/minimal-workspace "$scratch/work"
           export SLOPMEISTER_PRIVATE_PATTERNS="$scratch/patterns"
@@ -167,7 +166,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - *checkout
-      - *python
+      - *node
       - run: sudo apt-get update
       - *sandbox
       - run: *checks
@@ -180,6 +179,24 @@ jobs:
       - run: chmod +x "slop-$TARGET"
       - name: Check setup and three independent safety mutations
         run: *setup
+
+  # Normal builds run the workspace suite. Hotfixes finish it in followup.
+  tests:
+    needs: [build, followup]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          BUILD: ${{ needs.build.result }}
+          HOTFIX: ${{ needs.build.outputs.hotfix }}
+          FOLLOWUP: ${{ needs.followup.result }}
+        run: |
+          test "$BUILD" = success
+          if [[ "$HOTFIX" == success ]]; then
+            test "$FOLLOWUP" = success
+          else
+            test "$HOTFIX" = skipped
+          fi
 
   install:
     needs: attest

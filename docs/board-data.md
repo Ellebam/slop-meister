@@ -4,7 +4,7 @@ This page owns the JSON routes on the [decision board](board.md)'s address that 
 
 ## Reading questions
 
-`GET /api/questions` returns `{"device", "questions"}`. `device` is `mac`, `phone`, `local` or `none`, the source an answer from this request would record. Each open question, newest first, carries `number`, `token`, `run`, `environment`, `plot`, `title`, `context`, `recommendation`, `options`, `input`, `table`, `actions`, `approve_all`, `images` and `posted` in Unix seconds. `input` is `{"type": "single"}` when the question sets none, and `table` and `actions` are null when absent. Otherwise `input` and `table` are the stored shapes the [board skill's formats](../src/skills/board/SKILL.md#formats) define, such as `{"type": "range", "min": 0, "max": 24}` and `{"headers": [...], "rows": [[...]]}`.
+`GET /api/questions` returns `{"device", "questions"}`. `device` is `mac`, `phone`, `local` or `none`, the source an answer from this request would record. Each open question, newest first, carries `number`, `token`, `run`, `environment`, `plot`, `title`, `context`, `recommendation`, `options`, `input`, `table`, `actions`, `approve_all`, `images` and `posted` in Unix seconds. `input` is `{"type": "single"}` when the question sets none, and `table` and `actions` are null when absent. Otherwise `input` and `table` are the stored shapes the [board skill's formats](../assets/skills/board/SKILL.md#formats) define, such as `{"type": "range", "min": 0, "max": 24}` and `{"headers": [...], "rows": [[...]]}`.
 
 `images` lists the question's screenshots in the order the agent named them, each as `{"position", "type", "bytes"}`, where `position` counts from 1 and `type` is `image/png` or `image/jpeg`. It is an empty list without screenshots. `GET /api/image/<number>/<position>` returns `{"number", "position", "type", "data"}` with the file as base64 in `data`, so a page shows it as a `data:` URL. It has the same operator, `Origin` and `Host` checks as `GET /api/questions`. A question with an answer or a removal has no images, so the route returns status 404 with `{"error"}`.
 
@@ -17,7 +17,7 @@ A non-null `actions` list makes an action question. Show one button per action a
  "actions": [
   {"kind": "push", "text": "",
    "target": {"branch": "task-1", "directory": "/work/repo", "head": "aaaa…", "remote": "git@github.com:owner/repo.git"},
-   "command": "python3 /work/repo/.claude/skills/deliver/scripts/deliver.py --push-only --cwd /work/repo"},
+   "command": "slop deliver --push-only --cwd /work/repo"},
   {"kind": "merge", "text": "",
    "target": {"base": "bbbb…", "branch": "main", "forge": "github", "head": "aaaa…", "pull_request": 7, "repository": "github.com/owner/repo"},
    "command": "gh pr merge 7 --repo github.com/owner/repo --merge --match-head-commit aaaa…"}],

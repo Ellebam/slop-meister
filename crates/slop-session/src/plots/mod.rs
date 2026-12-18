@@ -28,10 +28,25 @@ pub(crate) use validate::name;
 use validate::validate;
 
 pub(crate) fn root() -> PathBuf {
+    let local = Path::new("plots");
+    if local
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        && Path::new("assets")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir())
+        && Path::new("assets/plots").is_dir()
+    {
+        return selected_root("assets/plots");
+    }
+    selected_root("plots")
+}
+
+fn selected_root(default: &str) -> PathBuf {
     std::env::var_os("PLOT_DECLARATIONS")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("plots"))
+        .unwrap_or_else(|| PathBuf::from(default))
 }
 
 fn safe(s: &str) -> String {
@@ -297,7 +312,7 @@ pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<String
             root.display(),
             safe(key)
         )),
-        ("declare", [key]) => declare(&root, key, m.get_flag("json")),
+        ("declare", [key]) => declare(&selected_root("plots"), key, m.get_flag("json")),
         ("show", [key]) => {
             let mut opts = ["tasks", "commit", "shipping", "slots"]
                 .into_iter()

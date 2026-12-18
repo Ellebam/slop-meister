@@ -1,0 +1,227 @@
+use super::*;
+use std::time::Duration;
+const SESSION: &str = "00000000-0000-0000-0000-000000000001";
+const FAKE: &[u8] = br#"#!/bin/sh
+set -eu
+[ "$*" = "--json launch --directory demo demo --redispatch --tool codex" ]
+kickoff=$(cat)
+case "$kickoff" in "Mode: spine"*) ;; *) exit 2 ;; esac
+echo "$kickoff" | grep -Fxq 'Dispatcher: bot:Dispatcher'
+echo launch >> "$HOME/launches"
+printf '{"ok":true,"result":{"workspace":"%s/demo","confirmed":true}}\n' "$HOME"
+"#;
+fn prepare(w: &World, ws: &Path) -> PathBuf {
+    let digest = release(&w.home, FAKE, false);
+    release(&w.home, b"#!/bin/sh\nexit 1\n", true);
+    let config = ws.join(".slopmeister-config");
+    write_file(&config.join("spine.lock.toml"), "", 0o600);
+    let mut files = json!({});
+    for path in [
+        ".claude",
+        ".agents",
+        ".claude/skills",
+        ".claude/agents",
+        ".claude/commands",
+        ".agents/skills",
+    ] {
+        private_dir(&ws.join(path));
+        files[path] = json!([null, 0o700]);
+    }
+    let state = config.join("state.json");
+    save(&state,&json!({"version":3,"plot":"demo","worktree":ws,"task":"demo","run":"worker","tool":"codex","roots":[".agents",".claude",".codex",".mcp.json","AGENTS.md","AGENTS.override.md","CLAUDE.local.md","CLAUDE.md"],"grants":[],"commit":"-","shipping":"deny","release":digest,"files":files,"directory":true,"spine_digest":sha256(b"")})).unwrap();
+    let checkout = w.home.join("installed");
+    private_dir(&w.home.join(".slopmeister"));
+    symlink(&checkout, w.home.join(".slopmeister/checkout")).unwrap();
+    let records = checkout.join("tmp/plot-session");
+    for (name, value) in [
+        ("demo.md", "Mode: spine\n"),
+        ("demo.run", "run_abcdef"),
+        ("demo.orca", "term_demo"),
+    ] {
+        write_file(&records.join(name), value, 0o600);
+    }
+    state
+}
+
+#[test]
+fn redispatch_checks_live_agent_waits_and_pinned_release() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "codex", SESSION);
+    let notes = ws.join("demo-NOTES.md");
+    let log = w
+        .home
+        .join(format!(".codex/sessions/rollout-demo-{SESSION}.jsonl"));
+    let agent = json!({"state":"done","agentWait":null,"agentType":"codex","hasLivePty":true,"orcaSessionId":"live","updatedAt":10});
+    let mut status =
+        json!({"truncated":false,"worktrees":[{"path":ws,"hostId":"local","agents":[agent]}]});
+    let decision = |op: &str, record: &Value, code| {
+        let mut cmd = w.slop(&["redispatch", op, "--workspace"]);
+        cmd.arg(&ws)
+            .args(["--questions-clear", "--windows-clear"])
+            .env("TEST_WORKERS", record.to_string());
+        if op == "verify" {
+            cmd.args([
+                "--handoff-checked",
+                "--tool",
+                "codex",
+                "--session-id",
+                SESSION,
+                "--owner-run",
+                "host:local",
+                "--self-run",
+                "host:local",
+                "--orca-session",
+                "live",
+            ]);
+        }
+        result(&mut cmd, code)
+    };
+    let meta = json!({"type":"session_meta","payload":{"id":SESSION,"cwd":ws}});
+    let context = json!({"type":"turn_context","payload":{"model":"sample"}});
+    let usage = json!({"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":1000,"last_token_usage":{"input_tokens":42,"output_tokens":1,"total_tokens":43}}}});
+    for count in [0, 2, 3, 4] {
+        let compact = "{\"type\":\"compacted\"}\n".repeat(count);
+        write_file(
+            &log,
+            format!("{meta}\n{context}\n{compact}{usage}\n"),
+            0o600,
+        );
+        let inspect = decision("inspect", &status, 0);
+        assert_eq!(inspect["compactions"], count);
+        assert_eq!(
+            inspect["action"],
+            if count < 3 { "continue" } else { "request" }
+        );
+        for wait in [Value::Null, json!({"kind":"approval"})] {
+            let expected = if count < 3 {
+                "below-threshold"
+            } else if wait.is_null() {
+                "redispatch"
+            } else {
+                "wait-not-clear"
+            };
+            status["worktrees"][0]["agents"][0]["agentWait"] = wait;
+            assert_eq!(
+                decision("verify", &status, i32::from(expected != "redispatch"))["action"],
+                expected
+            );
+        }
+    }
+    let ready =
+        format!("Context redispatch request: {SESSION}\nContext recovery owner: host:local\n");
+    fs::write(&notes, &ready).unwrap();
+    assert_eq!(
+        decision("inspect", &status, 0)["action"],
+        "already-requested"
+    );
+    let mut closed = agent.clone();
+    closed["hasLivePty"] = false.into();
+    closed["updatedAt"] = 11.into();
+    status["worktrees"][0]["agents"] = json!([agent, closed]);
+    assert_eq!(decision("verify", &status, 1)["action"], "unknown-agent");
+    let sweep = |status: &Value, dry: bool, stale: bool| {
+        let mut cmd = w.slop(&["meter", "run"]);
+        cmd.env_remove("XDG_STATE_HOME")
+            .env("TEST_WORKERS", status.to_string());
+        if dry {
+            cmd.arg("--dry-run");
+        }
+        if stale {
+            cmd.env("TEST_RUN", "run_123456");
+        }
+        result(&mut cmd, 0)["actions"][0].clone()
+    };
+    let folder = w.home.join(".local/state/slop");
+    let marker = folder.join("host-meter-handled.json");
+    assert_eq!(sweep(&status, true, false)["reason"], "session-state");
+    assert!(!marker.exists());
+    status["worktrees"][0]["agents"] = json!([agent]);
+    let state = prepare(&w, &ws);
+    let run = |dry| sweep(&status, dry, false);
+    assert_eq!(run(true)["action"], "would-redispatch");
+    let handle = w.home.join("installed/tmp/plot-session/demo.orca");
+    fs::write(&handle, "term_other").unwrap();
+    assert_eq!(run(false)["action"], "unconfirmed-run");
+    fs::write(handle, "term_demo").unwrap();
+    let roster = folder.join("roster.json");
+    save(
+        &roster,
+        &json!({"drained":sha256(FAKE),"plots":{},"active":{}}),
+    )
+    .unwrap();
+    assert_eq!(run(true)["action"], "owner-held");
+    assert!(!folder.join("roster.lock").exists());
+    assert_eq!(run(false)["action"], "owner-held");
+    fs::remove_file(roster).unwrap();
+    assert_eq!(sweep(&status, false, true)["action"], "unconfirmed-run");
+    let launches = w.home.join("launches");
+    assert!(!marker.exists() && !launches.exists());
+    for flag in ["Board question open: 1", "Window open: demo"] {
+        fs::write(&notes, format!("{ready}{flag}\n")).unwrap();
+        assert_eq!(run(false)["reason"], "open-question-or-window");
+    }
+    fs::write(&notes, ready.replace("host:local", "bot:Other")).unwrap();
+    assert_eq!(run(false)["reason"], "other-owner");
+    fs::write(&notes, ready).unwrap();
+    let store = w.home.join(".local/state/slopmeister/board/board.sqlite3");
+    private_dir(store.parent().unwrap());
+    let db = rusqlite::Connection::open(store).unwrap();
+    db.execute_batch("CREATE TABLE question (run TEXT, environment TEXT); INSERT INTO question VALUES ('run_abcdef','');").unwrap();
+    assert_eq!(run(false)["action"], "question-not-clear");
+    db.execute_batch("DELETE FROM question").unwrap();
+    drop(db);
+    assert_eq!(run(false)["action"], "redispatched");
+    assert_eq!(run(false)["reason"], "already-handled");
+    assert_eq!(fs::read_to_string(launches).unwrap(), "launch\n");
+    check_timer(&w, &ws, &state, status);
+}
+
+fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
+    let bot = w.home.join(".orca/bots/demo");
+    let watch = bot.join(".slopmeister-tmp/worker-watch");
+    private_dir(&watch);
+    write_file(&bot.join("bot.json"), r#"{"id":"demo"}"#, 0o600);
+    let roster = watch.join("roster.json");
+    let member = json!({"workspace":ws,"host":"local","session":SESSION,"since":10,"nudged":10});
+    let next = "00000000-0000-0000-0000-000000000002";
+    status["worktrees"][0]["agents"][0]["orcaSessionId"] = next.into();
+    let worker = |args: &[&str]| {
+        let mut cmd = w.slop(&["worker"]);
+        cmd.current_dir(&bot)
+            .args(args)
+            .env("ORCA_AGENT_SESSION_ID", "chat")
+            .env("TEST_WORKERS", status.to_string());
+        cmd
+    };
+    for manager in ["bot:Other", "bot:Demo"] {
+        let mut saved: Value = load(state).unwrap();
+        saved["manager_run"] = manager.into();
+        save(state, &saved).unwrap();
+        save(
+            &roster,
+            &json!({"owner":{"workspace":bot,"handle":"chat","run":"bot:Demo"},"workers":[member]}),
+        )
+        .unwrap();
+        let stalls = watch.join("stalls.json");
+        if stalls.exists() {
+            fs::remove_file(&stalls).unwrap();
+        }
+        let mut timer = worker(&["timer"]).spawn().unwrap();
+        let current = (0..120).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            let row = load::<Value>(&roster).unwrap()["workers"][0].clone();
+            (row != member || stalls.exists()).then_some(row)
+        });
+        result(&mut worker(&["watch", "--run", "bot:Demo"]), 0);
+        assert!(timer.wait().unwrap().success());
+        let current = current.expect("no watch decision");
+        if manager == "bot:Demo" {
+            assert_eq!(current["session"], next);
+            assert_eq!(current["nudged"], 0);
+        } else {
+            assert_eq!(current, member);
+        }
+    }
+}

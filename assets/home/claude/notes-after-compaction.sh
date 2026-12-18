@@ -5,7 +5,7 @@
 # so only the head of the notes is printed and the rest is named for the session to read.
 limit=8000
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
-# The same limit as COMPACTIONS in slopmeister/session/context_meter.py.
+# Keep the threshold in sync with slop redispatch.
 compactions=3
 # A larger log would hold the session up, so its count stays unknown.
 log_bytes=268435456

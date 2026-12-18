@@ -20,4 +20,8 @@ clap.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+regex.workspace = true
+toml.workspace = true
+time = { workspace = true, features = ["formatting"] }
+rusqlite.workspace = true
 slop-testkit = { path = "../slop-testkit" }

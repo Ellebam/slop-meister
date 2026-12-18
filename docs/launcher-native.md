@@ -27,7 +27,7 @@ Launch, redispatch and the printed resume command pin the complete definition of
 
 ## Rust test candidate
 
-Run the [Rust candidate](../CONTRIBUTING.md#rust-candidate) in a disposable test home. Keep Python for regular work.
+Run the [Rust candidate](../CONTRIBUTING.md#rust-candidate) in a disposable test home.
 
 ```bash
 slop launch "$repo" "$plot" "$name" --tool codex --preflight
@@ -45,6 +45,6 @@ From the new worktree, check the [Git identity and signing settings](launcher.md
 
 Look for `git:identity` and `git:signing`. Repeat in each companion worktree. A missing signing key can affect one checkout while the others still pass.
 
-Add `--redispatch` to resume a prepared Python workspace. Later restarts keep the pinned model and effort. After `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
+Add `--redispatch` to resume a prepared legacy workspace. Later restarts keep the pinned model and effort. After `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
 
-For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments. Python cleanup expects a helper that new Rust workspaces do not contain.
+For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments.

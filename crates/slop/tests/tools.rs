@@ -1,7 +1,7 @@
 use std::process::Command;
 
 #[test]
-fn shots_match_python_and_reject_non_images_without_partial_output() {
+fn shots_escape_titles_and_reject_non_images_without_partial_output() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let args = [
         "shots",
@@ -9,17 +9,6 @@ fn shots_match_python_and_reject_non_images_without_partial_output() {
         "A < B & 'C'",
         "assets/decision-board.png",
     ];
-    let reference = Command::new("python3")
-        .current_dir(root)
-        .args(["-m", "slopmeister.session.bloom"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        reference.status.success(),
-        "{}",
-        String::from_utf8_lossy(&reference.stderr)
-    );
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_slop"));
     cmd.current_dir(root).arg("bloom").args(args);
     let out = cmd.output().unwrap();
@@ -28,24 +17,18 @@ fn shots_match_python_and_reject_non_images_without_partial_output() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(out.stdout == reference.stdout);
+    let html = String::from_utf8(out.stdout).unwrap();
+    assert!(html.contains("<title>A &lt; B &amp; &#x27;C&#x27;</title>"));
+    assert!(html.contains("data:image/png;base64,iVBORw0KGgo"));
+    assert!(html.contains("decision-board.png"));
     let out = cmd.arg("Cargo.toml").output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("complete PNG or JPEG"));
 }
 
-#[test]
-fn recorded_ci_runs_match_python() {
-    let status = Command::new("python3")
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .env("PYTHONPATH", ".")
-        .arg("crates/slop-tools/tests/ci.py")
-        .arg(env!("CARGO_BIN_EXE_slop"))
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
+#[path = "tools/ci.rs"]
+mod ci;
 
 #[test]
 fn browser_options_reach_the_page_guard() {
@@ -72,9 +55,9 @@ fn browser_options_reach_the_page_guard() {
 
 #[test]
 fn login_on_loopback() {
-    let status = Command::new("python3")
+    let status = Command::new("node")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .arg("crates/slop-tools/tests/login.py")
+        .arg("crates/slop-tools/tests/login.mjs")
         .arg(env!("CARGO_BIN_EXE_slop"))
         .status()
         .unwrap();
@@ -165,13 +148,19 @@ printf '{"ok":true,"result":%s}\n' "$result"
     );
 }
 
-#[test]
-fn desktop_requires_an_explicit_image_and_verified_control() {
-    let status = Command::new("python3")
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .arg("crates/slop-tools/tests/desktop.py")
-        .arg(env!("CARGO_BIN_EXE_slop"))
-        .status()
-        .unwrap();
-    assert!(status.success());
+#[path = "tools/desktop.rs"]
+mod desktop;
+
+fn confirmed(home: &std::path::Path, task: &str) -> std::path::PathBuf {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let repo = home.join(task);
+    fs::create_dir_all(&repo).unwrap();
+    let dir = home.join(".local/state/slop/launch");
+    fs::create_dir_all(&dir).unwrap();
+    let digest = slop_core::api::hex::sha256(repo.as_os_str().as_encoded_bytes());
+    let record = dir.join(format!("{digest}.json"));
+    let data = serde_json::json!({"state":"confirmed","task":task,"version":1,"workspace":repo,"tool":"opencode","session_id":"fixture"});
+    fs::write(&record, data.to_string()).unwrap();
+    fs::set_permissions(record, fs::Permissions::from_mode(0o600)).unwrap();
+    repo
 }

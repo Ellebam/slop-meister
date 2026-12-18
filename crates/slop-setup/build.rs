@@ -20,7 +20,12 @@ fn collect(root: &Path, rel: &Path, out: &mut String) {
     } else {
         assert!(meta.is_file(), "unexpected asset type");
         let name = rel.to_str().unwrap();
-        let target = if let Some(name) = name.strip_prefix("assets/skills/") {
+        let target = if matches!(
+            name,
+            "assets/permissions.toml" | "assets/claude/settings.json"
+        ) {
+            format!("src/{}", name.strip_prefix("assets/").unwrap())
+        } else if let Some(name) = name.strip_prefix("assets/skills/") {
             format!("src/skills/{name}")
         } else if let Some(name) = name.strip_prefix("assets/home/") {
             format!("plots/home/{name}")
@@ -46,8 +51,8 @@ fn main() {
         "assets/skills",
         "assets/plots",
         "assets/home",
-        "src/permissions.toml",
-        "src/claude/settings.json",
+        "assets/permissions.toml",
+        "assets/claude/settings.json",
     ] {
         println!("cargo::rerun-if-changed=../../{name}");
         collect(&root, Path::new(name), &mut out);

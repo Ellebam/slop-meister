@@ -1,6 +1,6 @@
 use super::*;
 #[test]
-fn python_accepts_claim_and_changed_prompt_is_refused() {
+fn claim_preserves_delivery_and_rejects_a_changed_prompt() {
     use std::{fs, process::Command as Process};
     let temp = tempfile::tempdir().unwrap();
     let ws = temp.path().canonicalize().unwrap();
@@ -49,27 +49,10 @@ fn python_accepts_claim_and_changed_prompt_is_refused() {
     r["delivery"] = json!({"tool":"claude","session":"a","evidence":transcript});
     state::save(&path, &r).unwrap();
     crate::clients::verify(&r).unwrap();
-    let output = Process::new("python3")
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args([
-            "-B",
-            "-c",
-            r#"from pathlib import Path
-from slopmeister.claims import evidence,github
-import sys
-ws=Path(sys.argv[1])
-r=evidence.read(evidence.receipt_path(ws))
-evidence.validate_receipt(r,ws,github.context(ws,'demo'))
-evidence.delivery_evidence(r)"#,
-        ])
-        .arg(&ws)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_eq!(r["issue"], 17);
+    assert_eq!(r["phase"], "pending");
+    assert_eq!(r["plot"], "demo");
+    assert_eq!(claim.repo.records().unwrap(), [r.clone()]);
     fs::write(kickoff, "changed").unwrap();
     assert_eq!(
         crate::clients::verify(&r).unwrap_err(),

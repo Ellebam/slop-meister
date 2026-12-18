@@ -1,14 +1,5 @@
 use super::*;
 
-// Keep the shell source constant. The same guard runs at firing time on both platforms.
-pub(super) const PAUSE: &str = concat!(
-    r#"for d in "$HOME/.config/slop" "$HOME/.config/slopmeister"; do "#,
-    r#"if [ -e "$d/$1-paused" ] || [ -L "$d/$1-paused" ]; then exit 0; fi; "#,
-    r#"if [ -e "$d" ] || [ -L "$d" ]; then test -x "$d" || exit 1; fi; done; "#,
-    r#"test -f "$HOME/.config/slopmeister/$1.json" || exit 0; "#,
-    r#"exec "$HOME/.local/bin/slopmeister-weekly" "$1""#,
-);
-
 fn xml(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -23,11 +14,7 @@ pub(super) fn plist(unit: &Unit, home: &str) -> String {
     }
     let workstation = unit.part == hosts::Part::AgentHosts || unit.part == hosts::Part::Bots;
     let exe = format!("{home}/.local/share/slop/current/slop");
-    let mut args = if unit.schedule == Schedule::Weekly {
-        vec!["/bin/sh", "-c", PAUSE, "slop"]
-    } else {
-        vec![exe.as_str()]
-    };
+    let mut args = vec![exe.as_str()];
     args.extend(unit.args);
     let args = args
         .iter()
@@ -103,12 +90,7 @@ pub(super) fn systemd(unit: &Unit) -> Vec<(String, String)> {
         && schedule.is_some()
     {
         service.push_str("Type=oneshot\nEnvironment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\n");
-        if unit.schedule == Schedule::Weekly {
-            // The ':' prefix leaves shell variables untouched by systemd.
-            format!(":/bin/sh -c '{PAUSE}' slop")
-        } else {
-            format!("\"{binary}\"")
-        }
+        format!("\"{binary}\"")
     } else {
         binary
     };

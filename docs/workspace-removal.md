@@ -3,7 +3,7 @@
 Use one command from outside the selected workspace:
 
 ```sh
-bin/slopmeister workspace-remove /absolute/repo/.worktrees/session
+slop workspace remove /absolute/repo/.worktrees/session
 ```
 
 The Task interface is `task workspace:remove -- <path> [--force] [--self] [--stop-only]`. In another repository, use the absolute Slopmeister entry. This removes one directory and its abandoned check runs. Branches stay. Delete a merged local branch separately with `git branch -d <branch>`.
@@ -14,8 +14,8 @@ Claude Code, Codex, `agy`, and OpenCode share these paths on macOS and Linux. Sl
 
 | Entry and state | Result |
 |---|---|
-| Finished harvest: `workspace-remove --self -- <primary>` | Persist report, detach, stop caller and descendants, verify terminal closure, recheck ownership, remove the saved set and slot. |
-| Retained worktree: `workspace-remove --self --stop-only -- <primary>` | Persist report and stop caller. Keep work, notes, registration, slot and claim. |
+| Finished harvest: `slop workspace remove --self -- <primary>` | Persist report, detach, stop caller and descendants, verify terminal closure, recheck ownership, remove the saved set and slot. |
+| Retained worktree: `slop workspace remove --self --stop-only -- <primary>` | Persist report and stop caller. Keep work, notes, registration, slot and claim. |
 | Directory session that does not act on its inbox | Stop through `--directory --abandon --handoff <notes>`. Remove separately with `task workspace:remove -- <directory>` when ordered. |
 | Pause at a question, gate or context limit | Keep worker and recovery notes available. |
 | `task plot-session -- ... --redispatch` | Validate the saved set, close the predecessor, start one replacement. Keep configuration and work. |
@@ -27,7 +27,7 @@ Claude Code, Codex, `agy`, and OpenCode share these paths on macOS and Linux. Sl
 
 Late terminal closure and redispatch use one monotonic ten-second budget for the close request and inventory polls, followed by a final half-second check. A still-listed terminal or unreadable final inventory refuses without deletion or a second conversation.
 
-[Test cleanup](testing.md#test-files-and-cleanup) removes test-owned linked worktrees, including after an assertion fails. Unknown nested worktrees remain protected. A timeout can terminate pytest before finalizers run. The gate removes that run's scratch after stopping its processes. A pytest process killed outside the gate can leave scratch to inspect. Nothing else may discard foreign work.
+[Test cleanup](testing.md#test-files-and-cleanup) is limited to disposable worktrees owned by the test. After an interruption inspect scratch and confirm ownership before removing anything.
 
 ## Allowed paths and checks
 
@@ -55,13 +55,13 @@ Orca keeps a worktree record after its directory is gone when a tab, saved layou
 
 Slopmeister therefore puts an empty detached checkout back at the removed path with `git worktree add --detach --no-checkout`, waits until Orca sees it and removes it through `orca worktree rm --worktree id:<repo id>::<path> --force`. Git refuses a path that exists or that it still lists, so a live worktree is never touched. A detached checkout has no branch, so Orca deletes no branch. Orca's CLI removal runs no `orca.yaml` archive hook without `--run-hooks`. Orca also drops its saved tabs and layout for that worktree, and it removes a `pr-*` fork remote that Orca itself created once no workspace uses it. It never removes `origin` or `upstream`.
 
-`workspace-remove`, harvest, `slot:down` and a failed slot launch's rollback make Orca forget the worktree or session folder they removed. Removal still succeeds when Orca is closed or refuses, and prints `stays in Orca's sidebar` and the next step.
+`slop workspace remove`, harvest, `slot:down` and a failed slot launch's rollback make Orca forget the worktree or session folder they removed. Removal still succeeds when Orca is closed or refuses, and prints `stays in Orca's sidebar` and the next step.
 
-Run `task orca:forget` with Orca open to forget every removed local worktree Orca still shows, on each workstation. It reads Orca's `profile-state.db` read-only, from `~/Library/Application Support/orca/profiles/local-default/` on the Mac and `~/.config/orca/profiles/local-default/` on Linux. It prints each forgotten path and exits 1 when Git still lists a missing path or Orca refuses. A missing store or a changed store format refuses and names this page. Only direct children of a repository's `.worktrees/` are forgotten.
+Run `slop workspace forget` with Orca open to forget every removed local worktree Orca still shows, on each workstation. It reads Orca's `profile-state.db` read-only, from `~/Library/Application Support/orca/profiles/local-default/` on the Mac and `~/.config/orca/profiles/local-default/` on Linux. It prints each forgotten path and exits 1 when Git still lists a missing path or Orca refuses. A missing store or a changed store format refuses and names this page. Only direct children of a repository's `.worktrees/` are forgotten.
 
 ## A worker removes its own worktree
 
-For finished or handed-back work, [harvest](../src/skills/harvest/SKILL.md) runs `cd <main-checkout> && <saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace and the inbox is at least as recent.
+For finished or handed-back work, [harvest](../assets/skills/harvest/SKILL.md) runs `cd <main-checkout> && slop workspace remove --self -- <absolute-worktree>`. Only the calling worker can occupy it. Removal forgets its saved inbox only if the launch command identifies that workspace and the inbox is at least as recent.
 
 Finished and unfinished harvests require a nonempty UTF-8 report on standard input. Use a quoted here-document, as below, with a delimiter absent from the report. The parent writes the report to the private 0600 result log and flushes it to standard output before forking. The report counts as delivered in that log. The client may close before showing the output. A manager, dispatcher or proof owner that sent harvest reads the complete report from the exact result log on the worker host and passes it on. Confirm shutdown separately from report delivery. Input must close within five seconds and fit in 65,536 bytes. Terminal control characters other than newline and tab are refused. Missing, blank, unreadable or oversized input and failed report delivery refuse shutdown. Ordinary removal without `--self` reads no report. No removal command reads a session transcript.
 
@@ -72,7 +72,7 @@ The command returns a pending line with that private result log under Slopmeiste
 When harvest keeps a worktree, save its recovery notes and include the full report in the shutdown call:
 
 ```sh
-<saved-absolute-Slopmeister>/bin/slopmeister workspace-remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
+slop workspace remove --self --stop-only -- <absolute-worktree> <<'HARVEST_REPORT'
 <full report naming the unfinished state, retained work and next action>
 HARVEST_REPORT
 ```

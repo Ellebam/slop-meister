@@ -1,6 +1,6 @@
 # Board action buttons
 
-An action button lets one verified press on the [decision board](board.md) approve one exact action. This page owns the action contract between the [board skill](../src/skills/board/actions.md) and the board service.
+An action button lets one verified press on the [decision board](board.md) approve one exact action. This page owns the action contract between the [board skill](../assets/skills/board/actions.md) and the board service.
 
 A question can carry `actions` instead of `options` and `input`. These are one to three `{"kind", "target", "text"}` objects of the kinds `commit`, `push`, `merge`, `pr-update` and `pr-comment`. The store refuses other kinds, a `command` field, missing or extra target keys and malformed values. It builds one fixed command per action from the target, with every value quoted. A push runs the session's fixed deliver helper, which keeps its own checks and pushes HEAD without force to the branch recorded at launch. Both tool trees deliver that helper. Both commands fit only the session's primary worktree, where that helper lives, so a companion repository's commit or push gets a consent question with options instead. The skill's page owns the target keys and the session's steps.
 
@@ -9,7 +9,7 @@ A local board refuses a question with actions unless its `actions` setting is on
 | Kind | Command |
 |---|---|
 | `commit` | `git -C <directory> commit --message <text>` |
-| `push` | `python3 <directory>/.claude/skills/deliver/scripts/deliver.py --push-only --cwd <directory>` |
+| `push` | `slop deliver --push-only --cwd <directory>` |
 | `merge` | `gh pr merge <n> --repo <repository> --merge --match-head-commit <head>`, or `glab mr merge <n> --repo https://<repository> --sha <head> --auto-merge=false --yes` |
 | `pr-update` | `gh pr edit <n> --repo <repository> --title <title> --body-file <body_file>`, or `glab mr update <n> --repo https://<repository> --title <title> --description-file <body_file> --yes` |
 | `pr-comment` | `gh pr comment <n> --repo <repository> --body-file <body_file>`, or `glab mr note create <n> --repo https://<repository> --message <text>` |

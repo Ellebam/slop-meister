@@ -21,7 +21,7 @@ const OLD_NOTICE: &str = "~/.local/bin/slopmeister-prompt notice";
 const NOTICE: &str = "~/.local/bin/slop hook notice";
 const NOTICE_SECONDS: u32 = 300;
 
-// The renderer must still reproduce the recorded Python registrations.
+// Apply the interactive approval timeout only at installation.
 pub(super) fn claude(source: &Path) -> io::Result<Vec<u8>> {
     let bytes = read(source, false)?;
     let mut settings: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
@@ -339,7 +339,8 @@ fn registrations_preserve_others_and_their_trust() {
 
 #[test]
 fn notice_budget_changes_only_on_install() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
+    let stage = tempfile::tempdir().unwrap();
+    let root = crate::render::test_dist(&stage.path().canonicalize().unwrap());
     let source = root.join("claude/settings.json");
     let original = read(&source, false).unwrap();
     let raw: Value = serde_json::from_slice(&original).unwrap();

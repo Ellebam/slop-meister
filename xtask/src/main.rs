@@ -1,6 +1,5 @@
 mod install;
 mod mutate;
-mod record;
 mod vm;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -24,8 +23,7 @@ fn main() -> Result<()> {
         Some("mutate") => mutate::run(&args[1..]),
         Some("vm-gh-login") => vm::run(&args[1..]),
         Some("assets") => assets(),
-        Some("record") if args == ["record", "kickoff"] => record::kickoff(),
-        _ => Err("expected graph, assets, install, mutate, vm-gh-login or record kickoff".into()),
+        _ => Err("expected graph, assets, install, mutate or vm-gh-login".into()),
     }
 }
 
@@ -149,83 +147,6 @@ fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-// These instructions use the Rust CLI. Every other source still mirrors the legacy tree.
-const PORTED: &[&str] = &[
-    "assets/home/global.md",
-    "assets/home/orca/bots/bot.md",
-    "assets/home/orca/bots/dispatcher.md",
-    "assets/home/orca/bots/lead.md",
-    "assets/plots/code/plot.md",
-    "assets/plots/freeform/plot.md",
-    "assets/plots/inject/conventions.md",
-    "assets/plots/inject/local-qa-drive.md",
-    "assets/plots/inject/local-qa-gates.md",
-    "assets/plots/inject/project.md",
-    "assets/plots/inject/security-classes.md",
-    "assets/plots/inject/target.md",
-    "assets/plots/inject/test-guide-access.md",
-    "assets/plots/slopmeister/conventions.md",
-    "assets/plots/slopmeister/local-qa-drive.md",
-    "assets/plots/slopmeister/local-qa-gates.md",
-    "assets/plots/slopmeister/project.md",
-    "assets/plots/slopmeister/security-classes.md",
-    "assets/plots/slopmeister/tail.md",
-    "assets/plots/slopmeister/target.md",
-    "assets/plots/slopmeister/test-guide-access.md",
-    "assets/skills/bloom/SKILL.md",
-    "assets/skills/board/SKILL.md",
-    "assets/skills/browser-login/SKILL.md",
-    "assets/skills/browser-login/login.md",
-    "assets/skills/ci-rerun/SKILL.md",
-    "assets/skills/council/SKILL.md",
-    "assets/skills/cross-tool-review/SKILL.md",
-    "assets/skills/cross-tool-review/agy.md",
-    "assets/skills/deliver/SKILL.md",
-    "assets/skills/desktop/SKILL.md",
-    "assets/skills/dummy/SKILL.md",
-    "assets/skills/execute-plan/SKILL.md",
-    "assets/skills/glean/SKILL.md",
-    "assets/skills/glean/fact-review.md",
-    "assets/skills/glean/sessions.md",
-    "assets/skills/groom/SKILL.md",
-    "assets/skills/harvest/SKILL.md",
-    "assets/skills/implement/SKILL.md",
-    "assets/skills/local-qa/SKILL.md",
-    "assets/skills/merge/SKILL.md",
-    "assets/skills/merge/base.md",
-    "assets/skills/plot-session/SKILL.md",
-    "assets/skills/plot-session/communicate.md",
-    "assets/skills/plot-session/dispatcher.md",
-    "assets/skills/plot-session/hypergrowth.md",
-    "assets/skills/plot-session/manage.md",
-    "assets/skills/plot-session/recovery.md",
-    "assets/skills/plot-session/swarm-mode.md",
-    "assets/skills/prune/SKILL.md",
-    "assets/skills/rinse/SKILL.md",
-    "assets/skills/ripe/SKILL.md",
-    "assets/skills/slot/SKILL.md",
-    "assets/skills/sow/SKILL.md",
-    "assets/skills/test-guide/SKILL.md",
-    "assets/skills/vault-todos/SKILL.md",
-    "assets/skills/workstation/SKILL.md",
-    "assets/skills/workstation/plots-and-bots.md",
-];
-const RETIRED: &[&str] = &[
-    "src/skills/bloom/scripts/bloom.py",
-    "src/skills/board/scripts/board.py",
-    "src/skills/browser-login/scripts/authenticator.py",
-    "src/skills/browser-login/scripts/browser.py",
-    "src/skills/browser-login/scripts/input.cjs",
-    "src/skills/browser-login/scripts/own-tabs.cjs",
-    "src/skills/browser-login/scripts/posts.cjs",
-    "src/skills/ci-rerun/scripts/ci_rerun.py",
-    "src/skills/deliver/scripts/deliver.py",
-    "src/skills/plot-session/scripts/comm.py",
-    "src/skills/plot-session/scripts/context_redispatch.py",
-    "src/skills/plot-session/scripts/worker_status.py",
-    "src/skills/vault-todos/scripts/vault_todos.py",
-];
-
 fn legacy(line: &str) -> bool {
     let line = line.to_ascii_lowercase();
     if [
@@ -257,58 +178,50 @@ fn legacy(line: &str) -> bool {
 
 fn assets() -> Result<()> {
     let source = Command::new("git")
-        .args(["ls-files", "-z", "--", "src/skills", "plots"])
+        .args(["ls-files", "--stage", "-z", "--", "assets"])
         .output()?;
     if !source.status.success() || source.stdout.is_empty() {
-        return Err("cannot enumerate public sources".into());
+        return Err("cannot enumerate public assets".into());
     }
-    let mut copies = BTreeSet::new();
-    for dir in ["assets/skills", "assets/plots", "assets/home"] {
-        files(Path::new(dir), &mut copies)?;
-    }
-    let mut differences = 0;
-    for name in std::str::from_utf8(&source.stdout)?.split_terminator('\0') {
-        if RETIRED.contains(&name) {
-            continue;
-        }
+    let mut files_on_disk = BTreeSet::new();
+    files(Path::new("assets"), &mut files_on_disk)?;
+    for item in std::str::from_utf8(&source.stdout)?.split_terminator('\0') {
+        let (entry, name) = item.split_once('\t').ok_or("invalid asset entry")?;
         let path = Path::new(name);
-        let relative = name
-            .strip_prefix("src/")
-            .or_else(|| {
-                name.strip_prefix("plots/")
-                    .filter(|p| p.starts_with("home/"))
-            })
-            .unwrap_or(name);
-        let copy = Path::new("assets").join(relative);
-        let meta = fs::symlink_metadata(path)?;
-        if !copies.remove(&copy)
-            || !meta.is_file()
-            || meta.permissions().mode() & 0o111
-                != fs::metadata(&copy)?.permissions().mode() & 0o111
-            || !PORTED.contains(&copy.to_str().unwrap()) && fs::read(path)? != fs::read(&copy)?
+        if !files_on_disk.remove(path) || !entry.ends_with(" 0") {
+            return Err(format!("missing or unresolved asset {name}").into());
+        }
+        let executable = fs::symlink_metadata(path)?.permissions().mode() & 0o111 != 0;
+        let mode = if executable { "100755 " } else { "100644 " };
+        if !entry.starts_with(mode) {
+            return Err(format!("unexpected file type or mode for {name}").into());
+        }
+        if name.ends_with(".py")
+            || name.ends_with(".pyc")
+            || (executable
+                && fs::read_to_string(path)?
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+                    .any(|word| {
+                        matches!(word, "python" | "python3" | "uv") || word.starts_with("python3.")
+                    }))
         {
-            eprintln!("missing or changed {copy:?}");
-            differences += 1;
-        } else if name.ends_with(".md") {
-            for (i, line) in fs::read_to_string(&copy)?.lines().enumerate() {
+            return Err(format!("retired interpreter dependency in {name}").into());
+        }
+        if name.ends_with(".md") {
+            for (i, line) in fs::read_to_string(path)?.lines().enumerate() {
                 if legacy(line) {
-                    eprintln!(
-                        "{}:{}: legacy command, interpreter or script reference",
-                        copy.display(),
+                    return Err(format!(
+                        "{name}:{}: legacy command, interpreter or script reference",
                         i + 1
-                    );
-                    differences += 1;
+                    )
+                    .into());
                 }
             }
         }
     }
-    for path in copies {
-        eprintln!("extra {path:?}");
-        differences += 1;
+    if let Some(extra) = files_on_disk.first() {
+        return Err(format!("untracked asset {extra:?}").into());
     }
-    if differences != 0 {
-        return Err(format!("{differences} asset differences").into());
-    }
-    println!("public assets match");
+    println!("public assets verified");
     Ok(())
 }

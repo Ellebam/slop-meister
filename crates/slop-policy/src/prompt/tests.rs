@@ -1,4 +1,3 @@
-use std::process::Command as Process;
 fn legacy(home: &Path, workspace: &Path, id: &str, route: &str, terminal: &str, orca: &Path) {
     Request {
         home,
@@ -22,26 +21,16 @@ fn legacy_launch_sends_only_a_notice_to_the_selected_manager() {
     let session = "6f1c2c0e-8a43-4d37-9a51-3c0e1d2b7a10";
     let launch = home.join(".local/state/slopmeister/launch");
     let saved = launch.join(format!("{}.json", workspace_id(&ws)));
-    let script = r#"
-import sys
-from pathlib import Path
-sys.path.insert(0, ".")
-from slopmeister.session import launch_identity
-workspace = Path(sys.argv[1])
-launch_identity.write(workspace, (workspace.name, "claude", sys.argv[2]))
-"#;
-    let status = Process::new("python3")
-        .args(["-I", "-S", "-B", "-c", script])
-        .arg(&ws)
-        .arg(session)
-        .env_clear()
-        .env("PATH", env::var_os("PATH").unwrap())
-        .env("HOME", &home)
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .status()
-        .unwrap();
-    assert!(status.success());
-    assert!(saved.exists());
+    fs::create_dir_all(&launch).unwrap();
+    fs::set_permissions(&launch, fs::Permissions::from_mode(0o700)).unwrap();
+    slop_core::state::save(
+        &saved,
+        &json!({
+            "version":1,"state":"confirmed","workspace":ws,"task":"test-worker",
+            "tool":"claude","session_id":session
+        }),
+    )
+    .unwrap();
     let stub = home.join("orca");
     fs::write(
         &stub,
