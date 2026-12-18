@@ -1,5 +1,24 @@
 # Releases
 
+## Upgrading to 1.0.0
+
+Slopmeister now runs as a single Rust binary, `slop`. This release retires the public Python toolchain, including `bin/slopmeister` and `task tools`. To build from the reviewed `v1.0.0` checkout, run `cargo build --locked --release -p slop`. Check that `target/release/slop --version` prints `slop 1.0.0`.
+
+Installed standing bots can use masked tier-one `op run` lookups and configured `slop action` reads from their registered homes in Claude, Codex, agy and OpenCode. These features default to off. In your private `~/.config/slop/config.toml`, set `onepassword = true` under `[features]` for [1Password](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/1password-access.md) and add `service_actions = true` for [service reads](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/service-actions.md). Writes and tier-two requests also need `home_assistant = true`, a worker and approval.
+
+Sessions load shorter rules. `slop check` enforces [byte limits](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/budgets.md) on instructions. Each worker keeps the delivery checks selected at launch. [Proof receipts](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/testing-rust.md#prove-a-delivery) tie independent test results to the candidate under review. End reviews run alongside CI on the same commit. For live progress and time estimates in Ikarus, set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary. The collector runs `slop spine-timing` to read current and past session times.
+
+Follow the [build and verification guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/CONTRIBUTING.md#rust-candidate) to test a candidate. For pull requests from this repository, CI builds a static Linux x86-64 binary. In an isolated Linux environment, verify the reviewed test merge, then use the installer to check the digest and signed build attestation before switching. On an Apple silicon Mac, build the same revision locally. The Mac build has no workflow attestation.
+
+For a first Rust install on Linux or Mac, select the binary before installing hooks. Use a verified Linux binary or your local release build. If either link path below is already in use, stop and check the existing installation before making changes.
+
+1. Use the binary’s lowercase SHA-256 digest for `<digest>`. Copy the binary to `~/.local/share/slop/releases/<digest>/slop` in a new private directory and set its mode to `0755`.
+2. In `~/.local/share/slop`, create a symbolic link named `current` pointing to `releases/<digest>`. Create `~/.local/bin` if needed and link `slop` there to `../share/slop/current/slop`. Put `~/.local/bin` first on `PATH` and confirm that `slop --version` prints `slop 1.0.0`.
+
+On each workstation, run `slop render`, `slop render --check` and `task home:diff`. Follow [home install](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/home-install.md) to install only the entries you reviewed. Run `slop install drift` and `slop doctor`. Preview retired wrappers with `slop install clean`. Start fresh sessions and leave running sessions on their pinned versions.
+
+If you host the decision board, Grove or Ikarus, back up your data and configuration before switching services to `slop serve`. Follow the [Linux host guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/host/README.md) to test each service privately before restoring traffic. If a check fails, restore the previous verified release and its matching configuration.
+
 ## Upgrading to 0.17.0
 
 This release focuses on macOS setup and upgrade fixes across home install, doctor checks, Codex plugin hooks, bot names and worker launches.
@@ -74,23 +93,9 @@ Tests cover the local and remote board, the data routes, the Ikarus deploy refus
 
 A question was answered in Ikarus against a local board on one Linux machine, also while a Mac sent its sessions to that Ikarus over SSH. The Ikarus deploy to a real host and the Mac start at login were not checked. In `task test:live`, the smoke with two real sessions, the Claude session passed. The Codex session failed some runs on 0.11.0 and on this release alike, each time on a different part of the opening message format.
 
-## Upgrading to 0.11.0
-
-This release adds Hypergrowth, Swarm mode, the council and the Antigravity CLI (agy) as an optional third tool, and renders the Orca bot homes.
-
-Night mode is retired. A plot that still sets `target.night_mode` or `target.cheap_tier` no longer loads, and the message names the replacement. A bot holds the [Hypergrowth](https://github.com/Ellebam/slop-meister/blob/v0.11.0/src/skills/plot-session/hypergrowth.md) grant, and the plot key `[hypergrowth] acceptance` sets when it accepts work. [Swarm mode](https://github.com/Ellebam/slop-meister/blob/v0.11.0/src/skills/plot-session/swarm-mode.md) uses a light model tier only where a plot sets `target.light_tier = "on"`. The [council](https://github.com/Ellebam/slop-meister/blob/v0.11.0/src/skills/council/SKILL.md) grades one subject with each tool's default model.
-
-The bot examples moved from `examples/bots/` to job files in `plots/home/orca/bots/`, and render writes each bot's `SOUL.md` and settings, see [Orca bots](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/orca.md#bots). [agy](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/agy.md) runs as a worker only in a plot with `target.unattended = true`. As reviewer or council member it runs read-only in every plot and never spends paid AI credits.
-
-`bin/slopmeister quality` now also checks each commit since `origin/main`, the branch name and, with `--pr-text`, the pull request text. The vault adds [`adopt`](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/vault-version-control.md) for notes another host changed.
-
-Run `task home:diff`, then the common install command of the [home install guide](https://github.com/Ellebam/slop-meister/blob/v0.11.0/docs/home-install.md), and start fresh workers.
-
-Tests cover the agy launch refusals and its guard, the rendered bot homes, the council members and the branch range check. The bot mail route between two machines was checked. A real agy worker and a real Orca bot on a clean machine were not checked. `task test:live`, the smoke with two real sessions, passed for this release.
-
 ## Older releases
 
-Find 0.10.0 and earlier in [the previous release notes](https://github.com/Ellebam/slop-meister/blob/v0.14.0/docs/releases.md#upgrading-to-0100).
+Find 0.11.0 and earlier in [the previous release notes](https://github.com/Ellebam/slop-meister/blob/v0.17.0/docs/releases.md#upgrading-to-0110).
 
 ## Publishing
 
