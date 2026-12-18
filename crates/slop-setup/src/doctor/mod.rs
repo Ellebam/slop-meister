@@ -231,6 +231,18 @@ fn tools(home: &Path) -> io::Result<Vec<String>> {
     Ok(rows)
 }
 
+fn has_context(cellar: &Path) -> bool {
+    if cellar.read_dir().is_err() {
+        return false;
+    }
+    cellar.join("CONTEXT.md").is_file()
+        || cellar.join("fields").read_dir().is_ok_and(|fields| {
+            fields
+                .flatten()
+                .any(|field| field.path().join("CONTEXT.md").is_file())
+        })
+}
+
 pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<String> {
     let home = config::home()?;
     let paths = Paths::new(&home)?;
@@ -258,7 +270,7 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
         .or_else(|| config.get("paths.cellar")?.as_str())
         .unwrap_or_default();
     rows.push(
-        if Path::new(cellar).join("CONTEXT.md").is_file() {
+        if has_context(Path::new(cellar)) {
             "cellar: ok"
         } else {
             "cellar: problem, check paths.cellar"
@@ -295,6 +307,22 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
     );
     rows.extend(declared(&paths, modules));
     Ok(rows.join("\n"))
+}
+
+#[test]
+fn cellar_accepts_root_or_field_context() {
+    let temp = tempfile::tempdir().unwrap();
+    let cellar = temp.path().join("cellar");
+    assert!(!has_context(&cellar));
+    std::fs::create_dir(&cellar).unwrap();
+    assert!(!has_context(&cellar));
+    let field = cellar.join("fields/example");
+    std::fs::create_dir_all(&field).unwrap();
+    std::fs::write(cellar.join("fields/CONTEXT.md"), "# Index").unwrap();
+    assert!(!has_context(&cellar));
+    std::fs::write(field.join("CONTEXT.md"), "# Example").unwrap();
+    assert!(has_context(&cellar));
+    assert!(has_context(&field));
 }
 
 #[test]
