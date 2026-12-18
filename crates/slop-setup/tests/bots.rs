@@ -16,7 +16,7 @@ fn declared_approval_guards_reach_shared_and_named_bot_templates() {
     fs::write(demo.join("plot.md"), "Demo").unwrap();
     fs::write(
         demo.join("plot.toml"),
-        "[target]\nservice_actions=['demo-read']",
+        "[target]\nservice_actions=['jira-read','jira-read']",
     )
     .unwrap();
     fs::create_dir_all(root.join("src/claude")).unwrap();
@@ -31,6 +31,17 @@ fn declared_approval_guards_reach_shared_and_named_bot_templates() {
         serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()
     };
     let before = templates.map(settings);
+    for template in &before {
+        let allows = template["permissions"]["allow"].as_array().unwrap();
+        assert_eq!(
+            allows
+                .iter()
+                .filter(|rule| *rule == "Bash(slop action jira-read *)")
+                .count(),
+            1
+        );
+        assert!(!template.to_string().contains("entry.py"));
+    }
     let guards = r#"
 [[command]]
 prefixes = ["* bot item set --ask*", "* bot item set * --ask*"]

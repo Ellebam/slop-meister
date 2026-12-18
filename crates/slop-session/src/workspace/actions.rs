@@ -1,7 +1,8 @@
 use super::payload::Files;
 use serde_json::{Value, json};
+#[cfg(test)]
 use slop_core::api::state;
-use std::{os::unix::fs::MetadataExt, path::Path};
+use std::path::Path;
 
 #[test]
 fn action_config_binds_each_client_and_readonly_mode() {
@@ -63,53 +64,8 @@ pub(super) fn apply(
             })
             .ok_or("unsupported service action")?;
         let source = action.replace("-write", "-read");
-        let path = home
-            .join(".config/slopmeister/access")
-            .join(plot)
-            .join(format!("{source}.json"));
-        if path.canonicalize().ok().as_deref() != Some(path.as_path())
-            || !path.symlink_metadata().is_ok_and(|m| {
-                m.is_file()
-                    && m.uid() == rustix::process::getuid().as_raw()
-                    && m.mode() & 0o7777 == 0o600
-                    && m.len() <= 16384
-                    && m.nlink() == 1
-            })
-        {
-            return Err("missing or unsafe service profile".into());
-        }
-        let mut profile: Value = state::load(&path).map_err(|_| "invalid service profile")?;
-        if profile["action"] != source
-            || profile["plot"] != plot
-            || profile.as_object().is_none_or(|obj| {
-                obj.iter().any(|(k, v)| {
-                    !matches!(
-                        k.as_str(),
-                        "plot"
-                            | "action"
-                            | "vault_name"
-                            | "vault_id"
-                            | "account_id"
-                            | "token_file"
-                            | "key_ref"
-                            | "issuer_ref"
-                            | "key_id_ref"
-                            | "app_id"
-                            | "origin"
-                            | "pat_ref"
-                            | "expected_user"
-                            | "certificate_document"
-                            | "password_ref"
-                            | "server_ca"
-                            | "backlog_jql"
-                    ) || !v.as_str().is_some_and(|v| {
-                        !v.is_empty() && (!k.ends_with("_ref") || v.starts_with("op://"))
-                    })
-                })
-            })
-        {
-            return Err("invalid or foreign service profile".into());
-        }
+        let mut profile = slop_core::api::validate::service_profile(home, plot, &source)?
+            .ok_or("missing or unsafe service profile")?;
         let write = action.ends_with("-write");
         if write {
             profile["action"] = value.clone();
@@ -119,7 +75,12 @@ pub(super) fn apply(
             servers[&name] = json!({"command":binary,"args":args});
             codex.push_str(&format!("\n[mcp_servers.{name}]\ncommand={}\nargs={args}\nrequired=true\ntool_timeout_sec=960\n",json!(binary)));
         }
-        for tool in ["claude", "codex"] {
+        let tools: &[&str] = if write {
+            &["claude", "codex"]
+        } else {
+            &["claude", "codex", "agy", "opencode"]
+        };
+        for &tool in tools {
             if write {
                 let policy: toml::Table =
                     source_rules.parse().map_err(|_| "invalid service policy")?;

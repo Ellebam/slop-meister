@@ -224,7 +224,8 @@ fn migrate_and_restore() {
     let rules = fs::read_to_string(home.join(RULES)).unwrap();
     assert!(rules.as_bytes().starts_with(ORIGINALS[4].1));
     assert!(rules.contains("decision=\"forbidden\""));
-    assert!(!rules.contains("decision=\"allow\""));
+    assert!(rules.contains(r#"pattern=["op", "run"], decision="allow""#));
+    assert!(!rules.contains(r#"pattern=["gh", "pr", "view"]"#));
     assert_eq!(install(&sandbox, &["--diff"]).trim(), "no changes");
     assert_eq!(install(&sandbox, &[]).trim(), "no changes");
     for (path, data) in ORIGINALS {
@@ -356,3 +357,6 @@ prefix_rule(pattern=["other"], decision="forbidden", justification="deny")
 
 #[path = "install/preferences.rs"]
 mod preferences;
+
+#[path = "install/bot_actions.rs"]
+mod bot_actions;

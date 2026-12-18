@@ -247,17 +247,27 @@ fn empty_home_matches_shipped_jobs_and_settings() {
             fs::read(dir.join("SOUL.md")).unwrap(),
             fs::read(dist.join(format!("orca/bots/{name}/SOUL.md"))).unwrap()
         );
-        let template = if name == "lead" {
-            "lead/settings.json.tmpl"
-        } else {
-            "bot-settings.json.tmpl"
-        };
-        let expected = fs::read_to_string(dist.join("claude/bots").join(template))
-            .unwrap()
-            .replace("$HOME", home.to_str().unwrap());
+        let mut expected: serde_json::Value = serde_json::from_slice(
+            &fs::read(dist.join("claude/bots/bot-settings.json.tmpl")).unwrap(),
+        )
+        .unwrap();
+        let deny = expected["permissions"]["deny"].as_array_mut().unwrap();
+        for folder in [".claude/service-actions", ".slop"] {
+            deny.push(serde_json::json!(format!(
+                "Edit(/$HOME/.orca/bots/{name}/{folder}/**)"
+            )));
+        }
         assert_eq!(
-            fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
-            expected
+            serde_json::from_slice::<serde_json::Value>(
+                &fs::read(dir.join(".claude/settings.json")).unwrap()
+            )
+            .unwrap(),
+            serde_json::from_str::<serde_json::Value>(
+                &expected
+                    .to_string()
+                    .replace("$HOME", home.to_str().unwrap())
+            )
+            .unwrap()
         );
         assert!(dir.join("skills/plot-session/SKILL.md").is_file());
     }
@@ -302,7 +312,7 @@ job="rules.md"
     atomic(&overlay.join("rules.md"), b"rules", None).unwrap();
     atomic(
         &overlay.join("plots/shop/plot.toml"),
-        b"[target]\nservice_actions=['shop-read']",
+        b"[target]\nservice_actions=['jira-read']",
         None,
     )
     .unwrap();

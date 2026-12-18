@@ -2,7 +2,7 @@ use crate::{install::parents, quality::read, render::safe_name};
 use serde::Deserialize;
 use slop_core::{hosts, paths::Paths};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Component, Path, PathBuf},
 };
@@ -21,6 +21,8 @@ pub(crate) struct Manifest {
     pub rules: String,
     #[serde(skip)]
     pub path: PathBuf,
+    #[serde(skip)]
+    pub digest: String,
 }
 
 #[derive(Deserialize)]
@@ -40,7 +42,7 @@ pub(crate) struct Bot {
     #[serde(skip)]
     pub soul: String,
     #[serde(skip)]
-    pub actions: Vec<String>,
+    pub actions: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
@@ -150,7 +152,7 @@ pub(crate) fn parse(
             && !root.join("plots/home/orca/bots").try_exists()?
             && !overlay.join(path).try_exists()?
         {
-            return Ok(include_str!("../../../../plots/home/orca/bots/bot.md").to_string());
+            return Ok(include_str!("../../../../assets/home/orca/bots/bot.md").to_string());
         }
         resolve(overlay, root, path)
             .ok()
@@ -219,10 +221,10 @@ pub(crate) fn parse(
                         .filter(|s| safe_name(s))
                         .ok_or_else(missing)?;
                     if !id.ends_with("-write") {
-                        if bot.actions.iter().any(|a| a == id) {
-                            return Err(error(plot.span().start, "duplicate read action"));
-                        }
-                        bot.actions.push(id.into());
+                        bot.actions
+                            .entry(id.into())
+                            .or_default()
+                            .insert(plot.get_ref().clone());
                     }
                 }
             }
@@ -255,5 +257,6 @@ pub(crate) fn parse(
         bot.soul = format!("{body}\n{shared}");
     }
     manifest.path = manifest_path;
+    manifest.digest = slop_core::api::hex::sha256(text);
     Ok(manifest)
 }

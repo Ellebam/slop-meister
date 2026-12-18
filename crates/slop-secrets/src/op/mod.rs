@@ -1,3 +1,4 @@
+pub(crate) mod bot;
 use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[
@@ -126,7 +127,7 @@ pub(crate) fn approval_for(r: Request<'_>) -> Result<()> {
     }
     approval::approve(r, || false)
 }
-fn resolve(args: &[String]) -> Result<u8> {
+fn resolve(args: &[String], bot: bool) -> Result<u8> {
     let desktop = env::var(ROUTE).as_deref() == Ok("desktop");
     let (files, child) = if desktop {
         let split = args.iter().position(|a| a == "--").unwrap_or(args.len());
@@ -176,6 +177,14 @@ fn resolve(args: &[String]) -> Result<u8> {
         env::var_os(key)
     };
     let root = private_root(original("XDG_RUNTIME_DIR").as_deref())?;
+    if bot
+        && root
+            .canonicalize()
+            .map_err(|_| BAD_ROOT)?
+            .starts_with(env::current_dir().map_err(|_| BAD_ROOT)?)
+    {
+        return Err(BAD_ROOT);
+    }
     let mut cmd = provider(&root)?;
     cmd.arg("run");
     if desktop {
@@ -196,9 +205,14 @@ fn resolve(args: &[String]) -> Result<u8> {
                 literals: &input.literals,
             })?;
         }
-        cmd.envs(&input.values)
-            .env(TOKEN, tier::token(selected)?)
-            .env(INSIDE, "1");
+        cmd.envs(&input.values);
+        if bot {
+            cmd.env("OP_BIOMETRIC_UNLOCK_ENABLED", "false");
+            #[cfg(target_os = "macos")]
+            cmd.env("HOME", "/var/empty")
+                .env("XDG_CONFIG_HOME", tier::home()?.join(".config"));
+        }
+        cmd.env(TOKEN, tier::token(selected)?).env(INSIDE, "1");
     }
     cmd.args([
         "--",
@@ -216,6 +230,10 @@ fn resolve(args: &[String]) -> Result<u8> {
             assignment.push(value);
             cmd.arg(assignment);
         }
+    }
+    #[cfg(target_os = "macos")]
+    if bot {
+        cmd.arg(format!("HOME={}", tier::home()?.display()));
     }
     cmd.args(child);
     exec(cmd)
@@ -257,7 +275,9 @@ fn choose(name: &str, mut args: &[String]) -> Result<u8> {
     exec(cmd)
 }
 fn dispatch(args: &[OsString]) -> Result<u8> {
-    if env::var(MARK).as_deref() != Ok("1") {
+    let marked = env::var(MARK).as_deref() == Ok("1");
+    let bot = !marked && bot::installed()?.is_some();
+    if !marked && !bot {
         if args.first().is_some_and(|s| s == "tier-two") {
             return Err("this unmarked shell cannot use launcher identity");
         }
@@ -275,8 +295,11 @@ fn dispatch(args: &[OsString]) -> Result<u8> {
     let Some((name, rest)) = args.split_first() else {
         return Err("missing command");
     };
+    if bot && (name != "run" || env::var_os(ROUTE).is_some()) {
+        return Err(DENIED);
+    }
     match name.as_str() {
-        "run" => resolve(rest),
+        "run" => resolve(rest, bot),
         "desktop" | "tier-two" => choose(name, rest),
         "metadata" => metadata::run(rest),
         _ => {

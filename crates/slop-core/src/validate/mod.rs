@@ -82,6 +82,71 @@ pub fn is_iso_date(s: &str) -> bool {
     (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
+/// Load a machine profile without resolving any credential references.
+pub fn service_profile(
+    home: &std::path::Path,
+    plot: &str,
+    source: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    use crate::state;
+    use serde_json::Value;
+    use std::os::unix::fs::MetadataExt;
+    if !matches!(source, "jira-read" | "confluence-read" | "asc-read") || !is_word(plot, 255) {
+        return Err("unsupported service profile".into());
+    }
+    let path = home
+        .join(".config/slopmeister/access")
+        .join(plot)
+        .join(format!("{source}.json"));
+    if matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+        return Ok(None);
+    }
+    if path.canonicalize().ok().as_deref() != Some(path.as_path())
+        || !path.symlink_metadata().is_ok_and(|m| {
+            m.is_file()
+                && m.uid() == rustix::process::getuid().as_raw()
+                && m.mode() & 0o7777 == 0o600
+                && m.len() <= 16384
+                && m.nlink() == 1
+        })
+    {
+        return Err("missing or unsafe service profile".into());
+    }
+    let profile: Value = state::load(&path).map_err(|_| "invalid service profile")?;
+    if profile["action"] != source
+        || profile["plot"] != plot
+        || profile.as_object().is_none_or(|obj| {
+            obj.iter().any(|(k, v)| {
+                !matches!(
+                    k.as_str(),
+                    "plot"
+                        | "action"
+                        | "vault_name"
+                        | "vault_id"
+                        | "account_id"
+                        | "token_file"
+                        | "key_ref"
+                        | "issuer_ref"
+                        | "key_id_ref"
+                        | "app_id"
+                        | "origin"
+                        | "pat_ref"
+                        | "expected_user"
+                        | "certificate_document"
+                        | "password_ref"
+                        | "server_ca"
+                        | "backlog_jql"
+                ) || !v.as_str().is_some_and(|v| {
+                    !v.is_empty() && (!k.ends_with("_ref") || v.starts_with("op://"))
+                })
+            })
+        })
+    {
+        return Err("invalid or foreign service profile".into());
+    }
+    Ok(Some(profile))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

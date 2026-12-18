@@ -3,15 +3,15 @@ use slop_core::Command;
 pub const COMMANDS: &[Command] = &[
     Command {
         path: &["action", "jira-read"],
-        flags: &[],
+        flags: &[("plot", 1)],
     },
     Command {
         path: &["action", "confluence-read"],
-        flags: &[],
+        flags: &[("plot", 1)],
     },
     Command {
         path: &["action", "asc-read"],
-        flags: &[],
+        flags: &[("plot", 1)],
     },
 ];
 

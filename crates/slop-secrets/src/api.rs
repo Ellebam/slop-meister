@@ -33,7 +33,7 @@ fn action_run(action: &str, argv: &[OsString]) -> crate::tier::Result<u8> {
         }
         return native::serve(action);
     }
-    let data = profile::load(action)?;
+    let (data, argv) = profile::load_read(action, argv)?;
     let args = argv
         .iter()
         .map(|a| {

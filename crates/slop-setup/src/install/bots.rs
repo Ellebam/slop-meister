@@ -116,9 +116,36 @@ impl<'a> Roster<'a> {
                 }
             }
         }
+        let release = if self.managed.is_empty() {
+            None
+        } else {
+            Some(slop_core::api::release::Digest::of(
+                &std::env::current_exe()?,
+            )?)
+        };
         for bot in &self.homes {
             let name = bot.file_name().unwrap();
             if let (Some(m), Some(spec)) = (manifest, self.managed.get(bot)) {
+                let record: Value = serde_json::from_slice(&read(&bot.join("bot.json"), false)?)?;
+                let mut actions = BTreeMap::new();
+                for (action, plots) in &spec.actions {
+                    let mut profiles = BTreeMap::new();
+                    for plot in plots {
+                        // Keep missing accounts in the selection so a shared action stays ambiguous.
+                        let data = slop_core::api::validate::service_profile(home, plot, action)
+                            .map_err(io::Error::other)?;
+                        profiles.insert(plot, data);
+                    }
+                    actions.insert(action, profiles);
+                }
+                let profile = serde_json::json!({
+                    "actions": actions, "manifest":m.digest,
+                    "id": record["id"], "name":spec.name.get_ref(), "host": spec.host,
+                    "tool":spec.tool, "release":release,
+                });
+                let path = bot.join(".slop/bot.json");
+                generated.insert(path.clone(), serde_json::to_vec(&profile)?);
+                files.push((m.path.clone(), path));
                 let path = bot.join("SOUL.md");
                 generated.insert(path.clone(), spec.soul.as_bytes().to_vec());
                 files.push((m.path.clone(), path));
@@ -129,7 +156,6 @@ impl<'a> Roster<'a> {
                         &read(&src, false)?,
                         name.to_str()
                             .ok_or_else(|| io::Error::other("invalid folder name"))?,
-                        &spec.actions,
                     )?;
                     let path = bot.join(".claude/settings.json");
                     generated.insert(path.clone(), expand_home(home, &settings)?);

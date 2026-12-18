@@ -186,11 +186,18 @@ job = "job.md"
         cli('install','--diff')
         cli('install')
         assert (home/'.codex/AGENTS.md').read_bytes() == (dist/'codex/AGENTS.md').read_bytes()
-        # Home gets the overlay denials. Launched sessions get the full policy below.
-        denials = b''.join(line for line in (dist/rules).read_bytes().splitlines(keepends=True)
-                           if b'], decision="forbidden",' in line)
-        assert b'"fixture", "blocked"' in denials
-        assert (home/'.codex/rules/permissions.rules').read_bytes() == denials
+        # Home gets every denial and just the lookup grants. Sessions get the full policy.
+        installed = (home/'.codex/rules/permissions.rules').read_bytes().splitlines()
+        denials = [line for line in (dist/rules).read_bytes().splitlines()
+                   if b'], decision="forbidden",' in line]
+        assert any(b'"fixture", "blocked"' in line for line in denials)
+        assert [line for line in installed if line not in denials] == [
+            line for line in (dist/rules).read_bytes().splitlines()
+            if line.startswith((b'prefix_rule(pattern=["slop", "action",',
+                                b'prefix_rule(pattern=["az",',
+                                b'prefix_rule(pattern=["op", "run"]'))
+            and b'], decision="allow",' in line]
+        assert [line for line in installed if line in denials] == denials
         assert (bot/'SOUL.md').read_bytes() == (dist/'orca/bots/Example/SOUL.md').read_bytes()
         assert (bot/'skills/sample').resolve() == skill.parent.resolve()
         assert (stage/'src/permissions.toml').read_bytes() == Path('src/permissions.toml').read_bytes()
