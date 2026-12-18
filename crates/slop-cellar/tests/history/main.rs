@@ -106,58 +106,43 @@ impl Home {
     }
 }
 #[test]
-fn python_history_and_literal_names() {
+fn history_preserves_literal_names_and_unrelated_index_entries() {
     let a = Home::new();
-    let b = Home::new();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let python = |args: &[&str]| {
-        checked(
-            b.tool("sh")
-                .args(["-c", r#"umask 002; exec python3 "$@""#, "python3"])
-                .current_dir(&source)
-                .env("SLOPMEISTER_VAULT", b.root())
-                .env("VAULT_GIT_DIR", b.dir())
-                .env("VAULTGIT", source.join("plots/vault/bin/vaultgit"))
-                .env("SLOPMEISTER_VAULT_LOCKED", "1")
-                .args(["-B", "-m", "slopmeister.vault.runtime"])
-                .args(args)
-                .output()
-                .unwrap(),
-        )
-    };
-    for h in [&a, &b] {
-        fs::create_dir_all(h.root().join("_system")).unwrap();
-        h.note("_system/start.md", "hello");
-    }
+    fs::create_dir_all(a.root().join("_system")).unwrap();
+    fs::create_dir_all(a.root().join(".obsidian/plugins")).unwrap();
+    a.note("_system/start.md", "hello");
+    a.note(".obsidian/plugins/example", "untrusted");
+    a.note(".obsidian/workspace.json", "volatile");
+    a.note(".DS_Store", "ignore");
     a.run(&["init"]);
-    python(&["init"]);
     assert_eq!(
-        fs::read(a.dir().join("info/exclude")).unwrap(),
-        fs::read(b.dir().join("info/exclude")).unwrap()
+        a.git(&["ls-tree", "-r", "--name-only", "HEAD"]),
+        "_system/start.md"
     );
-    assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
-    for h in [&a, &b] {
-        h.note("other", "index");
-        h.git(&["add", "other"]);
-        h.note("other", "local");
-        h.note("*.md", "exact");
-        h.note("unrelated.md", "ignore");
-    }
+    assert_eq!(a.git(&["show", "HEAD:_system/start.md"]), "hello");
+    a.note("other", "index");
+    a.git(&["add", "other"]);
+    a.note("other", "local");
+    a.note("*.md", "exact");
+    a.note("unrelated.md", "ignore");
     a.expect(&["commit", "Save note", "*.md"], 2);
     a.expect(&["commit", "Bad", "--", "../file"], 2);
     a.expect(&["commit", "Bad", "--", "_system"], 2);
     let args = ["commit", "Save note", "--", "*.md"];
     a.run(&args);
-    python(&args);
-    assert_eq!(a.git(&["rev-parse", "HEAD"]), b.git(&["rev-parse", "HEAD"]));
+    assert_eq!(a.git(&["show", "HEAD:*.md"]), "exact");
+    assert_eq!(a.git(&["log", "-1", "--format=%s"]), "Save note");
     assert_eq!(a.git(&["show", ":other"]), "index");
     assert_eq!(
         a.git(&["status", "--porcelain"]),
         "AM other\n?? unrelated.md"
     );
+}
+
+#[test]
+fn shared_repository_requires_safe_permissions_before_commit() {
+    let b = Home::new();
+    b.run(&["init"]);
     let mode = |value| fs::set_permissions(b.dir(), fs::Permissions::from_mode(value)).unwrap();
     mode(0o775);
     b.note("next", "shared");
@@ -177,23 +162,7 @@ fn shared_lease_and_recovery() {
     let path = a.dir().join("slopmeister-coordination/commit.lock");
     assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     let guard = slop_cellar::api::acquire(&a.dir()).unwrap();
-    let busy = a
-        .tool("python3")
-        .arg("../../plots/vault/bin/vault-lock.py")
-        .arg("--git-dir")
-        .arg(a.dir())
-        .args(["--kind", "manual", "--", "slopmeister-vault"])
-        .output()
-        .unwrap();
-    assert_eq!(busy.status.code(), Some(75), "{busy:?}");
-    drop(guard);
-    let mut python = a.tool("python3").args(["-c", "import fcntl,sys; f=open(sys.argv[1]); fcntl.flock(f,fcntl.LOCK_EX); print('ready',flush=True); sys.stdin.read()"]).arg(&path).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
-    let mut ready = String::new();
-    use std::io::BufRead;
-    std::io::BufReader::new(python.stdout.take().unwrap())
-        .read_line(&mut ready)
-        .unwrap();
-    assert_eq!(ready, "ready\n");
+    a.expect(&["sweep"], 75);
     a.note("test.md", "new");
     checked(
         a.call(&["commit", "test", "--", "test.md"], 75)
@@ -203,7 +172,7 @@ fn shared_lease_and_recovery() {
     );
     assert!(a.run(&["sweep", "--kind", "scheduled"]).contains("busy"));
     assert_eq!(a.git(&["show", "HEAD:test.md"]), "original");
-    assert!(python.wait().unwrap().success());
+    drop(guard);
     a.run(&["sweep"]);
     let bundle = a.dir().parent().unwrap().join("vault-history.bundle");
     let b = Home::new();

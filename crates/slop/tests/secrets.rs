@@ -53,12 +53,11 @@ fn tier_two_requires_a_reason_and_a_command() {
 }
 
 #[test]
-fn installed_alias_matches_python_with_recorded_provider_and_approval() {
+fn installed_alias_checks_provider_and_approval() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let status = Command::new("python3")
+    let status = Command::new("node")
         .current_dir(root)
-        .arg("-I")
-        .arg("fixtures/secrets/op.py")
+        .arg("fixtures/secrets/op.mjs")
         .arg(env!("CARGO_BIN_EXE_slop"))
         .status()
         .unwrap();

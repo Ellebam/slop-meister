@@ -106,10 +106,57 @@ fn stage_inputs(root: &Path, files: &Tree) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn staged(root: &Path) -> io::Result<Tree> {
-    // A public checkout owns its tracked dist. Only a separate private stage
-    // may contain material from the host overlay.
+#[cfg(test)]
+pub(super) fn unpack(root: &Path) -> io::Result<()> {
+    for &(name, bytes, mode) in PUBLIC {
+        write(root, Path::new(name), bytes, mode)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn public(root: &Path) -> bool {
+    root.join("assets/permissions.toml").is_file()
+        && !root.join("models.toml").is_file()
+        && !root.join("permissions.toml").is_file()
+}
+
+pub(crate) fn source(root: &Path, name: &Path) -> PathBuf {
+    if public(root) {
+        let assets = root.join("assets");
+        if let Ok(path) = name.strip_prefix("plots/home") {
+            return assets.join("home").join(path);
+        }
+        return assets.join(name.strip_prefix("src").unwrap_or(name));
+    }
+    root.join(name)
+}
+
+pub(crate) fn staged(root: &Path) -> io::Result<Tree> {
     let root = root.canonicalize()?;
+    // Only the private stage below may read host overlays.
+    if public(&root) {
+        let stage = tempfile::tempdir()?;
+        for name in ["src/skills", "plots", "plots/home"] {
+            let dir = source(&root, Path::new(name));
+            crate::install::parents(&dir, false)?;
+            let mut rows = Tree::new();
+            read_tree(&dir, &dir, &mut rows)?;
+            for (file, (bytes, mode)) in rows {
+                write(stage.path(), &Path::new(name).join(file), &bytes, mode)?;
+            }
+        }
+        for name in ["src/permissions.toml", "src/claude/settings.json"] {
+            let file = source(&root, Path::new(name));
+            crate::install::parents(file.parent().unwrap(), false)?;
+            write(
+                stage.path(),
+                Path::new(name),
+                &crate::quality::read(&file, false)?,
+                0o600,
+            )?;
+        }
+        return render(stage.path(), None);
+    }
     if !root.join("src/permissions.toml").try_exists()? {
         return render(&root, None);
     }

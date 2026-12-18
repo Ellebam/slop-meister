@@ -1,0 +1,179 @@
+use super::*;
+
+fn send(ws: Option<&Path>, params: &str, code: i32, count: usize) -> Value {
+    let w = World::new();
+    let config = w.home.join(".slopmeister-config");
+    fs::create_dir(&config).unwrap();
+    slop_core::state::save(
+        &config.join("state.json"),
+        &json!({"manager_run":"paired:bot:Demo"}),
+    )
+    .unwrap();
+    let mut args = params.split_whitespace();
+    let mut cmd = w.slop(&["mail", args.next().unwrap(), "--workspace"]);
+    cmd.arg(ws.unwrap_or(&w.home))
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "Demo")
+        .env("ORCA_TERMINAL_HANDLE", "term_test")
+        .env("ORCA_ENVIRONMENT", "wrong");
+    if params.contains("--body-file") {
+        let path = w.home.join("input");
+        fs::write(&path, "ping").unwrap();
+        cmd.stdin(fs::File::open(path).unwrap());
+    }
+    if params.contains("--check-leak") {
+        let path = w.home.join("patterns");
+        fs::write(&path, "SYNTHETIC_99").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        cmd.env("SLOPMEISTER_PRIVATE_PATTERNS", path);
+    }
+    let receipt = result(&mut cmd, code);
+    let calls = fs::read_to_string(w.home.join("calls")).unwrap_or_default();
+    assert_eq!(calls.lines().count(), count, "{calls} {receipt}");
+    if count > 0 {
+        assert!(
+            calls.contains("orchestration send ") && calls.contains("--body-file -"),
+            "{calls}"
+        );
+        if params.contains("test") && !params.starts_with("bot-clear") {
+            assert!(
+                calls.contains("--subject test ") && calls.contains("\tping\n"),
+                "{calls}"
+            );
+        }
+        if params.contains("req_1") {
+            assert!(calls.contains("req_1"), "{calls}");
+        }
+        if params.contains("--body-file") {
+            assert!(
+                calls.contains("bot:Demo") && calls.contains("paired"),
+                "{calls}"
+            );
+        }
+    } else {
+        assert!(receipt["error"].as_str().unwrap().contains(
+            if receipt["checks"]["head_match"] == true {
+                "git status"
+            } else {
+                "--head"
+            }
+        ));
+    }
+    receipt
+}
+
+#[test]
+fn routes_retries_and_uncertain_sends() {
+    assert_eq!(
+        send(
+            None,
+            "send --to bot:Demo --subject test --body ping --wait-ms 0",
+            0,
+            1
+        )["sent"],
+        true
+    );
+    assert_eq!(
+        send(None, "send --subject test --body-file - --wait-ms 1", 0, 3)["received"][0]["body"],
+        "response"
+    );
+    assert_eq!(
+        send(
+            None,
+            "send --to run:run_other --subject uncertain --body ping",
+            1,
+            2
+        )["sent"],
+        "unknown"
+    );
+    send(
+        None,
+        "send --to paired:term_demo --retry-request req_1 --subject test --body ping --wait-ms 0",
+        0,
+        1,
+    );
+    send(
+        None,
+        "bot-reply --host paired --to term_demo --subject test --body ping",
+        0,
+        1,
+    );
+    send(
+        None,
+        "bot-clear-push --host local --to term_demo --head deadbee --subject test --body deadbee",
+        1,
+        0,
+    );
+}
+
+#[test]
+fn clearance_requires_a_matching_clean_head() {
+    let w = World::new();
+    let repo = w.home.join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = w
+            .command("git")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "user.name=Demo",
+                "-c",
+                "user.email=demo@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "--quiet"]);
+    let file = repo.join("tracked");
+    fs::write(&file, "first").unwrap();
+    git(&["add", "tracked"]);
+    git(&["commit", "-m", "Add tracked file"]);
+    let gate = |sha: String| {
+        format!(
+            "bot-clear-push --host local --to term_demo --head {sha} --base {sha} --subject test --body {sha}"
+        )
+    };
+    let request = gate(git(&["rev-parse", "HEAD"]));
+    assert_eq!(send(Some(&repo), &request, 0, 1)["cleared"], true);
+    fs::write(file, "second").unwrap();
+    assert_eq!(
+        send(Some(&repo), &request, 1, 0)["checks"]["clean_tree"],
+        false
+    );
+    git(&["commit", "-am", "Change tracked file"]);
+    assert_eq!(
+        send(Some(&repo), &request, 1, 0)["checks"]["head_match"],
+        false
+    );
+    git(&[
+        "init",
+        "--quiet",
+        "--object-format=sha256",
+        "-b",
+        "trunk",
+        "app",
+    ]);
+    git(&["-C", "app", "commit", "--allow-empty", "-qm", "Start"]);
+    git(&[
+        "-C",
+        "app",
+        "update-ref",
+        "refs/remotes/origin/trunk",
+        "HEAD",
+    ]);
+    git(&[
+        "-C",
+        "app",
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/trunk",
+    ]);
+    let request = gate(git(&["-C", "app", "rev-parse", "HEAD"])) + " --check-leak";
+    let receipt = send(Some(&repo.join("app")), &request, 0, 1);
+    assert_eq!(receipt["cleared"], true);
+    assert_eq!(receipt["checks"]["leak_scan"], true);
+}

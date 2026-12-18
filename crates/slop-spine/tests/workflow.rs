@@ -300,25 +300,5 @@ fn disabled_review_and_candidate_drift() {
     w.git(&["restore", "change"]);
     assert_eq!(w.slop(DELIVER)["end_review"], "disabled");
 }
-#[test]
-fn generated_roles_agree_on_refusals_and_project_access() {
-    for text in [
-        include_str!("../../../dist/claude/CLAUDE.md"),
-        include_str!("../../../dist/codex/AGENTS.md"),
-        include_str!("../../../dist/orca/bots/lead/SOUL.md"),
-        include_str!("../../../dist/orca/bots/dispatcher/SOUL.md"),
-    ] {
-        for rule in [
-            "Code gates come first, then hard limits, direct operator orders and other rules, including delegation",
-            "A project permission needs a direct order but does not change account security",
-            "stop and give the exact manual step once",
-            "Never retry it, delegate it or take it over",
-            "request approval and wait",
-            "Diagnose other errors, take the smallest safe fix and retry",
-        ] {
-            assert!(text.contains(rule), "{rule}");
-        }
-    }
-}
 mod checks;
 mod signing;

@@ -17,7 +17,7 @@ Suppose a shop lists four products, and you want a search box that filters the l
 
 On a new macOS or Ubuntu machine, finish [Get started](../README.md#get-started) first so your workstation and [Orca bots](orca.md#bots) are ready.
 
-Open your project's manager bot in Orca (for example `bot:Lead`, adapted from [`plots/home/orca/bots/lead.md`](../plots/home/orca/bots/lead.md)) and ask what work is open. Then tell the bot which issue to start and which tool should build it:
+Open your project's manager bot in Orca (for example `bot:Lead`, adapted from [`assets/home/orca/bots/lead.md`](../assets/home/orca/bots/lead.md)) and ask what work is open. Then tell the bot which issue to start and which tool should build it:
 
 > "Launch the search-box issue with Claude." (Or pick Codex, or `agy` if the plot enables `target.unattended = true`.)
 
@@ -25,7 +25,7 @@ The bot reads the issue, writes a short **kickoff** brief with a checkable `Goal
 
 [![Illustration of choosing the search task, opening a workspace and receiving a plan for approval.](../assets/launch-animation.gif)](../assets/launch-animation.gif)
 
-The worker opens in its own Orca terminal and dedicated Git worktree. The launcher prints `plot-session: delivered` with the workspace path, session ID, and delivery evidence, then adds the `agent:claimed` label to the GitHub issue. [Issue ownership](issue-claims.md) covers claims, and the [launcher skill](../src/skills/plot-session/SKILL.md) covers launch options and recovery.
+The worker opens in its own Orca terminal and dedicated Git worktree. The launcher prints `plot-session: delivered` with the workspace path, session ID, and delivery evidence, then adds the `agent:claimed` label to the GitHub issue. [Issue ownership](issue-claims.md) covers claims, and the [launcher skill](../assets/skills/plot-session/SKILL.md) covers launch options and recovery.
 
 > [!NOTE]
 > A running process does not prove kickoff delivery. The launcher reports success only when it finds the exact kickoff inside the tool's own session record. If a launch fails, inspect the worker's terminal (a trust prompt is often waiting) before retrying.
@@ -62,15 +62,15 @@ At the end of the spine, the worker also runs the live check named in its plan (
 
 | # | Step | What the worker does | What you (or your bot) do |
 |---|---|---|---|
-| 1–2 | [sow](../src/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and sends one plan message listing any real forks or remote-consent needs. | Answer once (or let a bot under [Hypergrowth](../src/skills/plot-session/hypergrowth.md) settle routine plan choices). |
-| 3 | [plan review](../src/skills/cross-tool-review/SKILL.md) | Sends the plan to the default other tool (Codex for Claude and `agy` workers, Claude for Codex workers, or `agy` read-only on request), verifies every finding, prunes noise, and applies what survives. | |
-| 4 | [implement](../src/skills/implement/SKILL.md) | Builds the tracer bullet first, then the rest of the plan test-first inside `## Scope`. | |
-| 5 | [local-qa](../src/skills/local-qa/SKILL.md) & [execute-plan](../src/skills/execute-plan/SKILL.md) | Drives the change like a real user, tries counterexamples to break it, runs local gates (`task check`), writes a [test guide](../src/skills/test-guide/SKILL.md), and prepares the diff check. | |
-| 6 | [diff review](../src/skills/cross-tool-review/SKILL.md) | Has Claude Code or Codex review the diff and execute the test guide against a clean copy. (`agy` reviews read-only and never runs the step-6 guide.) | |
-| 7 | [fix pass](../src/skills/implement/SKILL.md) | Applies only the findings that survived `prune` and re-proves each fix. | |
-| 8 | [hand off](../src/skills/execute-plan/SKILL.md) | Ships the branch and PR via [deliver](../src/skills/deliver/SKILL.md) where allowed, and reports the result with the test guide. | |
+| 1–2 | [sow](../assets/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and sends one plan message listing any real forks or remote-consent needs. | Answer once (or let a bot under [Hypergrowth](../assets/skills/plot-session/hypergrowth.md) settle routine plan choices). |
+| 3 | [plan review](../assets/skills/cross-tool-review/SKILL.md) | Sends the plan to the default other tool (Codex for Claude and `agy` workers, Claude for Codex workers, or `agy` read-only on request), verifies every finding, prunes noise, and applies what survives. | |
+| 4 | [implement](../assets/skills/implement/SKILL.md) | Builds the tracer bullet first, then the rest of the plan test-first inside `## Scope`. | |
+| 5 | [local-qa](../assets/skills/local-qa/SKILL.md) & [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives the change like a real user, tries counterexamples to break it, runs local gates (`task check`), writes a [test guide](../assets/skills/test-guide/SKILL.md), and prepares the diff check. | |
+| 6 | [diff review](../assets/skills/cross-tool-review/SKILL.md) | Has Claude Code or Codex review the diff and execute the test guide against a clean copy. (`agy` reviews read-only and never runs the step-6 guide.) | |
+| 7 | [fix pass](../assets/skills/implement/SKILL.md) | Applies only the findings that survived `prune` and re-proves each fix. | |
+| 8 | [hand off](../assets/skills/execute-plan/SKILL.md) | Ships the branch and PR via [deliver](../assets/skills/deliver/SKILL.md) where allowed, and reports the result with the test guide. | |
 | 9 | Testing | Waits for acceptance. | Your manager bot checks the result and runs the Goal checks. You review the observed outcome (or run device-only checks) and accept. |
-| 10 | [harvest](../src/skills/harvest/SKILL.md) | Grooms docs/vault, merges if ordered, closes the issue, reports, and removes the worktree. | Order the end in any words, or type `/harvest` or `$harvest`. |
+| 10 | [harvest](../assets/skills/harvest/SKILL.md) | Grooms docs/vault, merges if ordered, closes the issue, reports, and removes the worktree. | Order the end in any words, or type `/harvest` or `$harvest`. |
 
 [![The search finds Blue mug, the other tool records a passing check, and the operator accepts testing.](../assets/proof-acceptance-animation.gif)](../assets/proof-acceptance-animation.gif)
 
@@ -105,4 +105,4 @@ Use `--tool codex` or `--tool agy` to match the worker's tool. The launcher veri
 
 ## Follow-up work on a task branch
 
-An unchanged follow-up can reuse its earlier plan approval and plan review once it verifies the saved evidence. If the plan changes, get a fresh plan answer and review. After a pull request merges, [deliver](../src/skills/deliver/SKILL.md) lets new commits descending from its head open a follow-up PR that names the latest merged predecessor, without repeating confirmed writes. Closed unmerged or ambiguous PRs are refused.
+An unchanged follow-up can reuse its earlier plan approval and plan review once it verifies the saved evidence. If the plan changes, get a fresh plan answer and review. After a pull request merges, [deliver](../assets/skills/deliver/SKILL.md) lets new commits descending from its head open a follow-up PR that names the latest merged predecessor, without repeating confirmed writes. Closed unmerged or ambiguous PRs are refused.

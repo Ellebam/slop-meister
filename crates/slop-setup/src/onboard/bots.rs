@@ -126,17 +126,17 @@ pub(super) fn job(
         )?),
         job: format!("bots/{name}/SOUL.md"),
     };
-    let templates = root.join("plots/home/orca/bots");
+    let templates = crate::render::workspace::source(root, Path::new("plots/home/orca/bots"));
     install::parents(&templates, false)?;
     let (file, default) = if name == "Dispatcher" {
         (
             "dispatcher.md",
-            include_str!("../../../../plots/home/orca/bots/dispatcher.md"),
+            include_str!("../../../../assets/home/orca/bots/dispatcher.md"),
         )
     } else {
         (
             "lead.md",
-            include_str!("../../../../plots/home/orca/bots/lead.md"),
+            include_str!("../../../../assets/home/orca/bots/lead.md"),
         )
     };
     let template = if templates.try_exists()? {

@@ -10,7 +10,7 @@ use crate::rules::{Action, Policy};
 use std::fmt::Write;
 
 fn codex(policy: &Policy) -> Vec<u8> {
-    let mut out = String::from("# Generated from src/permissions.toml. Do not edit.\n");
+    let mut out = String::from("# Generated from assets/permissions.toml. Do not edit.\n");
     for (prefix, rule) in policy.entries() {
         let decision = match rule.decision {
             Action::Allow => "allow",

@@ -805,6 +805,8 @@ name = "slop"
 version = "1.0.0"
 dependencies = [
  "clap",
+ "regex",
+ "rusqlite",
  "serde_json",
  "slop-cellar",
  "slop-core",
@@ -817,6 +819,8 @@ dependencies = [
  "slop-testkit",
  "slop-tools",
  "slop-transcripts",
+ "time",
+ "toml",
 ]
 
 [[package]]
@@ -955,7 +959,6 @@ dependencies = [
 name = "slop-testkit"
 version = "1.0.0"
 dependencies = [
- "serde_json",
  "tempfile",
 ]
 
@@ -980,13 +983,16 @@ dependencies = [
 name = "slop-transcripts"
 version = "1.0.0"
 dependencies = [
+ "regex",
  "rusqlite",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
+ "shlex",
  "slop-core",
  "tempfile",
+ "time",
 ]
 
 [[package]]

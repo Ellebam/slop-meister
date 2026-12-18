@@ -1,27 +1,23 @@
 #!/bin/sh
-# Bot housekeeping hook for Claude Code bot folders.
-# Replaces per-turn LLM calls to worker_status.py watch (reboot re-arm) and
-# context_redispatch.py bot (post-compaction check past 20 compactions).
+# Re-arm bot monitoring after reboot and surface a reset only when the bot is protected.
 set -eu
 
-mode="${1:-}"
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
-scripts="$HOME/.slopmeister/checkout/dist/claude/skills/plot-session/scripts"
-
-case "$mode" in
+slop="$HOME/.local/bin/slop"
+[ -x "$slop" ] || exit 0
+cd "$dir" || exit 0
+case "${1:-}" in
   watch)
-    [ -f "$dir/.slopmeister-tmp/worker-watch/roster.json" ] || exit 0
-    [ -f "$scripts/worker_status.py" ] || exit 0
-    (cd "$dir" && python3 "$scripts/worker_status.py" watch-ensure >/dev/null 2>&1) || true
+    [ -f .slopmeister-tmp/worker-watch/roster.json ] || exit 0
+    "$slop" worker watch-ensure >/dev/null 2>&1 || true
     ;;
   compact)
-    [ -f "$scripts/context_redispatch.py" ] || exit 0
-    out="$(python3 "$scripts/context_redispatch.py" bot --workspace "$dir" 2>/dev/null || true)"
+    # A protected bot returns status 1 with the reason on stdout.
+    out="$("$slop" redispatch bot --workspace "$PWD" 2>/dev/null)" || [ "$?" -eq 1 ] || exit 0
     case "$out" in
       *'"action": "protected"'*|*'"action":"protected"'*)
-        printf 'Bot compaction count passed the limit (> 20). At the end of a turn with no unanswered owner question, run python3 %s/context_redispatch.py bot --workspace %s --questions-clear.\n' "$scripts" "$dir"
+        printf '%s\n' 'Bot compaction count passed the limit (> 20). At the end of a turn with no unanswered owner question, run slop redispatch bot --workspace "$PWD" --questions-clear.'
         ;;
     esac
     ;;
 esac
-exit 0

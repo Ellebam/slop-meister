@@ -81,6 +81,7 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
     let result = match command {
         ["serve", "ikarus"] => crate::ikarus::start(matches.get_one("port")),
         ["collect"] => crate::collect::start(matches),
+        ["spine-timing"] => crate::collect::timing::run(matches),
         ["receive"] => crate::receive::start(matches),
         ["serve", "board"] => {
             crate::board::start(matches.get_one("config"), matches.get_flag("local"))
@@ -96,7 +97,7 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => {
             match command {
-                ["collect"] => eprintln!("Local collection unavailable"),
+                ["collect"] | ["spine-timing"] => eprintln!("Local collection unavailable"),
                 ["receive"] => eprintln!("Snapshot refused"),
                 _ => eprintln!("Service failed. Check settings, storage and sockets."),
             }

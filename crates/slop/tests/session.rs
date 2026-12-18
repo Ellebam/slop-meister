@@ -1,55 +1,202 @@
+use slop_testkit::api::Sandbox;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-fn compare(python: &[&str], rust: &[&str]) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
+const SLOP: &str = env!("CARGO_BIN_EXE_slop");
+
+#[test]
+fn kickoff_accepts_standard_input() {
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let mut child = sandbox
+        .command(SLOP)
+        .args(["kickoff", "check", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    let run = |program: &Path, args: &[&str]| {
-        Command::new(program)
-            .args(args)
-            .current_dir(root)
-            .env("PLOT_DECLARATIONS", root.join("plots"))
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .output()
-            .unwrap()
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Mode: freeform\n\nRead the example.\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        output.stdout,
+        b"kickoff adheres: stdin (33 bytes, 2 paragraphs)\n"
+    );
+}
+
+#[test]
+fn shipped_plots_are_a_read_only_fallback() {
+    use std::{fs, os::unix::fs::symlink};
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let root = sandbox.home();
+    fs::create_dir_all(root.join("assets/plots/sample")).unwrap();
+    let mut list = sandbox.command(SLOP);
+    list.args(["plots", "list"]);
+    let rows = |cmd: &mut Command| {
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
     };
-    let expected = run(&root.join("bin/slopmeister"), python);
-    let actual = run(Path::new(env!("CARGO_BIN_EXE_slop")), rust);
-    assert_eq!(actual, expected, "{rust:?}");
+    assert_eq!(rows(&mut list), "sample\ttemplate\t-\t-\n");
+    let result = sandbox
+        .command(SLOP)
+        .args(["plots", "declare", "sample"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("expected a regular declaration directory"),
+        "{result:?}"
+    );
+    assert!(!root.join("assets/plots/sample/plot.toml").exists());
+    symlink("absent", root.join("plots")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&list.output().unwrap().stderr)
+            .contains("expected a regular declaration directory")
+    );
+    fs::remove_file(root.join("plots")).unwrap();
+    fs::create_dir_all(root.join("plots/private")).unwrap();
+    assert_eq!(rows(&mut list), "private\ttemplate\t-\t-\n");
+    assert_eq!(
+        rows(list.env("PLOT_DECLARATIONS", "assets/plots")),
+        "sample\ttemplate\t-\t-\n"
+    );
+}
+
+fn query(args: &[&str], code: i32) -> String {
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    let output = sandbox
+        .command(SLOP)
+        .env(
+            "PLOT_DECLARATIONS",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/plots"),
+        )
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(code), "{args:?} {output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
 }
 
 #[test]
-fn public_plot_queries_match_python() {
-    compare(&["plots", "--list"], &["plots", "list"]);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plots");
-    for entry in root.read_dir().unwrap() {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
+fn public_plot_queries_distinguish_templates_and_permissions() {
+    let list = query(&["plots", "list"], 0);
+    for name in ["code", "freeform", "inject", "vault"] {
+        assert!(
+            list.lines()
+                .any(|row| row == format!("{name}\ttemplate\t-\t-"))
+        );
+    }
+    for (name, tasks, access) in [
+        ("example-app", "manual", "allow"),
+        ("example-client", "manual", "deny"),
+        ("example-notes", "vault", "deny"),
+        ("slopmeister", "github", "allow"),
+    ] {
+        assert!(
+            list.lines()
+                .any(|row| row == format!("{name}\tinject\t{tasks}\t{access}"))
+        );
+        assert_eq!(query(&["plots", "show", name], 0), "inject\n");
+        for (flag, expected) in [
+            ("--tasks", tasks),
+            ("--commit", access),
+            ("--shipping", access),
+        ] {
+            assert_eq!(
+                query(&["plots", "show", flag, name], 0),
+                format!("{expected}\n")
+            );
         }
-        let name = path.file_name().unwrap().to_str().unwrap();
-        compare(&["plots", name], &["plots", "show", name]);
-        for option in ["--tasks", "--commit", "--shipping", "--slots"] {
-            compare(&["plots", option, name], &["plots", "show", option, name]);
+        let slots = query(&["plots", "show", "--slots", name], 0);
+        if name == "example-app" {
+            assert!(slots.contains("port\tPG_PORT\t5432\n"));
+            assert!(slots.ends_with("compose\t-\tdocker/docker-compose.slot.yml\nslots\tmax\t6\n"));
+        } else {
+            assert_eq!(slots, "none\t-\t-\n");
         }
     }
 }
 
 #[test]
-fn kickoff_files_and_rules_match_python() {
-    compare(&["kickoff", "--rules"], &["kickoff", "rules"]);
-    for name in ["minimal", "restatements", "small-fix-freeform"] {
-        let path = format!("tests/data/kickoff/{name}.md");
-        compare(&["kickoff", &path], &["kickoff", "check", &path]);
+fn kickoff_files_report_rules_at_the_offending_lines() {
+    let rules = query(&["kickoff", "rules"], 0);
+    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
+    for mode in ["spine", "freeform"] {
+        let path = sandbox.home().join("task.md");
+        let text = format!("Mode: {mode}\n\nCheck it.");
+        std::fs::write(&path, &text).unwrap();
+        let args = ["kickoff", "check", path.to_str().unwrap()];
+        assert_eq!(
+            query(&args, 0),
+            format!(
+                "kickoff adheres: {} ({} bytes, 2 paragraphs)\n",
+                path.display(),
+                text.len()
+            )
+        );
+        let repeated = "Read AGENTS.md first. Create FIXTURE-NOTES.md. Run the whole ten-step spine.\n\nOne decision per message. Both external review gates apply. Close out at every pause.";
+        std::fs::write(&path, format!("{text}\n\n{repeated}")).unwrap();
+        let report = query(&args, 1);
+        assert!(report.starts_with("kickoff does not adhere: "));
+        for (line, name) in [
+            (5, "read-first"),
+            (5, "notes-file"),
+            (5, "spine-run"),
+            (7, "dummy-shape"),
+            (7, "review-halts"),
+            (7, "close-out"),
+        ] {
+            let rule = rules
+                .lines()
+                .find(|r| r.split('\t').next() == Some(name))
+                .unwrap();
+            let reason = rule.split('\t').nth(2).unwrap();
+            assert!(
+                report.contains(&format!(
+                    "line {line}: restates {name}, carried by {reason}"
+                )),
+                "{report}"
+            );
+        }
     }
 }
 
 #[test]
-fn slot_inventory_matches_python() {
-    compare(&["slots", "status"], &["slot", "status"]);
+fn slot_inventory_offsets_each_port_by_the_slot_number() {
+    let inventory = query(&["slot", "status"], 0);
+    let mut lines = inventory.lines();
+    assert_eq!(
+        lines.next(),
+        Some("example-app: 6 slots, compose docker/docker-compose.slot.yml")
+    );
+    for slot in 1..=6 {
+        let ports = [
+            ("BACKEND_PORT", 3100),
+            ("MINIO_API_PORT", 9000),
+            ("MINIO_CONSOLE_PORT", 9100),
+            ("PG_PORT", 5432),
+            ("SLOT_ADMIN_PORT", 5173),
+            ("SLOT_METRO_PORT", 8081),
+            ("SUPABASE_AUTH_PORT", 9999),
+        ]
+        .map(|(key, port)| format!("{key}={}", port + slot))
+        .join(" ");
+        assert_eq!(lines.next().unwrap(), format!("  slot {slot}: {ports}"));
+    }
+    assert!(lines.eq([
+        "example-client: none",
+        "example-notes: none",
+        "slopmeister: none"
+    ]));
 }
 
 #[test]

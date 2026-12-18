@@ -1,3 +1,0 @@
-Mode: freeform
-
-Read the example.

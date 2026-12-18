@@ -1,8 +1,8 @@
 # Decision board
 
-See [board access](board-access.md) and [image limits](../src/skills/board/formats.md#images). Remove sensitive data before posting. Open [Ikarus Decisions](../host/ikarus/README.md#decisions) to view screenshots. The local board’s own answer page cannot display them.
+See [board access](board-access.md) and [image limits](../assets/skills/board/formats.md#images). Remove sensitive data before posting. Open [Ikarus Decisions](../host/ikarus/README.md#decisions) to view screenshots. The local board’s own answer page cannot display them.
 
-Sessions ask on the board first. Use chat when the board is unavailable or cannot grant a decision. The [board skill](../src/skills/board/SKILL.md) owns session commands and the [host guide](../host/README.md#decision-board) owns remote deployment.
+Sessions ask on the board first. Use chat when the board is unavailable or cannot grant a decision. The [board skill](../assets/skills/board/SKILL.md) owns session commands and the [host guide](../host/README.md#decision-board) owns remote deployment.
 
 ## Modes
 
@@ -11,7 +11,7 @@ The board runs in one of two modes, with the same code and the same SQLite store
 - `local` is a board on this machine for its one user, with no Tailscale and no sudo, on macOS and Linux. It listens on `127.0.0.1` only and serves its own answer page at `http://127.0.0.1:8447/` by default. It has no notifier, so a session picks up an answer by its number on its own. This is the default on a machine without a remote board.
 - `remote` is the board on one Linux machine of your [hosts file](agent-hosts.md#the-hosts-file). The operator answers in Ikarus Decisions on the phone or the computer over Tailscale. [Ikarus](../host/ikarus/README.md) is the optional live page of your agent sessions, and Decisions is its view of the open board questions. The board's own address answers with one line that points to Ikarus Decisions.
 
-`slop board` reads `board.json`, `host` and `hosts.json` from `~/.config/slop/`. The Python client reads them from `~/.config/slopmeister/`. The file `board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
+`slop board` reads `board.json`, `host` and `hosts.json` from `~/.config/slop/`. The file `board.json` picks the mode. It must be a regular file of the user that no other account can write. Every key is optional.
 
 ```json
 {"mode": "local", "port": 8447, "actions": false, "ikarus_origins": "http://127.0.0.1:8790"}
@@ -25,11 +25,11 @@ Without the file or its `mode`, the mode is `remote` when the hosts file names a
 
 `slop board` stops on remote failure. For legacy remote settings, run `slop onboard --adopt-existing`. Switching to local requires `--board local`.
 
-The Python client tries remote, local, then Orca Needs you. Only `post` falls back before sending. SSH checks reachability with `list`. Python retries a lost reply once there. A refusal stands.
+Use the same board for posting and pickup. Never send a second question after an uncertain result.
 
 After a lost reply, `slop board post` lists the same Run on the same board. Only one matching question without attached images permits one identical post to recover the URL. The number must match. On `uncertain_mutation`, check that board before acting. Never switch boards.
 
-`post` prints `"board": "remote"` or `"board": "local"` with the number. Record that board next to each question number in the task notes. Each board issues its own numbers, so `pickup` and `withdraw` need `--board remote` or `--board local`, the board that issued the number. `list` takes the same flag and reads the configured mode without it. The two boards are never synced. After each failure to reach a board, [the board skill](../src/skills/board/SKILL.md#when-no-board-takes-the-question) owns the next step and decides whether that rerun is still allowed.
+`post` prints `"board": "remote"` or `"board": "local"` with the number. Record that board next to each question number in the task notes. Each board issues its own numbers, so `pickup` and `withdraw` need `--board remote` or `--board local`, the board that issued the number. `list` takes the same flag and reads the configured mode without it. The two boards are never synced. After each failure to reach a board, [the board skill](../assets/skills/board/SKILL.md#when-no-board-takes-the-question) owns the next step and decides whether that rerun is still allowed.
 
 ## How a question travels
 
@@ -42,7 +42,7 @@ After a lost reply, `slop board post` lists the same Run on the same board. Only
 
 ## Question and answer formats
 
-Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the plot. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../src/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
+Omit `input` for a single choice or a written answer. Pickup returns `{"choice":2,"option":"Tuesday","note":""}`. A written answer alone gives null for both choice fields. The question file cannot set the plot. Other inputs, `multiple`, `rank`, `number` and `range`, return `type`, `value` and `note` with the original question. A question may add a `table`. The [board skill's formats](../assets/skills/board/SKILL.md#formats) give each field, its limits and the decision it fits.
 
 On a Rust board, put `#!opendil/v1` on the first line of `context`. Keep a readable title and use the normal answer fields. This question returns the selected integer in `value`.
 
@@ -54,7 +54,7 @@ On a Rust board, put `#!opendil/v1` on the first line of `context`. Keep a reada
 }
 ```
 
-See [OpenDIL documents](board-data.md#opendil-documents) for images, other controls and Bloom. Use plain questions on Python boards.
+See [OpenDIL documents](board-data.md#opendil-documents) for images, other controls and Bloom.
 
 ## Action buttons
 
@@ -97,14 +97,6 @@ Questions never expire. After a session stops, the operator can still remove its
 
 Start the local board with `task board:start`.
 
-For Rust compatibility checks, run `cargo test --locked -p slop --test serve`. The test kit starts `slop serve board --config FILE` with a synthetic Python database and separate agent and web sockets. It also checks `--local` on a test port. The notifier runs as the agent and sends only the question number and status.
+For Rust compatibility checks, run `cargo test --locked -p slop --test serve`. The test kit starts `slop serve board --config FILE` with a synthetic database and separate agent and web sockets. It also checks `--local` on a test port. The notifier runs as the agent and sends only the question number and status.
 
-For a remote board, the [hosts file](agent-hosts.md#the-hosts-file) names the one machine that runs it in its group `board`. `task host:board:deploy` installs the board there, as the [host guide](../host/README.md#decision-board) describes. That machine needs Linux with systemd, Python 3.14, Tailscale with HTTPS certificates, and Orca for the account whose sessions ask. Deploy [Ikarus](../host/README.md#ikarus) too, so the operator has a page to answer on, and set the board's `decision_board_ikarus_origin` to the Ikarus address.
-
-The deploy installs the root-owned settings `/etc/slopmeister/decision-board.json`, the fixed entry `/usr/local/bin/decision-board` and a snapshot of exactly the files that `BOARD_ARCHIVE_PATHS` in `taskfiles/host.yml` names. The package `slopmeister/session/decision_board/` imports only the Python standard library and its own modules, and a test compares that list with what the board imports, so a change that adds or removes an import also changes the list.
-
-The board is served on port 8445 of the machine's own tailnet name, as Grove uses port 8443 and Ikarus port 8444. The tailnet policy must admit the operator's devices to that port, as `host/tailnet-policy.example.json` shows.
-
-A session on the board's machine uses the local socket. A session on another machine reads the board's alias from its own hosts file and runs the fixed entry there over the pinned SSH route in `~/.ssh/slopmeister-remote.conf`, with the request on stdin. [Remote dispatch](remote-dispatch.md) owns that route. The remote command runs in `zsh`, so the board's machine needs it for questions from other machines. Such a question names the asking machine's [alias](agent-hosts.md#the-hosts-file) as the Orca environment. Pair that machine in Orca on the board's machine under the same alias, so the notice reaches the asking Run. `--environment` overrides the name, so give it to every call for that question.
-
-A failed `pickup`, `withdraw` or `list` blocks that board only. Report it once, retry later and ask nothing twice.
+For a remote board, the [hosts file](agent-hosts.md#the-hosts-file) names the one machine. Follow [host setup](../host/README.md) for private service configuration and access. Keep the agent socket separate from the human route.

@@ -1,82 +1,36 @@
-#!/usr/bin/env python3
-"""A local Orca double. Test requests never leave the scratch directory."""
-
-import json
-import os
-import sys
-
-call = {"args": sys.argv[1:], "body": sys.stdin.read()}
-assert "ORCA_ENVIRONMENT" not in os.environ and "ORCA_PAIRING_CODE" not in os.environ
-if log := os.environ.get("TEST_CALLS"):
-    with open(log, "a") as out:
-        print(json.dumps(call), file=out)
-else:
-    assert call == {
-        "args": [
-            "orchestration",
-            "send",
-            "--from",
-            "term_test",
-            "--to",
-            "bot:Demo",
-            "--type",
-            "status",
-            "--subject",
-            "test",
-            "--body-file",
-            "-",
-            "--json",
-            "--full",
-        ],
-        "body": "ping",
-    }
-args = sys.argv[1:]
-if args[:2] == ["bot", "list"]:
-    result = {
-        "bots": [{"id": "demo", "name": "Demo", "agent": os.environ.get("TEST_CLIENT", "claude")}]
-    }
-elif args[:2] == ["bot", "chats"]:
-    result = {"bot": "Demo", "chats": [{"self": True, "id": "chat", "home": True}]}
-elif args[:2] == ["automations", "list"]:
-    result = {
-        "automations": [
-            {"bot": {"botId": "demo"}, "name": "Nightly soft reset Demo", "id": "nightly"}
-        ]
-    }
-elif args[:2] == ["automations", "runs"]:
-    result = {"runs": json.loads(os.environ["TEST_RUNS"])}
-elif args[0] == "automations":
-    result = {"automation": {"id": "wake"}}
-elif args[:2] == ["worktree", "ps"]:
-    result = json.loads(os.environ["TEST_WORKERS"])
-elif args[:2] == ["terminal", "list"]:
-    result = {
-        "truncated": False,
-        "terminals": [
-            {"handle": "term_demo", "worktreePath": os.path.join(os.environ["HOME"], "demo")}
-        ],
-    }
-elif args[1] == "run-current" and "--full" in args:
-    assert args[args.index("--from") + 1] == "term_demo"
-    result = {
-        "run": {
-            "id": os.environ.get("TEST_RUN", "run_abcdef"),
-            "objective": "demo",
-            "coordinator_handle": "term_demo",
-            "legacy": 0,
-        }
-    }
-elif args[1] == "run-current":
-    result = {"runId": "run_demo"}
-elif args[1] == "check":
-    print('{"_keepalive": true}')
-    result = {
-        "deliveryId": "delivery_demo",
-        "messages": [{"id": "msg_two", "body": "response", "from_handle": "term_demo", "extra": 1}],
-    }
-elif "uncertain" in args:
-    print('{"ok":false,"error":{"data":{"requestId":"req_maybe","committed":true}}}')
-    sys.exit(1)
-else:
-    result = {"messageId": "msg_demo", "requestId": "req_demo"}
-print(json.dumps({"ok": True, "result": result}))
+#!/bin/sh
+# Local peer for session tests. Never call the actual client.
+set -eu
+[ -z "${ORCA_ENVIRONMENT-}${ORCA_PAIRING_CODE-}" ]
+if [ -n "${TEST_CALLS-}" ]; then
+    body=$(cat)
+    printf '%s\t%s\n' "$*" "$body" >>"$TEST_CALLS"
+else
+    [ "$*" = "orchestration send --from term_test --to bot:Demo --type status --subject test --body-file - --json --full" ]
+    [ "$(cat)" = ping ]
+fi
+case "$1 $2" in
+    "bot list") result='{"bots":[{"id":"demo","name":"Demo","agent":"'"${TEST_CLIENT:-claude}"'"}]}' ;;
+    "bot chats") result='{"bot":"Demo","chats":[{"self":true,"id":"chat","home":true}]}' ;;
+    "automations list") result='{"automations":[{"bot":{"botId":"demo"},"name":"Nightly soft reset Demo","id":"nightly"}]}' ;;
+    "automations runs") result=$TEST_RUNS; result='{"runs":'"$result"'}' ;;
+    "automations "*) result='{"automation":{"id":"wake"}}' ;;
+    "worktree ps") result=$TEST_WORKERS ;;
+    "terminal list") result='{"truncated":false,"terminals":[{"handle":"term_demo","worktreePath":"'"$HOME"'/demo"}]}' ;;
+    "orchestration run-current")
+        case " $* " in
+            *" --full "*)
+                case " $* " in *" --from term_demo "*) ;; *) exit 2 ;; esac
+                result='{"run":{"id":"'"${TEST_RUN:-run_abcdef}"'","objective":"demo","coordinator_handle":"term_demo","legacy":0}}' ;;
+            *) result='{"runId":"run_demo"}' ;;
+        esac ;;
+    "orchestration check")
+        echo '{"_keepalive":true}'
+        result='{"deliveryId":"delivery_demo","messages":[{"id":"msg_two","body":"response","from_handle":"term_demo","extra":1}]}' ;;
+    *)
+        case " $* " in
+            *" uncertain "*) echo '{"ok":false,"error":{"data":{"requestId":"req_maybe","committed":true}}}'; exit 1 ;;
+        esac
+        result='{"messageId":"msg_demo","requestId":"req_demo"}' ;;
+esac
+printf '{"ok":true,"result":%s}\n' "$result"

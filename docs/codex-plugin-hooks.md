@@ -6,4 +6,4 @@ During `task home:install`, Codex launches and `host-meter` runs, Slopmeister re
 
 The risk is that harmful code in an update to an already-approved plugin runs with your user rights without manual review. Turn off a hook in Codex `/hooks` to stop that hook, or disable or remove the plugin with `codex plugin remove <plugin>@<marketplace>` to stop automatic approval for the plugin.
 
-If a hook stays blocked, `bin/slopmeister workstation doctor` (`codex:plugin-hooks`) names the plugin, event, command and home. Run `codex` (`CODEX_HOME=<path>` if named), choose **Review hooks** (never **Trust all and continue**), press `t` or remove the plugin, then start a new chat because open chats keep old approvals.
+If a hook stays blocked, `slop doctor` (`codex:plugin-hooks`) names the plugin, event, command and home. Run `codex` (`CODEX_HOME=<path>` if named), choose **Review hooks** (never **Trust all and continue**), press `t` or remove the plugin, then start a new chat because open chats keep old approvals.

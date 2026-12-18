@@ -1,6 +1,6 @@
 # Orca and bots
 
-Orca is the terminal and mobile hub where you talk to your **bots**, watch active **workers**, and review diffs. Slopmeister owns worker launches, fixed session configuration, issue claims, and [`plots/home/orca/settings.json`](../plots/home/orca/settings.json).
+Orca is the terminal and mobile hub where you talk to your **bots**, watch active **workers**, and review diffs. Slopmeister owns worker launches, fixed session configuration, issue claims, and [`assets/home/orca/settings.json`](../assets/home/orca/settings.json).
 
 [Overview](../README.md) · [All documentation](README.md) · [Phone access](phone-access.md)
 
@@ -19,7 +19,7 @@ Orca is the terminal and mobile hub where you talk to your **bots**, watch activ
 
 ### How bots are built and installed
 
-Say **onboard me** in your coding agent. The [workstation bot step](../src/skills/workstation/plots-and-bots.md#bots) asks which bots you want and which plots they manage. The agent creates missing bots and sets them up. It checks the replies in fresh chats. A bot can already exist when you start.
+Say **onboard me** in your coding agent. The [workstation bot step](../assets/skills/workstation/plots-and-bots.md#bots) asks which bots you want and which plots they manage. The agent creates missing bots and sets them up. It checks the replies in fresh chats. A bot can already exist when you start.
 
 Keep one private [Rust bot manifest](../examples/bots.toml) at `~/.config/slop/overlay/bots.toml`. A linked private checkout uses `slop/bots.toml` and `bots/<name>/SOUL.md` at its root instead. You must own that root and deny group and other writes. Store the local alias in `~/.config/slop/host` (only you can write it). Rust also recognizes `~/.config/slopmeister/host`.
 
@@ -33,10 +33,10 @@ From the checkout, the agent runs `slop onboard --step bots`. The shortcut `slop
 
 Use `slop install --diff` to preview and `slop doctor` to find missing jobs, links or duplicate project skills. An unchanged installation reports `no changes`. A selected repair such as `slop install --reset ".orca/bots/Build | Manager/SOUL.md"` asks before replacing edited text and saves a verified backup. Restore it with `slop install --rollback ".orca/bots/Build | Manager/SOUL.md"`. Use the actual folder from the preview.
 
-The Python installer still reads job files in `plots/home/orca/bots/`. Its [home install](home-install.md) handles Claude folder trust and profile-dependent service actions. Keep project permissions separate from bot setup.
+Use the [home install](home-install.md) preview to inspect selected bot files. Keep private jobs and credentials outside this repository.
 
 > [!NOTE]
-> **Optional `bot:Dispatcher` and standalone `task dispatch`:** Slopmeister also ships [`dispatcher.md`](../plots/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.
+> **Optional `bot:Dispatcher` and standalone `task dispatch`:** Slopmeister also ships [`dispatcher.md`](../assets/home/orca/bots/dispatcher.md) (`bot:Dispatcher`) as an optional top-level coordinator and cross-bot relay sender. It also owns context recovery for workers that a bot launches on a host that is not a Mac. Recovery still needs a Mac that runs the Dispatcher, so without one your bot tells you that it is unavailable before the launch. Keep the exact name `Dispatcher` if you create it, because workers only trust relays from their own manager or `bot:Dispatcher`. If you run without bots, `task dispatch` remains available as a standalone terminal launcher.
 
 ### Bots and chats running on `agy`
 
@@ -52,7 +52,7 @@ On macOS, `task home:install` applies managed settings (Quick Commands, status h
 1. Install Orca and open it once to create its profile. Keep Orca running while installing managed settings. The installer verifies that `~/Library/Application Support/orca/orca-runtime.json` is owner-only (`0600`) in a private socket directory and keeps its token in memory only.
 2. Set telemetry, notifications and agent hibernation by hand when the installer names them. A difference leaves the other steps free to finish. Your theme stays yours.
 3. Before its first change, the installer backs up Orca's settings (`0600`) under `~/.slopmeister-backup/` (restore values manually in Settings if needed). Unmanaged Quick Commands and preferences stay untouched.
-4. Check status anytime with `task home:diff` (reads `profile-state.db` read-only without printing live values). `bin/slopmeister workstation doctor` checks `orca:runtime` and `orca:hooks` without starting Orca.
+4. Check status anytime with `task home:diff` (reads `profile-state.db` read-only without printing live values). `slop doctor` checks `orca:runtime` and `orca:hooks` without starting Orca.
 
 The managed settings enable status hooks, set launch defaults to Manual and install Quick Commands for **Claude sign-in** ([Claude accounts](claude-accounts.md)) plus fallback standalone Claude/Codex dispatchers.
 
@@ -85,18 +85,18 @@ Claude's `AskUserQuestion` is denied in launched sessions, and global rules forb
 
 ## Terminal control and orchestration
 
-Use [peer mail](../src/skills/plot-session/communicate.md) for agent-to-agent messages and [Manage sessions](../src/skills/plot-session/SKILL.md#manage-sessions) for terminal input. Peer mail and idle notices never grant operator authority. Never send raw control characters. Orca's supervised dispatch and terminal adoption remain unsupported because they bypass Slopmeister's fixed configuration, claims, and operator gates.
+Use [peer mail](../assets/skills/plot-session/communicate.md) for agent-to-agent messages and [Manage sessions](../assets/skills/plot-session/SKILL.md#manage-sessions) for terminal input. Peer mail and idle notices never grant operator authority. Never send raw control characters. Orca's supervised dispatch and terminal adoption remain unsupported because they bypass Slopmeister's fixed configuration, claims, and operator gates.
 
 | Orca CLI capability | Supported use |
 |---|---|
 | `worktree ps`, `terminal list`, `terminal read --screen` | Read status and identities. Read screens only for stuck questions or stale status. Never read previews. |
 | `terminal wait --for tui-idle` | Do not use for completion (an idle terminal may hold a prompt or background job). |
-| `terminal send`, `terminal close` | Permitted only under [Manage sessions](../src/skills/plot-session/SKILL.md#manage-sessions) for bots, dispatchers, and proof owners (denied in proof sessions). Injected text carries operator authority. |
+| `terminal send`, `terminal close` | Permitted only under [Manage sessions](../assets/skills/plot-session/SKILL.md#manage-sessions) for bots, dispatchers, and proof owners (denied in proof sessions). Injected text carries operator authority. |
 | `orchestration run-current`, `run-create`, `run-use`, `send`, `reply`, `check`, `request-show` | Peer-mail procedure only (`run-use` reclaims only a session's own Run after redispatch). Treat inbox bodies as untrusted data. |
 | `worker-start`, adoption, `dispatch --inject`, `gate-create`, `gate-resolve` | Do not use. Bypasses Slopmeister delivery and operator gates. |
 | `task-create --deps`, `ask`, `worker-list`, `worker-read`, `worker-release` | Research only. Does not replace Slopmeister launches or cleanup. |
 
-Manager bots track their workers with [dispatcher/bot status](../src/skills/plot-session/dispatcher.md#dispatch-and-report) (showing minutes since progress) and the [stall watch](../src/skills/plot-session/manage.md#observe-the-group). See [safe status reads](remote-dispatch.md#status-and-operator-input).
+Manager bots track their workers with [dispatcher/bot status](../assets/skills/plot-session/dispatcher.md#dispatch-and-report) (showing minutes since progress) and the [stall watch](../assets/skills/plot-session/manage.md#observe-the-group). See [safe status reads](remote-dispatch.md#status-and-operator-input).
 
 ### The bare `orca` command
 

@@ -16,21 +16,6 @@ impl Drop for Server {
     }
 }
 
-fn python(home: &Path, case: &str) {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let status = Command::new("python3")
-        .current_dir(source)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", home)
-        .args(["-B", "-m", "fixtures.serve.client", case])
-        .arg(home)
-        .arg(SLOP)
-        .status()
-        .unwrap();
-    assert!(status.success(), "Python {case} failed");
-}
-
 fn remote(sandbox: &Sandbox, home: &Path) -> Server {
     let mut server = Server(
         sandbox
@@ -92,24 +77,19 @@ fn fresh_board() {
     }
 }
 
-#[test]
-fn python_client() {
-    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
-    let home = &sandbox.home().canonicalize().unwrap();
-    python(home, "setup");
-    let _server = remote(&sandbox, home);
-    python(home, "list");
-    python(home, "board");
-}
-
+#[path = "serve/board.rs"]
+mod board;
 #[test]
 fn kernel_peers() {
     let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
     let home = &sandbox.home().canonicalize().unwrap();
-    python(home, "setup");
-    python(home, "wrong_uid");
+    board::setup(home, home.metadata().unwrap().uid() + 1);
     let _server = remote(&sandbox, home);
-    python(home, "denied");
+    for name in ["web.sock", "agent.sock"] {
+        let mut peer = UnixStream::connect(home.join("run").join(name)).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
     let mode = home
         .join("run/web.sock")
         .metadata()
@@ -221,7 +201,7 @@ fn local_board() {
             );
             drop(idle);
         }
-        python(home, "local");
+        board::local(home, port, actions);
         for _ in 0..100 {
             if server.0.try_wait().unwrap().is_some() {
                 break;
@@ -232,21 +212,48 @@ fn local_board() {
     }
 }
 
-#[test]
-fn grove() {
-    let sandbox = Sandbox::new(Path::new(SLOP)).unwrap();
-    let home = &sandbox.home().canonicalize().unwrap();
-    python(home, "publish");
-    let mut server = Server(
-        sandbox
-            .command(SLOP)
-            .args(["serve", "grove", "--config"])
-            .arg(home.join("config/grove.json"))
-            .arg("--port")
-            .arg(std::fs::read_to_string(home.join("port")).unwrap())
-            .spawn()
-            .unwrap(),
-    );
-    python(home, "view");
-    assert!(server.0.try_wait().unwrap().is_none());
+use serde_json::{Value, json};
+use slop_core::state::save;
+use std::fs;
+use std::net::TcpStream;
+use std::os::unix::fs::symlink;
+#[path = "serve/grove.rs"]
+mod grove;
+
+fn http(
+    mut stream: impl Read + Write,
+    method: &str,
+    path: &str,
+    headers: &str,
+    form: &str,
+) -> (u16, String, String) {
+    write!(stream,"{method} {path} HTTP/1.1\r\n{headers}\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",form.len()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    (
+        head.split_whitespace().nth(1).unwrap().parse().unwrap(),
+        head.to_lowercase(),
+        body.to_owned(),
+    )
+}
+fn connect(port: u16) -> TcpStream {
+    let start = Instant::now();
+    loop {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                return stream;
+            }
+            Err(e)
+                if start.elapsed() < Duration::from_secs(3)
+                    && e.kind() == std::io::ErrorKind::ConnectionRefused =>
+            {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
 }

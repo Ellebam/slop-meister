@@ -135,13 +135,9 @@ pub(super) fn plan(
             conflicts(&user_dir, name, mac, &mut errors);
         }
         if unit.schedule == Schedule::Weekly
-            && present(&home.join(format!(".config/slopmeister/{}.json", unit.args[0])))
-            && !trusted(home, ".local/bin/slopmeister-weekly", true)
+            && let Err(e) = schedule::prepare(home, unit.args[2])
         {
-            errors.push(format!(
-                "{}: missing or unsafe slopmeister-weekly helper",
-                unit.name
-            ));
+            errors.push(format!("{}: {e}", unit.name));
         }
         let user = unit.account == Account::Agent;
         let base = if user {

@@ -185,10 +185,8 @@ impl Client<'_> {
             ));
             if cfg!(target_os = "linux") {
                 let mut file = tempfile::NamedTempFile::new_in("/tmp").map_err(|_| CONFIG)?;
-                file.write_all(include_bytes!(
-                    "../../../../../slopmeister/session/service_actions/openssl.cnf"
-                ))
-                .map_err(|_| CONFIG)?;
+                file.write_all(include_bytes!("../../../../../assets/openssl.cnf"))
+                    .map_err(|_| CONFIG)?;
                 cmd.env("OPENSSL_CONF", file.path());
                 legacy = Some(file);
             }

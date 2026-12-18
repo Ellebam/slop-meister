@@ -40,7 +40,7 @@ fn digest(s: &str) -> String {
     hex::sha256(s.as_bytes())
 }
 
-fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<()> {
+pub(super) fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<()> {
     let git = workspace.join(".git");
     let dir = if git.is_file() {
         let value = String::from_utf8(small(&git, 4096, false)?)?;
@@ -84,7 +84,8 @@ fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<()> {
         if let Some(last) = stages.as_array().and_then(|a| a.last()) {
             s["stage"] = match text(&last["name"]) {
                 "deliver" => "ship",
-                "review" => "diff-review",
+                "review" | "support_review" => "diff-review",
+                "plan_review" => "plan-review",
                 "harvest" => "finalize",
                 stage => stage,
             }
@@ -94,6 +95,27 @@ fn metadata(home: &Path, workspace: &Path, s: &mut Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn binding(home: &Path, workspace: &Path) -> Result<Value> {
+    let path = workspace.to_str().ok_or("workspace")?;
+    let key = format!("{}.json", digest(path));
+    let current = home.join(".local/state/slop/launch").join(&key);
+    let file = match current.symlink_metadata() {
+        Ok(_) => current,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            home.join(".local/state/slopmeister/launch").join(key)
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let binding: Value = serde_json::from_slice(&small(&file, 16384, true)?)?;
+    if binding["state"] != "confirmed"
+        || binding["workspace"] != path
+        || !slop_core::api::validate::is_uuid_lower(text(&binding["session_id"]))
+    {
+        return Err("identity".into());
+    }
+    Ok(binding)
 }
 
 pub(super) fn total(u: &Usage) -> u64 {
@@ -155,18 +177,8 @@ impl Pass {
             return Err("workspace".into());
         }
         let _ = metadata(home, workspace, s);
-        let launch = home
-            .join(".local/state/slopmeister/launch")
-            .join(format!("{}.json", digest(path)));
-        let binding: Value = serde_json::from_slice(&small(&launch, 16384, true)?)?;
+        let binding = binding(home, workspace)?;
         let key = text(&binding["session_id"]);
-        if binding["state"] != "confirmed"
-            || binding["workspace"] != path
-            || key.len() != 36
-            || !key.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        {
-            return Err("identity".into());
-        }
         if previous[key].is_object() {
             self.cursors[key] = previous[key].clone();
         }

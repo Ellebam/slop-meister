@@ -4,19 +4,19 @@ description: "Set up, update or diagnose agent tools, logins and launch failures
 
 # Workstation
 
-Use this procedure from setup to dispatcher, or enter at Check for an existing installation. Both agent subscriptions and Orca are required. macOS and Ubuntu support the clients. Home Assistant and Grove need Linux. Both secret tiers resolve locally on macOS and Ubuntu. Keep machine facts and credentials outside this public checkout. `src/workstation-tools.toml` is the single list of required and optional daily tools, features, install commands and sign-ins. Do not keep or invent a second list.
+Use this procedure from setup to dispatcher, or enter at Check for an existing installation. Both agent subscriptions and Orca are required. macOS and Ubuntu support the clients. Home Assistant and Grove need Linux. Both secret tiers resolve locally on macOS and Ubuntu. Keep machine facts and credentials outside this public checkout. `assets/workstation-tools.toml` is the single list of required and optional daily tools, features, install commands and sign-ins. Do not keep or invent a second list.
 
 Run repository commands from your main checkout. You can keep it in any folder. Reuse an existing checkout instead of cloning over it. Confirm the machine, the vault location or no vault, optional Drive sync and access to a Linux approval host. Use existing authorization. Before a home install, vault initialization, update or deployment without that authorization, show the exact targets and effects and obtain the operator's approval. Linux packages requiring root belong to the operator. Never run `sudo` there. Logins, device pairing and privacy consent also belong to the operator.
 
 ## Prepare the tools
 
-Use `src/workstation-tools.toml` for the selected features. On macOS use the approved package sources and vendor installers. On Ubuntu check `/usr/bin/systemd-inhibit` and use `/usr/bin/orca-ide` for Orca. Check 1Password, Tailscale, Orca and the selected clients. Preserve existing settings when adding `~/.local/bin` to the login path. Verify the installed release with `slop --version` and check the selected clients in a fresh terminal.
+Use `assets/workstation-tools.toml` for the selected features. On macOS use the approved package sources and vendor installers. On Ubuntu check `/usr/bin/systemd-inhibit` and use `/usr/bin/orca-ide` for Orca. Check 1Password, Tailscale, Orca and the selected clients. Preserve existing settings when adding `~/.local/bin` to the login path. Verify the installed release with `slop --version` and check the selected clients in a fresh terminal.
 
 The operator signs in through `claude auth login`, `~/.local/bin/codex login` and `gh auth login`, and runs `claude` once so its one-time theme and security prompts finish before the first worker launch. Complete workspace trust prompts. GitLab users follow `docs/gitlab.md` (`~/.config/slopmeister/glab.env` mode `0600`, then the approved sign-in procedure). Inspect Git identity and let the operator set name and email if missing. Never copy another user's identity or report an untested login as working.
 
 ## Clone and check
 
-Use the trusted release workspace with the matching public sources. For a fresh source checkout use `git clone https://github.com/Ellebam/slop-meister.git` only at an absent destination. Follow the Rust candidate section of `CONTRIBUTING.md`. Stage the [Rust workspace](https://github.com/Ellebam/slop-meister/blob/main/docs/testing-rust.md#stage-the-rust-workspace) from the matching sources. Run `slop config check` and `slop render --check` there. The source checkout renders legacy instructions. Run onboarding, installation and drift checks only from the staged workspace.
+Use the trusted release workspace with the matching public sources. For a fresh source checkout use `git clone https://github.com/Ellebam/slop-meister.git` only at an absent destination. Follow the Rust candidate section of `CONTRIBUTING.md`. Stage the [Rust workspace](https://github.com/Ellebam/slop-meister/blob/main/docs/testing-rust.md#stage-the-rust-workspace) from the matching sources. Run `slop config check` and `slop render --check` there. The public checkout renders the shipped assets. Use a private stage for local overlays.
 
 ## Prepare the vault
 
@@ -36,7 +36,7 @@ The `session-permissions` row shows effective Claude and Codex modes, denies and
 
 Use the two-tier secret route on both supported workstations. Follow `docs/1password-access.md` for account rights, private reference files and operator-controlled setup and approval checks. Setup needs the operator's desktop 1Password login on each machine. It provides no unattended token transfer. Tier two follows the contract in that guide.
 
-Follow `host/README.md` for the optional Ansible tools, private inventory/settings, reviewed Home Assistant deployment and its narrow approval route. The operator enrolls the machines and phone in Tailscale, enables MagicDNS and HTTPS certificates, and merges the example's narrow policy grants. Preserve unrelated routes. Home Assistant receives request metadata and decisions, never the 1Password tokens or resolved values.
+Follow `host/README.md` for the existing managed Home Assistant service and its narrow approval route. The operator enrolls the machines and phone in Tailscale, enables MagicDNS and HTTPS certificates, and merges the example's narrow policy grants. Preserve unrelated routes. Home Assistant receives request metadata and decisions, never the 1Password tokens or resolved values.
 
 The two tokens live in owner-only files under `~/.config/slopmeister/op` on each workstation. Agents run as that owner, so this is a guardrail for cooperative agents, not token isolation. Never read those files or put tokens in the checkout or chat. Complete the secret guide's tier-one, Approve, Deny, expiry and route-credential rejection checks with the operator.
 

@@ -96,7 +96,9 @@ fn resolve(overlay: &Path, root: &Path, file: &Path) -> io::Result<String> {
         return Err(io::Error::other("unsafe source path"));
     }
     match source(&overlay.join(file)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => source(&root.join(file)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            source(&crate::render::workspace::source(root, file))
+        }
         result => result,
     }
 }
@@ -149,7 +151,8 @@ pub(crate) fn parse(
             return Err(error(field.span().start, why));
         }
         if path == Path::new("plots/home/orca/bots/bot.md")
-            && !root.join("plots/home/orca/bots").try_exists()?
+            && !crate::render::workspace::source(root, Path::new("plots/home/orca/bots"))
+                .try_exists()?
             && !overlay.join(path).try_exists()?
         {
             return Ok(include_str!("../../../../assets/home/orca/bots/bot.md").to_string());
@@ -234,7 +237,7 @@ pub(crate) fn parse(
             if !safe_name(id)
                 || resolve(
                     &overlay.join("skills"),
-                    &root.join("src/skills"),
+                    &crate::render::workspace::source(root, Path::new("src/skills")),
                     &Path::new(id).join("SKILL.md"),
                 )
                 .is_err()

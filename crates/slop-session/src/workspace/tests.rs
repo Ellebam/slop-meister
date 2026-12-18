@@ -1,17 +1,40 @@
 use super::payload::*;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+pub(crate) fn distribution(root: &Path) -> std::path::PathBuf {
+    use slop_policy::api::{Client, render};
+    let dist = root.join("distribution");
+    for tool in ["claude", "codex"] {
+        let dir = dist.join(tool);
+        fs::create_dir_all(dir.join("skills/sow")).unwrap();
+        fs::create_dir_all(dir.join("plots")).unwrap();
+        fs::write(
+            dir.join("plots/slopmeister.md"),
+            format!("Frozen {tool} rules."),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("skills/sow/SKILL.md"),
+            format!("Frozen {tool} skill."),
+        )
+        .unwrap();
+    }
+    fs::write(dist.join("manifest.tsv"), "skill\tsow\tshared\n").unwrap();
+    fs::write(
+        dist.join("claude/settings.json"),
+        render(Client::Claude, slop_policy::rules::SOURCE).unwrap(),
+    )
+    .unwrap();
+    dist
+}
 #[test]
 fn copies_frozen_plot_and_pins_guard_and_budget() {
     let temp = tempfile::tempdir().unwrap();
     let ws = temp.path().canonicalize().unwrap();
-    let dist = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../dist")
-        .canonicalize()
-        .unwrap();
+    let dist = distribution(&ws);
     let binary = ws.join("pinned slop");
     let state = json!({"plot":"slopmeister","worktree":ws,"task":"slopmeister-unit","directory":false,"commit":"allow","shipping":"allow","grants":[],"service_actions":[]});
-    let plot: toml::Table = include_str!("../../../../plots/slopmeister/plot.toml")
+    let plot: toml::Table = include_str!("../../../../assets/plots/slopmeister/plot.toml")
         .parse()
         .unwrap();
     let files = build(&dist, &binary, &ws, &state, &plot, &ws).unwrap();
@@ -68,12 +91,9 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
 fn housekeeping_and_deny_shipping_match_rust_guards() {
     let temp = tempfile::tempdir().unwrap();
     let ws = temp.path().canonicalize().unwrap();
-    let dist = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../dist")
-        .canonicalize()
-        .unwrap();
+    let dist = distribution(&ws);
     let binary = ws.join("slop");
-    let plot: toml::Table = include_str!("../../../../plots/slopmeister/plot.toml")
+    let plot: toml::Table = include_str!("../../../../assets/plots/slopmeister/plot.toml")
         .parse()
         .unwrap();
     let render = |commit: &str, shipping: &str, housekeeping: bool| {

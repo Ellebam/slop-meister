@@ -51,15 +51,15 @@ job="job.md"
     for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
         put(h, &format!("plots/home/claude/{hook}"), b"hook");
     }
-    macro_rules! stage {
-        ($($path:literal),*) => { $(put(h,$path,include_bytes!(concat!("../../../../",$path)));)* };
-    }
-    stage!(
-        "dist/claude/bots/bot-settings.json.tmpl",
-        "dist/claude/settings.json",
-        "dist/agy/settings.json",
-        "dist/codex/rules/permissions.rules",
-        "dist/opencode/permission.json"
+    stage_settings(
+        h,
+        &[
+            "claude/bots/bot-settings.json.tmpl",
+            "claude/settings.json",
+            "agy/settings.json",
+            "codex/rules/permissions.rules",
+            "opencode/permission.json",
+        ],
     );
     put(
         h,

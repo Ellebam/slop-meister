@@ -2,7 +2,7 @@
 
 If Chrome fails to start, check the reported display or daemon error. The helper strips the tab listing and hides URL queries before it reports a launch failure.
 
-Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../src/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
+Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../assets/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
 
 [Launcher](launcher.md) · [Agent machines](agent-hosts.md) · [Testing](testing.md)
 
@@ -12,11 +12,9 @@ Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../
 
 For non-sensitive pages, use `--mode orca` with an isolated profile ID. Set `mode = "orca"` under `[browser]` in `~/.config/slop/config.toml` to change the default. Flags take precedence. Switch at a verified checkpoint in a fresh session. Keep refusals in force.
 
-The remaining sections describe the Python skill.
-
 ## Route and setup
 
-The Python skill drives a persistent agent profile through pinned Playwright. A separate consumer enters credentials on the same connection. It never uses the operator's Chrome.
+The browser skill drives a persistent agent profile through pinned Playwright. A separate consumer enters credentials on the same connection. It never uses the operator's Chrome.
 
 | Need | Provided by |
 |---|---|
@@ -26,9 +24,9 @@ The Python skill drives a persistent agent profile through pinned Playwright. A 
 | The pinned page tool | `task browser:install`, once per machine and after a version change |
 | A client certificate, where a service requires one | The operator, `task browser:certificate -- <vault> <document item> <url pattern>` in their own terminal. On Linux it imports the certificate and writes Chrome's selection policy. On a Mac the certificate must be in the login keychain, and the task opens a configuration profile with the policy, which the operator installs in System Settings, General, Device Management. Chrome reads this policy on a Mac only from such a profile. The vault's login file names the arguments |
 
-`task browser:install` copies `slopmeister/session/playwright/package.json` and its lockfile to `$XDG_DATA_HOME/slopmeister/playwright/` (default `~/.local/share/slopmeister/playwright/`) and runs `npm ci --ignore-scripts`. The lockfile pins package versions and integrity hashes. On a Mac it patches tabs to open and select in the background. Close every state before a reinstall. A version change needs a refreshed lockfile, that patch, no console log in task state, a live login and two sessions on one profile, because the attach, socket, session lists, downloads and the events that `own-tabs.cjs` uses are Playwright internals.
+`task browser:install` copies `assets/home/playwright/package.json` and its lockfile to `$XDG_DATA_HOME/slopmeister/playwright/` (default `~/.local/share/slopmeister/playwright/`) and runs `npm ci --ignore-scripts`. The lockfile pins package versions and integrity hashes. On a Mac it patches tabs to open and select in the background. Close every state before a reinstall. A version change needs a refreshed lockfile, that patch, no console log in task state, a live login and two sessions on one profile, because the attach, socket, session lists, downloads and the events that `own-tabs.cjs` uses are Playwright internals.
 
-Configure [session op](1password-access.md#set-up-a-machine), then follow the skill in a fresh launched worker. The [launcher](launcher.md) owns delivery of fixed configuration. Missing machine prerequisites belong to [workstation setup](../src/skills/workstation/SKILL.md).
+Configure [session op](1password-access.md#set-up-a-machine), then follow the skill in a fresh launched worker. The [launcher](launcher.md) owns delivery of fixed configuration. Missing machine prerequisites belong to [workstation setup](../assets/skills/workstation/SKILL.md).
 
 Chrome asks a person to choose a client certificate, and no agent can answer that prompt, so a service page hangs until someone does. The certificate task therefore also writes Chrome's `AutoSelectCertificateForUrls` policy for that URL pattern. The policy covers every profile on a Linux machine, and on a Mac every Chrome profile of the account that installs it, the operator's own included. The rule has no certificate filter and each run replaces it, so it suits one certificate and one service per machine. The task refuses to run in an agent session. On Linux it reads the private key through real `op` and keeps the file in a private temporary directory only until the import ends.
 
@@ -66,7 +64,7 @@ See [browser profiles at runtime](browser-runtime.md) for tab ownership, downloa
 
 ## Credential and capture boundary
 
-The Python consumer receives resolved values through `op run`. It sends them through private standard input to arguments of a document handle, which runs only in the document it checked, so a redirect never receives a value. Values do not enter child command arguments or page-script source. Browser and page-tool children receive a restricted environment without credentials, proxy configuration or runtime-injection options. Responses use fixed diagnostics rather than raw errors. A fill that fails after input names the helper's own check that stopped it, such as `SUBMIT_UNAVAILABLE`.
+The browser client receives resolved values through `op run`. It sends them through private standard input to arguments of a document handle, which runs only in the document it checked, so a redirect never receives a value. Values do not enter child command arguments or page-script source. Browser and page-tool children receive a restricted environment without credentials, proxy configuration or runtime-injection options. Responses use fixed diagnostics rather than raw errors. A fill that fails after input names the helper's own check that stopped it, such as `SUBMIT_UNAVAILABLE`.
 
 The input helper uses native DOM input setters, input and change events and a DOM click. This updates controlled forms without focus or typed keys, and it works on a tab that draws no frames, which happens on a remote desktop. Destination and control checks run before each step's input, so a later step cannot send a value to an unexpected host. Before input, a disabled submit control needs only to be unique and visible, because a disabled button often lets the pointer through to the page behind it. A submit control must become enabled and reachable before its final check and click. The helper repeats that check for up to five seconds, because a page can enable its button from a timer, and Chrome delays timers in a tab it does not draw. A label whose `control` is the exact input counts as that input, because floating labels sit over their field.
 
@@ -74,13 +72,13 @@ Some services put the login form in an embedded frame from another origin, so a 
 
 The helper has two more actions for a program that decides from its own code and not from a model. `look` reports the page's path and which of the named selectors are visible. `press` clicks the one visible match only on the exact page and only when its text is exactly the expected word. The `browser` entry offers neither.
 
-Snapshots show filled passwords. Guards check before (except alert answers) and after page actions because Chrome can reveal saved values. A filled password or code, or a frame that does not answer, blocks the action or withholds its output and deletes its snapshot. The helper clears passwords and codes after each step and usernames at the end of the fill, because a later step can need the username. Console capture is disabled because sites can log input. `run-code` would repeat its code and stays refused. Fill observes only bounded same-origin POST outcomes around a verified submit. See the [submit report](../src/skills/browser-login/login.md#submit-report) for its fields and limits.
+Snapshots show filled passwords. Guards check before (except alert answers) and after page actions because Chrome can reveal saved values. A filled password or code, or a frame that does not answer, blocks the action or withholds its output and deletes its snapshot. The helper clears passwords and codes after each step and usernames at the end of the fill, because a later step can need the username. Console capture is disabled because sites can log input. `run-code` would repeat its code and stays refused. Fill observes only bounded same-origin POST outcomes around a verified submit. See the [submit report](../assets/skills/browser-login/login.md#submit-report) for its fields and limits.
 
-These guards reduce accidental capture. They do not restrict what arbitrary DOM evaluation could read. The [skill](../src/skills/browser-login/SKILL.md#start-and-work-on-the-page) owns the permitted page commands and DOM-read limits. The runtime allowlist is a transport boundary, not authority for a service change.
+These guards reduce accidental capture. They do not restrict what arbitrary DOM evaluation could read. The [skill](../assets/skills/browser-login/SKILL.md#start-and-work-on-the-page) owns the permitted page commands and DOM-read limits. The runtime allowlist is a transport boundary, not authority for a service change.
 
 ## Proof
 
-The [testing guide](testing.md) owns regression commands and evidence conventions. [The skill](../src/skills/browser-login/SKILL.md#verify-and-close) owns live-result verification. Fixtures establish protocol and custody behavior. Real launched workers establish delivery, native approval behavior and service login. Success on one host or service does not establish success on another. Private account facts and service-specific traps belong in the owning vault note.
+The [testing guide](testing.md) owns regression commands and evidence conventions. [The skill](../assets/skills/browser-login/SKILL.md#verify-and-close) owns live-result verification. Fixtures establish protocol and custody behavior. Real launched workers establish delivery, native approval behavior and service login. Success on one host or service does not establish success on another. Private account facts and service-specific traps belong in the owning vault note.
 
 ## Upgrade from task-owned profiles
 

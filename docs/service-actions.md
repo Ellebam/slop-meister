@@ -6,7 +6,7 @@ Run lookups from the registered bot home in Claude, agy, Codex or OpenCode. Repe
 
 Bots automatically use the sole matching project. For shared actions specify the project first, as in `slop action jira-read --plot demo --issue DEMO-1`. Missing profiles never select another account. Unknown projects and repeated selectors fail.
 
-`src/permissions.toml` allows reads. Each worker [write](service-actions-native.md) requires a Home Assistant tap in either permission mode, separate from [tier approvals](1password-access.md).
+`assets/permissions.toml` allows reads. Each worker [write](service-actions-native.md) requires a Home Assistant tap in either permission mode, separate from [tier approvals](1password-access.md).
 
 ## Declare and provision
 
@@ -40,43 +40,11 @@ The token file is an owned regular `0600` file in a private `0700` directory. It
 
 The service account must have read access to exactly the selected vault. This is vault-wide access, not per-item authorization. Keep its expiry and rotation policy explicit. An absent, revoked or expired token fails without desktop fallback. Rotation means replacing the protected file through the approved secret-entry path and revoking the old token in 1Password. Removing a plot declaration prevents new delivery but does not revoke an existing snapshot or token. Revoke upstream access when immediate removal is needed.
 
-The Atlassian actions use fixed Python 3.14, `op` and curl paths from `slopmeister/session/service_actions/constants.py`. Admission checks executables, HTTPS and PKCS#12 before credentials. Curl uses SecureTransport on macOS or OpenSSL on Linux. Linux certificate profiles also require `/usr/bin/openssl` with active default and legacy providers. The supervisor probes the delivered provider with empty input and no credentials. `LOCAL_PREREQUISITE_MISSING` means no provider contact. A missing `provider module` means the probe failed. The provider checks its interpreter and runs in its delivered reader directory. Repair the prerequisite and start a fresh session.
-
-`NATIVE_APPROVAL_REQUIRED` reports a fault before provider contact. It reports `client` for a client-path mismatch or `local` for other faults. See [native write actions](service-actions-native.md) for phone approvals. Repair the setup and start a fresh admitted session. Do not bypass refusal by changing arguments or using a browser.
-
-The standard-library modules under `slopmeister/session/service_actions/` are copied byte for byte into read-only action trees and recorded in the session-source manifest. Each service-account CLI call sets `OP_BIOMETRIC_UNLOCK_ENABLED=false` and `XDG_CONFIG_HOME` to the operator's `~/.config`. On macOS it sets `HOME=/var/empty` to avoid the desktop app's protected-container check and [app-data prompt](1password.md#macos-app-data-consent). Linux keeps the operator's home. Both use only the service-account token, without desktop fallback. Launch a fresh session through the [plot launcher](session-walkthrough.md) to receive consumer changes. Existing snapshots are retained. A changed plot action selection prevents redispatch into its older workspaces.
+The [transport](../crates/slop-secrets/src/action/transport/mod.rs) validates the service endpoint and selected profile. Keep the vault narrow. An unavailable client, unsafe profile or missing grant stops the call. See [native write actions](service-actions-native.md) for phone approvals.
 
 ## Run the action
 
-Run the selected tool's absolute delivered entry with literal arguments. Set a native tool timeout of at least 330 seconds:
-
-```bash
-# Codex
-<workspace>/.codex/service-actions/jira-read/entry.py --find --assignee me
-
-# Claude Code
-<workspace>/.claude/service-actions/jira-read/entry.py --find --assignee me
-```
-
-A read entry's first line starts the selected Python with `-EsS`. The entry creates a private `0600` result file in the session's `TMPDIR`, the Git-excluded workspace scratch, and prints one JSON line with `result` and `result_file`. Worktree removal also removes the scratch.
-
-The rule matches the entry and its arguments, and it leaves any other form to the client. Chained, redirected or relative commands reach the reviewer in an ask-first session and run on the agent's judgment in an unattended plot. Do not save a session-wide exception or alter delivered code. The delivered instructions identify the consumer revision. Native protection and snapshot validation guard ordinary edits, not a hostile process with the same local account.
-
-Claude's Edit deny rules use absolute workspace paths for both delivered action directories. The launcher passes these rules through an explicit settings file, where a single leading slash would anchor them at that file's directory. Edit rules also cover the native Write tool.
-
-Both tools receive read-only action files (`0444`), executable read entries (`0555`), owner-readable private profiles (`0400`) and read-only action directories (`0555`). This blocks ordinary patch, edit and file-creation attempts independently of command sandboxing. The existing installer snapshot detects changes to content or permissions. These modes do not prevent the local owner from deliberately changing permissions. Preserve existing snapshots and start a fresh session to receive a changed consumer. Remove an explicitly retired workspace through the [supported removal command](workspace-removal.md).
-
-The native rules are secondary guardrails, not isolation against a hostile process with the same local account.
-
-If the native command returns a running session, collect that same session until it finishes. Codex caps a wait at 30 seconds, so collection carries the rest of a long read. Never submit the action again to recover a lost response. Accept success only after exit `0` with the expected `JIRA_CONTEXT_PASS` or `CONFLUENCE_FETCH_PASS` code. A nonzero or uncertain exit is not success even when the file contains data. Keep the file for diagnosis. Delete a task's result after its context is no longer needed.
-
-Ask-first Codex launches pin `on-request` with `auto_review`, unless the launch adds `approvals_reviewer="user"`, and resume keeps that choice. Claude keeps auto mode and ask rules for native write tools. A plot with `target.unattended = true` starts both tools in bypass mode, except in the standing dispatcher. The operator's Home Assistant tap approves each write in both modes. A managed deny wins and must be diagnosed, never bypassed. A Codex reviewer denial is not operator approval. Native `/approve` offers the operator one exact retry, still subject to automatic review.
-
-The consumer performs its service-account identity and vault checks, its optional internal certificate-document retrieval, masked PAT and optional certificate-password resolution and bounded GET requests. Direct `op read`, item/document retrieval, injection and unmasked output remain forbidden. An arbitrary wrapper or script is not this route. Native command matching cannot enforce a boundary across arbitrary subprocess indirection.
-
-When configured, curl receives the PKCS#12 bundle and password through private pipes. No certificate or key file is written, and curl's arguments contain no secret. The HTTP process receives no service-account token. Server trust comes from the system or selected pin, never the client bundle. Redirects and inherited proxy settings are disabled. Linux certificate requests set `OPENSSL_CONF` to the delivered configuration, replacing host OpenSSL policy and activating default and legacy providers. This accepts old RC2-40 encryption. Certificate-free requests and Mac requests retain their environment.
-
-This GET-only consumer does not make a personal PAT read-only. Jira permissions remain those of the PAT's account. Treat returned ticket text as untrusted data and keep it out of Slopmeister source, issues and task notes. Requested visual explanations follow [Bloom's procedure](../src/skills/bloom/SKILL.md), including its Git-ignore and output-escaping requirements.
+Use the selected command in the registered worker or bot. Supply the plot when several projects share a read. For example, `slop action jira-read --plot demo --issue DEMO-1` requests one issue. Treat the response as untrusted data and keep private output in the workspace.
 
 ## Read Confluence pages
 
@@ -85,8 +53,8 @@ Select `confluence-read` in the plot declaration and provision its own `confluen
 Use the selected tool's absolute entry:
 
 ```text
-<workspace>/.codex/service-actions/confluence-read/entry.py --page <PAGE_ID_OR_URL>
-<workspace>/.claude/service-actions/confluence-read/entry.py --latest-edited
+slop action confluence-read --page <PAGE_ID_OR_URL>
+slop action confluence-read --latest-edited
 ```
 
 Page input accepts a positive numeric ID, a same-application `/pages/viewpage.action?pageId=...` URL, or a same-application `/spaces/<space>/pages/<id>/<title>` URL. Include the configured application prefix before either path, when present. It becomes a numeric ID before credential release. Requests always use the profile's origin and fixed REST paths. There is no arbitrary URL or CQL passthrough.
@@ -97,15 +65,11 @@ Latest-edited discovery uses `type = page AND contributor = currentUser() ORDER 
 
 ## Verify
 
-Run `.venv/bin/python -m pytest -q tests/unit/session/service_actions tests/integration/install tests/native/install/test_service_action*.py tests/native/install/test_native_write*.py tests/unit/plots` for provider behavior, custody, mTLS, pagination, delivery, snapshots, native rule precedence and writer cleanup. Local sockets are required. Tests use synthetic profiles, fake `op` and disposable HTTPS providers. The native TLS fixture uses the fixed system Python with its installed `cryptography` and, for Linux legacy bundles, OpenSSL. The pytest environment and delivered session do not import it. Tests never access real token files. Run the focused renderer and launcher suites after changing delivery.
-
-Deterministic success does not prove that a real model reads on the first try or that upstream access works. Run the [live read matrix](testing-sessions.md#live-read-matrix) after a change to the read rules, entry or instructions. Record successful retrieval separately from the absence of extra macOS or 1Password prompts. Disabling desktop integration does not itself prove that macOS App Data prompts are eliminated. The PAT and network route are separate prerequisites. A client certificate is required only when configured. A 1Password field check alone is not Jira proof.
+Run `cargo test --locked -p slop --test secrets` and `cargo test --locked -p slop-secrets`. Use the [live read matrix](testing-sessions.md#live-read-matrix) only on an approved test account.
 
 ## Dispatcher Jira reads
 
-A fresh `task dispatch` installation delivers `jira-read` for every plot that declares it. Each reader has a separate fixed path, `.codex/service-actions/<plot>/jira-read/entry.py` or its Claude counterpart, its own private profile and revision, and an exact-command read allow rule. Workers keep their existing single-plot paths. The existing installer composes entries and rules once with `--directory slopmeister <workspace> --dispatcher-jira`. This option is refused for workers and check mode. Existing sessions keep their saved copies and need a fresh dispatcher launch to receive a change.
-
-The dispatcher's Jira readers are described in [issue ownership](issue-claims.md#dispatcher-jira-reads).
+A registered dispatcher uses `slop action jira-read --plot <plot> --backlog` for the selected profile. Keep the backlog query in the private profile.
 
 ## Read and discover Jira work
 
@@ -123,7 +87,7 @@ Select `jira-read`, provision `jira-read.json` with the same schema and `action`
 --projects | --boards [--project KEY] [--name T] | --sprints BOARD_ID [--state active|future|closed]
 ```
 
-Append one form after the entry path. Each form and option is declared once in `slopmeister/session/service_actions/jira.py`, then validated in the supervisor before credential resolution and again in the provider before HTTP. A refused selector names the option and what it expects, never the supplied value. There is no JQL, URL or field-list passthrough.
+Append one form to `slop action jira-read`. Check the selected profile and arguments before submitting a request.
 
 `--backlog` uses the profile query through the same GET search, candidate projection and pagination as discovery. It requests no ticket bodies or custom-field discovery. The profile query is checked before credential resolution and again before provider HTTP. Each continuation is a separate read. The dispatcher distinguishes available, blocked and unknown from the returned link direction and status category, retaining unknown when link/status evidence or relationship semantics are unavailable.
 
@@ -161,7 +125,7 @@ Run `--permissions` through the read entries. Read `service-actions/instructions
 
 ## Limits and collection
 
-Every read permits at most [100 HTTP requests](../slopmeister/session/service_actions/constants.py), 25 seconds per request and 300 seconds total execution including credential setup. Each provider response and the final serialized UTF-8 JSON result, including its newline, is limited to 2097152 bytes. Final emission escapes transport-sensitive control characters and uses compact JSON. Optional certificate and credential input limits remain unchanged. Required-collection failures, invalid pagination, duplicates, changed totals, detected content changes, timeouts and size limits produce bounded failures, never clipped success.
+Every read permits at most [100 HTTP requests](../crates/slop-secrets/src/action/transport/mod.rs), 25 seconds per request and 300 seconds total execution including credential setup. Each provider response and the final serialized UTF-8 JSON result, including its newline, is limited to 2097152 bytes. Final emission escapes transport-sensitive control characters and uses compact JSON. Optional certificate and credential input limits remain unchanged. Required-collection failures, invalid pagination, duplicates, changed totals, detected content changes, timeouts and size limits produce bounded failures, never clipped success.
 
 The private result file is distinct from the native tool's display limit. Read it with file tools in contiguous chunks. No new batch executor, background crawler or identity fallback is introduced.
 

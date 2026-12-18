@@ -145,8 +145,8 @@ pub(super) fn apply(
         let entry = ws.join(tree).join("skills/deliver/scripts/deliver.py");
         add(
             vec!["python3", entry.to_str().ok_or("invalid delivery path")?],
-            ship,
-            proof,
+            false,
+            true,
         )?;
     }
     if !git.is_empty() {
@@ -183,6 +183,7 @@ fn delivery_follows_the_worker_role_for_both_clients() {
         )
         .unwrap();
         let rules = std::str::from_utf8(&files[".codex/rules/git-permission.rules"].0).unwrap();
+        assert!(rules.contains(r#"pattern=["python3","/work/.agents/skills/deliver/scripts/deliver.py"], decision="forbidden""#));
         for words in [
             vec!["slop", "deliver"],
             vec!["/release/slop", "deliver"],
@@ -192,7 +193,6 @@ fn delivery_follows_the_worker_role_for_both_clients() {
             vec!["/release/slop", "--json", "deliver"],
             vec!["/home/test/.local/bin/slop", "--json", "deliver"],
             vec!["~/.local/bin/slop", "--json", "deliver"],
-            vec!["python3", "/work/.agents/skills/deliver/scripts/deliver.py"],
         ] {
             assert!(
                 rules.contains(&format!(

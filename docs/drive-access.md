@@ -10,7 +10,7 @@ Use the signed-in browser for Drive-specific operations, including Google-native
 
 All folders are available for requested filing and working drafts. Keep one canonical document home, preserve informative filenames and inspect unclear names before renaming. Hold unknown ownership and destination conflicts for an operator decision.
 
-Overwriting existing contents, deleting and changing sharing are real-world changes under the consent rule in the [global instructions](../plots/home/global.md#real-world-changes), and native approval still applies. Filesystem access alone does not supply that consent. Filing and drafts must not expose content beyond the audience authorized by the operator or break references. Use the browser to check affected shared or linked objects when needed.
+Overwriting existing contents, deleting and changing sharing are real-world changes under the consent rule in the [global instructions](../assets/home/global.md#real-world-changes), and native approval still applies. Filesystem access alone does not supply that consent. Filing and drafts must not expose content beyond the audience authorized by the operator or break references. Use the browser to check affected shared or linked objects when needed.
 
 Before restructuring, retain the requested baseline outside the live mirror in a new directory accessible only to its owner. Copy actual local contents, preserve relative names, verify hashes and test a scratch restore. Download Google-native contents through the browser where needed, and name any missing coverage. Pointers alone do not back up those contents. Converted exports do not recreate object IDs, sharing or revision history. Same-disk storage supports comparison and file recovery, not disk-loss recovery.
 
@@ -29,28 +29,14 @@ If a local vault already exists, preserve it and reconcile its contents before s
 1. Install rclone through the workstation procedure. The operator runs interactive `rclone config`, names the Drive remote `drive`, and completes browser authorization. Enter OAuth values in its prompts, never command arguments or repository files.
 2. Use an operator-owned OAuth client following rclone's [client ID instructions](https://rclone.org/drive/#making-your-own-client-id). A Desktop app avoids depending on a shared client. Use an appropriate published audience; a consent screen left in Testing can expire the login. Keep `~/.config/rclone/rclone.conf` at mode `0600`.
 3. Put the intended notes in Drive's `obsidian` folder. Preserve any existing local vault outside the sync target and reconcile differences before proceeding. The first sync requires an empty local target.
-4. Install only the sync command, then fill the empty folders:
-
-```bash
-task home:install -- .local/bin/slopmeister-drive-sync
-slopmeister-drive-sync vault --resync
-slopmeister-drive-sync documents --resync
-```
-
-5. Read the resulting files and initialize [vault history](vault-version-control.md#enable-history-before-editing) before agents edit them. An existing external history must be retained and checked, not replaced.
-6. Install the two service/timer pairs after the initial sync succeeds:
-
-```bash
-task home:install -- .config/systemd/user/drive-sync-vault.service .config/systemd/user/drive-sync-documents.service .config/systemd/user/drive-sync-vault.timer .config/systemd/user/drive-sync-documents.timer
-```
-
-The timers run every five minutes. Installing a sync command or unit enables the doctor's Drive checks. A partially installed group reports missing prerequisites until setup is complete. Read failures with `journalctl --user -u drive-sync-vault.service` or `drive-sync-documents.service`.
+4. Configure the approved remote, documents and vault paths. Use [cellar setup](vault-version-control.md#test-the-rust-cellar) for initial sync and history. Verify both sides before enabling any scheduled job.
+5. Check the managed service with `slop node units --check`. The optional [two-folder helper](../assets/home/drive/drive-sync.sh) supports separate vault and documents operations for existing installations.
 
 The command accepts `DRIVE_SYNC_REMOTE`, `DRIVE_SYNC_DOCUMENTS` and `SLOPMEISTER_VAULT` for explicit local choices. User units do not inherit interactive shell exports. If using overrides, configure them consistently in operator-owned systemd drop-ins. Keep account-specific values outside this repository.
 
 | A run ends with | Meaning and fix |
 |---|---|
-| `too many deletes` | More than 2 percent of one side's files would be deleted, and nothing changed. Restore the files, in the vault with `~/.vault-git/bin/vaultgit restore`. Run an intended deletion once with `--force`. |
+| `too many deletes` | More than 2 percent of one side's files would be deleted, and nothing changed. Recover unintended deletions from verified history before resuming sync. Run an intended deletion once with `--force`. |
 | `Error is retryable` | A temporary failure can retry on the next run. If the diagnostic also names missing prior listings, use the recovery below. |
 | `Duplicate object found ... - ignoring` or `Duplicate directory found ... - ignoring` | The named entry was skipped. The vault run fails even if rclone returns success. Compare the same-name objects in the Drive browser. The operator decides what to keep or merge and authorizes any removal. Once the duplicate is resolved, the next run can pass. The documents run keeps rclone's exit status. |
 | `Must run --resync to recover` or `cannot find prior Path1 or Path2 listings` | rclone no longer trusts its record of the last sync, and every run stops. Move the folder aside, repeat the first sync into the empty folder, then copy back what only the old folder holds. Compare the files both folders hold and merge the ones that differ, because the first sync kept Drive's version of them. |

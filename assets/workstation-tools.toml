@@ -1,0 +1,320 @@
+# Single source of truth for daily workstation tools, apps, plugins and sign-ins.
+# Both `slop doctor` and the workstation onboarding skill read this file.
+
+[[tool]]
+id = "git"
+required = true
+linux_root = true
+purpose = "Git worktrees, commits, vault history and shipping"
+install_macos = "brew install git"
+install_linux = "sudo apt-get install git"
+login = "set user.name, user.email, user.signingkey and commit.gpgsign in global Git config"
+login_check = "external:git:identity"
+doc = "README.md"
+
+[[tool]]
+id = "task"
+required = true
+purpose = "Run Taskfile targets such as task check and task home:install"
+install_macos = "brew install go-task"
+install_linux = 'sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b ~/.local/bin'
+doc = "README.md"
+
+[[tool]]
+id = "claude"
+required = true
+login_check = "claude"
+purpose = "Primary Claude Code agent for workers, bots, review and council"
+install_macos = "curl -fsSL https://claude.ai/install.sh | bash"
+install_linux = "curl -fsSL https://claude.ai/install.sh | bash"
+login = "ask the operator to run claude auth login"
+doc = "README.md"
+
+[[tool]]
+id = "codex"
+check = "codex"
+required = true
+login_check = "codex"
+purpose = "Primary Codex agent at ~/.local/bin/codex for workers, bots, review and council"
+install_macos = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+install_linux = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+login = "ask the operator to run ~/.local/bin/codex login"
+doc = "README.md"
+
+[[tool]]
+id = "gh"
+required = true
+linux_root = true
+login_check = "gh"
+purpose = "GitHub issues, pull requests, CI checks and Orca release checks"
+install_macos = "brew install gh"
+install_linux = "sudo apt-get install gh"
+login = "ask the operator to run gh auth login"
+doc = "README.md"
+
+[[tool]]
+id = "rg"
+required = true
+linux_root = true
+purpose = "Fast vault and codebase search (ripgrep)"
+install_macos = "brew install ripgrep"
+install_linux = "sudo apt-get install ripgrep"
+doc = "README.md"
+
+[[tool]]
+id = "jq"
+required = true
+linux_root = true
+purpose = "Parse JSON in Orca messaging, worker status, desktop skill and Claude hooks"
+install_macos = "brew install jq"
+install_linux = "sudo apt-get install jq"
+doc = "README.md"
+
+[[tool]]
+id = "op"
+required = true
+linux_root = true
+purpose = "1Password CLI behind Slopmeister's masked two-tier op wrapper"
+install_macos = "install 1Password and brew install --cask 1password-cli"
+install_linux = "install 1password-cli from 1Password's signed apt archive"
+login = "sign in to 1Password and follow docs/1password-setup.md"
+login_check = "external:op:tokens"
+doc = "docs/1password-setup.md"
+
+[[tool]]
+id = "zsh"
+required = true
+linux_root = true
+purpose = "Login shell used by the launcher to start every agent session"
+install_macos = "built into macOS"
+install_linux = "sudo apt-get install zsh"
+doc = "README.md"
+
+[[tool]]
+id = "lsof"
+required = true
+linux_root = true
+purpose = "Check live port listeners for slots and review process cleanup"
+install_macos = "built into macOS"
+install_linux = "sudo apt-get install lsof"
+doc = "docs/slots.md"
+
+[[tool]]
+id = "shellcheck"
+required = true
+linux_root = true
+purpose = "Lint shell scripts in task lint and task check"
+install_macos = "brew install shellcheck"
+install_linux = "sudo apt-get install shellcheck"
+doc = "README.md"
+
+[[tool]]
+id = "node"
+required = true
+linux_root = true
+purpose = "Run the Context Meter reader and browser-login runtime"
+install_macos = "brew install node@24"
+install_linux = "install Node.js 20 or newer"
+doc = "README.md"
+
+[[tool]]
+id = "ssh"
+required = true
+linux_root = true
+commands = ["ssh-keygen", "ssh-add", "scp"]
+purpose = "Remote dispatch, Grove publishing, remote decision board and SSH commit signing"
+install_macos = "built into macOS"
+install_linux = "sudo apt-get install openssh-client"
+doc = "docs/remote-dispatch.md"
+
+[[tool]]
+id = "orca"
+check = "external"
+doctor_check = "orca:runtime"
+required = true
+linux_root = true
+commands = ["orca-ide"]
+purpose = "Agent terminal host, bots, peer messaging and desktop control"
+install_macos = "install Orca from onorca.dev"
+install_linux = "install the orca-ide package from onorca.dev"
+doc = "docs/orca.md"
+
+[[tool]]
+id = "curl"
+check = "external"
+doctor_check = "service-actions"
+required = true
+linux_root = true
+purpose = "Fixed HTTPS client for service actions and tool installers"
+install_macos = "built into macOS"
+install_linux = "sudo apt-get install curl"
+doc = "docs/service-actions.md"
+
+[[tool]]
+id = "openssl"
+check = "external"
+doctor_check = "service-actions"
+required = true
+linux_root = true
+purpose = "Client certificates and ES256 token signing for service actions"
+install_macos = "built into macOS"
+install_linux = "sudo apt-get install openssl"
+doc = "docs/service-actions.md"
+
+[[tool]]
+id = "sleep-guard"
+check = "external"
+doctor_check = "sleep-guard"
+required = true
+commands = ["caffeinate", "systemd-inhibit"]
+purpose = "Keep the machine awake while agents run"
+install_macos = "built into macOS (caffeinate)"
+install_linux = "built into systemd (systemd-inhibit)"
+doc = "docs/agent-hosts.md"
+
+[[tool]]
+id = "rclone"
+linux_root = true
+login_check = "rclone"
+purpose = "Optional Google Drive bisync on Linux"
+feature_off = "Linux Google Drive sync"
+install_macos = "brew install rclone"
+install_linux = "install rclone from rclone.org/downloads"
+login = "configure rclone remote with rclone config, see docs/drive-access.md"
+doc = "docs/drive-access.md"
+
+[[tool]]
+id = "glab"
+linux_root = true
+login_check = "glab"
+purpose = "GitLab merge requests, CI reruns and GitLab shipping"
+feature_off = "GitLab merge requests, CI reruns and GitLab shipping"
+install_macos = "brew install glab"
+install_linux = "install glab from GitLab's signed release"
+login = "ask the operator to sign in, see docs/gitlab.md"
+doc = "docs/gitlab.md"
+
+[[tool]]
+id = "agy"
+login_check = "agy"
+purpose = "Antigravity CLI for Gemini workers, read-only reviews and council grades"
+feature_off = "Gemini workers (--tool agy), read-only reviews and council grades"
+install_macos = "install agy into ~/.local/bin with Google's installer"
+install_linux = "install agy into ~/.local/bin with Google's installer"
+login = "ask the operator to run agy login, see docs/agy.md"
+doc = "docs/agy.md"
+
+[[tool]]
+id = "opencode"
+login_check = "opencode"
+purpose = "Experimental OpenCode agent for --tool opencode workers"
+feature_off = "experimental OpenCode workers (--tool opencode)"
+install_macos = "install OpenCode from opencode.ai"
+install_linux = "install OpenCode from opencode.ai"
+login = "configure ~/.config/opencode/opencode.json and ~/.config/slopmeister/opencode.env"
+doc = "docs/opencode.md"
+
+[[tool]]
+id = "docker"
+check = "docker"
+linux_root = true
+purpose = "Isolated Compose slots (task slot:up) and container workflows"
+feature_off = "isolated Compose slots (task slot:up) and container workflows"
+install_macos = "install Docker Desktop and start it"
+install_linux = "install Docker Engine with the Compose plugin and start its daemon"
+doc = "docs/slots.md"
+
+[[tool]]
+id = "tailscale"
+macos_app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+linux_root = true
+login_check = "tailscale"
+purpose = "Private tailnet for remote dispatch, Orca Mobile, remote board, Ikarus and Grove"
+feature_off = "multi-host remote dispatch, Orca Mobile over tailnet, remote board, Ikarus and Grove"
+install_macos = "install Tailscale from tailscale.com or Homebrew cask"
+install_linux = "install Tailscale from tailscale.com's signed apt archive"
+login = "ask the operator to sign in to Tailscale, see docs/remote-dispatch.md"
+doc = "docs/remote-dispatch.md"
+
+[[tool]]
+id = "npm"
+linux_root = true
+purpose = "Install the pinned Playwright browser page tool (task browser:install)"
+feature_off = "installing or updating the browser-login page tool (task browser:install)"
+install_macos = "included with brew install node@24"
+install_linux = "sudo apt-get install npm"
+doc = "docs/browser-login.md"
+
+[[tool]]
+id = "obsidian"
+purpose = "Read-only Obsidian CLI vault graph queries (backlinks, orphans and tags)"
+feature_off = "Obsidian CLI vault graph queries (plain Markdown vault reads still work)"
+install_macos = "install Obsidian and enable its CLI"
+install_linux = "install Obsidian and enable its CLI"
+doc = "docs/vault-version-control.md"
+
+[[tool]]
+id = "xvfb-run"
+platforms = ["linux"]
+linux_root = true
+commands = ["Xvfb", "xauth"]
+purpose = "Private X display for browser-login on a headless Linux desktop"
+feature_off = "headless Linux browser-login private display (--private-display)"
+install_macos = "not used on macOS"
+install_linux = "sudo apt-get install xvfb xauth"
+doc = "docs/browser-login.md"
+
+[[tool]]
+id = "gpg"
+check = "external"
+doctor_check = "git:signing"
+linux_root = true
+purpose = "OpenPGP Git commit signing when gpg.format is openpgp"
+feature_off = "OpenPGP Git commit signing (SSH commit signing works without it)"
+install_macos = "brew install gnupg"
+install_linux = "sudo apt-get install gnupg"
+doc = "README.md"
+
+[[tool]]
+id = "agent-browser"
+check = "external"
+doctor_check = "agent-browser"
+purpose = "Google Chrome and pinned Playwright page tool for browser-login workers"
+feature_off = "browser-login authenticated web automation"
+install_macos = "install Google Chrome, then run task browser:install"
+install_linux = "install Google Chrome, then run task browser:install"
+doc = "docs/browser-login.md"
+
+[[tool]]
+id = "context-meter"
+check = "external"
+doctor_check = "context-meter"
+purpose = "Orca plugin that shows context fill and feeds automatic context redispatch"
+feature_off = "context usage meter and automatic context redispatch"
+install_macos = "orca plugin install Ellebam/orca-context-meter"
+install_linux = "orca-ide plugin install Ellebam/orca-context-meter"
+doc = "docs/host-meter.md"
+
+[[tool]]
+id = "google-drive"
+check = "google-drive"
+macos_app = "/Applications/Google Drive.app/Contents/MacOS/Google Drive"
+platforms = ["darwin"]
+login_check = "google-drive"
+purpose = "Google Drive for desktop mirroring of vault and documents on macOS"
+feature_off = "Google Drive vault mirroring across machines (a local vault still works)"
+install_macos = "install Google Drive for desktop and mirror My Drive"
+install_linux = "use rclone on Linux, see docs/drive-access.md"
+login = "sign in to Google Drive for desktop and mirror My Drive"
+doc = "docs/drive-access.md"
+
+[[tool]]
+id = "grove"
+check = "external"
+doctor_check = "grove"
+platforms = ["darwin"]
+purpose = "SSH settings and remote host for publishing Bloom HTML pages"
+feature_off = "publishing Bloom HTML explainer pages to Grove"
+install_macos = "configure ~/.config/slopmeister/grove.json and SSH alias"
+install_linux = "host-side service on Linux, see docs/agent-hosts.md#grove"
+doc = "docs/agent-hosts.md"

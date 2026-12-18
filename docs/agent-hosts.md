@@ -16,7 +16,7 @@ Slopmeister uses this alias to match the machine against [the hosts file](#the-h
 
 ## The contract
 
-Run `bin/slopmeister workstation doctor` anytime to verify local prerequisites without modifying files. Account logins, phone pairing, and live approval delivery still require your own checks during onboarding.
+Run `slop doctor` anytime to verify local prerequisites without modifying files. Account logins, phone pairing, and live approval delivery still require your own checks during onboarding.
 
 | Requirement | Why |
 |---|---|
@@ -35,7 +35,7 @@ Google Drive for desktop has no deletion guard, and the Linux sync guard cannot 
 
 ## Who provides what
 
-You own the OS, hardening, desktop login, Tailscale enrollment, and root packages. The [workstation skill](../src/skills/workstation/SKILL.md) manages user-level tools and diagnosis, and `task home:install` installs Slopmeister's user files. Pass explicit entry names during selective onboarding so declined optional jobs stay off, and avoid a second provisioning tool that conflicts with drift checks.
+You own the OS, hardening, desktop login, Tailscale enrollment, and root packages. The [workstation skill](../assets/skills/workstation/SKILL.md) manages user-level tools and diagnosis, and `task home:install` installs Slopmeister's user files. Pass explicit entry names during selective onboarding so declined optional jobs stay off, and avoid a second provisioning tool that conflicts with drift checks.
 
 Home installation refuses symlinks at any selected destination, parent directory below home, or backup target before writing anything. Diff and drift flag unsafe symlinks even when contents match. Resolve them deliberately and retry. Unselected links never block unrelated named installs.
 
@@ -71,8 +71,8 @@ Do this step during onboarding, so agents can use a browser before a task needs 
 
 ```bash
 task browser:install
-python3 src/skills/browser-login/scripts/browser.py start --profile slopmeister https://example.com/
-python3 src/skills/browser-login/scripts/browser.py close <state>
+slop browser start --mode playwright --profile slopmeister https://example.com/
+slop browser close <state>
 ```
 
 `start` prints the `state` that `close` takes. On a Linux desktop with no monitor, add `--private-display` before the address. Agents need no Chrome extension for this route, so install none for them.
@@ -83,31 +83,15 @@ The doctor's `agent-browser` result is then `ok`. While the page tool and every 
 
 ## The hosts file
 
-`~/.config/slopmeister/hosts.json` is an Ansible JSON inventory shared by both [deployment tasks](../host/README.md) and session clients. Copy [the example](../examples/hosts.json) and replace the names:
-
-- `bots`: the single machine hosting your [Orca bots](orca.md#bots), so peer mail from any machine reaches them.
-- `board`: the single Linux machine hosting the optional [decision board](board.md).
-- `ikarus`: the single Linux machine hosting [Ikarus](../host/ikarus/README.md), the live page of your agent sessions.
-- `agent_hosts`: machines targeted by Home Assistant and Grove deployments.
-
-Declare each optional part group under `all` or at the top level (not both), with at most one machine per part group. Omitting a group (or having no hosts file) simply marks that optional part as not set up. On a single machine, point groups at that machine with `"ansible_connection": "local"`.
-
-Keep `~/.config/slopmeister/hosts.json` and `~/.config/slopmeister/host` at mode `600` in an owner-only folder. A client refuses a hosts file (or an alias file once the hosts file names a machine for the part) that another account can write or replace through any folder or symlink from home, a damaged or non-regular file, a broken link, a part group with more than one machine, or a nested group. `task host:board:deploy` uses the same reader and also refuses when another account can write or replace its settings file, the `host_vars` and `group_vars` folders beside the hosts file, or any link or folder above them. Never silently treat an unsafe file as "not set up". Keep real hostnames and logins out of Git.
+Keep `~/.config/slop/hosts.json` and the machine alias in `~/.config/slop/host` private. Start from the [example inventory](../examples/hosts.json). Select one host for each enabled service. Review migration from an existing machine with `slop onboard --adopt-existing` before using its routes.
 
 ## Ikarus on one machine or two
 
-Ikarus has a collector on each machine that runs agents and one viewer that serves the page. Put the Linux machine that serves the page in the group `ikarus`.
-
-- **One machine.** The same Linux machine runs agents, the collector and the viewer, and nothing crosses the network. `task host:ikarus:deploy` installs both, and `ikarus_senders` stays empty.
-- **Two machines.** The Linux machine runs the viewer, and a Mac runs its own collector that sends to it over SSH. Make a key on the Mac with `ssh-keygen -t ed25519 -f ~/.ssh/ikarus-sender -N ''`. List the Mac in `ikarus_senders` with a short lowercase name, that public key and the Mac's tailnet address, set `ikarus_send_target` to the viewer machine's login and put its SSH host key in the `ikarus_known_hosts` file beside the settings. Deploy again, then run `task host:ikarus:mac:install HOST_SETTINGS=/absolute/settings.yml` on the Mac. The viewer machine accepts that key only from that address and only to hand over a snapshot. To stop a Mac sending, remove it from `ikarus_senders` and its line from `~/.ssh/authorized_keys` on the viewer machine, because the deploy refuses a receiver line whose key is no longer listed.
-
-When replacing a Mac sender, unload the old job with `launchctl bootout "gui/$(id -u)/local.ikarus"`. Wait until `launchctl print "gui/$(id -u)/local.ikarus"` reports that the job is gone before running the install task again.
-
-A Linux machine that only runs agents cannot send to a viewer on another machine yet. Only a Mac can be the second machine.
+Use [host setup](../host/README.md) to check the collector and receiver. On a shared machine keep traffic local. For a second machine register a separate sender and confirm its identity and transport before accepting snapshots.
 
 ## Grove
 
-**Grove** serves [Bloom](../src/skills/bloom/SKILL.md) HTML explainer pages from a Linux host over private tailnet HTTPS on port `8443` using a confined Caddy reader, a root-owned intake binary, and an hourly cleanup timer.
+**Grove** serves [Bloom](../assets/skills/bloom/SKILL.md) HTML explainer pages from a Linux host over private tailnet HTTPS on port `8443` using a confined Caddy reader, a root-owned intake binary, and an hourly cleanup timer.
 
 Any machine with Grove settings (`/etc/slopmeister/grove.json` on Linux, `~/.config/slopmeister/grove.json` on macOS) publishes Bloom pages for all plots automatically. Machines without Grove settings keep pages as local worktree files.
 

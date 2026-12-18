@@ -1,0 +1,280 @@
+use super::*;
+use std::os::unix::fs::MetadataExt;
+
+#[test]
+fn legacy_redispatch_confirms_one_worker_and_replays_workspace() {
+    let name = "slopmeister-replay";
+    let t = World::new(name);
+    let ws = &t.ws;
+    t.git(&t.repo, &["worktree", "add", "-b", name, path(ws)]);
+    let dir = t.config(ws);
+    let note = ws.join(format!("{name}-NOTES.md"));
+    put(&note, "keep me");
+    let rules = ws.join("AGENTS.md");
+    put(&rules, "rules");
+    let mut files = json!({"AGENTS.md":[sha256("rules"),0o600]});
+    for folder in [
+        ".codex",
+        ".claude",
+        ".agents",
+        ".claude/skills",
+        ".agents/skills",
+        ".claude/commands",
+        ".claude/agents",
+    ] {
+        private_dir(&ws.join(folder));
+        files[folder] = json!([null, 0o700]);
+    }
+    put(ws.join(".codex/config.toml"), "");
+    files[".codex/config.toml"] = json!([sha256(""), 0o600]);
+    let exclude = dir.join("exclude");
+    put(&exclude, "");
+    t.git(ws, &["config", "core.excludesFile", path(&exclude)]);
+    put(dir.join("config-install.py"), "inert");
+    put(dir.join("snapshot/manifest.json"), "{}");
+    let state = json!({"version":3,"worktree":ws,"directory":false,"plot":"slopmeister","grants":[t.repo,t.root.join("vault")],
+        "roots":[".agents",".claude",".codex",".mcp.json","AGENTS.md","AGENTS.override.md","CLAUDE.local.md","CLAUDE.md"],
+        "commit":"allow","shipping":"allow","files":files,"baseline":t.git(ws,&["rev-parse","HEAD"]),"exclude_sha256":sha256(""),
+        "helper_sha256":sha256("inert"),"snapshot_sha256":sha256("{}"),"unattended":true,"service_actions":[]});
+    put(dir.join("state.json"), state.to_string());
+    let spine: toml::Table = toml::from_str(include_str!("../../../../assets/spine.toml")).unwrap();
+    let light = spine["tier"]["light"]["codex"]["model"].as_str().unwrap();
+    let pre = t.launch(&[
+        "--redispatch",
+        "--tool",
+        "codex",
+        "--model",
+        light,
+        "--preflight",
+    ]);
+    assert_eq!(pre["result"]["worker"]["tier"], "light", "{pre}");
+    let reply = t.launch(&[
+        "--redispatch",
+        "--tool",
+        "codex",
+        "--model",
+        "fixture-model",
+    ]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert!(!t.state.join(format!("{name}.tier")).exists());
+    let check = ["workspace", "check", "--verify-only", path(ws)];
+    assert_eq!(
+        t.ok(&t.home, &check),
+        json!({"worktree":ws,"task":name,"verified":true})
+    );
+    put(&rules, "changed");
+    t.error(&t.home, &check, "changed");
+    put(&rules, "rules");
+    t.ok(&t.home, &check);
+    let identity = t.home.join(format!(
+        ".local/state/slop/launch/{}.json",
+        sha256(path(ws))
+    ));
+    assert_eq!(
+        identity.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(read(&identity)["session_id"], reply["result"]["session"]);
+    let stop = |file: &Path| t.launch(&["--tool", "codex", "--abandon", "--handoff", path(file)]);
+    assert_eq!(stop(&t.home.join("absent"))["ok"], false);
+    assert!(t.state.join("live").exists() && identity.exists());
+    let stopped = stop(&note);
+    assert_eq!(stopped["result"]["abandoned"], true, "{stopped}");
+    assert!(!identity.exists() && !t.state.join("live").exists());
+    assert_eq!(text(note), "keep me");
+    assert_eq!(
+        text(t.state.join("calls"))
+            .matches("terminal create")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn managed_group_keeps_settings_and_unsaved_work() {
+    let name = "slopmeister-group";
+    let mut t = World::new(name);
+    let (bot, _guard) = manager(&mut t);
+    let ws = &t.ws;
+    let home = &t.home;
+    let repo = &t.repo;
+    let second = t.target("companion");
+    let new = [
+        "launch",
+        path(repo),
+        "slopmeister",
+        name,
+        "--tool",
+        "codex",
+        "--model",
+        "fixture-model",
+        "--managed-by",
+        "bot:sample",
+        "--confirm-timeout",
+        "3",
+    ];
+    for extra in [
+        &["--repository", path(repo), "--preflight"][..],
+        &["--push-branch", path(&second), "feature", "--preflight"],
+    ] {
+        assert_eq!(t.reply(&bot, &[&new[..], extra].concat())["ok"], false);
+        assert!(!ws.exists());
+    }
+    let effort = "model_reasoning_effort=\"high\"";
+    t.ok(
+        &bot,
+        &[
+            &new[..],
+            &[
+                "--repository",
+                path(&second),
+                "--push-branch",
+                path(&second),
+                "feature",
+                "--",
+                "--no-alt-screen",
+                "-c",
+                effort,
+            ],
+        ]
+        .concat(),
+    );
+    let trust: toml::Table = toml::from_str(&text(t.root.join("codex/config.toml"))).unwrap();
+    let trusted = &trust["projects"];
+    assert_eq!(trusted[path(repo)]["trust_level"].as_str(), Some("trusted"));
+    assert!(trusted.get(path(ws)).is_none());
+    let roster = bot.join(".slopmeister-tmp/worker-watch/roster.json");
+    assert_eq!(read(&roster)["workers"][0]["workspace"], json!(ws));
+    let companion = ws.join(".slopmeister-repos/companion");
+    for member in [ws, &companion] {
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            let rules = text(member.join(name));
+            assert!(
+                rules.contains("slop cellar status --porcelain -- <path>")
+                    && rules.contains("slop cellar commit")
+                    && !rules.contains(".vault-git/bin/")
+            );
+        }
+    }
+    assert_eq!(
+        read(t.config(&companion).join("state.json"))["ship_target"]["push"],
+        "feature"
+    );
+    let status = || {
+        t.ok(
+            &bot,
+            &["workspace", "repository", "status", "--workspace", path(ws)],
+        )["repositories"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(status(), 2);
+    let extra = t.target("extra");
+    let add = [
+        "workspace",
+        "repository",
+        "add",
+        "--workspace",
+        path(ws),
+        "--repo",
+        path(&extra),
+    ];
+    t.ok(&bot, &add);
+    assert_eq!(status(), 3);
+    assert_eq!(t.reply(&bot, &add)["ok"], false);
+    let checkout = t.root.join("private-checkout");
+    put(
+        checkout.join("plots/slopmeister/target.md"),
+        "Updated fixture rules.\n",
+    );
+    private_dir(&home.join(".config/slop"));
+    symlink(checkout, home.join(".config/slop/overlay")).unwrap();
+    let settings = ws.join(".claude/access-settings.json");
+    let original = settings.metadata().unwrap().ino();
+    t.ok(&bot, &[&new[..6], &["--reload"]].concat());
+    assert_eq!(settings.metadata().unwrap().ino(), original);
+    for tree in [ws, &companion] {
+        assert!(text(tree.join("AGENTS.md")).contains("Updated fixture rules."));
+    }
+    t.ok(&bot, &["workspace", "check", "--verify-only", path(ws)]);
+    assert_eq!(
+        text(t.state.join("calls"))
+            .matches("terminal create")
+            .count(),
+        1
+    );
+    t.env.remove("ORCA_AGENT_SESSION_ID");
+    let fence = home.join(".local/state/slop/roster.json");
+    let state = t.config(ws).join("state.json");
+    put(
+        &fence,
+        json!({"drained":read(&state)["release"],"plots":{},"active":{}}).to_string(),
+    );
+    let restart =
+        |args: &[&str]| t.launch(&[&["--tool", "codex", "--redispatch"][..], args].concat());
+    assert!(restart(&[])["error"].as_str().unwrap().contains("drained"));
+    fs::remove_file(fence).unwrap();
+    assert_eq!(restart(&["--model", "different"])["ok"], false);
+    assert_eq!(
+        restart(&["--", "-c", "model_reasoning_effort=\"low\""])["ok"],
+        false
+    );
+    assert!(t.state.join("live").exists());
+    let result = restart(&[
+        "--model",
+        "fixture-model",
+        "--",
+        "--no-alt-screen",
+        "-c",
+        effort,
+    ]);
+    assert_eq!(result["ok"], true, "{result}");
+    let command = text(t.state.join(format!("{name}.command")));
+    assert!(
+        command.contains("--no-alt-screen")
+            && command.contains("fixture-model")
+            && command.matches(effort).count() == 1
+    );
+    assert_eq!(read(&state)["manager_run"], "bot:sample");
+    assert_eq!(read(&roster)["workers"].as_array().unwrap().len(), 1);
+    let remove = ["workspace", "remove", path(ws)];
+    assert_eq!(
+        t.reply(home, &[&remove[..], &["--force"]].concat())["ok"],
+        false
+    );
+    assert!(ws.exists());
+    let own = ["workspace", "remove", "--self", "--stop-only", path(ws)];
+    t.env.insert("ORCA_TERMINAL_HANDLE", "term_other".into());
+    t.error(home, &own, "calling worker");
+    assert!(t.state.join("live").exists());
+    t.env.insert("ORCA_TERMINAL_HANDLE", "term_fixture".into());
+    let stopped = t.ok(home, &own);
+    assert_eq!(stopped["pending"], true);
+    let log = Path::new(stopped["log"].as_str().unwrap());
+    for _ in 0..100 {
+        if text(log).contains("workspace kept") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(log.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(
+        text(log).contains("Check it.") && text(log).contains("workspace kept"),
+        "{}",
+        text(log)
+    );
+    assert!(!t.state.join("live").exists() && companion.exists());
+    t.env.remove("ORCA_TERMINAL_HANDLE");
+    let unsaved = companion.join("keep.txt");
+    put(&unsaved, "unsaved");
+    assert_eq!(t.reply(home, &remove)["ok"], false);
+    assert!(unsaved.exists());
+    fs::remove_file(unsaved).unwrap();
+    t.ok(home, &remove);
+    assert!(!ws.exists());
+    t.git(
+        &second,
+        &["show-ref", "--verify", &format!("refs/heads/{name}")],
+    );
+}

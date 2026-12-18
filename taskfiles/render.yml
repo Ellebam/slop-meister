@@ -2,6 +2,6 @@ version: '3'
 
 tasks:
   materialize:
-    desc: Render src/ and plots/home into dist/ for both tools
+    desc: Render assets/ into dist/ for both tools
     cmds:
-      - bin/slopmeister render
+      - slop render

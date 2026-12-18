@@ -56,19 +56,16 @@ fn settings(claude: &Value, policy: &slop_policy::rules::Policy) -> io::Result<S
     });
     deny.extend(policy.bot_guards().map(|p| format!("Bash({p})")));
     let mut allow: Vec<String> = serde_json::from_value(permissions["allow"].clone())?;
-    let checkout = "$HOME/.slopmeister/checkout";
-    for cmd in ["plot-session", "slot:up", "slot:down", "workspace:remove"] {
-        allow.push(format!("Bash(task --dir {checkout} {cmd} -- *)"));
-    }
-    allow.push(format!(
-        "Bash({checkout}/bin/slopmeister workspace-remove *)"
-    ));
     for cmd in [
-        "slopmeister-vault commit",
-        "slopmeister-vault adopt",
-        "vaultgit status --porcelain --untracked-files=all --",
+        "launch",
+        "slot up",
+        "slot down",
+        "workspace remove",
+        "cellar commit",
+        "cellar adopt",
+        "cellar status",
     ] {
-        allow.push(format!("Bash($HOME/.vault-git/bin/{cmd} *)"));
+        allow.push(format!("Bash(slop {cmd} *)"));
     }
     let housekeeping = |verb: &str| Action {
         r#type: "command".into(),
@@ -105,7 +102,10 @@ fn settings(claude: &Value, policy: &slop_policy::rules::Policy) -> io::Result<S
         permissions: Permissions {
             deny,
             allow,
-            dirs: ["$HOME/.slopmeister/vault".into(), checkout.into()],
+            dirs: [
+                "$HOME/.slopmeister/vault".into(),
+                "$HOME/.slopmeister/checkout".into(),
+            ],
         },
         hooks: Hooks {
             compact,
@@ -122,7 +122,7 @@ pub(super) fn render(
     out: &mut Output,
 ) -> io::Result<()> {
     let dir = plots.join("home/orca/bots");
-    let mut reads = BTreeMap::new();
+    let mut reads = std::collections::BTreeSet::new();
     if dir.is_dir() {
         let shared = fs::read_to_string(dir.join("bot.md"))?;
         let mut paths = fs::read_dir(&dir)?
@@ -162,10 +162,7 @@ pub(super) fn render(
                         .filter(|s| safe_name(s))
                         .ok_or_else(invalid)?;
                     if !id.ends_with("-write") {
-                        let list = reads.entry(name.to_string()).or_insert_with(Vec::new);
-                        if !list.contains(&id) {
-                            list.push(id);
-                        }
+                        reads.insert(name.to_string());
                     }
                 }
             }
@@ -193,34 +190,15 @@ pub(super) fn render(
     };
     let base = settings(&claude, &policy)?;
     add("bot-settings.json.tmpl", &base)?;
-    for (name, actions) in reads {
+    for name in reads {
         if !safe_name(&name) {
             return Err(io::Error::other("unsafe bot permission path"));
         }
         let mut s = settings(&claude, &policy)?;
-        if plots
-            .with_file_name("slopmeister")
-            .join("render/bots.py")
-            .is_file()
-        {
-            legacy_rules(&mut s, &name, actions);
-        } else {
-            protect_profiles(&mut s, &name);
-        }
+        protect_profiles(&mut s, &name);
         add(&format!("{name}/settings.json.tmpl"), &s)?;
     }
     Ok(())
-}
-
-// Keep the checked-in Python renderer's output until its checkout is retired.
-fn legacy_rules(s: &mut Settings, name: &str, actions: Vec<&str>) {
-    let root = format!("$HOME/.orca/bots/{name}/.claude/service-actions");
-    for id in actions {
-        s.permissions
-            .allow
-            .push(format!("Bash({root}/{id}/entry.py *)"));
-    }
-    s.permissions.deny.push(format!("Edit(/{root}/**)"));
 }
 
 fn protect_profiles(s: &mut Settings, folder: &str) {

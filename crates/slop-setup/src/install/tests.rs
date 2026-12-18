@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 fn workspace() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
@@ -217,12 +217,8 @@ fn reset_preserves_owner_settings_and_does_not_register_hooks() {
 fn empty_home_matches_shipped_jobs_and_settings() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().canonicalize().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let dist = root.join("dist");
+    let root = home.join("stage");
+    let dist = crate::render::test_dist(&root);
     let paths = Paths::new(&home).unwrap();
     atomic(&paths.config().join("host"), b"mac", None).unwrap();
     atomic(
@@ -279,6 +275,48 @@ fn empty_home_matches_shipped_jobs_and_settings() {
         );
         assert_ne!(hook.metadata().unwrap().mode() & 0o100, 0);
     }
+    let stub = home.join(".local/bin/slop");
+    atomic(
+        &stub,
+        br#"#!/bin/sh
+echo "$*" >>"$HOME/called"
+if [ "$1" = redispatch ]; then
+  echo '{"action":"protected"}'
+  exit 1
+fi
+"#,
+        None,
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+    let job = home.join(".orca/bots/lead");
+    atomic(
+        &job.join(".slopmeister-tmp/worker-watch/roster.json"),
+        b"{}",
+        None,
+    )
+    .unwrap();
+    for mode in ["watch", "compact"] {
+        let out = std::process::Command::new(home.join(".claude/bot-housekeeping-hook.sh"))
+            .env_clear()
+            .env("HOME", &home)
+            .current_dir(&job)
+            .arg(mode)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).contains("Bot compaction count passed the limit"),
+            mode == "compact"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(home.join("called")).unwrap(),
+        format!(
+            "worker watch-ensure\nredispatch bot --workspace {}\n",
+            job.display()
+        )
+    );
     assert_eq!(
         install(&home, &dist, true, None, None).unwrap(),
         "no changes"
@@ -316,16 +354,19 @@ job="rules.md"
         None,
     )
     .unwrap();
+    let public = crate::render::test_dist(&home.join("stage"));
     atomic(
         &dist.join("claude/settings.json"),
-        include_bytes!("../../../../dist/claude/settings.json"),
+        &fs::read(public.join("claude/settings.json")).unwrap(),
         None,
     )
     .unwrap();
-    let template = include_str!("../../../../dist/claude/bots/bot-settings.json.tmpl").replace(
-        r#""deny": ["#,
-        r#""deny": ["Bash(* bot item set --ask*)","Bash(* bot item set * --ask*)","#,
-    );
+    let template = fs::read_to_string(public.join("claude/bots/bot-settings.json.tmpl"))
+        .unwrap()
+        .replace(
+            r#""deny": ["#,
+            r#""deny": ["Bash(* bot item set --ask*)","Bash(* bot item set * --ask*)","#,
+        );
     atomic(
         &dist.join("claude/bots/bot-settings.json.tmpl"),
         template.as_bytes(),

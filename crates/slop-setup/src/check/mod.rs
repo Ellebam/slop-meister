@@ -159,14 +159,12 @@ fn inspect(
             files.len()
         ));
     }
-    let lean = root.join("models.toml").is_file()
-        || root.join("permissions.toml").is_file()
-        || !root.join("src/permissions.toml").is_file();
-    if !lean
-        && root.join("assets/home/global.md").is_file()
-        && root.join("assets/plots").is_dir()
-        && root.join("assets/skills").is_dir()
-    {
+    let public = render::workspace::public(&root);
+    let lean = !public
+        && (root.join("models.toml").is_file()
+            || root.join("permissions.toml").is_file()
+            || !root.join("src/permissions.toml").is_file());
+    if public {
         budget::public_asset_budgets(&root, &files)?;
     }
     let mut docs = BTreeMap::new();
@@ -304,13 +302,25 @@ fn inspect(
         }
     }
     if stages.contains(&"render") {
-        crate::config::bots::load(&crate::config::home()?, &root)?;
-        render::run(&root, true)?;
+        if !public {
+            crate::config::bots::load(&crate::config::home()?, &root)?;
+        }
+        if public && !root.join("dist").try_exists()? && !root.join("dist").is_symlink() {
+            render::workspace::staged(&root)?;
+        } else {
+            render::run(&root, true)?;
+        }
         if lean {
             parity::check(&root, &docs)?
         }
     }
     if stages.contains(&"fence") && (lean || mutations) {
+        if public {
+            let path = root.join("fixtures/minimal-workspace/src/skills/publish/SKILL.md");
+            crate::install::parents(path.parent().unwrap(), false)?;
+            let text = String::from_utf8(quality::read(&path, false)?).map_err(io::Error::other)?;
+            script = markdown::parse(&path, &text)?.script;
+        }
         let body =
             script.ok_or_else(|| invalid(&root.join("src/skills"), 1, "missing reviewed fence"))?;
         mutate::run(&body, mutations)?;

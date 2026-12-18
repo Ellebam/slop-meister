@@ -4,7 +4,7 @@ description: "Allocate, inspect or release an isolated worktree and stack."
 
 # Slot
 
-One worktree, task and slot per session under `<repo>/.worktrees/`. See `plots/<plot>/plot.toml`, `.slot.env` and `docs/slots.md`. Independent check borrows the same slot exclusively, resets disposable data before and after and restores before worker resumes.
+One worktree, task and slot per session under `<repo>/.worktrees/`. See `plots/<plot>/plot.toml` (shipped default in `assets/plots/<plot>/plot.toml`), `.slot.env` and `docs/slots.md`. Independent check borrows the same slot exclusively, resets disposable data before and after and restores before worker resumes.
 
 ## Select the route
 

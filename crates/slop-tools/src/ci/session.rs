@@ -2,7 +2,7 @@ use super::*;
 use slop_core::api::{hex, paths::Paths, release::Digest, state, validate};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::{env, fs, sync::LazyLock};
+use std::{env, sync::LazyLock};
 
 static PATH_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_. -]+$").unwrap());
 static HOST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9.-]*$").unwrap());
@@ -78,33 +78,6 @@ fn verify(path: &Path, expected: &Value) -> Result<()> {
     Ok(())
 }
 
-fn snapshot(root: &Path, dir: &Path, files: &serde_json::Map<String, Value>) -> Result<usize> {
-    let mut count = 0;
-    for entry in fs::read_dir(dir).map_err(|_| CHANGED)? {
-        let file = entry.map_err(|_| CHANGED)?.path();
-        let kind = file.symlink_metadata().map_err(|_| CHANGED)?;
-        if kind.is_symlink() {
-            return Err(CHANGED);
-        }
-        if kind.is_dir() {
-            if file.file_name().unwrap() != "__pycache__" {
-                count += snapshot(root, &file, files)?
-            }
-        } else if file != root.join("manifest.json") {
-            let name = file.strip_prefix(root).unwrap().to_str().ok_or(CHANGED)?;
-            let expected = files.get(name).ok_or(CHANGED)?;
-            if !kind.is_file()
-                || kind.len() > 32 * 1024 * 1024
-                || sha256(fs::read(file).map_err(|_| CHANGED)?) != *expected
-            {
-                return Err(CHANGED);
-            }
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
 fn workspace(repo: &Path, home: &Path, dir: &Path, s: &Value) -> Result<()> {
     if let Some(release) = s.get("release") {
         let digest: Digest = serde_json::from_value(release.clone()).map_err(|_| BAD)?;
@@ -130,27 +103,7 @@ fn workspace(repo: &Path, home: &Path, dir: &Path, s: &Value) -> Result<()> {
             return Err(CHANGED);
         }
     } else {
-        let root = dir.join("snapshot");
-        if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(CHANGED);
-        }
-        let manifest = root.join("manifest.json");
-        verify(&manifest, &s["snapshot_sha256"])?;
-        let files = parse(&fs::read_to_string(manifest).map_err(|_| CHANGED)?)?;
-        let files = files.as_object().ok_or(CHANGED)?;
-        if files.is_empty() || snapshot(&root, &root, files)? != files.len() {
-            return Err(CHANGED);
-        }
-        let helper = dir.join("config-install.py");
-        verify(&helper, &s["helper_sha256"])?;
-        execute(
-            repo,
-            std::process::Command::new("python3")
-                .arg("-I")
-                .arg(helper)
-                .arg("--verify-shipping"),
-            Duration::from_secs(30),
-        )?;
+        return Err(CHANGED);
     }
     Ok(())
 }

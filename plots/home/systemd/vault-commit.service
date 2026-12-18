@@ -1,8 +1,0 @@
-# One run, started by vault-commit.timer. See docs/vault-history-scheduled.md, Scheduled history.
-[Unit]
-Description=Slopmeister scheduled vault commit
-
-[Service]
-Type=oneshot
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.vault-git/bin/vault-commit.sh

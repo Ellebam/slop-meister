@@ -10,8 +10,8 @@ A launchable plot uses one name for its declaration, working rules and vault ent
 
 | Place | Holds |
 |---|---|
-| plot.toml in its [plot directory](../plots/) | Task source, optional source history, repository capability, agent commit permission and resources. |
-| A directory under [plots/](../plots/) | Working rules and the context pointer. |
+| plot.toml in its [plot directory](../assets/plots/) | Task source, optional source history, repository capability, agent commit permission and resources. |
+| A directory under [plots/](../assets/plots/) | Working rules and the context pointer. |
 | `fields/<name>/CONTEXT.md` in the vault | An index of the project's knowledge. |
 
 The vault folder convention applies to our own projects too. A small project may need only its context note. A larger one uses the vault's field skeleton for its record, conventions, tickets and projects.
@@ -29,14 +29,14 @@ flowchart LR
     C -. "No answer" .-> S["Search, then open"]
 ```
 
-The [code base](../plots/code/plot.md) owns the read-first instruction and search fallback. Each plot's `target.md` names its project, vault home and context path in its last paragraph. Plot policy can precede that pointer. The [inject middle plot](../plots/inject/target.md) passes that point through, adding its vault-ownership rules.
+The [code base](../assets/plots/code/plot.md) owns the read-first instruction and search fallback. Each plot's `target.md` names its project, vault home and context path in its last paragraph. Plot policy can precede that pointer. The [inject middle plot](../assets/plots/inject/target.md) passes that point through, adding its vault-ownership rules.
 
-- Plots composed on the inject template also read every note in the vault's `conventions/` folder when it exists. Their [conventions fragment](../plots/inject/conventions.md) owns this and the bloat-report duty.
-- Freeform plots compose on the [freeform base](../plots/freeform/plot.md), which owns their discovery instructions and workflow whether the worker uses a repository worktree or a directory.
+- Plots composed on the inject template also read every note in the vault's `conventions/` folder when it exists. Their [conventions fragment](../assets/plots/inject/conventions.md) owns this and the bloat-report duty.
+- Freeform plots compose on the [freeform base](../assets/plots/freeform/plot.md), which owns their discovery instructions and workflow whether the worker uses a repository worktree or a directory.
 - Project-specific plot rules may keep task state and implementation outcomes in their tracker, and product documentation in the repository or tracker. The vault holds the operator's own record.
 - A repository plot may have its own context index pointing to repository files. It must not copy vault facts. The inject template keeps context in the vault.
 
-The normal route takes two opens, the context index and the note it names. Copying those notes into a summary creates another place for facts to drift. The [renderer tests](../tests/integration/render/test_procedures.py) pin one correct context path per code plot and preserve each template's rules independently of source history.
+The normal route takes two opens, the context index and the note it names. Copying those notes into a summary creates another place for facts to drift. The [renderer tests](../crates/slop/tests/setup.rs) pin one correct context path per code plot and preserve each template's rules independently of source history.
 
 ## Write the context note
 
@@ -62,8 +62,8 @@ A folder is not an exact pointer. Empty cells leave the reader guessing. Reposit
 
 ## Onboard a project
 
-1. Declare it with `task plot -- --declare <name>`. Supply task source and whether it has a repository, then commit permission when it does. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used.
-2. Add its `target.md` fragment and other required fragments under [plots/](../plots/), following the [plot shape](plot-shape.md).
+1. Declare it with `slop plots declare <name>`. Supply task source and whether it has a repository, then commit permission when it does. Review the exact TOML and type literal `yes` to write it. No repository argument or origin lookup is used.
+2. Add its `target.md` fragment and other required fragments under [plots/](../assets/plots/), following the [plot shape](plot-shape.md).
 3. For a repository plot, keep `slots.none = true` when it has no stack, or declare resources in the same TOML file following [slots](slots.md#the-definition).
 4. Where a vault is set up, create `fields/<name>/CONTEXT.md` with the shape above before the first dispatch. Without a vault, skip steps 4 to 7. Keep repository facts in the repository and route to them from the note.
 5. For a customer, add an owning note for accounts, access routes and open questions under the vault's documentation conventions. Credentials stay in the password manager.
@@ -71,17 +71,17 @@ A folder is not an exact pointer. Empty cells leave the reader guessing. Reposit
 7. When the field has its own task list, create `To-Do/<name>.md` with a `## Active` and a `## Done` section and add its row to `To-Do/README.md`. The file name is the key the `vault-todos` helper accepts, and no code changes.
 8. Run `task materialize` and `task check`, then commit the Slopmeister configuration through the normal workflow.
 
-The [launcher procedure](../src/skills/plot-session/SKILL.md) covers the first launch. New tickets and projects inside a plot's area use its vault skeleton and current context.
+The [launcher procedure](../assets/skills/plot-session/SKILL.md) covers the first launch. New tickets and projects inside a plot's area use its vault skeleton and current context.
 
 ## Private identifier patterns
 
-`bin/slopmeister quality` can reject local private identifiers before they enter a commit. Keep the patterns outside the repository in an owner-only regular file. The file must belong to the current user, be readable by that user and grant no group or other access. A symlink or a file inside the repository is refused.
+`slop quality` can reject local private identifiers before they enter a commit. Keep the patterns outside the repository in an owner-only regular file. The file must belong to the current user, be readable by that user and grant no group or other access. A symlink or a file inside the repository is refused.
 
-Set `SLOPMEISTER_PRIVATE_PATTERNS` to select the file. Without that variable, the checker uses `~/.config/slopmeister/private-patterns` when present. If the variable is unset and the default file is absent, identifier scanning is optional and returns no findings. An explicitly selected missing, unreadable, unsafe or invalid file fails the quality check. An empty variable selects the default path but still requires it to be valid.
+Set `SLOPMEISTER_PRIVATE_PATTERNS` to select the file. Without that variable the checker uses `~/.config/slopmeister/private-patterns`. A missing, unreadable, unsafe or invalid file fails the quality check.
 
-Write one regular expression per line. Matching is case-insensitive. Blank lines and lines beginning with `#` are ignored. An empty file or one containing only comments selects no patterns. Keep actual names and patterns out of repository files, tests and shared logs.
+Write one regular expression per line. Matching is case-insensitive. Blank lines and lines beginning with `#` are ignored. Supply at least one valid pattern. Keep actual names and patterns out of repository files, tests and shared logs.
 
-The checker scans path names and working-tree contents of tracked and non-ignored untracked files. It reads UTF-8 and BOM-marked UTF-16 text, including hidden files. After checking for a UTF-16 marker, it skips file contents with a zero byte in the first 8,000 bytes. It does not unpack archives or images. In JavaScript lines of at least 1,000 characters, it ignores matches only when all are short code symbols. It still checks strings and comments. It reports the file and line, never the matched text, and no allowlist entry can waive a finding. A matching path is reported by its position in the sorted listing with the command that locates it, never by the path itself. Identifier findings stop the check before other diagnostics can echo private paths or symbols. For symlinks it checks link text, not destination contents. It also checks each commit since `origin/main`, with its message, author and added lines, and the branch name, reported as `commit:<hash>` or `branch`. `--pr-text <file>` adds a pull request text, reported by line. Declaring a plot does not extend the patterns. Inspect proposed changes for private facts even when lint passes, and keep those facts in the vault.
+The checker scans file names, tracked and non-ignored untracked content, the Git index and outgoing history from the merge base with `origin/HEAD`. Use a complete clone and scan pull request text with `slop quality --pr-text <file>`. The identifier scan is separate from build checks. Stop if the private file cannot be verified.
 
 ## Offboard a project
 

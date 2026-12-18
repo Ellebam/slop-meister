@@ -55,7 +55,11 @@ fn home_and_session_are_both_enforced() {
         result.unwrap()["decision"].as_str().unwrap().to_owned()
     };
     assert_eq!(decide("echo ok", None, home), "deny");
-    fs::write(&file, include_bytes!("../../../../dist/agy/settings.json")).unwrap();
+    fs::write(
+        &file,
+        crate::api::render(crate::api::Client::Agy, crate::rules::SOURCE).unwrap(),
+    )
+    .unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     let session = Some(r#"["command(example write)"]"#);
     for (line, result) in [
@@ -111,82 +115,138 @@ why = "Keep approval requests on the board."
 }
 
 #[test]
-fn recorded_events_match_the_python_guards() {
-    use std::process::Command;
+fn recorded_events_enforce_private_memory_and_command_rules() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join(".gemini/antigravity-cli/settings.json");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, include_bytes!("../../../../dist/agy/settings.json")).unwrap();
+    fs::write(
+        &file,
+        crate::api::render(crate::api::Client::Agy, crate::rules::SOURCE).unwrap(),
+    )
+    .unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-    let cases = json!([
-        [false,{"tool_name":"Bash","tool_input":{"command":"echo hello"}}],
-        [false,{"tool_name":"apply_patch","cwd":home.path(),"tool_input":{"command":"*** Update File: .codex/memories/notes.md"}}],
-        [false,{"tool_name":"apply_patch","cwd":home.path(),"tool_input":{"command":"*** Add File: notes.md"}}],
-        [false,{"tool_name":"Bash","tool_input":null}],
-        [true,{"toolCall":{"args":{"CommandLine":"gh api -X GET repos/demo"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"gh api -X POST repos/demo"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"echo ok | sh -c 'example write file'"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"echo $(case x in item) example write ;; esac)"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"echo 'first\nexample write file\nlast'"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"example write; example delete"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"echo hello"}}}],
-        [false,{"tool_name":"Bash","tool_input":{"command":"defaults write -g AppleLanguages -array de"}}],
-        [false,{"tool_name":"Bash","tool_input":{"command":"defaults write /sim/.GlobalPreferences AppleLanguages -array de"}}],
-        [false,{"tool_name":"Bash","tool_input":{"command":"defaults delete /sim/.GlobalPreferences.plist AppleLanguages"}}],
-        [false,{"tool_name":"Bash","tool_input":{"command":"xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de"}}],
-        [false,{"tool_name":"Bash","tool_input":{"command":"defaults read -g AppleLanguages"}}],
-        [true,{"toolCall":{"args":{"CommandLine":"defaults write /sim/.GlobalPreferences AppleLanguages -array de"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"/usr/bin/defaults -currentHost delete NSGlobalDomain AppleLanguages"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de"}}}],
-        [true,{"toolCall":{"args":{"CommandLine":"defaults read -g AppleLanguages"}}}]
-    ]);
+    let cases = [
+        (
+            false,
+            json!({"tool_name":"Bash","tool_input":{"command":"echo hello"}}),
+            None,
+        ),
+        (
+            false,
+            json!({"tool_name":"apply_patch","cwd":home.path(),"tool_input":{"command":"*** Update File: .codex/memories/notes.md"}}),
+            Some(super::MEMORY),
+        ),
+        (
+            false,
+            json!({"tool_name":"apply_patch","cwd":home.path(),"tool_input":{"command":"*** Add File: notes.md"}}),
+            None,
+        ),
+        (
+            false,
+            json!({"tool_name":"Bash","tool_input":null}),
+            Some(super::MEMORY),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"gh api -X GET repos/demo"}}}),
+            None,
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"gh api -X POST repos/demo"}}}),
+            Some("command(regex:"),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"echo ok | sh -c 'example write file'"}}}),
+            Some("command(example write)"),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"echo $(case x in item) example write ;; esac)"}}}),
+            Some("command(example write)"),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"echo 'first\nexample write file\nlast'"}}}),
+            Some("command(example write)"),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"example write; example delete"}}}),
+            Some("command(example write)"),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"echo hello"}}}),
+            None,
+        ),
+        (
+            false,
+            json!({"tool_name":"Bash","tool_input":{"command":"defaults write -g AppleLanguages -array de"}}),
+            Some(super::DEFAULTS_GLOBAL),
+        ),
+        (
+            false,
+            json!({"tool_name":"Bash","tool_input":{"command":"defaults write /sim/.GlobalPreferences AppleLanguages -array de"}}),
+            Some(super::DEFAULTS_GLOBAL),
+        ),
+        (
+            false,
+            json!({"tool_name":"Bash","tool_input":{"command":"defaults delete /sim/.GlobalPreferences.plist AppleLanguages"}}),
+            Some(super::DEFAULTS_GLOBAL),
+        ),
+        (
+            false,
+            json!({"tool_name":"Bash","tool_input":{"command":"xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de"}}),
+            None,
+        ),
+        (
+            false,
+            json!({"tool_name":"Bash","tool_input":{"command":"defaults read -g AppleLanguages"}}),
+            None,
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"defaults write /sim/.GlobalPreferences AppleLanguages -array de"}}}),
+            Some(super::DEFAULTS_GLOBAL),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"/usr/bin/defaults -currentHost delete NSGlobalDomain AppleLanguages"}}}),
+            Some(super::DEFAULTS_GLOBAL),
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"xcrun simctl spawn 1234 defaults write -g AppleLanguages -array de"}}}),
+            None,
+        ),
+        (
+            true,
+            json!({"toolCall":{"args":{"CommandLine":"defaults read -g AppleLanguages"}}}),
+            None,
+        ),
+    ];
     let session = r#"["command(example delete)", "command(example write)"]"#;
-    let script = r#"
-import json,sys
-sys.path.insert(0,'.')
-from slopmeister.session import memory_guard, agy_guard
-home, events, extra=sys.argv[1:]
-def decision(agy,event):
-    if agy:
-        return agy_guard.decision(event,home,extra)
-    reason=memory_guard._reason(event,memory_guard.PRIVATE_MEMORY_PATHS,home)
-    if reason is not None:
-        return dict(hookSpecificOutput=dict(hookEventName="PreToolUse",permissionDecision="deny",permissionDecisionReason=reason))
-print(json.dumps([decision(*row) for row in json.loads(events)]))
-"#;
-    let result = Command::new("python3")
-        .args(["-I", "-S", "-B", "-c", script])
-        .arg(home.path())
-        .arg(cases.to_string())
-        .arg(session)
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let baseline: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).unwrap();
-    let results = cases
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|case| {
-            let (status, reply) = guard(
-                case[0].as_bool().unwrap(),
-                &case[1],
-                home.path(),
-                Some(session),
-                &[],
-            );
-            assert_eq!(status, 0);
-            reply.unwrap_or_default()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(results.len(), baseline.len());
-    for (index, (actual, expected)) in results.iter().zip(&baseline).enumerate() {
-        assert_eq!(actual, expected, "event {index}");
+    for (agy, event, reason) in cases {
+        let (status, reply) = guard(agy, &event, home.path(), Some(session), &[]);
+        assert_eq!(status, 0);
+        if agy {
+            let value = reply.unwrap();
+            if let Some(reason) = reason {
+                assert_eq!(value["decision"], "deny", "{event}");
+                assert!(
+                    value["reason"].as_str().unwrap().contains(reason),
+                    "{value}"
+                );
+            } else {
+                assert_eq!(value, json!({"decision":"allow"}), "{event}");
+            }
+        } else {
+            assert_eq!(reply, reason.map(|r| json!({"hookSpecificOutput":{
+                "hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":r
+            }})), "{event}");
+        }
     }
 }
 
@@ -239,10 +299,7 @@ esac
 }
 
 #[test]
-fn python_and_rust_share_the_signal_and_its_directory_lock() {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-
+fn signal_transitions_respect_the_directory_lock() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     let id = "39d64f99-acfb-4174-8ded-638d585c0d19";
@@ -252,47 +309,17 @@ fn python_and_rust_share_the_signal_and_its_directory_lock() {
     let event = |name| json!({"hook_event_name":name, "session_id":id});
     super::state::handle(&home, event("SessionStart"), &[]).unwrap();
 
-    let script = r#"
-from pathlib import Path
-import sys, select
-sys.path.insert(0, ".")
-from slopmeister.session import prompt_signal as signals
-path, session = Path(sys.argv[1]), sys.argv[2]
-assert signals.read_signal(path)["state"] == "clear"
-with signals.transition(path):
-    signals.publish(path, session, "waiting", signals.now())
-    print("locked", flush=True)
-    assert select.select([sys.stdin], [], [], 5)[0]
-    assert sys.stdin.read() == ""
-"#;
-    let mut python = Command::new("python3")
-        .args(["-I", "-S", "-B", "-c", script])
-        .arg(&path)
-        .arg(id)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", &home)
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut ready = [0; 7];
-    python
-        .stdout
-        .take()
-        .unwrap()
-        .read_exact(&mut ready)
-        .unwrap();
-    assert_eq!(&ready, b"locked\n");
     let read = || slop_core::state::load::<serde_json::Value>(&path).unwrap();
-    let waiting = read();
-    assert_eq!(waiting["state"], "waiting");
-
-    super::state::handle(&home, event("Stop"), &[]);
+    let mut waiting = read();
+    assert_eq!(waiting["state"], "clear");
+    assert_eq!(waiting["session_id"], id);
+    let lock = fs::File::open(path.parent().unwrap()).unwrap();
+    lock.lock().unwrap();
+    waiting["state"] = "waiting".into();
+    slop_core::state::save(&path, &waiting).unwrap();
+    assert!(super::state::handle(&home, event("Stop"), &[]).is_none());
     assert_eq!(read(), waiting);
-    // wait closes the child's stdin, releasing the Python transition lock.
-    assert!(python.wait().unwrap().success());
+    drop(lock);
     super::state::handle(&home, event("Stop"), &[]).unwrap();
     assert_eq!(read()["state"], "clear");
 }
@@ -344,7 +371,11 @@ fn host_global_defaults_writes_are_refused_while_simctl_and_reads_stay_allowed()
     let home = root.path();
     let file = home.join(".gemini/antigravity-cli/settings.json");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, include_bytes!("../../../../dist/agy/settings.json")).unwrap();
+    fs::write(
+        &file,
+        crate::api::render(crate::api::Client::Agy, crate::rules::SOURCE).unwrap(),
+    )
+    .unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
 
     for cmd in [

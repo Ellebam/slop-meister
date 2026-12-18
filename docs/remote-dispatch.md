@@ -48,7 +48,7 @@ ssh -F ~/.ssh/slopmeister-remote.conf agent-host true
 
 ## Launching remote workers
 
-Complete [workstation setup](../src/skills/workstation/SKILL.md) on the target machine first (repositories, logins, `zsh`, optional vault, and a Slopmeister checkout with its [home link](home-install.md) installed). Admit your controller to the target's SSH port in your Tailscale policy ([host HTTPS policy](../host/README.md#home-assistant-and-private-https) does not grant SSH). The remote checkout supplies each worker's fixed configuration, delivery evidence, and claim records.
+Complete [workstation setup](../assets/skills/workstation/SKILL.md) on the target machine first (repositories, logins, `zsh`, optional vault, and a Slopmeister checkout with its [home link](home-install.md) installed). Admit your controller to the target's SSH port in your Tailscale policy ([host HTTPS policy](../host/README.md#home-assistant-and-private-https) does not grant SSH). The remote checkout supplies each worker's fixed configuration, delivery evidence, and claim records.
 
 Hidden external worktrees prevent Orca from showing agent status rows. The launcher enables visibility automatically when it registers a repo. For pre-existing repos, run `orca-ide repo set --repo path:<absolute-repository> --external-worktree-visibility show` on the remote host.
 
@@ -86,14 +86,14 @@ orca=/Applications/Orca.app/Contents/Resources/bin/orca
 "$orca" terminal read --environment agent-host --terminal term_123 --screen
 ```
 
-Only an explicit operator order or a [manager's permitted send](../src/skills/plot-session/SKILL.md#manage-sessions) allows typing into a remote terminal ([automatic context recovery](../src/skills/plot-session/dispatcher.md#automatic-context-redispatch) uses `--redispatch` and never types into terminals):
+Only an explicit operator order or a [manager's permitted send](../assets/skills/plot-session/SKILL.md#manage-sessions) allows typing into a remote terminal ([automatic context recovery](../assets/skills/plot-session/dispatcher.md#automatic-context-redispatch) uses `--redispatch` and never types into terminals):
 
 ```bash
 "$orca" terminal send --environment agent-host --terminal term_123 \
   --text='The exact operator text' --enter
 ```
 
-Confirm the terminal handle on that host immediately before sending, use `--text=...` so prompts starting with `--` stay intact, report which host and worker received the text, and never retry an uncertain send blindly. Agent-to-agent messages use [peer mail](../src/skills/plot-session/communicate.md) instead.
+Confirm the terminal handle on that host immediately before sending, use `--text=...` so prompts starting with `--` stay intact, report which host and worker received the text, and never retry an uncertain send blindly. Agent-to-agent messages use [peer mail](../assets/skills/plot-session/communicate.md) instead.
 
 ### Set up the reverse pairing
 

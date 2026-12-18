@@ -81,9 +81,7 @@ impl Browser {
                 .mode(0o600)
                 .open(&script)
                 .and_then(|mut f| {
-                    f.write_all(include_bytes!(
-                        "../../../../src/skills/browser-login/scripts/own-tabs.cjs"
-                    ))
+                    f.write_all(include_bytes!("../../../../assets/browser/own-tabs.cjs"))
                 })
                 .map_err(|_| STATE)?;
             config["browser"] = json!({"initPage":[script]});

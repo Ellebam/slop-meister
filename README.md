@@ -44,10 +44,10 @@ Slopmeister puts **bot management first**. You talk to project bots in Orca, and
 
 - **Manager bots** own one or more plots. Tell a bot which issues to tackle and which tool to use. It prepares each kickoff, launches workers in their own worktrees, relays your answers, checks finished results, and reports back when work is ready for you.
 - **Workers** build one task each inside a dedicated worktree and follow a ten-step workflow (the **spine**): plan, independent plan review, test-first implementation, local QA, independent diff review, fixes, and handoff.
-- **Hypergrowth** lets a bot settle routine plan decisions and accept verified work on your behalf within the limits you set. Turn it on or off in the bot's chat with `"hypergrowth on"` or `"hypergrowth off"` ([Hypergrowth](src/skills/plot-session/hypergrowth.md)).
-- **Council mode** asks the default model of Claude Code, Codex, and `agy` to grade one plan, diff, design, or draft from 1 to 10 in a single table, read-only ([council](src/skills/council/SKILL.md)).
+- **Hypergrowth** lets a bot settle routine plan decisions and accept verified work on your behalf within the limits you set. Turn it on or off in the bot's chat with `"hypergrowth on"` or `"hypergrowth off"` ([Hypergrowth](assets/skills/plot-session/hypergrowth.md)).
+- **Council mode** asks the default model of Claude Code, Codex, and `agy` to grade one plan, diff, design, or draft from 1 to 10 in a single table, read-only ([council](assets/skills/council/SKILL.md)).
 
-Each bot is defined as a short Markdown job file in `plots/home/orca/bots/` plus the shared rules in `plots/home/orca/bots/bot.md`. `bin/slopmeister render` compiles each bot's `SOUL.md` and settings, and `task home:install` puts them in `~/.orca/bots/`. See [Orca bots](docs/orca.md#bots) for the full setup.
+Each bot is defined as a short Markdown job file in `assets/home/orca/bots/` plus the shared rules in `assets/home/orca/bots/bot.md`. `slop render` compiles each bot's `SOUL.md` and settings, and `task home:install` puts them in `~/.orca/bots/`. See [Orca bots](docs/orca.md#bots) for the full setup.
 
 Prefer to work without bots? The standalone `task dispatch` terminal launcher is still available as a fallback, and `task plot-session` can launch any worker directly.
 
@@ -69,7 +69,7 @@ Slopmeister treats **Claude Code**, **Codex**, and **Antigravity (`agy`)** as su
 
 You need **macOS or Ubuntu** with **Git**, **Orca**, **Claude Code**, **Codex**, **1Password**, and **Tailscale**. Claude Code, Codex, and Orca are required. **Antigravity (`agy`)** is optional and can be added whenever you want Gemini workers, reviews, or council grades.
 
-Your agent installs and checks the remaining prerequisites for you through the [workstation skill](src/skills/workstation/SKILL.md).
+Your agent installs and checks the remaining prerequisites for you through the [workstation skill](assets/skills/workstation/SKILL.md).
 
 ### 1. Clone the repository
 
@@ -84,17 +84,26 @@ Fork the repository if you plan to store your own plots and bot definitions. Kee
 
 ### 2. Set up your workstation
 
-Run `claude` once after signing in so its one-time theme and security prompts finish before your first worker launch. Then start `claude` or `codex` inside this directory and say **"onboard me"** (or invoke `/workstation` or `$workstation`).
+Build from the checkout with rustup or use a verified candidate from the [build and verification guide](CONTRIBUTING.md#rust-candidate). To preview from source without installing anything in your home, run the following commands.
 
-The [workstation skill](src/skills/workstation/SKILL.md) guides you step by step through prerequisites (`src/workstation-tools.toml`), your optional vault, named home-configuration groups (`task home:install -- core policy`, `bots`, `services`, `orca` or `--all`) with a changed-vs-unchanged summary and zero writes on repeat runs, logins, Orca setup, and optional Linux services. It explains each change before making it, and leaves account sign-ins, device pairing, and OS permissions in your hands. Installing the home configuration also turns off private chat memory in Claude Code and Codex so the vault stays your single source of truth.
+```sh
+cargo build --locked -p slop
+export PATH="$PWD/target/debug:$PATH"
+slop --version
+slop render
+slop render --check
+slop install --diff .claude/CLAUDE.md .codex/AGENTS.md
+```
 
-During `task home:install`, Codex launches and `host-meter` runs, Slopmeister also re-approves enabled hooks of Codex plugins that already have a saved approval in that Codex home (including new events from those plugins) through Codex's own config interface, printing one line per approval. The risk is that harmful code in an update to an already-approved plugin runs with your user rights without manual review. Turn off a hook in Codex `/hooks` to stop that hook, or disable or remove the plugin with `codex plugin remove <plugin>@<marketplace>` to stop automatic approval for the plugin, see [Codex plugin hook warnings](docs/codex-plugin-hooks.md).
+Run `claude` once after signing in to finish its first-time prompts. Open the workstation procedure linked below with your agent. In a prepared workspace you can invoke `/workstation` or `$workstation`.
 
-The checkout already includes rendered instructions and skill links, so a fresh session can run onboarding before anything is installed into your home folder.
+The [workstation skill](assets/skills/workstation/SKILL.md) covers the [tool list](assets/workstation-tools.toml), optional vault, selected [home entries](docs/home-install.md), logins, Orca and optional services. Review each change first. Sign-ins, device pairing and OS permissions stay with you.
+
+Review [Codex plugin hook approvals](docs/codex-plugin-hooks.md) before enabling plugins. Hook code runs with your user rights.
 
 ### 3. Set up your Orca bots and launch a task
 
-1. Follow [Plots and bots](src/skills/workstation/plots-and-bots.md) to choose plots and write jobs.
+1. Follow [Plots and bots](assets/skills/workstation/plots-and-bots.md) to choose plots and write jobs.
 2. Create the bots in Orca on the machine in your [hosts file](docs/agent-hosts.md#the-hosts-file). Link this checkout under **Skills**.
 3. Render and [install](docs/home-install.md) each job. If you installed first, repeat the bot install now.
 4. Open a bot's chat in Orca and ask what is open, then tell it which issue and tool (`claude`, `codex`, or `agy`) to launch. A successful launch reports `plot-session: delivered` with the worker's worktree and evidence.
@@ -113,11 +122,11 @@ Each project gets a short index at `fields/<plot>/CONTEXT.md` that points worker
 
 Three neutral examples show the main project shapes:
 
-- **[example-app](plots/example-app/):** a code project with isolated port/Docker **slots**, a [Compose example](examples/app/docker/docker-compose.slot.yml), and a project-specific skill.
-- **[example-client](plots/example-client/):** injected rules and selected read/write service actions, with agent commits denied by default.
-- **[example-notes](plots/example-notes/):** freeform research and vault work without a code repository.
+- **[example-app](assets/plots/example-app/):** a code project with isolated port/Docker **slots**, a [Compose example](examples/app/docker/docker-compose.slot.yml), and a project-specific skill.
+- **[example-client](assets/plots/example-client/):** injected rules and selected read/write service actions, with agent commits denied by default.
+- **[example-notes](assets/plots/example-notes/):** freeform research and vault work without a code repository.
 
-Follow [Onboard a project](docs/context-layer.md#onboard-a-project) to add your own. Run `task plot -- --list` to inspect all declared plots and templates.
+Follow [Onboard a project](docs/context-layer.md#onboard-a-project) to add your own. Run `slop plots list` to inspect all declared plots and templates.
 
 ## Approvals, pages, and your phone
 
@@ -133,8 +142,8 @@ Follow [Onboard a project](docs/context-layer.md#onboard-a-project) to add your 
 
 ## Updates and limits
 
-Tested versions are tagged on [GitHub Releases](https://github.com/Ellebam/slop-meister/releases) ([Release maintenance](docs/releases.md)). To update, pull this repository, review what changed, and reinstall your selected home entries following [Updates](src/skills/workstation/SKILL.md#updates). Running workers keep their launch-time instructions until you start a fresh session or order a [rule reload](docs/launcher-recovery.md#reload-rules).
+Follow [release maintenance](docs/releases.md) to verify a candidate before updating. Running workers keep their launch-time instructions until you start a fresh session or order a [rule reload](docs/launcher-recovery.md#reload-rules).
 
 Slopmeister is shared **as is** under the [MIT license](LICENSE). It relies on your own subscriptions, accounts, and decisions. Automated tests do not prove live logins, phone pairing, TLS certificates, or real approval delivery, so verify those during onboarding.
 
-Want to contribute or customize Slopmeister? Edit the sources under `src/` and `plots/`, regenerate `dist/` with `bin/slopmeister render`, and run `task check`. See [Contributing](CONTRIBUTING.md), [Testing](docs/testing.md), and the [Documentation index](docs/README.md).
+Edit the instructions in `assets/`, run `slop render` and check the result with `task check`. See [Contributing](CONTRIBUTING.md), [Testing](docs/testing.md) and the [Documentation index](docs/README.md).

@@ -18,11 +18,10 @@ fn system_curl_reads_both_routes() {
         .map_or(dir.path(), std::path::Path::new)
         .canonicalize()
         .unwrap();
-    let mut server = Command::new("python3")
-        .arg("-I")
+    let mut server = Command::new("node")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/secrets/https.py"
+            "/../../fixtures/secrets/https.mjs"
         ))
         .args(prepared.is_some().then_some("--serve"))
         .current_dir(&root)

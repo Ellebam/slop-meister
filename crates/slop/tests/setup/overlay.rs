@@ -1,0 +1,140 @@
+use super::*;
+
+#[test]
+fn private_render_install_and_launch_share_overlay_inputs() {
+    let mut t = Setup::new();
+    let root = &t.root;
+    let home = &t.home;
+    let stage = root.join("stage");
+    t.cwd = stage.clone();
+    let cfg = home.join(".config/slop");
+    put(cfg.join("host"), "sample");
+    let overlay = cfg.join("overlay");
+    let manifest = overlay.join("slop/bots.toml");
+    put(
+        &manifest,
+        r#"version = 1
+global = "rules.md"
+shared = "common.md"
+[[bots]]
+name = "Example"
+host = "sample"
+role = "plot"
+plots = ["slopmeister"]
+skills = ["sample"]
+tool = "codex"
+model = "default"
+job = "job.md"
+"#,
+    );
+    put(overlay.join("rules.md"), "Private {{TOOL}}");
+    put(overlay.join("common.md"), "Shared");
+    put(overlay.join("job.md"), "Private job");
+    let skill = overlay.join("skills/sample/SKILL.md");
+    put(
+        &skill,
+        "---\nname: sample\ndescription: sample\n---\nPrivate skill",
+    );
+    put(overlay.join("plots/slopmeister/target.md"), "Private plot");
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let policy = text(assets.join("permissions.toml"));
+    put(
+        overlay.join("permissions.toml"),
+        policy.replace(
+            r#""glab auth", "glab config""#,
+            r#""glab auth", "glab config", "fixture blocked""#,
+        ),
+    );
+    fs::create_dir(&stage).unwrap();
+    mode(&stage, 0o700);
+    copy(assets.join("plots"), stage.join("plots"));
+    copy(assets.join("home"), stage.join("plots/home"));
+    fs::create_dir(stage.join("src")).unwrap();
+    for name in ["skills", "permissions.toml", "claude"] {
+        copy(assets.join(name), stage.join("src").join(name));
+    }
+    let bot = home.join(".orca/bots/Example");
+    put(bot.join("bot.json"), "{}");
+    let dist = stage.join("dist");
+    let rules = "codex/rules/permissions.rules";
+    for linked in [false, true] {
+        if linked {
+            fs::rename(&overlay, root.join("checkout")).unwrap();
+            symlink(root.join("checkout"), &overlay).unwrap();
+            fs::rename(&manifest, overlay.join("bots.toml")).unwrap();
+        }
+        mode(&overlay, 0o770);
+        t.check(&["render"], "unsafe overlay root");
+        t.check(&["install", "--diff"], "unsafe overlay root");
+        mode(&overlay, 0o700);
+        t.ok(&["render"]);
+        t.ok(&["render", "--check"]);
+        assert_eq!(text(dist.join("codex/AGENTS.md")), "Private Codex");
+        assert_eq!(
+            text(dist.join("orca/bots/Example/SOUL.md")),
+            "Private job\nShared"
+        );
+        assert!(text(dist.join("codex/plots/slopmeister.md")).contains("Private plot"));
+        assert!(text(dist.join("codex/skills/sample/SKILL.md")).contains("Private skill"));
+        let rendered = text(dist.join(rules));
+        assert!(rendered.contains(r#""fixture", "blocked""#));
+        t.ok(&["install", "--diff"]);
+        t.ok(&["install"]);
+        assert_eq!(text(home.join(".codex/AGENTS.md")), "Private Codex");
+        let installed = text(home.join(".codex/rules/permissions.rules"));
+        let expected = rendered.lines().filter(|line| {
+            line.contains("], decision=\"forbidden\",")
+                || (line.contains("], decision=\"allow\",")
+                    && [
+                        r#"prefix_rule(pattern=["slop", "action","#,
+                        r#"prefix_rule(pattern=["az","#,
+                        r#"prefix_rule(pattern=["op", "run"]"#,
+                    ]
+                    .iter()
+                    .any(|key| line.starts_with(key)))
+        });
+        let (allows, denies): (Vec<_>, Vec<_>) =
+            expected.partition(|line| line.contains("decision=\"allow\""));
+        assert!(
+            denies
+                .iter()
+                .any(|line| line.contains(r#""fixture", "blocked""#))
+        );
+        let actual: (Vec<_>, Vec<_>) = installed
+            .lines()
+            .partition(|line| line.contains("decision=\"allow\""));
+        assert_eq!(actual, (allows, denies));
+        assert_eq!(text(bot.join("SOUL.md")), "Private job\nShared");
+        assert_eq!(
+            bot.join("skills/sample").canonicalize().unwrap(),
+            skill.parent().unwrap().canonicalize().unwrap()
+        );
+        assert_eq!(text(stage.join("src/permissions.toml")), policy);
+    }
+    fs::rename(&dist, root.join("rendered")).unwrap();
+    put(&manifest, "duplicate");
+    t.check(&["render"], "two bot manifests");
+    t.check(&["install", "--diff"], "two bot manifests");
+    fs::create_dir(stage.join(".git")).unwrap();
+    t.ok(&["render"]);
+    t.ok(&["render", "--check"]);
+    assert!(!text(dist.join("codex/AGENTS.md")).contains("Private Codex"));
+    assert!(!dist.join("codex/skills/sample").exists());
+    fs::remove_file(manifest).unwrap();
+    let paths = Paths::new(&root.join("home")).unwrap();
+    let release = Digest::try_from("2".repeat(64)).unwrap();
+    let launched = slop_setup::api::workspace_tree(&paths, &release).unwrap();
+    for file in [
+        "codex/AGENTS.md",
+        "codex/plots/slopmeister.md",
+        "codex/skills/sample/SKILL.md",
+        "codex/rules/permissions.rules",
+        "orca/bots/Example/SOUL.md",
+    ] {
+        assert_eq!(
+            fs::read(launched.join(file)).unwrap(),
+            fs::read(root.join("rendered").join(file)).unwrap(),
+            "{file}"
+        );
+    }
+}

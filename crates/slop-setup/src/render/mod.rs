@@ -306,21 +306,35 @@ fn check_sources(path: &Path) -> io::Result<()> {
 }
 
 #[test]
-fn render_recorded_policy_matches_python() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dest = root.join("dist");
-    let mut expected = Tree::new();
-    read_tree(&dest, &dest, &mut expected).unwrap();
-    let result = build(&root, |client, _| {
-        fs::read(dest.join(match client {
-            Client::Claude => "claude/settings.json",
-            Client::Codex => "codex/rules/permissions.rules",
-            Client::Agy => "agy/settings.json",
-            Client::OpenCode => "opencode/permission.json",
-        }))
-    })
-    .unwrap();
-    assert_eq!(difference(&result, &expected), None);
+fn public_render_matches_installed_assets_and_carries_operator_guards() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let actual = workspace::staged(&source).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let expected = crate::render::test_dist(scratch.path());
+    let mut files = Tree::new();
+    read_tree(&expected, &expected, &mut files).unwrap();
+    assert_eq!(difference(&files, &actual), None);
+    for name in ["claude/CLAUDE.md", "codex/AGENTS.md"] {
+        let text = std::str::from_utf8(&actual[Path::new(name)].0).unwrap();
+        for rule in [
+            "Code gates (deny lists",
+            "Then hard limits, direct orders, other rules including delegation",
+            "Project permissions need direct orders, outside account security",
+            "Tool refusal stops the order across sessions",
+            "Never retry, delegate",
+            "Give exact manual step once",
+            "Request pending approval and wait",
+            "Diagnose other errors, retry smallest safe fix",
+        ] {
+            assert!(text.contains(rule), "{name}: {rule}");
+        }
+    }
+    for name in ["lead", "dispatcher"] {
+        let file = format!("orca/bots/{name}/SOUL.md");
+        let text = std::str::from_utf8(&actual[Path::new(&file)].0).unwrap();
+        assert!(text.contains("Apply global Operator orders and Real-world changes"));
+        assert!(text.contains("Never release tier two"));
+    }
 }
 
 #[test]
@@ -340,10 +354,13 @@ fn refuses_unmanaged_output() {
     assert_eq!(fs::read(root.join("dist/sentinel")).unwrap(), b"mine");
 }
 
-#[test]
-fn real_policy_matches_the_baseline() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    assert_eq!(run(&root, true).unwrap(), "dist/ is up to date");
+#[cfg(test)]
+pub(crate) fn test_dist(root: &Path) -> PathBuf {
+    workspace::unpack(root).unwrap();
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    run(root, false).unwrap();
+    assert_eq!(run(root, true).unwrap(), "dist/ is up to date");
+    root.join("dist")
 }
 
 pub(crate) mod workspace;

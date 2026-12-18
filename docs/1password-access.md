@@ -45,7 +45,7 @@ An authorized sign-in can use the existing item's generated one-time code throug
 BROWSER_LOGIN_OTP="op://Example/Login/one-time password?attribute=otp"
 ```
 
-The [1Password CLI reference syntax](https://www.1password.dev/cli/secret-reference-syntax#attribute-parameter) defines `attribute=otp` as a generated code. Use the item's actual field reference, never its seed. The [browser-login skill](../src/skills/browser-login/SKILL.md#log-in) sends that variable directly to the inspected code field as a separate credential step. Codes and seeds must never reach chat, logs, evidence or Git. All tier-two, native approval and desktop-route limits still apply. Login authority grants no account-security change.
+The [1Password CLI reference syntax](https://www.1password.dev/cli/secret-reference-syntax#attribute-parameter) defines `attribute=otp` as a generated code. Use the item's actual field reference, never its seed. The [browser-login skill](../assets/skills/browser-login/SKILL.md#log-in) sends that variable directly to the inspected code field as a separate credential step. Codes and seeds must never reach chat, logs, evidence or Git. All tier-two, native approval and desktop-route limits still apply. Login authority grants no account-security change.
 
 A factor created for a seeded test account on this task's own loopback-only server is fixture data. Mint and enter it in one local process without printing the code or seed. Keep enrollment within that task and account.
 

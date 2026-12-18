@@ -1,9 +1,15 @@
 use slop_core::Command;
 
-pub const COMMANDS: &[Command] = &[Command {
-    path: &["node", "units"],
-    flags: &[("check", 0)],
-}];
+pub const COMMANDS: &[Command] = &[
+    Command {
+        path: &["node", "units"],
+        flags: &[("check", 0)],
+    },
+    Command {
+        path: &["node", "schedule"],
+        flags: &[],
+    },
+];
 
 use crate::{api::Module, config, install, quality::read};
 use slop_core::{
@@ -84,6 +90,7 @@ mod render;
 use render::{plist, systemd};
 
 mod inspect;
+pub(crate) mod schedule;
 
 fn apply(
     home: &Path,
@@ -200,8 +207,8 @@ const WORKSTATION: &[Unit] = &[
         account: Account::Agent,
         schedule: Schedule::EverySeconds(120),
     },
-    weekly("slop-weekly", &["weekly"]),
-    weekly("slop-glean", &["glean"]),
+    weekly("slop-weekly", &["node", "schedule", "weekly"]),
+    weekly("slop-glean", &["node", "schedule", "glean"]),
 ];
 
 pub(crate) fn run(modules: &[Module], check: bool) -> io::Result<String> {

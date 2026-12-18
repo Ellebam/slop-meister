@@ -1,189 +1,326 @@
-pub(super) const SCENARIO: &str = r###"
-    executable(root/'bin/gh',"""#!/usr/bin/env python3
-from pathlib import Path
-import sys, json, os
-base=Path(os.environ['PLOT_SESSION_STATE_DIR'])
-claims=base/'claimed'
-assert sys.argv[1:5]==['api','--hostname','github.com','-X']
-method,path=sys.argv[5:7]
-label={'name':'agent:claimed'}
-if (method,path)==('GET','repos/example/demo/issues/17'):
-    reply=dict(number=17,state='closed' if (base/'closed').exists() else 'open',labels=[label] if claims.exists() else [])
-elif (method,path)==('GET','repos/example/demo/labels?per_page=100&page=1'):
-    reply=[label]
-elif (method,path)==('DELETE','repos/example/demo/issues/17/labels/agent%3Aclaimed'):
-    assert not (base/'live').exists()
-    claims.unlink()
-    reply=[]
-else:
-    assert (method,path)==('POST','repos/example/demo/issues/17/labels')
-    assert sys.argv[7:]==['-f','labels[]=agent:claimed']
-    assert (base/'live').exists()
-    with claims.open('a') as log: print('claimed',file=log)
-    reply=[label]
-print(json.dumps(reply))
-""")
-    repo=target(root/'claimed')
-    subprocess.run(['git','-C',str(repo),'remote','add','origin','https://github.com/example/demo.git'],check=True,env=env)
-    tracked={
-        '.claude/commands/x.md':'COMMITTED_77',
-        '.claude/settings.local.json':'{}',
-        '.codex/config.toml':'CODEX_MARKER_77',
-        'nested/.agents/settings':'NESTED_MARKER_77',
-        '.mcp.json':'{}',
-        'AGENTS.md':'upstream',
-    }
-    for path,content in tracked.items():
-        (repo/path).parent.mkdir(parents=True,exist_ok=True)
-        (repo/path).write_text(content)
-    subprocess.run(['git','add','.'],cwd=repo,env=env,check=True)
-    subprocess.run(['git','-c','user.name=Sample','-c','user.email=sample@example.invalid','commit','-qm','Config'],cwd=repo,env=env,check=True)
-    name='slopmeister-managed'
-    ws=repo/'.worktrees'/name
-    (overlay.parent/'plot.toml').unlink()
-    checkout=home/'.slopmeister/checkout'
-    checkout.mkdir(parents=True,exist_ok=True)
-    checkout.rename(root/'installed')
-    checkout.symlink_to(root/'installed',target_is_directory=True)
-    records=checkout/'tmp/plot-session'
-    records.parent.mkdir()
-    world.state.rename(records)
-    world.env['PLOT_SESSION_STATE_DIR']=env['PLOT_SESSION_STATE_DIR']=str(records)
-    env.pop('TEST_TOOL')
-    cwd=home/'.orca/bots/sample'
-    env.update(TEST_WS=str(ws),ORCA_AGENT_SESSION_ID='chat')
-    managed=['launch',str(repo),'slopmeister',name,'--issue-id','17','--tool','codex','--model','fixture-model','--managed-by','bot:sample','--confirm-timeout','3']
-    count=lambda:(world.state/'calls').read_text().splitlines().count('terminal create')
-    before=count()
-    reply=run(*managed)
-    assert reply['ok'] and reply['result']['confirmed'],reply
-    assert run('workspace','check','--verify-only',str(ws))['ok']
-    from slopmeister.claims import evidence
-    receipt=evidence.read(evidence.receipt_path(ws))
-    assert receipt['phase']=='claimed' and receipt['issue']==17
-    assert receipt['kickoff']==str((records/(name+'.md')).resolve())
-    evidence.delivery_evidence(receipt)
-    repeat=run(*managed)
-    assert not repeat['ok'] and 'workspace exists' in repeat['error'],repeat
-    home.chmod(0o700)
-    ssh=home/'.ssh'
-    ssh.mkdir(mode=0o700,exist_ok=True)
-    (ssh/'slopmeister-remote.conf').write_text('Host sample\n')
-    (ssh/'slopmeister-remote.conf').chmod(0o600)
-    executable(root/'bin/ssh','#!/bin/sh\nexport HOME="$TEST_REMOTE_HOME"\nexec "$TEST_SLOP" remote-stdio\n')
-    config=home/'.config/slop'
-    config.chmod(0o700)
-    (config/'host').write_text('sample')
-    (config/'hosts.json').write_text('{"agent_hosts":{"hosts":{"sample":{}}}}')
-    (config/'config.toml').write_text('[features]\norca=true\ngithub=true\n')
-    for file in ('host','hosts.json','config.toml'):
-        (config/file).chmod(0o600)
-    other='slopmeister-second'
-    import shutil
-    sender=root/'sender'
-    sender.mkdir(mode=0o700)
-    shutil.copytree(ssh,sender/'.ssh')
-    env.update(HOME=str(sender),TEST_REMOTE_HOME=str(home))
-    conflict=run('launch',str(repo),'slopmeister',other,'--issue-id','17','--tool','claude','--host','sample')
-    assert not conflict['ok'] and 'already claimed' in conflict['error'],conflict
-    assert not (ws.parent/other).exists()
-    head=subprocess.check_output(['git','-C',str(ws),'rev-parse','HEAD'],env=env,text=True).strip()
-    push=['mail','bot-clear-push','--workspace',str(ws),'--host','sample','--to','term_fixture','--subject','test','--body',head,'--head',head]
-    git=['git','-C',str(ws)]
-    subprocess.run(git+['update-ref','refs/remotes/origin/main',head],check=True,env=env)
-    subprocess.run(git+['symbolic-ref','refs/remotes/origin/HEAD','refs/remotes/origin/main'],check=True,env=env)
-    patterns=root/'patterns'
-    patterns.write_text('SYNTHETIC_99')
-    patterns.chmod(0o600)
-    env['SLOPMEISTER_PRIVATE_PATTERNS']=str(patterns)
-    verified=run(*push,'--check-leak')
-    assert verified['ok'] and verified['result']['cleared'],verified
-    assert verified['result']['checks']['leak_scan'] is True
-    assert not (ws/'.claude/commands/x.md').exists()
-    assert not (ws/'nested/.agents/settings').exists()
-    assert 'CODEX_MARKER_77' not in (ws/'.codex/config.toml').read_text()
-    for marker in ('COMMITTED_77','CODEX_MARKER_77','NESTED_MARKER_77'):
-        patterns.write_text(marker)
-        denied=run(*push,'--check-leak')['result']
-        assert denied['checks']['leak_scan'] is False and denied['sent'] is False,denied
-        assert marker not in str(denied)
-    patterns.write_text('SYNTHETIC_99')
-    leak=ws/'untracked'
-    leak.write_bytes(b'\xffSYNTHETIC_99')
-    blocked=run(*push,'--check-leak')
-    assert blocked['result']['checks']['leak_scan'] is False and blocked['result']['sent'] is False,blocked
-    assert 'SYNTHETIC_99' not in str(blocked) and '--inventory' in blocked['result']['error']
-    leak.unlink()
-    env['HOME']=str(home)
-    local=ws/'.claude/settings.local.json'
-    assert not local.exists()
-    local.write_text('SYNTHETIC_99')
-    denied=run('quality','--inventory','--root',str(ws))
-    assert not denied['ok'] and 'private identifier' in str(denied) and 'SYNTHETIC_99' not in str(denied),denied
-    local.unlink()
-    delivered=ws/'AGENTS.md'
-    original=delivered.read_bytes()
-    delivered.write_bytes(original+b'changed')
-    denied=run('quality','--inventory','--root',str(ws))
-    assert not denied['ok'] and 'workspace check' in str(denied),denied
-    delivered.write_bytes(original)
-    assert run('quality','--inventory','--root',str(ws))['ok']
-    env['HOME']=str(sender)
-    stale=run(*push[:-3],'deadbee','--head','deadbee')
-    assert not stale['ok'] and not stale['result']['sent'] and '--head' in stale['result']['error'],stale
-    assert (world.state/'calls').read_text().splitlines().count('orchestration send')==1
-    assert count()==before+1 and (world.state/'claimed').read_text().splitlines()==['claimed']
-    roster=json.loads((cwd/'.slopmeister-tmp/worker-watch/roster.json').read_text())
-    assert sum(worker['workspace']==str(ws) for worker in roster['workers'])==1
+use super::*;
+use std::os::unix::fs::MetadataExt;
 
-    env.update(HOME=str(home))
-    def cleanup(ws,closed):
-        def claim(action):
-            return run('claims',action,'--workspace',str(ws))
-        def remove():
-            return run('workspace','remove',str(ws))
-        state=home/'.local/state/slop'
-        key=hashlib.sha256(str(ws).encode()).hexdigest()
-        pin=state/'launch-refs'/f'{key}.{ws.stat().st_dev}.{ws.stat().st_ino}.json'
-        identity=state/'launch'/(key+'.json')
-        assert identity.exists() and pin.exists()
-        current=claim('inspect')['result']
-        assert current['receipt']['phase']=='claimed' and current['processes'],current
-        assert current['issue']['state']=='open'
-        busy=claim('release')
-        assert busy['error']=='release requires a stopped worker',busy
-        (records/'live').unlink()
-        assert remove()['error']=='active or uncertain issue claim'
-        if closed:
-            (records/'closed').touch()
-            refused=claim('release')
-            assert refused['error']=='release requires an open issue and stopped worker',refused
-        assert (records/'claimed').exists()
-        done=claim('close' if closed else 'release')
-        phase='closed' if closed else 'released'
-        assert done['ok'] and done['result']['phase']==phase,done
-        after=claim('inspect')['result']
-        assert after['receipt']['phase']==phase and not after['processes']
-        assert after['issue']['state']==('closed' if closed else 'open')
-        assert after['issue']['labels']==[] and not (records/'claimed').exists()
-        scratch=ws/'unsaved.txt'
-        scratch.write_text('keep')
-        dirty=remove()
-        assert dirty['error']=='workspace contains unsaved work',dirty
-        assert scratch.read_text()=='keep' and pin.exists() and identity.exists()
-        scratch.unlink()
-        removed=remove()
-        assert removed['ok'],removed
-        assert not ws.exists() and not pin.exists() and not identity.exists()
-        git=['git','-C',str(repo)]
-        listing=subprocess.check_output(git+['worktree','list','--porcelain'],env=env,text=True)
-        assert str(ws) not in listing
-        assert subprocess.check_output(git+['rev-parse','refs/heads/'+ws.name],env=env,text=True).strip()==head
-    cleanup(ws,False)
-    managed[3]='slopmeister-complete'
-    ws=repo/'.worktrees'/managed[3]
-    env.update(TEST_WS=str(ws))
-    again=run(*managed)
-    assert again['ok'],again
-    cleanup(ws,True)
-"###;
+const GH: &str = r#"#!/bin/sh
+set -eu
+test "$1 $2 $3 $4" = "api --hostname github.com -X"
+cd "$PLOT_SESSION_STATE_DIR"
+labels='[{"name":"agent:claimed"}]'
+case "$5 $6" in
+'GET repos/example/demo/issues/17')
+    state=open
+    if test -f closed; then state=closed; fi
+    if ! test -f claimed; then labels='[]'; fi
+    printf '{"number":17,"state":"%s","labels":%s}\n' "$state" "$labels" ;;
+'GET repos/example/demo/labels?per_page=100&page=1') echo "$labels" ;;
+'DELETE repos/example/demo/issues/17/labels/agent%3Aclaimed')
+    test ! -f live
+    rm claimed
+    echo '[]' ;;
+'POST repos/example/demo/issues/17/labels')
+    test "$7 $8" = "-f labels[]=agent:claimed"
+    test -f live
+    echo claimed >> claimed
+    echo "$labels" ;;
+*) exit 12 ;;
+esac
+"#;
+
+#[test]
+fn managed_claim_and_release_follow_confirmed_delivery() {
+    let mut t = World::new("slopmeister-managed");
+    let (bot, _guard) = manager(&mut t);
+    for (name, script) in [
+        ("gh", GH),
+        (
+            "ssh",
+            "#!/bin/sh\nexport HOME=\"$TEST_REMOTE_HOME\"\nexec \"$TEST_SLOP\" remote-stdio\n",
+        ),
+    ] {
+        let file = t.tools.join(name);
+        fs::remove_file(&file).unwrap();
+        executable(file, script);
+    }
+    t.git(
+        &t.repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/demo.git",
+        ],
+    );
+    for (entry, content) in [
+        (".claude/commands/x.md", "COMMITTED_77"),
+        (".claude/settings.local.json", "{}"),
+        (".codex/config.toml", "CODEX_MARKER_77"),
+        ("nested/.agents/settings", "NESTED_MARKER_77"),
+        (".mcp.json", "{}"),
+        ("AGENTS.md", "upstream"),
+    ] {
+        put(t.repo.join(entry), content);
+    }
+    t.git(&t.repo, &["add", "."]);
+    t.git(&t.repo, &["commit", "-qm", "Config"]);
+    let checkout = t.home.join(".slopmeister/checkout");
+    private_dir(checkout.parent().unwrap());
+    private_dir(&t.root.join("installed/tmp"));
+    symlink(t.root.join("installed"), &checkout).unwrap();
+    t.state = checkout.join("tmp/plot-session");
+    fs::rename(t.root.join("state"), &t.state).unwrap();
+    t.env
+        .insert("PLOT_SESSION_STATE_DIR", path(&t.state).into());
+    for (name, close) in [
+        ("slopmeister-managed", false),
+        ("slopmeister-complete", true),
+    ] {
+        t.ws = t.repo.join(".worktrees").join(name);
+        t.env.insert("TEST_WS", path(&t.ws).into());
+        let managed = [
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--issue-id",
+            "17",
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--managed-by",
+            "bot:sample",
+            "--confirm-timeout",
+            "3",
+        ];
+        assert_eq!(t.ok(&bot, &managed)["confirmed"], true);
+        t.ok(&bot, &["workspace", "check", "--verify-only", path(&t.ws)]);
+        let receipt = read(t.config(&t.ws).join("issue.json"));
+        assert_eq!(receipt["phase"], "claimed");
+        assert_eq!(receipt["issue"], 17);
+        assert_eq!(
+            receipt["kickoff"],
+            json!(t.state.join(format!("{name}.md")).canonicalize().unwrap())
+        );
+        t.error(&bot, &managed, "workspace exists");
+        let head = t.git(&t.ws, &["rev-parse", "HEAD"]);
+        if !close {
+            clearance(&mut t, &bot, &head);
+            let calls = text(t.state.join("calls"));
+            assert_eq!(
+                calls.lines().filter(|s| *s == "orchestration send").count(),
+                1
+            );
+            assert_eq!(calls.lines().filter(|s| *s == "terminal create").count(), 1);
+            assert_eq!(text(t.state.join("claimed")), "claimed\n");
+            let roster = read(bot.join(".slopmeister-tmp/worker-watch/roster.json"));
+            assert_eq!(
+                roster["workers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|v| v["workspace"] == json!(t.ws))
+                    .count(),
+                1
+            );
+        }
+        cleanup(&t, &bot, name, &head, close);
+    }
+}
+
+fn cleanup(t: &World, bot: &Path, name: &str, head: &str, closed: bool) {
+    let ws = &t.ws;
+    let state = t.home.join(".local/state/slop");
+    let key = sha256(path(ws));
+    let meta = ws.metadata().unwrap();
+    let pin = state.join(format!(
+        "launch-refs/{key}.{}.{}.json",
+        meta.dev(),
+        meta.ino()
+    ));
+    let identity = state.join(format!("launch/{key}.json"));
+    assert!(identity.exists() && pin.exists());
+    let claim = |action: &str| t.reply(bot, &["claims", action, "--workspace", path(ws)]);
+    let remove = ["workspace", "remove", path(ws)];
+    let current = claim("inspect");
+    assert_eq!(
+        current["result"]["receipt"]["phase"], "claimed",
+        "{current}"
+    );
+    assert!(
+        !current["result"]["processes"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(current["result"]["issue"]["state"], "open");
+    assert_eq!(
+        claim("release")["error"],
+        "release requires a stopped worker"
+    );
+    fs::remove_file(t.state.join("live")).unwrap();
+    t.error(bot, &remove, "active or uncertain issue claim");
+    if closed {
+        put(t.state.join("closed"), "");
+        assert_eq!(
+            claim("release")["error"],
+            "release requires an open issue and stopped worker"
+        );
+    }
+    assert!(t.state.join("claimed").exists());
+    let phase = if closed { "closed" } else { "released" };
+    let done = claim(if closed { "close" } else { "release" });
+    assert_eq!(done["result"]["phase"], phase, "{done}");
+    let after = claim("inspect");
+    assert_eq!(after["result"]["receipt"]["phase"], phase);
+    assert_eq!(after["result"]["processes"], json!([]));
+    assert_eq!(
+        after["result"]["issue"]["state"],
+        if closed { "closed" } else { "open" }
+    );
+    assert_eq!(after["result"]["issue"]["labels"], json!([]));
+    assert!(!t.state.join("claimed").exists());
+    let scratch = ws.join("unsaved.txt");
+    put(&scratch, "keep");
+    t.error(bot, &remove, "workspace contains unsaved work");
+    assert!(text(&scratch) == "keep" && pin.exists() && identity.exists());
+    fs::remove_file(scratch).unwrap();
+    t.ok(bot, &remove);
+    assert!(!ws.exists() && !pin.exists() && !identity.exists());
+    assert!(
+        !t.git(&t.repo, &["worktree", "list", "--porcelain"])
+            .contains(path(ws))
+    );
+    assert_eq!(
+        t.git(&t.repo, &["rev-parse", &format!("refs/heads/{name}")]),
+        head
+    );
+}
+
+fn clearance(t: &mut World, bot: &Path, head: &str) {
+    let sender = t.root.join("sender");
+    for dir in [&t.home, &sender] {
+        put(dir.join(".ssh/slopmeister-remote.conf"), "Host sample\n");
+    }
+    let cfg = t.home.join(".config/slop");
+    put(cfg.join("host"), "sample");
+    put(
+        cfg.join("hosts.json"),
+        r#"{"agent_hosts":{"hosts":{"sample":{}}}}"#,
+    );
+    put(
+        cfg.join("config.toml"),
+        "[features]\norca=true\ngithub=true\n",
+    );
+    t.env.insert("TEST_REMOTE_HOME", path(&t.home).into());
+    t.env.insert("HOME", path(&sender).into());
+    let ws = &t.ws;
+    t.error(
+        bot,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            "slopmeister-second",
+            "--issue-id",
+            "17",
+            "--tool",
+            "claude",
+            "--host",
+            "sample",
+        ],
+        "already claimed",
+    );
+    assert!(!ws.parent().unwrap().join("slopmeister-second").exists());
+    t.git(ws, &["update-ref", "refs/remotes/origin/main", head]);
+    t.git(
+        ws,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let patterns = t.root.join("patterns");
+    t.env
+        .insert("SLOPMEISTER_PRIVATE_PATTERNS", path(&patterns).into());
+    put(&patterns, "SYNTHETIC_99");
+    let push = [
+        "mail",
+        "bot-clear-push",
+        "--workspace",
+        path(ws),
+        "--host",
+        "sample",
+        "--to",
+        "term_fixture",
+        "--subject",
+        "test",
+        "--body",
+        head,
+        "--head",
+        head,
+        "--check-leak",
+    ];
+    let result = t.ok(bot, &push);
+    assert_eq!(result["cleared"], true);
+    assert_eq!(result["checks"]["leak_scan"], true);
+    assert!(
+        !ws.join(".claude/commands/x.md").exists() && !ws.join("nested/.agents/settings").exists()
+    );
+    assert!(!text(ws.join(".codex/config.toml")).contains("CODEX_MARKER_77"));
+    let leak = ws.join("untracked");
+    for marker in [
+        "COMMITTED_77",
+        "CODEX_MARKER_77",
+        "NESTED_MARKER_77",
+        "SYNTHETIC_99",
+    ] {
+        put(&patterns, marker);
+        if marker == "SYNTHETIC_99" {
+            put(&leak, b"\xffSYNTHETIC_99");
+        }
+        let blocked = t.reply(bot, &push);
+        assert_eq!(blocked["result"]["checks"]["leak_scan"], false, "{blocked}");
+        assert_eq!(blocked["result"]["sent"], false);
+        assert!(!blocked.to_string().contains(marker));
+        if leak.exists() {
+            assert!(
+                blocked["result"]["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--inventory")
+            );
+        }
+    }
+    fs::remove_file(leak).unwrap();
+    let stale = t.reply(
+        bot,
+        &[&push[..11], &["deadbee", "--head", "deadbee"]].concat(),
+    );
+    assert_eq!(stale["result"]["sent"], false);
+    assert!(
+        stale["result"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("--head")
+    );
+    t.env.insert("HOME", path(&t.home).into());
+    let local = ws.join(".claude/settings.local.json");
+    assert!(!local.exists());
+    put(&local, "SYNTHETIC_99");
+    let scan = ["quality", "--inventory", "--root", path(ws)];
+    let denied = t.reply(bot, &scan);
+    assert_eq!(denied["ok"], false);
+    assert!(
+        denied.to_string().contains("private identifier")
+            && !denied.to_string().contains("SYNTHETIC_99")
+    );
+    fs::remove_file(local).unwrap();
+    let delivered = ws.join("AGENTS.md");
+    let original = text(&delivered);
+    fs::write(&delivered, original.clone() + "changed").unwrap();
+    let drift = t.reply(bot, &scan);
+    assert!(drift["ok"] == false && drift.to_string().contains("workspace check"));
+    fs::write(delivered, original).unwrap();
+    assert_eq!(t.reply(bot, &scan)["ok"], true);
+}

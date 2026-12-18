@@ -1,1 +1,0 @@
-"""Vault unit tests."""

@@ -162,7 +162,7 @@ mod permissions;
 mod reload;
 mod roles;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub(crate) use reload::reload;
 mod remove;
 pub(crate) use remove::{forget, remove};

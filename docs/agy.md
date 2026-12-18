@@ -12,7 +12,7 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 | **Reviewer** | Yes, read-only plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Runs in plan mode inside its sandbox and runs no test guide (`--guide` and `--slot-target` are refused), so Claude Code or Codex owns the step-6 diff check. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
-| **Model tiers** | `default` and `advanced` (in [`defaults.toml`](../slopmeister/review/defaults.toml)) | No `light` model (`--tier light` is refused, and light task kinds fall back to `default` with a notice). |
+| **Model tiers** | `default` and `advanced` (in [`spine.toml`](../assets/spine.toml)) | No `light` model (`--tier light` is refused, and light task kinds fall back to `default` with a notice). |
 | **Recovery** | `--redispatch`, `--abandon`, compaction counting, occupant census | `--redispatch` starts a fresh conversation (the running turn is lost and notes carry work forward). Refuses proof sessions and weekly sessions. |
 | **Billing safety** | Plan quota only (5-hour and weekly limits via `/usage`) | Refuses to start if `useG1Credits` is enabled, so `agy` never spends paid AI credits. |
 
@@ -41,14 +41,14 @@ Slopmeister sets the rest for every launch: `showFeedbackSurvey` stays off, remo
 
 `agy` reads the Codex delivery every prepared worktree already has (`AGENTS.md` and `.agents/skills/`) plus your global rules at `~/.gemini/AGENTS.md` (written by `task home:install`). Because it uses the Codex skill rendering, tool-specific passages in skills refer to Codex.
 
-Slopmeister renders `agy`'s permission rules from [`src/permissions.toml`](../src/permissions.toml) into `dist/agy/settings.json` (see [agy rules](agy-rules.md)). Follow the [GitHub API read forms](agy-rules.md#github-api-in-agy-and-opencode), and route refused GitHub API commands through Claude Code or Codex when ordered. Because `agy` 1.5 ignores its own permission lists, Slopmeister enforces command denies through the [`slopmeister-guard` hook](#global-settings). Workers run with `toolPermission: always-proceed` outside `agy`'s terminal sandbox so Slopmeister's `op` wrapper can reach its routes.
+Slopmeister renders `agy`'s permission rules from [`assets/permissions.toml`](../assets/permissions.toml) into `dist/agy/settings.json` (see [agy rules](agy-rules.md)). Follow the [GitHub API read forms](agy-rules.md#github-api-in-agy-and-opencode), and route refused GitHub API commands through Claude Code or Codex when ordered. Because `agy` 1.5 ignores its own permission lists, Slopmeister enforces command denies through the [`slopmeister-guard` hook](#global-settings). Workers run with `toolPermission: always-proceed` outside `agy`'s terminal sandbox so Slopmeister's `op` wrapper can reach its routes.
 
 ## Global settings
 
 Orca's chat panel and `agy`-backed Orca bots run `agy acp` with no flags, so they read only `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/AGENTS.md`, and `~/.gemini/config/hooks.json`. `task home:install` writes all three with backups (repair individually with `task home:install -- .gemini/antigravity-cli/settings.json` or `.gemini/config/hooks.json`, and inspect changes with `task home:diff`).
 
 - **Settings merge:** Home install sets `toolPermission` and `showFeedbackSurvey`, keeps `enableTerminalSandbox` and `useG1Credits` absent (which is `agy`'s off default, preventing drift when `agy` strips false keys on start), adds missing allow/deny rules, and adds `write_file` denies on private memory folders and `~/.local/state/slopmeister`. Your own keys (`trustedWorkspaces`, custom denies) remain intact, and only retired Slopmeister denies are removed.
-- **Guard hook (`slopmeister-guard`):** Because `agy` 1.5 ignores permission lists in `settings.json`, home install adds `slopmeister-guard` to `~/.gemini/config/hooks.json` (keeping other hooks like Orca's `orca-status`). Before every shell command, `agy` runs `~/.local/bin/slopmeister-prompt agy-guard`. The guard reads `command(...)` denies from global settings and a worker's `SLOPMEISTER_AGY_DENY`, parses compound lines, substitutions, and `sh -c` arguments at any quoting depth, and refuses matches with the matched rule. If the guard cannot read its event or settings, it fails closed (drift checks also verify its execute bit, since `agy` lets calls through if a hook cannot launch).
+- **Guard hook (`slopmeister-guard`):** Because `agy` 1.5 ignores permission lists in `settings.json`, home install adds `slopmeister-guard` to `~/.gemini/config/hooks.json` (keeping other hooks like Orca's `orca-status`). Before every shell command, `agy` runs `slop hook agy-guard`. The guard reads `command(...)` denies from global settings and a worker's `SLOPMEISTER_AGY_DENY`, parses compound lines, substitutions, and `sh -c` arguments at any quoting depth, and refuses matches with the matched rule. If the guard cannot read its event or settings, it fails closed (drift checks also verify its execute bit, since `agy` lets calls through if a hook cannot launch).
 - **Bot home exception:** Global settings deny Orca `terminal send` and `terminal close` everywhere. The guard lifts those two denies only when the hook's `cwd` resolves inside `~/.orca/bots/`, letting an `agy` manager bot steer or close its workers while keeping ordinary chats and worktree workers blocked.
 - **Guard limits:** Like Claude and Codex prefix rules, the guard does not see through `eval`, shell variables, scripts, or `env` with options. It checks shell commands only, not file tools, so `write_file` denies are advisory in `agy` 1.5. Chats outside a launch receive no extra workspace grants.
 - **Steering busy chats:** Orca queues messages sent to a busy `agy` chat until the turn ends (so `queuedMessages` is left unset). Use `orca agent send --now` to interrupt and steer a live turn.
@@ -70,7 +70,7 @@ The launcher includes the selected service commands in the agreement and deliver
 task plot-session -- [<repo>] <plot> <name> [--directory] --tool agy [--model <model> | [--kind <kind>] [--tier default <reason>]] < kickoff.md
 ```
 
-The terminal runs `agy --settings <rules> [--model <model>] -i "<kickoff>"`. See [temporary overrides](../src/skills/plot-session/swarm-mode.md#short-term-overrides). Without `--model`, it uses the default `agy` model from [`slopmeister/review/defaults.toml`](../slopmeister/review/defaults.toml) (where model names carry their effort, such as `gemini-4-neon-high`). `--kind` and `--tier default` work normally. `--tier light` is refused, and light kinds start on `default` with a notice.
+The terminal runs `agy --settings <rules> [--model <model>] -i "<kickoff>"`. See [temporary overrides](../assets/skills/plot-session/swarm-mode.md#short-term-overrides). Without `--model`, it uses the default `agy` model from [`assets/spine.toml`](../assets/spine.toml) (where model names carry their effort, such as `gemini-4-neon-high`). `--kind` and `--tier default` work normally. `--tier light` is refused, and light kinds start on `default` with a notice.
 
 The launcher refuses before creating a worktree if:
 
@@ -86,7 +86,7 @@ The launcher refuses before creating a worktree if:
 ## Not supported yet
 
 - **Proof sessions and weekly sessions** (refused by the launcher).
-- **Step-6 diff checks with a test guide** (`agy` reviews read-only and refuses `--guide` and `--slot-target`, see the [agy reviewer](../src/skills/cross-tool-review/agy.md)).
+- **Step-6 diff checks with a test guide** (`agy` reviews read-only and refuses `--guide` and `--slot-target`, see the [agy reviewer](../assets/skills/cross-tool-review/agy.md)).
 
 ## Recovery and rollback
 

@@ -7,7 +7,7 @@
 macOS file-access consent belongs to the applet. If the job cannot list the vault it logs `NO ACCESS` and stops, rather than reporting an empty tree as a successful run.
 
 1. Run the [named history installs](vault-version-control.md#enable-history-before-editing) when installation is intended. Installing the changed launchd entry reloads that job.
-2. If the applet is missing, the install builds it, `task home:install -- .vault-git/VaultCommit.app` builds it alone.
+2. If the applet is missing, have the host administrator confirm the selected job and install its approved applet before granting access.
 3. Allow the first-run consent dialog. If dismissed, add `VaultCommit.app` under System Settings → Privacy and Security → Full Disk Access.
 
 Inspect the job without running it:
@@ -22,7 +22,7 @@ To request an immediate scheduled commit:
 launchctl kickstart "gui/$(id -u)/local.vault-commit"
 ```
 
-The [installer](../slopmeister/workstation/install.py) leaves an existing applet untouched because rebuilding changes its identity and revokes its consent. A failed build is reported while the rest of installation continues. The manual build command is:
+Preserve an existing applet and its consent. Rebuilding can change its identity. For an existing installation, review the following example against the approved job before making changes.
 
 ```bash
 osacompile -o ~/.vault-git/VaultCommit.app \

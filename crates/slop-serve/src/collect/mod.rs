@@ -2,6 +2,7 @@ mod icons;
 mod native;
 mod send;
 mod source;
+pub(crate) mod timing;
 use crate::{
     board::Result,
     receive::{
@@ -21,10 +22,16 @@ use std::{
     time::Duration,
 };
 
-pub const COMMANDS: &[Command] = &[Command {
-    path: &["collect"],
-    flags: &[("continuous", 0), ("recording", 1)],
-}];
+pub const COMMANDS: &[Command] = &[
+    Command {
+        path: &["spine-timing"],
+        flags: &[("live", 0), ("since", 1)],
+    },
+    Command {
+        path: &["collect"],
+        flags: &[("continuous", 0), ("recording", 1)],
+    },
+];
 
 fn context(sessions: &mut [Value], node: &str) -> Vec<Value> {
     let mut list = Vec::<Value>::new();

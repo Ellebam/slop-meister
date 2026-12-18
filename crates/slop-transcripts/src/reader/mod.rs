@@ -15,6 +15,7 @@ mod measure;
 pub use measure::{Attachment, Details, Event, Kind, measure};
 mod records;
 mod sqlite;
+pub mod timing;
 pub use sqlite::{agy_tree, codex_thread, opencode_session};
 #[cfg(test)]
 mod tests;

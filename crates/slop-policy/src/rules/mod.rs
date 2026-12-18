@@ -97,7 +97,7 @@ impl Policy {
     }
 }
 
-pub const SOURCE: &str = include_str!("../../../../src/permissions.toml");
+pub const SOURCE: &str = include_str!("../../../../assets/permissions.toml");
 
 pub fn parse(source: &str) -> Result<Policy, Unavailable> {
     let policy: Policy = toml::from_str(source).map_err(|_| Unavailable)?;

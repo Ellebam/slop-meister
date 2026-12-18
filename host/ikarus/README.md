@@ -2,11 +2,11 @@
 
 Ikarus shows your agents as a small space scene in the browser. Each agent is a light that circles its plot, each real action flies across the page as a short beam, and agents that need you glow until you look. Ikarus is also where you answer the open questions of the remote [decision board](../../docs/board.md), on your phone or on your computer.
 
-The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the server needs only Node.
+The live view only watches. In Decisions, your browser sends answers directly to the board. The page needs a browser with WebGL 2, and the Rust server embeds the page.
 
 ## Try the Rust viewer locally
 
-The installed Node services stay in place. To run a separate local viewer, build `cargo build --locked -p slop` from the repository root. Start a shell with a disposable directory and run these commands.
+To run a local viewer, build `cargo build --locked -p slop` from the repository root. Start a shell with a disposable directory and run these commands.
 
 ```sh
 export IKARUS_HOST=pine
@@ -16,7 +16,7 @@ target/debug/slop collect
 target/debug/slop serve ikarus --port 0
 ```
 
-Open the printed loopback address. Run `slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the timing program for progress and recent completions. For offline replay, `slop collect --recording FILE` takes an absolute path to a JSON inventory with terminals, runs, messages and optional bots, progress and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
+Open the printed loopback address. Run `slop collect --continuous` for updates. A missing Orca source gives a partial snapshot. Set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary for progress and recent completions. For offline replay, `slop collect --recording FILE` takes an absolute path to a JSON inventory with terminals, runs, messages and optional bots, progress and history. Use a disposable home with synthetic launcher and transcript files as in [the recorded test](../../fixtures/ikarus/collect.mjs). Replay refuses a send target and continuous mode.
 
 For two machines, use `IKARUS_SEND_TARGET=user@host` with continuous collection, the existing sender identity and `IKARUS_KNOWN_HOSTS` pointing to the pinned host file. The forced command `slop receive DIRECTORY HOST` accepts `snapshot` or `snapshot-stream` from SSH. Give the viewer and receiver the same comma-separated `IKARUS_SENDERS`. The viewer listens on loopback port 8790 unless `--port` or `IKARUS_PORT` selects another port. Set `IKARUS_VIEWER_URL` on the receiver to its loopback HTTP address. Set `IKARUS_ORIGIN` for the private HTTPS site and `IKARUS_BOARD_ORIGIN` for Decisions. Change settings at startup without a rebuild.
 
@@ -32,7 +32,7 @@ Ikarus has three parts:
 
 With one machine, the collector and the viewer run side by side and nothing crosses the network. With two machines, the Linux host runs the viewer and the Mac runs a collector that sends to it. The Mac collector is the only remote sender, because a launchd template starts it at login.
 
-The Ansible role in `host/ansible/roles/ikarus/` installs the collector and the viewer on the Linux host. [The host guide](../README.md#ikarus) has the deploy, doctor and Mac install tasks, and [agent hosts](../../docs/agent-hosts.md) shows where Ikarus goes in `hosts.json` for one machine and for two.
+See [the host guide](../README.md#ikarus) for service boundaries and [agent hosts](../../docs/agent-hosts.md) for the machine list.
 
 ## The page
 
@@ -87,7 +87,7 @@ Decisions needs two settings that point at each other. `IKARUS_BOARD_ORIGIN` tel
 
 ## Settings
 
-The code names no machine, account or bot. Each process reads its names from the environment and stops at start when a value is missing or wrong. The Ansible role writes them from your host settings file, and the Mac install task writes the Mac collector's own.
+The code names no machine, account or bot. Each process reads its names from the environment and stops at start when a value is missing or wrong. Set these values in the environment of the service that uses them.
 
 | Setting | What it holds |
 |---|---|
@@ -99,7 +99,7 @@ The code names no machine, account or bot. Each process reads its names from the
 | `IKARUS_BOARD_ORIGIN` | The remote decision board's HTTPS address, for Decisions |
 | `IKARUS_DISPATCHER` | The name of your dispatcher bot, if you have one |
 | `IKARUS_COLOURS`, `IKARUS_OVERSEES` | Optional JSON objects, from bot name to colour index and from bot name to the plots it looks after |
-| `IKARUS_SLOPMEISTER` | The path to the `slopmeister` program, for the progress bars and Done today |
+| `IKARUS_SLOPMEISTER` | The absolute path to `slop`, for the progress bars and Done today |
 
 The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
@@ -111,7 +111,7 @@ The viewer listens on loopback port 8790 unless `IKARUS_PORT` says otherwise.
 
 **Bots** come from `orca bot list` and `orca bot chats`. On the Mac, a bot's Orca avatar is shrunk to a small PNG.
 
-**Progress** uses checklists and timing from earlier sessions. The collector reads recent work with `slopmeister spine-timing` and keeps typical durations in an owner-only file called `progress-medians.json`. A freeform session can show a bar without a tracked ticket. Without enough data, the finish time stays unknown.
+**Progress** uses checklists and timing from earlier sessions. The collector runs `slop spine-timing --live` for current estimates and `slop spine-timing --since` with a UTC timestamp for recent completions. It reads local session records so that removing a finished workspace leaves its times available. It hides names when private rules are missing or invalid. The Node collector caches typical durations in the owner-only file `progress-medians.json`. A freeform session can show a bar without a tracked ticket. Without enough data, the finish time stays unknown.
 
 **Token use** on an agent card adds up the available counts for Claude Code, Codex and Antigravity. For a worker, totals cover sessions in its worktree, including earlier runs. For a bot, they cover its latest session. The collector reads live activity first, so counts can take time to catch up. Missing counts stay off the card.
 
@@ -127,7 +127,7 @@ Every device that can reach the Ikarus address can see this metadata. No extra a
 
 ## Safety and limits
 
-The collectors run outside the web server, as the agent account. The Mac sends with its own SSH key, limited by `authorized_keys` to one forced command and one source address, and never falls back to another key or the SSH agent. The receiver cannot pick a destination or run its input. The viewer runs as its own unprivileged account with a read-only snapshot folder and a filesystem sandbox. Node's permission flags add a second fence, but the operating-system account and folder rights are the real boundary.
+The collectors run outside the web server, as the agent account. The Mac sends with its own SSH key, limited by `authorized_keys` to one forced command and one source address, and never falls back to another key or the SSH agent. The receiver cannot pick a destination or run its input. The viewer runs as its own unprivileged account with a read-only snapshot folder and a filesystem sandbox.
 
 The browser side only serves GET routes, checks the Host and Origin headers, serves files from a fixed list, shows every name as text and sends a content security policy that allows connections only to the viewer and the board. Question text is shown as text or as Markdown with HTML escaped and links to http and https only.
 
@@ -145,4 +145,4 @@ task host:test
 
 This checks every Ikarus file's syntax, verifies byte parity between the 26 served frontend files in `host/ikarus/` and `assets/web/ikarus/`, and runs all Ikarus tests in Chromium, on desktop and phone viewports. One test starts the real decision board from this checkout, answers a question on the Decisions page and reads the stored answer back. The [test guide](docs/test-guide.md) lists what each group of tests proves and the checks you run by hand.
 
-The tests prove the code, not a deployment. After a deploy, `task host:ikarus:doctor` checks the installed host.
+Use the [deployment checks](docs/test-guide.md#checks-on-a-real-deployment) to verify a running host.

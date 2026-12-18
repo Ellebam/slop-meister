@@ -1,4 +1,0 @@
----
-# A running container does not reread its configuration, compose up alone leaves it as it is.
-- name: Restart Home Assistant
-  ansible.builtin.include_tasks: "{{ role_path }}/tasks/restart.yml"
