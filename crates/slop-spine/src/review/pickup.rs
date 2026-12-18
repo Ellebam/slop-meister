@@ -69,18 +69,15 @@ pub(super) fn target(
     let mode = &old.mode;
     let role = super::role(s, mode)?;
     if old.owner != s.binding()
-        || s.settings
-            .roles
-            .get(role)
-            .is_none_or(|c| c.tool != old.tool)
+        || (super::pinned(s, mode)? != old.tool && !(mode == "end" && old.tool == "agy"))
     {
         return Err("foreign review".into());
     }
     let run = board_run(s)?;
     let subject = subject(s, mode)?;
     if mode == "end" {
-        let support =
-            super::matching(s, h, "diff", &subject).map_err(|_| "review the current diff first")?;
+        let support = super::matching(s, h, "diff", &subject, super::pinned(s, "diff")?)
+            .map_err(|_| "review the current diff first")?;
         if support.code != 0 {
             return Err("resolve the failed support review first".into());
         }
@@ -92,7 +89,7 @@ pub(super) fn target(
     };
     let count = h
         .rounds
-        .get(&super::key(mode, &old.tool))
+        .get(&super::key(s, mode, &old.tool))
         .map_or(0, Vec::len)
         + usize::from(!archived);
     let target = super::digest(
@@ -148,6 +145,14 @@ fn question(grant: &Pickup, role: &str) -> Value {
     })
 }
 
+fn direction(s: &Session, neon: bool) -> String {
+    if neon {
+        format!(" --direction {}-to-agy", s.settings.roles["worker"].tool)
+    } else {
+        String::new()
+    }
+}
+
 pub(super) fn status(s: &Session, h: &History, mode: &str, k: &str) -> Result<Value> {
     let role = super::role(s, mode)?;
     let active = h.active.get(k);
@@ -165,27 +170,34 @@ pub(super) fn status(s: &Session, h: &History, mode: &str, k: &str) -> Result<Va
         Some(pickup) => pickup.subject.clone(),
         None => subject(s, mode)?,
     };
-    let current = super::matching(s, h, mode, &subject).is_ok_and(|v| v.code == 0);
+    let tool = if k == super::NEON {
+        "agy"
+    } else {
+        super::pinned(s, mode)?
+    };
+    let role = if k == super::NEON { "agy" } else { role };
+    let direction = direction(s, k == super::NEON);
+    let current = super::matching(s, h, mode, &subject, tool).is_ok_and(|v| v.code == 0);
     let guide = if mode == "diff" {
         " --guide <guide>"
     } else {
         ""
     };
     let mut result = json!({"mode":mode,"role":role,"subject":subject,"current":current,
-        "previous":prior,"cap":limit,"next_round":round,"next":format!("slop review run --mode {mode} --prompt-file <file>{guide}")});
+        "previous":prior,"cap":limit,"next_round":round,"next":format!("slop review run --mode {mode}{direction} --prompt-file <file>{guide}")});
     if active.is_some() {
-        result["next"] = format!("slop review replace --mode {mode}").into();
+        result["next"] = format!("slop review replace --mode {mode}{direction}").into();
         if let Some(grant) = grant {
             result["manager"] = match super::manager::challenge(s, &grant)? {
                 Some((route, line)) => {
-                    json!({"route":route,"reply":line,"next":format!("slop review replace --mode {mode} --manager-answer <chat-id>")})
+                    json!({"route":route,"reply":line,"next":format!("slop review replace --mode {mode}{direction} --manager-answer <chat-id>")})
                 }
                 None => json!(
                     "No saved manager. If the board is unavailable stop before asking for a round."
                 ),
             };
             result["question"] = question(&grant, role);
-            result["next"] = format!("slop --json review replace --mode {mode} --status | jq -e '.result.question' | slop board post --run {}", grant.run).into();
+            result["next"] = format!("slop --json review replace --mode {mode}{direction} --status | jq -e '.result.question' | slop board post --run {}", grant.run).into();
             result["pickup"] = format!(
                 "slop board pickup --once --run {} --board <board> --number <number>",
                 grant.run
@@ -208,6 +220,7 @@ pub struct PendingPickup {
     session: Session,
     pickup: Pickup,
     used: bool,
+    neon: bool,
 }
 
 impl PendingPickup {
@@ -230,6 +243,12 @@ impl PendingPickup {
             .ok_or(wrong)?
             .0;
         let role = super::role(s, mode).map_err(|_| wrong)?;
+        let neon = mode == "end"
+            && q["context"]
+                .as_str()
+                .is_some_and(|v| v.starts_with("Review end as agy for "))
+            && super::pinned(s, mode).map_err(|_| wrong)? != "agy";
+        let role = if neon { "agy" } else { role };
         let number = q["number"].as_u64().ok_or(wrong)?;
         let used = h.exceptions.get(&number.to_string());
         // After replace, a lost ack can only confirm the exact receipt already spent.
@@ -248,10 +267,14 @@ impl PendingPickup {
             }
             saved
         } else {
-            let tool = &s.settings.roles.get(role).ok_or(wrong)?.tool;
+            let tool = if neon {
+                "agy"
+            } else {
+                super::pinned(s, mode).map_err(|_| wrong)?
+            };
             let old = h
                 .active
-                .get(&super::key(mode, tool))
+                .get(&super::key(s, mode, tool))
                 .filter(|v| v.mode == mode)
                 .ok_or(wrong)?;
             let round = next_round(s, &h, old).map_err(|_| wrong)?;
@@ -278,6 +301,7 @@ impl PendingPickup {
             session,
             pickup,
             used: used.is_some(),
+            neon,
         })
     }
 
@@ -301,14 +325,15 @@ impl PendingPickup {
         std::fs::File::open(&s.dir)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| disk)?;
+        let direction = direction(s, self.neon);
         if self.used {
             return Ok(format!(
-                "Answer already used. Check slop review replace --mode {} --status",
+                "Answer already used. Check slop review replace --mode {}{direction} --status",
                 self.pickup.mode
             ));
         }
         Ok(format!(
-            "slop review replace --mode {} --board-answer {}",
+            "slop review replace --mode {}{direction} --board-answer {}",
             self.pickup.mode, self.pickup.number
         ))
     }

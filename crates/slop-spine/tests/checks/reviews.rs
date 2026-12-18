@@ -5,13 +5,16 @@ const END: &[&str] = &["review", "run", "--mode", "end", "--prompt", "Final chec
 #[test]
 fn separate_reviews() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nend_reviewer.tool='agy'");
-    for (tool, model) in [("claude", "claude-opus-5-5"), ("agy", "gemini-4-neon-high")] {
+    for (tool, reply) in [
+        ("claude", claude("claude-opus-5-5", json!({"passed":true}))),
+        ("agy", AGY.into()),
+    ] {
         script(
             &w.home.join("bin").join(tool),
             &format!(
                 r#"cat >/dev/null
 echo {tool} >> "$HOME/calls"
-echo '{{"model":"{model}","effort":"high","passed":true}}'"#
+{reply}"#
             ),
         );
     }
@@ -144,9 +147,12 @@ fn end_review_checks_the_verified_commit() {
     w.slop(DELIVER);
     script(
         &w.home.join("bin/claude"),
-        r#"cat >/dev/null
+        &format!(
+            r#"cat >/dev/null
 test "$(cat change)" = verified
-echo '{"model":"claude-opus-5-5","effort":"high","passed":true}'"#,
+{}"#,
+            claude("claude-opus-5-5", json!({"passed":true}))
+        ),
     );
     let result = w.slop(END);
     assert_eq!(result["head"], head);
@@ -296,4 +302,51 @@ esac"#,
         w.git(&["ls-remote", "origin", "refs/heads/feature"])
             .starts_with(&w.git(&["rev-parse", "HEAD"]))
     );
+}
+
+#[test]
+fn requested_neon_keeps_the_pinned_end_review() {
+    let w = World::new("");
+    let candidate = w.slop(&["candidate", "freeze"]);
+    let mut run = END.to_vec();
+    run.extend([
+        "--direction",
+        "codex-to-agy",
+        "--candidate",
+        candidate["id"].as_str().unwrap(),
+    ]);
+    let replace = [
+        "review",
+        "replace",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+    ];
+    for direction in ["codex-to-codex", "claude-to-agy"] {
+        w.fails(
+            &[END, &["--direction", direction]].concat(),
+            "direction differs",
+        );
+        w.fails(&[&replace[..5], &[direction]].concat(), "direction differs");
+    }
+    let pinned = w.slop(END);
+    assert_eq!(pinned["tool"], "claude");
+    let settings = w.home.join(".gemini/antigravity-cli/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"useG1Credits":true}"#).unwrap();
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+    w.fails(&run, "paid credits");
+    fs::remove_file(settings).unwrap();
+    let neon = w.slop(&run);
+    assert_eq!(neon["model"], "gemini-4-neon-high");
+    assert_eq!(w.slop(&run), neon);
+    let status = [&replace[..], &["--status"]].concat();
+    assert_eq!(w.slop(&status)["previous"], neon);
+    assert_eq!(w.slop(&replace)["next_round"], 2);
+    assert_eq!(w.slop(&status)["current"], false);
+    assert_eq!(w.slop(&run)["round"], 2);
+    assert_eq!(w.slop(END), pinned);
+    let history: Value = state::load(&w.dir.join("reviews.json")).unwrap();
+    assert_eq!(history["rounds"]["end:agy"][0], neon);
 }

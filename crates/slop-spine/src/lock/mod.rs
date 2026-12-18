@@ -13,6 +13,7 @@ pub struct Target {
 }
 #[derive(Deserialize, Serialize, Debug)]
 pub struct Launch {
+    pub allocation: Option<String>,
     pub session: Option<PathBuf>,
     pub repositories: Option<Vec<serde_json::Value>>,
     pub task: String,

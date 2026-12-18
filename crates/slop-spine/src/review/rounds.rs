@@ -52,7 +52,7 @@ fn squashed(s: &Session, v: &Verdict, tip: &str) -> Result<bool> {
 
 pub(super) fn next_round(s: &Session, h: &History, old: &Verdict) -> Result<u32> {
     let latest = |mode: &str, role: &str| {
-        let k = key(mode, &s.settings.roles.get(role)?.tool);
+        let k = key(s, mode, &s.settings.roles.get(role)?.tool);
         h.active.get(&k).or_else(|| h.rounds.get(&k)?.last())
     };
     let reviewed = match old.mode.as_str() {
