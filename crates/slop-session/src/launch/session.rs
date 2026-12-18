@@ -187,7 +187,15 @@ pub(crate) fn prepare(
         "unattended":unattended,"native":o.native,
         "proof_owner":proof,"repository_add":!directory && proof.is_none(),"manager_run":manager,"tool":o.tool(),
         "weekly_update":o.has("weekly-update"),"weekly_housekeeping":o.has("weekly-housekeeping"),"allocation":null});
-    if let Some(prior) = prior {
+    let gate = if state["shipping"] == "allow"
+        && dispatcher.is_none()
+        && prior.as_ref().is_none_or(|p| p["spine_digest"].is_null())
+    {
+        Some(slop_spine::gate::required(&settings)?.1)
+    } else {
+        None
+    };
+    if let Some(mut saved) = prior {
         for field in [
             "worktree",
             "plot",
@@ -198,7 +206,7 @@ pub(crate) fn prepare(
             "service_actions",
             "proof_owner",
         ] {
-            if prior[field] != state[field] {
+            if saved[field] != state[field] {
                 return Err(format!("saved {field} disagrees with launch"));
             }
         }
@@ -210,23 +218,10 @@ pub(crate) fn prepare(
             "manager_run",
             "tool",
         ] {
-            if prior
-                .get(field)
-                .is_some_and(|v| !v.is_null() && *v != state[field])
-            {
+            if !saved[field].is_null() && saved[field] != state[field] {
                 return Err(format!("saved {field} mismatch"));
             }
-        }
-        let mut saved = prior;
-        for key in [
-            "task",
-            "run",
-            "environment",
-            "release",
-            "manager_run",
-            "tool",
-        ] {
-            saved[key] = state[key].take();
+            saved[field] = state[field].take();
         }
         if o.has("push-branch") {
             saved["ship_target"]["push"] = json!(plan.push);
@@ -252,7 +247,7 @@ pub(crate) fn prepare(
     };
     if o.has("preflight") {
         return Ok(
-            json!({"preflight":true,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
+            json!({"preflight":true,"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
         );
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
@@ -372,7 +367,7 @@ pub(crate) fn prepare(
     if let Some((name, open)) = dispatcher {
         return crate::dispatch::start(o, &state, &settings, name, open);
     }
-    let result = clients::start(
+    let mut result = clients::start(
         o,
         &state,
         &settings,
@@ -381,6 +376,11 @@ pub(crate) fn prepare(
         policy,
         record.then_some(branches),
     )?;
+    if proof.is_some() {
+        crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
+            "Proof launched but registration failed ({e}). Check both live inboxes, then retry launch with --confirm."
+        ))?;
+    }
     if let Some(session) = o.get("resume") {
         crate::account::delivered(&ws, session)?;
     }

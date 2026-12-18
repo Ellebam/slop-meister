@@ -30,12 +30,24 @@ pub fn resolve(plot: &Path, stage: &str) -> Result<Profile, Unavailable> {
     })
 }
 
+use crate::review::members::Group;
 use clap::ArgMatches;
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
-pub fn run(command: &[&str], matches: &ArgMatches) -> Option<ExitCode> {
+pub fn run(
+    command: &[&str],
+    matches: &ArgMatches,
+    submit: fn(&ArgMatches) -> crate::Result<Value>,
+) -> Option<ExitCode> {
     let result = match command {
+        ["spine", "receipt"]
+            if ["candidate", "verdict", "evidence-file"]
+                .iter()
+                .any(|k| crate::arg(matches, k).is_some()) =>
+        {
+            submit(matches)
+        }
         ["spine", "resolve"] => crate::resolve::show(matches),
         ["spine", "explain" | "gate" | "bench" | "timing" | "receipt"]
         | ["review", "run" | "replace" | "council"]
@@ -63,35 +75,26 @@ pub fn run(command: &[&str], matches: &ArgMatches) -> Option<ExitCode> {
 fn session_command(command: &[&str], args: &ArgMatches) -> crate::Result<Value> {
     use crate::{arg, candidate, lock::Session};
     let repo = Path::new(arg(args, "cwd").unwrap_or("."));
-    let s = Session::open(repo)?;
+    let s = Session::local(repo)?;
     match command {
-        ["spine", "explain"] => Ok(json!(s.settings)),
+        ["spine", "explain"] => {
+            let mut info = json!(s.settings);
+            info["proof_runs"] = json!(s.launch.proof_runs);
+            Ok(info)
+        }
         ["spine", "timing"] => crate::timing::report(&s, args),
         ["spine", "gate"] => crate::gate::run(&s),
         ["spine", "bench"] => crate::bench::run(&s),
-        ["spine", "receipt"] => {
-            let mut list = args
-                .get_many::<std::ffi::OsString>("operands")
-                .into_iter()
-                .flatten();
-            let kind = list
-                .next()
-                .and_then(|v| v.to_str())
-                .ok_or("missing receipt type")?;
-            if list.next().is_some() {
-                return Err("unexpected receipt argument".into());
-            }
-            crate::receipt::accept(&s, kind, arg(args, "run").ok_or("missing --run")?)
-        }
+        ["spine", "receipt"] => crate::receipt::accept(&s, args),
         ["review", "council"] => crate::council::run(&s, args),
-        ["review", action] => crate::review::run(&s, args, *action == "replace"),
+        ["review", action] => crate::review::run(&Group::open(s)?, args, *action == "replace"),
         ["candidate", "freeze"] => Ok(json!(candidate::freeze(&s)?)),
         ["candidate", "status"] => Ok(json!(candidate::current(&s)?)),
         ["candidate", "verify-commit"] => Ok(json!(candidate::verify(
             &s,
             arg(args, "commit").ok_or("missing commit")?
         )?)),
-        ["deliver"] => crate::deliver::run(&s, args),
+        ["deliver"] => crate::deliver::run(&Group::open(s)?, args),
         _ => Err("unknown command".into()),
     }
 }

@@ -125,3 +125,11 @@ fn opencode_uses_native_default_or_provider_model_only_as_worker() {
         assert!(resolve(r, [None, None], |t| t != missing).is_err());
     }
 }
+
+#[test]
+fn shipping_plots_have_a_standard_gate() {
+    for plot in ["slopmeister", "example-app"] {
+        let settings = resolve(Request::new(plot), [None, None], |_| true).unwrap();
+        assert!(settings.gate.is_some(), "missing gate for {plot}");
+    }
+}

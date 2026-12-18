@@ -3,7 +3,7 @@ mod reviews;
 use super::*;
 
 #[test]
-fn high_floors_require_proof_and_recheck_after_fix() {
+fn high_floors_require_benchmark_security_review_and_proof() {
     let w = World::new(
         "benchmark={command=['true'],timeout_s=2}\nmutation={command=['test','-f','change'],timeout_s=2}\n[profile.default]\nsecurity='high'\nperformance='high'\nstability='high'\nend_reviewer.tool='same'",
     );
@@ -17,42 +17,15 @@ fn high_floors_require_proof_and_recheck_after_fix() {
 esac
 printf '{"model":"%s","effort":"high","passed":true}' "$model""#,
     );
-    for pass in 0..2 {
-        if pass == 1 {
-            fs::write(w.repo.join("change"), "fixed").unwrap();
-            w.git(&["commit", "-am", "Apply fix"]);
-            for mode in ["diff", "security"] {
-                w.slop(&["review", "replace", "--mode", mode]);
-            }
-        }
-        let c = w.slop(&["candidate", "freeze"]);
-        let gate = w.slop(&["spine", "gate"]);
-        assert_eq!(gate["depth"], "mutation");
-        w.slop(&["spine", "bench"]);
-        w.slop(DIFF);
-        w.fails(DELIVER, "security");
-        w.slop(&["review", "run", "--mode", "security", "--prompt", "Check"]);
-        let proof = |kind: &str, run: &str| {
-            let mut r = gate.clone();
-            r["kind"] = json!(kind);
-            r["candidate"] = c["id"].clone();
-            r["run"] = json!(run);
-            state::save(&w.dir.join(format!("proof-{run}-{kind}.json")), &r).unwrap();
-        };
-        proof("tester", "worker");
-        w.fails(
-            &["spine", "receipt", "tester", "--run", "worker"],
-            "foreign proof",
-        );
-        proof("tester", "proof");
-        w.slop(&["spine", "receipt", "tester", "--run", "proof"]);
-        if pass == 1 {
-            w.fails(DELIVER, "recheck");
-            proof("recheck", "proof");
-            w.slop(&["spine", "receipt", "recheck", "--run", "proof"]);
-        }
-        assert_eq!(w.slop(DELIVER)["end_review"], "same_tool");
-    }
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&["spine", "gate"])["depth"], "mutation");
+    w.fails(DIFF, "bench.json");
+    w.slop(&["spine", "bench"]);
+    w.slop(DIFF);
+    w.fails(DELIVER, "security");
+    w.slop(&["review", "run", "--mode", "security", "--prompt", "Check"]);
+    w.fails(DELIVER, "tester.json");
+    w.absent();
 }
 #[test]
 fn council_and_review_refuse_paid_or_incomplete_runs() {

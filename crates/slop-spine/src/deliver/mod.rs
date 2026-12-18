@@ -5,6 +5,7 @@ pub const COMMANDS: &[Command] = &[Command {
     flags: &[
         ("cwd", 1),
         ("push-only", 0),
+        ("check", 0),
         ("tag", 1),
         ("title", 1),
         ("body-file", 1),
@@ -20,6 +21,7 @@ static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^v?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$").unwrap()
 });
 mod github;
+use review::members::Group;
 
 fn support_review(s: &Session) -> &'static str {
     if s.settings.end_review == "disabled" {
@@ -32,15 +34,6 @@ fn support_review(s: &Session) -> &'static str {
 }
 
 fn records(s: &Session, id: &str) -> Result<()> {
-    if s.settings.plan_required {
-        review::require_plan(s)?;
-    }
-    if s.settings.end_review != "disabled" {
-        review::require(s, "diff", id)?;
-    }
-    if s.settings.profile.security == "high" {
-        review::require(s, "security", id)?;
-    }
     for (kind, required) in [
         ("gate", true),
         ("bench", s.settings.profile.performance == "high"),
@@ -50,35 +43,92 @@ fn records(s: &Session, id: &str) -> Result<()> {
             s.settings.profile.stability == "high" && s.dir.join("needs-recheck.json").exists(),
         ),
     ] {
-        let file = format!("{kind}.json");
-        if required || s.dir.join(&file).symlink_metadata().is_ok() {
-            s.load::<Record>(&file)?.check(s, kind, id)?;
+        if !required
+            && s.dir
+                .join(format!("{kind}.json"))
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
         }
+        Record::require(s,kind,id).map_err(|e| match kind {
+            "tester"|"recheck" => format!("{e}, check slop spine explain for registered Runs and use slop spine receipt {kind} --run RUN"),
+            _ => format!("{e}, run slop spine {kind}"),
+        })?;
     }
     Ok(())
 }
-fn check(s: &Session, sha: &str) -> Result<(String, String)> {
-    let target = ship::target(s, sha)?;
-    let c = candidate::current(s).or_else(|_| candidate::verify(s, sha))?;
-    if c.tree != s.git(&["rev-parse", "HEAD^{tree}"])? {
-        return Err("commit the frozen tree first".into());
+fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String)> {
+    let mut ids = Vec::new();
+    let mut selected = None;
+    for (index, s) in group.primary.members().enumerate() {
+        let inspect = || {
+            let head = s.git(&["rev-parse", "HEAD"])?;
+            let target = ship::target(s, if index == group.current { sha } else { &head })?;
+            let c = candidate::current(s).or_else(|_| candidate::verify(s, &head))?;
+            if c.tree != s.git(&["rev-parse", "HEAD^{tree}"])? {
+                return Err("commit the frozen tree first".to_owned());
+            }
+            Ok((target, c.id))
+        };
+        let (target, id) = inspect().map_err(|e| format!("{}: {e}", s.label()))?;
+        if index == group.current {
+            selected = Some(target);
+        }
+        ids.push(id);
     }
-    records(s, &c.id)?;
-    Ok(target)
+    let primary = &group.primary;
+    if primary.settings.plan_required {
+        review::require_plan(primary)?;
+    }
+    let id = primary.review_id(&ids[0])?;
+    if primary.settings.end_review != "disabled" {
+        review::require(primary, "diff", &id)?;
+    }
+    if primary.settings.profile.security == "high" {
+        review::require(primary, "security", &id)?;
+    }
+    for (s, id) in group.primary.members().zip(ids) {
+        records(s, &id).map_err(|e| format!("{}: {e}", s.label()))?;
+        if dry || !group.primary.companions.is_empty() {
+            ship::workspace(s).map_err(|e| format!("{}: {e}", s.label()))?;
+        }
+    }
+    selected.ok_or_else(|| "missing delivery member".into())
 }
-pub fn run(s: &Session, args: &clap::ArgMatches) -> Result<Value> {
+pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
+    let s = group
+        .primary
+        .members()
+        .nth(group.current)
+        .ok_or("missing delivery member")?;
+    let dry = args.get_flag("check");
     let only = args.get_flag("push-only");
     let tag = arg(args, "tag");
     let title = arg(args, "title");
     let body = arg(args, "body-file");
     let notes = args.get_flag("review-in-notes");
+    if dry && (only || title.is_some() || body.is_some() || notes || tag.is_some()) {
+        return Err("use --check without push, tag or PR flags".into());
+    }
     if only && (title.is_some() || body.is_some() || notes)
-        || !only && (tag.is_some() || title.is_none() || body.is_none())
+        || !dry && !only && (tag.is_some() || title.is_none() || body.is_none())
     {
         return Err("PR requires --title and --body-file, tags require --push-only".into());
     }
     let sha = s.git(&["rev-parse", "HEAD"])?;
-    let (branch, base) = check(s, &sha)?;
+    let _proof = group
+        .primary
+        .members()
+        .map(crate::receipt::proof_guard)
+        .collect::<Result<Vec<_>>>()?;
+    let (branch, base) = check(group, &sha, dry)?;
+    if dry {
+        return Ok(
+            json!({"ready":true,"sha":sha,"branch":branch,"members":group.primary.companions.len()+1,
+            "next":"In each ready workspace run slop deliver --push-only or slop deliver --title TITLE --body-file FILE"}),
+        );
+    }
     let pr = if let (Some(t), Some(b)) = (title, body) {
         let body = read(Path::new(b), false)?;
         let pr = github::Request::new(s, &branch, &base, t, &body, notes)?;
@@ -121,14 +171,14 @@ pub fn run(s: &Session, args: &clap::ArgMatches) -> Result<Value> {
         result["tag"] = json!(t);
         result["tag_pushed"] = json!(tag_push.is_some());
         if let Some((local, r)) = tag_push {
-            if check(s, &sha)? != (branch.clone(), base.clone()) {
+            if check(group, &sha, false)? != (branch.clone(), base.clone()) {
                 return Err("target changed".into());
             }
             ship::push(s, &local, &r)?;
         }
     }
     if let Some(pr) = pr {
-        if check(s, &sha)? != (branch, base) {
+        if check(group, &sha, false)? != (branch, base) {
             return Err("target changed".into());
         }
         pr.write(s, &sha, &mut result)?;

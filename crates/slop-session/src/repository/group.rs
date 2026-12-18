@@ -151,6 +151,18 @@ pub(crate) fn members(ws: &Path, s: &Value) -> Result<Vec<Value>, String> {
     verified_members(ws, s, &mut BTreeSet::new())
 }
 
+pub(crate) fn paths(ws: &Path, s: &Value) -> Result<Vec<PathBuf>, String> {
+    members(ws, s)?
+        .into_iter()
+        .map(|row| {
+            row["worktree"]
+                .as_str()
+                .map(PathBuf::from)
+                .ok_or_else(|| "invalid member path".into())
+        })
+        .collect()
+}
+
 pub(crate) fn verified_members(
     ws: &Path,
     s: &Value,
@@ -234,6 +246,8 @@ impl Delivery<'_> {
         if s["repository_add"] != true || !s["session"].is_null() {
             return Err("repository add disabled".into());
         }
+        let _guard = Lock::acquire(&workspace::location(ws)?.join("spine.guard"))
+            .map_err(|_| "workspace busy, retry repository add after review or delivery")?;
         let mut rows = members(ws, s)?;
         if rows
             .iter()
