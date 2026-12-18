@@ -3,13 +3,15 @@ use serde_json::Value;
 use slop_core::api::{process, validate};
 use std::{process::Command, time::Duration};
 
-fn chats(route: &str) -> Result<Value> {
+fn manager(route: &str) -> Option<(&str, &str)> {
     let (host, name) = route
         .split_once(":bot:")
         .unwrap_or(("local", route.strip_prefix("bot:").unwrap_or("")));
-    if !validate::is_slug(host, 64) || !validate::is_ident(name, 64) {
-        return Err("invalid manager bot".into());
-    }
+    (validate::is_slug(host, 64) && validate::is_ident(name, 64)).then_some((host, name))
+}
+
+fn chats(route: &str) -> Result<Value> {
+    let (host, name) = manager(route).ok_or("invalid manager bot")?;
     // A worker can set a sender label. Read the bot's own output on its pinned host.
     let binary = if cfg!(target_os = "macos") {
         "/Applications/Orca.app/Contents/Resources/bin/orca"
@@ -53,6 +55,21 @@ fn confirmed(data: &Value, chat: &str, expected: &str, after: i64) -> bool {
     })
 }
 
+pub(super) fn challenge(s: &Session, grant: &Pickup) -> Result<Option<(String, String)>> {
+    let state: Value = s.load("state.json")?;
+    let Some(route) = state["manager_run"]
+        .as_str()
+        .filter(|v| manager(v).is_some())
+    else {
+        return Ok(None);
+    };
+    let id = digest(format!("{route}:{}", grant.target));
+    Ok(Some((
+        route.into(),
+        format!("Approve {} round {} {id}", grant.mode, grant.round),
+    )))
+}
+
 pub(super) fn approve(
     s: &Session,
     h: &mut History,
@@ -60,28 +77,22 @@ pub(super) fn approve(
     next: u32,
     chat: Option<&str>,
 ) -> Result<()> {
-    let state: Value = s.load("state.json")?;
-    let route = state["manager_run"]
-        .as_str()
-        .filter(|route| !route.is_empty())
-        .ok_or("round limit reached, no manager, use --board-answer")?;
-    let run = pickup::board_run(s).map_err(|_| "round limit reached, cannot verify worker Run")?;
-    let mode = &old.mode;
-    let key = super::key(mode, &old.tool);
-    let count = h.rounds.get(&key).map_or(0, Vec::len);
-    let id = digest(format!(
-        "{}:{route}:{run}:{mode}:{}:{}:{next}:{count}",
-        old.owner, old.subject, old.at
-    ));
-    let expected = format!("Approve {mode} round {next} {id}");
-    let chat = chat.ok_or_else(||format!("round limit reached, use --board-answer or --manager-answer <chat-id> for the manager reply: {expected}"))?;
+    let grant =
+        pickup::target(s, h, old, next, false).map_err(|e| format!("round limit reached: {e}"))?;
+    let (route, expected) = challenge(s, &grant)?.ok_or(
+        "round limit reached, no manager, use --board-answer after generating a question with --status",
+    )?;
+    let id = grant.target.clone();
+    let chat = chat.ok_or_else(|| format!(
+        "round limit reached, use --status for a board question or --manager-answer <chat-id> for the manager reply: {expected}"
+    ))?;
     if !validate::is_ident(chat, 128)
         || h.exceptions.contains_key(&id)
-        || !confirmed(&chats(route)?, chat, &expected, old.at)
+        || !confirmed(&chats(&route)?, chat, &expected, old.at)
     {
         return Err("manager approval missing, used or stale".into());
     }
-    h.exceptions.insert(id, Pickup::new(s, 0, &run, old, next));
+    h.exceptions.insert(id, grant);
     Ok(())
 }
 

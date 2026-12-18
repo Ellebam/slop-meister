@@ -101,7 +101,10 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
     }
     let action = q.get("actions").is_some() || q["answer"]["type"] == "action" || expect;
     let extra = !action && q["answer"]["option"] == "One more review round";
-    let pending = if pinned && extra && q["answer"]["note"] == "" {
+    if pinned && extra && q["answer"]["note"] == "" {
+        if !once {
+            return Err("review pickup requires --once from the workspace root");
+        }
         if root != Some(cwd.as_path()) {
             return Err("pick up the review answer from the workspace root");
         }
@@ -109,6 +112,14 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
             || q["options"][0] != q["answer"]["option"]
             || q["options"][1] != "Abandon this attempt and restart the task"
             || q["answer"].get("type").is_some()
+            || !matches!(
+                (&client.endpoint, q["answer"]["source"].as_str()),
+                (transport::Endpoint::Local, Some("local"))
+                    | (
+                        transport::Endpoint::Remote(..) | transport::Endpoint::Socket(_),
+                        Some("mac" | "phone")
+                    )
+            )
             || arg(m, "config").is_some()
         {
             return Err("invalid extra review answer");
@@ -125,11 +136,37 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
                 .filter(|e| !e.is_empty())
                 .unwrap_or("local"),
         };
-        Some(PendingPickup::prepare(n, client.run, environment)?)
-    } else {
-        None
-    };
-    if extra && pending.is_none() {
+        let mut grant = PendingPickup::prepare(&q, client.run, environment)?;
+        // Older boards reject expect on non-actions without consuming the answer.
+        req["expect"] = json!({"review":q});
+        let taken = client.ask(req.clone()).map_err(
+            |_| "review take unconfirmed, retry the same pickup on a board supporting recovery",
+        )?;
+        let at = taken["answer"]["taken_at"]
+            .as_i64()
+            .ok_or("missing first take time")?;
+        let mut expected = q;
+        if expected["answer"].get("taken_at").is_none() {
+            expected["answer"]["taken_at"] = at.into();
+        }
+        if taken != expected {
+            return Err("board answer changed during pickup");
+        }
+        let next = grant.save(at)?;
+        req["expect"] = json!({"review_ack":taken});
+        let ack = client.ask(req).is_ok_and(|v| v == taken);
+        let mut result = taken;
+        result["next"] = next.into();
+        result["acknowledged"] = ack.into();
+        if !ack {
+            eprintln!(
+                "board: receipt saved, acknowledgement uncertain. Retry the same pickup if still listed."
+            );
+        }
+        print(m.get_flag("json"), 0, &result)?;
+        return Ok(0);
+    }
+    if extra {
         eprintln!("board: no review grant for a note or outside the owning worker session");
     }
     if preflight {
@@ -144,25 +181,12 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
         (0, q)
     };
     let json = m.get_flag("json");
-    if !once {
-        print(json, code, &result)?;
-        if !action && client.ask(json!({"op":"remove","number":n})).is_err() {
-            eprintln!("board: answer printed but removal was not confirmed");
-            return Ok(1);
-        }
+    print(json, code, &result)?;
+    if !once && !action && client.ask(json!({"op":"remove","number":n})).is_err() {
+        eprintln!("board: answer printed but removal was not confirmed");
+        return Ok(1);
     }
-    let status = if let Some(grant) = pending
-        && grant.save().is_err()
-    {
-        eprintln!("board: answer consumed but could not save review pickup");
-        1
-    } else {
-        code
-    };
-    if once {
-        print(json, status, &result)?;
-    }
-    Ok(status)
+    Ok(code)
 }
 
 #[test]
