@@ -1,5 +1,5 @@
 use slop_testkit::api::Sandbox;
-use std::{fs, path::PathBuf, process::Command};
+use std::{path::PathBuf, process::Command};
 
 pub fn slop(sandbox: &Sandbox) -> PathBuf {
     let binary = PathBuf::from(env!("CARGO_BIN_EXE_slop"));
@@ -10,11 +10,11 @@ pub fn slop(sandbox: &Sandbox) -> PathBuf {
     // Installation and every lookup must use the same release digest.
     let copy = sandbox.home().join("slop");
     if !copy.exists() {
-        fs::copy(binary, &copy).unwrap();
         assert!(
             Command::new("strip")
-                .arg("-S")
+                .args(["-S", "-o"])
                 .arg(&copy)
+                .arg(binary)
                 .status()
                 .unwrap()
                 .success()

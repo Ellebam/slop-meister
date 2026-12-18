@@ -12,12 +12,11 @@ fn put(home: &Path, name: &str, data: &[u8]) {
 }
 
 fn install(sandbox: &Sandbox, args: &[&str]) -> String {
-    let output = sandbox
-        .command(binary::slop(sandbox))
-        .arg("install")
-        .args(args)
-        .output()
-        .unwrap();
+    run_install(sandbox.command(env!("CARGO_BIN_EXE_slop")), args)
+}
+
+fn run_install(mut command: std::process::Command, args: &[&str]) -> String {
+    let output = command.arg("install").args(args).output().unwrap();
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -85,7 +84,7 @@ fn undo_creations_moves_and_retirements_without_the_render() {
 
 fn refuse(sandbox: &Sandbox, args: &[&str], reason: &str) {
     let output = sandbox
-        .command(binary::slop(sandbox))
+        .command(env!("CARGO_BIN_EXE_slop"))
         .arg("install")
         .args(args)
         .output()

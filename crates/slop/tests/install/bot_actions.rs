@@ -99,6 +99,10 @@ job="job.md"
     s
 }
 
+fn install(s: &Sandbox, args: &[&str]) -> String {
+    run_install(s.command(binary::slop(s)), args)
+}
+
 fn cli(s: &Sandbox) -> Command {
     let mut cmd = s.command(binary::slop(s));
     cmd.current_dir(s.home().join(BOT))

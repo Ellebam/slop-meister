@@ -5,7 +5,7 @@ use slop_core::api::{paths::Paths, release::Digest};
 use slop_testkit::api::Sandbox;
 use std::{fs, path::Path, process::Command};
 
-fn run(scenario: &str) -> Sandbox {
+fn run(managed_bot: bool, scenario: &str) -> Sandbox {
     let binary = env!("CARGO_BIN_EXE_slop");
     let sandbox = Sandbox::new(Path::new(binary)).unwrap();
     let output = Command::new("python3")
@@ -13,7 +13,11 @@ fn run(scenario: &str) -> Sandbox {
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .args(["-c", scenario])
-        .arg(binary::slop(&sandbox))
+        .arg(if managed_bot {
+            binary::slop(&sandbox)
+        } else {
+            binary.into()
+        })
         .arg(sandbox.home())
         .output()
         .unwrap();
@@ -27,7 +31,9 @@ fn run(scenario: &str) -> Sandbox {
 
 #[test]
 fn adoption_only_writes_reviewed_config() {
-    run(r#"
+    run(
+        false,
+        r#"
 import os, pty, subprocess, sys, tomllib
 from pathlib import Path
 def exercise(home):
@@ -113,12 +119,15 @@ def exercise(home):
     adopt('--headless',error=b'unsafe')
     assert not list(sessions.iterdir())
 exercise(Path(sys.argv[2]).resolve())
-"#);
+"#,
+    );
 }
 
 #[test]
 fn private_render_install_and_launch_share_overlay_inputs() {
-    let sandbox = run(r#"
+    let sandbox = run(
+        true,
+        r#"
 from pathlib import Path
 import subprocess, shutil, sys
 def exercise(root):
@@ -216,7 +225,8 @@ job = "job.md"
     assert not (dist/'codex/skills/sample').exists()
     manifest.unlink()
 exercise(Path(sys.argv[2]).resolve())
-"#);
+"#,
+    );
     let root = sandbox.home().canonicalize().unwrap();
     let paths = Paths::new(&root.join("home")).unwrap();
     let release = Digest::try_from("2".repeat(64)).unwrap();
@@ -238,7 +248,9 @@ exercise(Path(sys.argv[2]).resolve())
 
 #[test]
 fn configured_remote_board_never_posts_locally() {
-    run(r#"
+    run(
+        false,
+        r#"
 import json, os, socketserver, subprocess, sys, threading
 from pathlib import Path
 calls = []
@@ -289,5 +301,6 @@ def exercise(home):
         assert 'invalid board settings' in cli('list')
         assert calls == ['list'] * 4, calls
 exercise(Path(sys.argv[2]).resolve())
-"#);
+"#,
+    );
 }
