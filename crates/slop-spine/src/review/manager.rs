@@ -63,6 +63,7 @@ pub(super) fn approve(
     let state: Value = s.load("state.json")?;
     let route = state["manager_run"]
         .as_str()
+        .filter(|route| !route.is_empty())
         .ok_or("round limit reached, no manager, use --board-answer")?;
     let run = pickup::board_run(s).map_err(|_| "round limit reached, cannot verify worker Run")?;
     let mode = &old.mode;

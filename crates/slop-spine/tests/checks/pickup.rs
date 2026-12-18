@@ -4,13 +4,17 @@ use std::os::unix::net::UnixListener;
 
 const RUN: &str = "run_abcdef";
 
-fn capped() -> World {
-    let w = World::new("");
+fn worker_inbox(w: &World) {
     let records = w.home.join(".slopmeister/checkout/tmp/plot-session");
     fs::create_dir_all(&records).unwrap();
     let route = records.join("demo.run");
     fs::write(&route, RUN).unwrap();
     fs::set_permissions(route, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+fn capped() -> World {
+    let w = World::new("");
+    worker_inbox(&w);
     assert_eq!(w.slop(PLAN)["round"], 1);
     assert_eq!(w.slop(PLAN)["round"], 1);
     w.slop(REPLACE);
@@ -203,11 +207,7 @@ fn a_current_passing_plan_does_not_claim_a_diff_pickup() {
 #[test]
 fn separate_board_pickups_for_fix_and_end() {
     let w = World::new("[profile.default]\nreview.max_rounds=1");
-    let records = w.home.join(".slopmeister/checkout/tmp/plot-session");
-    fs::create_dir_all(&records).unwrap();
-    let route = records.join("demo.run");
-    fs::write(&route, RUN).unwrap();
-    fs::set_permissions(route, fs::Permissions::from_mode(0o600)).unwrap();
+    worker_inbox(&w);
     w.slop(&["candidate", "freeze"]);
     w.slop(DIFF);
     let end = ["review", "run", "--mode", "end", "--prompt", "Check"];
@@ -215,7 +215,11 @@ fn separate_board_pickups_for_fix_and_end() {
     w.git(&["commit", "--allow-empty", "-m", "Fix CI"]);
     w.slop(&["candidate", "freeze"]);
     let mut args = vec!["review", "replace", "--mode", "diff"];
-    w.fails(&args, "round limit");
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["manager_run"] = json!("");
+    state::save(&path, &launch).unwrap();
+    w.fails(&args, "no manager, use --board-answer");
     args.extend(["--manager-answer", "chat"]);
     w.fails(&args, "manager");
     ok(pickup(&w, RUN, 1, &["read", "take"]));
@@ -233,4 +237,36 @@ fn separate_board_pickups_for_fix_and_end() {
     args[5] = "38";
     assert_eq!(w.slop(&args)["next_round"], 2);
     assert_eq!(w.slop(&end)["round"], 2);
+}
+
+#[test]
+fn end_pickup_after_operator_commit() {
+    for cap in [2, 1] {
+        let w = World::new(&format!("[profile.default]\nreview.max_rounds={cap}"));
+        worker_inbox(&w);
+        let path = w.dir.join("state.json");
+        let mut launch: Value = state::load(&path).unwrap();
+        launch["commit"] = json!("deny");
+        state::save(&path, &launch).unwrap();
+        fs::write(w.repo.join("change"), "verified").unwrap();
+        w.slop(&["candidate", "freeze"]);
+        w.slop(DIFF);
+        w.slop(&["spine", "gate"]);
+        w.git(&["commit", "-am", "Commit frozen work"]);
+        let head = w.git(&["rev-parse", "HEAD"]);
+        w.slop(&["candidate", "verify-commit", "--commit", &head]);
+        w.slop(DELIVER);
+        let end = ["review", "run", "--mode", "end", "--prompt", "Check"];
+        let mut args = vec!["review", "replace", "--mode", "end"];
+        w.slop(&end);
+        if cap == 2 {
+            w.slop(&args);
+            w.slop(&end);
+        }
+        w.fails(&args, "round limit");
+        ok(pickup(&w, RUN, 1, &["read", "take"]));
+        args.extend(["--board-answer", "37"]);
+        assert_eq!(w.slop(&args)["next_round"], cap + 1);
+        assert_eq!(w.slop(&end)["head"], head);
+    }
 }

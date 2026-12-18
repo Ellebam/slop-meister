@@ -92,6 +92,10 @@ impl PendingPickup {
         {
             return Err("board answer already recorded");
         }
+        // For pickup, compare every code review against the frozen candidate
+        // even after the operator has committed and verified its tree.
+        let current =
+            |v: &Verdict| super::subject(s, if v.mode == "plan" { "plan" } else { "end" });
         let mut target = None;
         for old in h.active.values() {
             if old.round < cap(s, &old.mode) || old.owner != s.binding() {
@@ -100,8 +104,7 @@ impl PendingPickup {
             // A CI fix needs its support approval before its end review can run.
             if old.mode == "end"
                 && h.active.values().any(|v| {
-                    v.mode == "diff"
-                        && (v.code != 0 || super::subject(s, "diff").as_ref() != Ok(&v.subject))
+                    v.mode == "diff" && (v.code != 0 || current(v).as_ref() != Ok(&v.subject))
                 })
             {
                 continue;
@@ -117,8 +120,7 @@ impl PendingPickup {
             });
             if earlier
                 && old.code == 0
-                && super::subject(s, &old.mode).map_err(|_| "cannot verify earlier review")?
-                    == old.subject
+                && current(old).map_err(|_| "cannot verify earlier review")? == old.subject
             {
                 continue;
             }
