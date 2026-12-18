@@ -181,8 +181,11 @@ fn inspect(
     stages: &[&str],
     mutations: bool,
 ) -> io::Result<String> {
-    let root =
-        Path::new(args.get_one::<String>("root").map_or(".", String::as_str)).canonicalize()?;
+    let root = Path::new(args.get_one::<String>("root").map_or(".", String::as_str))
+        .canonicalize()
+        .ok()
+        .filter(|p| p.is_dir())
+        .ok_or_else(|| io::Error::other("set --root to a readable workspace directory"))?;
     let files = quality::inventory(&root, args.get_one::<String>("pr-text").map(String::as_str))?;
     if args.get_flag("inventory") {
         if mutations {
@@ -209,6 +212,11 @@ fn inspect(
     let mut budgets = toml::Table::new();
     let mut commands = BTreeMap::new();
     if lean {
+        if !root.join("permissions.toml").is_file() || !root.join("models.toml").is_file() {
+            return Err(io::Error::other(
+                "set --root to a workspace with permissions.toml and models.toml or use --inventory for leak checks alone",
+            ));
+        }
         commands = interfaces(&root, modules)?;
         budgets = render::table(&root.join("models.toml"))?
             .get("tokens")

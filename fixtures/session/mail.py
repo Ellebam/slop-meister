@@ -19,12 +19,18 @@ def send(cmd, operation, *args, workspace=None):
         env = dict(
             HOME=scratch,
             GIT_CEILING_DIRECTORIES=str(Path(scratch).parent),
+            GIT_AUTHOR_NAME="Demo",
             PATH=os.environ["PATH"],
             ORCA_TERMINAL_HANDLE="term_test",
             ORCA_ENVIRONMENT="wrong",
             PLOT_SESSION_ORCA=str(Path("fixtures/session/orca").resolve()),
             TEST_CALLS=str(calls),
         )
+        if "--check-leak" in args:
+            rules = Path(scratch) / "patterns"
+            rules.write_text("SYNTHETIC_99")
+            rules.chmod(0o600)
+            env["SLOPMEISTER_PRIVATE_PATTERNS"] = str(rules)
         result = subprocess.run(
             [*cmd, operation, "--workspace", workspace or scratch, *args],
             env=env,
@@ -46,6 +52,11 @@ def compare(params, code, count, workspace=None):
     expected = send([sys.executable, "-m", "slopmeister.session.comm"], *args, workspace=workspace)
     assert expected[0] == code and len(expected[2]) == count, expected
     actual = send([sys.argv[1], "--json", "mail"], *args, workspace=workspace)
+    if args[0] == "bot-clear-push" and code:
+        # Rust gives the failed check and its remedy. Keep the receipt and transport identical.
+        hint = "git status" if expected[1]["checks"]["head_match"] else "--head"
+        assert hint in actual[1].pop("error")
+        assert "nothing sent" in expected[1].pop("error")
     assert actual == expected, (expected, actual)
     return actual[1]
 
@@ -81,12 +92,30 @@ with tempfile.TemporaryDirectory() as repo:
     git("add", "tracked")
     git("commit", "-m", "Add tracked file")
     head = git("rev-parse", "HEAD")
-    gate = (
-        f"bot-clear-push --host local --to term_demo --head {head} "
-        f"--base {head} --subject test --body {head}"
-    )
+
+    def clearance(sha):
+        return (
+            f"bot-clear-push --host local --to term_demo --head {sha} "
+            f"--base {sha} --subject test --body {sha}"
+        )
+
+    gate = clearance(head)
     assert compare(gate, 0, 1, repo)["cleared"]
     tracked.write_text("second")
     assert not compare(gate, 1, 0, repo)["checks"]["clean_tree"]
     git("commit", "-am", "Change tracked file")
     assert not compare(gate, 1, 0, repo)["checks"]["head_match"]
+
+    app = Path(repo) / "app"
+    git("init", "--quiet", "--object-format=sha256", "-b", "trunk", "app")
+    git("-C", "app", "commit", "--allow-empty", "-qm", "Start")
+    git("-C", "app", "update-ref", "refs/remotes/origin/trunk", "HEAD")
+    git("-C", "app", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+    head = git("-C", "app", "rev-parse", "HEAD")
+    code, receipt, calls = send(
+        [sys.argv[1], "--json", "mail"],
+        *clearance(head).split(),
+        "--check-leak",
+        workspace=app,
+    )
+    assert code == 0 and receipt["cleared"] and receipt["checks"]["leak_scan"] and len(calls) == 1

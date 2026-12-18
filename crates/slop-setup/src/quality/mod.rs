@@ -15,14 +15,14 @@ pub const COMMANDS: &[Command] = &[Command {
 
 use regex::Regex;
 use rustix::fs::OFlags;
-use slop_core::process;
+mod git;
+
 use std::{
     fs,
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     thread,
-    time::Duration,
 };
 
 const LIMIT: usize = 16 * 1024 * 1024;
@@ -52,7 +52,7 @@ pub(crate) fn read(path: &Path, private: bool) -> io::Result<Vec<u8>> {
 fn patterns(root: &Path, path: &Path) -> io::Result<Regex> {
     let invalid = || {
         io::Error::other(
-            "private identifier patterns require an owner-only file outside the repository",
+            "set SLOPMEISTER_PRIVATE_PATTERNS to a nonempty, owner-only file of valid private identifier patterns outside the repository",
         )
     };
     if path
@@ -73,7 +73,7 @@ fn patterns(root: &Path, path: &Path) -> io::Result<Regex> {
     if rules.is_empty() {
         return Err(invalid());
     }
-    rules.push(r"^(?:\+| )?\s*-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{36,}".into());
+    rules.push(r"(?:^|[\x00\u{fffd}])(?:\+| )?\s*-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{36,}".into());
     Regex::new(&format!("(?i){}", rules.join("|"))).map_err(|_| invalid())
 }
 
@@ -92,29 +92,13 @@ fn walk(path: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-fn git(root: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    let result = process::run(
-        std::process::Command::new("git")
-            .current_dir(root)
-            .args(args),
-        Duration::from_secs(30),
-        LIMIT,
-    )?;
-    if result.code != 0 {
-        return Err(io::Error::other(
-            "private identifier range check needs origin/main in a readable Git checkout",
-        ));
-    }
-    Ok(result.stdout)
-}
-
 fn scan(pattern: &Regex, data: &[u8], name: &str) -> io::Result<()> {
     if let Some((line, _)) = String::from_utf8_lossy(data)
         .lines()
         .enumerate()
         .find(|(_, s)| pattern.is_match(s))
     {
-        let name = if pattern.is_match(name) {
+        let name = if name.chars().any(char::is_control) || pattern.is_match(name) {
             "[redacted]"
         } else {
             name
@@ -127,6 +111,30 @@ fn scan(pattern: &Regex, data: &[u8], name: &str) -> io::Result<()> {
     Ok(())
 }
 
+const BUNDLE: &str = "host/dil/bloom.js.gz";
+const MANIFEST: &str = "host/dil/hashes.json";
+const SOURCE: &str = "host/dil/build.mjs";
+
+// A manifest in the checkout cannot authorize new compressed bytes.
+fn bundle(pattern: &Regex, load: impl Fn(&str) -> io::Result<Vec<u8>>) -> io::Result<()> {
+    const REVIEWED: &str = "5e347c807c5abfe8141a8a9003e5136e14c2c3203d9734f0fd3224ded2020655";
+    let bad = || {
+        io::Error::other(
+            "unreviewed bundle, restore host/dil/bloom.js.gz and its inputs or review the new digest",
+        )
+    };
+    if slop_core::api::hex::sha256(load(BUNDLE).map_err(|_| bad())?) != REVIEWED {
+        return Err(bad());
+    }
+    let bytes = load(MANIFEST).map_err(|_| bad())?;
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| bad())?;
+    if manifest["hashes"][BUNDLE] != REVIEWED {
+        return Err(bad());
+    }
+    scan(pattern, &bytes, MANIFEST)?;
+    scan(pattern, &load(SOURCE).map_err(|_| bad())?, SOURCE)
+}
+
 fn scan_files(root: &Path, pattern: &Regex, files: &[PathBuf], check_name: bool) -> io::Result<()> {
     let check_one = |file: &PathBuf| -> io::Result<()> {
         let name = file
@@ -136,37 +144,22 @@ fn scan_files(root: &Path, pattern: &Regex, files: &[PathBuf], check_name: bool)
         if check_name {
             scan(pattern, name.as_bytes(), "file name")?;
         }
+        if name == BUNDLE {
+            return bundle(pattern, |path| read(&root.join(path), false));
+        }
         scan(pattern, &read(file, false)?, &name)
     };
-    let workers = thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .min(8);
-    if files.len() < 32 || workers <= 1 {
-        for file in files {
-            check_one(file)?;
-        }
-        return Ok(());
+    let workers = thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    if files.len() < 32 || workers == 1 {
+        return files.iter().try_for_each(check_one);
     }
-    let chunk_size = files.len().div_ceil(workers);
-    let results: Vec<io::Result<()>> = thread::scope(|scope| {
+    thread::scope(|scope| {
         let handles: Vec<_> = files
-            .chunks(chunk_size)
-            .map(|chunk| {
-                scope.spawn(move || {
-                    for file in chunk {
-                        check_one(file)?;
-                    }
-                    Ok(())
-                })
-            })
+            .chunks(files.len().div_ceil(workers))
+            .map(|chunk| scope.spawn(|| chunk.iter().try_for_each(check_one)))
             .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    for result in results {
-        result?;
-    }
-    Ok(())
+        handles.into_iter().try_for_each(|h| h.join().unwrap())
+    })
 }
 
 pub(crate) fn inventory(root: &Path, pr: Option<&str>) -> io::Result<Vec<PathBuf>> {
@@ -178,95 +171,28 @@ pub(crate) fn inventory(root: &Path, pr: Option<&str>) -> io::Result<Vec<PathBuf
         })
         .ok_or_else(|| io::Error::other("missing private identifier patterns"))?;
     let pattern = patterns(root, &source)?;
-    let mut files = vec![];
-    if root.join(".git").exists() {
-        let names = git(root, &["ls-files", "-co", "--exclude-standard", "-z"])?;
-        for path in names.split(|&v| v == 0).filter(|p| !p.is_empty()) {
-            let relative =
-                std::str::from_utf8(path).map_err(|_| io::Error::other("invalid tracked path"))?;
-            let file = root.join(relative);
-            scan(&pattern, path, "file name")?;
-            let meta = fs::symlink_metadata(&file)?;
-            if meta.is_symlink() {
-                scan(
-                    &pattern,
-                    fs::read_link(&file)?.as_os_str().as_encoded_bytes(),
-                    "tracked link",
-                )?;
-            } else if meta.is_dir() {
-                // A prepared workspace replaces the tracked skill links with fixed copies.
-                let mode = git(root, &["ls-files", "-s", "--", relative])?;
-                if !mode.starts_with(b"120000 ") {
-                    return Err(io::Error::other("tracked file replaced by a directory"));
-                }
-                scan(
-                    &pattern,
-                    &git(root, &["show", &format!(":{relative}")])?,
-                    "tracked link",
-                )?;
-            } else {
-                files.push(file)
-            }
-        }
-        files.sort();
-        if let Some(path) = pr {
-            scan(&pattern, &read(Path::new(path), false)?, "pr-text")?;
-        }
-        let (git_res, file_res) = thread::scope(|scope| {
-            let git_handle = scope.spawn(|| -> io::Result<()> {
-                let base = git(root, &["merge-base", "origin/main", "HEAD"])?;
-                let base = std::str::from_utf8(&base).map_err(io::Error::other)?.trim();
-                if base.len() != 40 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(io::Error::other("invalid merge base"));
-                }
-                let log = git(
-                    root,
-                    &[
-                        "log",
-                        "--cc",
-                        "--text",
-                        "--no-color",
-                        "--no-ext-diff",
-                        "--no-textconv",
-                        "-p",
-                        "--format=%x1e%h%n%an %ae%n%cn %ce%n%B",
-                        &format!("{base}..HEAD"),
-                    ],
-                )?;
-                let mut commit = "";
-                for line in String::from_utf8_lossy(&log).lines() {
-                    if let Some(id) = line.strip_prefix('\x1e')
-                        && id.len() <= 40
-                        && id.bytes().all(|v| v.is_ascii_hexdigit())
-                    {
-                        commit = id;
-                    } else if !line.starts_with('-') && pattern.is_match(line) {
-                        return Err(io::Error::other(format!(
-                            "commit:{commit}: field identifier or secret"
-                        )));
-                    }
-                }
-                if pattern.is_match(&String::from_utf8_lossy(&git(
-                    root,
-                    &["branch", "--show-current"],
-                )?)) {
-                    return Err(io::Error::other("branch: field identifier or secret"));
-                }
-                Ok(())
-            });
-            let file_res = scan_files(root, &pattern, &files, false);
-            (git_handle.join().unwrap(), file_res)
-        });
-        git_res?;
-        file_res?;
-        return Ok(files);
-    }
-    walk(root, &mut files)?;
     if let Some(path) = pr {
-        scan(&pattern, &read(Path::new(path), false)?, "pr-text")?
+        let bytes = read(Path::new(path), false)
+            .map_err(|_| io::Error::other("cannot read --pr-text, supply an owned regular file"))?;
+        scan(&pattern, &bytes, "pr-text")?;
     }
+    let tracked = root.join(".git").try_exists()?;
+    let mut files = if tracked {
+        git::files(root, &pattern)?
+    } else {
+        let mut files = vec![];
+        walk(root, &mut files)?;
+        files
+    };
     files.sort();
-    scan_files(root, &pattern, &files, true)?;
+    thread::scope(|scope| {
+        let history = tracked.then(|| scope.spawn(|| git::history(root, &pattern)));
+        let disk = scan_files(root, &pattern, &files, !tracked);
+        if let Some(history) = history {
+            history.join().unwrap()?;
+        }
+        disk
+    })?;
     Ok(files)
 }
 
@@ -282,7 +208,9 @@ fn patterns_are_external_private_and_redacted() {
         .to_string();
     assert_eq!(hit, "example.md:2: private identifier or secret");
     let header = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
-    assert!(scan(&pattern, header.as_bytes(), "fake").is_err());
+    for prefix in [b"".as_slice(), b"\xff", b"binary\0"] {
+        assert!(scan(&pattern, &[prefix, header.as_bytes()].concat(), "fake").is_err());
+    }
     assert!(scan(&pattern, format!("HEADER = {header:?}").as_bytes(), "code").is_ok());
     assert!(patterns(dir.path(), &dir.path().join("absent")).is_err());
     let root = file.path().parent().unwrap().canonicalize().unwrap();

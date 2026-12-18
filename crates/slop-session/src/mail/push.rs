@@ -2,7 +2,7 @@ use super::{Result, arg};
 use clap::ArgMatches;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use slop_core::api::{envelope::Operation, process};
+use slop_core::api::{envelope::Operation, process, validate::is_git_sha};
 use std::process::Command;
 use std::time::Duration;
 
@@ -16,20 +16,22 @@ pub(crate) struct Probe {
 }
 
 fn git(ws: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let mut cmd = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") && key != "GIT_CEILING_DIRECTORIES" {
+            cmd.env_remove(key);
+        }
+    }
     let out = process::run(
-        Command::new("git")
+        cmd.current_dir(ws)
             .args([
-                "-C",
-                ws,
+                "--no-replace-objects",
                 "-c",
                 "core.fsmonitor=false",
                 "-c",
                 "core.hooksPath=/dev/null",
             ])
-            .args(args)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE"),
+            .args(args),
         Duration::from_secs(45),
         1024 * 1024,
     )
@@ -38,11 +40,15 @@ fn git(ws: &str, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 fn scan(ws: &str) -> bool {
+    // A subdirectory would run the non-Git inventory without outgoing history.
+    if !std::path::Path::new(ws).join(".git").exists() {
+        return false;
+    }
     let Ok(bin) = std::env::current_exe() else {
         return false;
     };
     let Ok(out) = process::run(
-        Command::new(bin).args(["quality", "--root", ws]),
+        Command::new(bin).args(["quality", "--inventory", "--root", ws]),
         Duration::from_secs(45),
         1024 * 1024,
     ) else {
@@ -57,9 +63,12 @@ fn scan(ws: &str) -> bool {
 impl Probe {
     fn validate(&self) -> Result<()> {
         super::bot::workspace(&self.workspace)?;
-        if !(7..=40).contains(&self.head.len()) || !self.head.bytes().all(|b| b.is_ascii_hexdigit())
+        if !matches!(self.head.len(), 7..=40 | 64)
+            || !self.head.bytes().all(|b| b.is_ascii_hexdigit())
         {
-            return Err("--head must be a 7-40 character hex commit SHA");
+            return Err(
+                "use --head with git rev-parse HEAD (40 or 64 hex digits, or a 7-40 digit prefix)",
+            );
         }
         if self.base.as_ref().is_some_and(|b| {
             !(1..=128).contains(&b.len())
@@ -69,7 +78,7 @@ impl Probe {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"_./-".contains(&c))
         }) {
-            return Err("invalid --base ref or commit");
+            return Err("use --base with a single ancestor ref or commit, not a range");
         }
         Ok(())
     }
@@ -77,10 +86,15 @@ impl Probe {
     pub(crate) fn local(&self) -> Result<Value> {
         self.validate()?;
         let ws = &self.workspace;
-        let head = git(ws, &["rev-parse", "HEAD"]);
+        let current = || {
+            let raw = git(ws, &["rev-parse", "--verify", "HEAD"])?;
+            let id = std::str::from_utf8(&raw).ok()?.trim();
+            is_git_sha(id).then(|| id.to_owned())
+        };
+        let head = current();
         let matches = head
             .as_ref()
-            .is_some_and(|h| h.starts_with(self.head.to_ascii_lowercase().as_bytes()));
+            .is_some_and(|id| id.starts_with(&self.head.to_ascii_lowercase()));
         let clean = || {
             git(ws, &["status", "--porcelain", "--untracked-files=no"])
                 .is_some_and(|v| v.is_empty())
@@ -92,19 +106,14 @@ impl Probe {
                 .into();
         }
         if self.check_leak {
-            checks["leak_scan"] = (self.passed(&checks) && scan(ws)).into();
+            checks["leak_scan"] =
+                (checks.as_object().unwrap().values().all(|v| v == true) && scan(ws)).into();
         }
-        if matches && (head != git(ws, &["rev-parse", "HEAD"]) || !clean()) {
-            checks["head_match"] = json!(head == git(ws, &["rev-parse", "HEAD"]));
-            checks["clean_tree"] = false.into();
+        if matches {
+            checks["head_match"] = json!(head == current());
+            checks["clean_tree"] = json!(checks["clean_tree"] == true && clean());
         }
         Ok(checks)
-    }
-
-    fn passed(&self, v: &Value) -> bool {
-        v["head_match"] == true
-            && v["clean_tree"] == true
-            && (self.base.is_none() || v["base_ancestor"] == true)
     }
 }
 
@@ -113,7 +122,7 @@ pub(super) fn check(
     host: &str,
     subject: &str,
     body: &str,
-) -> Result<(bool, Value)> {
+) -> Result<(Option<&'static str>, Value)> {
     let probe = Probe {
         workspace: arg(m, "workspace").ok_or("missing --workspace")?.into(),
         head: arg(m, "head").ok_or("missing --head")?.to_ascii_lowercase(),
@@ -138,19 +147,37 @@ pub(super) fn check(
         )
         .map_err(|_| "push verification probe failed")?
     };
-    if !checks.as_object().is_some_and(|obj| {
-        obj.len() == 2 + usize::from(probe.base.is_some()) + usize::from(probe.check_leak)
-            && obj.iter().all(|(k, v)| {
-                matches!(
-                    k.as_str(),
-                    "head_match" | "clean_tree" | "base_ancestor" | "leak_scan"
-                ) && v.is_boolean()
-            })
-    }) {
-        return Err("malformed push verification");
+    let mut required = vec![
+        (
+            "head_match",
+            "check --workspace and set --head to git rev-parse HEAD",
+        ),
+        (
+            "clean_tree",
+            "inspect git status in --workspace and commit intended changes",
+        ),
+    ];
+    if probe.base.is_some() {
+        required.push((
+            "base_ancestor",
+            "fetch and verify --base is an ancestor of HEAD",
+        ));
     }
-    Ok((
-        probe.passed(&checks) && (!probe.check_leak || checks["leak_scan"] == true),
-        checks,
-    ))
+    if probe.check_leak {
+        required.push((
+            "leak_scan",
+            "--check-leak failed, run slop quality --inventory --root <workspace> on the worker",
+        ));
+    }
+    let invalid = "malformed push verification";
+    if checks.as_object().map(serde_json::Map::len) != Some(required.len()) {
+        return Err(invalid);
+    }
+    let mut failure = None;
+    for (key, hint) in required {
+        if !checks[key].as_bool().ok_or(invalid)? {
+            failure.get_or_insert(hint);
+        }
+    }
+    Ok((failure, checks))
 }
