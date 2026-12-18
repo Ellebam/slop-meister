@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec ~/.local/bin/slopmeister-prompt state >/dev/null 2>&1"
+            "command": "exec ~/.local/bin/slop hook state >/dev/null 2>&1"
           }
         ]
       }
@@ -18,30 +18,30 @@
         "hooks": [{ "type": "command", "command": "~/.claude/notes-after-compaction.sh" }]
       },
       {
-        "hooks": [{ "type": "command", "command": "~/.local/bin/slopmeister-prompt state >/dev/null 2>&1; exit 0" }]
+        "hooks": [{ "type": "command", "command": "~/.local/bin/slop hook state >/dev/null 2>&1; exit 0" }]
       }
     ],
     "SessionEnd": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/slopmeister-prompt state >/dev/null 2>&1; exit 0" }] }
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/slop hook state >/dev/null 2>&1; exit 0" }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/slopmeister-prompt state >/dev/null 2>&1; exit 0" }] }
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/slop hook state >/dev/null 2>&1; exit 0" }] }
     ],
     "PostToolBatch": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/slopmeister-prompt state >/dev/null 2>&1; exit 0" }] }
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/slop hook state >/dev/null 2>&1; exit 0" }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/slopmeister-prompt state >/dev/null 2>&1; exit 0" }] }
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/slop hook state >/dev/null 2>&1; exit 0" }] }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/slopmeister-prompt state >/dev/null 2>&1; exit 0" }] }
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/slop hook state >/dev/null 2>&1; exit 0" }] }
     ],
     "PermissionRequest": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "~/.local/bin/slopmeister-prompt notice",
+            "command": "~/.local/bin/slop hook notice",
             "timeout": 10
           }
         ]

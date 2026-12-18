@@ -41,7 +41,7 @@ pub(super) fn rewrite(settings: &mut Value) -> io::Result<()> {
                 .ok_or_else(invalid)?
             {
                 match hook["command"].as_str() {
-                    Some(OLD_NOTICE) if event == "PermissionRequest" => {
+                    Some(OLD_NOTICE | NOTICE) if event == "PermissionRequest" => {
                         hook["command"] = json!(NOTICE);
                         hook["timeout"] = json!(NOTICE_SECONDS);
                     }
@@ -344,21 +344,23 @@ fn notice_budget_changes_only_on_install() {
     let source = root.join("claude/settings.json");
     let original = read(&source, false).unwrap();
     let raw: Value = serde_json::from_slice(&original).unwrap();
-    assert_eq!(
-        raw["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
-        10
-    );
+    let notice = &raw["hooks"]["PermissionRequest"][0]["hooks"][0];
+    assert_eq!(notice["command"], NOTICE);
+    assert_eq!(notice["timeout"], 10);
+    assert!(!raw["hooks"].to_string().contains("slopmeister-prompt"));
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().canonicalize().unwrap();
     let codex = home.join(".codex/hooks.json");
     let previous = json!({"hooks":[{"type":"command","command":OLD_NOTICE,"timeout":10}]});
+    let mut legacy = json!({"hooks":{"PermissionRequest":[previous]}});
+    rewrite(&mut legacy).unwrap();
     let keep = json!({"hooks":[{"type":"command","command":"other"}]});
     let start = json!({"hooks":{"PermissionRequest":[previous,keep,previous]}});
     atomic(&codex, &serde_json::to_vec(&start).unwrap(), None).unwrap();
     install(&home, &root.canonicalize().unwrap(), false, None, None).unwrap();
     let claude = load(&home.join(".claude/settings.json")).unwrap();
     let installed = load(&codex).unwrap();
-    for client in [&claude, &installed] {
+    for client in [&claude, &installed, &legacy] {
         let hook = &client["hooks"]["PermissionRequest"][0]["hooks"][0];
         assert_eq!(hook["command"], NOTICE);
         assert_eq!(hook["timeout"], 300);
