@@ -1,9 +1,11 @@
 ---
 name: browser-login
-description: Log into an authorized HTTPS service in an agent Chrome profile of its own with the session's op and do bounded, read-only browser work there. Use for browser sign-in and page work on macOS or Linux, including launcher workers. Handle username, password and MFA pages under one approval, including a 1Password one-time code and a Microsoft Authenticator number match or code through the Authenticator emulator, then size, read, click, type, choose, scroll, handle alerts and popups, download and take screenshots. Stop for challenges or consent that need the operator.
+description: "Authorized Chrome sign-in, MFA, secret restrictions and read-only page work."
 ---
 
 # Browser login
+
+For all secrets follow global Secrets and `docs/1password-access.md`. Only operator order permits `op desktop -- <command>`. Never run `op read`, `op item get`, `op item share`, `op document get`, `op inject` or `--no-masking`. Never put codes or seeds in chat, logs, evidence or Git. Use existing 1Password codes through session op or matching authorized push or number requests. Only repo-created factors for seeded test accounts on loopback-only servers are fixtures. Mint and enter locally in one process without printing. Keep enrollment in that task environment and account.
 
 Use `slop browser`. It works in a named, persistent Chrome profile for agents, never in the operator's Chrome. Each session gets its own tab in that profile's window, and the entry acts and reports only on that tab and the popups it opens. Sign-ins stay in the profile for the next session that uses it. Credential steps go through the entry's own consumer. Other page work uses the pinned Playwright tool for the selected browser. Check the profile with `slop onboard --step browser` only during authorized setup. Input stays on the task's tab without moving keyboard focus. Report missing prerequisites. Do not install them without authority.
 

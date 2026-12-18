@@ -1,3 +1,1 @@
-## The plot-session launcher
-
-Use `plot-session` for launches, options, Git policy and delivery exclusion (`README.md`, `docs/session-walkthrough.md`). `docs/contracts.md` owns kickoff and issue contracts, checked by `slop kickoff check <file>`.
+Use `plot-session` for launches, Git and delivery exclusion. See `docs/contracts.md` and `slop kickoff check <file>`.

@@ -13,6 +13,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("mutate", 0),
     ],
 }];
+mod budget;
 pub(crate) mod markdown;
 mod mutate;
 mod parity;
@@ -27,48 +28,6 @@ use std::{
 
 fn invalid(path: &Path, line: usize, why: &str) -> io::Error {
     io::Error::other(format!("{}:{line}: {why}", path.display()))
-}
-
-fn budget(path: &Path, text: &str, budgets: &toml::Table) -> io::Result<()> {
-    let name = path.file_name().unwrap().to_string_lossy();
-    let (category, limit, part) = match name.as_ref() {
-        "global.md" | "AGENTS.md" | "CLAUDE.md" => ("global", 5500, text),
-        "SKILL.md" => (
-            "skill",
-            3500,
-            text.split_once("\n---\n").map_or(text, |(head, _)| head),
-        ),
-        "role.md" => ("role", 2000, text),
-        "bot.md" => ("bot", 3000, text),
-        "CONTEXT.md" => ("router", 2500, text),
-        "CUSTOMER.md" | "tickets.md" => ("constraints", 3000, text),
-        _ if path.components().any(|v| v.as_os_str() == "bots") => ("delta", 1000, text),
-        _ if path.components().any(|v| v.as_os_str() == "plots") => ("plot", 6000, text),
-        _ => return Ok(()),
-    };
-    if part.len() > limit {
-        return Err(invalid(path, 1, "UTF-8 byte budget exceeded"));
-    }
-    if !budgets.is_empty()
-        && matches!(category, "global" | "plot" | "skill")
-        && !budgets.contains_key(category)
-    {
-        return Err(invalid(path, 1, "missing token budget"));
-    }
-    if let Some(cap) = budgets.get(category) {
-        let max = cap
-            .as_integer()
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or_else(|| invalid(path, 1, "invalid token budget"))?;
-        if text.len() > max {
-            return Err(invalid(
-                path,
-                1,
-                "token budget exceeded (UTF-8 upper bound)",
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn interfaces(root: &Path, modules: &[Module]) -> io::Result<BTreeMap<String, &'static Command>> {
@@ -203,6 +162,13 @@ fn inspect(
     let lean = root.join("models.toml").is_file()
         || root.join("permissions.toml").is_file()
         || !root.join("src/permissions.toml").is_file();
+    if !lean
+        && root.join("assets/home/global.md").is_file()
+        && root.join("assets/plots").is_dir()
+        && root.join("assets/skills").is_dir()
+    {
+        budget::public_asset_budgets(&root, &files)?;
+    }
     let mut docs = BTreeMap::new();
     let mut owners = BTreeSet::new();
     let mut bodies = BTreeSet::new();
@@ -261,7 +227,7 @@ fn inspect(
             }
         }
         if lean {
-            budget(relative, &text, &budgets)?;
+            budget::check(relative, &text, &budgets)?;
             if relative.starts_with("plots") || relative.starts_with("src/skills") {
                 let rules = doc
                     .body
@@ -354,26 +320,4 @@ fn inspect(
     } else {
         format!("{} files checked", files.len())
     })
-}
-
-#[test]
-fn byte_limits_include_exact_boundary() {
-    for (file, cap) in [
-        ("global.md", 5500),
-        ("plots/a.md", 6000),
-        ("role.md", 2000),
-        ("SKILL.md", 3500),
-        ("bot.md", 3000),
-        ("bots/lead.md", 1000),
-    ] {
-        let body = "é".repeat(cap / 2);
-        let path = Path::new(file);
-        budget(path, &body, &toml::Table::new()).unwrap();
-        assert!(
-            budget(path, &(body + "x"), &toml::Table::new())
-                .unwrap_err()
-                .to_string()
-                .contains("byte budget")
-        );
-    }
 }

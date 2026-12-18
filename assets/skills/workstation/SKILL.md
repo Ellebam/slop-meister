@@ -1,5 +1,5 @@
 ---
-description: "Set up this Mac or Linux machine, diagnose a failed launch, agent CLI, Orca, login or system permission, and keep Claude Code, Codex, Orca and the installed tools current. Use it whenever one of those fails, when the operator says onboard me or set up this machine, and after an update."
+description: "Set up, update or diagnose agent tools, logins and launch failures on Mac or Linux."
 ---
 
 # Workstation

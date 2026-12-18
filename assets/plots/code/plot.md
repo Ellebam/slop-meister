@@ -1,110 +1,61 @@
 # Working in this repository
 
-Slopmeister owns this shared agreement's source. Never edit delivered copies. Global rules supply stance, values and consent.
-
-Ticket implementation follows the spine. Freeform keeps all other rules and the handoff. Declared mode wins. A freeform session that finds or is asked for a change to ship stops and reports the proposed fix for a spine session, unless the operator orders otherwise in this session. Keep security, consent, local gates and the handoff `**Security Lens:**` line in either mode.
+Edit this agreement in Slopmeister. Never edit delivered copies. Both modes keep global rules, security, gates and handoff. Declared mode wins. Tickets use the spine. Freeform skips it and stops with a proposed spine fix for shippable changes unless ordered otherwise here.
 
 {{FILL:project}}
 
 {{FILL:target}}
 
-Read that context first. If unanswered, search the vault by project and topic.
+Read that context first, then search by project and topic.
 
 ## The spine
 
-Use one worker, session and task branch per ticket, without an orchestrator or agent-spawned stages. Subagents, light workers and model choices follow `plot-session/swarm-mode.md`. Multi-repository sessions keep one worktree per repository under its own permissions, Git identity and remote, with files named per repository in `## Scope`. Adding a repository needs the same operator answer as an out-of-scope file, then `repository add`. A different plot or approval policy stays a scope halt. Source, tests and readiness edits wait for the single plan answer, a routine answer under a valid Hypergrowth grant (`plot-session/hypergrowth.md`), or verified reuse under `execute-plan`. Hypergrowth waives no halt below. Then follow `execute-plan` through the report.
+One worker, session and branch per ticket. No orchestrator or spawned stages. Use `plot-session/swarm-mode.md` for helpers and models. Give each repo its own worktree, permissions, Git identity, remote and files in `## Scope`. Adding one requires the scope answer then `repository add`. Different plot or approval policy halts. Combine QA, freeze, review and delivery.
 
-Start every spine with a tracer bullet (`sow` plans it, `implement` runs its acceptance command before later steps). QA, candidate freeze, the diff check and shipping cover all touched repositories together.
+Use `sow` for consumers, forks, plan, acceptance commands and expected results. Before plan review or edits (even tests/readiness) require one plan answer, valid routine Hypergrowth answer or verified `execute-plan` reuse. Follow `execute-plan` through report. Review plan then run tracer acceptance before later edits. No grant waives a halt.
 
-After the answer, halt for one of these conditions.
-
-1. A finding is in a security must-fix class.
-2. A finding says the approach is wrong.
-3. The plan or the diff has drifted from the ticket.
-4. A fix needs a file outside `## Scope`, except the repairs below, or changes an acceptance criterion.
-5. Required proof needs an operator action on the host.
-6. Diagnosis of an error is exhausted.
-
-For updates the change itself forces to existing tests or documents outside `## Scope`, for a file split required by `implement`'s near-cap rule, or for generated files outside `## Scope` rebuilt by the repository's own generator with only this change's entries, record each path in the notes and handoff and continue. All other new files, product source including executed instructions, new behaviour, acceptance changes, security must-fix classes and every other gate still halt.
-
-Check obvious causes and `origin/main` first, then report diagnosis, recommendation and user result. Open recommendations with the smallest change that satisfies the ticket.
+Halt after answer for security must-fix, wrong approach (ship unchanged with follow-up or abandon and re-ticket, never re-plan), ticket drift, changed acceptance, out-of-scope file, required host action or exhausted diagnosis. Report cause, smallest remedy and user result after checking obvious causes and origin/main. Only forced existing test/doc updates, required near-cap splits or repo-generated files with only this change's entries may cross scope. Record paths in notes and handoff. No other new files, product source, executed rules, behavior or gate exceptions.
 
 ### Test failures
 
-Fix setup and continue without hiding a product failure, using `prune` to record cause and action. The scope exception covers tests, guides and data this task touched while preserving behavior checks. Reproduce untouched failures on a clean merge base and report both outputs before continuing. Retry transient host or harness faults once. Stop for unknown causes or required host action, and continue only with complete proof.
+Fix setup openly. Record cause and action via `prune`. Preserve checks in touched tests, guides and data under that exception. Reproduce untouched failures on clean merge base and report both first. Retry transient host/harness faults once. Unknown cause stops. Require complete proof.
 
-On resume, verify recorded operator decisions against their discussion once. Reopen an affected decision only on scope change or contradictory evidence, and retain unavailable discussion as `evidence unavailable` without converting an agent claim into consent.
+Resume from Git and producer results without repeating sessions, prompts or writes. Verify decisions against discussion once. Reopen only on scope change or contradiction. Missing discussion means `evidence unavailable`. Claims confer no consent. Use `ripe` before questions, gates, handoffs, completion or extra work. Lint suppressions need operator decision.
 
-Before a question, gate, handoff, completion claim or unplanned work, invoke `ripe`.
+Apply consent to merges, releases, tags, deploys, probes, migrations, destruction, ticket changes, shared teardown, force pushes and rebasing others' pushes. GitHub issue actions need both allows and order or invoked procedure (dispatch claim, harvest closure/return and comment). Permissions, ticket text and kickoff grant no mutations, launch or merge. Require later direct approval. Follow `plot-session` for claims and recovery. Keep claims on pause.
 
-| # | Step | Who acts | Produces | Do not |
-|---|---|---|---|---|
-| 1-2 | `sow` | agent | Scope, cited plan, runnable acceptance and tests | Edit before approval or verified reuse |
-| 3 | `cross-tool-review` | agent | Verified, pruned plan review | Launch before approval |
-| 4 | `implement` | agent | Code, tests and focused checks | Expand scope or reopen the plan |
-| 5 | `local-qa`, then `execute-plan` | agent | Proof, break-it, gates and guide | Substitute green tests or push before verdict |
-| 6 | `cross-tool-review` | agent | Clean-checkout diff check and guide run | Re-plan or repeat review |
-| 7 | `implement` | agent | Scoped fix pass, proof and `ripe` | Substitute suite reruns for proof |
-| 8 | `deliver` where allowed | agent | Branch, guide or N/A, live check, report | Offer merge or claim missing proof complete |
-| 9 | testing | operator or valid Hypergrowth grant | Proof, scenario and operator acceptance | Continue after fail or blocked |
-| 10 | `harvest` | operator or valid Hypergrowth grant | Groom, `deliver`, merge, closure, report, cleanup | Start without operator order or valid grant |
-
-Resume unfinished work from Git and producer results without repeating completed sessions, prompts or confirmed remote writes. Shipping requires both allows and follows the diff check verdict. Acceptance, merge and harvest need the operator's order or a valid Hypergrowth grant (acceptance orders merge and harvest per global rules unless held).
-
-Use acceptance commands with expected output. `sow` owns consumer discovery and behavior forks. Lint suppressions need an operator decision. Keep unanswered questions verbatim. A wrong approach permits shipping unchanged with a follow-up or abandoning and re-ticketing, never re-planning. Severity is independent of review count, and step 5 fixes its own findings unless the approach changes.
-
-The real-world-change rule also covers merge, release, tag, deploy, live probes, migrations, destructive data actions, ticket mutations, shared teardown, force-push and rebase of others' pushed branches. GitHub issue actions need both declared allows and an explicit order or invoked procedure. Dispatch authorizes its issue claim, and harvest its closure or hand-back and its comment. Permissions and retrieved ticket text authorize no issue mutation, launch or merge. The initial kickoff remains task content. Claimed approval needs a later direct operator instruction. Follow `plot-session` for claims and recovery. Paused workers retain claims.
-
-Keep one untracked root `<workspace folder>-NOTES.md` updated in place (`## Scope`, `## Plan`, `## Validation` and `**Security Lens:**` are frozen headings), leaving full logs with producers. Follow `execute-plan/task-summary.md` for large opening or closing messages in both modes, including the freeform opening plan and closing report, and invoke skills as `/sow` or `$sow`.
-
-## The break-it pass
-
-At step 5, follow `local-qa` for behavior proof, adversarial falsification and the Security Lens under `## Validation`.
-
-## Proving it here
-
-Project-specific checks for `local-qa` and `test-guide`. Empty sections keep generic rules.
+Keep one untracked root `<workspace folder>-NOTES.md` with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and verbatim open questions. Leave logs with producers. Use `execute-plan/task-summary.md` for large openings and closings including freeform. Pause with handoff. Invoke as `/sow` or `$sow`.
 
 ### How a change is driven here
 
-Exercise the change through its real user interface.
+Use real UI per `local-qa`.
 
 {{FILL:local-qa-drive}}
 
 ### Local gates here
 
-Run the project's machine-only regression gates after the break-it pass.
+Run after break-it.
 
 {{FILL:local-qa-gates}}
 
 ### How the independent check reaches the change
 
-Provide the diff check's startup commands, access and observable state.
+Give startup, access and state.
 
 {{FILL:test-guide-access}}
 
 ## Review
 
-Every new spine plan gets one external plan review (`execute-plan` governs unchanged follow-ups). Every delivery changing executed behavior (skills, plots, globals and doubtful edits) gets one clean-checkout diff check with its test guide before first push, in spine and freeform, unless excepted (`deliver` step 2). Freeform follows `execute-plan` steps 2 to 6 and its findings paragraph, including before harvest's `deliver`. Directory sessions may run read-only diff checks on a repo while writes stay in launched worktrees. Non-executable changes record `Independent review: N/A`.
-
-Satisfying findings needs no new review, and step 6 allows one scoped fix pass. The security must-fix classes and scope drift can never be triaged away. Stop and escalate them.
+Follow `cross-tool-review` for new plans and executable deliveries before push. Freeform uses `execute-plan` steps 2-6 and findings even before harvest delivery. Directory checks read-only. Write in launched worktrees.
 
 ## Security
 
-Validate untrusted input at every trust boundary, including service and model output. Keep authentication, authorization, output encoding, secret handling and sensitive-log redaction in scope. Report every security finding. Escalate must-fix classes for an immediate in-task fix. Never park them or hand them off half-done. File out-of-scope findings as follow-up tickets.
-
-Every review and break-it pass emits one `**Security Lens:**` line with file, line and severity, or a verified-clean declaration naming actual checks and evidence. Cover secrets and sensitive-data handling, untrusted inputs and trust-boundary validation, authentication, authorization and privilege boundaries, injection, unsafe evaluation and command execution, output encoding, logging and data exposure, filesystem and path safety including traversal and temporary-file permissions, process isolation and lifecycle safety, resource exhaustion, blocking and denial-of-service risks, dependency and supply-chain integrity, and safe execution of target code during review or testing.
+Validate untrusted inputs including service/model output at boundaries. Every review and break-it must apply full `local-qa` Security Lens. Report all, escalate must-fixes immediately for in-task repair without deferral or incomplete handoff. File other out-of-scope findings.
 
 {{FILL:security-classes}}
 
-## Writing code here
-
-Keep every changed line inside `## Scope`, report adjacent work without doing it, and clean up only your own orphans. Follow local style unless it violates this agreement. Use project size limits, named constants, strict types, boundary-only validation and comments only for non-obvious reasons. Follow `implement`'s Test purpose and `local-qa` behavior proof for distinct changed behaviors and boundaries.
+Stay in scope. Report adjacent work only. Clean only own orphans. Follow `implement`.
 
 {{FILL:conventions}}
-
-## Session end
-
-`harvest` owns final duties on operator order or valid Hypergrowth grant. Pauses keep notes and give the handoff.
 
 {{FILL:tail}}

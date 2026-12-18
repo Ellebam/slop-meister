@@ -1,68 +1,26 @@
 ---
-description: "Implement: execute the plan, write code and tests, run the gates. Spine step 4, after the plan check passes, builds a planned task, or runs once as a scoped fix pass on a step 6 findings list. Not planning and not proving it works."
+description: "Build approved plan in order or apply one scoped review fix pass."
 ---
 
 # Implement
 
-Step 4 of the spine. Build the approved plan step by step. Run the tracer bullet's acceptance command immediately after step 1, before editing for later steps. Step 5 supplies the broader behavior proof and break-it pass. A working first slice is not completion.
-
-Both modes use the approved `## Plan` and the working agreement's approval and resume rule.
-
-## Two modes
-
-- Build, the default. Execute the plan's numbered steps, in order.
-- Scoped fix pass, run once, only for the surviving findings of a step 6 diff review. That list bounds the edits, one action per item, each with a file, a line and a one-sentence change. Do not extend it, do not touch neighbouring code, do not redo the build. If an item is ambiguous, drop it with that reason. If a fix pass is already recorded there is no second one, stop and tell the operator.
+Use approved scope, plan and resume rules. Build in order. Step 6 fixes get one pass only on surviving findings, one action per file and line with one-sentence change. Drop ambiguous items with reason. Never expand or rebuild. Stop and report a second pass.
 
 ## Test purpose
 
-Admit a permanent test when it protects required behavior or a reachable harmful failure that existing coverage misses. Name the caller or input, observable consequence and coverage gap. Reuse or extend existing coverage first. A bug name or a mutation-sensitive wording pin alone does not justify a test. Keep exploratory controls temporary unless they expose uncovered regression risk.
-
-When changing tests, trace what each affected test protects. Delete or merge overlapping checks when a retained test covers the same failure. Keep distinct critical regressions, not a target test count or a copy of every implementation branch. Record the retained protection for each removed check in the task notes.
-
-Negative tests must establish that the intended stage was reached and assert its diagnostic or preserved state. A generic nonzero exit can hide a missing executable or broken setup. Keep distinct security, data-loss, authority and recovery obligations, render structure, delivery, parity and actual tool-specific behavior. Check a shared instruction's safety obligation once in source. Remove duplicate wording pins and retired-name checks with no consumer.
+Protect required behavior and reachable harm missed by existing checks. Name input, consequence and gap. Extend first. Keep exploratory controls temporary absent regression risk. Avoid wording pins. Trace each affected test. Merge duplicate checks only with retained protection recorded. Keep distinct security, data loss, authority, recovery, render, delivery, parity and tool behaviors. Check shared rules once at source. Negatives must reach intended stage and show diagnostic or preserved state.
 
 ## Process
 
-### 1. Read
-
-1. The notes file, `## Scope`, `## Plan`, and any findings handed to you.
-2. The context documents this plot names for the area.
-3. Confirm you are on the expected feature branch and the working tree is what you expect. Unexpected uncommitted work means ask before proceeding.
-4. Read every file you are about to change. For new files, read the pattern reference the plan names.
-
-### 2. Build
-
-Follow the plan's steps in order. For each of them.
-
-Finish step 1 by running its acceptance command through the actual consumer. Record the command and observed result. A failed acceptance shows that the product did not meet the expected result. Diagnose and fix that slice within scope before any later-step implementation. An acceptance is blocked when an external prerequisite prevents it from running or proving that result. Record the blocking prerequisite, evidence and dependent steps, then ask once through the existing operator route. While the answer is pending, continue only approved later steps that do not depend on the blocked acceptance. Keep dependent steps blocked. Silence is not approval, and a blocked acceptance is not a pass. Required proof remains owed. If the approach or scope must change, use the existing halt. This applies to single-repository and multi-repository spines alike.
-
-- Deliver the approved user result with the smallest runnable path first. Add permanent machinery only when that result requires it. Before retiring shared machinery, drive each affected existing capability through its replacement, including its approval boundary.
-- Test-first. Apply Test purpose above before writing the test `## Plan` named. Run it before the production change. Record red first only when its assertion observes the intended missing behavior. Diagnose and correct setup or import errors before counting them as proof. A prior pass can reflect existing coverage, check that gap before adding more tests. Do not manufacture a red receipt. Use the [behavior proof](../local-qa/SKILL.md#3-the-break-it-pass) for changed obligations without a valid failing reproducer.
-- Match the local idiom, not its defects. Follow the surrounding code's conventions, naming, file layout, import style, so a new file reads as part of the codebase. Where that code violates this plot's standard, the standard wins for the lines you write, do not replicate bad structure to blend in.
-- Minimal diff. Do exactly what the step says. Every changed line traces to `## Scope`. When you notice adjacent work worth doing, name it in one line and do not do it.
-- If a named test is clearly deferrable, say which and why.
-
-When the plot requires `groom`, invoke it for the planned document list before Verify. Include documents affected by an approved fix, keep edits within the accepted scope and finish them before proof and review.
-
-Before Verify, apply the global lean-design standard and run static dead-code checks locally where CI lacks them.
-
-### 3. Verify
-
-Two parts, both before handoff.
-
-Checks first. Run every targeted check your change affects or the plan names, naming the ladder rung (`_system/guidelines/code-and-repos.md`) for each new check. The full suite and local gates run once in step 5. Never edit a passing test to hide a failure.
-
-Then run the smallest path against one of the plan's acceptance criteria and show the actual user result. Green gates alone do not show that result. Keep valid nominal evidence for step 5. Repeat execution only for a distinct claim, changed input or unresolved failure. The adversarial pass remains step 5. If the intended result fails, fix it now.
-
-### 4. Record
-
-Append under `## Implementation`, the files changed with one line each, the tests added and what they cover, the gate results, the acceptance criterion you exercised with its observed output, and anything deferred with its one-line trade-off.
-
-Then report the branch, files changed and gate results, with step 5 next because green tests are not proof. In the automatic post-plan path, retain this evidence in the task notes and continue directly to `local-qa` and `ripe`.
-
-In scoped fix-pass mode, prove the edited lines with every affected suite and acceptance claim. Use the full suite when impact cannot be bounded. Apply the [behavior proof](../local-qa/SKILL.md#3-the-break-it-pass) to each distinct changed behavior or trust boundary, restore controls exactly and run `ripe`. Continue as `execute-plan` directs to final shipping and the operator handoff at step 8 only when everything passes and is proven, otherwise halt and report to the operator. The guide is written before the diff check, which runs it.
+1. Read notes, findings, context, every affected file and references first. Confirm branch and tree. Ask on unexpected changes.
+2. Run tracer acceptance through real consumer before later edits. Record command and result. Fix failed slice first. For external blocks record evidence, prerequisite and dependencies. Ask once via normal route. Continue only approved independent steps. Silence never approves or proves anything. Halt on approach or scope changes.
+3. Use smallest working path. Drive each replacement including approval boundaries before retirement. Test first. Count only intended failures as red. Fix setup. For obligations without repro use [behavior proof](../local-qa/SKILL.md#3-the-break-it-pass). Keep changes scoped. Report adjacent work only.
+4. Before verification apply required `groom`, lean design and missing static dead-code checks. Run affected and planned checks, naming new test rung. Explain deferrals. Never weaken a passing test. Prove one real user outcome. Fix failures now. Reuse unchanged evidence. Full gates and adversarial checks belong to step 5.
+5. Under `## Implementation` record branch, files, tests, results and deferrals with reasons. Continue to `local-qa` and `ripe`. After scoped fixes prove affected checks, claims and boundaries, full suite for unbounded impact. Restore controls exactly. Only proceed per `execute-plan` with complete proof, otherwise halt.
 
 ## Rules
+
+Use compatible local style, project size limits, named constants, strict types and boundary-only validation. Comment only non-obvious reasons. Prove each distinct changed behavior and boundary per `local-qa`.
 
 - A read-only sweep's subagent call names the cheapest model by default ([swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session)).
 - The plan is the spec. If you disagree with it, raise it, do not silently diverge.

@@ -1,19 +1,13 @@
 ---
-description: "Check whether we delivered the intended outcome and need more work. Use before questions, handoffs, completion claims or extra work, and whenever asked for status. Read-only except the stuck handoff."
+description: "Check results before decisions, gates, extra work, status and handoff."
 ---
 
 # Ripe
 
-Read the task and look at the work as it stands.
+Check every acceptance point in real use, regressions, missing proof and next action. Never skip gates or decisions. After approval before shipping, a status request or complaint about this session means stuck. Save a handoff, recommend redispatch or split and stop. Stop needless work.
 
-Did we fix what we meant to fix or build what we meant to build? Check each acceptance point against what the user can actually do. Did you actually run the fix or feature the way people will use it after it ships? Say what works, what is missing, and what you have not checked. If your change may have broken something else, say whether you checked.
+Outside lab or deploy windows trim notes over 64 KB first. Keep goal, decisions, scope, plan, step, proof, gates, next action and restart commands, essentials in first 8 KB. Leave evidence with producers.
 
-Are we overdoing it? After plan approval with nothing shipped, an operator status request or statement that the session is the problem means "stuck". Write a handoff in the task notes, recommend redispatch or a split and stop. Otherwise, stop if the next step does not help finish the task or clear a required gate.
+Before every worker turn ends run the [context check](../plot-session/recovery.md#worker-context-check) even without a manager or grant. Operator questions and lab or deploy windows block requests. Unknown stays unknown.
 
-Are the task notes still light? When they exceed 64 KB, the next action is to trim them before other work, outside a lab or deploy window. Keep decisions, scope, plan, proof, open gates, the next action and restart commands, and leave evidence with its producers. Keep the goal, operator decisions, current step, next action, open gates and restart commands current in the first 8 KB, because after a compaction the session gets back only that part of its notes, not the conversation.
-
-Keep this check internal unless a report is due. Then state the result, evidence and next action once. Say done only when the outcome works and required gates are complete. Never skip a gate or operator decision.
-
-Before every worker turn ends, run the [context check](../plot-session/recovery.md#worker-context-check). This is routine session care, including outside Hypergrowth and without a manager. An open lab or deploy window blocks its request. A pending operator question blocks it too. Unknown observations remain unknown.
-
-Read-only except for trimming task notes, saving a handoff and the context request. Do not edit product files, repeat a test or review, or create another report or checklist. Simple read-only checks are allowed.
+Internal unless reporting is due. Only read, trim notes, save handoff and request context recovery. No repeat checks, edits, reviews or extra reports. Claim completion only on verified results.

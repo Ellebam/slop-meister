@@ -1,5 +1,5 @@
 ---
-description: "Harvest: end this session in any plot and state on the operator's order. Groom, the ticket and pull request actions the plot allows and the state calls for, the report, then clean up and remove the worktree. Not a pause."
+description: "Close an ordered session through allowed delivery, report and cleanup. Never for pauses."
 ---
 
 # Harvest

@@ -1,6 +1,6 @@
 ---
 name: desktop
-description: Take a screenshot of a desktop app window on the Mac, then click and type in it, through Orca's built-in computer use, the `orca computer` command. Use only when a task needs GUI control of its own window that a command, a file, an API or browser-login cannot reach. Mac only.
+description: "Use Orca on a task-owned Mac window only when simpler routes fail."
 ---
 
 # Desktop

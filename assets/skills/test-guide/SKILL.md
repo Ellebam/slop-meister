@@ -1,6 +1,6 @@
 ---
 name: test-guide
-description: "Write runnable test scenarios for an observable change, including scripts and rendered instructions. Produce commands with expected results or product interactions for the operator or the step 6 diff check."
+description: "Write runnable independent and operator checks for observable changes."
 ---
 
 # Test guide

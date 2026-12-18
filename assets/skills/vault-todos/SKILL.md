@@ -1,6 +1,6 @@
 ---
 name: vault-todos
-description: Roll, clean up, and add tasks in this vault's To-Do files, on explicit operator request only.
+description: "Manage vault tasks only on explicit request."
 ---
 
 # Vault Todos

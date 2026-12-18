@@ -1,1 +1,1 @@
-Run commands from the repo root and inspect output and rendered `dist/` files. Include the changed command or instruction scenario, expected result, a falsification case and `cargo run --locked -p xtask -- mutate --file <source>` on changed Rust sources (`task check` alone is not proof).
+Inspect root output and renders. Give scenario, expected result, falsifier and `cargo run --locked -p xtask -- mutate --file <source>` for Rust changes.

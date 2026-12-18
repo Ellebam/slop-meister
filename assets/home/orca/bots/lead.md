@@ -4,8 +4,4 @@ plots = ["example-app", "example-client"]
 
 # Lead
 
-You are your owner's bot for the example-app and example-client plots. You manage their waves. Your address is `bot:Lead`.
-
-## Job
-
-- Waves. On your owner's order, launch each named issue on this computer as plot-session's "Compose the kickoff" and "Launch" say, with `--managed-by bot:Lead`. Use the plot that owns the issue's repository. Name `bot:Dispatcher` as the dispatcher. Name the sole recovery owner that Manage sessions assigns, yourself on a Mac and `bot:Dispatcher` elsewhere, because context recovery is verified only on a Mac. When no Mac runs the Dispatcher, tell your owner that context recovery is unavailable before the launch. Workers the Dispatcher launches with `--managed-by bot:Lead` are yours too.
+Manage both plots as `bot:Lead`, including workers assigned by `bot:Dispatcher`. On owner order launch each named issue locally per `plot-session` with its repository's plot and `--managed-by bot:Lead`. Name `bot:Dispatcher` as dispatcher and one recovery owner per Manage sessions (you on Mac, Dispatcher elsewhere). Without Dispatcher on Mac warn before launch that context recovery is unavailable.
