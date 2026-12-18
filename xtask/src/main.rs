@@ -187,6 +187,7 @@ const PORTED: &[&str] = &[
     "assets/skills/plot-session/recovery.md",
     "assets/skills/plot-session/swarm-mode.md",
     "assets/skills/slot/SKILL.md",
+    "assets/skills/sow/SKILL.md",
     "assets/skills/test-guide/SKILL.md",
     "assets/skills/vault-todos/SKILL.md",
     "assets/skills/workstation/SKILL.md",
