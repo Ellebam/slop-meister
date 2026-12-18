@@ -79,6 +79,8 @@ A fact that the feed does not carry reads `unknown`, never an invented value.
 
 The **Decisions** chip counts the open questions on the remote decision board and opens them. You answer a question there, or remove it, and the page sends your answer straight to the board. No question text, token or answer goes through the Ikarus server. The board knows you by your Tailscale connection and records whether you answered on the phone or on the computer.
 
+Tap **Super cryptic** to send “Super cryptic, did not understand anything.” immediately. This sends only that note, even if you selected an option or wrote a draft. It approves no action. You cannot undo this reply. If it fails, reopen the question to see your draft and try again. For an ordinary answer, tap **Undo** or press **Z** during the five-second wait.
+
 Tap a screenshot above the question details to see it full size. Tap again or press Escape to return. On a phone, the answer field moves above the keyboard as you type.
 
 When the live feed reconnects to an updated server, Ikarus checks the release and reloads once. It waits while an answer is pending, while a failed send needs attention and for two seconds after you stop typing. It saves open drafts in this tab for the update and restores them when the board replies. If the tab cannot save them, the page stays open.

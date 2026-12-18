@@ -93,6 +93,9 @@ body.dz-drag{cursor:col-resize;user-select:none;-webkit-user-select:none}
 #dq-foot:empty{display:none}
 .acts{display:flex;gap:8px;flex-wrap:wrap}
 .acts .da{flex:1 1 170px;min-width:0}
+/* Fit two short replies side by side on the phone and keep room for a long answer. */
+.acts:has([data-cryptic]) .da:not(.one){flex-basis:150px}
+.acts [data-cryptic]~.da.one{flex-basis:220px}
 .keys{font-size:12px;color:var(--mute);text-align:center}
 /* the bar under the header: the last answer in one place that no view and no scroll hides. It names the question and holds Undo while the answer is held. */
 #dz-bar:empty{display:none}
