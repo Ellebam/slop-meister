@@ -1,6 +1,6 @@
 # Working in this repository
 
-Edit Slopmeister source only. Apply global rules, security, gates and handoff in both modes. Declared mode wins. Tickets use the spine. Freeform skips it and stops with a proposed fix for spine on any shippable change unless ordered otherwise here.
+Edit this agreement in Slopmeister. Never edit delivered copies. Both modes keep global rules, security, gates and handoff. Declared mode wins. Tickets use the spine. Freeform skips it and stops with a proposed spine fix for shippable changes unless ordered otherwise here.
 
 {{FILL:project}}
 
