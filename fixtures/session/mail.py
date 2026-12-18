@@ -18,14 +18,14 @@ def send(cmd, operation, *args, workspace=None):
         state.chmod(0o600)
         env = dict(
             HOME=scratch,
+            GIT_CEILING_DIRECTORIES=str(Path(scratch).parent),
+            GIT_AUTHOR_NAME="Demo",
             PATH=os.environ["PATH"],
             ORCA_TERMINAL_HANDLE="term_test",
             ORCA_ENVIRONMENT="wrong",
             PLOT_SESSION_ORCA=str(Path("fixtures/session/orca").resolve()),
             TEST_CALLS=str(calls),
         )
-        if workspace is None:
-            env["GIT_CEILING_DIRECTORIES"] = str(Path(scratch).parent)
         if "--check-leak" in args:
             rules = Path(scratch) / "patterns"
             rules.write_text("SYNTHETIC_99")

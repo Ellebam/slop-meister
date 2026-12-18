@@ -8,8 +8,20 @@ use std::{
     time::Duration,
 };
 
+// Read the requested checkout even when the caller exports Git identity or repository settings.
+fn child(tool: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(tool);
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd
+}
+
 fn git(root: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    let mut cmd = slop_spine::ship::child(root, "git").map_err(io::Error::other)?;
+    let mut cmd = child("git");
+    cmd.current_dir(root);
     cmd.args([
         "--no-replace-objects",
         "--literal-pathspecs",
@@ -35,7 +47,7 @@ fn verify(root: &Path) -> io::Result<()> {
         )
     };
     let out = process::run(
-        Command::new(std::env::current_exe()?)
+        child(std::env::current_exe()?)
             .args(["--json", "workspace", "check", "--verify-only"])
             .arg(root),
         Duration::from_secs(30),

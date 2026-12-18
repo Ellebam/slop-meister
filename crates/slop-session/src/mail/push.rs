@@ -16,16 +16,22 @@ pub(crate) struct Probe {
 }
 
 fn git(ws: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = slop_spine::ship::child(ws.as_ref(), "git").ok()?;
+    let mut cmd = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") && key != "GIT_CEILING_DIRECTORIES" {
+            cmd.env_remove(key);
+        }
+    }
     let out = process::run(
-        cmd.args([
-            "--no-replace-objects",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
-        .args(args),
+        cmd.current_dir(ws)
+            .args([
+                "--no-replace-objects",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args),
         Duration::from_secs(45),
         1024 * 1024,
     )
