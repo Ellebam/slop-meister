@@ -101,8 +101,6 @@ The [workstation skill](assets/skills/workstation/SKILL.md) covers the [tool lis
 
 Review [Codex plugin hook approvals](docs/codex-plugin-hooks.md) before enabling plugins. Hook code runs with your user rights.
 
-The checkout already includes rendered instructions and skill links, so a fresh session can run onboarding before anything is installed into your home folder.
-
 ### 3. Set up your Orca bots and launch a task
 
 1. Follow [Plots and bots](assets/skills/workstation/plots-and-bots.md) to choose plots and write jobs.
