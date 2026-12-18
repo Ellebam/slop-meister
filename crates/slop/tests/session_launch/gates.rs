@@ -232,7 +232,8 @@ grep -Eq '^(two|changed)$' "$2/change"
 grep -Eq '^(one|fixed)$' change
 test ! -e "$2/AGENTS.md"
 echo combined >> "$HOME/reviews"
-echo '{"model":"gpt-6.2-sol","effort":"high","passed":true}'
+printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: gpt-6.2-sol\nreasoning effort: high\n--------\n' >&2
+echo '{"passed":true}'
 "#,
     );
     let review = [

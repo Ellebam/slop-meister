@@ -41,6 +41,24 @@ fn script(p: &Path, text: &str) {
     fs::write(p, format!("#!/bin/sh\nset -eu\n{text}\n")).unwrap();
     fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
 }
+const CODEX: &str = r#"printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: gpt-6.2-sol\nreasoning effort: high\n--------\n' >&2"#;
+const AGY: &str = r#"echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"{\"passed\":true,\"score\":8}"}}'"#;
+
+fn claude(model: &str, verdict: Value) -> String {
+    let settings = json!({"type":"control_response","response":{"request_id":"settings",
+        "subtype":"success","response":{"applied":{"model":model,"effort":"high"}}}});
+    let mut result = json!({"type":"result","subtype":"success","is_error":false,
+        "modelUsage":{model:{"outputTokens":42}}});
+    let field = if verdict.is_string() {
+        "result"
+    } else {
+        "structured_output"
+    };
+    result[field] = verdict;
+    format!(r#"printf '%s\n' '{settings}' '{result}'"#)
+}
+
 fn ok(out: Output) -> String {
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).unwrap().trim().into()
@@ -143,17 +161,23 @@ printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","
             .join("slop");
         fs::create_dir_all(w.pinned.parent().unwrap()).unwrap();
         fs::rename(check, &w.pinned).unwrap();
-        for (tool, model) in [
-            ("claude", "claude-opus-5-5"),
-            ("codex", "gpt-6.2-sol"),
-            ("agy", "gemini-4-neon-high"),
+        for (tool, reply) in [
+            (
+                "claude",
+                claude("claude-opus-5-5", json!({"passed":true,"score":8})),
+            ),
+            (
+                "codex",
+                format!(
+                    r#"{CODEX}
+echo '{{"passed":true,"score":8}}'"#
+                ),
+            ),
+            ("agy", AGY.into()),
         ] {
             script(
                 &w.home.join("bin").join(tool),
-                &format!(
-                    r#"cat >/dev/null
-echo '{{"model":"{model}","effort":"high","passed":true,"score":8}}'"#
-                ),
+                &format!("cat >/dev/null\n{reply}"),
             );
         }
         let config = w.home.join(".config/slop");
@@ -274,7 +298,12 @@ fn active_models_pauses_and_observed_values() {
     w.fails(PLAN, "mismatch");
     script(
         &w.home.join("bin/codex"),
-        r#"echo '{"model":"gpt-6.2-astra","effort":"xhigh","passed":true}'"#,
+        &format!(
+            "{}\necho '{{\"passed\":true}}'",
+            CODEX
+                .replace("gpt-6.2-sol", "gpt-6.2-astra")
+                .replace("high", "xhigh")
+        ),
     );
     assert_eq!(w.slop(PLAN)["effort"], "xhigh");
     w.slop(REPLACE);

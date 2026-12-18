@@ -265,7 +265,10 @@ fn capped_diff_and_changed_plan_get_distinct_rounds() {
     w.slop(&["review", "replace", "--mode", "diff"]);
     script(
         &w.home.join("bin/codex"),
-        r#"echo '{"model":"gpt-6.2-sol","effort":"high","passed":false}'"#,
+        &format!(
+            r#"{CODEX}
+echo '{{"passed":false}}'"#
+        ),
     );
     w.fails(DIFF, "failed diff");
     let notes = w.repo.join("demo-NOTES.md");

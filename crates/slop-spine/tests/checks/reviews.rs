@@ -5,13 +5,16 @@ const END: &[&str] = &["review", "run", "--mode", "end", "--prompt", "Final chec
 #[test]
 fn separate_reviews() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nend_reviewer.tool='agy'");
-    for (tool, model) in [("claude", "claude-opus-5-5"), ("agy", "gemini-4-neon-high")] {
+    for (tool, reply) in [
+        ("claude", claude("claude-opus-5-5", json!({"passed":true}))),
+        ("agy", AGY.into()),
+    ] {
         script(
             &w.home.join("bin").join(tool),
             &format!(
                 r#"cat >/dev/null
 echo {tool} >> "$HOME/calls"
-echo '{{"model":"{model}","effort":"high","passed":true}}'"#
+{reply}"#
             ),
         );
     }
@@ -144,9 +147,12 @@ fn end_review_checks_the_verified_commit() {
     w.slop(DELIVER);
     script(
         &w.home.join("bin/claude"),
-        r#"cat >/dev/null
+        &format!(
+            r#"cat >/dev/null
 test "$(cat change)" = verified
-echo '{"model":"claude-opus-5-5","effort":"high","passed":true}'"#,
+{}"#,
+            claude("claude-opus-5-5", json!({"passed":true}))
+        ),
     );
     let result = w.slop(END);
     assert_eq!(result["head"], head);

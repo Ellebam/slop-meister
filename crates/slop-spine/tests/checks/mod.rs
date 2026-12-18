@@ -15,7 +15,8 @@ fn high_floors_require_benchmark_security_review_and_proof() {
     *gpt-6.2-sol*) model=gpt-6.2-sol ;;
     *) exit 2 ;;
 esac
-printf '{"model":"%s","effort":"high","passed":true}' "$model""#,
+printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: %s\nreasoning effort: high\n--------\n' "$model" >&2
+echo '{"passed":true}' "#,
     );
     w.slop(&["candidate", "freeze"]);
     assert_eq!(w.slop(&["spine", "gate"])["depth"], "mutation");
@@ -33,9 +34,13 @@ fn council_and_review_refuse_paid_or_incomplete_runs() {
     let args = ["review", "council", "--prompt-file", "demo-NOTES.md"];
     script(
         &w.home.join("bin/codex"),
-        r#"echo '{"model":"gpt-6.2-sol","effort":"high","passed":true,"score":8,
+        &[
+            CODEX,
+            r#"echo '{"passed":true,"score":8,
         "reason":"Works offline","findings":[{"message":"Guide complete","raw":"discard"}],
         "scenarios":[{"id":"offline","status":"passed","reason":"token=discard"}]}'"#,
+        ]
+        .join("\n"),
     );
     let result = w.slop(&args);
     assert_eq!(result["agy"]["score"], 8);
@@ -192,14 +197,20 @@ fn rejects_mismatched_metadata_and_failed_review() {
     args.extend(["--model", "claude-fable-5-2"]);
     script(
         &tool,
-        r#"echo '{"model":"claude-opus-5-5","effort":"high","structured_output":{"passed":true,"model":"claude-fable-5-2","effort":"high"}}'"#,
+        &claude(
+            "claude-opus-5-5",
+            json!({"passed":true,"model":"claude-fable-5-2","effort":"high"}),
+        ),
     );
-    w.fails(&args, "mismatch");
+    w.fails(&args, "model mismatch");
     script(
         &tool,
-        r#"echo '{"model":"claude-fable-5-2","effort":"high","structured_output":{"passed":false,
-          "reason":"Missing case","findings":[{"title":"No retry","raw":"discard"}],
-          "scenarios":[{"id":"retry","status":"fail","reason":"Bearer discard"}]}}'"#,
+        &claude(
+            "claude-fable-5-2",
+            json!({"passed":false,
+        "reason":"Missing case","findings":[{"title":"No retry","raw":"discard"}],
+        "scenarios":[{"id":"retry","status":"fail","reason":"Bearer discard"}]}),
+        ),
     );
     for _ in 0..2 {
         w.fails(&args, "No retry");
@@ -215,7 +226,12 @@ fn rejects_mismatched_metadata_and_failed_review() {
     w.slop(&["review", "replace", "--mode", "diff"]);
     script(
         &tool,
-        r#"echo '{"model":"claude-fable-5-2","effort":"high","result":"{\"passed\":true,\"reasons\":[\"Fixed\"],\"scenarios\":[{\"id\":\"retry\",\"status\":\"pass\"}]}"}'"#,
+        &claude(
+            "claude-fable-5-2",
+            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"retry","status":"pass"}]})
+                .to_string()
+                .into(),
+        ),
     );
     let result = w.slop(&args);
     assert_eq!(result["model"], "claude-fable-5-2");
@@ -252,7 +268,13 @@ fn evidence_survives_overflow_and_replay() {
     let tool = w.home.join("bin/codex");
     let emit = |v: &Value| {
         fs::write(w.home.join("reply"), v.to_string()).unwrap();
-        script(&tool, r#"cat >/dev/null; cat "$HOME/reply""#);
+        script(
+            &tool,
+            &format!(
+                r#"{CODEX}
+cat "$HOME/reply""#
+            ),
+        );
     };
     emit(&report);
     let pass = w.slop(PLAN);
@@ -278,4 +300,33 @@ fn evidence_survives_overflow_and_replay() {
         serde_json::from_str::<Value>(&history).unwrap()["rounds"]["plan"][0],
         pass
     );
+}
+
+#[test]
+fn cli_telemetry_controls_the_verdict() {
+    let w = World::new("");
+    let codex = w.home.join("bin/codex");
+    let reply = r#"echo '{"model":"gpt-6.2-sol","effort":"high","passed":true}'"#;
+    script(&codex, reply);
+    w.fails(PLAN, "missing review telemetry");
+    assert!(!w.dir.join("reviews.json").exists());
+    w.slop(&["candidate", "freeze"]);
+    let end = ["review", "run", "--mode", "end", "--prompt", "Check"];
+    let claude = w.home.join("bin/claude");
+    let output = json!({"type":"result","subtype":"success","is_error":false,
+        "modelUsage":{"claude-opus-5-5":{"outputTokens":42},"helper":{"outputTokens":3}},
+        "result":"```json\n{\"passed\":true}\n```"});
+    let settings = json!({"type":"control_response","response":{"request_id":"settings",
+        "subtype":"success","response":{"applied":{"model":"claude-opus-5-5","effort":"high"}}}});
+    script(
+        &claude,
+        &format!(
+            r#"echo '{settings}'
+printf '{{"type":"user","text":"'
+head -c 1100000 /dev/zero | tr '\000' x
+echo '"}}'
+printf '%s\n' '{output}'"#
+        ),
+    );
+    assert_eq!(w.slop(&end)["model"], "claude-opus-5-5");
 }
