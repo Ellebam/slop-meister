@@ -1,4 +1,5 @@
 mod pickup;
+mod reviews;
 use super::*;
 
 #[test]
@@ -211,7 +212,7 @@ fn reset_only_when_default_contains_reviewed_head() {
 
 #[test]
 fn rejects_mismatched_metadata_and_failed_review() {
-    let w = World::new("");
+    let w = World::new("[profile.default.support]\ntool='claude'");
     let tool = w.home.join("bin/claude");
     w.slop(&["candidate", "freeze"]);
     let mut args = DIFF.to_vec();

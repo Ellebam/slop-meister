@@ -21,15 +21,19 @@ pub const COMMANDS: &[Command] = &[
         flags: &[
             ("mode", 1),
             ("board-answer", 1),
+            ("manager-answer", 1),
             ("cwd", 1),
             ("direction", 1),
         ],
     },
 ];
 mod evidence;
+mod manager;
 mod pickup;
+mod rounds;
 pub use pickup::PendingPickup;
 use pickup::Pickup;
+use rounds::next_round;
 pub(crate) mod models;
 pub(crate) mod runner;
 use crate::{Result, arg, candidate, digest, lock::Session, now, read};
@@ -47,6 +51,8 @@ pub struct Verdict {
     pub round: u32,
     pub at: i64,
     pub head: String,
+    #[serde(default)]
+    pub default_tip: String,
     pub mode: String,
     pub owner: String,
     #[serde(flatten)]
@@ -98,11 +104,20 @@ fn plan(s: &Session) -> Result<String> {
     }
     Ok(body.into())
 }
+fn snapshot(s: &Session, mode: &str) -> Result<candidate::Candidate> {
+    candidate::current(s).or_else(|e| {
+        if mode == "end" && s.launch.commit == "deny" {
+            candidate::verify(s, &s.git(&["rev-parse", "HEAD"])?)
+        } else {
+            Err(e)
+        }
+    })
+}
 fn subject(s: &Session, mode: &str) -> Result<String> {
     if mode == "plan" {
         Ok(digest(plan(s)?))
     } else {
-        Ok(candidate::current(s)?.id)
+        Ok(snapshot(s, mode)?.id)
     }
 }
 fn key(mode: &str, tool: &str) -> String {
@@ -119,37 +134,6 @@ fn cap(s: &Session, mode: &str) -> u32 {
         s.settings.profile.review.max_rounds.into()
     }
 }
-fn landed(s: &Session, head: &str) -> bool {
-    let base = s
-        .git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
-        .ok()
-        .filter(|r| r.starts_with("refs/remotes/origin/"))
-        .unwrap_or_else(|| "refs/remotes/origin/main".into());
-    candidate::oid(head) && s.git(&["merge-base", "--is-ancestor", head, &base]).is_ok()
-}
-fn next_round(s: &Session, h: &History, old: &Verdict) -> Result<u32> {
-    let mode = old.mode.as_str();
-    let diff = key("diff", &old.tool);
-    let landed_diff = if mode == "diff" {
-        Some(old)
-    } else {
-        h.active.get(&diff).or_else(|| h.rounds.get(&diff)?.last())
-    };
-    let reset = landed_diff.is_some_and(|v| {
-        v.at >= old.at
-            && landed(s, &v.head)
-            && candidate::oid(&old.head)
-            && s.git(&["merge-base", "--is-ancestor", &old.head, &v.head])
-                .is_ok()
-    });
-    if reset {
-        Ok(1)
-    } else {
-        old.round
-            .checked_add(1)
-            .ok_or_else(|| "round overflow".into())
-    }
-}
 fn replace(
     s: &Session,
     mode: &str,
@@ -158,6 +142,10 @@ fn replace(
     mut h: History,
 ) -> Result<serde_json::Value> {
     let answer = arg(args, "board-answer");
+    let chat = arg(args, "manager-answer");
+    if answer.is_some() && chat.is_some() {
+        return Err("supply one approval".into());
+    }
     if answer
         .and_then(|n| n.parse::<u64>().ok())
         .is_some_and(|n| h.exceptions.contains_key(&n.to_string()))
@@ -165,7 +153,7 @@ fn replace(
         return Err("board answer already used".into());
     }
     let Some(old) = h.active.remove(k) else {
-        if answer.is_some() {
+        if answer.is_some() || chat.is_some() {
             return Err("no active review".into());
         }
         return Ok(serde_json::json!({"next_round":h.next.get(k).copied().unwrap_or(1)}));
@@ -175,9 +163,13 @@ fn replace(
     }
     let next = next_round(s, &h, &old)?;
     if next > cap(s, mode) {
-        pickup::consume(s, &mut h, &old, next, answer)?;
-    } else if answer.is_some() {
-        return Err("board answer not required".into());
+        if answer.is_some() {
+            pickup::consume(s, &mut h, &old, next, answer)?;
+        } else {
+            manager::approve(s, &mut h, &old, next, chat)?;
+        }
+    } else if answer.is_some() || chat.is_some() {
+        return Err("approval not required".into());
     }
     h.next.insert(k.into(), next);
     h.rounds.entry(k.into()).or_default().push(old);
@@ -185,7 +177,7 @@ fn replace(
     Ok(serde_json::json!({"next_round":next}))
 }
 fn matching<'a>(s: &Session, h: &'a History, mode: &str, id: &str) -> Result<&'a Verdict> {
-    let role = if mode == "diff" {
+    let role = if mode == "end" {
         "end_reviewer"
     } else {
         "support"
@@ -195,6 +187,14 @@ fn matching<'a>(s: &Session, h: &'a History, mode: &str, id: &str) -> Result<&'a
         .active
         .get(&key(mode, tool))
         .ok_or_else(|| format!("missing {mode} review"))?;
+    if mode == "end" {
+        let c = snapshot(s, mode)?;
+        if c.tree == s.git(&["rev-parse", "HEAD^{tree}"])?
+            && v.head != s.git(&["rev-parse", "HEAD"])?
+        {
+            return Err("foreign end review".into());
+        }
+    }
     if v.owner != s.binding() || v.subject != id || v.mode != mode || v.tool != *tool {
         return Err(format!("foreign {mode} review"));
     }
@@ -213,8 +213,9 @@ pub fn require_plan(s: &Session) -> Result<()> {
 pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serde_json::Value> {
     let mode = arg(args, "mode").ok_or("missing review mode")?;
     let role = match mode {
-        "diff" => "end_reviewer",
-        "plan" => "support",
+        "end" => "end_reviewer",
+        "diff" if s.settings.end_review == "disabled" => return Err("review disabled".into()),
+        "diff" | "plan" => "support",
         "security" if s.settings.profile.security == "high" => "support",
         _ => return Err("review mode unavailable for this profile".into()),
     };
@@ -231,6 +232,11 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         return replace(s, mode, &k, args, h);
     }
     let id = subject(s, mode)?;
+    if let Some(requested) = arg(args, "candidate")
+        && requested != id
+    {
+        return Err("candidate differs".into());
+    }
     if h.active.contains_key(&k) {
         return matching(s, &h, mode, &id)?.output();
     }
@@ -250,23 +256,25 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         _ => return Err("supply one review prompt".into()),
     };
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut head = s.git(&["rev-parse", "HEAD"])?;
+    let original = s.git(&["rev-parse", "HEAD"])?;
+    let mut head = original.clone();
+    let default_tip = rounds::default_tip(s).unwrap_or_else(|| s.launch.baseline.clone());
     let cwd = if mode == "plan" {
         prompt.push_str(&format!("\nPlan:\n{}", plan(s)?));
         s.repo()
     } else {
-        let c = candidate::current(s)?;
-        if let Some(requested) = arg(args, "candidate")
-            && requested != id
-        {
-            return Err("candidate differs".into());
-        }
+        let mut c = snapshot(s, mode)?;
+        // A verified commit has the frozen tree but a new base for the clean checkout.
+        c.base.clone_from(&head);
         candidate::checkout(s, &c, scratch.path())?;
+        // A base commit cannot prove landing of uncommitted changes.
+        if matches!(mode, "diff" | "end")
+            && ((mode == "diff" && rounds::ancestor(s, &head, &default_tip))
+                || c.tree != s.git(&["rev-parse", "HEAD^{tree}"])?)
+        {
+            head.clear();
+        }
         if mode == "diff" {
-            // Landing a base commit cannot complete a review of uncommitted changes.
-            if landed(s, &head) || c.tree != s.git(&["rev-parse", "HEAD^{tree}"])? {
-                head.clear();
-            }
             if let Some(path) = arg(args, "guide") {
                 prompt.push_str(&format!("\nGuide:\n{}", read(Path::new(path), false)?));
             } else if s.settings.profile.stability != "low" {
@@ -295,7 +303,10 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
     }
     let before = crate::ship::git(cwd, &["status", "--porcelain"])?;
     let observed = runner::execute(cwd, &selected, &prompt, false, &directories)?;
-    if before != crate::ship::git(cwd, &["status", "--porcelain"])? || subject(s, mode)? != id {
+    if before != crate::ship::git(cwd, &["status", "--porcelain"])?
+        || subject(s, mode)? != id
+        || s.git(&["rev-parse", "HEAD"])? != original
+    {
         return Err("review subject changed".into());
     }
     let v = Verdict {
@@ -307,6 +318,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         round,
         at: now(),
         head,
+        default_tip,
         mode: mode.into(),
         owner: s.binding(),
         evidence: observed.evidence,
@@ -315,10 +327,11 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
     s.save("reviews.json", &h)?;
     crate::stage::mark(
         s,
-        if mode == "plan" {
-            "plan_review"
-        } else {
-            "end_review"
+        match mode {
+            "plan" => "plan_review",
+            "diff" => "support_review",
+            "security" => "security_review",
+            _ => "end_review",
         },
         round,
         "worker",
