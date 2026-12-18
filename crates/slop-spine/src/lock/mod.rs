@@ -2,6 +2,7 @@ use crate::{Result, digest, profile::Resolved, read};
 use serde::{Deserialize, Serialize};
 use slop_core::api::{lock::Lock, release::Digest, state};
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -12,6 +13,8 @@ pub struct Target {
 }
 #[derive(Deserialize, Serialize, Debug)]
 pub struct Launch {
+    pub session: Option<PathBuf>,
+    pub repositories: Option<Vec<serde_json::Value>>,
     pub task: String,
     pub run: String,
     pub environment: String,
@@ -29,6 +32,7 @@ pub struct Launch {
     pub proof_runs: Vec<String>,
 }
 pub struct Session {
+    pub(crate) companions: Vec<Self>,
     pub dir: PathBuf,
     pub launch: Launch,
     pub settings: Resolved,
@@ -44,11 +48,25 @@ pub fn pin(dir: &Path, settings: &Resolved) -> Result<String> {
     Ok(digest(bytes))
 }
 impl Session {
+    // Board pickup must compare the same combined subject as review replacement.
     pub fn open(repo: &Path) -> Result<Self> {
-        use std::os::unix::fs::MetadataExt;
+        let s = Self::local(repo)?;
+        if s.launch.session.is_some() {
+            return Err("use the primary workspace for review pickup".into());
+        }
+        Ok(crate::review::members::Group::open(s)?.primary)
+    }
+    pub(crate) fn local(repo: &Path) -> Result<Self> {
         let repo = repo.canonicalize().map_err(|e| e.to_string())?;
         if repo != std::env::current_dir().map_err(|e| e.to_string())? {
             return Err("operate from the session workspace".into());
+        }
+        Self::related(&repo, "spine.guard")
+    }
+    pub(crate) fn related(path: &Path, guard_name: &str) -> Result<Self> {
+        let repo = path.canonicalize().map_err(|e| e.to_string())?;
+        if repo != path {
+            return Err("noncanonical workspace".into());
         }
         let git = crate::ship::git(&repo, &["rev-parse", "--absolute-git-dir"])?;
         let dir = Path::new(&git).join("slopmeister-config");
@@ -61,8 +79,7 @@ impl Session {
         {
             return Err("unsafe session directory".into());
         }
-        let guard =
-            Lock::acquire(&dir.join("spine.guard")).map_err(|_| "session busy or unsafe")?;
+        let guard = Lock::acquire(&dir.join(guard_name)).map_err(|_| "session busy or unsafe")?;
         let launch: Launch =
             state::load(&dir.join("state.json")).map_err(|_| "invalid session state")?;
         if launch.worktree != repo
@@ -78,6 +95,7 @@ impl Session {
         }
         let settings = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
         Ok(Self {
+            companions: Vec::new(),
             dir,
             launch,
             settings,
@@ -86,6 +104,12 @@ impl Session {
     }
     pub fn repo(&self) -> &Path {
         &self.launch.worktree
+    }
+    pub(crate) fn label(&self) -> &str {
+        self.repo()
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("workspace")
     }
     pub fn git(&self, args: &[&str]) -> Result<String> {
         crate::ship::git(self.repo(), args)

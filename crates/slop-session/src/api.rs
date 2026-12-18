@@ -10,6 +10,9 @@ use slop_spine::api::Profile;
 use slop_transcripts::api::Usage;
 
 pub use crate::{COMMANDS, clients::bootstrap};
+#[path = "launch/session/proof.rs"]
+pub(crate) mod proof;
+pub use proof::submit as submit_proof;
 pub const LAUNCH_FLAGS: &[(&str, usize)] = crate::launch::COMMANDS[0].flags;
 pub const CHECKS: &[Check] = &[];
 pub const UNITS: &[Unit] = &[];

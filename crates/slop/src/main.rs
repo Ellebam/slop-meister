@@ -23,6 +23,15 @@ fn add(
         ("mail", "bot-clear-push") => Some(
             "Verify --head (git rev-parse HEAD) and a clean --workspace before sending. --base requires an ancestor. --check-leak scans files and outgoing history from origin/HEAD.",
         ),
+        ("spine", "receipt") => Some(
+            "In the proof session send tester or recheck with --candidate DIGEST --verdict pass|fail --evidence-file FILE. In the owner workspace pick up the same kind with --run RUN.",
+        ),
+        ("spine", "gate") => Some(
+            "Run the pinned gate on the frozen candidate from its workspace. Use slop spine explain to inspect settings.",
+        ),
+        ("slop", "deliver") => Some(
+            "Use --check for readiness across all members. Push the current member with --push-only or supply --title and --body-file for a PR.",
+        ),
         ("serve", "board") => Some("Serve the Board on its own sockets or locally"),
         ("serve", "board-request") => Some("Relay one Board request"),
         ("serve", "board-notify") => Some("Deliver pending Board notices"),
@@ -180,7 +189,7 @@ fn main() -> ExitCode {
     if let Some(code) = slop_session::api::run(&path, matches, slop_setup::api::workspace_tree) {
         return code;
     }
-    if let Some(code) = slop_spine::api::run(&path, matches) {
+    if let Some(code) = slop_spine::api::run(&path, matches, slop_session::api::submit_proof) {
         return code;
     }
     if let Some(code) = slop_policy::api::run(&path, matches) {

@@ -56,6 +56,8 @@ enabled = false
     git(repo, 'clone', '--bare', '.', remote)
     git(repo, 'remote', 'add', 'origin', remote)
     outside = target(root / 'outside')
+    git(outside, 'clone', '--bare', '.', root / 'outside.git')
+    git(outside, 'remote', 'add', 'origin', root / 'outside.git')
     email = 'public@users.noreply.github.com'
     allowed = root / 'allowed'
     with allowed.open('w') as signers:
@@ -114,7 +116,11 @@ with (Path.home() / 'starts').open('a') as starts:
 
     # The companion sits inside the matched tree but has its own Git directory.
     companion = ws / '.slopmeister-repos' / outside.name
-    git(companion, 'commit', '--allow-empty', '-m', 'Global checkpoint')
+    (companion / 'application.txt').write_text('companion')
+    git(companion, 'add', 'application.txt')
+    slop(companion, 'candidate', 'freeze')
+    slop(companion, 'spine', 'gate')
+    git(companion, 'commit', '-m', 'Global checkpoint')
     check_commit(companion, 'Global', 'global@example.invalid')
     state = Path(git(ws, 'rev-parse', '--absolute-git-dir')) / 'slopmeister-config/state.json'
     original = state.read_bytes()

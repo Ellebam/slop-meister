@@ -30,6 +30,8 @@ pub const COMMANDS: &[Command] = &[
 ];
 mod evidence;
 mod manager;
+pub(crate) mod members;
+use members::{Binding, Group};
 mod pickup;
 mod rounds;
 pub use pickup::PendingPickup;
@@ -44,6 +46,8 @@ use std::path::Path;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Verdict {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    members: Vec<Binding>,
     pub subject: String,
     pub code: i32,
     pub model: String,
@@ -118,7 +122,7 @@ fn subject(s: &Session, mode: &str) -> Result<String> {
     if mode == "plan" {
         Ok(digest(plan(s)?))
     } else {
-        Ok(snapshot(s, mode)?.id)
+        s.review_id(&snapshot(s, mode)?.id)
     }
 }
 fn key(mode: &str, tool: &str) -> String {
@@ -198,6 +202,11 @@ fn matching<'a>(s: &Session, h: &'a History, mode: &str, id: &str) -> Result<&'a
             return Err("foreign end review".into());
         }
     }
+    if v.members != s.bindings(mode)? {
+        return Err(format!(
+            "review members changed, check slop candidate status in each workspace and use slop review replace --mode {mode} --status in the primary"
+        ));
+    }
     if v.owner != s.binding() || v.subject != id || v.mode != mode || v.tool != *tool {
         return Err(format!("foreign {mode} review"));
     }
@@ -223,7 +232,15 @@ fn role(s: &Session, mode: &str) -> Result<&'static str> {
     })
 }
 
-pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serde_json::Value> {
+pub(crate) fn run(
+    group: &Group,
+    args: &clap::ArgMatches,
+    replacing: bool,
+) -> Result<serde_json::Value> {
+    if group.current != 0 {
+        return Err("run the combined review in the primary workspace".into());
+    }
+    let s = &group.primary;
     let mode = arg(args, "mode").ok_or("missing review mode")?;
     let role = role(s, mode)?;
     let choice = s.settings.roles.get(role).ok_or("end reviewer disabled")?;
@@ -241,6 +258,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
     let id = subject(s, mode)?;
     if let Some(requested) = arg(args, "candidate")
         && requested != id
+        && (mode == "plan" || requested != snapshot(s, mode)?.id)
     {
         return Err("candidate differs".into());
     }
@@ -285,7 +303,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
             }
             if s.settings.profile.performance == "high" {
                 let b: crate::receipt::Record = s.load("bench.json")?;
-                b.check(s, "bench", &id)?;
+                b.check(s, "bench", &c.id)?;
                 prompt.push_str(&format!(
                     "\nCheck performance against benchmark digest {}.",
                     b.output
@@ -304,15 +322,26 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         }
         directories.push(path);
     }
-    let before = crate::ship::git(cwd, &["status", "--porcelain"])?;
+    let members = s.bindings(mode)?;
+    let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
+    let status = || {
+        std::iter::once(cwd)
+            .chain(copies.iter().map(|d| d.path()))
+            .map(|path| crate::ship::git(path, &["status", "--porcelain"]))
+            .collect::<Result<Vec<_>>>()
+    };
+    let before = status()?;
     let observed = runner::execute(cwd, &selected, &prompt, false, &directories)?;
-    if before != crate::ship::git(cwd, &["status", "--porcelain"])?
+    group.verify()?;
+    if before != status()?
+        || s.bindings(mode)? != members
         || subject(s, mode)? != id
         || s.git(&["rev-parse", "HEAD"])? != original
     {
         return Err("review subject changed".into());
     }
     let v = Verdict {
+        members,
         subject: id,
         code: i32::from(!observed.passed),
         model: observed.model,

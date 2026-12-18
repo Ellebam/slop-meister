@@ -92,3 +92,11 @@ testing = "default"
 mechanical = "light"
 routine = "light"
 retrieval = "light"
+
+[plot.slopmeister.gate]
+command = ["cargo", "test", "--locked", "--workspace"]
+timeout_s = 1800
+
+[plot.example-app.gate]
+command = ["docker", "compose", "-f", "docker/docker-compose.slot.yml", "config", "--no-interpolate", "--quiet"]
+timeout_s = 60

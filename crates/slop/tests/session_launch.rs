@@ -2,6 +2,8 @@ use std::{path::Path, process::Command};
 
 #[path = "session_launch/claims.rs"]
 mod claims;
+#[path = "session_launch/gates.rs"]
+mod gates;
 #[path = "session_launch/signing.rs"]
 mod signing;
 #[path = "session_launch/tiers.rs"]
@@ -29,27 +31,34 @@ base=Path(os.environ['PLOT_SESSION_STATE_DIR'])
 key=' '.join(sys.argv[1:3])
 with (base/'calls').open('a') as calls:
     print(key,file=calls)
-session='00000000-0000-4000-8000-000000000001'
+owner=os.getenv('TEST_OWNER')
+handle='term_proof' if owner else 'term_fixture'
+session='00000000-0000-4000-8000-00000000000'+('2' if owner else '1')
 row={}
 if key=='orchestration send':row={'messageId':'msg_test','requestId':'req_test'}
 if key=='bot list': row={'bots':[{'name':'sample','id':'sample-id'}]}
 if key=='bot chats':row={'bot':'sample','chats':[{'self':True,'id':'chat'}]}
 if key.startswith('orchestration run-'):
-    binding={'id':'run_fixture','objective':ws.name,'coordinator_handle':'term_fixture','legacy':0}
-    row={'run':None if key.endswith('current') else binding}
+    caller=sys.argv[sys.argv.index('--from')+1]
+    task=Path(owner).name if owner and caller=='term_fixture' else ws.name
+    run='run_abcdef12' if os.getenv('TEST_GROUP') and caller=='term_fixture' else caller.replace('term_', 'run_')
+    binding={'id':run,'objective':task,'coordinator_handle':caller,'legacy':0}
+    row={'run':None if key.endswith('current') and not (base/(task+'.run')).exists() else binding}
 if key=='repo list': row={'repos':[]}
 if key=='terminal list': row={'truncated':False,'terminals':[]}
 if key=='terminal list' and (base/'live').exists():
-    row['terminals']=[{'handle':'term_fixture','worktreePath':str(ws)}]
+    row['terminals']=[{'handle':handle,'worktreePath':str(ws)}]
+if key=='terminal list' and owner:
+    row['terminals'].append({'handle':'term_fixture','worktreePath':owner})
 if key=='terminal close':
     row={'close':{'handle':'term_fixture','ptyKilled':True}}
     (base/'live').unlink()
 if key=='terminal create':
-    row={'terminal':{'handle':'term_fixture'}}
+    row={'terminal':{'handle':handle}}
     if 'TEST_TOOL' in os.environ:
         (base/'live').touch()
         import subprocess
-        subprocess.run([base/(ws.name+'.command')],env=dict(os.environ,ORCA_TERMINAL_HANDLE='term_fixture'),check=True)
+        subprocess.run([base/(ws.name+'.command')],env=dict(os.environ,ORCA_TERMINAL_HANDLE=handle),check=True)
     f=Path(os.environ['CODEX_HOME'])/'sessions'/('rollout-'+session+'.jsonl')
     f.parent.mkdir(exist_ok=True)
     data=[{'type':'session_meta','payload':{'cwd':str(ws),'id':session}},

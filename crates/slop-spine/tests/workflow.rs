@@ -163,7 +163,7 @@ echo '{{"model":"{model}","effort":"high","passed":true,"score":8}}'"#
         let resolved: Resolved =
             serde_json::from_value(w.slop(&["spine", "resolve", "--plot", "code"])).unwrap();
         let digest = pin(&w.dir, &resolved).unwrap();
-        let launch = json!({"worktree":w.repo,"task":"demo","environment":"local","run":"worker","release":release,"spine_digest":digest,"commit":"allow","shipping":"allow","roots":["AGENTS.md"],"baseline":baseline,"ship_target":{"branch":"feature","remote":w.remote},"proof_runs":["proof"]});
+        let launch = json!({"worktree":w.repo,"task":"demo","environment":"local","run":"worker","release":release,"spine_digest":digest,"commit":"allow","shipping":"allow","roots":["AGENTS.md"],"baseline":baseline,"ship_target":{"branch":"feature","remote":w.remote}});
         state::save(&w.dir.join("state.json"), &launch).unwrap();
         fs::write(
             w.repo.join("demo-NOTES.md"),

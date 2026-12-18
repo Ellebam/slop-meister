@@ -236,7 +236,10 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
         .into_iter()
         .flatten()
     {
-        if hook.command.first().is_none_or(String::is_empty) || hook.timeout_s == 0 {
+        if hook.command.first().is_none_or(|s| s.trim().is_empty())
+            || hook.command.iter().any(|s| s.contains('\0'))
+            || hook.timeout_s == 0
+        {
             return Err("invalid hook command or timeout".into());
         }
     }

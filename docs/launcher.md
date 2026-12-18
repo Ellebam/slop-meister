@@ -36,6 +36,8 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 Use a disposable home for the [Rust launch and Git checks](launcher-native.md#rust-test-candidate). Keep Python for regular work.
 
+Rust workers with shipping permission need a reviewed gate before launch. Use the same launch arguments with `--preflight` to check the selected depth. A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
+
 ## Fixed delivery
 
 Startup prepares local inboxes and delivers the invoking checkout's configuration, fixed for the session's life unless the operator orders a [rule reload](launcher-recovery.md#reload-rules). A failed inbox setup adds a fixed notice to the end of the session's first prompt, and delivery confirmation accepts exactly that notice.
