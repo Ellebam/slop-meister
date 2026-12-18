@@ -51,16 +51,28 @@ fn squashed(s: &Session, v: &Verdict, tip: &str) -> Result<bool> {
 }
 
 pub(super) fn next_round(s: &Session, h: &History, old: &Verdict) -> Result<u32> {
-    let diff = key("diff", &s.settings.roles["support"].tool);
-    let reviewed = if matches!(old.mode.as_str(), "diff" | "end") {
-        Some(old)
-    } else {
-        h.active.get(&diff).or_else(|| h.rounds.get(&diff)?.last())
+    let latest = |mode: &str, role: &str| {
+        let k = key(mode, &s.settings.roles.get(role)?.tool);
+        h.active.get(&k).or_else(|| h.rounds.get(&k)?.last())
     };
+    let reviewed = match old.mode.as_str() {
+        "diff" | "end" => Some(old),
+        _ => latest("diff", "support"),
+    };
+    // A frozen diff has no commit until the operator commits it. Only a
+    // verified end review of that same candidate can supply the missing head.
+    let reviewed = reviewed.and_then(|v| {
+        if v.head.is_empty() && v.mode == "diff" && s.launch.commit == "deny" {
+            latest("end", "end_reviewer").filter(|end| end.subject == v.subject && end.at >= v.at)
+        } else {
+            Some(v)
+        }
+    });
     if let Some(v) = reviewed
         && v.at >= old.at
         && v.owner == old.owner
-        && ancestor(s, &old.head, &v.head)
+        && candidate::oid(&v.head)
+        && ((old.head.is_empty() && old.subject == v.subject) || ancestor(s, &old.head, &v.head))
         && !ancestor(s, &v.head, &v.default_tip)
         && let Some(tip) = default_tip(s)
         && (ancestor(s, &v.head, &tip) || squashed(s, v, &tip).unwrap_or(false))

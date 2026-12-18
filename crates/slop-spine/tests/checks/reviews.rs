@@ -22,6 +22,17 @@ echo '{{"model":"{model}","effort":"high","passed":true}}'"#
     let c = w.slop(&["candidate", "freeze"]);
     w.slop(&["spine", "gate"]);
     w.fails(DELIVER, "missing diff");
+    w.fails(
+        &[
+            "review",
+            "run",
+            "--mode",
+            "diff",
+            "--direction",
+            "codex-to-agy",
+        ],
+        "direction differs",
+    );
     let a = w.slop(&support);
     assert_eq!(a["tool"], "claude");
     assert_eq!(w.slop(DELIVER)["pushed"], true);
@@ -140,4 +151,11 @@ echo '{"model":"claude-opus-5-5","effort":"high","passed":true}'"#,
     let result = w.slop(END);
     assert_eq!(result["head"], head);
     assert_eq!(result["subject"], candidate["id"]);
+    w.git(&["update-ref", "refs/remotes/origin/main", &head]);
+    for mode in ["end", "diff"] {
+        assert_eq!(
+            w.slop(&["review", "replace", "--mode", mode])["next_round"],
+            1
+        );
+    }
 }
