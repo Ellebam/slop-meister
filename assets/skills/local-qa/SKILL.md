@@ -1,6 +1,6 @@
 ---
 name: local-qa
-description: "Does it work? Run the acceptance commands, drive the change as its user, break your own work, and run the gates only this machine can run. Spine step 5, after implement and before the diff review, proves a change actually works. Not for writing code and not for reviewing a diff."
+description: "Prove behavior, challenge it and run local gates before diff review."
 ---
 
 # Does it work?
@@ -36,6 +36,8 @@ A repo-created second factor for a seeded test account against a loopback-only l
 For changes with a visible UI, capture and verify phone (`390x844`) and desktop (`1440x900`) screenshots in the worktree's Git-ignored scratch directory (or add its exact path to Git `info/exclude`, and Git-free sessions use their own scratch directory, never the harness scratchpad). Publish a test page or screenshot page for the operator through Grove with the [Bloom](../bloom/SKILL.md) publisher, so it opens on the phone. Put a decision's evidence screenshots on its board question with `post --image` ([board formats](../board/formats.md#images)). Use a Mac Tailscale Serve link only after Grove failed, and say that no Grove link was verified. A live app server keeps its own route. For a Mac app window driven via the `desktop` skill, its no-copy rule wins: describe the viewed screenshot in text instead of saving it. For a design-referenced layout, compare each changed section and every expanded, collapsed and empty state against its matching reference crop and list remaining differences. For factual claims, verify every claim against its authoritative source (a missing or inaccessible source blocks proof).
 
 ### 3. The break-it pass
+
+Every review and break-it pass emits one `**Security Lens:**` line with file, line and severity, or a verified-clean declaration naming actual checks and evidence. Cover secrets and sensitive-data handling, untrusted inputs and trust-boundary validation, authentication, authorization and privilege boundaries, injection, unsafe evaluation and command execution, output encoding, logging and data exposure, filesystem and path safety including traversal and temporary-file permissions, process isolation and lifecycle safety, resource exhaustion, blocking and denial-of-service risks, dependency and supply-chain integrity, and safe execution of target code during review or testing. Keep sensitive logs redacted. Step 5 fixes its findings unless the approach changes.
 
 Three arms.
 

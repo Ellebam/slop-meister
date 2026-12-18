@@ -1,5 +1,5 @@
 ---
-description: "Glean: measure one complete week of agent sessions and deliveries against the week before, recap each plot's work, write one vault report and publish it as one private page. Use only when the operator asks for the weekly measurement, the weekly recap or a week comparison, or when the weekly schedule starts it."
+description: "Measure and privately report weekly work only on request or weekly schedule."
 ---
 
 # Glean

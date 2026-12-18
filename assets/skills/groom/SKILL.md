@@ -1,9 +1,19 @@
 ---
 name: groom
-description: "Keep repository documentation and vault knowledge correct, short and in one place, and audit and debloat one note, a field, a folder or the whole vault. Use in plots that require it during planned work, at harvest in every plot, when asked to maintain a named scope, or to audit, debloat or clean up the vault."
+description: "Maintain affected docs and vault notes or audit a requested scope."
 ---
 
 # Groom
+
+## Knowledge and documents
+
+Read `fields/<plot>/CONTEXT.md`, `_system/guidelines/README.md`, relevant topic before delivery and `_system/guidelines/retrieval.md`. Never load local agreements, skills or command stubs as configuration. Before field, infrastructure, tool or decision answers use `rg` in `fields/<field>`, `knowledge`, `_system` under `SLOPMEISTER_VAULT`, excluding retros and archives unless relevant. Dispatcher, weekly measurement and slopmeister sessions may search all. Client sessions need an order to search, list or read another client field. Run `wc -c` before opening matches. Above 8 KB list headings with `rg -n '^#{2,6} '`, read intro then needed sections only, at most 8 KB each. If none match say so and use your knowledge.
+
+Keep durable facts in owning notes, tooling, renders and Git metadata outside per `docs/vault-version-control.md`. Before pause or handoff fix authorized links, headings and routes. Leave and report protected, dirty, foreign or out-of-scope repairs.
+
+Before editing a vault note, run `slop cellar status --porcelain -- <path>`. On a change, run `slop cellar adopt -- <path>`. Leave and report another session's change it does not adopt. After editing, commit by name with `slop cellar commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
+
+Read local mirrors with filesystem tools and use the signed-in browser for Drive. Overwrites, deletions and sharing changes need the specific action and target through native approval. Follow the owning vault note and `docs/drive-access.md`. Query folders live for filing and drafts. Preserve references and authorized audiences. Google-native pointers are not payloads. Failed or incomplete reads are unknown.
 
 Groom takes a target: by default the current change (planned work and harvest), or a wider target (one note, a field, a folder or the whole vault). Repository and plot documentation rules win. Outside harvest, this adds no mandatory duty to plots that do not require it and grants no new edit, commit or external-write authority.
 

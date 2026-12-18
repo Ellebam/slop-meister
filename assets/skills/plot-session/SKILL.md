@@ -1,6 +1,6 @@
 ---
 name: plot-session
-description: Launch a declared plot with fixed Slopmeister-owned configuration in a worktree or a directory session with vault access, then deliver the kickoff and start Claude Code or Codex in an Orca terminal.
+description: "Launch, manage or recover a declared plot session with fixed configuration."
 ---
 
 # Plot Session

@@ -1,18 +1,14 @@
 ---
-description: "Allocate an isolated worktree with its declared ports and resources, then launch. Follow the dispatcher worker-command rule for fresh workers and use a slot when a task needs the project stack."
+description: "Allocate, inspect or release an isolated worktree and stack."
 ---
 
 # Slot
 
-A slot owns one worktree, its deterministic port set and any declared Compose project and data directory. Its resources are named `<plot>-slot<N>`. The declaration is `plots/<plot>/plot.toml`. The worker receives its allocation in `.slot.env`. `docs/slots.md` in the invoking Slopmeister checkout owns the schema and recovery contract. Slots live under `<repo>/.worktrees/`, never in the main checkout. One task per slot, one slot per session. The independent diff check borrows that same slot under an exclusive lease, with disposable data reset before testing and on return. The worker must wait until restoration releases the lease.
+One worktree, task and slot per session under `<repo>/.worktrees/`. See `plots/<plot>/plot.toml`, `.slot.env` and `docs/slots.md`. Independent check borrows the same slot exclusively, resets disposable data before and after and restores before worker resumes.
 
 ## Select the route
 
-Follow [Choose the worker command](../plot-session/dispatcher.md#choose-the-worker-command). A directly launched freeform task needs a slot when it uses the project stack. A freeform task that runs nothing may use the plain launcher. A declaration with `none = true` uses the plain launcher.
-
-Use the [launcher naming rule](../plot-session/SKILL.md) and the full `<plot>-` prefix for new sessions. Recover and release existing slots by their saved names.
-
-For remote allocation, add `--host <alias>` to `slop slot up`, quote paths and run status and release on the owning host. Follow `docs/remote-dispatch.md` under the invoking checkout.
+Follow [dispatcher](../plot-session/dispatcher.md#choose-the-worker-command). Use a slot for freeform stack work unless declared none. Inactive freeform may launch plain. Prefix new names per launcher, retain saved names for recovery and release. Remote allocation adds `--host <alias>` and quoted paths per `docs/remote-dispatch.md`. Check and release on owner host.
 
 ## Check the work before acting
 

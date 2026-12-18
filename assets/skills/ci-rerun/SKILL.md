@@ -1,18 +1,12 @@
 ---
-description: "Retry initially failed CI jobs once for the session's task branch or exact own merge, then report their result and record each flaky test."
+description: "Retry initial failed CI jobs once on task branch or exact own merge."
 ---
 
 # CI rerun
 
-Use the fixed command for a suspected transient CI failure. It supports GitHub Actions, GitLab CI and Azure DevOps Pipelines. It finds the provider from the saved repository remote and uses its existing authenticated client, `gh`, `glab` or `az` with the azure-devops extension. Missing clients or access stop the command. Do not install tools or change authentication without the operator's order.
+For suspected transient failures run `slop ci rerun --run <run-id>` with numeric ID. Use saved configuration, identity, remote and existing authenticated gh, glab or az with azure-devops. Stop on missing client or access. No install or authentication changes without order.
 
-```
-slop ci rerun --run <run-id>
-```
-
-The numeric run ID identifies an existing pipeline run. The command verifies its fixed configuration and saved task identity before provider access. It refuses another repository or task branch. It never starts a pipeline, cancels a run or changes settings. It permits one retry of initial failures and reports another failure as real. Do not repeat a refused or uncertain write.
-
-The command prints the run link, requested jobs, final restarted jobs and their results. For a real CI failure, read the job's leading `FAIL` block, `::error` annotations and step summary before downloading full job logs. If CI exceeds the 90-second deadline, use the printed read-only status command to obtain the final result. Then run the fixed command once more with `--status` after the run ID. That path reads the result and writes nothing. Do not invoke the command without `--status` again.
+Refuse another repository or task branch. Retry initial failures once only. No dispatch, cancel, settings change or repeat of refused or uncertain writes. Report run link, requested and actual jobs and results. After 90 seconds use printed read-only status then repeat only with `--status`. Treat repeat failures as real. Read leading FAIL, annotations and summary before logs.
 
 ## Flaky tests
 

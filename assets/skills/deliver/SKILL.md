@@ -1,16 +1,16 @@
 ---
-description: "Deliver: commit, push, and open or update the PR. Idempotent. Shipping requires saved permission. Not the merge."
+description: "Commit, push and sync one PR per branch under saved permissions. Never merge."
 ---
 
 # Deliver
 
-The branch-shipping part of the spine. Commit, push, open or update the pull request. Idempotent, running it twice never creates a duplicate PR or a duplicate commit.
+Deliver once per branch. Repeat without duplicate commits or PRs.
 
 Read the fixed session permissions. Commit and shipping allow grant standing authority for ordinary commit, push and PR create/update through the fixed helper on the saved owned repository and current non-default task branch after proof. The helper refuses main and the default branch. An operator order can authorize an exact commit when commit permission is denied. A saved shipping denial blocks the helper even with that order. Stop and hand off without pushing. If the client asks for approval, follow that request. Approval changes no saved permission. Directory sessions cannot ship. Merge remains an operator gate.
 
-Commands here are the GitHub instantiation through `gh`. On another forge the helper only pushes, see step 3, and the project supplies its change request equivalents through its plot, the principles, one open change request per branch, an honest review line, reported mergeability, do not change.
+Use GitHub via `gh`. Other forges use push-only and the plot’s change request route. Keep one open request per branch, an honest review line and reported mergeability.
 
-The input is optionally a commit-message hint or PR context, otherwise infer from the changes.
+Use supplied message or PR hints, else infer from the changes.
 
 ## Process
 

@@ -1,6 +1,6 @@
 ---
 name: cross-tool-review
-description: Check a plan, guided diff or final candidate with the pinned reviewer. Verify and prune the findings.
+description: "Check plans, guided diffs or final candidates with pinned reviewers. Verify findings."
 ---
 
 # Cross-tool review
@@ -9,7 +9,7 @@ Support reviews each new spine plan at step 3 (unchanged follow-ups follow `exec
 
 Support, the independent tester and the Reviewer each prove the change in the real implementation (including any declared end-to-end environment, from a clean checkout of the frozen head before the push question) and add at least one input or flow of their own beyond the worker's guide. For changes with a visible UI, capture and verify phone (`390x844`) and desktop (`1440x900`) screenshots (for `desktop`-skill windows, keep its no-copy rule and describe the viewed screenshot in text).
 
-Reviews stay short and end: check real gaps and bugs affecting acceptance, users or data. Minor style points and unlikely edge cases never start another fix round, and reviewing a fix checks only that fix. Fix tool-catchable defects by adding that tool check instead of rule text.
+Review doubtful changes as executable. Severity never depends on round count. Check reachable gaps affecting acceptance, users or data. Style and unlikely cases never trigger a new round. Review fixes alone. Prefer automated checks for detectable defects.
 
 ## Result boundary
 

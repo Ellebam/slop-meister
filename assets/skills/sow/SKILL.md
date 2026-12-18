@@ -1,23 +1,23 @@
 ---
-description: "Sow: read the ticket and the code, set the scope, draft the plan and send the operator one message. Spine steps 1 and 2, before any source change."
+description: "Plan spine steps 1 and 2 before edits. Ask once about scope, proof and decisions."
 effort: high
 ---
 
 # Sow
 
-Steps 1 and 2 of the spine. For a follow-up, check the reuse rule in `execute-plan` before asking for another plan answer. Writes only to `<workspace folder>-NOTES.md` and creates the branch if none exists, except Bloom artifacts under the operator's explicit request. No source changes.
+Check `execute-plan` reuse for follow-ups. Only write `<workspace folder>-NOTES.md`, create a missing branch and make explicitly requested Bloom artifacts. No source changes.
 
 ## Read
 
 1. The ticket with its linked issues and pull requests, from the project's tracker or the operator's prose. The live ticket is read-only. Before starting new implementation, search all branches and their history, pull request titles and bodies in every state, and worktree lists and contents for this ticket. A branch-name check is not enough. Prior or competing work stops new implementation until ownership and continuation are resolved through the existing decision route. The current already-ordered workspace alone is not competing work. Keep an existing operator decision to resume it.
 2. The code the change lands on, what calls it and its history. Search semantic consumers as well as imports, including bare directory names in copy lists, fixtures and commands. For a shared replacement, name the existing capabilities and consumers it must preserve, and include their affected files in scope before approval. For a bug, find where actual diverges from expected. Also reproduce the reported failure with a read-only command against the real state it failed on, not only a scratch copy, and plan that same command as an acceptance check of the fix. If that needs a live-environment probe or another action reserved for operator intent, do not run it, request it in the one message and write `not reproduced live` in the plan. For a feature or operational task, trace the existing path to the requested result before proposing a new integration, credential or service. Find the extension point and the pattern next to it. When the change touches CI, build, packaging, release or test-harness behavior, check the files and actions that wire it in, including CI workflows, ignore files, shared fixtures, release scripts and slot-service actions. List affected files in `## Scope` up front and needed slot-service actions in `## Plan`, or name each as out of scope with the reason. Do not audit the repository, anything outside the change gets one line.
-3. The context documents this plot names for the area, and any binding design artifacts for a surface you change. If none covers the surface, say the work is a gap-fill.
+3. Read the plot’s context and binding designs. Identify uncovered surfaces as gaps.
 
 When the plot requires `groom`, use its read-only discovery to name affected repository documents and vault notes. Include their paths in `## Scope`. Under `## Plan`, list each document with one action, update, cut, merge or move. If none is affected, write `none` with a one-line reason.
 
 ## Design
 
-For every spine, including a single repository, trace the user result from its entry point through each layer and repository to the visible outcome. Mark what already works and what is missing. Make step 1 a tracer bullet that carries the smallest deliverable through its real path, with its own acceptance command and visible expected result. Run the deliverable itself. A working test harness is setup, not the tracer. When the user result exists only in continuous integration (CI), the pull request CI run is the tracer. Name the authority and access that run needs. Do not substitute a local harness or dry run. Later steps widen the working path. Do not invent layers or plan speculative edge cases before that first feedback.
+Trace the visible outcome through each layer and repository, marking working and missing parts. Start with the smallest deliverable on the real path. Give its acceptance command and expected result. Run it before widening. Harness setup and dry runs cannot prove it. For CI-only results the tracer is PR CI. Name required authority and access. Avoid speculative layers and edge cases.
 
 Do not split a task on your own or impose a fixed size limit. If a ticket looks large and the operator has not already decided, ask briefly in the opening `Your call` whether to run it as one task or split it into smaller testable gates and pull requests, noting separate file slices where helpful.
 
