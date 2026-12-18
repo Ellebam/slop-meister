@@ -263,3 +263,46 @@ fn invalid_receipt_does_not_count_as_successful_workspace_check() {
     w.fails(DELIVER, "foreign workspace receipt");
     w.absent();
 }
+
+#[test]
+fn evidence_survives_overflow_and_replay() {
+    let w = World::new("");
+    let rows = vec!["checked"; 8];
+    let mut report = json!({"model":"gpt-6.2-sol","effort":"high","passed":true,
+        "scenarios":rows,"findings":rows,"guide_findings":rows,"reasons":rows,"raw":"hidden"});
+    for key in ["scenarios", "guide_findings", "findings", "reasons"] {
+        let list = report[key].as_array_mut().unwrap();
+        list.push(json!("ninth"));
+        list.push(json!(r#"quoted " "#.repeat(5000)));
+        list.push(json!(format!("{} password=hidden", "fine ".repeat(150))));
+    }
+    let tool = w.home.join("bin/codex");
+    let emit = |v: &Value| {
+        fs::write(w.home.join("reply"), v.to_string()).unwrap();
+        script(&tool, r#"cat >/dev/null; cat "$HOME/reply""#);
+    };
+    emit(&report);
+    let pass = w.slop(PLAN);
+    assert_eq!(pass["code"], 0);
+    for key in ["scenarios", "guide_findings", "findings", "reasons"] {
+        assert_eq!(pass[key][8], "ninth");
+        assert_eq!(pass[key][9], "[REDACTED]");
+        assert_eq!(pass["omitted"][key], 1);
+    }
+    assert_eq!(pass["incomplete_evidence"], true);
+    script(&tool, "exit 1");
+    assert_eq!(w.slop(PLAN), pass);
+    w.slop(REPLACE);
+    report["passed"] = json!(false);
+    report["scenarios"][8] = json!({"id":"ninth failure","status":"failed"});
+    emit(&report);
+    w.fails(PLAN, "ninth failure");
+    script(&tool, "exit 1");
+    w.fails(PLAN, "ninth failure");
+    let history = fs::read_to_string(w.dir.join("reviews.json")).unwrap();
+    assert!(!history.contains("hidden"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&history).unwrap()["rounds"]["plan"][0],
+        pass
+    );
+}

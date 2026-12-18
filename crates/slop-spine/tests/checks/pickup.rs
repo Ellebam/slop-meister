@@ -24,36 +24,85 @@ fn capped() -> World {
 }
 
 fn pickup(w: &World, run: &str, choice: usize, operations: &[&str]) -> Output {
-    drive(w, run, choice, operations, "", &w.repo, 37)
+    drive(w, (run, choice), operations, "", &w.repo, 37, "plan")
+}
+
+fn grant(w: &World, mode: &str, number: u64) {
+    let output = drive(
+        w,
+        (RUN, 1),
+        &["read", "take", "take"],
+        "",
+        &w.repo,
+        number,
+        mode,
+    );
+    let reply: Value = serde_json::from_str(&ok(output)).unwrap();
+    assert_eq!(reply["result"]["acknowledged"], true);
 }
 
 fn drive(
     w: &World,
-    run: &str,
-    choice: usize,
+    answer: (&str, usize),
     operations: &[&str],
     note: &str,
     cwd: &Path,
     number: u64,
+    mode: &str,
 ) -> Output {
+    let (run, choice) = answer;
+    let held = w.home.join("held");
+    let status = if operations == ["read"] {
+        json!({"question":{"title":"Unbound","context":""}})
+    } else if held.exists() {
+        state::load(&held).unwrap()
+    } else {
+        w.slop(&["review", "replace", "--mode", mode, "--status"])
+    };
+    let mut question = status["question"].clone();
+    if operations == ["wrong-role"] {
+        question["context"] = question["context"]
+            .as_str()
+            .unwrap()
+            .replace("as support", "as end_reviewer")
+            .into();
+    }
     // Keep the socket below the platform path limit even in a deeply nested checkout.
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let dir = root.path().join("slopmeister/board");
     fs::create_dir_all(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let listener = UnixListener::bind(dir.join("agent.sock")).unwrap();
+    let once = !operations.contains(&"remove") && operations != ["ordinary"];
     std::thread::scope(|scope| {
         scope.spawn(move || {
             for op in operations {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut line = String::new();
                 BufReader::new(&stream).read_line(&mut line).unwrap();
+                if line.is_empty() { return; }
                 let req: Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(req["run"], run);
-                assert_eq!(req["op"], *op);
+                let operation = match *op {
+                    "ordinary" | "wrong-role" => "read",
+                    "lost-ack" => "take",
+                    other => other,
+                };
+                assert_eq!(req["op"], operation);
                 let options = ["One more review round", "Abandon this attempt and restart the task"];
-                let reply = json!({"number":number,"state":"answered","title":"Review","options":options,
+                let mut reply = json!({"number":number,"state":"answered","title":question["title"],"context":question["context"],"options":options,
                     "answer":{"choice":choice,"option":options[choice-1],"note":note,"source":"local"}});
+                if held.exists() { reply["answer"]["taken_at"] = status["previous"]["at"].clone(); }
+                if operation == "take" && choice == 1 && note.is_empty() {
+                    if let Some(read) = req["expect"].get("review") {
+                        assert_eq!(read, &reply);
+                    }
+                    reply["answer"]["taken_at"] = status["previous"]["at"].clone();
+                    if let Some(ack) = req["expect"].get("review_ack") {
+                        assert_eq!(ack, &reply);
+                        if *op == "lost-ack" { state::save(&held, &status).unwrap(); return; }
+                    }
+                }
                 if *op == "remove" {
                     writeln!(stream, "{}", json!({"removed":if run.starts_with("bot:") {37} else {38}})).unwrap();
                 } else {
@@ -62,7 +111,7 @@ fn drive(
             }
         });
         let mut cmd = w.cmd(binary());
-        if !operations.contains(&"remove") {
+        if once {
             cmd.args(["--json", "board", "pickup", "--once"]);
         } else {
             cmd.args(["--json", "board", "pickup"]);
@@ -89,11 +138,33 @@ fn drive(
 #[test]
 fn review_replay_and_pickup_are_scoped() {
     let w = capped();
+    let file = w.dir.join("reviews.json");
+    let before = fs::read(&file).unwrap();
+    let status = w.slop(&["review", "replace", "--mode", "plan", "--status"]);
+    assert_eq!(status["next_round"], 3);
+    assert_eq!(status["role"], "support");
+    assert_eq!(status["current"], true);
+    assert!(
+        status["question"]["context"]
+            .as_str()
+            .unwrap()
+            .contains(status["subject"].as_str().unwrap())
+    );
+    assert_eq!(fs::read(file).unwrap(), before);
     let mut args = REPLACE.to_vec();
     args.extend(["--board-answer", "37"]);
     w.fails(&args, "pickup-37");
     let path = w.dir.join("pickup-37.json");
-    ok(pickup(&w, RUN, 1, &["read", "take"]));
+    fs::create_dir(&path).unwrap();
+    let failed = pickup(&w, RUN, 1, &["read", "take"]);
+    assert!(String::from_utf8_lossy(&failed.stdout).contains("cannot save"));
+    fs::remove_dir(&path).unwrap();
+    let saved = ok(pickup(&w, RUN, 1, &["read", "take", "lost-ack"]));
+    let lost: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(lost["result"]["acknowledged"], false);
+    let original = fs::read(&path).unwrap();
+    ok(pickup(&w, RUN, 1, &["read", "take", "lost-ack"]));
+    assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
@@ -109,6 +180,8 @@ fn review_replay_and_pickup_are_scoped() {
         ("task", json!("other")),
         ("round", json!(4)),
         ("mode", json!("diff")),
+        ("subject", json!("different")),
+        ("target", json!("another")),
         ("owner", json!("another session")),
         ("at", json!(1)),
         ("at", json!(i64::MAX)),
@@ -122,6 +195,7 @@ fn review_replay_and_pickup_are_scoped() {
     w.fails(&args, "invalid pickup-37");
     state::save(&path, &receipt).unwrap();
     assert_eq!(w.slop(&args)["next_round"], 3);
+    grant(&w, "plan", 37);
     w.fails(&args, "already used");
     assert_eq!(w.slop(PLAN)["round"], 3);
     w.fails(&args, "already used");
@@ -138,16 +212,19 @@ fn refusal_does_not_authorize_or_take_an_unusable_answer() {
         assert!(reply["error"].as_str().unwrap().contains(why), "{reply}");
     };
     ok(pickup(&w, RUN, 2, &["read", "take"]));
-    let unconfirmed = pickup(&w, RUN, 1, &["read", "remove"]);
+    let unconfirmed = pickup(&w, RUN, 1, &["ordinary"]);
     assert_eq!(unconfirmed.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&unconfirmed.stderr).contains("removal was not confirmed"));
+    assert!(String::from_utf8_lossy(&unconfirmed.stdout).contains("--once"));
     refused("run_123456", "foreign");
+    refused(RUN, "target differs");
+    let wrong = pickup(&w, RUN, 1, &["wrong-role"]);
+    assert!(String::from_utf8_lossy(&wrong.stdout).contains("target differs"));
     let guard = slop_core::api::lock::Lock::acquire(&w.dir.join("spine.guard")).unwrap();
     refused(RUN, "busy");
     drop(guard);
     let subdir = w.repo.join("src");
     fs::create_dir(&subdir).unwrap();
-    let sub = drive(&w, RUN, 1, &["read"], "", &subdir, 37);
+    let sub = drive(&w, (RUN, 1), &["read"], "", &subdir, 37, "plan");
     assert!(String::from_utf8_lossy(&sub.stdout).contains("workspace root"));
     assert!(!w.dir.join("pickup-37.json").exists());
 }
@@ -156,28 +233,35 @@ fn refusal_does_not_authorize_or_take_an_unusable_answer() {
 fn notes_and_manager_answers_stay_readable_without_a_grant() {
     let w = capped();
     let note = "Only recheck the retry path";
-    let out = ok(drive(&w, RUN, 1, &["read", "take"], note, &w.repo, 37));
+    let out = ok(drive(
+        &w,
+        (RUN, 1),
+        &["read", "take"],
+        note,
+        &w.repo,
+        37,
+        "plan",
+    ));
     assert!(out.contains(note));
     let out = ok(drive(
         &w,
-        "bot:Lead",
-        1,
+        ("bot:Lead", 1),
         &["read", "remove"],
         "",
         &w.home,
         37,
+        "plan",
     ));
     assert!(out.contains("One more review round"));
     assert!(!w.dir.join("pickup-37.json").exists());
 }
 
 #[test]
-fn a_current_passing_plan_does_not_claim_a_diff_pickup() {
+fn capped_diff_and_changed_plan_get_distinct_rounds() {
     let w = capped();
     w.slop(&["candidate", "freeze"]);
     w.slop(DIFF);
-    let refused = pickup(&w, RUN, 1, &["read"]);
-    assert!(String::from_utf8_lossy(&refused.stdout).contains("no capped review"));
+    assert!(w.slop(&["review", "replace", "--mode", "diff", "--status"])["question"].is_null());
     w.slop(&["review", "replace", "--mode", "diff"]);
     script(
         &w.home.join("bin/codex"),
@@ -185,23 +269,26 @@ fn a_current_passing_plan_does_not_claim_a_diff_pickup() {
     );
     w.fails(DIFF, "failed diff");
     let notes = w.repo.join("demo-NOTES.md");
-    let original = fs::read(&notes).unwrap();
+
     fs::write(&notes, "# Demo\n## Plan\nChanged\n").unwrap();
-    let refused = pickup(&w, RUN, 1, &["read"]);
-    assert!(String::from_utf8_lossy(&refused.stdout).contains("ambiguous"));
-    fs::write(notes, original).unwrap();
-    ok(pickup(&w, RUN, 1, &["read", "take"]));
-    assert_eq!(
-        w.slop(&[
-            "review",
-            "replace",
-            "--mode",
-            "diff",
-            "--board-answer",
-            "37"
-        ])["next_round"],
-        3
-    );
+    grant(&w, "diff", 37);
+    grant(&w, "plan", 38);
+    let mut replace = [
+        "review",
+        "replace",
+        "--mode",
+        "diff",
+        "--board-answer",
+        "38",
+    ];
+    w.fails(&replace, "foreign board");
+    replace[3] = "plan";
+    assert_eq!(w.slop(&replace)["next_round"], 3);
+    replace[3] = "diff";
+    replace[5] = "37";
+    assert_eq!(w.slop(&replace)["next_round"], 3);
+    fs::write(&notes, "# Demo\n## Plan\nChanged again\n").unwrap();
+    w.fails(PLAN, "not authorized");
 }
 
 #[test]
@@ -217,12 +304,23 @@ fn separate_board_pickups_for_fix_and_end() {
     let mut args = vec!["review", "replace", "--mode", "diff"];
     let path = w.dir.join("state.json");
     let mut launch: Value = state::load(&path).unwrap();
+    launch["manager_run"] = json!("bot:Lead");
+    state::save(&path, &launch).unwrap();
+    let manager =
+        |mode: &str| w.slop(&["review", "replace", "--mode", mode, "--status"])["manager"].clone();
+    assert_eq!(manager("diff")["route"], "bot:Lead");
+    assert!(
+        manager("diff")["reply"]
+            .as_str()
+            .unwrap()
+            .starts_with("Approve diff round 2 ")
+    );
     launch["manager_run"] = json!("");
     state::save(&path, &launch).unwrap();
     w.fails(&args, "no manager, use --board-answer");
     args.extend(["--manager-answer", "chat"]);
     w.fails(&args, "manager");
-    ok(pickup(&w, RUN, 1, &["read", "take"]));
+    grant(&w, "diff", 37);
     args[4] = "--board-answer";
     args[5] = "37";
     args[3] = "end";
@@ -233,7 +331,7 @@ fn separate_board_pickups_for_fix_and_end() {
     args[3] = "end";
     w.fails(&args, "already used");
     w.fails(&args[..4], "round limit");
-    ok(drive(&w, RUN, 1, &["read", "take"], "", &w.repo, 38));
+    grant(&w, "end", 38);
     args[5] = "38";
     assert_eq!(w.slop(&args)["next_round"], 2);
     assert_eq!(w.slop(&end)["round"], 2);
@@ -264,7 +362,7 @@ fn end_pickup_after_operator_commit() {
             w.slop(&end);
         }
         w.fails(&args, "round limit");
-        ok(pickup(&w, RUN, 1, &["read", "take"]));
+        grant(&w, "end", 37);
         args.extend(["--board-answer", "37"]);
         assert_eq!(w.slop(&args)["next_round"], cap + 1);
         assert_eq!(w.slop(&end)["head"], head);

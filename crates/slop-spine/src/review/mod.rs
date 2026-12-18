@@ -20,6 +20,7 @@ pub const COMMANDS: &[Command] = &[
         path: &["review", "replace"],
         flags: &[
             ("mode", 1),
+            ("status", 0),
             ("board-answer", 1),
             ("manager-answer", 1),
             ("cwd", 1),
@@ -55,7 +56,7 @@ pub struct Verdict {
     pub default_tip: String,
     pub mode: String,
     pub owner: String,
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "evidence::replay")]
     evidence: evidence::Evidence,
 }
 impl Verdict {
@@ -143,6 +144,12 @@ fn replace(
 ) -> Result<serde_json::Value> {
     let answer = arg(args, "board-answer");
     let chat = arg(args, "manager-answer");
+    if args.get_flag("status") {
+        if answer.is_some() || chat.is_some() {
+            return Err("--status only inspects the review, omit approval flags".into());
+        }
+        return pickup::status(s, &h, mode, k);
+    }
     if answer.is_some() && chat.is_some() {
         return Err("supply one approval".into());
     }
@@ -177,11 +184,7 @@ fn replace(
     Ok(serde_json::json!({"next_round":next}))
 }
 fn matching<'a>(s: &Session, h: &'a History, mode: &str, id: &str) -> Result<&'a Verdict> {
-    let role = if mode == "end" {
-        "end_reviewer"
-    } else {
-        "support"
-    };
+    let role = role(s, mode)?;
     let tool = &s.settings.roles.get(role).ok_or("review disabled")?.tool;
     let v = h
         .active
@@ -210,15 +213,19 @@ pub fn require_plan(s: &Session) -> Result<()> {
     require(s, "plan", &subject(s, "plan")?)
 }
 
-pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serde_json::Value> {
-    let mode = arg(args, "mode").ok_or("missing review mode")?;
-    let role = match mode {
+fn role(s: &Session, mode: &str) -> Result<&'static str> {
+    Ok(match mode {
         "end" => "end_reviewer",
         "diff" if s.settings.end_review == "disabled" => return Err("review disabled".into()),
         "diff" | "plan" => "support",
         "security" if s.settings.profile.security == "high" => "support",
         _ => return Err("review mode unavailable for this profile".into()),
-    };
+    })
+}
+
+pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serde_json::Value> {
+    let mode = arg(args, "mode").ok_or("missing review mode")?;
+    let role = role(s, mode)?;
     let choice = s.settings.roles.get(role).ok_or("end reviewer disabled")?;
     let tool = &choice.tool;
     if let Some(direction) = arg(args, "direction")
@@ -241,14 +248,10 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         return matching(s, &h, mode, &id)?.output();
     }
     let round = h.next.remove(&k).unwrap_or(1);
-    if round > cap(s, mode)
-        && !h
-            .exceptions
-            .values()
-            .any(|e| e.round == round && e.mode == mode && e.belongs_to(s))
-    {
+    if round > cap(s, mode) && !pickup::authorized(s, &h, &k, round)? {
         return Err("round not authorized".into());
     }
+    let budget = evidence::available(&h)?;
     let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
     let mut prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
         (Some(path), None) => read(Path::new(path), false)?,
@@ -321,7 +324,7 @@ pub fn run(s: &Session, args: &clap::ArgMatches, replacing: bool) -> Result<serd
         default_tip,
         mode: mode.into(),
         owner: s.binding(),
-        evidence: observed.evidence,
+        evidence: observed.evidence.fit(budget),
     };
     h.active.insert(k, v.clone());
     s.save("reviews.json", &h)?;
