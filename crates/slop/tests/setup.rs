@@ -1,3 +1,6 @@
+#[path = "install/binary.rs"]
+mod binary;
+
 use slop_core::api::{paths::Paths, release::Digest};
 use slop_testkit::api::Sandbox;
 use std::{fs, path::Path, process::Command};
@@ -9,7 +12,8 @@ fn run(scenario: &str) -> Sandbox {
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
-        .args(["-c", scenario, binary])
+        .args(["-c", scenario])
+        .arg(binary::slop(&sandbox))
         .arg(sandbox.home())
         .output()
         .unwrap();

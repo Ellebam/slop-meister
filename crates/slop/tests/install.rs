@@ -1,3 +1,6 @@
+#[path = "install/binary.rs"]
+mod binary;
+
 use slop_testkit::api::Sandbox;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
@@ -10,7 +13,7 @@ fn put(home: &Path, name: &str, data: &[u8]) {
 
 fn install(sandbox: &Sandbox, args: &[&str]) -> String {
     let output = sandbox
-        .command(env!("CARGO_BIN_EXE_slop"))
+        .command(binary::slop(sandbox))
         .arg("install")
         .args(args)
         .output()
@@ -82,7 +85,7 @@ fn undo_creations_moves_and_retirements_without_the_render() {
 
 fn refuse(sandbox: &Sandbox, args: &[&str], reason: &str) {
     let output = sandbox
-        .command(env!("CARGO_BIN_EXE_slop"))
+        .command(binary::slop(sandbox))
         .arg("install")
         .args(args)
         .output()

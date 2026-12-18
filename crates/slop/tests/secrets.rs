@@ -1,3 +1,6 @@
+#[path = "install/binary.rs"]
+mod binary;
+
 use std::{fs, process::Command};
 
 #[test]
@@ -127,8 +130,8 @@ tool="agy"
 model="default"
 job="job.md"
 "#;
-    let slop = env!("CARGO_BIN_EXE_slop");
-    symlink(slop, home.join("alias/op")).unwrap();
+    let slop = binary::slop(&sandbox);
+    symlink(&slop, home.join("alias/op")).unwrap();
     put(
         tier.join("tiers.json"),
         r#"{"tier-one":[{"name":"Sample"}],"tier-two":[{"name":"Other"}]}"#,
@@ -187,7 +190,7 @@ printf '%s' "$LOOKUP"
             0o600,
         );
         put(manifest.clone(), &roster.replace("agy", tool), 0o600);
-        let out = sandbox.command(slop).arg("install").output().unwrap();
+        let out = sandbox.command(&slop).arg("install").output().unwrap();
         assert!(out.status.success(), "{out:?}");
         let result = run(&lookup);
         assert!(result.status.success(), "{result:?}");
@@ -221,7 +224,7 @@ printf '%s' "$LOOKUP"
         assert!(!bot.join("contact").exists());
     }
     fs::write(manifest, roster.replace("test", "other")).unwrap();
-    let out = sandbox.command(slop).arg("install").output().unwrap();
+    let out = sandbox.command(&slop).arg("install").output().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&run(&lookup).stderr).contains("unverified"));
     assert!(!bot.join("contact").exists());

@@ -100,7 +100,7 @@ job="job.md"
 }
 
 fn cli(s: &Sandbox) -> Command {
-    let mut cmd = s.command(env!("CARGO_BIN_EXE_slop"));
+    let mut cmd = s.command(binary::slop(s));
     cmd.current_dir(s.home().join(BOT))
         .env("ORCA_AGENT_SESSION_ID", "chat")
         .arg("action");
@@ -289,7 +289,9 @@ esac
             .arg("--ro-bind")
             .arg(h.join("transport"))
             .arg("/usr/bin/curl")
-            .args(["--ro-bind", env!("CARGO_BIN_EXE_slop"), "/slop", "--chdir"])
+            .arg("--ro-bind")
+            .arg(binary::slop(s))
+            .args(["/slop", "--chdir"])
             .arg(h.join(BOT))
             .args(["--", "/slop", "action"])
             .args(args)
