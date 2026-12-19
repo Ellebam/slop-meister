@@ -84,21 +84,26 @@ fn history_row(home: &Path, vault: &Path, mac: bool) -> String {
         if !slop_core::api::validate::is_slug(&name, 32) {
             return "vault-history: problem, check local alias".into();
         }
-        let documents = match config.get("paths.documents").and_then(|v| v.as_str()) {
-            Some(folder) => PathBuf::from(folder),
-            None => {
-                let Ok(mut root) = vault.canonicalize() else {
-                    return "vault-history: problem, check vault link".into();
-                };
-                if !root.pop() {
-                    return "vault-history: problem, check vault link".into();
-                }
-                root
-            }
+        let Ok(root) = vault.canonicalize() else {
+            return "vault-history: problem, check vault link".into();
+        };
+        let Some(documents) = config
+            .get("paths.documents")
+            .and_then(|v| v.as_str())
+            .map(Path::new)
+            .or_else(|| root.parent())
+        else {
+            return "vault-history: problem, check vault link".into();
         };
         let backups = documents.join("Backups");
         let bundle = backups.join(format!("vault-history-{name}.bundle"));
-        if backups.is_symlink() || bundle.is_symlink() {
+        // Cellar refuses to refresh bundles inside the tree it backs up.
+        if backups.is_symlink()
+            || bundle.is_symlink()
+            || !backups
+                .canonicalize()
+                .is_ok_and(|dir| !dir.starts_with(&root))
+        {
             return "vault-history: problem, check backup path".into();
         }
         bundle
@@ -330,6 +335,14 @@ fn linked_vault_history() {
     fs::create_dir_all(home.join("elsewhere/Backups")).unwrap();
     fs::write(home.join("elsewhere").join(name), "current").unwrap();
     assert_eq!(check(), "vault-history: ok");
+    fs::create_dir(root.join("Backups")).unwrap();
+    fs::write(root.join(name), "current").unwrap();
+    for folder in ["drive/notes", "vault"] {
+        fs::write(&config, format!("paths.documents = '~/{folder}'\n")).unwrap();
+        assert!(check().contains("problem"));
+    }
+    fs::remove_file(root.join(name)).unwrap();
+    fs::remove_dir(root.join("Backups")).unwrap();
     fs::write(&config, "cellar.alias = '../unsafe'\n").unwrap();
     assert!(check().contains("alias"));
     fs::remove_file(config).unwrap();
