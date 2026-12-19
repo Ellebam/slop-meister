@@ -275,6 +275,32 @@ pub(crate) fn private_dir(guided: bool) -> Result<tempfile::TempDir> {
 
 const CHANGED: &str = "review subject changed";
 
+// A fresh checkout can link to files under a generated directory. There
+// must be no existing entry there that could redirect the remaining path.
+fn missing_output(root: &Path, mut parent: &Path, link: &Path) -> bool {
+    use std::path::Component::{Normal, ParentDir};
+    let mut parts = link.components().peekable();
+    while parts.next_if_eq(&ParentDir).is_some() {
+        if parent == root {
+            return false;
+        }
+        let Some(up) = parent.parent() else {
+            return false;
+        };
+        parent = up;
+    }
+    let Some(Normal(dir)) = parts.next() else {
+        return false;
+    };
+    parent == root
+        && parts.peek().is_some()
+        && parts.all(|part| matches!(part, Normal(_)))
+        && root
+            .join(dir)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 // Compare actual bytes, including line endings that Git attributes can normalize.
 fn raw_file(root: &Path, name: &str) -> Result<(u32, String)> {
     use slop_core::api::release::Digest;
@@ -287,18 +313,20 @@ fn raw_file(root: &Path, name: &str) -> Result<(u32, String)> {
     let meta = path.symlink_metadata().map_err(|_| CHANGED)?;
     let hash = if meta.is_symlink() {
         // A foreground check may follow a tracked link before verdict masking.
-        if !path
-            .canonicalize()
-            .is_ok_and(|target| target.starts_with(root))
-        {
+        let link = path.read_link().map_err(|_| CHANGED)?;
+        if link.is_absolute() {
             return Err(CHANGED.into());
         }
-        digest(
-            path.read_link()
-                .map_err(|_| CHANGED)?
-                .as_os_str()
-                .as_encoded_bytes(),
-        )
+        let contained = match path.canonicalize() {
+            Ok(target) => target.starts_with(root),
+            Err(e) => {
+                e.kind() == std::io::ErrorKind::NotFound && missing_output(root, parent, &link)
+            }
+        };
+        if !contained {
+            return Err(CHANGED.into());
+        }
+        digest(link.as_os_str().as_encoded_bytes())
     } else if !meta.is_file() {
         return Err(CHANGED.into());
     } else if meta.len() == 0 {

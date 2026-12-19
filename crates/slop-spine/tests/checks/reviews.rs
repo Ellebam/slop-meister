@@ -529,6 +529,51 @@ fn guided_claude_checks_tracked_links_before_launch() {
 }
 
 #[test]
+fn guided_claude_allows_links_to_unbuilt_outputs() {
+    use std::os::unix::fs::symlink;
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    fs::create_dir(w.repo.join(".agents")).unwrap();
+    fs::write(w.repo.join(".agents/file"), "tracked").unwrap();
+    let link = w.repo.join("link");
+    script(
+        &w.home.join("bin/claude"),
+        &format!(
+            "cat >/dev/null\ntouch \"$HOME/started\"\ntest -L .claude/skills && test ! -e dist || exit 1\n{}",
+            claude("claude-opus-5-5", json!({"passed":true}))
+        ),
+    );
+    for bad in [
+        "../missing/file",
+        "/missing/file",
+        "missing/../file",
+        "link",
+        "missing",
+        ".agents/missing",
+    ] {
+        symlink(bad, &link).unwrap();
+        w.slop(&["candidate", "freeze"]);
+        w.fails(DIFF, "review subject changed");
+        assert!(!w.home.join("started").exists());
+        fs::remove_file(&link).unwrap();
+    }
+    // These five links exist in a clean clone before the first render.
+    for (name, target) in [
+        (".agents/skills", "../dist/codex/skills"),
+        (".claude/settings.json", "../dist/claude/settings.json"),
+        (".claude/skills", "../dist/claude/skills"),
+        ("AGENTS.md", "dist/codex/plots/slopmeister.md"),
+        ("CLAUDE.md", "dist/claude/plots/slopmeister.md"),
+    ] {
+        symlink(target, w.repo.join(name)).unwrap();
+        w.git(&["add", "-f", "--", name]);
+    }
+    w.git(&["commit", "-m", "Link generated settings"]);
+    w.slop(&["candidate", "freeze"]);
+    w.slop(DIFF);
+    assert!(w.home.join("started").exists());
+}
+
+#[test]
 fn guided_claude_validates_replay() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nstability='low'");
     w.slop(&["candidate", "freeze"]);
