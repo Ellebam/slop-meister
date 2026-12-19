@@ -9,7 +9,7 @@ task home:diff
 slop install --diff .claude/CLAUDE.md .codex/AGENTS.md
 ```
 
-The preview keeps one line per pending action. For `bot.json` and `settings.json`, indented lines show added, modified and removed fields after any merge. For example, a change to `release` alone shows the old and new release digests. Permission lists show added and removed rules. `slop install --diff --json` includes the same lines in `message`.
+The preview keeps one line per pending action. For `bot.json` and `settings.json`, indented lines show added, modified and removed fields after any merge. For example, a change to `release` alone shows the new digest and, if the installed file still matches the install record, the old digest. The preview hides old digests from edited or untracked manifests. Permission lists show added and removed rules. `slop install --diff --json` includes the same lines in `message`.
 
 The preview shows only known field names, selected settings, digests and recognized public rules. It marks other data as `[redacted]`. Invalid global client settings stop the merge. If a replacement can proceed but the old JSON cannot be compared, the preview reports that the summary is unavailable. It marks truncation after 512 detail lines across files. Review hidden changes locally before approval. Select fewer files to narrow a long preview.
 
@@ -23,13 +23,13 @@ Use `slop install clean` to preview retired files. Apply only an approved cleanu
 
 ## macOS job logs
 
-Before enabling generated jobs such as `slop-meter`, `slop-weekly` and `slop-glean`, check that `~/Library/Logs` is a real directory you own and can write to. Other users must not be able to change its contents. Prepare two regular files per job, for example `slop-weekly.out` for output and `slop-weekly.err` for errors. Only your account should be able to read or write them. Stop if a path uses a link or has unexpected ownership or permissions.
+Before enabling or updating generated jobs such as `slop-meter`, `slop-weekly` and `slop-glean`, check that `~/Library/Logs` is a real directory you own and can write to. Other users must not be able to change its contents. Prepare two regular files per job, for example `slop-weekly.out` for output and `slop-weekly.err` for errors. Only your account should be able to read or write them. Stop if a path uses a link or has unexpected ownership or permissions.
 
 `slop node units --check` compares the job definitions. Activation does not validate the log destinations. Check both files after the first run.
 
 ## Optional weekly sessions
 
-Use `slop node schedule weekly` for updates or `slop node schedule glean` for a recap. These commands can start workers. Each requires an owner-only file in `~/.config/slopmeister/` named `weekly.json` or `glean.json`. Use absolute directories and a declared plot.
+On macOS, check the [job logs](#macos-job-logs) before setup or updates. Use `slop node schedule weekly` for updates or `slop node schedule glean` for a recap. These commands can start workers. Each requires an owner-only file in `~/.config/slopmeister/` named `weekly.json` or `glean.json`. Use absolute directories and a declared plot.
 
 ```json
 {"checkout":"/Users/demo/dev/slop-meister","repository":"/Users/demo/dev/shop","plot":"example-app"}
