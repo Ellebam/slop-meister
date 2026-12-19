@@ -312,6 +312,7 @@ pub(crate) fn run(
     let original = s.git(&["rev-parse", "HEAD"])?;
     let mut head = original.clone();
     let default_tip = rounds::default_tip(s).unwrap_or_else(|| s.launch.baseline.clone());
+    let mut purpose = runner::Purpose::Review;
     let cwd = if mode == "plan" {
         prompt.push_str(&format!("\nPlan:\n{}", plan(s)?));
         s.repo()
@@ -329,7 +330,17 @@ pub(crate) fn run(
         }
         if mode == "diff" {
             if let Some(path) = arg(args, "guide") {
-                prompt.push_str(&format!("\nGuide:\n{}", read(Path::new(path), false)?));
+                let guide = read(Path::new(path), false)?;
+                if tool == "claude" {
+                    if guide.trim().is_empty() {
+                        return Err("empty Claude review guide".into());
+                    }
+                    if args.contains_id("read-dir") {
+                        return Err("guided Claude review cannot add workspace directories".into());
+                    }
+                    purpose = runner::guided_claude(s)?;
+                }
+                prompt.push_str(&format!("\nGuide:\n{guide}"));
             } else if s.settings.profile.stability != "low" {
                 return Err("diff requires guide".into());
             }
@@ -356,14 +367,27 @@ pub(crate) fn run(
     }
     let members = s.bindings(mode)?;
     let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
+    let guided = matches!(purpose, runner::Purpose::GuidedClaude(_));
     let status = || {
         std::iter::once(cwd)
             .chain(copies.iter().map(|d| d.path()))
-            .map(|path| crate::ship::git(path, &["status", "--porcelain"]))
+            .map(|path| {
+                let status = crate::ship::git(path, &["status", "--porcelain"])?;
+                // A commit can leave a clean copy. Restaging can keep the same status.
+                let revision = if guided {
+                    Some((
+                        crate::ship::git(path, &["rev-parse", "HEAD"])?,
+                        crate::ship::git(path, &["write-tree"])?,
+                    ))
+                } else {
+                    None
+                };
+                Ok((status, revision))
+            })
             .collect::<Result<Vec<_>>>()
     };
     let before = status()?;
-    let observed = runner::execute(cwd, &selected, &prompt, false, &directories)?;
+    let observed = runner::execute(cwd, &selected, &prompt, purpose, &directories)?;
     group.verify()?;
     if before != status()?
         || s.bindings(mode)? != members

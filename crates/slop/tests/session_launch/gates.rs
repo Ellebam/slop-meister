@@ -231,7 +231,11 @@ grep -Fq "$2"
 grep -Eq '^(two|changed)$' "$2/change"
 grep -Eq '^(one|fixed)$' change
 test ! -e "$2/AGENTS.md"
-echo combined >> "$HOME/reviews"
+if test -f "$HOME/mutate"; then
+    echo modified >> "$2/change"
+else
+    echo combined >> "$HOME/reviews"
+fi
 printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: gpt-6.2-sol\nreasoning effort: high\n--------\n' >&2
 echo '{"passed":true}'
 "#,
@@ -246,6 +250,10 @@ echo '{"passed":true}'
         "--prompt",
         "Check both trees",
     ];
+    put(home.join("mutate"), "companion");
+    t.error(ws, &review, "review subject changed");
+    assert_eq!(text(companion.join("change")), "two");
+    fs::remove_file(home.join("mutate")).unwrap();
     let verdict = t.ok(ws, &[&review[..], &["--candidate", &first]].concat());
     assert_eq!(verdict["members"][0]["candidate"], first);
     assert_eq!(verdict["members"][1]["candidate"], other);

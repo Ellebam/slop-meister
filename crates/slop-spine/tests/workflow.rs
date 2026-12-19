@@ -187,7 +187,17 @@ echo '{{"passed":true,"score":8}}'"#
         let resolved: Resolved =
             serde_json::from_value(w.slop(&["spine", "resolve", "--plot", "code"])).unwrap();
         let digest = pin(&w.dir, &resolved).unwrap();
-        let launch = json!({"worktree":w.repo,"task":"demo","environment":"local","run":"worker","release":release,"spine_digest":digest,"commit":"allow","shipping":"allow","roots":["AGENTS.md"],"baseline":baseline,"ship_target":{"branch":"feature","remote":w.remote}});
+        let policy = json!({
+            "permissions":{"deny":["Bash(blocked)"],"allow":["Bash(*)"]},
+            "autoMode":{"soft_deny":["Keep checks local"]}, "hooks":{}
+        })
+        .to_string();
+        let file = ".claude/access-settings.json";
+        fs::create_dir(w.repo.join(".claude")).unwrap();
+        fs::write(w.repo.join(file), &policy).unwrap();
+        fs::set_permissions(w.repo.join(file), fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(w.repo.join(".git/info/exclude"), "/.claude/\n").unwrap();
+        let launch = json!({"files":{file:[slop_core::api::hex::sha256(policy),420]},"worktree":w.repo,"task":"demo","environment":"local","run":"worker","release":release,"spine_digest":digest,"commit":"allow","shipping":"allow","roots":["AGENTS.md"],"baseline":baseline,"ship_target":{"branch":"feature","remote":w.remote}});
         state::save(&w.dir.join("state.json"), &launch).unwrap();
         fs::write(
             w.repo.join("demo-NOTES.md"),

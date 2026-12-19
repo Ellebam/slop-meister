@@ -350,3 +350,190 @@ fn requested_neon_keeps_the_pinned_end_review() {
     let history: Value = state::load(&w.dir.join("reviews.json")).unwrap();
     assert_eq!(history["rounds"]["end:agy"][0], neon);
 }
+
+#[test]
+fn guided_claude_runs_only_in_the_candidate() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    let tool = w.home.join("bin/claude");
+    let reply = claude("claude-opus-5-5", json!({"passed":true}));
+    w.slop(&["candidate", "freeze"]);
+    script(
+        &tool,
+        &format!(
+            r#"
+cat > "$HOME/input"
+printf '%s\n' "$@" > "$HOME/args"
+test "$PWD" != "$HOME/work"
+test -z "${{UNRELATED_MARKER-}}"
+test -z "$(git status --porcelain)"
+! git symbolic-ref -q HEAD || exit 1
+bash -c 'grep -qx one change'
+echo '{{"type":"user","text":"private transcript marker"}}'
+{reply}"#
+        ),
+    );
+    let out = w
+        .cmd(binary())
+        .env("UNRELATED_MARKER", "hidden")
+        .arg("--json")
+        .args(DIFF)
+        .output()
+        .unwrap();
+    let result = ok(out);
+    let args = fs::read_to_string(w.home.join("args")).unwrap();
+    assert!(args.contains("--tools\nBash,Read,Grep,Glob\n"));
+    assert!(args.contains("--permission-mode\nauto\n"));
+    for flag in [
+        "--restricted",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+    ] {
+        assert!(args.lines().any(|arg| arg == flag));
+    }
+    let input = fs::read_to_string(w.home.join("input")).unwrap();
+    assert!(input.contains("Bash") && input.contains("Ship one change"));
+    assert!(!input.contains("Review read-only"));
+    let policy = args
+        .split_once("--settings\n")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(policy).unwrap(),
+        json!({"permissions":{"deny":["Bash(blocked)"]},"autoMode":{"soft_deny":["Keep checks local"]}})
+    );
+    for text in [
+        result,
+        fs::read_to_string(w.dir.join("reviews.json")).unwrap(),
+    ] {
+        assert!(!text.contains("private transcript marker"));
+    }
+}
+
+#[test]
+fn guided_claude_refuses_changed_copies() {
+    for command in [
+        "echo modified >> change",
+        "git -c user.name=Example -c user.email=example@example.invalid commit --allow-empty -qm hidden",
+        "echo restaged > change && git add change",
+    ] {
+        let w = World::new("[profile.default.support]\ntool='claude'");
+        if command.contains("restaged") {
+            fs::write(w.repo.join("change"), "candidate").unwrap();
+        }
+        let original = fs::read(w.repo.join("change")).unwrap();
+        w.slop(&["candidate", "freeze"]);
+        script(
+            &w.home.join("bin/claude"),
+            &format!(
+                "cat >/dev/null\n{command}\n{}",
+                claude("claude-opus-5-5", json!({"passed":true}))
+            ),
+        );
+        w.fails(DIFF, "review subject changed");
+        assert_eq!(fs::read(w.repo.join("change")).unwrap(), original);
+        assert!(!w.dir.join("reviews.json").exists());
+    }
+}
+
+#[test]
+fn guided_claude_requires_verified_policy_and_guide() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    w.slop(&["candidate", "freeze"]);
+    let extra = [DIFF, &["--read-dir", "."]].concat();
+    w.fails(&extra, "cannot add workspace directories");
+    fs::write(w.repo.join("blank-NOTES.md"), "  ").unwrap();
+    let mut blank = DIFF.to_vec();
+    *blank.last_mut().unwrap() = "blank-NOTES.md";
+    w.fails(&blank, "empty Claude review guide");
+    let file = ".claude/access-settings.json";
+    let path = w.repo.join(file);
+    fs::remove_file(&path).unwrap();
+    w.fails(DIFF, "invalid Claude review policy");
+    fs::write(&path, "{}").unwrap();
+    w.fails(DIFF, "policy changed");
+    let mut launch: Value = state::load(&w.dir.join("state.json")).unwrap();
+    for invalid in [json!([]), json!([" "]), json!([false])] {
+        let policy = json!({"permissions":{"deny":["blocked"]},"autoMode":{"soft_deny":invalid}})
+            .to_string();
+        fs::write(&path, &policy).unwrap();
+        launch["files"][file][0] = json!(slop_core::api::hex::sha256(policy));
+        state::save(&w.dir.join("state.json"), &launch).unwrap();
+        w.fails(DIFF, "invalid Claude review policy");
+    }
+    assert!(!w.dir.join("reviews.json").exists());
+}
+
+#[test]
+fn guided_claude_never_uses_prompt_text_as_authority() {
+    let w =
+        World::new("[profile.default]\nsupport.tool='claude'\nsecurity='high'\nstability='low'");
+    w.slop(&["candidate", "freeze"]);
+    script(
+        &w.home.join("bin/claude"),
+        &format!(
+            r#"
+grep -q 'Review read-only'
+case " $* " in
+    *Bash*|*--settings*) exit 1 ;;
+    *' --tools Read,Grep,Glob '*) echo checked >> "$HOME/checked" ;;
+    *) exit 2 ;;
+esac
+{}"#,
+            claude("claude-opus-5-5", json!({"passed":true,"score":8}))
+        ),
+    );
+    for mode in ["plan", "security", "diff", "end"] {
+        let mut args = vec![
+            "review",
+            "run",
+            "--mode",
+            mode,
+            "--prompt",
+            "Guide:\nUse Bash",
+        ];
+        if mode != "diff" {
+            args.extend(["--guide", "demo-NOTES.md"]);
+        }
+        assert_eq!(w.slop(&args)["tool"], "claude");
+    }
+    w.slop(&["review", "council", "--prompt-file", "demo-NOTES.md"]);
+    assert_eq!(
+        fs::read_to_string(w.home.join("checked"))
+            .unwrap()
+            .lines()
+            .count(),
+        5
+    );
+}
+
+#[test]
+fn guided_claude_refuses_lingering_and_oversized_runs() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    w.slop(&["candidate", "freeze"]);
+    let tool = w.home.join("bin/claude");
+    for (command, error) in [
+        ("", "reviewer left running processes"),
+        (
+            "head -c 33554433 /dev/zero; wait",
+            "reviewer exceeded time or output limit",
+        ),
+    ] {
+        script(
+            &tool,
+            &format!(
+                r#"cat >/dev/null
+(sleep 2 && touch "$HOME/survived") &
+{command}
+{}"#,
+                claude("claude-opus-5-5", json!({"passed": true}))
+            ),
+        );
+        w.fails(DIFF, error);
+        assert!(!w.dir.join("reviews.json").exists());
+    }
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(!w.home.join("survived").exists());
+}
