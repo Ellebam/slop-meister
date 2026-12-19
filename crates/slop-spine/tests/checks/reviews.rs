@@ -443,7 +443,29 @@ fn guided_claude_protects_git_setup() {
     w.slop(&["candidate", "freeze"]);
     let filter = r#"touch "$HOME/filtered" && cat"#;
     w.git(&["config", "--global", "filter.marker.smudge", filter]);
+    // Bash inherits HOME, but the launcher's Git config override is cleared.
+    w.git(&[
+        "config",
+        "--file",
+        w.home.join(".gitconfig").to_str().unwrap(),
+        "filter.marker.clean",
+        filter,
+    ]);
+    script(
+        &w.home.join("bin/claude"),
+        &format!(
+            r#"cat >/dev/null
+test ! -e "$HOME/filtered"
+export GIT_INDEX_FILE="$TMPDIR/check"
+git read-tree HEAD
+bash -c 'git diff --exit-code -- change'
+touch "$HOME/checked"
+{}"#,
+            claude("claude-opus-5-5", json!({"passed":true}))
+        ),
+    );
     w.slop(DIFF);
+    assert!(w.home.join("checked").exists());
     assert!(!w.home.join("filtered").exists());
     w.git(&["config", "filter.marker.clean", filter]);
     w.fails(DIFF, "external Git filter");

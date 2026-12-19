@@ -303,10 +303,9 @@ pub(crate) fn execute(
         _ => return Err("unsupported reviewer".into()),
     };
     if let Purpose::GuidedClaude { settings, path, .. } = &purpose {
-        cmd.arg("--settings")
-            .arg(settings.to_string())
-            .env_clear()
-            .env("PATH", path)
+        cmd.arg("--settings").arg(settings.to_string()).env_clear();
+        super::git_env(&mut cmd);
+        cmd.env("PATH", path)
             .env(
                 "TMPDIR",
                 tmp.as_ref().ok_or("missing review temp directory")?.path(),
