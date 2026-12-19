@@ -81,7 +81,12 @@ fn history_row(home: &Path, vault: &Path, mac: bool) -> String {
         if !root.pop() {
             return "vault-history: problem, check vault link".into();
         }
-        root.join(format!("Backups/vault-history-{name}.bundle"))
+        let backups = root.join("Backups");
+        let bundle = backups.join(format!("vault-history-{name}.bundle"));
+        if backups.is_symlink() || bundle.is_symlink() {
+            return "vault-history: problem, check backup path".into();
+        }
+        bundle
     } else {
         vault
             .parent()
@@ -284,7 +289,16 @@ fn linked_vault_history() {
     let check = || history_row(home, &link, true);
     assert!(check().contains("problem"));
     let bundle = home.join("drive").join(name);
-    let file = fs::File::create(bundle).unwrap();
+    let backups = bundle.parent().unwrap();
+    fs::remove_dir(backups).unwrap();
+    std::os::unix::fs::symlink(home.join("Backups"), backups).unwrap();
+    assert!(check().contains("problem"));
+    fs::remove_file(backups).unwrap();
+    fs::create_dir(backups).unwrap();
+    std::os::unix::fs::symlink(home.join(name), &bundle).unwrap();
+    assert!(check().contains("problem"));
+    fs::remove_file(&bundle).unwrap();
+    let file = fs::File::create(&bundle).unwrap();
     assert_eq!(check(), "vault-history: ok");
     file.set_modified(std::time::SystemTime::UNIX_EPOCH)
         .unwrap();
