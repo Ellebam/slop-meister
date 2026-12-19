@@ -275,6 +275,13 @@ echo '{"passed":true}'
     assert_eq!(text(companion.join("change")), "two");
     fs::remove_file(home.join("mutate")).unwrap();
     if !high {
+        put(companion.join("change"), "changed after freeze");
+        t.error(
+            ws,
+            &review,
+            "second: snapshot without system or global Git settings",
+        );
+        put(companion.join("change"), "two");
         put(home.join("controls"), "companion");
         t.error(ws, &review, "review subject changed");
         fs::remove_file(home.join("controls")).unwrap();
@@ -301,6 +308,17 @@ echo '{"passed":true}'
     if !high {
         t.error(ws, &check, "failed tester");
         t.error(&companion, &push, "failed tester");
+        t.git(
+            &companion,
+            &["commit", "--allow-empty", "-qm", "Keep frozen tree"],
+        );
+        assert_eq!(t.ok(ws, &review), verdict);
+        put(companion.join("change"), "changed after commit");
+        t.error(
+            ws,
+            &review,
+            "second: commit does not match frozen candidate",
+        );
         return;
     }
     t.error(ws, &check, "recheck");

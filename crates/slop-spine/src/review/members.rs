@@ -99,7 +99,15 @@ impl Session {
             .map(|(row, s)| {
                 let head = s.git(&["rev-parse", "HEAD"])?;
                 let c = candidate::current(s)
-                    .or_else(|_| candidate::verify(s, &head))
+                    .or_else(|error| {
+                        // Only a later commit can verify against the frozen base.
+                        if s.guided_claude
+                            && s.load::<candidate::Candidate>("candidate.json")?.base == head
+                        {
+                            return Err(error);
+                        }
+                        candidate::verify(s, &head)
+                    })
                     .map_err(|e| format!("{}: {e}, check slop candidate status", s.label()))?;
                 Ok(Binding {
                     repository: digest(row.to_string()),
