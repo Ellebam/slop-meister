@@ -356,6 +356,10 @@ fn guided_claude_runs_only_in_the_candidate() {
     let w = World::new("[profile.default.support]\ntool='claude'");
     let tool = w.home.join("bin/claude");
     let reply = claude("claude-opus-5-5", json!({"passed":true}));
+    let config = w.home.join(".config/slop/config.toml");
+    fs::write(&config, "[features]\nonepassword=true\n").unwrap();
+    fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink(binary(), w.home.join("bin/slop")).unwrap();
     w.slop(&["candidate", "freeze"]);
     script(
         &tool,
@@ -364,8 +368,16 @@ fn guided_claude_runs_only_in_the_candidate() {
 cat > "$HOME/input"
 printf '%s\n' "$@" > "$HOME/args"
 test "$PWD" != "$HOME/work"
-test "$SLOPMEISTER_SESSION_WORKSPACE" = "$HOME/work"
+test "$SLOPMEISTER_SESSION_WORKSPACE" != "$HOME/work"
+test "$SLOPMEISTER_SECRET_BROKER" = 1
+test "$(ls -ld . | cut -c1-10)" = drwx------
+test "$(ls -ld "$SLOPMEISTER_SESSION_WORKSPACE" | cut -c1-10)" = drwx------
 grep -Fq 'Bash(blocked)' "$SLOPMEISTER_SESSION_WORKSPACE/.claude/access-settings.json"
+mv "$HOME/work/.claude/access-settings.json" "$HOME/policy"
+slop op run -- true
+if slop op run -- blocked 2>"$HOME/denial"; then exit 1; fi
+mv "$HOME/policy" "$HOME/work/.claude/access-settings.json"
+grep -q 'command is denied in this session' "$HOME/denial"
 test -z "${{UNRELATED_MARKER-}}"
 test -z "$(git status --porcelain)"
 ! git symbolic-ref -q HEAD || exit 1
@@ -448,8 +460,17 @@ fn guided_claude_refuses_changed_copies() {
         "git update-index --assume-unchanged change && echo hidden > change",
         "git update-index --skip-worktree change && echo hidden > change",
         "echo modified > nested/content",
+        "printf 'one\\r\\n' > change",
+        "echo ignored >> .git/info/exclude && touch ignored",
+        "echo 'change text' > .git/info/attributes",
+        "chmod 400 change",
+        "echo modified > \"$SLOPMEISTER_SESSION_WORKSPACE/.claude/access-settings.json\"",
     ] {
         let w = World::new("[profile.default.support]\ntool='claude'");
+        if command.starts_with("printf") {
+            fs::write(w.repo.join(".gitattributes"), "change text eol=lf\n").unwrap();
+            fs::write(w.repo.join("change"), "one\n").unwrap();
+        }
         if command.contains("restaged") {
             fs::write(w.repo.join("change"), "candidate").unwrap();
         }
@@ -486,6 +507,19 @@ fn guided_claude_refuses_changed_copies() {
 fn guided_claude_requires_verified_policy_and_guide() {
     let w = World::new("[profile.default.support]\ntool='claude'");
     w.slop(&["candidate", "freeze"]);
+    for prefix in [".", "", "relative", w.repo.to_str().unwrap()] {
+        let out = w
+            .cmd(binary())
+            .env(
+                "PATH",
+                format!("{prefix}:{}/bin:/usr/bin:/bin", w.home.display()),
+            )
+            .args(DIFF)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unsafe review PATH"));
+    }
     let extra = [DIFF, &["--read-dir", "."]].concat();
     w.fails(&extra, "cannot add workspace directories");
     let guide = w.repo.join("demo-NOTES.md");

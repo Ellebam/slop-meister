@@ -132,7 +132,7 @@ impl Session {
                 return Err("review subject changed".into());
             }
             c.base = s.git(&["rev-parse", "HEAD"])?;
-            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let dir = super::private_dir()?;
             candidate::checkout(s, &c, dir.path())?;
             prompt.push_str(&format!(
                 "\nInclude companion {} at {} (candidate {}) in this verdict.",

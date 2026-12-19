@@ -252,36 +252,74 @@ fn role(s: &Session, mode: &str) -> Result<&'static str> {
     })
 }
 
+fn private_dir() -> Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| e.to_string())
+}
+
+const CHANGED: &str = "review subject changed";
+
+// Compare actual bytes, including line endings that Git attributes can normalize.
+fn raw_file(root: &Path, name: &str) -> Result<(u32, String)> {
+    use slop_core::api::release::Digest;
+    use std::os::unix::fs::MetadataExt;
+    let path = root.join(name);
+    let parent = path.parent().ok_or(CHANGED)?;
+    if !parent.starts_with(root) || parent.canonicalize().as_deref().ok() != Some(parent) {
+        return Err(CHANGED.into());
+    }
+    let meta = path.symlink_metadata().map_err(|_| CHANGED)?;
+    let hash = if meta.is_symlink() {
+        digest(
+            path.read_link()
+                .map_err(|_| CHANGED)?
+                .as_os_str()
+                .as_encoded_bytes(),
+        )
+    } else if !meta.is_file() {
+        return Err(CHANGED.into());
+    } else if meta.len() == 0 {
+        digest([])
+    } else {
+        Digest::of(&path).map_err(|_| CHANGED)?.as_str().to_owned()
+    };
+    Ok((meta.mode(), hash))
+}
+
 // Never ask Git to interpret a reviewer's replacement config or redirected gitdir.
-fn clone_config(root: &Path) -> Result<Vec<u8>> {
-    use rustix::fs::OFlags;
-    use std::{fs::File, io::Read, os::unix::fs::OpenOptionsExt};
-    const CHANGED: &str = "review subject changed";
-    let git = root.join(".git");
-    if !git.symlink_metadata().is_ok_and(|m| m.is_dir())
-        || ["commondir", "config.worktree"].iter().any(|name| {
-            !matches!(git.join(name).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-        })
+fn clone_config(root: &Path) -> Result<BTreeMap<&'static str, (u32, String)>> {
+    let git = root.canonicalize().map_err(|_| CHANGED)?.join(".git");
+    let mut files = BTreeMap::new();
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !git.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || ["HEAD", "index"]
+            .iter()
+            .any(|name| !git.join(name).symlink_metadata().is_ok_and(|m| m.is_file()))
     {
         return Err(CHANGED.into());
     }
-    // Git uses the caller's umask inside our private temporary directory.
-    let file = File::options()
-        .read(true)
-        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
-        .open(git.join("config"))
-        .map_err(|_| CHANGED)?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err(CHANGED.into());
+    for name in [
+        "config",
+        "info/exclude",
+        "info/attributes",
+        "commondir",
+        "config.worktree",
+        "objects/info/alternates",
+    ] {
+        match git.join(name).symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && name != "config" => (),
+            Ok(m)
+                if m.is_file() && matches!(name, "config" | "info/exclude" | "info/attributes") =>
+            {
+                files.insert(name, raw_file(&git, name)?);
+            }
+            _ => return Err(CHANGED.into()),
+        }
     }
-    let mut bytes = Vec::new();
-    file.take(1024 * 1024)
-        .read_to_end(&mut bytes)
-        .map_err(|_| CHANGED)?;
-    if bytes.len() == 1024 * 1024 {
-        return Err(CHANGED.into());
-    }
-    Ok(bytes)
+    Ok(files)
 }
 
 fn review_git(root: &Path) -> Result<std::process::Command> {
@@ -298,9 +336,9 @@ fn review_git(root: &Path) -> Result<std::process::Command> {
     Ok(cmd)
 }
 
-fn guided_status(root: &Path, tree: &str) -> Result<String> {
+fn guided_status(root: &Path, tree: &str) -> Result<(String, Vec<(u32, String)>)> {
     // Rebuild the index so cached stat data and skip/assume flags cannot hide edits.
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let scratch = private_dir()?;
     let git = |args: &[&str]| {
         crate::ship::output(
             review_git(root)?
@@ -311,18 +349,25 @@ fn guided_status(root: &Path, tree: &str) -> Result<String> {
     git(&["read-tree", tree])?;
     // The clone does not initialize submodules. Never run Git inside a populated one.
     let entries = git(&["ls-files", "-z", "--format=%(objectmode) %(path)"])?;
-    for name in entries
-        .split_terminator('\0')
-        .filter_map(|s| s.strip_prefix("160000 "))
-    {
-        let path = root.join(name);
-        if !path.symlink_metadata().is_ok_and(|m| m.is_dir())
-            || !path.read_dir().is_ok_and(|mut dir| dir.next().is_none())
-        {
-            return Err("review subject changed".into());
+    let root = root.canonicalize().map_err(|_| CHANGED)?;
+    let mut tracked = Vec::new();
+    for entry in entries.split_terminator('\0') {
+        let (mode, name) = entry.split_once(' ').ok_or(CHANGED)?;
+        if mode == "160000" {
+            let path = root.join(name);
+            if !path.symlink_metadata().is_ok_and(|m| m.is_dir())
+                || !path.read_dir().is_ok_and(|mut dir| dir.next().is_none())
+            {
+                return Err(CHANGED.into());
+            }
+        } else {
+            tracked.push(raw_file(&root, name)?);
         }
     }
-    git(&["status", "--porcelain", "--ignore-submodules=all"])
+    Ok((
+        git(&["status", "--porcelain", "--ignore-submodules=all"])?,
+        tracked,
+    ))
 }
 
 pub(crate) fn run(
@@ -361,6 +406,9 @@ pub(crate) fn run(
     let mut h = history(s)?;
     if replacing {
         return replace(s, mode, &k, args, h);
+    }
+    if tool == "claude" && mode == "diff" && args.contains_id("guide") {
+        runner::check_path(s.repo())?;
     }
     let id = subject(s, mode)?;
     if let Some(requested) = arg(args, "candidate")
@@ -409,7 +457,7 @@ pub(crate) fn run(
         (None, Some(text)) => text.to_string(),
         _ => return Err("supply one review prompt".into()),
     };
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let scratch = private_dir()?;
     let original = s.git(&["rev-parse", "HEAD"])?;
     let mut head = original.clone();
     let default_tip = rounds::default_tip(s).unwrap_or_else(|| s.launch.baseline.clone());
@@ -474,7 +522,10 @@ pub(crate) fn run(
             .enumerate()
             .map(|(i, path)| match &expected {
                 Some(trees) => guided_status(path, &trees[i].1),
-                None => crate::ship::git(path, &["status", "--porcelain"]),
+                None => Ok((
+                    crate::ship::git(path, &["status", "--porcelain"])?,
+                    Vec::new(),
+                )),
             })
             .collect::<Result<Vec<_>>>()
     };

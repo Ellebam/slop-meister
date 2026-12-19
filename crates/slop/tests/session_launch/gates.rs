@@ -225,6 +225,7 @@ fn delivery(high: bool) {
         send(&other, "pass", "tester");
         assert_eq!(t.ok(&companion, &pickup)["candidate"], other);
     }
+    put(home.join("original"), path(ws));
     executable(
         t.home.join(".local/bin").join(support),
         r#"#!/bin/sh
@@ -247,8 +248,9 @@ else
     echo combined >> "$HOME/reviews"
 fi
 if test "${0##*/}" = claude; then
-    test "$PWD" != "$SLOPMEISTER_SESSION_WORKSPACE"
-    test "$2" != "$SLOPMEISTER_SESSION_WORKSPACE/.slopmeister-repos/second"
+    test "$PWD" != "$(cat "$HOME/original")"
+    test "$2" != "$(cat "$HOME/original")/.slopmeister-repos/second"
+    test "$(ls -ld "$2" | cut -c1-10)" = drwx------
     bash -c 'test -f change && test -f "$1/change"' sh "$2"
     echo '{"type":"control_response","response":{"request_id":"settings","subtype":"success","response":{"applied":{"model":"claude-opus-5-5","effort":"high"}}}}'
     echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-5-5":{"outputTokens":42}},"structured_output":{"passed":true}}'
