@@ -427,6 +427,9 @@ fn diff_bounds_detail_across_files_and_keeps_paths() {
     let second = ".orca/bots/other/.claude/settings.json";
     let preview = install(&sandbox, &["--diff", BOT, second]);
     assert!(preview.contains(BOT) && preview.contains(second) && preview.contains("--adopt "));
+    let mut details = preview.lines().filter(|line| line.starts_with("  "));
+    assert_eq!(details.nth(512), Some("  summary truncated"));
+    assert_eq!(details.next(), None);
     assert_eq!(preview.matches("summary truncated").count(), 1);
     assert!(!preview.contains("SENTINEL"));
     let output = sandbox

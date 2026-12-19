@@ -11,7 +11,7 @@ slop install --diff .claude/CLAUDE.md .codex/AGENTS.md
 
 The preview keeps one line per pending action. For `bot.json` and `settings.json`, indented lines show added, modified and removed fields after any merge. For example, a change to `release` alone shows the old and new release digests. Permission lists show added and removed rules. `slop install --diff --json` includes the same lines in `message`.
 
-The preview shows only known field names, selected settings, digests and recognized public rules. It marks other data as `[redacted]`. If JSON cannot be compared or the summary exceeds 512 detail lines across files, the preview says so. Review hidden changes locally before approval. Select fewer files to narrow a long preview.
+The preview shows only known field names, selected settings, digests and recognized public rules. It marks other data as `[redacted]`. Invalid global client settings stop the merge. If a replacement can proceed but the old JSON cannot be compared, the preview reports that the summary is unavailable. It marks truncation after 512 detail lines across files. Review hidden changes locally before approval. Select fewer files to narrow a long preview.
 
 If the preview shows only plain install, merge or link actions, use `slop install` with the same selection after approval. No adoption digest is needed. For example, run `slop install .claude/CLAUDE.md .codex/AGENTS.md` for the selection above. When the preview offers `--adopt`, use `slop install --adopt <digest>` with the same selection only after reviewing the replacements and merges. Repeat the preview if the files change.
 
@@ -20,6 +20,12 @@ Use `task home:install` only for an approved full installation. It checks the re
 Repeat the preview and run `slop install drift` and `slop doctor`. Preserve existing edits, backups and private files. Review any adoption request against the live content. Stop on unsafe paths or changed ownership. Use `slop install --rollback <managed-path>` only after confirming the prior content and the replacement target. Never print live settings or saved approvals.
 
 Use `slop install clean` to preview retired files. Apply only an approved cleanup with `slop install clean --apply`. Changed, linked or referenced wrappers need separate review. Leave running sessions on their pinned releases.
+
+## macOS job logs
+
+Before enabling generated jobs such as `slop-meter`, `slop-weekly` and `slop-glean`, check that `~/Library/Logs` is a real directory you own and can write to. Other users must not be able to change its contents. Prepare two regular files per job, for example `slop-weekly.out` for output and `slop-weekly.err` for errors. Only your account should be able to read or write them. Stop if a path uses a link or has unexpected ownership or permissions.
+
+`slop node units --check` compares the job definitions. Activation does not validate the log destinations. Check both files after the first run.
 
 ## Optional weekly sessions
 
@@ -30,5 +36,3 @@ Use `slop node schedule weekly` for updates or `slop node schedule glean` for a 
 ```
 
 The job stays idle without its file or with a matching `weekly-paused` or `glean-paused` marker under `~/.config/slop/` or `~/.config/slopmeister/`. Check managed services with `slop node units --check`. Review [weekly sessions](weekly-sessions.md) before enabling a schedule.
-
-On macOS, generated jobs send output and errors to separate files such as `~/Library/Logs/slop-weekly.out` and `~/Library/Logs/slop-weekly.err`. Before enabling a job, check that the log directory and any existing files belong to you, are writable and are not redirected by links. The unit check compares the job definitions. It does not test log delivery.

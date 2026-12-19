@@ -160,7 +160,11 @@ fn doctor_reports_unsigned_claude_config_and_waits_for_glab() {
     let report = t.ok(&["doctor"]);
     assert!(report.contains("login:glab: ok"), "{report}");
     assert!(report.contains("login:claude: problem, check login (checked ~/.claude)"));
-    fs::write(clients.join("glab"), "#!/bin/sh\nexit 124\n").unwrap();
+    fs::write(
+        clients.join("glab"),
+        "#!/bin/sh\n(touch started; sleep 16; touch late) & wait\n",
+    )
+    .unwrap();
     let mut command = t.cmd(&t.slop);
     command
         .arg("doctor")
@@ -169,4 +173,8 @@ fn doctor_reports_unsigned_claude_config_and_waits_for_glab() {
     assert!(report.contains("login:claude: problem, check login (checked CLAUDE_CONFIG_DIR)"));
     assert!(!report.contains("SENTINEL"));
     assert!(report.contains("login:glab: unknown, client timed out"));
+    assert!(t.cwd.join("started").is_file());
+    // A surviving descendant would write this just after the 15-second deadline.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!t.cwd.join("late").exists());
 }
