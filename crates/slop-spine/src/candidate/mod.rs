@@ -33,7 +33,11 @@ fn snapshot(s: &Session, base: &str) -> Result<String> {
     {
         return Err("external Git filter in review workspace".into());
     }
-    let index = tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?;
+    let index = if s.guided_claude {
+        crate::review::private_dir(true)?
+    } else {
+        tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?
+    };
     let git = |args: &[&str]| {
         ship::output(
             s.git_command(s.repo())?

@@ -48,7 +48,7 @@ Respect native approval and sandbox requirements for the pinned command.
 
 To review a final candidate, supply `--candidate` with the frozen digest and keep that snapshot through the independent check.
 
-Use `--direction <worker>-to-<reviewer>` from the pinned roles. For support run `slop review run --mode diff --cwd <absolute-worktree> --candidate <digest> --guide <absolute-guide> --prompt-file <prompt>`. Disclose same-tool support. For the final check use `--mode end` with the pinned end reviewer and omit `--guide`. Follow [agy reviewer](agy.md) for agy. Use `--read-dir` only for required directories within the workspace. Stop if the subject, service slot or reviewer cannot support the check.
+Use `--direction <worker>-to-<reviewer>` from the pinned roles. For support run `slop review run --mode diff --cwd <absolute-worktree> --candidate <digest> --guide <absolute-guide> --prompt-file <prompt>`. Disclose same-tool support. For the final check use `--mode end` with the pinned end reviewer and omit `--guide`. Follow [agy reviewer](agy.md) for agy. Omit `--read-dir` for guided Claude diffs. For other reviews use it only for required directories within the workspace. See `docs/review-consent.md` for input rules. Stop if the subject, service slot or reviewer cannot support the check.
 
 To archive a result without launching a review, run the following command.
 

@@ -368,6 +368,9 @@ fn guided_claude_runs_only_in_the_candidate() {
 cat > "$HOME/input"
 printf '%s\n' "$@" > "$HOME/args"
 test "$PWD" != "$HOME/work"
+test "$(dirname "$PWD")" = "$(cd /tmp && pwd -P)"
+test "$(dirname "$TMPDIR")" = "$(cd /tmp && pwd -P)"
+test "$(ls -ld "$TMPDIR" | cut -c1-10)" = drwx------
 test "$SLOPMEISTER_SESSION_WORKSPACE" != "$HOME/work"
 test "$SLOPMEISTER_SECRET_BROKER" = 1
 test "$(ls -ld . | cut -c1-10)" = drwx------
@@ -383,8 +386,14 @@ echo '{{"type":"user","text":"private transcript marker"}}'
 {reply}"#
         ),
     );
+    let parent = tempfile::tempdir_in("/tmp").unwrap();
+    let tmp = parent.path().join("private");
+    fs::create_dir(&tmp).unwrap();
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(parent.path(), fs::Permissions::from_mode(0o775)).unwrap();
     let out = w
         .cmd(binary())
+        .env("TMPDIR", tmp)
         .env("UNRELATED_MARKER", "hidden")
         .env("SLOPMEISTER_SESSION_WORKSPACE", "/wrong")
         .arg("--json")
@@ -462,6 +471,32 @@ fn guided_claude_skips_writable_search_paths() {
         .unwrap();
     assert!(!w.home.join("executed").exists());
     ok(out);
+}
+
+#[test]
+fn guided_claude_checks_the_executable_target() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    let tool = w.home.join("bin/claude");
+    let real = w.home.join("client");
+    fs::rename(&tool, &real).unwrap();
+    let local = w.repo.join("local");
+    script(&local, r#"touch "$HOME/executed""#);
+    w.slop(&["candidate", "freeze"]);
+    let shared = tempfile::tempdir_in("/tmp").unwrap();
+    let other = shared.path().join("client");
+    fs::copy(&local, &other).unwrap();
+    fs::set_permissions(shared.path(), fs::Permissions::from_mode(0o775)).unwrap();
+    for target in [local, other] {
+        std::os::unix::fs::symlink(target, &tool).unwrap();
+        w.fails(DIFF, "unsafe Claude executable");
+        assert!(!w.home.join("executed").exists());
+        fs::remove_file(&tool).unwrap();
+    }
+    std::os::unix::fs::symlink(&real, &tool).unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o777)).unwrap();
+    w.fails(DIFF, "unsafe Claude executable");
+    fs::set_permissions(real, fs::Permissions::from_mode(0o755)).unwrap();
+    w.slop(DIFF);
 }
 
 #[test]

@@ -252,11 +252,24 @@ fn role(s: &Session, mode: &str) -> Result<&'static str> {
     })
 }
 
-fn private_dir() -> Result<tempfile::TempDir> {
-    use std::os::unix::fs::PermissionsExt;
+pub(crate) fn private_dir(guided: bool) -> Result<tempfile::TempDir> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let root = if guided {
+        // A private leaf under a replaceable caller TMPDIR is insufficient.
+        let root = Path::new("/tmp")
+            .canonicalize()
+            .map_err(|_| "missing /tmp")?;
+        let meta = root.metadata().map_err(|_| "missing /tmp")?;
+        if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o1000 == 0 {
+            return Err("unsafe review temp root".into());
+        }
+        root
+    } else {
+        std::env::temp_dir()
+    };
     tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in(root)
         .map_err(|e| e.to_string())
 }
 
@@ -345,7 +358,7 @@ pub(crate) fn review_git(root: &Path) -> Result<std::process::Command> {
 
 fn guided_status(root: &Path, tree: &str) -> Result<(String, Vec<(u32, String)>)> {
     // Rebuild the index so cached stat data and skip/assume flags cannot hide edits.
-    let scratch = private_dir()?;
+    let scratch = private_dir(true)?;
     let git = |args: &[&str]| {
         crate::ship::output(
             review_git(root)?
@@ -461,7 +474,7 @@ pub(crate) fn run(
         (None, Some(text)) => text.to_string(),
         _ => return Err("supply one review prompt".into()),
     };
-    let scratch = private_dir()?;
+    let scratch = private_dir(s.guided_claude)?;
     let original = s.git(&["rev-parse", "HEAD"])?;
     let mut head = original.clone();
     let default_tip = rounds::default_tip(s).unwrap_or_else(|| s.launch.baseline.clone());
