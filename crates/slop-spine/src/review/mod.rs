@@ -286,6 +286,13 @@ fn raw_file(root: &Path, name: &str) -> Result<(u32, String)> {
     }
     let meta = path.symlink_metadata().map_err(|_| CHANGED)?;
     let hash = if meta.is_symlink() {
+        // A foreground check may follow a tracked link before verdict masking.
+        if !path
+            .canonicalize()
+            .is_ok_and(|target| target.starts_with(root))
+        {
+            return Err(CHANGED.into());
+        }
         digest(
             path.read_link()
                 .map_err(|_| CHANGED)?

@@ -500,6 +500,35 @@ fn guided_claude_checks_the_executable_target() {
 }
 
 #[test]
+fn guided_claude_checks_tracked_links_before_launch() {
+    use std::os::unix::fs::symlink;
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    let outside = w.home.join("outside");
+    fs::write(&outside, "outside").unwrap();
+    let target = w.repo.join("target-link");
+    symlink("target-link", w.repo.join("input")).unwrap();
+    script(
+        &w.home.join("bin/claude"),
+        &format!(
+            "cat >/dev/null\ntouch \"$HOME/started\"\nbash -c 'grep -qx one input'\n{}",
+            claude("claude-opus-5-5", json!({"passed":true}))
+        ),
+    );
+    for path in [outside, PathBuf::from("missing")] {
+        symlink(path, &target).unwrap();
+        w.slop(&["candidate", "freeze"]);
+        w.fails(DIFF, "review subject changed");
+        assert!(!w.home.join("started").exists());
+        assert!(!w.dir.join("reviews.json").exists());
+        fs::remove_file(&target).unwrap();
+    }
+    symlink("change", target).unwrap();
+    w.slop(&["candidate", "freeze"]);
+    w.slop(DIFF);
+    assert!(w.home.join("started").exists());
+}
+
+#[test]
 fn guided_claude_validates_replay() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nstability='low'");
     w.slop(&["candidate", "freeze"]);
