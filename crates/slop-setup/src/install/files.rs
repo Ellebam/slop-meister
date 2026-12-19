@@ -100,8 +100,23 @@ impl Install {
         if matches!(before.value, Entry::Link(_)) {
             return Err(io::Error::other("unsafe install link"));
         }
+        let manifest = path.ends_with("bot.json");
+        let detail = self.detail.is_some() && (manifest || path.ends_with("settings.json"));
+        let old = if client || detail {
+            existing(&path)?
+        } else {
+            None
+        };
+        if detail {
+            // Never describe bytes other than the ones bound to the review digest.
+            match (&before.value, &old) {
+                (Entry::Missing, None) => (),
+                (Entry::File(hash, _), Some(data)) if *hash == Sha256::digest(data).as_slice() => {}
+                _ => return Err(io::Error::other("target changed during preview")),
+            }
+        }
         if client {
-            bytes = settings::merge(&self.home, relative, &bytes, existing(&path)?.as_deref())?;
+            bytes = settings::merge(&self.home, relative, &bytes, old.as_deref())?;
         }
         let hash = Sha256::digest(&bytes).to_vec();
         if let Entry::File(current, old_mode) = &before.value {
@@ -158,6 +173,15 @@ impl Install {
             "install"
         };
         self.report(verb, &path);
+        if detail && let Some(count) = &mut self.detail {
+            diff::summary(
+                manifest,
+                old.as_deref().unwrap_or(b"{}"),
+                &bytes,
+                &mut self.changes,
+                count,
+            );
+        }
         self.actions.push(Change {
             path,
             before,

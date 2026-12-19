@@ -371,3 +371,70 @@ mod preferences;
 
 #[path = "install/bot_actions.rs"]
 mod bot_actions;
+
+#[test]
+fn diff_only_describes_selected_fields_and_binds_hidden_edits() {
+    let sandbox = workstation();
+    let home = sandbox.home();
+    let source = "dist/claude/bots/bot-settings.json.tmpl";
+    put(
+        home,
+        source,
+        br#"{"permissions":{"allow":["Read"],"deny":["Bash(git push *)"]}}"#,
+    );
+    let preview = || {
+        let plain = install(&sandbox, &["--diff", BOT]);
+        let json = install(&sandbox, &["--diff", "--json", BOT]);
+        let decoded: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded["message"], plain.trim_end());
+        assert!(!plain.contains("SENTINEL") && !plain.contains(SOUL));
+        plain
+    };
+    let first = preview();
+    assert!(first.contains(&format!("review replacement {BOT}\n")));
+    assert!(first.contains("added permissions.allow") && first.contains("Read"));
+    assert!(!install(&sandbox, &[BOT]).contains("permissions.allow"));
+    put(home, BOT, br#"{"old":"SENTINEL2"}"#);
+    refuse(&sandbox, &["--adopt", code(&first), BOT], "review changed");
+    assert!(!home.join(LEDGER).exists());
+    assert_eq!(fs::read(home.join(BOT)).unwrap(), br#"{"old":"SENTINEL2"}"#);
+    put(home, BOT, b"invalid SENTINEL");
+    assert!(preview().contains("unavailable"));
+    let fresh = preview();
+    let report = install(&sandbox, &["--adopt", code(&fresh), BOT]);
+    assert!(!report.contains("permissions.allow"));
+    assert_eq!(
+        fs::read(home.join(BOT)).unwrap(),
+        fs::read(home.join(source)).unwrap()
+    );
+    assert_eq!(fs::read(home.join(SOUL)).unwrap(), ORIGINALS[0].1);
+}
+
+#[test]
+fn diff_bounds_detail_across_files_and_keeps_paths() {
+    let sandbox = workstation();
+    let home = sandbox.home();
+    let rules = (0..400).map(|i| format!("SENTINEL{i}")).collect::<Vec<_>>();
+    let data = serde_json::json!({"permissions":{"allow":rules}}).to_string();
+    for bot in ["demo", "other"] {
+        put(home, &format!(".orca/bots/{bot}/bot.json"), b"{}");
+        put(
+            home,
+            &format!(".orca/bots/{bot}/.claude/settings.json"),
+            data.as_bytes(),
+        );
+    }
+    let second = ".orca/bots/other/.claude/settings.json";
+    let preview = install(&sandbox, &["--diff", BOT, second]);
+    assert!(preview.contains(BOT) && preview.contains(second) && preview.contains("--adopt "));
+    assert_eq!(preview.matches("summary truncated").count(), 1);
+    assert!(!preview.contains("SENTINEL"));
+    let output = sandbox
+        .command(env!("CARGO_BIN_EXE_slop"))
+        .args(["install", "drift", BOT])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains(BOT) && !error.contains("permissions.allow"));
+}

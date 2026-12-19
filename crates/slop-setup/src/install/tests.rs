@@ -384,3 +384,77 @@ job="rules.md"
         assert!(output.contains(guard), "lost {guard}");
     }
 }
+
+#[test]
+fn stale_preview_bytes_are_rejected_before_reporting() {
+    let (_temp, home, _) = workspace();
+    let mut session = Install {
+        file: home.join("unused"),
+        home: home.clone(),
+        state: State::default(),
+        preview: true,
+        ask_souls: false,
+        changes: vec![],
+        actions: vec![],
+        detail: Some(0),
+    };
+    for name in [
+        ".claude/settings.json",
+        ".orca/bots/Dispatcher/.slop/bot.json",
+    ] {
+        let path = home.join(name);
+        atomic(&path, b"{}", None).unwrap();
+        let before = Snapshot::inspect(&path).unwrap();
+        fs::write(&path, br#"{"changed":true}"#).unwrap();
+        let error = session
+            .plan_file(path, before, b"{}".to_vec(), false)
+            .unwrap_err();
+        assert!(error.to_string().contains("changed"));
+        assert!(session.changes.is_empty() && session.actions.is_empty());
+    }
+}
+
+#[test]
+fn release_only() {
+    let release = |c: &str| {
+        serde_json::json!({"release":c.repeat(64),"actions":{"private":"unchanged"}}).to_string()
+    };
+    let mut lines = vec![];
+    diff::summary(
+        true,
+        release("a").as_bytes(),
+        release("b").as_bytes(),
+        &mut lines,
+        &mut 0,
+    );
+    assert_eq!(
+        lines,
+        [format!(
+            "  modified release: {} -> {}",
+            "a".repeat(64),
+            "b".repeat(64)
+        )]
+    );
+}
+
+#[test]
+fn permission_changes() {
+    let old = br#"{"permissions":{"allow":["Read","Glob"],"deny":["Edit","Read(/SENTINEL)"]},"autoMemoryEnabled":true}"#;
+    let new = br#"{"permissions":{"allow":["Write","Glob"],"deny":["Bash(git push *)","Bash(echo SENTINEL)"]},"autoMemoryEnabled":false,"/SENTINEL":{"release":"SENTINEL"},"env":{"SENTINEL":true}}"#;
+    let mut lines = vec![];
+    diff::summary(false, old, new, &mut lines, &mut 0);
+    let output = lines.join("\n");
+    for expected in [
+        "removed permissions.allow: Read",
+        "added permissions.allow: Write",
+        "removed permissions.deny: Edit",
+        "added permissions.deny: Bash(git push *)",
+        "modified autoMemoryEnabled: true -> false",
+        "added permissions.deny: [redacted]",
+        "removed permissions.deny: [redacted]",
+        "added [redacted]",
+    ] {
+        assert!(output.contains(expected), "{expected} in {output}");
+    }
+    assert!(!output.contains("SENTINEL") && !output.contains("Glob"));
+}
