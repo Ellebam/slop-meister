@@ -371,13 +371,10 @@ test "$PWD" != "$HOME/work"
 test "$SLOPMEISTER_SESSION_WORKSPACE" != "$HOME/work"
 test "$SLOPMEISTER_SECRET_BROKER" = 1
 test "$(ls -ld . | cut -c1-10)" = drwx------
-test "$(ls -ld "$SLOPMEISTER_SESSION_WORKSPACE" | cut -c1-10)" = drwx------
-grep -Fq 'Bash(blocked)' "$SLOPMEISTER_SESSION_WORKSPACE/.claude/access-settings.json"
-mv "$HOME/work/.claude/access-settings.json" "$HOME/policy"
-slop op run -- true
-if slop op run -- blocked 2>"$HOME/denial"; then exit 1; fi
-mv "$HOME/policy" "$HOME/work/.claude/access-settings.json"
-grep -q 'command is denied in this session' "$HOME/denial"
+for command in true blocked; do
+    if slop op run -- "$command" 2>"$HOME/denial"; then exit 1; fi
+    grep -q 'command is denied in this session' "$HOME/denial"
+done
 test -z "${{UNRELATED_MARKER-}}"
 test -z "$(git status --porcelain)"
 ! git symbolic-ref -q HEAD || exit 1
@@ -418,7 +415,7 @@ echo '{{"type":"user","text":"private transcript marker"}}'
         .unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(policy).unwrap(),
-        json!({"permissions":{"deny":["Bash(blocked)"]},"autoMode":{"soft_deny":["Keep checks local"]}})
+        json!({"permissions":{"deny":["Bash(blocked)", "Bash(op)", "Bash(op *)", "Bash(slop op *)"]},"autoMode":{"soft_deny":["Keep checks local"]}})
     );
     for text in [
         result,
@@ -426,6 +423,45 @@ echo '{{"type":"user","text":"private transcript marker"}}'
     ] {
         assert!(!text.contains("private transcript marker"));
     }
+}
+
+#[test]
+fn guided_claude_protects_git_setup() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    fs::write(w.repo.join(".gitattributes"), "change filter=marker\n").unwrap();
+    w.git(&["add", ".gitattributes"]);
+    w.git(&["commit", "-m", "Set checkout filter"]);
+    w.slop(&["candidate", "freeze"]);
+    let filter = r#"touch "$HOME/filtered" && cat"#;
+    w.git(&["config", "--global", "filter.marker.smudge", filter]);
+    w.slop(DIFF);
+    assert!(!w.home.join("filtered").exists());
+    w.git(&["config", "filter.marker.clean", filter]);
+    w.fails(DIFF, "external Git filter");
+    assert!(!w.home.join("filtered").exists());
+}
+
+#[test]
+fn guided_claude_skips_writable_search_paths() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    w.slop(&["candidate", "freeze"]);
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let bad = dir.path();
+    for name in ["git", "claude"] {
+        script(&bad.join(name), r#"touch "$HOME/executed" && exit 1"#);
+    }
+    fs::set_permissions(bad, fs::Permissions::from_mode(0o775)).unwrap();
+    let out = w
+        .cmd(binary())
+        .env(
+            "PATH",
+            format!("{}:{}/bin:/usr/bin:/bin", bad.display(), w.home.display()),
+        )
+        .args(DIFF)
+        .output()
+        .unwrap();
+    assert!(!w.home.join("executed").exists());
+    ok(out);
 }
 
 #[test]
@@ -464,7 +500,6 @@ fn guided_claude_refuses_changed_copies() {
         "echo ignored >> .git/info/exclude && touch ignored",
         "echo 'change text' > .git/info/attributes",
         "chmod 400 change",
-        "echo modified > \"$SLOPMEISTER_SESSION_WORKSPACE/.claude/access-settings.json\"",
     ] {
         let w = World::new("[profile.default.support]\ntool='claude'");
         if command.starts_with("printf") {

@@ -322,17 +322,24 @@ fn clone_config(root: &Path) -> Result<BTreeMap<&'static str, (u32, String)>> {
     Ok(files)
 }
 
-fn review_git(root: &Path) -> Result<std::process::Command> {
-    let mut cmd = crate::ship::child(root, "git")?;
-    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+pub(crate) fn git_env(cmd: &mut std::process::Command) {
+    cmd.env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .args([
-            "--no-replace-objects",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ]);
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env("GIT_CONFIG_COUNT", "0");
+}
+
+pub(crate) fn review_git(root: &Path) -> Result<std::process::Command> {
+    let mut cmd = crate::ship::child(root, "/usr/bin/git")?;
+    git_env(&mut cmd);
+    cmd.args([
+        "--no-replace-objects",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ]);
     Ok(cmd)
 }
 
@@ -406,9 +413,6 @@ pub(crate) fn run(
     let mut h = history(s)?;
     if replacing {
         return replace(s, mode, &k, args, h);
-    }
-    if tool == "claude" && mode == "diff" && args.contains_id("guide") {
-        runner::check_path(s.repo())?;
     }
     let id = subject(s, mode)?;
     if let Some(requested) = arg(args, "candidate")

@@ -112,7 +112,11 @@ impl World {
         );
     }
     fn new(profile: &str) -> Self {
-        let tmp = tempfile::tempdir().unwrap();
+        // The launched TMPDIR can be below group-writable search path components.
+        let tmp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let repo = home.join("work");
         fs::create_dir(&repo).unwrap();

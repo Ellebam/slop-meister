@@ -8,7 +8,11 @@ use std::path::{Path, PathBuf};
 fn inventory(s: &Session) -> Result<Vec<Value>> {
     crate::ship::workspace(s)?;
     let primary = s.launch.session.as_deref().unwrap_or(s.repo());
-    let text=crate::ship::output(std::process::Command::new(crate::home()?.release(&s.launch.release))
+    let mut cmd = std::process::Command::new(crate::home()?.release(&s.launch.release));
+    if s.guided_claude {
+        super::git_env(&mut cmd);
+    }
+    let text=crate::ship::output(cmd
         .current_dir(s.repo())
         .args(["--json","workspace","repository","status","--workspace"]).arg(primary))
         .map_err(|_|"primary or companion changed, check slop workspace repository status --workspace PRIMARY")?;
@@ -49,7 +53,7 @@ impl Group {
                     continue;
                 }
                 let path = Path::new(row["worktree"].as_str().ok_or("invalid member")?);
-                let member = Session::related(path, "spine.guard")?;
+                let member = Session::discover(path, "spine.guard", s.guided_claude)?;
                 if member.launch.task != s.launch.task
                     || member.launch.run != s.launch.run
                     || member.launch.release != s.launch.release

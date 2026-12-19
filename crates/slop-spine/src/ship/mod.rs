@@ -58,9 +58,12 @@ pub fn workspace(s: &Session) -> Result<()> {
     {
         return Err("pinned workspace binary digest mismatch".into());
     }
+    let mut cmd = Command::new(path);
+    if s.guided_claude {
+        crate::review::git_env(&mut cmd);
+    }
     let out = output(
-        Command::new(path)
-            .current_dir(s.repo())
+        cmd.current_dir(s.repo())
             .args(["--json", "workspace", "check", "--verify-only"])
             .arg(s.repo()),
     )

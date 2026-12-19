@@ -26,10 +26,17 @@ pub struct Candidate {
     pub id: String,
 }
 fn snapshot(s: &Session, base: &str) -> Result<String> {
+    if s.guided_claude
+        && s.git(&["config", "--name-only", "--list"])?
+            .lines()
+            .any(|key| key.starts_with("filter."))
+    {
+        return Err("external Git filter in review workspace".into());
+    }
     let index = tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?;
     let git = |args: &[&str]| {
         ship::output(
-            ship::child(s.repo(), "git")?
+            s.git_command(s.repo())?
                 .args(args)
                 .env("GIT_INDEX_FILE", index.path().join("index")),
         )
@@ -105,19 +112,19 @@ pub fn verify(s: &Session, commit: &str) -> Result<Candidate> {
 pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     let absolute = s.repo().to_str().ok_or("invalid path")?;
     let dir = dest.to_str().ok_or("invalid path")?;
-    ship::git(
-        s.repo(),
-        &[
-            "clone",
-            "--quiet",
-            "--no-local",
-            "--no-checkout",
-            "--",
-            absolute,
-            dir,
-        ],
+    s.git(&[
+        "clone",
+        "--quiet",
+        "--no-local",
+        "--no-checkout",
+        "--",
+        absolute,
+        dir,
+    ])?;
+    ship::output(
+        s.git_command(dest)?
+            .args(["checkout", "--quiet", "--detach", &c.base]),
     )?;
-    ship::git(dest, &["checkout", "--quiet", "--detach", &c.base])?;
     if s.git(&["rev-parse", "HEAD^{tree}"])? != c.tree {
         let git = s.git(&[
             "rev-parse",
@@ -127,7 +134,7 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
         ])?;
         let run = |args: &[&str]| {
             ship::output(
-                ship::child(dest, "git")?
+                s.git_command(dest)?
                     .args(args)
                     .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &git),
             )
