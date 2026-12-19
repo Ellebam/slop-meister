@@ -69,19 +69,34 @@ fn vault(home: &Path, history: bool) -> Vec<String> {
 
 fn history_row(home: &Path, vault: &Path, mac: bool) -> String {
     let bundle = if mac {
-        let alias = read(&home.join(".config/slopmeister/host"), false).unwrap_or_default();
-        let alias = String::from_utf8_lossy(&alias);
-        let name = alias.trim();
-        if !crate::render::safe_name(name) {
+        let Ok(config) = crate::config::load(home) else {
+            return "vault-history: problem, check configuration".into();
+        };
+        let name = if let Some(alias) = config.get("cellar.alias") {
+            alias.as_str().unwrap_or_default().to_owned()
+        } else {
+            let host = home.join(".config/slopmeister/host");
+            if host.is_symlink() {
+                return "vault-history: problem, check local alias".into();
+            }
+            slop_core::hosts::own(&host).unwrap_or_default()
+        };
+        if !slop_core::api::validate::is_slug(&name, 32) {
             return "vault-history: problem, check local alias".into();
         }
-        let Ok(mut root) = vault.canonicalize() else {
-            return "vault-history: problem, check vault link".into();
+        let documents = match config.get("paths.documents").and_then(|v| v.as_str()) {
+            Some(folder) => PathBuf::from(folder),
+            None => {
+                let Ok(mut root) = vault.canonicalize() else {
+                    return "vault-history: problem, check vault link".into();
+                };
+                if !root.pop() {
+                    return "vault-history: problem, check vault link".into();
+                }
+                root
+            }
         };
-        if !root.pop() {
-            return "vault-history: problem, check vault link".into();
-        }
-        let backups = root.join("Backups");
+        let backups = documents.join("Backups");
         let bundle = backups.join(format!("vault-history-{name}.bundle"));
         if backups.is_symlink() || bundle.is_symlink() {
             return "vault-history: problem, check backup path".into();
@@ -282,7 +297,7 @@ fn linked_vault_history() {
     ] {
         fs::create_dir_all(path).unwrap();
     }
-    fs::write(&alias, "sample\n").unwrap();
+    crate::install::atomic(&alias, b"sample\n", None).unwrap();
     std::os::unix::fs::symlink(&root, &link).unwrap();
     let name = "Backups/vault-history-sample.bundle";
     fs::write(home.join(name), "decoy").unwrap();
@@ -299,6 +314,25 @@ fn linked_vault_history() {
     assert!(check().contains("problem"));
     fs::remove_file(&bundle).unwrap();
     let file = fs::File::create(&bundle).unwrap();
+    assert_eq!(check(), "vault-history: ok");
+    let config = home.join(".config/slop/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    crate::install::atomic(&config, b"cellar.alias = 'configured'\n", None).unwrap();
+    assert!(check().contains("problem"));
+    let configured = fs::File::create(backups.join("vault-history-configured.bundle")).unwrap();
+    assert_eq!(check(), "vault-history: ok");
+    configured
+        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert!(check().contains("problem"));
+    fs::write(&config, "paths.documents = '~/elsewhere'\n").unwrap();
+    assert!(check().contains("problem"));
+    fs::create_dir_all(home.join("elsewhere/Backups")).unwrap();
+    fs::write(home.join("elsewhere").join(name), "current").unwrap();
+    assert_eq!(check(), "vault-history: ok");
+    fs::write(&config, "cellar.alias = '../unsafe'\n").unwrap();
+    assert!(check().contains("alias"));
+    fs::remove_file(config).unwrap();
     assert_eq!(check(), "vault-history: ok");
     file.set_modified(std::time::SystemTime::UNIX_EPOCH)
         .unwrap();
