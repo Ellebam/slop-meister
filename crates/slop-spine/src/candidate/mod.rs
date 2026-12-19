@@ -89,8 +89,13 @@ pub fn current(s: &Session) -> Result<Candidate> {
         || !oid(&c.base)
         || !oid(&c.tree)
         || s.git(&["rev-parse", "HEAD"])? != c.base
-        || snapshot(s, &c.base)? != c.tree
     {
+        return Err("candidate changed or foreign".into());
+    }
+    if snapshot(s, &c.base)? != c.tree {
+        if s.guided_claude {
+            return Err("snapshot without system or global Git settings differs from the frozen candidate. Check for file changes, filters, attributes and line endings".into());
+        }
         return Err("candidate changed or foreign".into());
     }
     Ok(c)

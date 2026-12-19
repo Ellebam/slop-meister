@@ -192,7 +192,7 @@ echo '{{"passed":true,"score":8}}'"#
             serde_json::from_value(w.slop(&["spine", "resolve", "--plot", "code"])).unwrap();
         let digest = pin(&w.dir, &resolved).unwrap();
         let policy = json!({
-            "permissions":{"deny":["Bash(blocked)"],"allow":["Bash(*)"]},
+            "permissions":{"deny":["Bash(blocked)"],"ask":["Bash(confirm *)"],"allow":["Bash(*)"]},
             "autoMode":{"soft_deny":["Keep checks local"]}, "hooks":{}
         })
         .to_string();

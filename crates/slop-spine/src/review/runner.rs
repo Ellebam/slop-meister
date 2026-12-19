@@ -149,6 +149,17 @@ pub(super) fn guided_claude(s: &crate::lock::Session) -> Result<Purpose> {
     // never settings, hooks or allow rules from the candidate.
     const FILE: &str = ".claude/access-settings.json";
     const INVALID: &str = "missing or invalid Claude review policy";
+    use serde_json::Value;
+    fn rules(value: &Value, nonempty: bool) -> Result<&Vec<Value>> {
+        value
+            .as_array()
+            .filter(|list| !nonempty || !list.is_empty())
+            .filter(|list| {
+                list.iter()
+                    .all(|r| r.as_str().is_some_and(|v| !v.trim().is_empty()))
+            })
+            .ok_or_else(|| INVALID.into())
+    }
     let path = s.repo().join(FILE);
     if path.canonicalize().ok().as_ref() != Some(&path) {
         return Err(INVALID.into());
@@ -158,24 +169,17 @@ pub(super) fn guided_claude(s: &crate::lock::Session) -> Result<Purpose> {
     if launch["files"][FILE][0] != crate::digest(&text) {
         return Err("Claude review policy changed".into());
     }
-    let policy: serde_json::Value = serde_json::from_str(&text).map_err(|_| INVALID)?;
-    let deny = &policy["permissions"]["deny"];
-    let soft = &policy["autoMode"]["soft_deny"];
-    for rules in [deny, soft] {
-        let list = rules.as_array().ok_or(INVALID)?;
-        if list.is_empty()
-            || list
-                .iter()
-                .any(|r| r.as_str().is_none_or(|v| v.trim().is_empty()))
-        {
-            return Err(INVALID.into());
-        }
+    let policy: Value = serde_json::from_str(&text).map_err(|_| INVALID)?;
+    let mut deny = rules(&policy["permissions"]["deny"], true)?.clone();
+    let soft = rules(&policy["autoMode"]["soft_deny"], true)?;
+    deny.extend(["Bash(op)", "Bash(op *)", "Bash(slop op *)"].map(Value::from));
+    let mut permissions = json!({"deny":deny});
+    if let Some(ask) = policy["permissions"].get("ask") {
+        permissions["ask"] = json!(rules(ask, false)?);
     }
-    let mut deny = deny.as_array().ok_or(INVALID)?.clone();
-    deny.extend(["Bash(op)", "Bash(op *)", "Bash(slop op *)"].map(serde_json::Value::from));
     let (path, executable) = review_path(s)?;
     Ok(Purpose::GuidedClaude {
-        settings: json!({"permissions":{"deny":deny}, "autoMode":{"soft_deny":soft}}),
+        settings: json!({"permissions":permissions, "autoMode":{"soft_deny":soft}}),
         path,
         executable,
     })

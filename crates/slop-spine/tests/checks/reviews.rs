@@ -424,7 +424,7 @@ echo '{{"type":"user","text":"private transcript marker"}}'
         .unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(policy).unwrap(),
-        json!({"permissions":{"deny":["Bash(blocked)", "Bash(op)", "Bash(op *)", "Bash(slop op *)"]},"autoMode":{"soft_deny":["Keep checks local"]}})
+        json!({"permissions":{"deny":["Bash(blocked)", "Bash(op)", "Bash(op *)", "Bash(slop op *)"],"ask":["Bash(confirm *)"]},"autoMode":{"soft_deny":["Keep checks local"]}})
     );
     for text in [
         result,
@@ -448,6 +448,25 @@ fn guided_claude_protects_git_setup() {
     w.git(&["config", "filter.marker.clean", filter]);
     w.fails(DIFF, "external Git filter");
     assert!(!w.home.join("filtered").exists());
+}
+
+#[test]
+fn guided_claude_explains_a_filtered_snapshot_mismatch() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    fs::write(w.repo.join(".gitattributes"), "change filter=marker\n").unwrap();
+    w.git(&[
+        "config",
+        "--global",
+        "filter.marker.clean",
+        r#"touch "$HOME/cleaned" && tr a-z A-Z"#,
+    ]);
+    w.slop(&["candidate", "freeze"]);
+    fs::remove_file(w.home.join("cleaned")).unwrap();
+    script(&w.home.join("bin/claude"), r#"touch "$HOME/started""#);
+    w.fails(DIFF, "without system or global Git settings");
+    assert!(!w.home.join("cleaned").exists());
+    assert!(!w.home.join("started").exists());
+    assert!(!w.dir.join("reviews.json").exists());
 }
 
 #[test]
@@ -678,15 +697,40 @@ fn guided_claude_requires_verified_policy_and_guide() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     w.fails(DIFF, "policy changed");
     let mut launch: Value = state::load(&w.dir.join("state.json")).unwrap();
-    for invalid in [json!([]), json!([" "]), json!([false])] {
-        let policy = json!({"permissions":{"deny":["blocked"]},"autoMode":{"soft_deny":invalid}})
-            .to_string();
+    let mut pin_policy = |policy: Value| {
+        let policy = policy.to_string();
         fs::write(&path, &policy).unwrap();
         launch["files"][file][0] = json!(slop_core::api::hex::sha256(policy));
         state::save(&w.dir.join("state.json"), &launch).unwrap();
+    };
+    let valid = json!({
+        "permissions":{"deny":["blocked"],"ask":[]},
+        "autoMode":{"soft_deny":["Keep checks local"]}
+    });
+    for (field, invalid) in [
+        ("/autoMode/soft_deny", json!([])),
+        ("/autoMode/soft_deny", json!([" "])),
+        ("/autoMode/soft_deny", json!([false])),
+        ("/permissions/ask", Value::Null),
+        ("/permissions/ask", json!([" "])),
+        ("/permissions/ask", json!([false])),
+    ] {
+        let mut policy = valid.clone();
+        *policy.pointer_mut(field).unwrap() = invalid;
+        pin_policy(policy);
         w.fails(DIFF, "invalid Claude review policy");
     }
     assert!(!w.dir.join("reviews.json").exists());
+    pin_policy(valid.clone());
+    w.slop(DIFF);
+    w.slop(&["review", "replace", "--mode", "diff"]);
+    let mut omitted = valid;
+    omitted["permissions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ask");
+    pin_policy(omitted);
+    w.slop(DIFF);
 }
 
 #[test]
