@@ -112,11 +112,7 @@ impl World {
         );
     }
     fn new(profile: &str) -> Self {
-        // The launched TMPDIR can be below group-writable search path components.
-        let tmp = tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in("/tmp")
-            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let repo = home.join("work");
         fs::create_dir(&repo).unwrap();
@@ -192,8 +188,8 @@ echo '{{"passed":true,"score":8}}'"#
             serde_json::from_value(w.slop(&["spine", "resolve", "--plot", "code"])).unwrap();
         let digest = pin(&w.dir, &resolved).unwrap();
         let policy = json!({
-            "permissions":{"deny":["Bash(blocked)"],"ask":["Bash(confirm *)"],"allow":["Bash(*)"]},
-            "autoMode":{"soft_deny":["Keep checks local"]}, "hooks":{}
+            "permissions":{"deny":["Bash(blocked)"],"ask":["Bash(confirm *)"]},
+            "autoMode":{"soft_deny":["Keep checks local"]}
         })
         .to_string();
         let file = ".claude/access-settings.json";
@@ -345,3 +341,46 @@ fn disabled_review_and_candidate_drift() {
 }
 mod checks;
 mod signing;
+
+#[test]
+fn guided_claude_bash_is_limited_to_diff_and_refuses_edits() {
+    let w = World::new("[profile.default]\nsupport.tool='claude'\nsecurity='high'");
+    w.slop(&["candidate", "freeze"]);
+    let tool = w.home.join("bin/claude");
+    let reply = claude("claude-opus-5-5", json!({"passed":true}));
+    script(
+        &tool,
+        &format!(
+            r#"
+grep -q 'Review read-only'
+case " $* " in *' --tools Read,Grep,Glob '*) ;; *) exit 1 ;; esac
+{reply}"#
+        ),
+    );
+    for mode in ["plan", "security", "end"] {
+        let mut args = DIFF.to_vec();
+        args[3] = mode;
+        w.slop(&args);
+    }
+    w.fails(&[DIFF, &["--read-dir", "."]].concat(), "read-dir");
+    script(
+        &tool,
+        &format!(
+            r#"
+grep -q 'Use Bash.*Ship one change'
+test "$PWD" != "$HOME/work"
+test "$(ls -ld . | cut -c1-10)" = drwx------
+test "$SLOPMEISTER_SESSION_WORKSPACE" = /dev/null
+bash -c 'grep -qx one change'
+if test ! -f "$HOME/args"; then echo edit >> change; fi
+printf '%s\n' "$@" > "$HOME/args"
+{reply}"#
+        ),
+    );
+    w.fails(DIFF, "review subject changed");
+    w.slop(DIFF);
+    let args = fs::read_to_string(w.home.join("args")).unwrap();
+    assert!(args.contains("--tools\nBash,Read,Grep,Glob\n"));
+    assert!(args.contains("Bash(blocked)") && args.contains("Bash(confirm *)"));
+    assert_eq!(fs::read_to_string(w.repo.join("change")).unwrap(), "one");
+}

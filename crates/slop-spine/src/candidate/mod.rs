@@ -26,21 +26,10 @@ pub struct Candidate {
     pub id: String,
 }
 fn snapshot(s: &Session, base: &str) -> Result<String> {
-    if s.guided_claude
-        && s.git(&["config", "--name-only", "--list"])?
-            .lines()
-            .any(|key| key.starts_with("filter."))
-    {
-        return Err("external Git filter in review workspace".into());
-    }
-    let index = if s.guided_claude {
-        crate::review::private_dir(true)?
-    } else {
-        tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?
-    };
+    let index = tempfile::tempdir_in(&s.dir).map_err(|e| e.to_string())?;
     let git = |args: &[&str]| {
         ship::output(
-            s.git_command(s.repo())?
+            ship::child(s.repo(), "git")?
                 .args(args)
                 .env("GIT_INDEX_FILE", index.path().join("index")),
         )
@@ -89,13 +78,8 @@ pub fn current(s: &Session) -> Result<Candidate> {
         || !oid(&c.base)
         || !oid(&c.tree)
         || s.git(&["rev-parse", "HEAD"])? != c.base
+        || snapshot(s, &c.base)? != c.tree
     {
-        return Err("candidate changed or foreign".into());
-    }
-    if snapshot(s, &c.base)? != c.tree {
-        if s.guided_claude {
-            return Err("snapshot without system or global Git settings differs from the frozen candidate. Check for file changes, filters, attributes and line endings".into());
-        }
         return Err("candidate changed or foreign".into());
     }
     Ok(c)
@@ -121,19 +105,19 @@ pub fn verify(s: &Session, commit: &str) -> Result<Candidate> {
 pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     let absolute = s.repo().to_str().ok_or("invalid path")?;
     let dir = dest.to_str().ok_or("invalid path")?;
-    s.git(&[
-        "clone",
-        "--quiet",
-        "--no-local",
-        "--no-checkout",
-        "--",
-        absolute,
-        dir,
-    ])?;
-    ship::output(
-        s.git_command(dest)?
-            .args(["checkout", "--quiet", "--detach", &c.base]),
+    ship::git(
+        s.repo(),
+        &[
+            "clone",
+            "--quiet",
+            "--no-local",
+            "--no-checkout",
+            "--",
+            absolute,
+            dir,
+        ],
     )?;
+    ship::git(dest, &["checkout", "--quiet", "--detach", &c.base])?;
     if s.git(&["rev-parse", "HEAD^{tree}"])? != c.tree {
         let git = s.git(&[
             "rev-parse",
@@ -143,7 +127,7 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
         ])?;
         let run = |args: &[&str]| {
             ship::output(
-                s.git_command(dest)?
+                ship::child(dest, "git")?
                     .args(args)
                     .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &git),
             )

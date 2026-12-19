@@ -75,10 +75,7 @@ pub fn run(
 fn session_command(command: &[&str], args: &ArgMatches) -> crate::Result<Value> {
     use crate::{arg, candidate, lock::Session};
     let repo = Path::new(arg(args, "cwd").unwrap_or("."));
-    let guided = command == ["review", "run"]
-        && arg(args, "mode") == Some("diff")
-        && args.contains_id("guide");
-    let s = Session::local(repo, guided)?;
+    let s = Session::local(repo)?;
     match command {
         ["spine", "explain"] => {
             let mut info = json!(s.settings);

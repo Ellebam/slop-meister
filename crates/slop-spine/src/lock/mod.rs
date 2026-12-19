@@ -33,7 +33,6 @@ pub struct Launch {
     pub proof_runs: Vec<String>,
 }
 pub struct Session {
-    pub(crate) guided_claude: bool,
     pub(crate) companions: Vec<Self>,
     pub dir: PathBuf,
     pub launch: Launch,
@@ -52,34 +51,25 @@ pub fn pin(dir: &Path, settings: &Resolved) -> Result<String> {
 impl Session {
     // Board pickup must compare the same combined subject as review replacement.
     pub fn open(repo: &Path) -> Result<Self> {
-        let s = Self::local(repo, false)?;
+        let s = Self::local(repo)?;
         if s.launch.session.is_some() {
             return Err("use the primary workspace for review pickup".into());
         }
         Ok(crate::review::members::Group::open(s)?.primary)
     }
-    pub(crate) fn local(repo: &Path, guided: bool) -> Result<Self> {
+    pub(crate) fn local(repo: &Path) -> Result<Self> {
         let repo = repo.canonicalize().map_err(|e| e.to_string())?;
         if repo != std::env::current_dir().map_err(|e| e.to_string())? {
             return Err("operate from the session workspace".into());
         }
-        Self::discover(&repo, "spine.guard", guided)
+        Self::related(&repo, "spine.guard")
     }
     pub(crate) fn related(path: &Path, guard_name: &str) -> Result<Self> {
-        Self::discover(path, guard_name, false)
-    }
-    pub(crate) fn discover(path: &Path, guard_name: &str, guided: bool) -> Result<Self> {
         let repo = path.canonicalize().map_err(|e| e.to_string())?;
         if repo != path {
             return Err("noncanonical workspace".into());
         }
-        // The support tool pin is inside the Git directory we are looking up.
-        let mut cmd = if guided {
-            crate::review::review_git(&repo)?
-        } else {
-            crate::ship::child(&repo, "git")?
-        };
-        let git = crate::ship::output(cmd.args(["rev-parse", "--absolute-git-dir"]))?;
+        let git = crate::ship::git(&repo, &["rev-parse", "--absolute-git-dir"])?;
         let dir = Path::new(&git).join("slopmeister-config");
         let meta = dir
             .symlink_metadata()
@@ -104,13 +94,8 @@ impl Session {
         if digest(&text) != launch.spine_digest {
             return Err("profile digest changed".into());
         }
-        let settings: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
+        let settings = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
         Ok(Self {
-            guided_claude: guided
-                && settings
-                    .roles
-                    .get("support")
-                    .is_some_and(|r| r.tool == "claude"),
             companions: Vec::new(),
             dir,
             launch,
@@ -127,15 +112,8 @@ impl Session {
             .and_then(|n| n.to_str())
             .unwrap_or("workspace")
     }
-    pub(crate) fn git_command(&self, root: &Path) -> Result<std::process::Command> {
-        if self.guided_claude {
-            crate::review::review_git(root)
-        } else {
-            crate::ship::child(root, "git")
-        }
-    }
     pub fn git(&self, args: &[&str]) -> Result<String> {
-        crate::ship::output(self.git_command(self.repo())?.args(args))
+        crate::ship::git(self.repo(), args)
     }
     pub fn load<T: serde::de::DeserializeOwned>(&self, file: &str) -> Result<T> {
         state::load(&self.dir.join(file)).map_err(|_| format!("missing or invalid {file}"))

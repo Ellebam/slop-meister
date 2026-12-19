@@ -46,8 +46,6 @@ use std::path::Path;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Verdict {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    guide_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     members: Vec<Binding>,
     pub subject: String,
@@ -252,179 +250,6 @@ fn role(s: &Session, mode: &str) -> Result<&'static str> {
     })
 }
 
-pub(crate) fn private_dir(guided: bool) -> Result<tempfile::TempDir> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let root = if guided {
-        // A private leaf under a replaceable caller TMPDIR is insufficient.
-        let root = Path::new("/tmp")
-            .canonicalize()
-            .map_err(|_| "missing /tmp")?;
-        let meta = root.metadata().map_err(|_| "missing /tmp")?;
-        if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o1000 == 0 {
-            return Err("unsafe review temp root".into());
-        }
-        root
-    } else {
-        std::env::temp_dir()
-    };
-    tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in(root)
-        .map_err(|e| e.to_string())
-}
-
-const CHANGED: &str = "review subject changed";
-
-// A fresh checkout can link to files under a generated directory. There
-// must be no existing entry there that could redirect the remaining path.
-fn missing_output(root: &Path, mut parent: &Path, link: &Path) -> bool {
-    use std::path::Component::{Normal, ParentDir};
-    let mut parts = link.components().peekable();
-    while parts.next_if_eq(&ParentDir).is_some() {
-        if parent == root {
-            return false;
-        }
-        let Some(up) = parent.parent() else {
-            return false;
-        };
-        parent = up;
-    }
-    let Some(Normal(dir)) = parts.next() else {
-        return false;
-    };
-    parent == root
-        && parts.peek().is_some()
-        && parts.all(|part| matches!(part, Normal(_)))
-        && root
-            .join(dir)
-            .symlink_metadata()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-}
-
-// Compare actual bytes, including line endings that Git attributes can normalize.
-fn raw_file(root: &Path, name: &str) -> Result<(u32, String)> {
-    use slop_core::api::release::Digest;
-    use std::os::unix::fs::MetadataExt;
-    let path = root.join(name);
-    let parent = path.parent().ok_or(CHANGED)?;
-    if !parent.starts_with(root) || parent.canonicalize().as_deref().ok() != Some(parent) {
-        return Err(CHANGED.into());
-    }
-    let meta = path.symlink_metadata().map_err(|_| CHANGED)?;
-    let hash = if meta.is_symlink() {
-        // A foreground check may follow a tracked link before verdict masking.
-        let link = path.read_link().map_err(|_| CHANGED)?;
-        if link.is_absolute() {
-            return Err(CHANGED.into());
-        }
-        let contained = match path.canonicalize() {
-            Ok(target) => target.starts_with(root),
-            Err(e) => {
-                e.kind() == std::io::ErrorKind::NotFound && missing_output(root, parent, &link)
-            }
-        };
-        if !contained {
-            return Err(CHANGED.into());
-        }
-        digest(link.as_os_str().as_encoded_bytes())
-    } else if !meta.is_file() {
-        return Err(CHANGED.into());
-    } else if meta.len() == 0 {
-        digest([])
-    } else {
-        Digest::of(&path).map_err(|_| CHANGED)?.as_str().to_owned()
-    };
-    Ok((meta.mode(), hash))
-}
-
-// Never ask Git to interpret a reviewer's replacement config or redirected gitdir.
-fn clone_config(root: &Path) -> Result<BTreeMap<&'static str, (u32, String)>> {
-    let git = root.canonicalize().map_err(|_| CHANGED)?.join(".git");
-    let mut files = BTreeMap::new();
-    if !root.symlink_metadata().is_ok_and(|m| m.is_dir())
-        || !git.symlink_metadata().is_ok_and(|m| m.is_dir())
-        || ["HEAD", "index"]
-            .iter()
-            .any(|name| !git.join(name).symlink_metadata().is_ok_and(|m| m.is_file()))
-    {
-        return Err(CHANGED.into());
-    }
-    for name in [
-        "config",
-        "info/exclude",
-        "info/attributes",
-        "commondir",
-        "config.worktree",
-        "objects/info/alternates",
-    ] {
-        match git.join(name).symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && name != "config" => (),
-            Ok(m)
-                if m.is_file() && matches!(name, "config" | "info/exclude" | "info/attributes") =>
-            {
-                files.insert(name, raw_file(&git, name)?);
-            }
-            _ => return Err(CHANGED.into()),
-        }
-    }
-    Ok(files)
-}
-
-pub(crate) fn git_env(cmd: &mut std::process::Command) {
-    cmd.env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env_remove("GIT_CONFIG_PARAMETERS")
-        .env("GIT_CONFIG_COUNT", "0");
-}
-
-pub(crate) fn review_git(root: &Path) -> Result<std::process::Command> {
-    let mut cmd = crate::ship::child(root, "/usr/bin/git")?;
-    git_env(&mut cmd);
-    cmd.args([
-        "--no-replace-objects",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-    ]);
-    Ok(cmd)
-}
-
-fn guided_status(root: &Path, tree: &str) -> Result<(String, Vec<(u32, String)>)> {
-    // Rebuild the index so cached stat data and skip/assume flags cannot hide edits.
-    let scratch = private_dir(true)?;
-    let git = |args: &[&str]| {
-        crate::ship::output(
-            review_git(root)?
-                .env("GIT_INDEX_FILE", scratch.path().join("index"))
-                .args(args),
-        )
-    };
-    git(&["read-tree", tree])?;
-    // The clone does not initialize submodules. Never run Git inside a populated one.
-    let entries = git(&["ls-files", "-z", "--format=%(objectmode) %(path)"])?;
-    let root = root.canonicalize().map_err(|_| CHANGED)?;
-    let mut tracked = Vec::new();
-    for entry in entries.split_terminator('\0') {
-        let (mode, name) = entry.split_once(' ').ok_or(CHANGED)?;
-        if mode == "160000" {
-            let path = root.join(name);
-            if !path.symlink_metadata().is_ok_and(|m| m.is_dir())
-                || !path.read_dir().is_ok_and(|mut dir| dir.next().is_none())
-            {
-                return Err(CHANGED.into());
-            }
-        } else {
-            tracked.push(raw_file(&root, name)?);
-        }
-    }
-    Ok((
-        git(&["status", "--porcelain", "--ignore-submodules=all"])?,
-        tracked,
-    ))
-}
-
 pub(crate) fn run(
     group: &Group,
     args: &clap::ArgMatches,
@@ -462,6 +287,10 @@ pub(crate) fn run(
     if replacing {
         return replace(s, mode, &k, args, h);
     }
+    let guided = mode == "diff" && tool == "claude" && args.contains_id("guide");
+    if guided && args.contains_id("read-dir") {
+        return Err("guided Claude diff cannot use --read-dir".into());
+    }
     let id = subject(s, mode)?;
     if let Some(requested) = arg(args, "candidate")
         && requested != id
@@ -469,34 +298,8 @@ pub(crate) fn run(
     {
         return Err("candidate differs".into());
     }
-    let mut guide = None;
-    let mut guide_digest = None;
-    let mut purpose = runner::Purpose::Review;
-    // Claude needs the guide and launch policy even when replaying a verdict.
-    if mode == "diff" && (tool == "claude" || !h.active.contains_key(&k)) {
-        if let Some(path) = arg(args, "guide") {
-            let text = read(Path::new(path), false)?;
-            if tool == "claude" {
-                if text.trim().is_empty() {
-                    return Err("empty Claude review guide".into());
-                }
-                if args.contains_id("read-dir") {
-                    return Err("guided Claude review cannot add workspace directories".into());
-                }
-                purpose = runner::guided_claude(s)?;
-                guide_digest = Some(digest(&text));
-            }
-            guide = Some(text);
-        } else if s.settings.profile.stability != "low" {
-            return Err("diff requires guide".into());
-        }
-    }
     if h.active.contains_key(&k) {
-        let saved = matching(s, &h, mode, &id, tool)?;
-        if saved.guide_digest != guide_digest {
-            return Err("review guide changed, use slop review replace --mode diff".into());
-        }
-        return saved.output();
+        return matching(s, &h, mode, &id, tool)?.output();
     }
     let round = h.next.remove(&k).unwrap_or(1);
     if round > cap(s, mode) && !pickup::authorized(s, &h, &k, round)? {
@@ -509,7 +312,11 @@ pub(crate) fn run(
         (None, Some(text)) => text.to_string(),
         _ => return Err("supply one review prompt".into()),
     };
-    let scratch = private_dir(s.guided_claude)?;
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| e.to_string())?;
     let original = s.git(&["rev-parse", "HEAD"])?;
     let mut head = original.clone();
     let default_tip = rounds::default_tip(s).unwrap_or_else(|| s.launch.baseline.clone());
@@ -529,8 +336,14 @@ pub(crate) fn run(
             head.clear();
         }
         if mode == "diff" {
-            if let Some(guide) = guide {
+            if let Some(path) = arg(args, "guide") {
+                let guide = read(Path::new(path), false)?;
+                if guided && guide.trim().is_empty() {
+                    return Err("empty Claude review guide".into());
+                }
                 prompt.push_str(&format!("\nGuide:\n{guide}"));
+            } else if s.settings.profile.stability != "low" {
+                return Err("diff requires guide".into());
             }
             if s.settings.profile.performance == "high" {
                 let b: crate::receipt::Record = s.load("bench.json")?;
@@ -555,38 +368,35 @@ pub(crate) fn run(
     }
     let members = s.bindings(mode)?;
     let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
-    let guided = guide_digest.is_some();
-    let paths = || std::iter::once(cwd).chain(copies.iter().map(|d| d.path()));
-    let configs = || paths().map(clone_config).collect::<Result<Vec<_>>>();
-    let controls = guided.then(configs).transpose()?;
-    // A commit can leave a clean copy. Restaging can keep the same status.
-    let revisions = || {
-        paths()
-            .map(|path| {
-                let git = |args: &[&str]| crate::ship::output(review_git(path)?.args(args));
-                Ok((git(&["rev-parse", "HEAD"])?, git(&["write-tree"])?))
-            })
-            .collect::<Result<Vec<_>>>()
+    if guided {
+        for copy in &copies {
+            std::fs::set_permissions(copy.path(), std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    // Porcelain v2 includes staged blob IDs and the branch header records HEAD.
+    let check: &[&str] = if guided {
+        &["status", "--porcelain=v2", "--branch"]
+    } else {
+        &["status", "--porcelain"]
     };
-    let expected = guided.then(revisions).transpose()?;
     let status = || {
-        paths()
-            .enumerate()
-            .map(|(i, path)| match &expected {
-                Some(trees) => guided_status(path, &trees[i].1),
-                None => Ok((
-                    crate::ship::git(path, &["status", "--porcelain"])?,
-                    Vec::new(),
-                )),
-            })
+        std::iter::once(cwd)
+            .chain(copies.iter().map(|d| d.path()))
+            .map(|path| crate::ship::git(path, check))
             .collect::<Result<Vec<_>>>()
     };
     let before = status()?;
-    let observed = runner::execute(cwd, &selected, &prompt, purpose, &directories)?;
+    let observed = runner::run(
+        cwd,
+        &selected,
+        &prompt,
+        false,
+        &directories,
+        guided.then_some(s),
+    )?;
     group.verify()?;
-    if controls != guided.then(configs).transpose()?
-        || expected != guided.then(revisions).transpose()?
-        || before != status()?
+    if before != status()?
         || s.bindings(mode)? != members
         || subject(s, mode)? != id
         || s.git(&["rev-parse", "HEAD"])? != original
@@ -594,7 +404,6 @@ pub(crate) fn run(
         return Err("review subject changed".into());
     }
     let v = Verdict {
-        guide_digest,
         members,
         subject: id,
         code: i32::from(!observed.passed),

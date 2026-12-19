@@ -8,11 +8,7 @@ use std::path::{Path, PathBuf};
 fn inventory(s: &Session) -> Result<Vec<Value>> {
     crate::ship::workspace(s)?;
     let primary = s.launch.session.as_deref().unwrap_or(s.repo());
-    let mut cmd = std::process::Command::new(crate::home()?.release(&s.launch.release));
-    if s.guided_claude {
-        super::git_env(&mut cmd);
-    }
-    let text=crate::ship::output(cmd
+    let text=crate::ship::output(std::process::Command::new(crate::home()?.release(&s.launch.release))
         .current_dir(s.repo())
         .args(["--json","workspace","repository","status","--workspace"]).arg(primary))
         .map_err(|_|"primary or companion changed, check slop workspace repository status --workspace PRIMARY")?;
@@ -53,7 +49,7 @@ impl Group {
                     continue;
                 }
                 let path = Path::new(row["worktree"].as_str().ok_or("invalid member")?);
-                let member = Session::discover(path, "spine.guard", s.guided_claude)?;
+                let member = Session::related(path, "spine.guard")?;
                 if member.launch.task != s.launch.task
                     || member.launch.run != s.launch.run
                     || member.launch.release != s.launch.release
@@ -99,15 +95,7 @@ impl Session {
             .map(|(row, s)| {
                 let head = s.git(&["rev-parse", "HEAD"])?;
                 let c = candidate::current(s)
-                    .or_else(|error| {
-                        // Only a later commit can verify against the frozen base.
-                        if s.guided_claude
-                            && s.load::<candidate::Candidate>("candidate.json")?.base == head
-                        {
-                            return Err(error);
-                        }
-                        candidate::verify(s, &head)
-                    })
+                    .or_else(|_| candidate::verify(s, &head))
                     .map_err(|e| format!("{}: {e}, check slop candidate status", s.label()))?;
                 Ok(Binding {
                     repository: digest(row.to_string()),
@@ -144,7 +132,7 @@ impl Session {
                 return Err("review subject changed".into());
             }
             c.base = s.git(&["rev-parse", "HEAD"])?;
-            let dir = super::private_dir(s.guided_claude)?;
+            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
             candidate::checkout(s, &c, dir.path())?;
             prompt.push_str(&format!(
                 "\nInclude companion {} at {} (candidate {}) in this verdict.",
