@@ -303,7 +303,7 @@ pub(crate) fn run(
     if opts.has("host") {
         return crate::remote::launch(opts);
     }
-    execute(&opts, render, None, None)
+    execute(&opts, render, None, None, &mut false)
         .map(|value| (0, value))
         .map_err(|e| (1, e))
 }

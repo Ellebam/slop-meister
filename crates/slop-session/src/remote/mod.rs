@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+// A launch refused before any task-state write carries its reason after this prefix.
+const REFUSED: &str = "launch_refused: ";
+
 const OPTIONS: [&str; 15] = [
     "BatchMode=yes",
     "IdentityAgent=none",
@@ -289,6 +292,11 @@ fn exchange(
         (1, None, Some("issue_already_claimed")) if launch => Err(format!(
             "remote launch refused: {}",
             crate::claims::ALREADY_CLAIMED
+        )),
+        // Escaping keeps remote text from driving the local terminal.
+        (1, None, Some(reason)) if launch && reason.starts_with(REFUSED) => Err(format!(
+            "remote launch refused: {}",
+            reason[REFUSED.len()..].escape_debug()
         )),
         (
             1,

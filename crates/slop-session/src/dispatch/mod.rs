@@ -92,7 +92,14 @@ pub(crate) fn run(args: &[&str], m: &ArgMatches, render: Renderer) -> Result<Val
         flags,
         native: vec![],
     };
-    launch::prepare(&o, render, None, None, Some((&name, m.get_flag("open"))))
+    launch::prepare(
+        &o,
+        render,
+        None,
+        None,
+        Some((&name, m.get_flag("open"))),
+        &mut false,
+    )
 }
 
 pub(crate) fn start(

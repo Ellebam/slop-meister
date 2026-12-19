@@ -116,7 +116,7 @@ Use `codex --host-name` for Codex.
 
 ## Recover on the owning machine
 
-A failed preflight leaves no worktree or claim behind. If SSH drops after launch begins, inspect `agent-host`'s Orca and remote claim records before retrying. Never treat an SSH timeout as proof that nothing started.
+A failed preflight leaves no worktree or claim behind. A launch that stops before it changes task state reports `remote launch refused:` with the remote reason, so fix that cause and retry. Feature, route and protocol refusals keep their short codes. `uncertain_mutation` means the remote may have changed state. If SSH drops after launch begins or the launch reports `uncertain_mutation`, inspect `agent-host`'s Orca and remote claim records before retrying. Never treat an SSH timeout as proof that nothing started.
 
 Keep `--host agent-host` on every remote retry, redispatch, or abandonment, and pass `agent-host` paths. Run [claim reconciliation](issue-claims.md) and [slot release](slots.md) on the owning machine itself. No recovery command grants permission to stop a worker, delete work, or close an issue.
 
