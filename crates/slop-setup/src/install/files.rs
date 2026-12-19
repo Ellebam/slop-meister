@@ -176,6 +176,8 @@ impl Install {
         if detail && let Some(count) = &mut self.detail {
             diff::summary(
                 manifest,
+                // Local edits can put arbitrary data in a digest field.
+                self.state.owns(&path, &before),
                 old.as_deref().unwrap_or(b"{}"),
                 &bytes,
                 &mut self.changes,

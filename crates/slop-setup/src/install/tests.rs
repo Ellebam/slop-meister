@@ -386,7 +386,7 @@ job="rules.md"
 }
 
 #[test]
-fn stale_preview_bytes_are_rejected_before_reporting() {
+fn preview_checks_snapshot_and_manifest_ownership() {
     let (_temp, home, _) = workspace();
     let mut session = Install {
         file: home.join("unused"),
@@ -412,6 +412,34 @@ fn stale_preview_bytes_are_rejected_before_reporting() {
         assert!(error.to_string().contains("changed"));
         assert!(session.changes.is_empty() && session.actions.is_empty());
     }
+    let path = home.join(".orca/bots/Dispatcher/.slop/bot.json");
+    let old = "a".repeat(64);
+    let new = "b".repeat(64);
+    let profile = |value: &str| {
+        serde_json::json!({"release":value, "manifest":value})
+            .to_string()
+            .into_bytes()
+    };
+    fs::write(&path, profile(&old)).unwrap();
+    for managed in [false, true] {
+        let before = Snapshot::inspect(&path).unwrap();
+        if managed {
+            session
+                .state
+                .files
+                .insert(path.clone(), Sha256::digest(profile(&old)).to_vec());
+        }
+        session
+            .plan_file(path.clone(), before, profile(&new), false)
+            .unwrap();
+        let output = session.changes.join("\n");
+        assert_eq!(output.contains(&old), managed);
+        for field in ["release", "manifest"] {
+            let from = if managed { &old } else { "[redacted]" };
+            assert!(output.contains(&format!("modified {field}: {from} -> {new}")));
+        }
+        session.changes.clear();
+    }
 }
 
 #[test]
@@ -421,6 +449,7 @@ fn release_only() {
     };
     let mut lines = vec![];
     diff::summary(
+        true,
         true,
         release("a").as_bytes(),
         release("b").as_bytes(),
@@ -442,7 +471,7 @@ fn permission_changes() {
     let old = br#"{"permissions":{"allow":["Read","Glob"],"deny":["Edit","Read(/SENTINEL)"]},"autoMemoryEnabled":true}"#;
     let new = br#"{"permissions":{"allow":["Write","Glob"],"deny":["Bash(git push *)","Bash(echo SENTINEL)"]},"autoMemoryEnabled":false,"/SENTINEL":{"release":"SENTINEL"},"env":{"SENTINEL":true}}"#;
     let mut lines = vec![];
-    diff::summary(false, old, new, &mut lines, &mut 0);
+    diff::summary(false, false, old, new, &mut lines, &mut 0);
     let output = lines.join("\n");
     for expected in [
         "removed permissions.allow: Read",

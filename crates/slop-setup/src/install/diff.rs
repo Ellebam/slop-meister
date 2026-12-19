@@ -45,9 +45,11 @@ static PUBLIC_RULES: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     rules
 });
 
-fn safe_value(path: &str, value: &Value) -> String {
+fn safe_value(path: &str, value: &Value, trusted_digest: bool) -> String {
     match (path, value) {
-        ("release" | "manifest", Value::String(s)) if slop_core::hex::is_lower_hex(s, 64) => {
+        ("release" | "manifest", Value::String(s))
+            if trusted_digest && slop_core::hex::is_lower_hex(s, 64) =>
+        {
             s.clone()
         }
         ("tool", Value::String(s))
@@ -76,6 +78,7 @@ fn fields(
     new: &Map<String, Value>,
     parent: &str,
     manifest: bool,
+    managed: bool,
     emit: &mut impl FnMut(String) -> bool,
 ) {
     for key in old
@@ -119,7 +122,7 @@ fn fields(
             let left = a.and_then(Value::as_object).unwrap_or(&empty);
             let right = b.and_then(Value::as_object).unwrap_or(&empty);
             if !left.is_empty() || !right.is_empty() {
-                fields(left, right, &path, manifest, emit);
+                fields(left, right, &path, manifest, managed, emit);
                 continue;
             }
         }
@@ -149,11 +152,11 @@ fn fields(
         let line = match (a, b) {
             (Some(from), Some(to)) => format!(
                 "modified {path}: {} -> {}",
-                safe_value(&path, from),
-                safe_value(&path, to)
+                safe_value(&path, from, managed),
+                safe_value(&path, to, manifest)
             ),
-            (Some(from), None) => format!("removed {path}: {}", safe_value(&path, from)),
-            (None, Some(to)) => format!("added {path}: {}", safe_value(&path, to)),
+            (Some(from), None) => format!("removed {path}: {}", safe_value(&path, from, managed)),
+            (None, Some(to)) => format!("added {path}: {}", safe_value(&path, to, manifest)),
             _ => unreachable!(),
         };
         if !emit(line) {
@@ -164,6 +167,7 @@ fn fields(
 
 pub(super) fn summary(
     manifest: bool,
+    managed: bool,
     old: &[u8],
     new: &[u8],
     lines: &mut Vec<String>,
@@ -182,7 +186,9 @@ pub(super) fn summary(
         true
     };
     match (serde_json::from_slice(old), serde_json::from_slice(new)) {
-        (Ok(Value::Object(a)), Ok(Value::Object(b))) => fields(&a, &b, "", manifest, &mut emit),
+        (Ok(Value::Object(a)), Ok(Value::Object(b))) => {
+            fields(&a, &b, "", manifest, managed, &mut emit)
+        }
         _ => {
             emit("JSON summary unavailable".into());
         }
