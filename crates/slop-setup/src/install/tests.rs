@@ -420,8 +420,9 @@ fn preview_checks_snapshot_and_manifest_ownership() {
             .to_string()
             .into_bytes()
     };
-    fs::write(&path, profile(&old)).unwrap();
-    for managed in [false, true] {
+    let edited = "c".repeat(64);
+    for (value, managed) in [(&old, false), (&old, true), (&edited, false)] {
+        fs::write(&path, profile(value)).unwrap();
         let before = Snapshot::inspect(&path).unwrap();
         if managed {
             session
@@ -433,7 +434,7 @@ fn preview_checks_snapshot_and_manifest_ownership() {
             .plan_file(path.clone(), before, profile(&new), false)
             .unwrap();
         let output = session.changes.join("\n");
-        assert_eq!(output.contains(&old), managed);
+        assert_eq!(output.contains(value), managed);
         for field in ["release", "manifest"] {
             let from = if managed { &old } else { "[redacted]" };
             assert!(output.contains(&format!("modified {field}: {from} -> {new}")));
