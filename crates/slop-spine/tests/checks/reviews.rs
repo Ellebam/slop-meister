@@ -364,6 +364,8 @@ fn guided_claude_runs_only_in_the_candidate() {
 cat > "$HOME/input"
 printf '%s\n' "$@" > "$HOME/args"
 test "$PWD" != "$HOME/work"
+test "$SLOPMEISTER_SESSION_WORKSPACE" = "$HOME/work"
+grep -Fq 'Bash(blocked)' "$SLOPMEISTER_SESSION_WORKSPACE/.claude/access-settings.json"
 test -z "${{UNRELATED_MARKER-}}"
 test -z "$(git status --porcelain)"
 ! git symbolic-ref -q HEAD || exit 1
@@ -375,6 +377,7 @@ echo '{{"type":"user","text":"private transcript marker"}}'
     let out = w
         .cmd(binary())
         .env("UNRELATED_MARKER", "hidden")
+        .env("SLOPMEISTER_SESSION_WORKSPACE", "/wrong")
         .arg("--json")
         .args(DIFF)
         .output()
@@ -392,6 +395,7 @@ echo '{{"type":"user","text":"private transcript marker"}}'
     }
     let input = fs::read_to_string(w.home.join("input")).unwrap();
     assert!(input.contains("Bash") && input.contains("Ship one change"));
+    assert!(input.contains("detached"));
     assert!(!input.contains("Review read-only"));
     let policy = args
         .split_once("--settings\n")
@@ -413,11 +417,34 @@ echo '{{"type":"user","text":"private transcript marker"}}'
 }
 
 #[test]
+fn guided_claude_validates_replay() {
+    let w = World::new("[profile.default]\nsupport.tool='claude'\nstability='low'");
+    w.slop(&["candidate", "freeze"]);
+    let plain = &DIFF[..6];
+    w.slop(plain);
+    w.fails(DIFF, "guide changed");
+    w.slop(&["review", "replace", "--mode", "diff"]);
+    let saved = w.slop(DIFF);
+    assert_eq!(saved, w.slop(DIFF));
+    w.fails(plain, "guide changed");
+    w.fails(
+        &[DIFF, &["--read-dir", "."]].concat(),
+        "cannot add workspace directories",
+    );
+    fs::write(w.repo.join("demo-NOTES.md"), "different").unwrap();
+    w.fails(DIFF, "guide changed");
+    fs::write(w.repo.join("demo-NOTES.md"), " ").unwrap();
+    w.fails(DIFF, "empty Claude review guide");
+}
+
+#[test]
 fn guided_claude_refuses_changed_copies() {
     for command in [
         "echo modified >> change",
         "git -c user.name=Example -c user.email=example@example.invalid commit --allow-empty -qm hidden",
         "echo restaged > change && git add change",
+        "git config core.fsmonitor false",
+        "touch .git/config.worktree",
     ] {
         let w = World::new("[profile.default.support]\ntool='claude'");
         if command.contains("restaged") {
@@ -444,15 +471,16 @@ fn guided_claude_requires_verified_policy_and_guide() {
     w.slop(&["candidate", "freeze"]);
     let extra = [DIFF, &["--read-dir", "."]].concat();
     w.fails(&extra, "cannot add workspace directories");
-    fs::write(w.repo.join("blank-NOTES.md"), "  ").unwrap();
-    let mut blank = DIFF.to_vec();
-    *blank.last_mut().unwrap() = "blank-NOTES.md";
-    w.fails(&blank, "empty Claude review guide");
+    let guide = w.repo.join("demo-NOTES.md");
+    fs::write(&guide, "  ").unwrap();
+    w.fails(DIFF, "empty Claude review guide");
+    fs::write(&guide, "Check change").unwrap();
     let file = ".claude/access-settings.json";
     let path = w.repo.join(file);
     fs::remove_file(&path).unwrap();
     w.fails(DIFF, "invalid Claude review policy");
     fs::write(&path, "{}").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     w.fails(DIFF, "policy changed");
     let mut launch: Value = state::load(&w.dir.join("state.json")).unwrap();
     for invalid in [json!([]), json!([" "]), json!([false])] {

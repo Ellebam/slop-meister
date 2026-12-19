@@ -46,6 +46,8 @@ use std::path::Path;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Verdict {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guide_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     members: Vec<Binding>,
     pub subject: String,
@@ -250,6 +252,38 @@ fn role(s: &Session, mode: &str) -> Result<&'static str> {
     })
 }
 
+// Never ask Git to interpret a reviewer's replacement config or redirected gitdir.
+fn clone_config(root: &Path) -> Result<Vec<u8>> {
+    use rustix::fs::OFlags;
+    use std::{fs::File, io::Read, os::unix::fs::OpenOptionsExt};
+    const CHANGED: &str = "review subject changed";
+    let git = root.join(".git");
+    if !git.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || ["commondir", "config.worktree"].iter().any(|name| {
+            !matches!(git.join(name).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        })
+    {
+        return Err(CHANGED.into());
+    }
+    // Git uses the caller's umask inside our private temporary directory.
+    let file = File::options()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
+        .open(git.join("config"))
+        .map_err(|_| CHANGED)?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(CHANGED.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(1024 * 1024)
+        .read_to_end(&mut bytes)
+        .map_err(|_| CHANGED)?;
+    if bytes.len() == 1024 * 1024 {
+        return Err(CHANGED.into());
+    }
+    Ok(bytes)
+}
+
 pub(crate) fn run(
     group: &Group,
     args: &clap::ArgMatches,
@@ -294,8 +328,34 @@ pub(crate) fn run(
     {
         return Err("candidate differs".into());
     }
+    let mut guide = None;
+    let mut guide_digest = None;
+    let mut purpose = runner::Purpose::Review;
+    // Claude needs the guide and launch policy even when replaying a verdict.
+    if mode == "diff" && (tool == "claude" || !h.active.contains_key(&k)) {
+        if let Some(path) = arg(args, "guide") {
+            let text = read(Path::new(path), false)?;
+            if tool == "claude" {
+                if text.trim().is_empty() {
+                    return Err("empty Claude review guide".into());
+                }
+                if args.contains_id("read-dir") {
+                    return Err("guided Claude review cannot add workspace directories".into());
+                }
+                purpose = runner::guided_claude(s)?;
+                guide_digest = Some(digest(&text));
+            }
+            guide = Some(text);
+        } else if s.settings.profile.stability != "low" {
+            return Err("diff requires guide".into());
+        }
+    }
     if h.active.contains_key(&k) {
-        return matching(s, &h, mode, &id, tool)?.output();
+        let saved = matching(s, &h, mode, &id, tool)?;
+        if saved.guide_digest != guide_digest {
+            return Err("review guide changed, use slop review replace --mode diff".into());
+        }
+        return saved.output();
     }
     let round = h.next.remove(&k).unwrap_or(1);
     if round > cap(s, mode) && !pickup::authorized(s, &h, &k, round)? {
@@ -312,7 +372,6 @@ pub(crate) fn run(
     let original = s.git(&["rev-parse", "HEAD"])?;
     let mut head = original.clone();
     let default_tip = rounds::default_tip(s).unwrap_or_else(|| s.launch.baseline.clone());
-    let mut purpose = runner::Purpose::Review;
     let cwd = if mode == "plan" {
         prompt.push_str(&format!("\nPlan:\n{}", plan(s)?));
         s.repo()
@@ -329,20 +388,8 @@ pub(crate) fn run(
             head.clear();
         }
         if mode == "diff" {
-            if let Some(path) = arg(args, "guide") {
-                let guide = read(Path::new(path), false)?;
-                if tool == "claude" {
-                    if guide.trim().is_empty() {
-                        return Err("empty Claude review guide".into());
-                    }
-                    if args.contains_id("read-dir") {
-                        return Err("guided Claude review cannot add workspace directories".into());
-                    }
-                    purpose = runner::guided_claude(s)?;
-                }
+            if let Some(guide) = guide {
                 prompt.push_str(&format!("\nGuide:\n{guide}"));
-            } else if s.settings.profile.stability != "low" {
-                return Err("diff requires guide".into());
             }
             if s.settings.profile.performance == "high" {
                 let b: crate::receipt::Record = s.load("bench.json")?;
@@ -367,18 +414,32 @@ pub(crate) fn run(
     }
     let members = s.bindings(mode)?;
     let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
-    let guided = matches!(purpose, runner::Purpose::GuidedClaude(_));
+    let guided = guide_digest.is_some();
+    let paths = || std::iter::once(cwd).chain(copies.iter().map(|d| d.path()));
+    let configs = || paths().map(clone_config).collect::<Result<Vec<_>>>();
+    let controls = guided.then(configs).transpose()?;
     let status = || {
-        std::iter::once(cwd)
-            .chain(copies.iter().map(|d| d.path()))
+        paths()
             .map(|path| {
-                let status = crate::ship::git(path, &["status", "--porcelain"])?;
+                let git = |args: &[&str]| {
+                    let mut cmd = crate::ship::child(path, "git")?;
+                    if guided {
+                        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+                            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                            .args([
+                                "--no-replace-objects",
+                                "-c",
+                                "core.fsmonitor=false",
+                                "-c",
+                                "core.hooksPath=/dev/null",
+                            ]);
+                    }
+                    crate::ship::output(cmd.args(args))
+                };
+                let status = git(&["status", "--porcelain"])?;
                 // A commit can leave a clean copy. Restaging can keep the same status.
                 let revision = if guided {
-                    Some((
-                        crate::ship::git(path, &["rev-parse", "HEAD"])?,
-                        crate::ship::git(path, &["write-tree"])?,
-                    ))
+                    Some((git(&["rev-parse", "HEAD"])?, git(&["write-tree"])?))
                 } else {
                     None
                 };
@@ -389,7 +450,8 @@ pub(crate) fn run(
     let before = status()?;
     let observed = runner::execute(cwd, &selected, &prompt, purpose, &directories)?;
     group.verify()?;
-    if before != status()?
+    if controls != guided.then(configs).transpose()?
+        || before != status()?
         || s.bindings(mode)? != members
         || subject(s, mode)? != id
         || s.git(&["rev-parse", "HEAD"])? != original
@@ -397,6 +459,7 @@ pub(crate) fn run(
         return Err("review subject changed".into());
     }
     let v = Verdict {
+        guide_digest,
         members,
         subject: id,
         code: i32::from(!observed.passed),
