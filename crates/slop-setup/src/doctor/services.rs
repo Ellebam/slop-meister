@@ -57,29 +57,7 @@ fn vault(home: &Path, history: bool) -> Vec<String> {
             home.join(".vault-git/obsidian.git/HEAD").is_file(),
             "check vault repository",
         ));
-        let mut bundle = vault
-            .parent()
-            .unwrap_or(&vault)
-            .join("Backups/vault-history.bundle");
-        if cfg!(target_os = "macos") {
-            let alias = read(&home.join(".config/slopmeister/host"), false).unwrap_or_default();
-            let alias = String::from_utf8_lossy(&alias);
-            let name = alias.trim();
-            if !crate::render::safe_name(name) {
-                rows.push("vault-history: problem, check local alias".into());
-                return rows;
-            }
-            bundle.set_file_name(format!("vault-history-{name}.bundle"));
-        }
-        rows.push(row(
-            "vault-history",
-            bundle.is_file()
-                && bundle.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
-                    t.elapsed()
-                        .is_ok_and(|age| age <= Duration::from_secs(2 * 86400))
-                }),
-            "check backup age",
-        ));
+        rows.push(history_row(home, &vault, cfg!(target_os = "macos")));
     }
     rows.push(if vault.is_dir() {
         row("vault-local", readable, "check local availability")
@@ -87,6 +65,38 @@ fn vault(home: &Path, history: bool) -> Vec<String> {
         "vault-local: unknown, check vault".into()
     });
     rows
+}
+
+fn history_row(home: &Path, vault: &Path, mac: bool) -> String {
+    let bundle = if mac {
+        let alias = read(&home.join(".config/slopmeister/host"), false).unwrap_or_default();
+        let alias = String::from_utf8_lossy(&alias);
+        let name = alias.trim();
+        if !crate::render::safe_name(name) {
+            return "vault-history: problem, check local alias".into();
+        }
+        let Ok(mut root) = vault.canonicalize() else {
+            return "vault-history: problem, check vault link".into();
+        };
+        if !root.pop() {
+            return "vault-history: problem, check vault link".into();
+        }
+        root.join(format!("Backups/vault-history-{name}.bundle"))
+    } else {
+        vault
+            .parent()
+            .unwrap_or(vault)
+            .join("Backups/vault-history.bundle")
+    };
+    row(
+        "vault-history",
+        bundle.is_file()
+            && bundle.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
+                t.elapsed()
+                    .is_ok_and(|age| age <= Duration::from_secs(2 * 86400))
+            }),
+        "check backup age",
+    )
 }
 
 fn launchd(text: &str, continuous: bool) -> &'static str {
@@ -250,4 +260,39 @@ fn detects_restarting_jobs_without_reading_log_contents() {
         launchd("state = waiting\nruns = 5\nlast exit code = 0", false),
         "ok"
     );
+}
+
+#[test]
+fn linked_vault_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let root = home.join("drive/notes");
+    let link = home.join("vault");
+    let alias = home.join(".config/slopmeister/host");
+    for path in [
+        &root,
+        &home.join("drive/Backups"),
+        &home.join("Backups"),
+        alias.parent().unwrap(),
+    ] {
+        fs::create_dir_all(path).unwrap();
+    }
+    fs::write(&alias, "sample\n").unwrap();
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    let name = "Backups/vault-history-sample.bundle";
+    fs::write(home.join(name), "decoy").unwrap();
+    let check = || history_row(home, &link, true);
+    assert!(check().contains("problem"));
+    let bundle = home.join("drive").join(name);
+    let file = fs::File::create(bundle).unwrap();
+    assert_eq!(check(), "vault-history: ok");
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert!(check().contains("problem"));
+    fs::remove_dir(root).unwrap();
+    assert!(check().contains("problem"));
+    fs::write(&alias, "../bad").unwrap();
+    assert!(check().contains("alias"));
+    fs::write(home.join("Backups/vault-history.bundle"), "local").unwrap();
+    assert_eq!(history_row(home, &link, false), "vault-history: ok");
 }
