@@ -73,12 +73,14 @@ struct Install {
     home: PathBuf,
     state: State,
     preview: bool,
+    detail: Option<usize>,
     ask_souls: bool,
     changes: Vec<String>,
     actions: Vec<Change>,
 }
 
 pub(crate) mod clean;
+mod diff;
 mod files;
 mod hooks;
 mod rollback;
@@ -149,6 +151,7 @@ pub(crate) fn apply_selection(
 
 enum Approval<'a> {
     None,
+    Diff,
     Ask,
     Reviewed(&'a str),
 }
@@ -193,6 +196,7 @@ fn select(
         file,
         state,
         preview,
+        detail: matches!(approval, Approval::Diff).then_some(0),
         ask_souls: matches!(approval, Approval::Ask),
         changes: vec![],
         actions: vec![],
@@ -343,7 +347,11 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
         reset,
         rollback,
         &names,
-        adopt.map_or(Approval::None, Approval::Reviewed),
+        if preview && !drift {
+            Approval::Diff
+        } else {
+            adopt.map_or(Approval::None, Approval::Reviewed)
+        },
     )?;
     if drift && result != "no changes" {
         return Err(io::Error::other(result));

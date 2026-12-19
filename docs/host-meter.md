@@ -26,7 +26,7 @@ If the reply is lost or the command reports a committed handback with an unconfi
 
 Set up Context Meter for Claude and Codex. The agy client uses its own local store. Run `slop meter run --dry-run` from the checkout to see the action list without starting workers. Check the reported worker, owner and outstanding questions first.
 
-Check `slop node units --check` for the managed `slop-meter` job. Review the selected services and host before installing or updating units with `slop node units`. Check the service log for failed runs.
+Check `slop node units --check` for the managed `slop-meter` job. On macOS, check the [job log destinations](home-install.md#macos-job-logs) before setup or updates. Review the selected services and host before installing or updating units with `slop node units`. Check the service log for failed runs.
 
 ## How it works
 

@@ -142,3 +142,39 @@ fn doctor_checks_the_effective_git_identity_without_disclosing_it() {
     t.cwd = other;
     check(&t, "problem", "ok, optional");
 }
+
+#[test]
+fn doctor_reports_unsigned_claude_config_and_waits_for_glab() {
+    let t = minimal();
+    let clients = t.root.join("clients");
+    fs::write(
+        clients.join("claude"),
+        "#!/bin/sh\necho '{\"loggedIn\":false}'\nexit 1\n",
+    )
+    .unwrap();
+    fs::write(
+        clients.join("glab"),
+        "#!/bin/sh\nsleep 6\necho 'Logged in to example.test' >&2\n",
+    )
+    .unwrap();
+    let report = t.ok(&["doctor"]);
+    assert!(report.contains("login:glab: ok"), "{report}");
+    assert!(report.contains("login:claude: problem, check login (checked ~/.claude)"));
+    fs::write(
+        clients.join("glab"),
+        "#!/bin/sh\n(touch started; sleep 16; touch late) & wait\n",
+    )
+    .unwrap();
+    let mut command = t.cmd(&t.slop);
+    command
+        .arg("doctor")
+        .env("CLAUDE_CONFIG_DIR", "/private/SENTINEL");
+    let report = t.run(command, "", "");
+    assert!(report.contains("login:claude: problem, check login (checked CLAUDE_CONFIG_DIR)"));
+    assert!(!report.contains("SENTINEL"));
+    assert!(report.contains("login:glab: unknown, client timed out"));
+    assert!(t.cwd.join("started").is_file());
+    // A surviving descendant would write this just after the 15-second deadline.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!t.cwd.join("late").exists());
+}

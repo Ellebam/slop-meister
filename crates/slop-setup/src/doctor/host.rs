@@ -20,6 +20,18 @@ pub(super) fn drive_mirror(home: &Path) -> bool {
     })
 }
 
+fn login_timeout(id: &str) -> Duration {
+    Duration::from_secs(if id == "glab" { 15 } else { 5 })
+}
+
+fn claude_config(dir: Option<&std::ffi::OsStr>) -> &'static str {
+    if dir.is_some_and(|s| !s.is_empty()) {
+        "CLAUDE_CONFIG_DIR"
+    } else {
+        "~/.claude"
+    }
+}
+
 pub(super) fn login(home: &Path, id: &str, required: bool, installed: bool) -> String {
     let optional = "optional, sign in to enable this feature";
     let failure = if required {
@@ -52,7 +64,7 @@ pub(super) fn login(home: &Path, id: &str, required: bool, installed: bool) -> S
         };
         let result = slop_core::process::run(
             std::process::Command::new(program).args(args),
-            Duration::from_secs(5),
+            login_timeout(id),
             1024 * 1024,
         );
         match result {
@@ -68,7 +80,11 @@ pub(super) fn login(home: &Path, id: &str, required: bool, installed: bool) -> S
                     {
                         "ok"
                     }
-                    "claude" if data["loggedIn"] == false => failure,
+                    "claude" if data["loggedIn"] == false => {
+                        let source =
+                            claude_config(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref());
+                        return format!("login:claude: {failure} (checked {source})");
+                    }
                     "claude" if data["loggedIn"] != true || output.code != 0 => {
                         "unknown, check Claude account"
                     }
@@ -164,6 +180,27 @@ fn private_files(home: &Path) -> bool {
     }
 }
 
+fn codex_memory(dir: &Path) -> bool {
+    children(dir).any(|p| {
+        let name = p.file_name().unwrap().to_string_lossy();
+        if !name.starts_with("memories") {
+            return false;
+        }
+        // Codex creates its database even when memories are disabled.
+        if p.symlink_metadata().is_ok_and(|m| m.is_file())
+            && name.rsplit_once(".sqlite").is_some_and(|(_, ext)| {
+                matches!(
+                    ext.strip_prefix('3').unwrap_or(ext),
+                    "" | "-shm" | "-wal" | "-journal"
+                )
+            })
+        {
+            return false;
+        }
+        p.is_file() || children(&p).next().is_some()
+    })
+}
+
 pub(super) fn rows(home: &Path) -> Vec<String> {
     let mut rows = orca().to_vec();
     rows.push(row(
@@ -195,13 +232,7 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
     });
     let claude = children(&home.join(".claude/projects"))
         .any(|p| children(&p.join("memory")).any(|m| m.is_file()));
-    let codex = children(&home.join(".codex")).any(|p| {
-        p.file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("memories")
-            && (p.is_file() || children(&p).next().is_some())
-    });
+    let codex = codex_memory(&home.join(".codex"));
     for (name, found) in [("memory:claude", claude), ("memory:codex", codex)] {
         rows.push(row(name, !found, "review remaining local memory"));
     }
@@ -298,4 +329,40 @@ pub(super) fn rows(home: &Path) -> Vec<String> {
         );
     }
     rows
+}
+
+#[test]
+fn codex_memory_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("memories")).unwrap();
+    for suffix in ["", "-shm", "-wal", "-journal"] {
+        fs::write(root.join(format!("memories_1.sqlite{suffix}")), "db").unwrap();
+    }
+    assert!(!codex_memory(root));
+    for name in ["memories_1.sqlite.md", "memories/entry", "memories_v2"] {
+        fs::write(root.join(name), "note").unwrap();
+        assert!(codex_memory(root));
+        fs::remove_file(root.join(name)).unwrap();
+    }
+    let path = root.join("memories_2.sqlite");
+    std::os::unix::fs::symlink("memories_1.sqlite", &path).unwrap();
+    assert!(codex_memory(root));
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("note"), "note").unwrap();
+    assert!(codex_memory(root));
+}
+
+#[test]
+fn claude_config_diagnostic() {
+    assert_eq!(claude_config(None), "~/.claude");
+    assert_eq!(claude_config(Some("".as_ref())), "~/.claude");
+    assert_eq!(claude_config(Some("/other".as_ref())), "CLAUDE_CONFIG_DIR");
+}
+
+#[test]
+fn glab_login_timeout() {
+    assert_eq!(login_timeout("glab"), Duration::from_secs(15));
+    assert_eq!(login_timeout("gh"), Duration::from_secs(5));
 }

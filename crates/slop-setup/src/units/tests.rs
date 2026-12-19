@@ -158,10 +158,24 @@ fn mac_cellar_is_verify_only() {
 }
 
 #[test]
+fn launchd_log_paths() {
+    for unit in WORKSTATION {
+        let xml = plist(unit, "/Users/a & <b>");
+        for (key, suffix) in [("StandardOutPath", "out"), ("StandardErrorPath", "err")] {
+            let expected = format!(
+                "<key>{key}</key><string>/Users/a &amp; &lt;b&gt;/Library/Logs/{}.{suffix}</string>",
+                unit.name
+            );
+            assert!(xml.contains(&expected), "{expected}");
+        }
+    }
+}
+
+#[test]
 fn apply_only_changes_affected_jobs() {
     for mac in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = dir.path().canonicalize().unwrap().join("a & <b>");
         let units = WORKSTATION.iter().collect::<Vec<_>>();
         let plan = || inspect::plan(&home, &units, mac, false, false).unwrap();
         let err = apply(&home, &plan(), mac, |_, _| Ok(0)).unwrap_err();
@@ -197,7 +211,23 @@ fn apply_only_changes_affected_jobs() {
                 && stale.contains("slop-weekly")
                 && stale.contains("slop-glean")
         );
-        if !mac {
+        if mac {
+            for unit in &units {
+                let path = home.join(format!("Library/LaunchAgents/{}.plist", unit.name));
+                let xml = std::fs::read_to_string(&path).unwrap();
+                assert_eq!(xml, plist(unit, home.to_str().unwrap()));
+                std::fs::write(&path, xml.replace(".err</string>", ".out</string>")).unwrap();
+                let error = inspect::plan(&home, &units, true, true, false)
+                    .err()
+                    .unwrap();
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("{}.plist: unit drift", unit.name))
+                );
+                std::fs::write(path, xml).unwrap();
+            }
+        } else {
             std::fs::write(
                 home.join(".config/systemd/user/slop-meter.service"),
                 "changed",

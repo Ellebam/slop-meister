@@ -46,8 +46,11 @@ pub(super) fn plist(unit: &Unit, home: &str) -> String {
             )
         }
     };
+    let log = xml(&format!("{home}/Library/Logs/{}", unit.name));
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array>{args}</array>{env}{schedule}</dict></plist>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array>{args}</array>{env}{schedule}\
+         <key>StandardOutPath</key><string>{log}.out</string>\
+         <key>StandardErrorPath</key><string>{log}.err</string></dict></plist>\n",
         unit.name
     )
 }
