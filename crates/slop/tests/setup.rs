@@ -49,7 +49,7 @@ struct Setup {
 
 impl Setup {
     fn new() -> Self {
-        let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+        let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
         let root = sandbox.home().canonicalize().unwrap();
         let tools = root.join("clients");
         for (name, result) in [
@@ -121,6 +121,18 @@ impl Setup {
     }
     fn ok(&self, args: &[&str]) -> String {
         self.check(args, "")
+    }
+    // A lean check proves the reviewed fence in bubblewrap, which only Linux has.
+    // Elsewhere it must refuse rather than skip the proof.
+    fn lean_check(&self) {
+        if cfg!(target_os = "linux") {
+            self.ok(&["check"]);
+        } else {
+            self.check(
+                &["check"],
+                "reviewed fence requires working bubblewrap isolation",
+            );
+        }
     }
     fn git(&self, args: &[&str]) -> String {
         let mut cmd = self.cmd("git");

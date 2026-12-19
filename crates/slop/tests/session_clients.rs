@@ -20,7 +20,7 @@ fn cli(home: &Path) -> Command {
 
 #[test]
 fn opencode_start_routes_only_selected_references_and_preserves_args() {
-    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home().canonicalize().unwrap();
     let client = home.join(".local/bin/opencode");
     write_file(
@@ -89,7 +89,7 @@ exec "$@"
 
 #[test]
 fn dispatcher_prepares_a_private_standing_session_without_starting_a_worker() {
-    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home().canonicalize().unwrap();
     let digest = release(&home, b"pinned", true);
     private_dir(&home.join(".local/bin"));

@@ -16,9 +16,10 @@ impl Sandbox {
 
     fn with_mock(create: impl FnOnce(&Path) -> io::Result<std::path::PathBuf>) -> io::Result<Self> {
         // A launcher TMPDIR can exceed the Unix socket path limit.
+        // Install refuses symlinked parents, and macOS /tmp links to /private/tmp.
         let root = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in("/tmp")?;
+            .tempdir_in(Path::new("/tmp").canonicalize()?)?;
         for dir in ["bin", "config", "run", "state", "tmp"] {
             fs::DirBuilder::new()
                 .mode(0o700)
