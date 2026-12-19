@@ -445,21 +445,38 @@ fn guided_claude_refuses_changed_copies() {
         "echo restaged > change && git add change",
         "git config core.fsmonitor false",
         "touch .git/config.worktree",
+        "git update-index --assume-unchanged change && echo hidden > change",
+        "git update-index --skip-worktree change && echo hidden > change",
+        "echo modified > nested/content",
     ] {
         let w = World::new("[profile.default.support]\ntool='claude'");
         if command.contains("restaged") {
             fs::write(w.repo.join("change"), "candidate").unwrap();
+        }
+        if command.contains("nested") {
+            let head = w.git(&["rev-parse", "HEAD"]);
+            w.git(&[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000",
+                head.trim(),
+                "nested",
+            ]);
+            w.git(&["commit", "-m", "Record nested repository"]);
+            fs::create_dir(w.repo.join("nested")).unwrap();
         }
         let original = fs::read(w.repo.join("change")).unwrap();
         w.slop(&["candidate", "freeze"]);
         script(
             &w.home.join("bin/claude"),
             &format!(
-                "cat >/dev/null\n{command}\n{}",
+                "cat >/dev/null\n{command}\ntouch \"$HOME/changed\"\n{}",
                 claude("claude-opus-5-5", json!({"passed":true}))
             ),
         );
         w.fails(DIFF, "review subject changed");
+        assert!(w.home.join("changed").is_file(), "{command}");
         assert_eq!(fs::read(w.repo.join("change")).unwrap(), original);
         assert!(!w.dir.join("reviews.json").exists());
     }

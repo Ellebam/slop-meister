@@ -114,9 +114,12 @@ fn delivery(high: bool) {
     } else {
         ("gate", "stability=normal")
     };
+    let support = if high { "codex" } else { "claude" };
     put(
         config.join("spine.toml"),
-        format!("[plot.slopmeister.{hook}]\ncommand=[\"test\",\"-s\",\"change\"]\ntimeout_s=10\n"),
+        format!(
+            "[profile.default.support]\ntool='{support}'\n[plot.slopmeister.{hook}]\ncommand=[\"test\",\"-s\",\"change\"]\ntimeout_s=10\n"
+        ),
     );
     t.ok(
         home,
@@ -223,18 +226,33 @@ fn delivery(high: bool) {
         assert_eq!(t.ok(&companion, &pickup)["candidate"], other);
     }
     executable(
-        t.home.join(".local/bin/codex"),
+        t.home.join(".local/bin").join(support),
         r#"#!/bin/sh
 set -eu
+case "$0" in
+    */claude)
+        case " $* " in *" --tools Bash,Read,Grep,Glob "*) ;; *) exit 1 ;; esac
+        ;;
+esac
 while test "$1" != --add-dir; do shift; done
 grep -Fq "$2"
 grep -Eq '^(two|changed)$' "$2/change"
 grep -Eq '^(one|fixed)$' change
 test ! -e "$2/AGENTS.md"
-if test -f "$HOME/mutate"; then
+if test -f "$HOME/controls"; then
+    git -C "$2" config core.fsmonitor false
+elif test -f "$HOME/mutate"; then
     echo modified >> "$2/change"
 else
     echo combined >> "$HOME/reviews"
+fi
+if test "${0##*/}" = claude; then
+    test "$PWD" != "$SLOPMEISTER_SESSION_WORKSPACE"
+    test "$2" != "$SLOPMEISTER_SESSION_WORKSPACE/.slopmeister-repos/second"
+    bash -c 'test -f change && test -f "$1/change"' sh "$2"
+    echo '{"type":"control_response","response":{"request_id":"settings","subtype":"success","response":{"applied":{"model":"claude-opus-5-5","effort":"high"}}}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-5-5":{"outputTokens":42}},"structured_output":{"passed":true}}'
+    exit 0
 fi
 printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: gpt-6.2-sol\nreasoning effort: high\n--------\n' >&2
 echo '{"passed":true}'
@@ -254,7 +272,13 @@ echo '{"passed":true}'
     t.error(ws, &review, "review subject changed");
     assert_eq!(text(companion.join("change")), "two");
     fs::remove_file(home.join("mutate")).unwrap();
+    if !high {
+        put(home.join("controls"), "companion");
+        t.error(ws, &review, "review subject changed");
+        fs::remove_file(home.join("controls")).unwrap();
+    }
     let verdict = t.ok(ws, &[&review[..], &["--candidate", &first]].concat());
+    assert_eq!(verdict["tool"], support);
     assert_eq!(verdict["members"][0]["candidate"], first);
     assert_eq!(verdict["members"][1]["candidate"], other);
     assert_eq!(t.ok(ws, &review), verdict);

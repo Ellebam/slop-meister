@@ -284,6 +284,47 @@ fn clone_config(root: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn review_git(root: &Path) -> Result<std::process::Command> {
+    let mut cmd = crate::ship::child(root, "git")?;
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args([
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ]);
+    Ok(cmd)
+}
+
+fn guided_status(root: &Path, tree: &str) -> Result<String> {
+    // Rebuild the index so cached stat data and skip/assume flags cannot hide edits.
+    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let git = |args: &[&str]| {
+        crate::ship::output(
+            review_git(root)?
+                .env("GIT_INDEX_FILE", scratch.path().join("index"))
+                .args(args),
+        )
+    };
+    git(&["read-tree", tree])?;
+    // The clone does not initialize submodules. Never run Git inside a populated one.
+    let entries = git(&["ls-files", "-z", "--format=%(objectmode) %(path)"])?;
+    for name in entries
+        .split_terminator('\0')
+        .filter_map(|s| s.strip_prefix("160000 "))
+    {
+        let path = root.join(name);
+        if !path.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || !path.read_dir().is_ok_and(|mut dir| dir.next().is_none())
+        {
+            return Err("review subject changed".into());
+        }
+    }
+    git(&["status", "--porcelain", "--ignore-submodules=all"])
+}
+
 pub(crate) fn run(
     group: &Group,
     args: &clap::ArgMatches,
@@ -418,32 +459,22 @@ pub(crate) fn run(
     let paths = || std::iter::once(cwd).chain(copies.iter().map(|d| d.path()));
     let configs = || paths().map(clone_config).collect::<Result<Vec<_>>>();
     let controls = guided.then(configs).transpose()?;
-    let status = || {
+    // A commit can leave a clean copy. Restaging can keep the same status.
+    let revisions = || {
         paths()
             .map(|path| {
-                let git = |args: &[&str]| {
-                    let mut cmd = crate::ship::child(path, "git")?;
-                    if guided {
-                        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
-                            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                            .args([
-                                "--no-replace-objects",
-                                "-c",
-                                "core.fsmonitor=false",
-                                "-c",
-                                "core.hooksPath=/dev/null",
-                            ]);
-                    }
-                    crate::ship::output(cmd.args(args))
-                };
-                let status = git(&["status", "--porcelain"])?;
-                // A commit can leave a clean copy. Restaging can keep the same status.
-                let revision = if guided {
-                    Some((git(&["rev-parse", "HEAD"])?, git(&["write-tree"])?))
-                } else {
-                    None
-                };
-                Ok((status, revision))
+                let git = |args: &[&str]| crate::ship::output(review_git(path)?.args(args));
+                Ok((git(&["rev-parse", "HEAD"])?, git(&["write-tree"])?))
+            })
+            .collect::<Result<Vec<_>>>()
+    };
+    let expected = guided.then(revisions).transpose()?;
+    let status = || {
+        paths()
+            .enumerate()
+            .map(|(i, path)| match &expected {
+                Some(trees) => guided_status(path, &trees[i].1),
+                None => crate::ship::git(path, &["status", "--porcelain"]),
             })
             .collect::<Result<Vec<_>>>()
     };
@@ -451,6 +482,7 @@ pub(crate) fn run(
     let observed = runner::execute(cwd, &selected, &prompt, purpose, &directories)?;
     group.verify()?;
     if controls != guided.then(configs).transpose()?
+        || expected != guided.then(revisions).transpose()?
         || before != status()?
         || s.bindings(mode)? != members
         || subject(s, mode)? != id
