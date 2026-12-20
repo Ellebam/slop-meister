@@ -291,12 +291,11 @@ pub(super) fn run(
         ));
     }
     if reuse && (o.slot || !state["allocation"].is_null()) {
-        slots::owned(
-            repo.as_deref().ok_or("missing slot checkout")?,
-            &ws,
-            &o.plot,
-            o.get("slot"),
-        )?;
+        let repo = repo.as_deref().ok_or("missing slot checkout")?;
+        let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"))?;
+        if o.has("redispatch") && state["allocation"] == ".slot.env" {
+            slot.pending(repo, &ws, o, &plot)?;
+        }
     }
     let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("abandon") {
@@ -334,6 +333,9 @@ pub(super) fn run(
             previous = Some(workspace::pinned(&old)?);
         }
         super::recovery::stop(o, &ws, &home)?;
+        if state["allocation"] == ".slot.env" {
+            slots::recover(repo.as_deref(), &ws, o, &plot)?;
+        }
         if upgrade {
             workspace::reload(&ws, &state, &delivery)?;
             state["files"] = workspace::verify(&ws)?["files"].take();

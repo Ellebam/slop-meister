@@ -15,7 +15,13 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-use crate::plots;
+use crate::{clients, launch::Options, plots, workspace::hash};
+use rustix::{
+    fd::OwnedFd,
+    io::{Errno, FdFlags, fcntl_setfd},
+    net::{self, AddressFamily, SocketType},
+};
+use slop_core::api::state;
 use std::{
     collections::BTreeMap,
     fs,
@@ -28,6 +34,7 @@ use std::{
 use toml::Value;
 
 const FILE: &str = ".slot.env";
+const PREPARED: &str = "prepared.json";
 fn max(t: &Value) -> i64 {
     t.get("max").and_then(Value::as_integer).unwrap_or(6)
 }
@@ -94,7 +101,7 @@ fn live(repo: &Path) -> Result<Vec<BTreeMap<String, String>>, String> {
     Ok(rows)
 }
 
-pub(crate) fn status(args: &[&str]) -> Result<String, String> {
+pub(crate) fn status(args: &[&str], render: crate::api::Renderer) -> Result<String, String> {
     if let [repo] = args {
         return Ok(live(Path::new(repo))?
             .iter()
@@ -112,7 +119,7 @@ pub(crate) fn status(args: &[&str]) -> Result<String, String> {
     }
     let mut out = Vec::new();
     let mut shared: BTreeMap<i64, Vec<String>> = BTreeMap::new();
-    for (key, t) in plots::load(&plots::root())? {
+    for (key, t) in plots::load(&plots::inspection_root(render)?)? {
         if !t.contains_key("target") {
             continue;
         }
@@ -180,6 +187,30 @@ pub struct Allocation {
     pub data: PathBuf,
 }
 
+fn bind_port(port: u16) -> rustix::io::Result<(OwnedFd, Option<OwnedFd>)> {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+
+    // TcpListener enables address reuse. On macOS a wildcard bind can then
+    // succeed over an existing loopback listener. Bind without reuse or listening.
+    let socket = |family| -> rustix::io::Result<_> {
+        let fd = net::socket(family, SocketType::STREAM, None)?;
+        fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
+        Ok(fd)
+    };
+    let v4 = socket(AddressFamily::INET)?;
+    net::bind(&v4, &SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
+    let v6 = socket(AddressFamily::INET6).and_then(|fd| {
+        net::sockopt::set_ipv6_v6only(&fd, true)?;
+        net::bind(&fd, &SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0))?;
+        Ok(fd)
+    });
+    match v6 {
+        Ok(fd) => Ok((v4, Some(fd))),
+        Err(Errno::AFNOSUPPORT | Errno::PROTONOSUPPORT | Errno::ADDRNOTAVAIL) => Ok((v4, None)),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn reserve(
     root: &Path,
     target: &str,
@@ -196,18 +227,40 @@ pub fn reserve(
         .ok_or("no slot resources")?;
     let dir = data_root()?;
     let held = live(root)?;
-    let n = (1..=max(t))
-        .find(|n| {
-            wanted.is_none_or(|s| s == n.to_string())
-                && !held
-                    .iter()
-                    .any(|r| r["SLOT_TARGET"] == target && r["SLOT"] == n.to_string())
-                && dir
-                    .join(format!("{target}-slot{n}"))
-                    .symlink_metadata()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        })
-        .ok_or("slot out of range, live or holds residue")?;
+    let mut candidates = (1..=max(t)).filter(|n| {
+        wanted.is_none_or(|s| s == n.to_string())
+            && !held
+                .iter()
+                .any(|r| r["SLOT_TARGET"] == target && r["SLOT"] == n.to_string())
+            && dir
+                .join(format!("{target}-slot{n}"))
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    });
+    let mut blocked = Vec::new();
+    // Hold both address families until the allocation is claimed.
+    let mut sockets = Vec::new();
+    let n = 'candidate: loop {
+        let Some(n) = candidates.next() else {
+            return Err(if blocked.is_empty() {
+                "slot out of range, live or holds residue".into()
+            } else {
+                blocked.join(", ")
+            });
+        };
+        for port in ports(t, n).into_values() {
+            match bind_port(port as u16) {
+                Ok(pair) => sockets.push(pair),
+                Err(Errno::ADDRINUSE) if wanted.is_none() => {
+                    blocked.push(format!("port {port} unavailable"));
+                    sockets.clear();
+                    continue 'candidate;
+                }
+                Err(_) => return Err(format!("port {port} unavailable")),
+            }
+        }
+        break n;
+    };
     let project = format!("{target}-slot{n}");
     let data = dir.join(&project);
     if !data.is_absolute()
@@ -216,21 +269,6 @@ pub fn reserve(
             .is_none_or(|s| s.chars().any(char::is_control))
     {
         return Err("invalid slot state path".into());
-    }
-    let mut env = BTreeMap::from([
-        ("SLOT".into(), n.to_string()),
-        ("SLOT_TARGET".into(), target.into()),
-        ("SLOT_NAME".into(), name.into()),
-        ("SLOT_PROJECT".into(), project.clone()),
-        ("SLOT_DATA".into(), data.display().to_string()),
-    ]);
-    let mut sockets = Vec::new();
-    for (k, v) in ports(t, n) {
-        sockets.push(
-            std::net::TcpListener::bind(("0.0.0.0", v as u16))
-                .map_err(|_| format!("port {v} unavailable"))?,
-        );
-        env.insert(k, v.to_string());
     }
     if let Some(relative) = t.get("compose").and_then(Value::as_str) {
         check_compose(root, relative)?;
@@ -246,15 +284,9 @@ pub fn reserve(
                 return Err("existing compose project".into());
             }
         }
-        env.insert(
-            "SLOT_COMPOSE".into(),
-            root.join(".worktrees")
-                .join(name)
-                .join(relative)
-                .display()
-                .to_string(),
-        );
     }
+    let workspace = root.join(".worktrees").join(name);
+    let env = environment(t, n, target, &workspace, &data);
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -269,6 +301,103 @@ pub fn reserve(
         .map_err(|_| "slot already reserved")?;
     write(&data.join(FILE), &env)?;
     Ok(Allocation { env, data })
+}
+
+fn environment(
+    t: &Value,
+    n: i64,
+    target: &str,
+    workspace: &Path,
+    data: &Path,
+) -> BTreeMap<String, String> {
+    let name = workspace.file_name().unwrap().to_string_lossy();
+    let project = format!("{target}-slot{n}");
+    let mut env = BTreeMap::from([
+        ("SLOT".into(), n.to_string()),
+        ("SLOT_TARGET".into(), target.into()),
+        ("SLOT_NAME".into(), name.into()),
+        ("SLOT_PROJECT".into(), project),
+        ("SLOT_DATA".into(), data.display().to_string()),
+    ]);
+    for (k, v) in ports(t, n) {
+        env.insert(k, v.to_string());
+    }
+    if let Some(relative) = t.get("compose").and_then(Value::as_str) {
+        env.insert(
+            "SLOT_COMPOSE".into(),
+            workspace.join(relative).display().to_string(),
+        );
+    }
+    env
+}
+
+pub(crate) fn recover(
+    repo: Option<&Path>,
+    ws: &Path,
+    o: &Options,
+    plot: &toml::Table,
+) -> Result<(), String> {
+    let repo = repo.ok_or("missing slot checkout")?;
+    let slot = owned(repo, ws, &o.plot, o.get("slot"))?;
+    if let Some(t) = slot.pending(repo, ws, o, plot)? {
+        slot.setup(ws, t)?;
+    }
+    Ok(())
+}
+
+// The allocation already covers ports and Compose. A higher slot limit is harmless.
+fn setup_hash(t: &Value) -> String {
+    hash(
+        t.get("setup")
+            .map(Value::to_string)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+}
+
+impl Allocation {
+    pub(crate) fn pending<'a>(
+        &self,
+        repo: &Path,
+        ws: &Path,
+        o: &Options,
+        plot: &'a toml::Table,
+    ) -> Result<Option<&'a Value>, String> {
+        let t = plot
+            .get("slots")
+            .filter(|v| v.get("ports").is_some())
+            .ok_or("missing slot resources")?;
+        let n = self.env["SLOT"]
+            .parse::<i64>()
+            .map_err(|_| "invalid slot number")?;
+        if n > max(t) || self.env != environment(t, n, &o.plot, ws, &self.data) {
+            return Err("slot allocation differs from declaration".into());
+        }
+        let marker = self.data.join(PREPARED);
+        match state::load::<(bool, String)>(&marker) {
+            Ok((_, setup)) if setup != setup_hash(t) => {
+                return Err("slot declaration changed, restore it before redispatch".into());
+            }
+            Ok((true, _)) => return Ok(None),
+            Ok((false, _)) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !marker.is_symlink() => {
+                // Older slots have no record. Never repeat a possibly destructive hook implicitly.
+                if t.get("setup").is_none() && t.get("compose").is_none() {
+                    return Ok(None);
+                }
+                if !o.slot {
+                    return Err(format!(
+                        "slot preparation unknown. To repeat setup, use slop slot up {} {} {} --redispatch with the same kickoff and options",
+                        clients::quote(&repo.to_string_lossy()),
+                        o.plot,
+                        o.name
+                    ));
+                }
+            }
+            Err(e) => return Err(format!("invalid slot preparation record: {e}")),
+        }
+        Ok(Some(t))
+    }
 }
 
 fn check_compose(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -288,6 +417,14 @@ impl Allocation {
             return Err("slot owner mismatch".into());
         }
         write(&workspace.join(FILE), &self.env)?;
+        self.setup(workspace, t)
+    }
+
+    fn setup(&self, workspace: &Path, t: &Value) -> Result<(), String> {
+        let marker = self.data.join(PREPARED);
+        let declaration = setup_hash(t);
+        state::save(&marker, &(false, &declaration))
+            .map_err(|e| format!("cannot record pending slot setup: {e}"))?;
         if let Some(relative) = t.get("compose").and_then(Value::as_str) {
             let path = check_compose(workspace, relative)?;
             slop_spine::ship::output(
@@ -316,12 +453,41 @@ impl Allocation {
                 .current_dir(workspace);
             let result =
                 slop_core::api::process::run(&mut cmd, Duration::from_secs(900), 1024 * 1024)
-                    .map_err(|_| "slot setup failed")?;
+                    .map_err(|e| format!("slot setup failed: {e}"))?;
             if result.code != 0 {
-                return Err(format!("slot setup exited {}", result.code));
+                let log = self.data.join("setup.log");
+                let failure = format!("slot setup exited {}", result.code);
+                let mut output = result.stderr;
+                output.extend(result.stdout);
+                clients::write(&log, &String::from_utf8_lossy(&output), 0o600)
+                    .map_err(|e| format!("{failure}, cannot save setup log: {e}"))?;
+                return Err(format!("{failure}, see {}", log.display()));
             }
         }
-        Ok(())
+        state::save(&marker, &(true, declaration))
+            .map_err(|e| format!("cannot record completed slot setup: {e}"))
+    }
+}
+
+#[test]
+fn slot_port_excludes_loopback_on_both_families() {
+    use std::net::TcpListener;
+    for (ip, family) in [
+        ("127.0.0.1", AddressFamily::INET),
+        ("::1", AddressFamily::INET6),
+    ] {
+        let listener = match TcpListener::bind((ip, 0)) {
+            Err(_) if ip == "::1" => continue,
+            result => result.unwrap(),
+        };
+        let addr = listener.local_addr().unwrap();
+        assert!(bind_port(addr.port()).is_err(), "missed busy {addr}");
+        drop(listener);
+        let held = bind_port(addr.port()).unwrap();
+        let probe = net::socket(family, SocketType::STREAM, None).unwrap();
+        assert_eq!(net::bind(&probe, &addr), Err(Errno::ADDRINUSE), "{addr}");
+        drop(held);
+        net::bind(&probe, &addr).unwrap();
     }
 }
 
