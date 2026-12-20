@@ -512,10 +512,7 @@ echo '{"passed":true}'
     let verdict = t.ok(ws, &[&review[..], &["--candidate", &first]].concat());
     assert_eq!(verdict["members"][0]["candidate"], first);
     assert_eq!(verdict["members"][1]["candidate"], other);
-    assert_eq!(t.ok(ws, &review), verdict);
     assert_eq!(text(home.join("reviews")), "combined\n");
-    let status = ["review", "replace", "--mode", "diff", "--status"];
-    assert_eq!(t.ok(ws, &status)["current"], true);
     t.error(&companion, &review, "primary");
     let check = ["deliver", "--check"];
     let push = ["deliver", "--push-only"];
@@ -561,9 +558,8 @@ echo '{"passed":true}'
         assert_eq!(t.ok(member, &push)["pushed"], true);
     }
     other = freeze(&t, &companion, "changed");
-    assert_eq!(t.ok(ws, &status)["current"], false);
-    t.error(ws, &review, "members changed");
-    t.error(ws, &push, "members changed");
+    assert_eq!(t.ok(ws, &review)["members"][1]["candidate"], other);
+    t.error(ws, &push, "foreign gate");
     t.ok(&companion, &gate);
     send(&other, "pass", "tester");
     t.ok(&companion, &pickup);
@@ -572,7 +568,6 @@ echo '{"passed":true}'
     let fixed = freeze(&t, ws, "fixed");
     t.ok(ws, &gate);
     receipt(&t, &first, "pass", "tester", "candidate");
-    t.ok(ws, &status[..4]);
     t.ok(ws, &review);
     send(&fixed, "pass", "tester");
     t.ok(ws, &pickup);
@@ -595,9 +590,8 @@ echo '{"passed":true}'
         ],
     );
     freeze(&t, &ws.join(".slopmeister-repos/third"), "three");
-    assert_eq!(t.ok(ws, &status)["current"], false);
-    t.error(ws, &review, "members changed");
-    t.error(&companion, &push, "members changed");
+    assert_eq!(t.ok(ws, &review)["members"].as_array().unwrap().len(), 3);
+    t.error(&companion, &push, "gate.json");
 }
 #[test]
 fn readiness_stops_before_worker_and_rechecks_owned_slot() {

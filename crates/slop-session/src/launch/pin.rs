@@ -110,6 +110,33 @@ fn publish(root: &Path, ws: &Path, digest: &Digest) -> Result<(), String> {
         .map_err(|_| "cannot publish launch index".into())
 }
 
+// The caller holds launch-index.lock across all members. A mismatch makes GC fail closed.
+pub(crate) fn repin(ws: &Path, old: &Value, next: &Value) -> Result<(), String> {
+    let root = home()?.state();
+    let m = ws.symlink_metadata().map_err(|_| "missing workspace")?;
+    let key = reference(ws, m.dev(), m.ino());
+    let path = root.join("launch-refs").join(&key);
+    private(path.parent().unwrap())?;
+    let mut index = lookup(&root)?;
+    let mut record: Value = state::load(&path).map_err(|_| "missing launch reference")?;
+    if record != json!({"version":1,"workspace":ws,"dev":m.dev(),"ino":m.ino(),"release":old})
+        || index.as_ref().is_some_and(|i| &i["refs"][&key] != old)
+    {
+        return Err("launch reference changed".into());
+    }
+    record["release"] = next.clone();
+    state::save(&path, &record).map_err(|_| "cannot update launch reference")?;
+    if let Some(ref mut index) = index {
+        index["refs"][key] = next.clone();
+        if state::save(&root.join("launch-index.json"), index).is_err() {
+            record["release"] = old.clone();
+            state::save(&path, &record).map_err(|_| "cannot restore launch reference")?;
+            return Err("cannot update launch index".into());
+        }
+    }
+    Ok(())
+}
+
 fn lookup(root: &Path) -> Result<Option<Value>, String> {
     let file = root.join("launch-index.json");
     match state::load::<Value>(&file) {

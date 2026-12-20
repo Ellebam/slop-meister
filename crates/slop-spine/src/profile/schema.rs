@@ -19,11 +19,6 @@ pub struct Role {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Review {
-    pub max_rounds: u8,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Profile {
     pub security: String,
     pub stability: String,
@@ -33,7 +28,9 @@ pub struct Profile {
     pub worker: Role,
     pub support: Role,
     pub end_reviewer: Role,
-    pub review: Review,
+    // Already launched workspaces can still have this table in their pinned profile.
+    #[serde(default, rename = "review", skip_serializing)]
+    pub legacy_review: Option<serde::de::IgnoredAny>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +52,6 @@ pub struct Resolved {
     pub gate: Option<Hook>,
     pub mutation: Option<Hook>,
     pub benchmark: Option<Hook>,
-    pub plan_required: bool,
     pub proposal_dropped: bool,
     pub roles: Map<String, Choice>,
 }

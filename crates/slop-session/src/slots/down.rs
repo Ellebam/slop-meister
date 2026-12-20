@@ -113,10 +113,10 @@ pub(crate) fn execute(
     args: &[&str],
     slot: Option<&str>,
     force: bool,
-    _render: crate::api::Renderer,
+    render: crate::api::Renderer,
 ) -> Result<Value, String> {
     match (action, args) {
-        ("status", _) if slot.is_none() && !force => super::status(args).map(Value::String),
+        ("status", _) if slot.is_none() && !force => super::status(args, render).map(Value::String),
         ("down", [repo, plot, name])
             if crate::plots::name(plot)
                 && crate::plots::name(name)

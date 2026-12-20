@@ -243,19 +243,22 @@ fn git_text(ws: &Path, args: &[&str]) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn ci_target(ws: &Path) -> Option<Value> {
-    if ws.join(".git").is_symlink() || !ws.join(".git").try_exists().ok()? {
+fn session(ws: &Path) -> Option<Value> {
+    let dir = if ws.join(".git").is_symlink() {
         return None;
-    }
-    let gitdir = git_text(ws, &["rev-parse", "--absolute-git-dir"])?;
-    let dir = PathBuf::from(gitdir).join("slopmeister-config");
+    } else if ws.join(".git").try_exists().ok()? {
+        PathBuf::from(git_text(ws, &["rev-parse", "--absolute-git-dir"])?)
+            .join("slopmeister-config")
+    } else {
+        ws.join(".slopmeister-config")
+    };
     crate::workspace::private(&dir).ok()?;
     let saved: Value = state::load(&dir.join("state.json")).ok()?;
-    if saved["version"] != 3
-        || saved["worktree"] != json!(ws)
-        || saved["directory"] != false
-        || !saved["proof_owner"].is_null()
-    {
+    (saved["version"] == 3 && saved["worktree"] == json!(ws)).then_some(saved)
+}
+
+fn ci_target(ws: &Path, saved: &Value) -> Option<Value> {
+    if saved["directory"] != false || !saved["proof_owner"].is_null() {
         return None;
     }
     let ship = &saved["ship_target"];
@@ -333,6 +336,7 @@ pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
             a.directory(&dir, now)?
         }
     }
+    let saved = session(ws).unwrap_or_default();
     let text = head(ws);
     let waiting = text.as_deref().map(|h| {
         values(h, "Waiting on:")
@@ -341,6 +345,6 @@ pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
     });
     Ok(
         json!({"notesAt":notes_at,"workAt":(a.work>0).then_some(a.work),"removed":hex::encode(&a.digest.finalize()),
-        "owner":text.as_deref().and_then(owner),"waiting":waiting,"ci":ci_target(ws)}),
+        "owner":text.as_deref().and_then(owner),"waiting":waiting,"ci":ci_target(ws, &saved),"release":saved["release"]}),
     )
 }

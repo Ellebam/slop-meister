@@ -2,11 +2,17 @@
 
 Save a nonempty handoff in the workspace. `--abandon --handoff <absolute-notes>` checks ownership, stops the worker and descendants child-first, verifies exit and [releases the open issue](issue-claims.md) if managed. Workspace, branch, notes and companions stay. For a directory use `task plot-session -- <plot> <name> --directory --abandon --handoff <absolute-notes>`. Add `--host <alias>` with a handoff on that host for remote stops. Inspect before retrying. Each claim-free abandon acts on the current worker.
 
+## Switch the worker build
+
+Run `slop worker status --json` on the host. Each matched workspace shows its pinned SHA-256 in `release`. A missing or ambiguous match cannot identify a build. Compare it with `readlink ~/.local/share/slop/current`. A normal restart keeps the pin. To switch, repeat the launch command with `--redispatch --upgrade --preflight`, check the proposed `release`, then repeat without `--preflight`. Use the original kickoff source and native arguments. The restart updates the primary and companions together, including pinned hooks. It preserves frozen permissions and notes. If startup fails after the switch, check the saved digest before retrying. To revert, select the previous binary and restart with the same upgrade option.
+
 A redispatch reuses the saved inbox. Only an explicit `run_not_found` allows creation of a replacement.
 
 Orca creation failures print a code, `timeout`, `unreadable_reply` or `execution_failed`. Only `selector_not_found` permits retries within 60 seconds, including call timeouts. Every failure then polls for a possibly created terminal.
 
 `--redispatch` keeps the workspace, branch, files, notes, configuration and slot. Leave the saved task branch checked out. Before stopping the worker it checks identity, configuration, native settings, permissions and delivery exclusion, refreshes the service-action install and starts the native write tools. [Delivery hygiene](launcher.md#git-in-a-prepared-worktree) restores delivered copies over tracked configuration that Git wrote back. A mismatch or failed preflight leaves the worker running.
+
+For a slot, the launcher also checks [setup readiness](slots.md#recover-interrupted-setup) before it stops the worker. After the stop it checks again and retries pending preparation before starting a replacement. A failure at that point leaves the worker stopped.
 
 The launcher records and stops descendants first, verifies exit and closes the saved terminal only for a live predecessor. An idle tab may be someone's shell. Closing and polling share ten seconds, then one final inventory read gets half a second. If Orca still lists the same terminal in the same workspace but confirmed killing its terminal process, ordinary redispatch tries once to continue. It rechecks the saved handle, task identity, notes, repository membership and process inventory. A surviving process, competing worker or uncertain check stops recovery. It never sends a second stop. Harvest, abandon and account resume still require the terminal to disappear.
 

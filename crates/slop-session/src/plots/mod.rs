@@ -42,6 +42,41 @@ pub(crate) fn root() -> PathBuf {
     selected_root("plots")
 }
 
+pub(crate) fn inspection_root(render: crate::api::Renderer) -> Result<PathBuf, String> {
+    let source = root();
+    if std::env::var_os("PLOT_DECLARATIONS").is_some_and(|p| !p.is_empty())
+        || !source
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(source);
+    }
+
+    // Only the installed renderer may resolve a linked overlay and merge shipped plots.
+    let paths = crate::workspace::home()?;
+    let pin = crate::launch::pin::Pin::select(None).map_err(|e| {
+        if e == "launch index busy or unsafe" {
+            format!("{e}, retry after launch if busy")
+        } else {
+            format!("cannot inspect installed plots: {e}")
+        }
+    })?;
+    render(&paths, &pin.release)
+        .map(|dist| dist.join("plots"))
+        .map_err(|e| {
+            let path = paths.overlay().join("plots");
+            let retry = if e.kind() == io::ErrorKind::WouldBlock {
+                ", retry after render"
+            } else {
+                ""
+            };
+            format!(
+                "{}: cannot render installed plots: {e}{retry}",
+                safe(&path.to_string_lossy())
+            )
+        })
+}
+
 fn selected_root(default: &str) -> PathBuf {
     std::env::var_os("PLOT_DECLARATIONS")
         .filter(|p| !p.is_empty())
@@ -69,15 +104,19 @@ fn safe(s: &str) -> String {
 }
 
 pub(crate) fn load(root: &Path) -> Result<BTreeMap<String, Table>, String> {
-    if root.is_symlink() || !root.is_dir() {
-        return Err(format!(
-            "{}: <document>.<path>: expected a regular declaration directory",
-            root.display()
-        ));
+    let source = safe(&root.to_string_lossy());
+    let invalid = |reason: &str| {
+        format!("{source}: <document>.<path>: expected a regular declaration directory ({reason})")
+    };
+    match root.symlink_metadata() {
+        Ok(m) if m.is_symlink() => return Err(invalid("symlink")),
+        Ok(m) if !m.is_dir() => return Err(invalid("not a directory")),
+        Err(e) => return Err(invalid(&e.to_string())),
+        _ => (),
     }
     let mut plots = BTreeMap::new();
     let mut dirs = fs::read_dir(root)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| invalid(&e.to_string()))?
         .map(|e| e.map(|d| d.path()))
         .collect::<io::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
@@ -148,8 +187,13 @@ pub(crate) fn get(key: &str) -> Result<Table, String> {
     if !name(key) {
         return Err("invalid plot name".into());
     }
-    let root = root();
-    load(&root)?.remove(key).filter(|t|t.contains_key("target")).ok_or_else(||format!("{}/{key}/plot.toml: target: no launchable plot declared; use task plot -- --declare <name>",root.display()))
+    lookup(&root(), key)
+}
+
+fn lookup(root: &Path, key: &str) -> Result<Table, String> {
+    load(root)?.remove(key).filter(|t| t.contains_key("target")).ok_or_else(|| {
+        format!("{}/{key}/plot.toml: target: no launchable plot declared; use task plot -- --declare <name>", safe(&root.to_string_lossy()))
+    })
 }
 
 fn describe(data: &Table, opt: &str) -> String {
@@ -298,7 +342,12 @@ fn declare(root: &Path, key: &str, json: bool) -> Result<String, String> {
     Ok(format!("\ndeclared: {key}"))
 }
 
-pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<String, String> {
+pub(crate) fn run(
+    command: &str,
+    args: &[&str],
+    m: &ArgMatches,
+    render: crate::api::Renderer,
+) -> Result<String, String> {
     let root = root();
     match (command, args) {
         ("list", []) => Ok(load(&root)?
@@ -321,7 +370,8 @@ pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<String
             if opts.next().is_some() {
                 return Err("select only one plot query".into());
             }
-            let t = get(key)?;
+            let root = inspection_root(render)?;
+            let t = lookup(&root, key)?;
             if opt == "slots" && !t.contains_key("slots") {
                 return Err(format!(
                     "{}/{key}/plot.toml: slots: requires target.repository",

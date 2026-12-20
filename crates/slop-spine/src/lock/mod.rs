@@ -49,14 +49,6 @@ pub fn pin(dir: &Path, settings: &Resolved) -> Result<String> {
     Ok(digest(bytes))
 }
 impl Session {
-    // Board pickup must compare the same combined subject as review replacement.
-    pub fn open(repo: &Path) -> Result<Self> {
-        let s = Self::local(repo)?;
-        if s.launch.session.is_some() {
-            return Err("use the primary workspace for review pickup".into());
-        }
-        Ok(crate::review::members::Group::open(s)?.primary)
-    }
     pub(crate) fn local(repo: &Path) -> Result<Self> {
         let repo = repo.canonicalize().map_err(|e| e.to_string())?;
         if repo != std::env::current_dir().map_err(|e| e.to_string())? {

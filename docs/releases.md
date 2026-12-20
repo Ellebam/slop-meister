@@ -1,12 +1,42 @@
 # Releases
 
+## Try a fix before release
+
+Merge a reviewed fix, update local `main`, then run this command in an operator terminal at the root of a trusted checkout on an Apple silicon Mac. Set `HOST` to the SSH alias of the paired x86-64 Linux host in `~/.ssh/slopmeister-remote.conf`. Use a single explicit `Host` with 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit. The install and release check use the same file. To test a reviewed pull request before merging, replace `main` with its number.
+
+```sh
+bash .github/scripts/release.sh --try main "$HOST"
+```
+
+Both hosts need Rust, OpenSSH and an installed updater with `slop update --signed`. For the first upgrade, bootstrap from a reviewed build using the [first installation procedure](#upgrading-to-100) in a clean account or use the existing attested update on Linux. On an installed Mac with the old updater, run `slop update --local .` once from a trusted checkout containing this change. This bootstrap builds unsigned code. Keep the existing current and previous links on an installed host. The Mac needs GitHub CLI for pull requests, a verified SSH host key, batch SSH access and the 1Password desktop CLI. Local main works without fetching from GitHub when dependencies are cached.
+
+Confirm the exact commit before building. Build scripts execute on both hosts as your account. Only use code you trust, including dependencies. Never use an unreviewed fork. The command builds the same archive on both hosts in parallel, brings the Linux binary back to the Mac and shows both hashes. Type `sign` to approve them. The Mac uses `op run` with a short-lived SSH agent. No private key file or signing token goes to Linux. Both updaters verify the signature before running the version check and changing the link.
+
+Each host keeps the immediately preceding binary. Check `readlink ~/.local/share/slop/current` against the reported digest on each host. If interrupted, inspect both links first. Run `slop update --rollback` once on each host that switched. A second rollback selects the other binary again. The two hosts switch separately.
+
+Update and rollback refresh the release digest of installed bot profiles that match their install records. Bot commands through the installed links pick up the change on the next call. The roster and permissions stay unchanged. If a profile refresh fails, the new binary is already selected. Inspect `slop install --diff` and follow [home installation](home-install.md) before using the affected bots. A roster edit requires a separate profile refresh.
+
+New workers use the selected binary. Running workers keep their pins. After installation or rollback, run `slop worker status --json` on each host. For each worker that needs the change, save its next step in the workspace notes and [restart from those notes](launcher-recovery.md#switch-the-worker-build) with `--redispatch --upgrade`. Check that its `release` matches the selected digest before resuming work. Leave other workers running.
+
+### Trust choices
+
+- For an attested PR merge, use the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform. The expected digest, merge SHA, PR and run identify the build.
+- For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the [embedded key](../crates/slop-setup/src/update/release.pub) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
+- For unsigned development in a trusted checkout, use `slop update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
+
+### Timing the loop
+
+On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/actions/runs/50638312431) took 569 seconds from queue to the end of its Linux install check. A separate Mac build took 30 seconds from a clean target, or 4 seconds for a warm unsigned edit and switch. The installed Mac preview stopped at an unknown plot, so the old complete workstation loop has no successful time.
+
+In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. A 20× result would require 28.45 seconds. Clean builds and transfer alone took almost that long. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
+
 ## Upgrading to 1.0.0
 
 Slopmeister now runs as a single Rust binary, `slop`. This release retires the public Python toolchain, including `bin/slopmeister` and `task tools`. To build from the reviewed `v1.0.0` checkout, run `cargo build --locked --release -p slop`. Check that `target/release/slop --version` prints `slop 1.0.0`.
 
 Installed standing bots can use masked tier-one `op run` lookups and configured `slop action` reads from their registered homes in Claude, Codex, agy and OpenCode. These features default to off. In your private `~/.config/slop/config.toml`, set `onepassword = true` under `[features]` for [1Password](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/1password-access.md) and add `service_actions = true` for [service reads](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/service-actions.md). Writes and tier-two requests also need `home_assistant = true`, a worker and approval.
 
-Sessions load shorter rules. `slop check` enforces [byte limits](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/budgets.md) on instructions. Each worker keeps the delivery checks selected at launch. [Proof receipts](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/testing-rust.md#prove-a-delivery) tie independent test results to the candidate under review. End reviews run alongside CI on the same commit. For live progress and time estimates in Ikarus, set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary. The collector runs `slop spine-timing` to read current and past session times.
+Sessions load shorter rules. `slop check` enforces [byte limits](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/budgets.md) on instructions. Each worker keeps the delivery checks selected at launch. [Proof receipts](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/testing-rust.md#prove-a-delivery) tie independent test results to the candidate under review. For live progress and time estimates in Ikarus, set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary. The collector runs `slop spine-timing` to read current and past session times.
 
 Follow the [build and verification guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/CONTRIBUTING.md#rust-candidate) to test a candidate. For pull requests from this repository, CI builds a static Linux x86-64 binary. In an isolated Linux environment, verify the reviewed test merge, then use the installer to check the digest and signed build attestation before switching. On an Apple silicon Mac, build the same revision locally. The Mac build has no workflow attestation.
 
@@ -49,7 +79,7 @@ This release fixes the restricted Claude review limitation in 0.14.0. The review
 
 Workers report browser startup errors, check for listeners that exited and keep track of work across compactions. [Automatic worker recovery](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/host-meter.md) is optional. Only a named install enables or updates it. A full install leaves it off or on as you set it.
 
-Review results keep file locations and limit repeated rounds. Board questions can carry up to four screenshots for compatible clients. Use `groom` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
+Review results keep file locations. Board questions can carry up to four screenshots for compatible clients. Use `groom` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
 
 Pull the release, run `task tools`, inspect `task home:diff` and [reinstall your chosen entries](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/home-install.md). Start fresh sessions.
 
@@ -100,5 +130,15 @@ Find 0.11.0 and earlier in [the previous release notes](https://github.com/Elleb
 ## Publishing
 
 The version comes from the workspace in [Cargo.toml](../Cargo.toml). Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux binary and verifies installation and digest refusals. Eligible pull requests produce a signed build attestation.
+
+Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history builds and attests both assets. After owner approval the isolated `release-signing` job uses the environment’s 1Password token to sign the same binaries. It uploads `signed-binaries` for seven days. CI never starts clients or connects to the workstations.
+
+With separate publication approval, use a clean checkout at the tag on the Mac. Supply the successful tag workflow run ID and the same SSH alias. This requires `jq`, authenticated GitHub CLI and the local `xtask live-starts` check.
+
+```sh
+bash .github/scripts/release.sh "$TAG" "$RUN_ID" "$HOST"
+```
+
+The command checks the tag and run, installs the signed assets and requires a real first reply from Claude, Codex and agy on both installed digests. A missing check or failed reply stops publication. Inspect both links and roll back switched hosts if needed. After six replies it checks the tag and files again and publishes the binaries and signatures. Check GitHub before retrying an interrupted publication.
 
 A merge does not create a tag or release. Follow the [candidate verification procedure](../CONTRIBUTING.md#rust-candidate) and obtain explicit release authorization before publishing. The upgrade instructions above describe their named versions only.

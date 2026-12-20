@@ -1,9 +1,8 @@
-mod pickup;
 mod reviews;
 use super::*;
 
 #[test]
-fn high_floors_require_benchmark_security_review_and_proof() {
+fn high_floors_require_benchmark_and_proof() {
     let w = World::new(
         "benchmark={command=['true'],timeout_s=2}\nmutation={command=['test','-f','change'],timeout_s=2}\n[profile.default]\nsecurity='high'\nperformance='high'\nstability='high'\nend_reviewer.tool='same'",
     );
@@ -23,7 +22,7 @@ echo '{"passed":true}' "#,
     w.fails(DIFF, "bench.json");
     w.slop(&["spine", "bench"]);
     w.slop(DIFF);
-    w.fails(DELIVER, "security");
+    w.fails(DELIVER, "tester.json");
     w.slop(&["review", "run", "--mode", "security", "--prompt", "Check"]);
     w.fails(DELIVER, "tester.json");
     w.absent();
@@ -118,7 +117,7 @@ esac"#,
         r#"case "$1 $2" in
 "repo view") echo '{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"}}' ;;
 "pr list") if test -f "$HOME/pr"; then
-printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"feature","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"Test","body":"Independent review: N/A - disabled\\n\\nEnd review is disabled."}]' "$(git rev-parse HEAD)"
+printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"feature","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"Test","body":"No review"}]' "$(git rev-parse HEAD)"
 else echo '[]'; fi ;;
 "pr create") echo write >> "$HOME/pr" ;;
 "pr view") echo '{"mergeable":"MERGEABLE"}' ;;
@@ -137,9 +136,6 @@ esac"#,
         "--body-file",
         path.to_str().unwrap(),
     ];
-    w.fails(&args, "independent review");
-    w.absent();
-    fs::write(&path, "Independent review: N/A - disabled").unwrap();
     w.fails(&args, "workspace check failed");
     assert!(!w.home.join("pr").exists());
     fs::remove_file(w.home.join("blocked")).unwrap();
@@ -149,47 +145,7 @@ esac"#,
 }
 
 #[test]
-fn reset_only_for_a_reviewed_commit_without_origin_head() {
-    for uncommitted in [false, true] {
-        let w = World::new("");
-        w.git(&["remote", "set-head", "origin", "-d"]);
-        if uncommitted {
-            fs::write(w.repo.join("change"), "not committed").unwrap();
-        } else {
-            w.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        }
-        let replace = ["review", "replace", "--mode", "diff"];
-        w.slop(PLAN);
-        w.slop(&["candidate", "freeze"]);
-        assert_eq!(w.slop(DIFF)["round"], 1);
-        w.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        assert_eq!(w.slop(REPLACE)["next_round"], 2);
-        assert_eq!(w.slop(&replace)["next_round"], 2);
-        assert_eq!(w.slop(DIFF)["round"], 2);
-        w.fails(&replace, "round limit");
-    }
-}
-
-#[test]
-fn reset_only_when_default_contains_reviewed_head() {
-    let w = World::new("");
-    w.slop(&["candidate", "freeze"]);
-    w.slop(DIFF);
-    w.slop(&["review", "replace", "--mode", "diff"]);
-    assert_eq!(w.slop(DIFF)["round"], 2);
-    let args = ["review", "replace", "--mode", "diff"];
-    w.fails(&args, "round limit");
-    w.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    w.slop(&args);
-    w.git(&["commit", "--allow-empty", "-m", "Follow up"]);
-    w.slop(&["candidate", "freeze"]);
-    assert_eq!(w.slop(DIFF)["round"], 1);
-    assert_eq!(w.slop(&args)["next_round"], 2);
-    assert_eq!(w.slop(&args)["next_round"], 2);
-}
-
-#[test]
-fn rejects_mismatched_metadata_and_failed_review() {
+fn rejects_mismatched_metadata_but_reports_advice() {
     let w = World::new("[profile.default.support]\ntool='claude'");
     let tool = w.home.join("bin/claude");
     w.slop(&["candidate", "freeze"]);
@@ -212,18 +168,19 @@ fn rejects_mismatched_metadata_and_failed_review() {
         "scenarios":[{"id":"retry","status":"fail","reason":"Bearer discard"}]}),
         ),
     );
-    for _ in 0..2 {
-        w.fails(&args, "No retry");
-    }
-    let history = w.dir.join("reviews.json");
-    let failed: Value = state::load(&history).unwrap();
-    let verdict = &failed["active"]["diff"];
+    let verdict = w.slop(&args);
+    assert_eq!(verdict["tests"], "failed");
+    assert_eq!(verdict["reviewer_passed"], false);
     assert_eq!(verdict["reason"], "Missing case");
     assert_eq!(verdict["scenarios"][0]["status"], "fail");
-    assert!(!failed.to_string().contains("discard"));
-    w.fails(DELIVER, "failed diff");
-    w.absent();
-    w.slop(&["review", "replace", "--mode", "diff"]);
+    assert!(!verdict.to_string().contains("discard"));
+    w.slop(&["spine", "gate"]);
+    let report = w.slop(DELIVER);
+    assert_eq!(report["pushed"], true);
+    assert_eq!(report["review"], "advisory review ran");
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    assert_eq!(w.slop(&["deliver", "--check"])["review"], "not recorded");
     script(
         &tool,
         &claude(
@@ -235,12 +192,20 @@ fn rejects_mismatched_metadata_and_failed_review() {
     );
     let result = w.slop(&args);
     assert_eq!(result["model"], "claude-fable-5-2");
+    assert_eq!(result["tests"], "passed");
     assert_eq!(result["reasons"][0], "Fixed");
     assert_eq!(result["scenarios"][0]["status"], "pass");
     assert_eq!(w.slop(&args), result);
-    let saved: Value = state::load(&history).unwrap();
-    assert_eq!(saved["rounds"]["diff"][0], *verdict);
-    assert_eq!(saved["active"]["diff"], result);
+    script(
+        &tool,
+        &claude(
+            "claude-fable-5-2",
+            json!({"passed":true,"scenarios":[{"id":"retry","status":"could_not_run"}]}),
+        ),
+    );
+    let unrun = w.slop(&args);
+    assert_eq!(unrun["tests"], "not run");
+    assert_ne!(unrun["passed"], true);
 }
 
 #[test]
@@ -254,7 +219,7 @@ fn invalid_receipt_does_not_count_as_successful_workspace_check() {
 }
 
 #[test]
-fn evidence_survives_overflow_and_replay() {
+fn evidence_survives_overflow_without_replay() {
     let w = World::new("");
     let rows = vec!["checked"; 8];
     let mut report = json!({"model":"gpt-6.2-sol","effort":"high","passed":true,
@@ -278,7 +243,7 @@ cat "$HOME/reply""#
     };
     emit(&report);
     let pass = w.slop(PLAN);
-    assert_eq!(pass["code"], 0);
+    assert_eq!(pass["tests"], "incomplete");
     for key in ["scenarios", "guide_findings", "findings", "reasons"] {
         assert_eq!(pass[key][8], "ninth");
         assert_eq!(pass[key][9], "[REDACTED]");
@@ -286,20 +251,13 @@ cat "$HOME/reply""#
     }
     assert_eq!(pass["incomplete_evidence"], true);
     script(&tool, "exit 1");
-    assert_eq!(w.slop(PLAN), pass);
-    w.slop(REPLACE);
+    w.fails(PLAN, "reviewer command failed");
     report["passed"] = json!(false);
     report["scenarios"][8] = json!({"id":"ninth failure","status":"failed"});
     emit(&report);
-    w.fails(PLAN, "ninth failure");
-    script(&tool, "exit 1");
-    w.fails(PLAN, "ninth failure");
-    let history = fs::read_to_string(w.dir.join("reviews.json")).unwrap();
-    assert!(!history.contains("hidden"));
-    assert_eq!(
-        serde_json::from_str::<Value>(&history).unwrap()["rounds"]["plan"][0],
-        pass
-    );
+    let fail = w.slop(PLAN);
+    assert_eq!(fail["scenarios"][8]["id"], "ninth failure");
+    assert!(!fail.to_string().contains("hidden"));
 }
 
 #[test]
@@ -335,6 +293,9 @@ grep -qx SLOT=2 .slot.env
     }
     fs::write(&slot, vec![b'x'; 65537]).unwrap();
     w.fails(&gate, "unsafe slot allocation");
+    let failed: Value = state::load(&w.dir.join("gate.json")).unwrap();
+    assert_ne!(failed["code"], 0);
+    w.fails(DELIVER, "failed gate");
     fs::remove_file(&slot).unwrap();
     w.fails(&gate, "unsafe slot allocation");
     symlink(w.repo.join("demo-NOTES.md"), &slot).unwrap();

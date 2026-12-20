@@ -87,10 +87,11 @@ impl<'a> Roster<'a> {
     pub(super) fn plan(
         &self,
         home: &Path,
-        dist: &Path,
-        manifest: Option<&Manifest>,
+        source: &Distribution,
         files: &mut Vec<(PathBuf, PathBuf)>,
     ) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
+        let dist = &source.dist;
+        let manifest = source.manifest.as_ref();
         let mut generated = BTreeMap::new();
         if let Some(m) = manifest {
             for (src, path) in files.iter() {
@@ -110,12 +111,13 @@ impl<'a> Roster<'a> {
             }
             if !self.homes.is_empty() && dist.join("claude/settings.json").is_file() {
                 for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
-                    let src = crate::render::workspace::source(
-                        dist.parent().unwrap(),
-                        Path::new("plots/home/claude"),
-                    )
-                    .join(hook);
                     let path = home.join(".claude").join(hook);
+                    let file = Path::new("plots/home/claude").join(hook);
+                    let src = if let Some(root) = &source.checkout {
+                        workspace::source(root, &file)
+                    } else {
+                        dist.join(file)
+                    };
                     files.push((src, path));
                 }
             }

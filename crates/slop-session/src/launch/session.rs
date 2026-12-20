@@ -103,7 +103,9 @@ pub(crate) fn prepare(
             }
             workspace::verify(&ws).map_err(|e| format!("{e}. Check the saved workspace files."))
         })?;
-        if let Some(release) = prior.get("release") {
+        if !o.has("upgrade")
+            && let Some(release) = prior.get("release")
+        {
             pin.release = slop_core::api::release::Digest::try_from(
                 release.as_str().ok_or("missing release")?.to_owned(),
             )?;
@@ -248,6 +250,12 @@ pub(crate) fn prepare(
             "manager_run",
             "tool",
         ] {
+            if field == "release" && o.has("upgrade") {
+                saved[field]
+                    .as_str()
+                    .ok_or("cannot upgrade a legacy workspace")?;
+                continue;
+            }
             if !saved[field].is_null() && saved[field] != state[field] {
                 return Err(format!("saved {field} mismatch"));
             }
@@ -275,30 +283,36 @@ pub(crate) fn prepare(
             &home,
         )?)
     };
-    let check_outputs = |ready: &mut slots::Readiness, allocated: bool| {
+    let redispatch_slot = o.has("redispatch") && state["allocation"] == ".slot.env";
+    let check_outputs = |ready: &mut slots::Readiness, allocated: bool, prepared: bool| {
         ready.check(|deadline| {
             let slot = if allocated {
-                Some(
-                    slots::owned(
-                        repo.as_deref().ok_or("missing slot checkout")?,
-                        &ws,
-                        &o.plot,
-                        o.get("slot"),
-                    )
-                    .map_err(|e| format!(".slot.env {e}. Inspect slot status before recovery."))?,
-                )
+                let repo = repo.as_deref().ok_or("missing slot checkout")?;
+                let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"))
+                    .map_err(|e| format!(".slot.env {e}. Inspect slot status before recovery."))?;
+                // Only interrupted setup can still produce missing outputs on redispatch.
+                if !prepared && redispatch_slot && slot.pending(repo, &ws, o, &plot)?.is_some() {
+                    if o.has("preflight") {
+                        return Err("slot preparation pending. Fix setup and retry redispatch without --preflight.".into());
+                    }
+                    return Ok(true);
+                }
+                Some(slot)
             } else {
                 None
             };
             if launching {
-                slots::outputs(&plot, &ws, slot.as_ref(), allocated && !reuse, deadline)?;
+                slots::outputs(&plot, &ws, slot.as_ref(), allocated && prepared, deadline)?;
             }
-            Ok(())
+            Ok(false)
         })
     };
-    if reuse {
-        check_outputs(&mut readiness, o.slot || !state["allocation"].is_null())?;
-    }
+    let pending = reuse
+        && check_outputs(
+            &mut readiness,
+            o.slot || !state["allocation"].is_null(),
+            false,
+        )?;
     if o.has("preflight") {
         return Ok(
             json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
@@ -337,8 +351,27 @@ pub(crate) fn prepare(
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = true;
+    let delivery = repository::Delivery {
+        pin: &pin,
+        dist: &dist,
+        settings: &settings,
+        home: &home,
+        plot: &plot,
+    };
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home)?;
+        if redispatch_slot {
+            slots::recover(repo.as_deref(), &ws, o, &plot, pending).map_err(|e| {
+                readiness.error(format!(
+                    "slot recovery failed. {e}. Inspect the allocated slot before retrying."
+                ))
+            })?;
+        }
+        if o.has("upgrade") && state["release"] != pin.release.as_str() {
+            workspace::reload(&ws, &state, &delivery)?;
+            state["files"] = workspace::verify(&ws)?["files"].take();
+            state["release"] = json!(pin.release);
+        }
     }
     let allocation = if o.slot && !reuse {
         let slot = slots::reserve(
@@ -387,13 +420,6 @@ pub(crate) fn prepare(
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
     pin.record(&ws)?;
-    let delivery = repository::Delivery {
-        pin: &pin,
-        dist: &dist,
-        settings: &settings,
-        home: &home,
-        plot: &plot,
-    };
     if o.has("reload") {
         return workspace::reload(&ws, &state, &delivery);
     }
@@ -410,8 +436,8 @@ pub(crate) fn prepare(
     readiness.check(|_| {
         workspace::verify(&ws).map_err(|e| format!("{e}. Inspect the saved workspace files."))
     })?;
-    if !reuse && launching {
-        check_outputs(&mut readiness, !state["allocation"].is_null())?;
+    if (!reuse || pending) && launching {
+        check_outputs(&mut readiness, !state["allocation"].is_null(), true)?;
     }
     let trust_root = match repo.as_deref() {
         Some(repo) => repo,

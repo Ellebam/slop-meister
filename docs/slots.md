@@ -59,13 +59,22 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 
 ## Allocate a slot
 
-1. Pick the lowest number unused by the repository's worktrees and Slopmeister's `tmp/slots/` data directories, or use `--slot <n>`.
-2. Expand the ports and check live listeners. A collision names the port.
-3. Claim `tmp/slots/<plot>-slot<N>` with atomic directory creation. Concurrent allocation or leftover state stops launch.
-4. Write sorted `KEY=value` lines for reserved keys and ports to `.slot.env`. Never source it. Compose reads it as data through `--env-file`.
-5. Prepare the normal worktree, deliver fixed Slopmeister configuration and `.slot.env`, exclude the allocation from Git status and protect it from commits.
-6. Resolve the repository-owned Compose manifest in that worktree and run Compose with `--wait`.
-7. Run the declared setup once with a 900-second limit. Verify the worktree, allocation, services and declared outputs before opening the worker.
+1. Try slot numbers in ascending order through `max`. Skip numbers with a live allocation or a data directory. With `--slot <n>`, check only the requested number.
+2. Bind each port without address reuse on IPv4 and, where available, IPv6. Hold both binds until the claim. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
+3. Check the Compose manifest and project, then claim the private slot directory by atomic creation. A competing claim stops allocation.
+4. Save the allocation as sorted `KEY=value` lines in `.slot.env` under the slot directory and in the prepared worktree. Never source it. Compose reads the private copy through `--env-file`.
+5. Mark preparation pending in `$SLOT_DATA/prepared.json`. Start the declared Compose project and wait for readiness. Run the declared setup command with the slot environment and a 900-second limit. Mark preparation complete only after success.
+6. Verify the worktree, allocation, services and declared outputs before opening the worker.
+
+### Recover interrupted setup
+
+The preparation record tracks the setup command's exit status. Check required output in the command before returning success. For example, a script that creates `.env.local` can end with `test -s .env.local || exit 1`. A zero exit alone cannot show whether a particular file exists.
+
+If Compose or setup fails, the worker stays closed. Keep the worktree and slot. A nonzero setup exit reports the exit code and the path to `$SLOT_DATA/setup.log`. The latest failed run replaces this private file. It can contain sensitive output.
+
+Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports, Compose path or setup arguments before retrying. Raising `max` does not invalidate the allocation.
+
+Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `slop slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `slop slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
 
 ## Worker readiness
 
@@ -76,17 +85,17 @@ Each plot can list what it needs in the optional `[target.readiness]` table. Use
 - `logins` accepts gh and glab. The launcher checks service login status without printing command output. Worker client identity is separate.
 - `listeners` lists keys in `slots.ports` that must accept a loopback connection after setup. Include the database port. Omit ports reserved for later use. Give the database a Compose health check. Every declared service must be running and healthy if monitored, or have exited successfully.
 
-Fresh `--preflight` checks host inputs without allocation. Launch checks those inputs again and verifies the prepared workspace. Redispatch checks the saved slot before stopping the worker, including with `--preflight`. It never repeats setup. The result gives `readiness_ms` excluding setup and client startup. Probes share five seconds, with at most two seconds and 64 KiB per command stream and 100 ms per connection.
+Fresh `--preflight` checks host inputs without allocation. Launch checks those inputs again and verifies the prepared workspace. For a completed slot, redispatch checks the outputs before stopping the worker and never repeats setup. For interrupted setup, `--redispatch --preflight` reports pending preparation without running it. Actual redispatch retries pending preparation and checks the outputs before opening the worker. The result gives `readiness_ms` excluding setup and client startup. Probes share five seconds, with at most two seconds and 64 KiB per command stream and 100 ms per connection.
 
-On a managed launch, the command reports the manager, host, worker, failed check, fix and elapsed check time. If setup ran but left an output missing or unsafe, escalate the setup or checklist defect to the operator. On reuse, check the local file first. Inspect any retained worktree, slot and claim before recovery. After repairing a prepared workspace, check the same launch with `--redispatch --preflight`. Release resources only through the ordered slot procedure.
+On a managed launch, the command reports the manager, host, worker, failed check, fix and elapsed check time. If setup ran but left an output missing or unsafe, escalate the setup or checklist defect to the operator. When setup was already complete, check the local file first. Inspect any retained worktree, slot and claim before recovery. After repairing a prepared workspace, check the same launch with `--redispatch --preflight`. Release resources only through the ordered slot procedure.
 
 ## Check allocations
 
-The step 6 diff check's `--slot-target <plot>` borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot, Compose project or simulator. Different worker slots can be checked concurrently. A second check of the same worker refuses.
+An independent test borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot, Compose project or simulator. Different worker slots can be checked concurrently. A second check of the same worker refuses.
 
 ## Independent checks
 
-Add `--slot-target <plot>` to `slop review run --mode diff --guide <absolute-guide>` when its guide needs services. The check borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot or Compose project. Different worker slots can be checked concurrently. A second check of the same worker refuses. Directory subjects cannot take a slot.
+Run service tests separately from read-only reviews. The tester borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot or Compose project. Different worker slots can be checked concurrently. A second check of the same worker refuses. Directory subjects cannot take a slot.
 
 The check discards all disposable worker-slot data before testing and again on return, including application records, authentication state and uploaded objects. Preserve needed evidence outside disposable slot data before starting. The worker must not use its slot while the check holds it. Repository application entrypoints enforce this exclusion. Arbitrary external clients are not fenced by the advisory lease.
 
@@ -94,13 +103,13 @@ The declared setup command implements three explicit lifecycle phases through `S
 
 1. `stop` runs in the worker checkout before admission. It stops only recorded application processes, verifies their birth identities, and refuses unknown listeners. The worker keeps its stack.
 2. `reset` runs in the clean checker checkout. It installs required dependencies and resets the slot through the repository's own setup route. The checker starts applications from its clean checkout as its guide prescribes.
-3. After verified reviewer exit, `stop` runs in the checker checkout and `reset` runs in the worker checkout. A failing verdict returns that stopped, reset slot to the worker without restarting the rejected application. A passing check also requires `ready` to leave worker applications running for operator testing. Interrupted executions and explicit recovery use the full restoration route. No unverified stop, failed reset or required readiness failure releases the lease.
+3. After verified tester exit, `stop` runs in the checker checkout and `reset` runs in the worker checkout. A failing verdict returns that stopped, reset slot to the worker without restarting the rejected application. A passing check also requires `ready` to leave worker applications running for operator testing. Interrupted executions and explicit recovery use the full restoration route. No unverified stop, failed reset or required readiness failure releases the lease.
 
 The lease is `tester.json` inside the existing worker state directory. A held file lock excludes another check and ordinary teardown. Setup phases receive `SLOPMEISTER_SLOT_CHECK_RUN` naming the private check run. Their unique mode-600 logs live under its `evidence/` directory. The original worker `setup.log` and unrelated state stay intact. Repository applications keep process receipts under `SLOT_DATA/applications`. Ordinary slot release calls the declared stop phase before removing those receipts or the worker stack. Failed stops retain the slot.
 
 Cleanup verifies ownership and both allocation copies, restores the worker, removes only the checker checkout and lease, and retains evidence. It never removes the worker's Compose project, allocation file or state directory. A cleanup failure blocks the review result. Uncertain process exit, changed identity, failed setup or incomplete deletion keeps a visible recovery lease and the checkout. Status reports the held lease beside its worker.
 
-After the review command ends and its cause is resolved, recover the exact worker shown by status:
+After the test command ends and its cause is resolved, recover the exact worker shown by status:
 
 ```text
 task slot:down -- <repo> <plot> <worker-name> --slot <n>
@@ -119,6 +128,6 @@ Status makes two `lsof` passes, for listeners and working directories. A listene
 
 ## Check the mechanism
 
-The [unit](../crates/slop-session/src/slots/), [integration](../crates/slop/tests/session_launch/clients.rs) and [native](../crates/slop/tests/session.rs) suites use scratch repositories, [fixture definitions](../crates/slop-session/src/slots/mod.rs), suppressed launches and disposable listeners. Their overrides are `PLOT_DECLARATIONS`, `SLOT_STATE_DIR`, the non-Compose launcher double `SLOT_LAUNCHER`, and a test-owned `CODEX_HOME`.
+The [unit](../crates/slop-session/src/slots/), [integration](../crates/slop/tests/session_launch/clients.rs) and [native](../crates/slop/tests/session.rs) suites use scratch repositories, [fixture definitions](../crates/slop-session/src/slots/mod.rs), suppressed launches and disposable listeners. Their overrides are `PLOT_DECLARATIONS`, `SLOT_STATE_DIR` and a test-owned `CODEX_HOME`.
 
 The suite does not touch Docker. Real container, volume and network behaviour needs the separate local QA run described by the [procedure](../assets/skills/slot/SKILL.md). A borrowed stack needs one real Compose diff check, proving the same worker resources remain and no checker checkout or lease remains.
