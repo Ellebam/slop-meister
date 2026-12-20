@@ -235,6 +235,10 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
         let data = &proof[path];
         let known = complete(data) && counts.get(path).is_none_or(|c| *c == 1);
         r["activityRead"] = known.into();
+        r["release"] = data["release"]
+            .as_str()
+            .filter(|v| known && slop_core::api::hex::is_lower_hex(v, 64))
+            .into();
         if known {
             for key in ["notesAt", "workAt"] {
                 r[key] = stamp(&data[key], t).into()

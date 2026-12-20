@@ -1,5 +1,5 @@
 use super::{files, location, payload, verify};
-use crate::repository;
+use crate::{launch::pin, repository};
 use serde_json::{Value, json};
 use slop_core::api::state;
 use std::{
@@ -13,11 +13,13 @@ struct Change {
     before: Value,
     next: TempDir,
     backup: TempDir,
+    keys: Vec<&'static str>,
     applied: Vec<&'static str>,
+    repinned: Option<Value>,
 }
 
 impl Change {
-    fn apply(&mut self) -> Result<(), String> {
+    fn apply(&mut self, release: &Value) -> Result<(), String> {
         if verify(&self.ws)? != self.before {
             return Err("workspace changed during reload".into());
         }
@@ -29,13 +31,7 @@ impl Change {
             .filter(|v| **v != after["allocation"])
             .map(|v| v.as_str().ok_or("invalid root"))
             .collect::<Result<Vec<_>, _>>()?;
-        for key in [
-            "AGENTS.md",
-            "CLAUDE.md",
-            ".agents/skills",
-            ".claude/skills",
-            ".agents/AGENTS.md",
-        ] {
+        for &key in &self.keys {
             let path = self.ws.join(key);
             if path.symlink_metadata().is_ok() {
                 fs::rename(&path, self.backup.path().join(key))
@@ -48,6 +44,11 @@ impl Change {
             }
         }
         after["files"] = files(&self.ws, &roots)?;
+        if &after["release"] != release {
+            pin::repin(&self.ws, &after["release"], release)?;
+            self.repinned = Some(release.clone());
+            after["release"] = release.clone();
+        }
         state::save(&location(&self.ws)?.join("state.json"), &after)
             .map_err(|_| "cannot save refreshed state")?;
         verify(&self.ws)?;
@@ -65,6 +66,9 @@ impl Change {
                 fs::rename(prior, path).map_err(|_| "cannot restore prior configuration")?;
             }
         }
+        if let Some(next) = &self.repinned {
+            pin::repin(&self.ws, next, &self.before["release"])?;
+        }
         state::save(&location(&self.ws)?.join("state.json"), &self.before)
             .map_err(|_| "cannot restore workspace state".into())
     }
@@ -80,6 +84,7 @@ pub(crate) fn reload(
     } else {
         repository::members(ws, s)?
     };
+    let release = json!(delivery.pin.release);
     let mut changes = Vec::new();
     for row in members {
         let path = Path::new(row["worktree"].as_str().ok_or("missing member")?);
@@ -87,13 +92,57 @@ pub(crate) fn reload(
         if before["release"] != s["release"] {
             return Err("companion release mismatch".into());
         }
-        let new = payload::agreements(delivery.dist, &before, delivery.plot, delivery.home)?;
+        let (keys, new) = if release == s["release"] {
+            (
+                vec![
+                    "AGENTS.md",
+                    "CLAUDE.md",
+                    ".agents/skills",
+                    ".claude/skills",
+                    ".agents/AGENTS.md",
+                ],
+                payload::agreements(delivery.dist, &before, delivery.plot, delivery.home)?,
+            )
+        } else {
+            // Keep frozen rules and permissions. Only substitute the verified binary path.
+            let old = format!(
+                "/releases/{}/slop",
+                s["release"].as_str().ok_or("missing release")?
+            );
+            let next = format!("/releases/{}/slop", delivery.pin.release.as_str());
+            let mut keys = Vec::new();
+            let mut new = payload::Files::new();
+            for key in [
+                ".claude/settings.json",
+                ".claude/access-settings.json",
+                ".claude/service-actions/mcp.json",
+                ".codex/hooks.json",
+                ".codex/config.toml",
+                ".codex/rules/git-permission.rules",
+            ] {
+                let Some(entry) = before["files"].get(key) else {
+                    continue;
+                };
+                let text = String::from_utf8(super::read(&path.join(key))?)
+                    .map_err(|_| "invalid configuration")?;
+                if text.contains(&old) {
+                    let mode = entry[1].as_u64().ok_or("missing file mode")? as u32;
+                    new.insert(key.into(), (text.replace(&old, &next).into_bytes(), mode));
+                    keys.push(key);
+                }
+            }
+            if !keys.contains(&".codex/hooks.json") {
+                return Err("missing pinned hooks".into());
+            }
+            (keys, new)
+        };
         let stage = || tempfile::tempdir_in(path).map_err(|_| "cannot stage reload");
         let next = stage()?;
         payload::write(next.path(), &new)?;
         let backup = stage()?;
-        for dir in [".agents", ".claude"] {
-            fs::create_dir(backup.path().join(dir)).map_err(|_| "cannot prepare reload backup")?;
+        for key in &keys {
+            fs::create_dir_all(backup.path().join(key).parent().unwrap())
+                .map_err(|_| "cannot prepare reload backup")?;
         }
         changes.push(Change {
             ws: path.into(),
@@ -101,10 +150,12 @@ pub(crate) fn reload(
             next,
             backup,
             applied: vec![],
+            keys,
+            repinned: None,
         });
     }
     for i in 0..changes.len() {
-        if let Err(e) = changes[i].apply() {
+        if let Err(e) = changes[i].apply(&release) {
             let mut retained = Vec::new();
             for mut change in changes.into_iter().take(i + 1).rev() {
                 if !change.applied.is_empty() && change.restore().is_err() {

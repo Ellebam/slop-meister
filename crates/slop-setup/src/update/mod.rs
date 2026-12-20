@@ -2,7 +2,15 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["update"],
-    flags: &[("to", 1), ("rollback", 0), ("local", 1)],
+    flags: &[
+        ("to", 1),
+        ("rollback", 0),
+        ("local", 1),
+        ("allow-unsigned", 0),
+        ("signed", 1),
+        ("revision", 1),
+        ("trial", 0),
+    ],
 }];
 
 use crate::{config, install};
@@ -61,6 +69,14 @@ fn switch(root: &Path, next: &Path) -> io::Result<()> {
     fs::rename(temp.path().join("current"), root.join("current"))
 }
 
+fn platform() -> io::Result<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Ok("x86_64-unknown-linux-musl"),
+        ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
+        _ => Err(io::Error::other("unsupported platform")),
+    }
+}
+
 fn verify(
     root: &Path,
     artifacts: &Path,
@@ -72,12 +88,8 @@ fn verify(
     if revision.len() != 40 || !revision.bytes().all(|c| c.is_ascii_hexdigit()) || pr == 0 {
         return Err(io::Error::other("invalid build identity"));
     }
-    let name = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => "slop-x86_64-unknown-linux-musl",
-        ("macos", "aarch64") => "slop-aarch64-apple-darwin",
-        _ => return Err(io::Error::other("unsupported platform")),
-    };
-    let input = artifacts.join(name);
+    let name = format!("slop-{}", platform()?);
+    let input = artifacts.join(&name);
     let list = artifacts.join("SHA256SUMS");
     let bundle = artifacts.join("bundle.json");
     for (path, limit) in [
@@ -172,6 +184,7 @@ fn local(root: &Path, checkout: &Path) -> io::Result<String> {
     let mut cargo = std::process::Command::new("cargo");
     cargo
         .current_dir(checkout)
+        .env_remove("CARGO_TARGET_DIR")
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args([
             "build",
@@ -203,9 +216,51 @@ fn local(root: &Path, checkout: &Path) -> io::Result<String> {
             .as_str()
             .ok_or_else(|| io::Error::other("missing local executable"))?,
     );
+    select_build(root, input, None)
+}
+
+fn select_build(root: &Path, input: &Path, signed: Option<(&str, bool)>) -> io::Result<String> {
     let stage = stage_binary(root, input)?;
     let exe = stage.path().join("slop");
     let digest = Digest::of(&exe)?;
+    let kind = if let Some((revision, trial)) = signed {
+        if !slop_core::api::hex::is_lower_hex(revision, 40) {
+            return Err(io::Error::other("expected full commit SHA"));
+        }
+        let kind = if trial { "trial" } else { "release" };
+        let target = match (trial, platform()?) {
+            (true, "x86_64-unknown-linux-musl") => "x86_64-unknown-linux-gnu",
+            (_, platform) => platform,
+        };
+        let namespace = format!("slop-{kind}-{target}-{revision}");
+        let mut signature = input.as_os_str().to_owned();
+        signature.push(".sig");
+        let signature = crate::quality::read(Path::new(&signature), false)?;
+        if signature.len() > 4096 {
+            return Err(io::Error::other("invalid signature size"));
+        }
+        // Keep proof inputs outside the single-file release directory.
+        let proof = tempfile::tempdir_in(root)?;
+        let key = proof.path().join("allowed");
+        let sig = proof.path().join("signature");
+        fs::write(&key, concat!("slop ", include_str!("release.pub")))?;
+        fs::write(&sig, signature)?;
+        let status = std::process::Command::new("/usr/bin/ssh-keygen")
+            .args(["-Y", "verify", "-q", "-I", "slop", "-n", &namespace, "-f"])
+            .arg(key)
+            .arg("-s")
+            .arg(sig)
+            .stdin(fs::File::open(&exe)?)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        if !status.success() || Digest::of(&exe)? != digest {
+            return Err(io::Error::other("signature refused"));
+        }
+        kind
+    } else {
+        "unsigned local"
+    };
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
     let smoke = process::run(
         std::process::Command::new(&exe).arg("--version"),
@@ -216,30 +271,92 @@ fn local(root: &Path, checkout: &Path) -> io::Result<String> {
         return Err(io::Error::other("local build failed version check"));
     }
     activate(root, stage, &digest)?;
-    Ok(format!("selected local build {}", digest.as_str()))
+    Ok(format!("selected {kind} build {}", digest.as_str()))
+}
+
+// A worker can supply flags or a pseudo-terminal. Require a separate desktop decision.
+fn approve_unsigned(checkout: &Path) -> io::Result<PathBuf> {
+    let path = checkout.canonicalize()?;
+    let message = format!(
+        "Build and install unsigned code from {path:?}? This runs its build scripts and replaces the active slop binary."
+    );
+    #[cfg(target_os = "macos")]
+    let mut prompt = {
+        let mut cmd = std::process::Command::new("/usr/bin/osascript");
+        cmd.args(["-e", "on run argv", "-e", r#"display dialog (item 1 of argv) buttons {"Cancel", "Install unsigned"} default button "Cancel" cancel button "Cancel" with icon caution"#, "-e", "end run", "--"]).arg(message);
+        cmd
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut prompt = {
+        let mut cmd = std::process::Command::new("/usr/bin/zenity");
+        cmd.args([
+            "--question",
+            "--default-cancel",
+            "--no-markup",
+            "--ok-label=Install unsigned",
+            "--text",
+            &message,
+        ]);
+        cmd
+    };
+    if !process::run(&mut prompt, Duration::from_secs(60), 4096).is_ok_and(|out| out.code == 0) {
+        return Err(io::Error::other("unsigned build needs desktop approval"));
+    }
+    Ok(path)
 }
 
 pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let digest = args.get_one::<String>("to");
     let checkout = args.get_one::<String>("local");
+    let signed = args.get_one::<String>("signed");
+    let revision = args.get_one::<String>("revision");
+    let rollback = args.get_flag("rollback");
     if args.contains_id("operands")
-        || args.get_many::<String>("to").is_some_and(|v| v.len() > 1)
-        || args
-            .get_many::<String>("local")
-            .is_some_and(|v| v.len() > 1)
-        || (digest.is_some() && checkout.is_some())
-        || (args.get_flag("rollback") && (digest.is_some() || checkout.is_some()))
+        || ["to", "signed", "revision", "local"]
+            .iter()
+            .any(|key| args.get_many::<String>(key).is_some_and(|v| v.len() > 1))
+        || [
+            digest.is_some(),
+            checkout.is_some(),
+            signed.is_some(),
+            rollback,
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+            > 1
+        || signed.is_some() != revision.is_some()
+        || (args.get_flag("trial") && signed.is_none())
+        || (args.get_flag("allow-unsigned") && checkout.is_none())
     {
         return Err(io::Error::other(
-            "select one of --local PATH, --to DIGEST or --rollback",
+            "select one of --signed FILE --revision SHA [--trial], --local PATH --allow-unsigned, --to DIGEST or --rollback",
         ));
     }
+    let checkout = if let Some(path) = checkout {
+        if !args.get_flag("allow-unsigned")
+            || [
+                "SLOPMEISTER_SESSION_WORKSPACE",
+                "SLOPMEISTER_SECRET_BROKER",
+                "ORCA_TERMINAL_HANDLE",
+            ]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some())
+        {
+            return Err(io::Error::other(
+                "unsigned builds require --allow-unsigned outside workers",
+            ));
+        }
+        Some(approve_unsigned(Path::new(path))?)
+    } else {
+        None
+    };
     let home = config::home()?;
     let paths = Paths::new(&home)?;
     let root = paths.data();
     install::parents(&root, true)?;
     let _guard = Lock::acquire(&root.join("update.lock"))?;
-    if let Some(checkout) = checkout {
+    if checkout.is_some() || signed.is_some() {
         let active = release(&root, "current")?
             .ok_or_else(|| io::Error::other("install a release before a local update"))?;
         let link = home.join(".local/bin/slop");
@@ -252,7 +369,16 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
                 "expected ~/.local/bin/slop linked to the active release",
             ));
         }
-        return local(&root, Path::new(checkout));
+        if let Some(checkout) = checkout {
+            return local(&root, &checkout);
+        }
+        if let (Some(input), Some(revision)) = (signed, revision) {
+            return select_build(
+                &root,
+                Path::new(input),
+                Some((revision, args.get_flag("trial"))),
+            );
+        }
     }
     if args.get_flag("rollback") {
         let previous =
@@ -260,11 +386,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         switch(&root, &previous)?;
         return Ok("restored previous release".into());
     }
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err(io::Error::other(
-            "no CI artifact for this host, use a locally verified release",
-        ));
-    }
+    let artifact = format!("candidate-{}", platform()?);
     let cfg = config::load(&config::home()?)?;
     let missing = || {
         io::Error::other(
@@ -299,7 +421,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
             "--repo",
             REPO,
             "--name",
-            "candidate-x86_64-unknown-linux-musl",
+            &artifact,
             "--dir",
         ])
         .arg(stage.path());
@@ -318,11 +440,11 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn refuses_mismatched_digest_and_attestation() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().canonicalize().unwrap();
-    let artifact = dir.join("slop-x86_64-unknown-linux-musl");
+    let name = format!("slop-{}", platform().unwrap());
+    let artifact = dir.join(&name);
     let gh = dir.join("verify");
     fs::write(
         &gh,
@@ -342,7 +464,7 @@ shift 5
         let digest = Digest::of(&artifact).unwrap();
         fs::write(
             dir.join("SHA256SUMS"),
-            format!("{}  slop-x86_64-unknown-linux-musl\n", digest.as_str()),
+            format!("{}  {name}\n", digest.as_str()),
         )
         .unwrap();
         digest
@@ -359,4 +481,47 @@ shift 5
     );
     assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"first");
     assert!(!dir.join("previous").is_symlink());
+}
+
+#[test]
+fn local_compile_error_keeps_selected_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let checkout = root.join("source");
+    assert!(
+        local(&root, &checkout)
+            .unwrap_err()
+            .to_string()
+            .contains("expected a local slop checkout")
+    );
+    let project = checkout.join("crates/slop");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(
+        checkout.join("Cargo.toml"),
+        "[workspace]\nmembers=['crates/slop']\nresolver='2'",
+    )
+    .unwrap();
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname='slop'\nversion='1.0.0'\nedition='2024'",
+    )
+    .unwrap();
+    fs::write(
+        checkout.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"slop\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    let source = project.join("src/main.rs");
+    fs::write(&source, r#"fn main(){println!("slop test")}"#).unwrap();
+    local(&root, &checkout).unwrap();
+    let before = release(&root, "current").unwrap().unwrap();
+    fs::write(source, "compile_error!(\"fixture\");").unwrap();
+    assert!(
+        local(&root, &checkout)
+            .unwrap_err()
+            .to_string()
+            .contains("local build failed")
+    );
+    assert_eq!(release(&root, "current").unwrap(), Some(before));
+    assert!(!root.join("previous").is_symlink());
 }
