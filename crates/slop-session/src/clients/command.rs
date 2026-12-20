@@ -76,6 +76,11 @@ pub(crate) fn script(
             ] {
                 argv.extend(["-c".into(), opt.into()]);
             }
+            if let Policy::Codex(settings) = policy {
+                for setting in settings {
+                    argv.extend(["-c".into(), setting]);
+                }
+            }
             let config: toml::Table = fs::read_to_string(ws.join(".codex/config.toml"))
                 .map_err(|_| "missing Codex configuration")?
                 .parse()

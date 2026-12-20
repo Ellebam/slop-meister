@@ -245,9 +245,13 @@ fn omitted_tool_keeps_profile_refusal() {
 
 #[test]
 fn trust_and_identity_precede_terminal_creation() {
-    for case in ["identity", "hook", "link"] {
+    for case in ["identity", "hook", "flag", "link", "writable"] {
         let t = World::new("slopmeister-refuse");
-        let tool = if case == "link" { "claude" } else { "codex" };
+        let tool = if matches!(case, "link" | "writable") {
+            "claude"
+        } else {
+            "codex"
+        };
         let expected = match case {
             "identity" => {
                 let launch = t.home.join(".local/state/slop/launch");
@@ -259,8 +263,18 @@ fn trust_and_identity_precede_terminal_creation() {
                 .unwrap();
                 "identity"
             }
-            "hook" => {
-                let id = format!("{}/.codex/hooks.json:pre_tool_use:0:0", t.ws.display());
+            "writable" => {
+                let projects = t.root.join("claude/projects");
+                private_dir(&projects);
+                fs::set_permissions(projects, fs::Permissions::from_mode(0o707)).unwrap();
+                "unsafe transcript directory"
+            }
+            "hook" | "flag" => {
+                let id = if case == "flag" {
+                    "/<session-flags>/config.toml:permission_request:0:0".to_owned()
+                } else {
+                    format!("{}/.codex/hooks.json:pre_tool_use:0:0", t.ws.display())
+                };
                 put(
                     t.root.join("codex/config.toml"),
                     format!("[hooks.state.{}]\nenabled=false\n", json!(id)),
@@ -301,4 +315,157 @@ fn linked_claude_root_confirms_delivery() {
         )))["session_id"],
         reply["result"]["session"]
     );
+}
+
+#[test]
+fn hook_trust_precedes_start_even_in_trusted_repo() {
+    check_worktree_hooks(false);
+}
+
+#[test]
+#[ignore = "needs Codex app-server in PATH, no login"]
+fn native_codex_hooks() {
+    check_worktree_hooks(true);
+}
+
+fn check_worktree_hooks(native: bool) {
+    let mut t = World::new("slopmeister-hooks");
+    t.env.insert("TEST_TOOL", "codex".into());
+    executable(
+        t.home.join(".local/bin/codex"),
+        r#"#!/bin/sh
+printf '%s\0' "$@" > "$PLOT_SESSION_STATE_DIR/args"
+"#,
+    );
+    let saved = format!(
+        "# keep\n[projects.{}]\ntrust_level='trusted'\n",
+        json!(t.repo)
+    );
+    let config = t.root.join("codex/config.toml");
+    put(&config, &saved);
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert!(text(config).starts_with(&saved));
+
+    let settings = || {
+        text(t.state.join("args"))
+            .split('\0')
+            .filter(|arg| arg.starts_with("hooks."))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let flags = settings();
+    let opts: Value = toml::from_str(&flags).unwrap();
+    assert_eq!(opts["hooks"].as_object().unwrap().len(), 3);
+    assert_eq!(opts["hooks"]["state"].as_object().unwrap().len(), 2);
+    let file = t.ws.join(".codex/hooks.json");
+    let hooks = read(&file);
+    let store: toml::Table = toml::from_str(&text(t.root.join("codex/config.toml"))).unwrap();
+    assert_eq!(store["hooks"]["state"].as_table().unwrap().len(), 2);
+    for (event, name) in [
+        ("PreToolUse", "pre_tool_use"),
+        ("PermissionRequest", "permission_request"),
+    ] {
+        assert_eq!(opts["hooks"][event], hooks["hooks"][event]);
+        let key = format!("/<session-flags>/config.toml:{name}:0:0");
+        let project = format!("{}:{name}:0:0", path(&file));
+        assert_eq!(
+            opts["hooks"]["state"][&key]["trusted_hash"].as_str(),
+            store["hooks"]["state"][&project]["trusted_hash"].as_str()
+        );
+        assert!(store["hooks"]["state"].get(&key).is_none());
+    }
+    let restart = || {
+        t.launch(&[
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--redispatch",
+        ])
+    };
+    let original = text(&file);
+    let calls = || {
+        text(t.state.join("calls"))
+            .matches("terminal create")
+            .count()
+    };
+    fs::write(&file, original.replace("hook guard", "hook foreign")).unwrap();
+    let refused = restart();
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("configuration changed")),
+        "{refused}"
+    );
+    assert_eq!(calls(), 1);
+    assert!(t.state.join("live").exists());
+    fs::write(&file, original).unwrap();
+    let reply = restart();
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert_eq!(calls(), 2);
+    assert_eq!(settings(), flags);
+    if native {
+        assert!(t.ws.join(".git").is_file());
+        native_list(&t, &opts);
+    }
+}
+
+fn native_list(t: &World, opts: &Value) {
+    use std::io::{BufRead, BufReader};
+    let mut cmd = Command::new("codex");
+    cmd.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &t.home)
+        .env("CODEX_HOME", t.root.join("codex"))
+        .current_dir(&t.ws)
+        .args([
+            "app-server",
+            "-c",
+            "features.daemon_auto_start=false",
+            "-c",
+            "features.remote_plugin=false",
+            "-c",
+            r#"project_root_markers=["AGENTS.md"]"#,
+        ]);
+    for setting in text(t.state.join("args"))
+        .split('\0')
+        .filter(|arg| arg.starts_with("hooks."))
+    {
+        cmd.args(["-c", setting]);
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for message in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"},"capabilities":{"experimentalApi":true}}}),
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"hooks/list","params":{"cwds":[t.ws]}}),
+    ] {
+        writeln!(input, "{message}").unwrap();
+    }
+    let answer = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+        .find(|row| row["id"] == 2);
+    drop(input);
+    child.wait().unwrap();
+    let result = answer.expect("Codex exited without a hooks/list response");
+    let row = &result["result"]["data"][0];
+    assert_eq!(row["cwd"], json!(t.ws));
+    let hooks = row["hooks"].as_array().unwrap();
+    assert_eq!(hooks.len(), 2);
+    for (key, state) in opts["hooks"]["state"].as_object().unwrap() {
+        let hook = hooks
+            .iter()
+            .find(|h| h["key"] == *key)
+            .expect("missing pinned hook");
+        assert_eq!(hook["enabled"], true);
+        assert_eq!(hook["trustStatus"], "trusted");
+        assert_eq!(hook["currentHash"], state["trusted_hash"]);
+    }
 }

@@ -379,7 +379,12 @@ pub(super) fn run(
         }
         None => &ws,
     };
-    clients::trust(&home, o, trust_root, &ws, &pin.binary)?;
+    let flags = clients::trust(&home, o, trust_root, &ws, &pin.binary)?;
+    let policy = if flags.is_empty() {
+        policy
+    } else {
+        clients::Policy::Codex(flags)
+    };
     drop(pin);
 
     if let Some((name, open)) = dispatcher {
