@@ -18,7 +18,7 @@ fn write(root: &Path, name: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     file.set_permissions(fs::Permissions::from_mode(mode))
 }
 
-fn private(dir: &Path) -> io::Result<()> {
+pub(super) fn private(dir: &Path) -> io::Result<()> {
     let m = dir.symlink_metadata()?;
     if !m.is_dir() || m.uid() != rustix::process::getuid().as_raw() || m.mode() & 0o077 != 0 {
         return Err(io::Error::other("unsafe distribution directory"));
@@ -207,8 +207,15 @@ pub(crate) fn produce_with_manifest(
     paths: &Paths,
     release: &Digest,
 ) -> io::Result<(PathBuf, Option<Manifest>)> {
-    let overlay = paths.overlay_root()?;
-    let inputs = inputs(paths, &overlay)?;
+    produce_at(paths, release, &paths.overlay_root()?)
+}
+
+pub(super) fn produce_at(
+    paths: &Paths,
+    release: &Digest,
+    overlay: &Path,
+) -> io::Result<(PathBuf, Option<Manifest>)> {
+    let inputs = inputs(paths, overlay)?;
     let base = paths.data().join("dist");
     crate::install::parents(&base, true)?;
     private(&base)?;
@@ -223,9 +230,9 @@ pub(crate) fn produce_with_manifest(
         Ok(())
     };
     // A manifest can refer to shipped templates as well as private jobs.
-    let bots = if manifest::path(&overlay)?.try_exists()? {
+    let bots = if manifest::path(overlay)?.try_exists()? {
         public()?;
-        manifest::load_at(&overlay, root)?
+        manifest::load_at(overlay, root)?
     } else {
         None
     };
@@ -293,7 +300,7 @@ pub(crate) fn produce_with_manifest(
     Ok((target, bots))
 }
 
-fn checksum(tree: &Tree) -> Vec<u8> {
+pub(super) fn checksum(tree: &Tree) -> Vec<u8> {
     let mut hash = Sha256::new();
     for (path, (bytes, mode)) in tree {
         hash.update(path.as_os_str().as_encoded_bytes());

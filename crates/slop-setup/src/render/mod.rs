@@ -2,7 +2,12 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["render"],
-    flags: &[("check", 0)],
+    flags: &[
+        ("check", 0),
+        ("overlay", 1),
+        ("revision", 1),
+        ("rollback", 0),
+    ],
 }];
 
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -363,4 +368,5 @@ pub(crate) fn test_dist(root: &Path) -> PathBuf {
     root.join("dist")
 }
 
+pub(crate) mod overlay;
 pub(crate) mod workspace;

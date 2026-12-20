@@ -4,7 +4,7 @@ The Rust candidate accepts `slop op` and the installed `op` alias. For workers a
 
 The launcher puts a private `op` link to the workspace's pinned Rust release first on the client's `PATH`. It stays on that release across updates. The wrapper skips the installed helper at `~/.local/bin/op`, its aliases and other Slopmeister releases when finding the 1Password CLI. OpenCode starts through the pinned binary directly.
 
-Marked sessions (`SLOPMEISTER_SECRET_BROKER=1`) select the tier for `op run`. An installed Orca bot in its registered home also uses this route for masked tier-one `op run`. The client checks the chat, registration, host, tool, release and private install record. A missing or changed record in a bot home stops the command before provider contact. Ordinary unmarked terminals elsewhere pass commands through.
+Marked sessions (`SLOPMEISTER_SECRET_BROKER=1`) select the tier for `op run`. An installed Orca bot in its registered home also uses this route for masked tier-one `op run`. The client checks the chat signal, registered ID and name, host, supported agent, release, roster hash and private install record. Switching tools or models in Orca and editing the job text leave these checks intact. A missing or changed record in a bot home stops the command before provider contact. Ordinary unmarked terminals elsewhere pass commands through.
 
 The broker uses the macOS user temporary folder or Linux `XDG_RUNTIME_DIR`. Unset or empty roots refuse execution. Roots must be absolute directories outside the workspace, user-owned, mode 700 and not symlinks. Inherited and tiered env-file `TMPDIR` and `XDG_RUNTIME_DIR` literals are preserved. Desktop env-file overrides and runtime `op://` values are not. Existing daemons need operator cleanup.
 

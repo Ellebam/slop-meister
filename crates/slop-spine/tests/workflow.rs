@@ -129,11 +129,13 @@ impl World {
         };
         w.git(&["init", "-b", "main"]);
         fs::create_dir(w.repo.join(".claude")).unwrap();
+        let access = w.repo.join(".claude/access-settings.json");
         fs::write(
-            w.repo.join(".claude/access-settings.json"),
+            &access,
             r#"{"permissions":{"deny":["Bash(test-denied *)"]}}"#,
         )
         .unwrap();
+        fs::set_permissions(access, fs::Permissions::from_mode(0o600)).unwrap();
         w.git(&["config", "--global", "user.name", "Example"]);
         w.git(&[
             "config",
@@ -391,11 +393,13 @@ fn guided_reviewer_permission_modes() {
     ] {
         let w = World::new(&format!("[profile.default]\nsupport.tool='{tool}'"));
         if !full {
+            let config = w.home.join(".config/slop/config.toml");
             fs::write(
-                w.home.join(".config/slop/config.toml"),
+                &config,
                 format!("permissions.{tool}.code.mode='ask-first'\n"),
             )
             .unwrap();
+            fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let client = w.home.join("bin").join(tool);
         let stub = fs::read_to_string(&client).unwrap();

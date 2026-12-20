@@ -295,3 +295,124 @@ fn launch_validates_before_allocation_including_slot_forwarding() {
         );
     }
 }
+
+#[test]
+fn merge_tree_prerequisite() {
+    let skill = include_str!("../../../assets/skills/merge/SKILL.md");
+    let plot = include_str!("../../../assets/plots/slopmeister/project.md");
+    assert!(plot.contains("`merge_method=squash`"));
+    let command = |heading: &str| {
+        skill
+            .split_once(heading)
+            .unwrap()
+            .1
+            .split("```")
+            .nth(1)
+            .unwrap()
+            .trim()
+    };
+    let merge = command("### 3. ");
+    let block = command("## Slopmeister merge-tree proof");
+    assert!(
+        !block
+            .split_whitespace()
+            .any(|word| word.trim_start_matches('\'') == "rm")
+    );
+    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let setup = r#"
+set -eu
+git init -q -b main repo
+cd repo
+git config user.name Test
+git config user.email test@example.test
+git config "url.file://$PWD.insteadOf" "https://github.com/sample/repo.git"
+git commit -qm root --allow-empty
+git checkout -qb topic
+touch topic
+git add topic
+git commit -qm topic
+merge_head=$(git rev-parse HEAD)
+git checkout -q main
+touch base
+git add base
+git commit -qm base
+git update-ref refs/remotes/origin/main HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+expected=$(git merge-tree --write-tree HEAD "$merge_head")
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+merge_repository=sample/repo
+merge_base=main
+merge_number=42
+merge_method=squash
+gh() {
+    case "$1 $2" in
+        "pr view") echo "OPEN ${base:-main} ${head:-$merge_head} false MERGEABLE" ;;
+        "pr merge") echo "$*" >>"$HOME/merges" ;;
+        "api --hostname")
+            case "$6" in
+                .status) echo "$comparison" ;;
+                *) echo "${overlap:-$4}" ;;
+            esac ;;
+        *) return 1 ;;
+    esac
+}
+slop() {
+    [ "$PWD" != "$HOME/repo" ] && [ -f topic ] && [ -f base ] &&
+    [ "$(git rev-parse HEAD)" = "$merge_head" ] &&
+    [ "$(git write-tree)" = "$expected" ] &&
+    [ "$(git rev-parse --path-format=absolute --git-common-dir)" = "$common" ] || return 1
+    echo "$*" >>"$HOME/calls"
+    [ "$*" != "$fail" ]
+}
+refs=$(git for-each-ref)
+trees=$(git worktree list --porcelain)
+proof() {
+"#;
+    let cases = r#"
+}
+check() {
+    comparison=$1 merge_proof=$2 fail=$3
+    : >"$HOME/calls"
+    : >"$HOME/merges"
+    if proof; then result=pass; else result=fail; fi
+    [ "$result" = "$4" ]
+    if [ "$result" = pass ]; then
+        [ "$(cat "$HOME/merges")" = "pr merge 42 --repo github.com/sample/repo --squash --match-head-commit $merge_head" ]
+    else
+        [ ! -s "$HOME/merges" ]
+    fi
+    [ "$(cat "$HOME/calls")" = "$5" ]
+    [ "$(git for-each-ref)" = "$refs" ]
+    [ "$(git worktree list --porcelain)" = "$trees" ]
+    [ -z "$(ls -A "$TMPDIR")" ]
+}
+both='quality
+render
+render --check'
+check ahead ci none pass ''
+head=stale check ahead ci none fail ''
+base=other check ahead ci none fail ''
+check ahead failed none fail ''
+check behind ci none fail ''
+[ ! -e .git/FETCH_HEAD ]
+check diverged bootstrap none fail ''
+check diverged ci none pass "$both"
+overlap=shared check diverged ci none fail "$both"
+check diverged ci quality fail quality
+check diverged ci render fail 'quality
+render'
+check diverged ci 'render --check' fail "$both"
+git update-ref refs/remotes/origin/main "$merge_head"
+refs=$(git for-each-ref)
+check diverged ci none fail ''
+"#;
+    let out = sandbox
+        .command("/bin/sh")
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .args(["-c", &format!("{setup}{block} && {merge}{cases}")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}

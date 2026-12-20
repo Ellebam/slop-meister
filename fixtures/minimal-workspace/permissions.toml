@@ -2,5 +2,5 @@
 shipping = "deny"
 
 [commands]
-render = ["check"]
+render = ["check", "overlay", "revision", "rollback"]
 check = ["kind", "skip", "report", "list", "inventory", "root", "mutate", "pr-text"]

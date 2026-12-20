@@ -181,21 +181,45 @@ printf '%s' "$LOOKUP"
             .unwrap()
     };
     let lookup = ["run", "--env-file=one.env", "--", "lookup"];
-    for tool in ["agy", "claude", "codex", "opencode"] {
-        let agent = if tool == "agy" { "antigravity" } else { tool };
+    let registration = |agent: &str, model: &str| {
         put(
             bot.join("bot.json"),
-            &format!(r#"{{"id":"sample-id","name":"Sample","agent":"{agent}"}}"#),
+            &format!(r#"{{"id":"sample-id","name":"Sample","agent":"{agent}","model":"{model}"}}"#),
             0o600,
         );
-        put(manifest.clone(), &roster.replace("agy", tool), 0o600);
-        let out = sandbox.command(&slop).arg("install").output().unwrap();
-        assert!(out.status.success(), "{out:?}");
+    };
+    registration("antigravity", "default");
+    put(manifest.clone(), roster, 0o600);
+    let out = sandbox.command(&slop).arg("install").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let profile = bot.join(".slop/bot.json");
+    let installed = fs::read(&profile).unwrap();
+    let ledger = home.join(".local/state/slop/install.json");
+    let receipt = fs::read(&ledger).unwrap();
+    for agent in ["antigravity", "claude", "codex", "opencode", "agy"] {
+        registration(agent, "default");
         let result = run(&lookup);
         assert!(result.status.success(), "{result:?}");
         assert_eq!(result.stdout, b"[masked]\n");
         fs::remove_file(bot.join("contact")).unwrap();
     }
+    registration("agy", "another-model");
+    assert_eq!(run(&lookup).stdout, b"[masked]\n");
+    fs::remove_file(bot.join("contact")).unwrap();
+    assert_eq!(fs::read(&ledger).unwrap(), receipt);
+    assert_eq!(fs::read(&profile).unwrap(), installed);
+    put(bot.join("SOUL.md"), "Updated locally", 0o600);
+    put(config.join("overlay/job.md"), "Updated job", 0o600);
+    let out = sandbox.command(&slop).arg("install").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read(&profile).unwrap(), installed);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), roster);
+    assert_eq!(
+        fs::read_to_string(bot.join("SOUL.md")).unwrap(),
+        "Updated locally"
+    );
+    assert_eq!(run(&lookup).stdout, b"[masked]\n");
+    fs::remove_file(bot.join("contact")).unwrap();
     let unmarked = sandbox
         .command(home.join("alias/op"))
         .current_dir(&bot)
@@ -203,7 +227,23 @@ printf '%s' "$LOOKUP"
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&unmarked.stderr).contains("bot"));
+    for (dir, chat) in [(&bot, "wrong/chat"), (&bot.join(".slop"), "chat")] {
+        let out = sandbox
+            .command(home.join("alias/op"))
+            .current_dir(dir)
+            .env("ORCA_AGENT_SESSION_ID", chat)
+            .args(lookup)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("unverified")
+        );
+    }
     for (args, reason) in [
+        (
+            &["tier-two", "--reason", "test", "--", "lookup"][..],
+            "denied",
+        ),
         (&["read", "op://Sample/Demo/value"][..], "denied"),
         (&["run", "--no-masking", "--", "lookup"], "masking"),
         (
@@ -222,6 +262,32 @@ printf '%s' "$LOOKUP"
         );
         assert!(!bot.join("contact").exists());
     }
+    let denied = || {
+        let out = run(&lookup);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("unverified")
+        );
+        assert!(!bot.join("contact").exists());
+    };
+    for (id, name) in [("wrong", "Sample"), ("sample-id", "Other")] {
+        put(
+            bot.join("bot.json"),
+            &format!(r#"{{"id":"{id}","name":"{name}","agent":"claude"}}"#),
+            0o600,
+        );
+        denied();
+    }
+    registration("unknown", "default");
+    denied();
+    registration("claude", "default");
+    put(config.join("host"), "other", 0o600);
+    denied();
+    put(config.join("host"), "test", 0o600);
+    fs::write(&profile, [installed.as_slice(), b" "].concat()).unwrap();
+    denied();
+    fs::write(&profile, installed).unwrap();
+    fs::write(&manifest, roster.replace("default", "new")).unwrap();
+    denied();
     fs::write(manifest, roster.replace("test", "other")).unwrap();
     let out = sandbox.command(&slop).arg("install").output().unwrap();
     assert!(out.status.success(), "{out:?}");

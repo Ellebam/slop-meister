@@ -72,15 +72,14 @@ pub(crate) fn installed() -> Result<Option<Value>> {
         result => result,
     }
     .map_err(|_| BAD)?;
-    let tool = match record["agent"].as_str().ok_or(BAD)? {
-        "antigravity" => "agy",
-        t => t,
-    };
     if record["id"].as_str().is_none_or(str::is_empty)
         || profile["id"] != record["id"]
         || profile["name"] != record["name"]
         || profile["host"] != host
-        || profile["tool"] != tool
+        || !matches!(
+            record["agent"].as_str(),
+            Some("antigravity" | "agy" | "claude" | "codex" | "opencode")
+        )
         || profile["release"]
             != Digest::of(&env::current_exe().map_err(|_| BAD)?)
                 .map_err(|_| BAD)?
