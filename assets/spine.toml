@@ -20,9 +20,6 @@ enabled = true
 tool = "other"
 tier = "reviewer"
 
-[profile.default.review]
-max_rounds = 2
-
 [levers.security]
 low = ["halts", "security_lens"]
 normal = ["halts", "security_lens"]
@@ -40,8 +37,8 @@ high = ["bench", "performance_review"]
 
 [levers.speed]
 low = []
-normal = ["kind_tier", "normal_rounds"]
-high = ["eligible_light", "one_plan_round", "allowed_pairs"]
+normal = ["kind_tier"]
+high = ["eligible_light", "allowed_pairs"]
 
 [tier.default.claude]
 model = "claude-opus-5-5"

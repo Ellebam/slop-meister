@@ -14,7 +14,7 @@ Use `slop spine resolve --plot PLOT` before launch. The shipped coding plots pro
 
 In each workspace run `slop candidate freeze` and `slop spine gate`. For high stability launch an independent tester with `--proof-for OWNER`. Give the tester the candidate ID from `slop candidate status`. After testing, use the proof terminal to run `slop spine receipt tester --candidate ID --verdict pass --evidence-file FILE` with private observations (mode 600). Use `--verdict fail` for a failed test. The receipt contains a digest of the observations. In the corresponding owner workspace run `slop spine receipt tester --run RUN` with the confirmed proof Run. A failure blocks delivery. After a fix freeze and prove the new candidate and also send and pick up `recheck`.
 
-Run one `slop review run --mode diff --candidate ID --prompt-file PROMPT --guide GUIDE` from the primary with its ID. The reviewer gets clean copies of all frozen members. A changed member or new repository requires a fresh combined review. After committing the frozen trees run `slop --json deliver --check` to check every member without pushing. Run delivery separately from each target workspace. Check this flow against local Git remotes with `cargo test --locked -p slop --test session_launch gate_and_proof_delivery`.
+Run `slop --json deliver --check` after committing the frozen trees. It checks each member without pushing. Run delivery separately from each target workspace. Test against local Git remotes with `cargo test --locked -p slop --test session_launch gate_and_proof_delivery`. See [tests and security](../assets/skills/deliver/SKILL.md#2-tests-and-security) for findings and [optional reviews](../assets/skills/cross-tool-review/SKILL.md) for a second opinion.
 
 ## Stage the Rust workspace
 

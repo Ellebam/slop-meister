@@ -73,9 +73,6 @@ impl Record {
 }
 pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_json::Value> {
     let c = candidate::current(s)?;
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    candidate::checkout(s, &c, dir.path())?;
-    let (cmd, args) = hook.command.split_first().ok_or("missing hook command")?;
     let mut record = Record {
         kind: kind.into(),
         owner: s.binding(),
@@ -88,6 +85,9 @@ pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_j
     };
     let file = format!("{kind}.json");
     s.save(&file, &record)?;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    candidate::checkout(s, &c, dir.path())?;
+    let (cmd, args) = hook.command.split_first().ok_or("missing hook command")?;
     let out = slop_core::api::process::run(
         crate::ship::child(dir.path(), cmd)?.args(args),
         Duration::from_secs(hook.timeout_s),

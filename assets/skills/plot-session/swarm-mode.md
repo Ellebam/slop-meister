@@ -7,7 +7,7 @@ Swarm mode is the default way every plot bot runs its crew. The bot plans, decid
 The built-in models and task kinds come from `assets/spine.toml`. Check the resolved profile for the host and plot. [Short-term overrides](#short-term-overrides) apply to launches, reviews and council runs.
 
 - The default model does all ordinary work. Independent testers always run on it.
-- `slop review run` runs on the `reviewer` entry of the reviewing tool in that file, or on its default model without one.
+- Optional reviews use the role shown by `slop spine explain`.
 - The advanced model runs only on the operator's explicit order for that work, through `--model`. A bot or worker never chooses it.
 - The light model is for very small, tightly scoped tasks and small freeform fixes.
 
@@ -54,7 +54,7 @@ By default a worker gives each read-only sweep (searches, call sites, CI logs, f
 
 A worker on the default tier may also hand a mechanical edit to a helper, a subagent on the light model inside its own session. For each helper it names the exact files, the change in each file and the helper's own Done when entries, which are the checks for its part of the goal. At most three helpers run at once. A helper receives no client data and no secret, and it works on no trust boundary and no production deploy. A helper makes its edits with its tool's file edit tool, never a shell command, so [glean](../glean/sessions.md#routes) can tell it from a sweep. It only edits and reports. It never plans, commits, pushes, opens a pull request, merges or accepts its own work.
 
-The worker reads the full diff of each helper before it keeps it and runs the helper's Done when entries itself. It reverts every change it does not keep, also a change to a file outside the helper's list. The task notes record each helper edit as kept or reverted, with the reason. A helper is not a stage of the spine, and its edits stay under the task's own proof and diff check.
+The worker reads the full diff of each helper before it keeps it and runs the helper's Done when entries itself. It reverts every change it does not keep, also a change to a file outside the helper's list. The task notes record each helper edit as kept or reverted, with the reason. A helper is not a stage of the spine, and its edits stay under the task's own proof.
 
 ## Helper workers
 
@@ -62,7 +62,7 @@ A worker on the default tier may ask its bot for a helper worker, a session on t
 
 The bot launches the helper as [Manage sessions](manage.md#helper-workers) describes. The helper runs freeform, and its commits ship only through the worker's pull request. Before its first commit, and never on a redispatch, it moves its new branch to the start commit with `git reset --keep <commit>`. If that refuses, it stops and mails the worker, and never forces it. It changes only its scope, commits locally, runs the acceptance check and mails the worker the commit hashes with the check's result. It never pushes, opens a pull request, merges or accepts its own work, and it plans and launches nothing.
 
-The worker reads the full diff of each commit with `git show <hash>` and runs the acceptance check itself. It takes each commit it keeps with `git cherry-pick <hash>`, because worktrees of one checkout share their objects. The task notes record each commit as kept or dropped, with the reason. Then the worker records the helper as done in its task notes and mails the bot. That mail finishes the helper. Its harvest ships nothing. It reads back each kept commit as a `-` line of `git cherry <worker branch>` and ends with the finished removal, which keeps its local branch. The kept commits stay under the task's own proof and diff check.
+The worker reads the full diff of each commit with `git show <hash>` and runs the acceptance check itself. It takes each commit it keeps with `git cherry-pick <hash>`, because worktrees of one checkout share their objects. The task notes record each commit as kept or dropped, with the reason. Then the worker records the helper as done in its task notes and mails the bot. That mail finishes the helper. Its harvest ships nothing. It reads back each kept commit as a `-` line of `git cherry <worker branch>` and ends with the finished removal, which keeps its local branch. The kept commits stay under the task's own proof.
 
 ## Measurement
 

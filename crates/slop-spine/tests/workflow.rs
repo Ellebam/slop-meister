@@ -207,7 +207,6 @@ echo '{{"passed":true,"score":8}}'"#
 }
 const DELIVER: &[&str] = &["deliver", "--push-only"];
 const PLAN: &[&str] = &["review", "run", "--mode", "plan", "--prompt", "Check plan"];
-const REPLACE: &[&str] = &["review", "replace", "--mode", "plan"];
 const DIFF: &[&str] = &[
     "review",
     "run",
@@ -222,10 +221,7 @@ const DIFF: &[&str] = &[
 #[test]
 fn rejects_stale_failed_and_foreign_records_before_every_write() {
     let w = World::new("plan_required=true");
-    w.slop(PLAN);
     w.slop(&["candidate", "freeze"]);
-    w.fails(DELIVER, "missing diff");
-    w.slop(DIFF);
     w.fails(DELIVER, "gate.json");
     let gate = w.slop(&["spine", "gate"]);
     for (field, v, why) in [
@@ -241,10 +237,19 @@ fn rejects_stale_failed_and_foreign_records_before_every_write() {
     }
     state::save(&w.dir.join("gate.json"), &gate).unwrap();
     let notes = w.repo.join("demo-NOTES.md");
-    let old = fs::read(&notes).unwrap();
-    fs::write(&notes, "# Demo\n## Plan\nDifferent\n").unwrap();
-    w.fails(DELIVER, "foreign plan");
-    fs::write(&notes, old).unwrap();
+    let leak = "**Security Lens:** open must-fix: diagnostic exposes a private field";
+    fs::write(
+        &notes,
+        format!("{leak}\n**Security Lens:** fixed another finding"),
+    )
+    .unwrap();
+    w.fails(DELIVER, "security must-fix");
+    w.absent();
+    fs::write(
+        &notes,
+        "**Security Lens:** fixed diagnostic leak, rechecked the same input",
+    )
+    .unwrap();
     fs::write(w.home.join("blocked"), "").unwrap();
     w.fails(DELIVER, "workspace check failed");
     w.absent();
@@ -256,6 +261,9 @@ fn rejects_stale_failed_and_foreign_records_before_every_write() {
     fs::write(&w.pinned, bytes).unwrap();
     let report = w.slop(DELIVER);
     assert_eq!(report["pushed"], true);
+    assert_eq!(report["review"], "not recorded");
+    assert_eq!(report["workspaces"][0]["tests"]["gate"], "passed");
+    assert_eq!(report["workspaces"][0]["tests"]["tester"], "not run");
     assert!(
         w.git(&["ls-remote", "origin", "refs/heads/feature"])
             .starts_with(&w.git(&["rev-parse", "HEAD"]))
@@ -306,7 +314,6 @@ fn active_models_pauses_and_observed_values() {
         ),
     );
     assert_eq!(w.slop(PLAN)["effort"], "xhigh");
-    w.slop(REPLACE);
     override_with(
         "[default.codex]\nmodel='gpt-6.1-terra'\neffort='high'\nuntil=2001-01-01T00:00:00Z",
     );
@@ -320,14 +327,14 @@ fn active_models_pauses_and_observed_values() {
 fn disabled_review_and_candidate_drift() {
     let w = World::new("[profile.default.end_reviewer]\nenabled=false");
     w.slop(&["candidate", "freeze"]);
-    w.fails(DIFF, "disabled");
+    w.slop(DIFF);
     w.slop(&["spine", "gate"]);
     fs::write(w.repo.join("change"), "two").unwrap();
     w.fails(&["candidate", "status"], "changed");
     w.fails(DELIVER, "uncommitted");
     w.absent();
     w.git(&["restore", "change"]);
-    assert_eq!(w.slop(DELIVER)["end_review"], "disabled");
+    assert_eq!(w.slop(DELIVER)["pushed"], true);
 }
 mod checks;
 mod signing;

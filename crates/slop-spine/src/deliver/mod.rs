@@ -9,7 +9,6 @@ pub const COMMANDS: &[Command] = &[Command {
         ("tag", 1),
         ("title", 1),
         ("body-file", 1),
-        ("review-in-notes", 0),
     ],
 }];
 use crate::{Result, arg, candidate, lock::Session, read, receipt::Record, review, ship};
@@ -23,17 +22,8 @@ static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
 mod github;
 use review::members::Group;
 
-fn support_review(s: &Session) -> &'static str {
-    if s.settings.end_review == "disabled" {
-        "disabled"
-    } else if s.settings.roles["support"].tool == s.settings.roles["worker"].tool {
-        "same_tool"
-    } else {
-        "independent"
-    }
-}
-
-fn records(s: &Session, id: &str) -> Result<()> {
+fn records(s: &Session, id: &str) -> Result<Value> {
+    let mut tests = json!({});
     for (kind, required) in [
         ("gate", true),
         ("bench", s.settings.profile.performance == "high"),
@@ -43,23 +33,65 @@ fn records(s: &Session, id: &str) -> Result<()> {
             s.settings.profile.stability == "high" && s.dir.join("needs-recheck.json").exists(),
         ),
     ] {
-        if !required
-            && s.dir
-                .join(format!("{kind}.json"))
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        if s.dir
+            .join(format!("{kind}.json"))
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
+            if required {
+                return Err(format!("{kind} not run: missing {kind}.json"));
+            }
+            tests[kind] = json!("not run");
             continue;
         }
         Record::require(s,kind,id).map_err(|e| match kind {
             "tester"|"recheck" => format!("{e}, check slop spine explain for registered Runs and use slop spine receipt {kind} --run RUN"),
             _ => format!("{e}, run slop spine {kind}"),
         })?;
+        tests[kind] = json!("passed");
+    }
+    Ok(tests)
+}
+
+// The worker keeps findings in its existing notes. Never echo their contents.
+fn security(s: &Session) -> Result<()> {
+    use rustix::fs::OFlags;
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let path = s.repo().join(format!("{}-NOTES.md", s.launch.task));
+    let file = std::fs::File::options()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
+        .open(path);
+    let error = "cannot check security findings in task notes";
+    let file = match file {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(file) if file.metadata().is_ok_and(|m| m.is_file()) => file,
+        _ => return Err(error.into()),
+    };
+    let mut notes = String::new();
+    const LIMIT: u64 = 1024 * 1024;
+    if file
+        .take(LIMIT + 1)
+        .read_to_string(&mut notes)
+        .map_err(|_| error)? as u64
+        > LIMIT
+    {
+        return Err(error.into());
+    }
+    if notes.lines().any(|line| {
+        line.trim_start()
+            .starts_with("**Security Lens:** open must-fix")
+    }) {
+        return Err(
+            "open security must-fix in task notes, recheck that finding after repair".into(),
+        );
     }
     Ok(())
 }
-fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String)> {
-    let mut ids = Vec::new();
+
+fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String, Vec<Value>)> {
+    security(&group.primary)?;
+    let mut tests = Vec::new();
     let mut selected = None;
     for (index, s) in group.primary.members().enumerate() {
         let inspect = || {
@@ -75,26 +107,15 @@ fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String)> {
         if index == group.current {
             selected = Some(target);
         }
-        ids.push(id);
-    }
-    let primary = &group.primary;
-    if primary.settings.plan_required {
-        review::require_plan(primary)?;
-    }
-    let id = primary.review_id(&ids[0])?;
-    if primary.settings.end_review != "disabled" {
-        review::require(primary, "diff", &id)?;
-    }
-    if primary.settings.profile.security == "high" {
-        review::require(primary, "security", &id)?;
-    }
-    for (s, id) in group.primary.members().zip(ids) {
-        records(s, &id).map_err(|e| format!("{}: {e}", s.label()))?;
+
+        let results = records(s, &id).map_err(|e| format!("{}: {e}", s.label()))?;
+        tests.push(json!({"workspace":s.label(),"tests":results}));
         if dry || !group.primary.companions.is_empty() {
             ship::workspace(s).map_err(|e| format!("{}: {e}", s.label()))?;
         }
     }
-    selected.ok_or_else(|| "missing delivery member".into())
+    let (branch, base) = selected.ok_or("missing delivery member")?;
+    Ok((branch, base, tests))
 }
 pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
     let s = group
@@ -107,11 +128,10 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
     let tag = arg(args, "tag");
     let title = arg(args, "title");
     let body = arg(args, "body-file");
-    let notes = args.get_flag("review-in-notes");
-    if dry && (only || title.is_some() || body.is_some() || notes || tag.is_some()) {
+    if dry && (only || title.is_some() || body.is_some() || tag.is_some()) {
         return Err("use --check without push, tag or PR flags".into());
     }
-    if only && (title.is_some() || body.is_some() || notes)
+    if only && (title.is_some() || body.is_some())
         || !dry && !only && (tag.is_some() || title.is_none() || body.is_none())
     {
         return Err("PR requires --title and --body-file, tags require --push-only".into());
@@ -122,16 +142,40 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
         .members()
         .map(crate::receipt::proof_guard)
         .collect::<Result<Vec<_>>>()?;
-    let (branch, base) = check(group, &sha, dry)?;
+    let (branch, base, tests) = check(group, &sha, dry)?;
+    // Stage timing tells us whether a review ran since freeze, never its verdict.
+    let reviewed = group
+        .primary
+        .load::<Vec<crate::stage::Stage>>("stages.json")
+        .is_ok_and(|stages| {
+            stages
+                .iter()
+                .rev()
+                .take_while(|stage| stage.name != "proof")
+                .any(|stage| {
+                    matches!(
+                        stage.name.as_str(),
+                        "support_review" | "security_review" | "end_review"
+                    )
+                })
+        });
+    let review = if reviewed {
+        "advisory review ran"
+    } else {
+        "not recorded"
+    };
+    let mut result = json!({"sha":sha, "branch":branch, "workspaces":tests, "review":review});
     if dry {
-        return Ok(
-            json!({"ready":true,"sha":sha,"branch":branch,"members":group.primary.companions.len()+1,
-            "next":"In each ready workspace run slop deliver --push-only or slop deliver --title TITLE --body-file FILE"}),
+        result["ready"] = json!(true);
+        result["members"] = json!(group.primary.companions.len() + 1);
+        result["next"] = json!(
+            "In each ready workspace run slop deliver --push-only or slop deliver --title TITLE --body-file FILE"
         );
+        return Ok(result);
     }
     let pr = if let (Some(t), Some(b)) = (title, body) {
         let body = read(Path::new(b), false)?;
-        let pr = github::Request::new(s, &branch, &base, t, &body, notes)?;
+        let pr = github::Request::new(s, &branch, &base, t, &body)?;
         pr.current(s, &sha)?;
         Some(pr)
     } else {
@@ -164,21 +208,19 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
     if pushed {
         ship::push(s, &sha, &name)?;
     }
-    let mut result =
-        json!({"sha":sha,"branch":branch,"pushed":pushed,"end_review":s.settings.end_review});
-    result["support_review"] = json!(support_review(s));
+    result["pushed"] = json!(pushed);
     if let Some(t) = tag {
         result["tag"] = json!(t);
         result["tag_pushed"] = json!(tag_push.is_some());
         if let Some((local, r)) = tag_push {
-            if check(group, &sha, false)? != (branch.clone(), base.clone()) {
+            if check(group, &sha, false)? != (branch.clone(), base.clone(), tests.clone()) {
                 return Err("target changed".into());
             }
             ship::push(s, &local, &r)?;
         }
     }
     if let Some(pr) = pr {
-        if check(group, &sha, false)? != (branch, base) {
+        if check(group, &sha, false)? != (branch, base, tests) {
             return Err("target changed".into());
         }
         pr.write(s, &sha, &mut result)?;

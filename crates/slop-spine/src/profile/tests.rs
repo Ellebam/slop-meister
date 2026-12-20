@@ -7,22 +7,15 @@ fn golden_levers() {
         "security":{"low":["halts","security_lens"],"normal":["halts","security_lens"],"high":["halts","security_lens","security_review"]},
         "stability":{"low":["break_it","gate"],"normal":["break_it","gate","guide","fix"],"high":["break_it","gate","guide","fix","mutation","tester","recheck"]},
         "performance":{"low":[],"normal":["optional_bench"],"high":["bench","performance_review"]},
-        "speed":{"low":[],"normal":["kind_tier","normal_rounds"],"high":["eligible_light","one_plan_round","allowed_pairs"]}
+        "speed":{"low":[],"normal":["kind_tier"],"high":["eligible_light","allowed_pairs"]}
     });
     assert_eq!(serde_json::to_value(&v["levers"]).unwrap(), expected);
 }
 #[test]
 fn validate_after_last_override() {
     for (setting, reason) in [
-        ("review.max_rounds=3", "max_rounds"),
-        ("review.max_rounds=0", "max_rounds"),
         ("handoff='after_plan'", "handoff"),
         ("performance='high'", "benchmark"),
-        ("end_reviewer.enabled=false\nsecurity='high'", "conflicts"),
-        (
-            "end_reviewer.enabled=false\nperformance='high'",
-            "conflicts",
-        ),
         ("support.tier='light'", "strong"),
         ("worker.tier='unknown'", "unknown"),
         (
@@ -39,22 +32,12 @@ fn validate_after_last_override() {
             "{setting}"
         );
     }
-    assert!(
-        resolve(Request::new("code"), [None, None], |t| t != "claude")
-            .unwrap_err()
-            .contains("unavailable")
-    );
     let mut r = Request::new("code");
-    r.profile = Some("unsafe");
-    assert!(
-        resolve(
-            r,
-            [Some("[profile.unsafe.end_reviewer]\nenabled=false"), None],
-            |_| true
-        )
-        .unwrap_err()
-        .contains("operator plot")
-    );
+    r.order = "security='high'\nend_reviewer.enabled=false"
+        .parse()
+        .unwrap();
+    let no_reviewer = resolve(r, [None, None], |t| t == "codex").unwrap();
+    assert_eq!(no_reviewer.end_review, "disabled");
     let mut r = Request::new("code");
     r.proposal = "end_reviewer.enabled=false\nsecurity='low'\ntier='advanced'"
         .parse()
@@ -119,11 +102,8 @@ fn opencode_uses_native_default_or_provider_model_only_as_worker() {
     ] {
         assert!(run(invalid, |_| true).is_err(), "{invalid}");
     }
-    for missing in ["opencode", "claude"] {
-        let mut r = Request::new("code");
-        r.worker = "opencode";
-        assert!(resolve(r, [None, None], |t| t != missing).is_err());
-    }
+    assert!(run("", |t| t == "opencode").is_ok());
+    assert!(run("", |t| t != "opencode").is_err());
 }
 
 #[test]

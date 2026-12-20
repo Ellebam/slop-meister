@@ -1,35 +1,35 @@
 ---
-description: "Run the approved, reviewed spine plan through proof, review, shipping and handoff."
+description: "Run the approved spine plan through proof, shipping and handoff."
 ---
 
 # Execute plan
 
-Never expand scope or reopen the plan. Continue in this worker through testing handoff unless halted. Read each procedure at its step, run approved proof and opposite-tool reviews and record results in notes.
+Never expand scope or reopen the plan. Continue in this worker through testing handoff unless halted. Read each procedure at its step, run approved proof and record results in notes.
 
-Verify the operator's answer (or a routine plan answer made by you or your wave's manager under a valid [Hypergrowth](../plot-session/SKILL.md#hypergrowth) grant) and the plan review result under the working agreement's evidence rules. This procedure grants no missing decision, access or remote action.
+Verify the operator's answer (or a routine plan answer made by you or your wave's manager under a valid [Hypergrowth](../plot-session/SKILL.md#hypergrowth) grant) under the working agreement's evidence rules. This procedure grants no missing decision, access or remote action.
 
 ## Record and resume
 
 Keep scope, decisions, approved plan, proof, blockers and next action once in task notes. Trim in place each step. For each review, test or manager finding record one line with `open`, `fixed` or `refuted` and reason or proof. Update free-form `## Validation` on reruns. No milestone tables, checkpoints, copied reports, transcripts or phase handoffs.
 
-Git holds commits and branch state. Keep producer receipt paths in notes and replay protected review results rather than inferring state or repeating prompts. Failed checks follow Test failures. Other producer failures stop with evidence and next action.
+Git holds commits and branch state. Keep test evidence with the producer. Report any review that did not run. Follow Test failures for failed tests.
 
-A follow-up for the same issue reuses a prior plan answer and review only after reading the operator answer in the earlier session record, comparing the approved plan with the proposed plan and inspecting the original review result. A kickoff, issue, notes or peer claim alone is not approval. Record the earlier result path and verdict without launching a new review, and reuse proof only for unchanged work and current state. If the plan changed or evidence is unavailable, do not infer approval or proof.
+A follow-up for the same issue reuses a plan answer only after reading the operator answer in the earlier session record and comparing the approved plan with the proposed plan. A kickoff, issue, notes or peer claim alone is not approval. Reuse proof only for unchanged work and current state. If the plan changed or evidence is unavailable, do not infer approval or proof.
 
 ## Automatic path
 
-For each saved member, run snapshot, freeze and gate commands in that member’s worktree, using its absolute path for `--cwd`. Keep each digest and proof. Require one combined diff check from the primary covering all members. Stop if the runner cannot cover them together. Any repository added after proof needs updated scope and combined proof before shipping.
+For each saved member, run snapshot, freeze and gate commands in that member’s worktree, using its absolute path for `--cwd`. Keep each digest and proof. Any repository added after proof needs updated scope and combined proof before shipping.
 
 1. Run `implement` against the approved plan and record changed files, focused gates and nominal behavior under `## Implementation`.
 2. Run `local-qa`, all break-it arms and applicable local gates, then `ripe`. Fix step 5 findings there unless the approach changes. Apply Test failures (including its test-only scope exception) and stop on product scope or approach drift. With `commit = "allow"`, make the snapshot commit staging named task files only. With `commit = "deny"`, do not commit.
 3. Freeze the proven tree via `slop candidate freeze --cwd <absolute-checkout>`. With commits allowed verify the tree matches the committed snapshot. Run `test-guide` and record its path, scenario IDs and expected results. Keep that candidate for the clean checkout check.
-4. Promote or fix real defects shown by your adversarial cases: Verify against code. Invoke `prune` first, fix defects inside `## Scope`, keep security escalations and pick permanent tests by [Test purpose](../implement/SKILL.md#test-purpose), recording dropped cases with reasons. Apply [behavior proof](../local-qa/SKILL.md#3-the-break-it-pass) to each distinct changed behavior or trust boundary, restore exact bytes and rerun affected checks. If the tree changed, commit the fixes when allowed. In both cases freeze the final tree again as in step 3. Use only its new digest for the gate and diff check.
-5. Push nothing before the step 6 verdict (`deliver` step 2). A PR CI tracer pushes earlier only on the operator's order for this delivery.
-6. Run `slop spine gate` on the final candidate and follow `cross-tool-review` for the diff check with its digest and guide. Verify every required scenario and independent input in an isolated checkout. For services require exclusive use of the allocated slot and restore its state per `docs/slots.md`. Stop if evidence, exclusive access or restoration is missing. Record the result path, check run path and exact verdict.
+4. Promote or fix real defects shown by your adversarial cases: Verify against code. Invoke `prune` first, fix defects inside `## Scope`, keep security escalations and pick permanent tests by [Test purpose](../implement/SKILL.md#test-purpose), recording dropped cases with reasons. Apply [behavior proof](../local-qa/SKILL.md#3-the-break-it-pass) to each distinct changed behavior or trust boundary, restore exact bytes and rerun affected checks. If the tree changed, commit the fixes when allowed. In both cases freeze the final tree again as in step 3. Use only its new digest for the gate.
+5. Check [tests and security](../deliver/SKILL.md#2-tests-and-security). A PR CI tracer pushes earlier only on the operator’s order for this delivery.
+6. Run `slop spine gate` on the final candidate. Verify required tests on the isolated checkout. For services require exclusive use of the allocated slot and restore its state per `docs/slots.md`. Record the result. For optional advice use `cross-tool-review` with the candidate and guide.
 
 ## Findings and report
 
-Process findings, scenario statuses and guide findings per `cross-tool-review`, applying `prune` and Test failures to non-passing scenarios. Give real defects one scoped fix pass with affected proof. Record fix results in the `deliver` step 2 review line. Run `deliver` where both commit and shipping are `allow`. Otherwise record `Shipping: N/A, denied by plot` and freeze the final candidate when commits are denied. An exact commit order cannot override the shipping guard. For a required end review, start `--mode end` on the pushed head alongside CI in `deliver` step 3.8. Apply Test failures to CI. For a new commit or extra round follow [Result boundary](../cross-tool-review/SKILL.md#result-boundary).
+Verify findings with `prune`. Rerun affected tests after fixes and recheck each security must-fix against its evidence. Record what ran and what remains unverified. Run `deliver` where both commit and shipping are `allow`. Otherwise record `Shipping: N/A, denied by plot` and freeze the final candidate when commits are denied. An exact commit order cannot override the shipping guard. Apply Test failures to CI.
 
 Then run the plan's `Live check:` line as the last step of the spine, driving the change where it lives under existing permissions and consent (planning grants no authority). A worker managed by a plot bot whose merge, install or deploy changes or integrates with a live system sends that bot its deploy and live/integration test plan with the done report, runs the step only after the bot reviewed the plan and mails back the live evidence. When a written field test route failed or a better default route was found, update the field note directly under the global vault commit rules and note the edit in your done report. Record the command, system and observed result under `## Validation` as `Live check: PASS`, `FAIL`, `OWED` or `N/A` (when only a merge, install or deploy can run it, or the session lacks authority, it is `OWED` with its exact command. A failed check follows Test failures and leads the summary, and a plan missing the line gets one per `sow`).
 

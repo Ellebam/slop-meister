@@ -188,7 +188,7 @@ fn expiry_is_exclusive_and_invalid_entries_block_other_tools() {
 
 #[test]
 fn model_override_preserves_explicit_profile_effort() {
-    use slop_spine::profile::{Choice, Model, Profile, Resolved, Review, Role};
+    use slop_spine::profile::{Choice, Model, Profile, Resolved, Role};
     use std::collections::BTreeMap as Map;
     use time::OffsetDateTime;
 
@@ -269,7 +269,7 @@ fn model_override_preserves_explicit_profile_effort() {
                 },
                 support: Role::default(),
                 end_reviewer: Role::default(),
-                review: Review { max_rounds: 2 },
+                legacy_review: None,
             },
             end_review: "independent".into(),
             levers: Map::new(),
@@ -279,7 +279,6 @@ fn model_override_preserves_explicit_profile_effort() {
             gate: None,
             mutation: None,
             benchmark: None,
-            plan_required: false,
             proposal_dropped: false,
             roles: Map::from([(
                 "worker".into(),

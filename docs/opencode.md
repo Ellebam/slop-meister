@@ -12,7 +12,7 @@ No startup file holds the key, because every Orca pane runs the startup files an
 
 OpenCode reads the Codex delivery every launched workspace already has, `AGENTS.md` and `.agents/skills`. The worker command sets `OPENCODE_DISABLE_CLAUDE_CODE=1`, so the Claude copy and the operator's personal Claude skills stay out, and pass the Slopmeister permission rules through `OPENCODE_CONFIG_CONTENT`. It also passes the global rules that `task home:install` writes to `~/.codex/AGENTS.md` as the configuration's `instructions`. The rules are rendered from `assets/permissions.toml` into `dist/opencode/permission.json`, where a `needs_intent` decision becomes `ask` and a delivered service write becomes `deny`. A plot that opts in with `target.unattended = true` shows no menu. Its launch turns each `ask` into `allow`, so the agent judges the command, and GitLab credential routes into `deny`. The map also refuses GitHub API body options, see the [API read forms](agy-rules.md#github-api-in-agy-and-opencode). The permission map defaults to `"*": "allow"`. Explicit `deny` entries take precedence. The worker may use its granted directories, the vault and for Slopmeister its checkout, without asking. It never uses `--auto`. The worker keeps the operator's OpenCode plugins.
 
-The skills are the Codex rendering, so a procedure that names a tool speaks of Codex. The supported spine path for an OpenCode worker is sow, implement and local QA. Cross-tool review and the diff check still support only Claude and Codex worker directions, so the automatic path stops before the plan review boundary.
+The skills use the Codex rendering. OpenCode workers can follow the spine without a reviewer. Use the pinned support tool for optional reviews.
 
 ## Worker
 

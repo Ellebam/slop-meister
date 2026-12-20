@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 1186" width="480" height="1186" role="img" aria-labelledby="sp-title sp-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
   <title id="sp-title">One task, from plan to harvest</title>
-  <desc id="sp-desc">The ten steps of one task in order. Step 1, the worker plans. Step 2, you choose the direction, which is decision one of two. Step 3, the other tool reviews the plan. Steps 4 and 5, the worker builds and proves the change. Step 6, the other tool checks the diff. Step 7, the worker fixes the findings. Step 8, the worker opens or updates the pull request where shipping is allowed and hands off. Step 9, you accept testing, which is decision two of two. Step 10, harvest ends the session on your order.</desc>
+  <desc id="sp-desc">The ten steps of one task in order. Step 1, the worker plans. Step 2, you choose the direction, which is decision one of two. Step 3, optional plan review. Steps 4 and 5, the worker builds and proves the change. Step 6, optional diff review. Step 7, the worker fixes the findings. Step 8, the worker opens or updates the pull request where shipping is allowed and hands off. Step 9, you accept testing, which is decision two of two. Step 10, harvest ends the session on your order.</desc>
   <style>
     .over { font-size: 12.5px; font-weight: 700; letter-spacing: 1.2px; }
     .title { font-size: 19px; font-weight: 700; fill: #1f2a22; }
@@ -53,7 +53,7 @@
   <circle class="o" cx="44" cy="331" r="15"/>
   <text class="num" x="44" y="336" text-anchor="middle">3</text>
   <text class="over o" x="108" y="302">OTHER TOOL</text>
-  <text class="title" x="108" y="327">Independent plan review</text>
+  <text class="title" x="108" y="327">Optional plan review</text>
   <text class="body" x="108" y="350">The other tool reviews the plan.</text>
   <text class="body" x="108" y="370">The worker applies what holds up.</text>
 
@@ -69,9 +69,9 @@
   <circle class="o" cx="44" cy="579" r="15"/>
   <text class="num" x="44" y="584" text-anchor="middle">6</text>
   <text class="over o" x="108" y="550">OTHER TOOL</text>
-  <text class="title" x="108" y="575">Independent diff check</text>
-  <text class="body" x="108" y="598">The other tool reviews the diff and runs</text>
-  <text class="body" x="108" y="618">the test guide on a clean copy.</text>
+  <text class="title" x="108" y="575">Optional diff review</text>
+  <text class="body" x="108" y="598">The reviewer checks the frozen diff.</text>
+  <text class="body" x="108" y="618">Test results stay separate.</text>
 
   <rect class="w" x="90" y="664" width="4" height="78" rx="2"/>
   <circle class="w" cx="44" cy="703" r="15"/>
