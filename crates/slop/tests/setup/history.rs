@@ -200,7 +200,7 @@ fn doctor_names_missing_gate_tools_and_detects_bsd_tar() {
     }
     put(&tar, "#!/bin/sh\necho 'tar (GNU tar) 1.35'\n");
     mode(&tar, 0o700);
-    symlink("/bin/true", tools.join("flock")).unwrap();
+    symlink("/usr/bin/true", tools.join("flock")).unwrap();
     let report = check();
     assert!(
         report.contains("gate:GNU tar: ok") && report.contains("gate:flock: ok"),

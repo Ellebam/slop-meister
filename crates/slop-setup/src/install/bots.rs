@@ -249,14 +249,28 @@ pub(crate) fn starter(data: &[u8], name: &str) -> bool {
             )
 }
 
-pub(super) fn offer(bot: &Bot) -> String {
-    let name = &bot.name;
+pub(crate) fn defaults(bot: &Bot, reset: bool) -> String {
     let agent = match bot.tool.as_str() {
         "agy" => "antigravity",
         id => id,
     };
+    let mut args = format!("--agent '{agent}'");
+    for (flag, value) in [
+        ("model", bot.model.as_str()),
+        ("effort", bot.effort.as_deref().unwrap_or("default")),
+    ] {
+        if reset || value != "default" {
+            args.push_str(&format!(" --{flag} '{}'", value.replace('\'', "'\\''")));
+        }
+    }
+    args
+}
+
+pub(super) fn offer(bot: &Bot) -> String {
+    let name = &bot.name;
     let mut offer = format!(
-        "orca bot create --offer --name '{name}' --purpose 'Describe {name} here' --agent '{agent}'"
+        "orca bot create --offer --name '{name}' --purpose 'Describe {name} here' {}",
+        defaults(bot, false)
     );
     for selector in &bot.worktrees {
         offer.push_str(&format!(

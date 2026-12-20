@@ -25,7 +25,13 @@ Keep one private [Rust bot manifest](../examples/bots.toml) at `~/.config/slop/o
 
 - Version 1 uses `global` for client instructions and appends `shared` to each job. Markdown paths resolve against the overlay first, then the workspace. Installation strips shipped template front matter.
 - Each `[[bots]]` entry names the bot, host alias, role (`manager` or `plot`), plots, skills, tool, model and job path. Choose `claude`, `codex`, `opencode` or `agy` (Orca's `antigravity`). Model `default` inherits. Optional `effort` and `worktrees` select effort and local worktrees (`id:` or `name:`). Each plot has one owner. Only `Dispatcher` has the main relay role. A manifest bot replaces the shipped job of the same name, ignoring capitalization.
-- `slop check` reports workspace and overlay errors by file and line. `slop install` installs local jobs, skill links, settings, hooks and private [read profiles](service-actions.md) in `.slop/bot.json`. Reinstall after manifest, registration, binary or profile changes. Orca owns registrations and folders. The doctor lists unlisted bots skipped during installation for onboarding. Without a manifest, job and skill discovery stays unchanged.
+- `slop check` reports workspace and overlay errors by file and line. `slop install` installs local jobs, skill links, settings, hooks and private [read profiles](service-actions.md) in `.slop/bot.json`. Reinstall after manifest, bot identity, binary or profile changes. Orca owns registrations and folders. The doctor lists unlisted bots skipped during installation for onboarding. Without a manifest, job and skill discovery stays unchanged.
+
+### Switch a bot or restore its defaults
+
+Set the tool and model in Orca Bot settings or run `orca bot set --bot 'Build' --agent claude --model default` on its host. For a model change alone, use `orca bot set --bot 'Build' --model '<model-id>'`. The setting applies to new chats and automations. Open a new chat if the current one keeps its previous selection. These settings require no roster edit, install, pull request or spine plan review.
+
+The roster supplies defaults for creation and explicit reset. To restore them, use the matching `orca bot set` command printed by `slop onboard --step bots` during setup. Check the name and host first. An ordinary install leaves Orca's selection alone. You can edit the installed job text without losing access. A change to `bots.toml` itself requires a [profile refresh](home-install.md), even for a comment.
 
 ### Set up your bots in Orca
 

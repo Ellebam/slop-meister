@@ -97,7 +97,18 @@ job = "bots/shop.md"
     put(cfg.join("host"), "mac\n");
     let offer = t.ok(&["onboard", "--step", "bots", "--headless"]);
     assert!(offer.contains("orca bot create --offer") && offer.contains("Describe shopbot here"));
-    assert!(t.ok(&["install"]).contains("--agent 'antigravity'"));
+    for (tool, agent) in [("agy", "antigravity"), ("claude", "claude")] {
+        let custom = source.replace("agy", tool).replace(
+            "model = \"default\"",
+            "model = \"other model\"\neffort = \"high\"",
+        );
+        put(&path, custom);
+        let options = format!("--agent '{agent}' --model 'other model' --effort 'high'");
+        assert!(t.ok(&["install"]).contains(&options));
+        let reset = t.ok(&["onboard", "--step", "bots", "--headless"]);
+        assert!(reset.contains(&format!("orca bot set --bot 'shopbot' {options}")));
+    }
+    put(&path, source);
     assert!(!t.home.join(".orca/bots").exists());
     let bot = t.home.join(".orca/bots/shopbot-123");
     put(

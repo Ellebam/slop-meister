@@ -45,7 +45,7 @@ pub fn run(command: &[&str], matches: &ArgMatches, modules: &[Module]) -> Option
         ["install"] | ["install", "drift"] => crate::install::run(matches, command.len() == 2),
         ["config", "check" | "show"] => crate::config::run(command[1] == "show"),
         ["check"] | ["quality"] => crate::check::run(matches, modules, command[0] == "check"),
-        ["render"] => crate::render::run(std::path::Path::new("."), matches.get_flag("check")),
+        ["render"] => crate::render::overlay::run(matches),
         _ => return None,
     };
     let code = if result.is_ok() { 0 } else { 1 };

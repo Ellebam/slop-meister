@@ -211,6 +211,16 @@ fn install_mixed_plots_outside_checkout() {
     t.ok(&["install", "drift"]);
     assert!(t.ok(&["doctor"]).contains("bots: ok"));
 
+    let saved = snapshot(&bot.join(".slop"));
+    put(
+        bot.join("bot.json"),
+        r#"{"id":"sample","name":"Example","agent":"claude","model":"new","skillProjects":[],"updatedAt":1}"#,
+    );
+    assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
+    t.ok(&["install"]);
+    t.ok(&["install", "drift"]);
+    assert!(t.ok(&["doctor"]).contains("bots: ok"));
+    assert_eq!(snapshot(&bot.join(".slop")), saved);
     put(
         t.home.join(".config/slop/config.toml"),
         "[features]\nonepassword=true\n",
@@ -263,4 +273,91 @@ fn install_mixed_plots_outside_checkout() {
     t.check(&["install", "--diff"], "unknown plot");
     let report = t.ok(&["doctor"]);
     assert!(report.contains("home-install: problem") && report.contains("bots: unknown"));
+}
+
+#[test]
+fn refresh_committed_overlay_and_restore() {
+    let t = Setup::new();
+    let config = t.home.join(".config/slop");
+    let overlay = config.join("overlay");
+    let source = config.join("overlay.source");
+    let repo = t.cwd.join("private repo");
+    let job = repo.join("slop/job.md");
+    bot_overlay(&t.home, &overlay.join("bots.toml"));
+    put(
+        overlay.join("skills/sample/SKILL.md"),
+        "---\nname: sample\ndescription: sample\n---\nPrivate",
+    );
+    fs::create_dir(&repo).unwrap();
+    fs::rename(&overlay, repo.join("slop")).unwrap();
+    let git = |args: &[&str]| {
+        let mut cmd = vec!["-C", repo.to_str().unwrap()];
+        cmd.extend(args);
+        t.git(&cmd)
+    };
+    git(&["init"]);
+    let commit = || {
+        git(&["add", "slop"]);
+        git(&["commit", "-m", "Update job"]);
+        git(&["rev-parse", "HEAD"])
+    };
+    let first = commit();
+    let refresh = |revision: &str, error: &str| {
+        t.check(
+            &[
+                "render",
+                "--overlay",
+                repo.to_str().unwrap(),
+                "--revision",
+                revision,
+            ],
+            error,
+        )
+    };
+    refresh("HEAD", "full commit");
+    t.check(&["render", "--rollback", "--check"], "choose");
+    put(&job, "Changed job");
+    let second = commit();
+    put(&job, "Uncommitted");
+    refresh(&first, "");
+    let prior = snapshot(&overlay);
+    assert_eq!(text(overlay.join("job.md")), "Private job");
+    assert_eq!(text(&source).trim(), first);
+    refresh(&second, "");
+    refresh(&second, "");
+    assert_eq!(text(overlay.join("job.md")), "Changed job");
+    assert_eq!(text(&source).trim(), second);
+    assert!(!t.cwd.join("dist").exists());
+    let bot = t.home.join(".orca/bots/Example");
+    put(
+        bot.join("bot.json"),
+        r#"{"name":"Example","id":"123","agent":"claude"}"#,
+    );
+    t.ok(&["install"]);
+    assert_eq!(text(bot.join("SOUL.md")), "Changed job\nShared");
+    let rollback = ["render", "--rollback"];
+    let pointer: (String, [String; 2]) =
+        serde_json::from_str(&text(config.join("overlay.previous"))).unwrap();
+    let backup = config.join(pointer.0).join("overlay/job.md");
+    put(&backup, "Edited");
+    t.check(&rollback, "changed");
+    put(&backup, "Private job");
+    put(overlay.join("job.md"), "Local");
+    t.check(&rollback, "changed");
+    assert_eq!(text(overlay.join("job.md")), "Local");
+    put(overlay.join("job.md"), "Changed job");
+    put(&job, "");
+    refresh(&commit(), "invalid overlay");
+    symlink("job.md", repo.join("slop/link")).unwrap();
+    refresh(&commit(), "unsafe overlay");
+    assert_eq!(text(&source).trim(), second);
+    t.ok(&rollback);
+    assert_eq!(snapshot(&overlay), prior);
+    assert_eq!(text(&source).trim(), first);
+    t.ok(&["install"]);
+    assert_eq!(text(bot.join("SOUL.md")), "Private job\nShared");
+    fs::rename(&overlay, t.root.join("linked")).unwrap();
+    symlink(t.root.join("linked"), &overlay).unwrap();
+    refresh(&second, "linked overlay");
+    t.check(&rollback, "linked overlay");
 }

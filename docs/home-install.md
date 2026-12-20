@@ -25,11 +25,23 @@ With a release installed, `slop install --diff .local/bin/op` previews the Rust 
 
 Use `task home:install` only for an approved full installation. It checks the render before invoking `slop install --all`. Review the [permissions](permissions.md) and [bot definitions](orca.md#bots) separately.
 
-After editing `bots.toml`, refresh all local bot profiles. Every profile records the hash of the whole roster. Run `slop install --diff` and review each changed `.orca/bots/<folder>/.slop/bot.json`. To refresh just these files, pass their paths to the preview and then to `slop install`. Check the registered name and tool against the roster. A stale roster, a changed identity or an edited profile blocks bot access to 1Password.
+After editing `bots.toml`, refresh all local bot profiles. Every profile records the hash of the whole roster. Run `slop install --diff` and review each changed `.orca/bots/<folder>/.slop/bot.json`. To refresh just these files, pass their paths to the preview and then to `slop install`. Check the registered name and host against the roster. A [settings change in Orca](orca.md#switch-a-bot-or-restore-its-defaults) needs no refresh. A stale roster, a changed identity or an edited profile blocks bot access to 1Password.
 
 Repeat the preview and run `slop install drift` and `slop doctor`. Preserve existing edits, backups and private files. Review any adoption request against the live content. Stop on unsafe paths or changed ownership. Use `slop install --rollback <managed-path>` only after confirming the prior content and the replacement target. Never print live settings or saved approvals.
 
 Use `slop install clean` to preview retired files. Apply only an approved cleanup with `slop install clean --apply`. Changed, linked or referenced wrappers need separate review. Leave running sessions on their pinned releases.
+
+## Refresh a copied private overlay
+
+Use a trusted local Git checkout with the complete private overlay under `slop/`, including `bots.toml` and the jobs it names. Use a reviewed full commit ID. A linked checkout stays under Git control and cannot use this command.
+
+```sh
+slop render --overlay /path/to/private-checkout --revision <full-commit-id>
+```
+
+The command reads committed data only, checks and renders it privately, then switches `~/.config/slop/overlay` and records the commit in `overlay.source` beside it. It accepts regular Markdown, JSON and TOML files without execute bits, up to 1,024 files and 16 MiB in total. It leaves public output and installed profiles alone. Review `slop install --diff` outside the checkout before installing. If the roster changed, refresh profiles as above.
+
+Run `slop render --rollback` to swap back to the prior copy and revision. Repeating the same refresh keeps that backup. Each new switch saves the previous files in a private `overlay-backup-*` directory. The `overlay.previous` file identifies the latest backup and checksums. If either copy changed, save your edits separately and restore the expected files before retrying. After interruption, check both copies and their revision markers before any further changes. After rollback, preview and install again if you applied the newer files.
 
 ## macOS job logs
 
