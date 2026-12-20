@@ -311,3 +311,130 @@ fn managed_group_keeps_settings_and_unsaved_work() {
         &["show-ref", "--verify", &format!("refs/heads/{name}")],
     );
 }
+
+#[test]
+fn home_chat_reset_keeps_enrolled_workers_and_nudges() {
+    let name = "slopmeister-return";
+    let mut t = World::new(name);
+    let (bot, _guard) = manager(&mut t);
+    let roster = bot.join(".slopmeister-tmp/worker-watch/roster.json");
+    let worker = json!({"host":"local","workspace":t.ws,"session":"00000000-0000-4000-8000-000000000001","since":1,"nudged":2});
+    let peer = json!({"host":"local","workspace":"/another","session":"","since":3,"nudged":4});
+    let workers = json!([peer, worker]);
+    put(
+        &roster,
+        json!({"owner":{"workspace":bot,"run":"bot:sample","handle":"previous"},"workers":workers})
+            .to_string(),
+    );
+    t.ok(
+        &bot,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--managed-by",
+            "bot:sample",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    assert_eq!(read(&roster)["owner"]["handle"], "chat");
+    assert_eq!(read(&roster)["workers"], workers);
+}
+
+#[test]
+fn managed_pending_recovery_keeps_owner_pin_and_one_terminal() {
+    for abandon in [true, false] {
+        let name = "slopmeister-pending";
+        let mut t = World::new(name);
+        let (bot, _guard) = manager(&mut t);
+        t.env.insert("TEST_MODEL", "not-ready".into());
+        let base = ["launch", path(&t.repo), "slopmeister", name];
+        let managed = [&base[..], &["--managed-by", "bot:sample"]].concat();
+        t.error(
+            &bot,
+            &[
+                &managed[..],
+                &[
+                    "--tool",
+                    "codex",
+                    "--model",
+                    "fixture-model",
+                    "--confirm-timeout",
+                    "1",
+                ],
+            ]
+            .concat(),
+            "delivery unconfirmed",
+        );
+        let identity = t.home.join(format!(
+            ".local/state/slop/launch/{}.json",
+            sha256(path(&t.ws))
+        ));
+        assert!(!identity.exists());
+        t.error(
+            &bot,
+            &[&managed[..], &["--redispatch", "--tool", "claude"]].concat(),
+            "pinned worker mismatch",
+        );
+        let note = t.ws.join(format!("{name}-NOTES.md"));
+        put(&note, "resume from here");
+        let action = if abandon {
+            vec!["--abandon", "--handoff", path(&note)]
+        } else {
+            vec!["--confirm", "--confirm-timeout", "2"]
+        };
+        t.error(
+            &bot,
+            &[&base[..], &["--managed-by", "bot:other"], &action].concat(),
+            "manager mismatch",
+        );
+        t.error(
+            &t.home,
+            &[&base[..], &action].concat(),
+            "unverified manager workspace or chat",
+        );
+        assert!(t.state.join("live").exists() && !identity.exists());
+        let args = [&managed[..], &action].concat();
+        if abandon {
+            assert_eq!(t.ok(&bot, &args)["abandoned"], true);
+            assert!(!t.state.join("live").exists());
+            assert_eq!(text(note), "resume from here");
+        } else {
+            let roster = bot.join(".slopmeister-tmp/worker-watch/roster.json");
+            put(
+                &roster,
+                json!({"owner":{"workspace":bot,"run":"bot:sample","handle":"old"},"workers":[]})
+                    .to_string(),
+            );
+            let file = t
+                .root
+                .join("codex/sessions/rollout-00000000-0000-4000-8000-000000000001.jsonl");
+            put(&file, text(&file).replace("not-ready", "fixture-model"));
+            let mut confirmed = t.ok(&bot, &args);
+            assert_eq!(confirmed["confirmed"], true);
+            assert_eq!(read(&identity)["session_id"], confirmed["session"]);
+            assert_eq!(read(&roster)["owner"]["handle"], "chat");
+            let saved = read(&roster);
+            assert_eq!(saved["workers"].as_array().unwrap().len(), 1);
+            let mut repeated = t.ok(&bot, &args);
+            // Each confirmation measures its own readiness check.
+            for reply in [&mut confirmed, &mut repeated] {
+                assert!(reply["readiness_ms"].take().is_u64());
+            }
+            assert_eq!(repeated, confirmed);
+            assert_eq!(read(roster), saved);
+        }
+        assert_eq!(
+            text(t.state.join("calls"))
+                .matches("terminal create")
+                .count(),
+            1
+        );
+    }
+}

@@ -44,23 +44,44 @@ use crate::{
     env as inputs, metadata,
     tier::{self, Result},
 };
-use std::{os::unix::fs::MetadataExt, path::PathBuf};
+use std::{io::Read, os::unix::fs::MetadataExt, path::PathBuf};
 const ROUTE: &str = "SLOPMEISTER_OP_ROUTE";
 const REASON: &str = "SECRET_ASK_REASON";
 const BAD_ROOT: &str = "private temporary root is unavailable";
 const DENIED: &str = "command is denied in this session";
 const MISSING: &str = "the 1Password CLI is not installed on this machine";
 
+// Copies of the retired helper can survive elsewhere on PATH.
+fn provider_file(path: &Path) -> bool {
+    const LEGACY: &[u8] = b"slopmeister.session.secret_run";
+    let mut prefix = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(4096).read_to_end(&mut prefix))
+        .is_ok()
+        && !prefix.windows(LEGACY.len()).any(|s| s == LEGACY)
+}
+
 fn binary() -> Result<PathBuf> {
+    let identity = |m: std::fs::Metadata| (m.dev(), m.ino());
     let own = env::current_exe()
         .and_then(|p| p.metadata())
+        .map(identity)
         .map_err(|_| MISSING)?;
+    // The installed helper can be the old Python shim or a different Rust release.
+    let helper = tier::home()?.join(".local/bin/op");
+    let installed = helper.metadata().ok().map(identity);
     env::split_paths(&env::var_os("PATH").ok_or(MISSING)?)
-        .map(|p| p.join("op"))
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("op"))
+        .filter(|p| p != &helper)
+        .filter_map(|p| p.canonicalize().ok())
         .find(|p| {
-            p.metadata().is_ok_and(|m| {
-                m.is_file() && m.mode() & 0o111 != 0 && (m.dev(), m.ino()) != (own.dev(), own.ino())
-            })
+            !p.ends_with("slop")
+                && p.metadata().is_ok_and(|m| {
+                    let executable = m.is_file() && m.mode() & 0o111 != 0;
+                    let id = identity(m);
+                    executable && id != own && Some(id) != installed && provider_file(p)
+                })
         })
         .ok_or(MISSING)
 }
@@ -121,11 +142,35 @@ pub(crate) fn provider(root: &Path) -> Result<Child> {
     cmd.env("TMPDIR", root).env("XDG_RUNTIME_DIR", root);
     Ok(cmd)
 }
-pub(crate) fn approval_for(r: Request<'_>) -> Result<()> {
+pub(crate) fn approval_for(
+    cmd: &mut Child,
+    r: Request<'_>,
+    selected: &str,
+) -> Result<Option<String>> {
     if env::var(ROUTE).as_deref() != Ok("tier-two") {
         return Err("a tier-two secret needs Home Assistant approval");
     }
-    approval::approve(r, || false)
+    match approval::request(r, || false)? {
+        approval::Outcome::Approved => {
+            let token = tier::token(selected)?;
+            cmd.env(TOKEN, &token)
+                .env("OP_BIOMETRIC_UNLOCK_ENABLED", "false");
+            Ok(Some(token))
+        }
+        approval::Outcome::Unreachable => {
+            eprintln!(
+                "op: Home Assistant unavailable, requesting access through the 1Password app"
+            );
+            for (name, _) in env::vars_os() {
+                if name == "OP_SESSION" || name.as_encoded_bytes().starts_with(b"OP_SESSION_") {
+                    cmd.env_remove(name);
+                }
+            }
+            cmd.env_remove(TOKEN)
+                .env("OP_BIOMETRIC_UNLOCK_ENABLED", "true");
+            Ok(None)
+        }
+    }
 }
 fn resolve(args: &[String], bot: bool) -> Result<u8> {
     let desktop = env::var(ROUTE).as_deref() == Ok("desktop");
@@ -196,23 +241,29 @@ fn resolve(args: &[String], bot: bool) -> Result<u8> {
                 .iter()
                 .map(|(_, r)| r[5..].split('/').next().unwrap()),
         )?;
-        if selected == "tier-two" {
-            approval_for(Request {
-                reason: &env::var(REASON).unwrap_or_default(),
-                args: child,
-                references: &input.references,
-                files: &input.files,
-                literals: &input.literals,
-            })?;
-        }
         cmd.envs(&input.values);
+        if selected == "tier-two" {
+            approval_for(
+                &mut cmd,
+                Request {
+                    reason: &env::var(REASON).unwrap_or_default(),
+                    args: child,
+                    references: &input.references,
+                    files: &input.files,
+                    literals: &input.literals,
+                },
+                selected,
+            )?;
+        } else {
+            cmd.env(TOKEN, tier::token(selected)?);
+        }
         if bot {
             cmd.env("OP_BIOMETRIC_UNLOCK_ENABLED", "false");
             #[cfg(target_os = "macos")]
             cmd.env("HOME", "/var/empty")
                 .env("XDG_CONFIG_HOME", tier::home()?.join(".config"));
         }
-        cmd.env(TOKEN, tier::token(selected)?).env(INSIDE, "1");
+        cmd.env(INSIDE, "1");
     }
     cmd.args([
         "--",

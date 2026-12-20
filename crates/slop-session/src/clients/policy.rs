@@ -202,7 +202,8 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
     let expected = render(Client::Agy, source).map_err(|_| "invalid agy policy")?;
     let policy: Value = serde_json::from_slice(&expected).map_err(|_| "invalid agy policy")?;
     let denies = agy_home_denies(home)?;
-    let settings = workspace::read(&home.join(AGY_SETTINGS))
+    let root = super::confirm::store_root(home, home.join(".gemini/antigravity-cli"))?;
+    let settings = workspace::read(&root.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .ok_or_else(|| format!("~/{AGY_SETTINGS} is not valid JSON, run slop install"))?;

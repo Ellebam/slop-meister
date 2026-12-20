@@ -102,6 +102,10 @@ Use [peer mail](../assets/skills/plot-session/communicate.md) for agent-to-agent
 | `worker-start`, adoption, `dispatch --inject`, `gate-create`, `gate-resolve` | Do not use. Bypasses Slopmeister delivery and operator gates. |
 | `task-create --deps`, `ask`, `worker-list`, `worker-read`, `worker-release` | Research only. Does not replace Slopmeister launches or cleanup. |
 
+When a worker sends a status report to its saved manager bot, `slop mail send` requests a handoff so the bot wakes. A receipt confirms acceptance only. If the command reports an unknown outcome, check the send request ID with `orchestration request-show` before sending again.
+
+After a Home Chat reset, the same bot can reclaim its stall watch during enrollment or a timer check. The launcher verifies the current Home Chat and bot workspace and keeps the existing workers and nudge times.
+
 Manager bots track their workers with [dispatcher/bot status](../assets/skills/plot-session/dispatcher.md#dispatch-and-report) (showing minutes since progress) and the [stall watch](../assets/skills/plot-session/manage.md#observe-the-group). See [safe status reads](remote-dispatch.md#status-and-operator-input).
 
 ### The bare `orca` command

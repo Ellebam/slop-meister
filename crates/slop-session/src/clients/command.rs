@@ -4,6 +4,34 @@ use serde_json::Value;
 use slop_spine::profile::Resolved;
 use std::{fs, path::Path};
 
+// Keep only the op alias on this PATH entry. A release switch must not move it.
+fn op_path(release: &slop_core::api::release::Digest, binary: &Path) -> Result<String, String> {
+    let dir = workspace::home()?
+        .state()
+        .join(format!("op-{}", release.as_str()));
+    let path = dir
+        .to_str()
+        .filter(|s| !s.contains(':'))
+        .ok_or("invalid op path")?;
+    crate::launch::pin::ensure(&dir)?;
+    let link = dir.join("op");
+    if let Err(e) = std::os::unix::fs::symlink(binary, &link)
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err("cannot pin op".into());
+    }
+    if fs::read_link(&link).ok().as_deref() != Some(binary)
+        || fs::read_dir(&dir)
+            .map_err(|_| "cannot inspect op path")?
+            .take(2)
+            .count()
+            != 1
+    {
+        return Err("unsafe pinned op directory".into());
+    }
+    Ok(quote(path))
+}
+
 pub(crate) fn script(
     o: &Options,
     policy: Policy,
@@ -21,10 +49,9 @@ pub(crate) fn script(
     let release = slop_core::api::release::Digest::try_from(
         s["release"].as_str().ok_or("missing release")?.to_owned(),
     )?;
-    let slop = workspace::home()?
-        .release(&release)
-        .to_string_lossy()
-        .into_owned();
+    let binary = workspace::home()?.release(&release);
+    let op = op_path(&release, &binary)?;
+    let slop = binary.to_string_lossy().into_owned();
     let client = client.to_string_lossy().into_owned();
     let mut argv = vec![client.clone()];
     let route = if o.user_wait() && s["unattended"] != true {
@@ -236,6 +263,6 @@ pub(crate) fn script(
     let slop = quote(&slop);
     let notice = quote(super::NOTICE);
     Ok(format!(
-        "#!/bin/sh\ncd {ws} || exit 1\n{vault}\nnotice=''\nPLOT_SESSION_STATE_DIR={records} {slop} __inbox || notice={notice}\ntext=$(cat {file}) || exit 1\nexec env SLOPMEISTER_SESSION_WORKSPACE={ws} TMPDIR={scratch} {command} {prompt} \"$text$notice\"\n"
+        "#!/bin/sh\ncd {ws} || exit 1\n{vault}\nnotice=''\nPLOT_SESSION_STATE_DIR={records} {slop} __inbox || notice={notice}\ntext=$(cat {file}) || exit 1\nexec env PATH={op}:\"$PATH\" SLOPMEISTER_SESSION_WORKSPACE={ws} TMPDIR={scratch} {command} {prompt} \"$text$notice\"\n"
     ))
 }

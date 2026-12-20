@@ -89,7 +89,7 @@ fn first(path: &Path, kind: &str) -> Option<Value> {
 
 fn agy(home: &Path, ws: &Path, after: u64, text: &str) -> Option<Vec<(String, String)>> {
     use rusqlite::{Connection, OpenFlags};
-    let root = home.join(".gemini/antigravity-cli");
+    let root = super::confirm::store_root(home, home.join(".gemini/antigravity-cli")).ok()?;
     let file = root.join("conversation_summaries.db");
     if file.canonicalize().ok()? != file || !file.is_file() {
         return None;

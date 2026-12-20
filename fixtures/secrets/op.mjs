@@ -1,4 +1,5 @@
 // Exercise the installed alias against a private provider and approval recorder.
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -21,6 +22,7 @@ const server = createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
     questions.push(JSON.parse(body))
+    if (receipt === 'lost') return res.destroy()
     res.end(JSON.stringify({ accepted: receipt }))
   } else {
     reads.push(req.headers.authorization === 'Bearer inert')
@@ -30,11 +32,15 @@ const server = createServer(async (req, res) => {
 
 function setup() {
   const put = (name, data, mode = 0o600) => writeFileSync(home + '/' + name, data, { mode })
-  for (const dir of ['bin','real','.config/slop','.config/slopmeister/op']) {
+  for (const dir of ['bin','real','.local/bin','work/.claude','.local/state/slop/launch','.config/slop','.config/slopmeister/op']) {
     mkdirSync(home + '/' + dir, { recursive: true, mode: 0o700 })
   }
   symlinkSync(process.argv[2], cli)
   put('real/op', '#!/bin/sh\n' + String.raw`set -eu
+if test -f "$HOME/offline"; then
+  test "$OP_BIOMETRIC_UNLOCK_ENABLED" = true
+  if printenv OP_SERVICE_ACCOUNT_TOKEN OP_SESSION OP_SESSION_demo | grep -q .; then exit 96; fi
+fi
 touch "$HOME/call"
 test "$TMPDIR" = "$XDG_RUNTIME_DIR"
 if test "$1" = item; then
@@ -80,12 +86,12 @@ async function exercise(args, code = 1, called = false, accepted = true) {
   if (called && args.includes('metadata')) assert.equal(JSON.parse(stdout)[0].title,'Entry')
   if (args[0] !== 'tier-two') return assert.equal(questions.length, 0)
   assert.equal(questions.length, 1)
-  assert.deepEqual(reads, accepted ? [true] : [])
+  assert.deepEqual(reads, accepted === true ? [true] : [])
   const [question] = questions
   assert.equal(question.id.length,32)
   assert.match(question.message,/Verify access/)
   assert.ok(!JSON.stringify(question).includes('hidden-marker'))
-  const key = JSON.stringify(args)
+  const key = JSON.stringify([env.SLOPMEISTER_SESSION_WORKSPACE,args])
   if (messages.has(key)) assert.equal(messages.get(key),question.message)
   messages.set(key,question.message)
 }
@@ -106,6 +112,55 @@ try {
   await exercise([...outer,'metadata','--vault','First','--search','entry'],0,true)
   await exercise([...outer,...request])
   await exercise([...outer,...request],1,false,false)
+  const workspace = home+'/work'
+  env.SLOPMEISTER_SESSION_WORKSPACE = workspace
+  delete env.SLOPMEISTER_PHONE_SESSION
+  writeFileSync(workspace+'/.claude/access-settings.json', '{"permissions":{"deny":["Bash(blocked)"]}}',{mode:0o600})
+  const file = home+'/.local/state/slop/launch/'+createHash('sha256').update(workspace).digest('hex')+'.json'
+  const identity = state => writeFileSync(file, JSON.stringify({
+    version:1,state,workspace,task:'work',tool:'claude',session_id:'00000000-0000-4000-8000-000000000001'
+  }),{mode:0o600})
+  identity('confirmed')
+  writeFileSync(home+'/.local/bin/op','#!/bin/sh\nexit 88\n',{mode:0o700})
+  mkdirSync(home+'/alias')
+  symlinkSync(home+'/.local/bin/op',home+'/alias/op')
+  mkdirSync(home+'/old')
+  writeFileSync(home+'/old/op','#!/bin/sh\n# from slopmeister.session.secret_run import main\nexit 89\n',{mode:0o700})
+  mkdirSync(home+'/bash')
+  writeFileSync(home+'/bash/op','#!/bin/bash\n# exec "$python" -P -s -m slopmeister.session.secret_run "$@"\nexit 90\n',{mode:0o700})
+  env.PATH = home+'/bin:'+home+'/alias:'+home+'/.local/bin:'+home+'/old:'+home+'/bash:'+home+'/real:/usr/bin:/bin'
+  await exercise(['run','--env-file=one','--','true'],0,true)
+  await exercise([...outer,...request],23,true)
+  await exercise([...outer,...request])
+  await exercise([...outer,...request],1,false,false)
+  await exercise([...outer,...request],1,false,'lost')
+  for (const key of ['OP_SESSION','OP_SESSION_demo','OP_BIOMETRIC_UNLOCK_ENABLED']) {
+    writeFileSync(home+'/bad',key+'=inert\n')
+    await exercise(['run','--env-file=bad','--','true'])
+  }
+  await new Promise(resolve => server.close(resolve))
+  writeFileSync(home+'/offline','')
+  Object.assign(env,{OP_SERVICE_ACCOUNT_TOKEN:'inert', OP_SESSION:'inert', OP_SESSION_demo:'inert', OP_BIOMETRIC_UNLOCK_ENABLED:'false'})
+  const offline = async (args, code, called) => {
+    rmSync(home+'/call',{force:true})
+    const result = await run(cli,args,{env,cwd:home,timeout:10000}).catch(e=>e)
+    assert.equal(result.code ?? 0,code)
+    assert.equal(existsSync(home+'/call'),called)
+    assert.equal(result.stderr.includes('1Password app'),called)
+    assert.ok(!(result.stdout+result.stderr).includes('hidden-marker'))
+  }
+  identity('pending')
+  await offline([...outer,...request],1,false)
+  identity('confirmed')
+  await offline(request,1,false)
+  await offline([...outer,'run','--env-file=two','--','blocked'],1,false)
+  await offline([...outer,...request],23,true)
+  await offline([...outer,'metadata','--vault','First','--search','entry'],0,true)
+  delete env.SLOPMEISTER_SESSION_WORKSPACE
+  env.SLOPMEISTER_PHONE_SESSION = '1'
+  await offline([...outer,...request],1,false)
+  writeFileSync(home+'/.config/slop/config.toml','[features]\nonepassword=true\nhome_assistant=false\n')
+  await offline([...outer,...request],78,false)
 } finally {
   server.close()
   rmSync(home,{recursive:true})

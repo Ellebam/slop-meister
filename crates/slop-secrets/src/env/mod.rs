@@ -4,6 +4,8 @@ use std::{collections::BTreeMap, env, fs, sync::LazyLock};
 
 const RESERVED: &[&str] = &[
     "OP_SERVICE_ACCOUNT_TOKEN",
+    "OP_SESSION",
+    "OP_BIOMETRIC_UNLOCK_ENABLED",
     "OP_RUN_NO_MASKING",
     "OP_CONNECT_HOST",
     "OP_CONNECT_TOKEN",
@@ -178,7 +180,9 @@ pub(crate) fn collect(files: Vec<String>) -> Result<Inputs> {
         if !NAME.is_match(k)
             || RESERVED.contains(&k.as_str())
             || BLOCKED.iter().any(|b| k.eq_ignore_ascii_case(b))
-            || ["LD_", "DYLD_", "PYTHON"].iter().any(|b| k.starts_with(b))
+            || ["LD_", "DYLD_", "PYTHON", "OP_SESSION_"]
+                .iter()
+                .any(|b| k.starts_with(b))
         {
             return Err("name can alter execution or is reserved by op");
         }

@@ -4,7 +4,10 @@ use super::{
     reminder, valid,
 };
 use crate::{
-    launch::{pin::Pin, watch::owner},
+    launch::{
+        pin::Pin,
+        watch::{owner, rebind},
+    },
     workspace::{hash, private},
 };
 use clap::ArgMatches;
@@ -90,6 +93,9 @@ pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
     let config = directory.join("roster.json");
     let old = load(&config)?.unwrap_or_default();
     let same = old["owner"] == bot;
+    if !same && !old.is_null() {
+        rebind(&old["owner"], &bot)?;
+    }
     let rows = old["workers"].as_array();
     let mut items = vec![];
     for group in m.get_occurrences::<String>("member").into_iter().flatten() {
@@ -114,10 +120,9 @@ pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
             nudged: stamp,
             since: now(),
         };
-        if same
-            && let Some(s) = rows
-                .and_then(|a| a.iter().find(|r| item.matches(r)))
-                .and_then(|r| r["since"].as_u64())
+        if let Some(s) = rows
+            .and_then(|a| a.iter().find(|r| item.matches(r)))
+            .and_then(|r| r["since"].as_u64())
         {
             item.since = s
         }
@@ -150,6 +155,32 @@ fn lease(directory: &Path, bot: &Value) -> Result<PathBuf, String> {
     Ok(directory.join(format!("timer-{id}")))
 }
 
+fn current_roster(directory: &Path) -> Result<Option<Value>, String> {
+    let path = directory.join("roster.json");
+    let Some(mut roster) = load(&path)? else {
+        return Ok(None);
+    };
+    if let Ok(chat) = env::var("ORCA_AGENT_SESSION_ID")
+        && roster["owner"]["handle"] != chat
+    {
+        let _guard = Lock::acquire(&directory.join("control")).map_err(|_| "watch busy")?;
+        if load(&path)?.as_ref() != Some(&roster) {
+            return Err("watch roster changed".into());
+        }
+        workers(&roster)?;
+        let mut next = roster["owner"].clone();
+        if !next.is_object() {
+            return Err("invalid watch owner".into());
+        }
+        next["handle"] = chat.into();
+        rebind(&roster["owner"], &next)?;
+        // Outstanding reminders target the bot and survive a chat reset.
+        roster["owner"] = next;
+        save(&path, &roster)?;
+    }
+    Ok(Some(roster))
+}
+
 pub(crate) fn ensure() -> Result<Value, String> {
     let directory = dir()?;
     if directory
@@ -159,7 +190,7 @@ pub(crate) fn ensure() -> Result<Value, String> {
         return Ok(json!({"watch":"idle","active":0}));
     }
     private(&directory)?;
-    let Some(config) = load(&directory.join("roster.json"))? else {
+    let Some(config) = current_roster(&directory)? else {
         return Ok(json!({"watch":"idle","active":0}));
     };
     let items = workers(&config)?;
@@ -462,7 +493,7 @@ pub(super) fn timer() -> Result<Value, String> {
     let directory = dir()?;
     private(&directory)?;
     let path = directory.join("roster.json");
-    let initial = load(&path)?.ok_or("no watch roster")?;
+    let initial = current_roster(&directory)?.ok_or("no watch roster")?;
     let bot = &initial["owner"];
     let file = lease(&directory, bot)?;
     if bot["workspace"] != json!(directory.parent().unwrap().parent().unwrap())

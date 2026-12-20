@@ -122,13 +122,10 @@ pub(crate) fn start(args: &[&str], restore: bool) -> Result<serde_json::Value, S
     } else {
         let wanted = required(&home)?;
         if !wanted.is_empty() {
-            let wrapper = home.join(".local/bin/op");
-            if !wrapper.is_file() {
-                return Err("missing installed Slopmeister op".into());
-            }
-            cmd = Command::new(wrapper);
-            cmd.args(["run", "--"])
-                .arg(env::current_exe().map_err(|_| "cannot locate slop")?)
+            let slop = env::current_exe().map_err(|_| "cannot locate slop")?;
+            cmd = Command::new(&slop);
+            cmd.args(["op", "run", "--"])
+                .arg(slop)
                 .args(["opencode", "start", "--restore", "--"])
                 .args(args);
             let mut other = References::new();

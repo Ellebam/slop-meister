@@ -11,15 +11,15 @@ Provision the existing private store through the operator's approved secret-mana
 - Keep `tier-one.token` and `tier-two.token` separate. List each permitted vault by name and ID under `tier-one` or `tier-two` in `tiers.json`.
 - For the existing managed Home Assistant service, `home-assistant.json` holds the private HTTPS `ask_url`, `answer_url` and separate answer `token`. Never use a Home Assistant login token. Follow the [approval guide](../host/approval.md).
 
-Enable `onepassword` under `[features]` in the private configuration. Check `slop doctor` before using the route. Stop on missing enrollment or invalid access. Token creation and rotation require separate authorization.
+Enable `onepassword` and `home_assistant` under `[features]` in the private configuration. For fallback, check that the 1Password app and CLI are integrated on the workstation. Check `slop doctor` before using the route. Stop on missing enrollment or invalid access. Token creation and rotation require separate authorization.
 
 ## Prove the route
 
 Use one throwaway item per tier, an env file naming each and a command that prints a marker only when its variable is set. With operator authorization, use fresh launched sessions of your configured tools on each workstation to verify these results. Static tests use stand-ins and do not access a real account or service.
 
-1. A tier-one `op run` prints the marker with `<concealed by 1Password>` and no phone prompt, and `${OP_SERVICE_ACCOUNT_TOKEN:-absent}` in the command prints `absent`.
-2. A plain tier-two `op run` exits 1 and names `op tier-two`. Under `op tier-two` the tool asks for the operator's word, then the phone shows the references, the command, the reason, the host and the session. Check Approve, Deny, the ten-minute expiry and a second press.
-3. With the Home Assistant route unavailable to the test session, operator-ordered `op desktop -- op run ...` resolves both items through the desktop app. Do not stop a live service for this check.
+1. Check that `command -v op` names the workspace's pinned link. A tier-one `op run` needs no phone prompt. Check the variable is resolved and `OP_SERVICE_ACCOUNT_TOKEN` is absent before printing a fixed success marker. Never print either value.
+2. A plain tier-two `op run` exits 1. Under `op tier-two` the phone shows the references, the command, the reason, the host and the session. Check Approve, Deny, the ten-minute expiry and a second press.
+3. In an isolated session with the approval endpoint unreachable before submission, check that the same tier-two command requests desktop access. A denial or a lost receipt must stop the command. Do not stop a live service for this check. Test the separate `op desktop` route only on operator order.
 4. A device service call with the route's credential is refused.
 5. The value-printing forms are refused in both spellings.
 

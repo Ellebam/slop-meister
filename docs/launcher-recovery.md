@@ -1,6 +1,10 @@
 # Launcher recovery
 
-Save a nonempty handoff in the workspace. `--abandon --handoff <absolute-notes>` checks ownership, stops the worker and descendants child-first, verifies exit and [releases the open issue](issue-claims.md) if managed. Workspace, branch, notes and companions stay. For a directory use `task plot-session -- <plot> <name> --directory --abandon --handoff <absolute-notes>`. Add `--host <alias>` with a handoff on that host for remote stops. Inspect before retrying. Each claim-free abandon acts on the current worker.
+For an unconfirmed managed worker, run the original launch from the same manager with `--managed-by bot:<name> --confirm` and no kickoff. Keep `--host` and `--directory` if used. Omit `--tool` to reuse the saved client. The launcher checks the existing terminal, kickoff and transcript again. A verified replacement Home Chat for that bot can recover the watch. Repeating confirmation keeps a single worker and does not open a terminal.
+
+If the worker cannot confirm, the local manager can use `--managed-by bot:<name> --abandon --handoff <absolute-notes>`. Keep the handoff and original client for a later `--redispatch`. A different manager or a conflicting tool cannot take over. Remote abandonment is unavailable.
+
+Save a nonempty handoff in the workspace. `--abandon --handoff <absolute-notes>` checks ownership, stops the worker and descendants child-first, verifies exit and [releases the open issue](issue-claims.md) if managed. Workspace, branch, notes and companions stay. For a directory use `task plot-session -- <plot> <name> --directory --abandon --handoff <absolute-notes>`. Inspect before retrying. Each claim-free abandon acts on the current worker.
 
 ## Switch the worker build
 

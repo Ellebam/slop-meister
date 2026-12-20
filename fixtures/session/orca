@@ -29,6 +29,9 @@ case "$1 $2" in
         result='{"deliveryId":"delivery_demo","messages":[{"id":"msg_two","body":"response","from_handle":"term_demo","extra":1}]}' ;;
     *)
         case " $* " in
+            *" dropped "*) echo '{"ok":true,"result":{"messageId":"msg_demo","delivered":false,"requestId":"req_drop"}}'; exit 0 ;;
+            *" wrong-target "*) echo '{"ok":true,"result":{"message":{"id":"msg_demo","to":"bot:Other"},"requestId":"req_wrong"}}'; exit 0 ;;
+            *" rejected "*) echo '{"ok":false,"error":{"data":{"committed":false}},"result":{"messageId":"msg_demo"}}'; exit 1 ;;
             *" uncertain "*) echo '{"ok":false,"error":{"data":{"requestId":"req_maybe","committed":true}}}'; exit 1 ;;
         esac
         result='{"messageId":"msg_demo","requestId":"req_demo"}' ;;

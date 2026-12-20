@@ -67,7 +67,6 @@ fn private_group(gid: u32) -> Option<bool> {
 }
 
 pub(super) fn root(home: &Path, tool: &str, policy: &super::Policy) -> Result<PathBuf, String> {
-    use std::os::unix::fs::MetadataExt;
     if !matches!(tool, "codex" | "claude") {
         return Ok(home.to_owned());
     }
@@ -84,20 +83,33 @@ pub(super) fn root(home: &Path, tool: &str, policy: &super::Policy) -> Result<Pa
             .unwrap_or_else(|| home.join(".claude"))
             .join("projects")
     };
+    let path = store_root(home, root)?;
+    transcripts(&path, u64::MAX)?;
+    Ok(path)
+}
+
+// Only the store itself may be a link. Never accept a linked ancestor or a chain.
+pub(super) fn store_root(home: &Path, root: PathBuf) -> Result<PathBuf, String> {
+    use std::os::unix::fs::MetadataExt;
     let error = "unsafe transcript directory";
-    if !root.is_absolute() || root.parent().unwrap().ancestors().any(Path::is_symlink) {
+    let parent = root.parent().ok_or(error)?;
+    if !root.is_absolute() || parent.ancestors().any(Path::is_symlink) {
         return Err(error.into());
     }
-    if root
-        .symlink_metadata()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    {
-        return Ok(root);
-    }
-    let path = root.canonicalize().map_err(|_| error)?;
-    let meta = path.metadata().map_err(|_| error)?;
-    if (tool != "claude" && path != root)
-        || !meta.is_dir()
+    let path = match root.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(root),
+        Ok(m) if m.is_symlink() && m.uid() == rustix::process::getuid().as_raw() => {
+            let target = parent.join(root.read_link().map_err(|_| error)?);
+            if target.ancestors().any(Path::is_symlink) {
+                return Err(error.into());
+            }
+            target.canonicalize().map_err(|_| error)?
+        }
+        Ok(m) if m.is_dir() => root.clone(),
+        _ => return Err(error.into()),
+    };
+    let meta = path.symlink_metadata().map_err(|_| error)?;
+    if !meta.is_dir()
         || meta.uid() != rustix::process::getuid().as_raw()
         || meta.mode() & 0o002 != 0
         || meta.mode() & 0o020 != 0
@@ -106,7 +118,6 @@ pub(super) fn root(home: &Path, tool: &str, policy: &super::Policy) -> Result<Pa
     {
         return Err(error.into());
     }
-    transcripts(&path, u64::MAX)?;
     Ok(path)
 }
 
@@ -274,4 +285,19 @@ pub(super) fn wait(
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+#[test]
+fn store_link_cannot_chain_or_target_a_publicly_writable_directory() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let root = dir.join("projects");
+    let store = dir.join("store");
+    fs::create_dir(&store).unwrap();
+    symlink("store", &root).unwrap();
+    symlink("projects", dir.join("extra")).unwrap();
+    assert!(store_root(&dir, dir.join("extra")).is_err());
+    fs::set_permissions(store, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(store_root(&dir, root).is_err());
 }
