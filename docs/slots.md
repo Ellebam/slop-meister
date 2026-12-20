@@ -26,6 +26,12 @@ Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them nea
 Each repository plot declares its resources in `[slots]` inside plot.toml. A plot without a repository has no slots table. A repository without resources declares only `none = true`.
 
 ```toml
+[target.readiness]
+tools = ["node@24", "npm", "./bin/check"]
+files = [".env.local"]
+logins = ["gh"]
+listeners = ["PG_PORT"]
+
 [slots]
 max = 3
 compose = "docker/compose.yml"
@@ -57,7 +63,8 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 2. Bind each port without address reuse on IPv4 and, where available, IPv6. Hold both binds until the claim. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
 3. Check the Compose manifest and project, then claim the private slot directory by atomic creation. A competing claim stops allocation.
 4. Save the allocation as sorted `KEY=value` lines in `.slot.env` under the slot directory and in the prepared worktree. Never source it. Compose reads the private copy through `--env-file`.
-5. Mark preparation pending in `$SLOT_DATA/prepared.json`. Start the declared Compose project and wait for readiness. Run the declared setup command with the slot environment and a 900-second limit. Mark preparation complete only after success, before opening the worker.
+5. Mark preparation pending in `$SLOT_DATA/prepared.json`. Start the declared Compose project and wait for readiness. Run the declared setup command with the slot environment and a 900-second limit. Mark preparation complete only after success.
+6. Verify the worktree, allocation, services and declared outputs before opening the worker.
 
 ### Recover interrupted setup
 
@@ -68,6 +75,19 @@ If Compose or setup fails, the worker stays closed. Keep the worktree and slot. 
 Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports, Compose path or setup arguments before retrying. Raising `max` does not invalidate the allocation.
 
 Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `slop slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `slop slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
+
+## Worker readiness
+
+Each plot can list what it needs in the optional `[target.readiness]` table. Use up to 32 unique entries per list. Leave out unused lists.
+
+- `tools` names programs on PATH. Use `gnu-tar` for GNU tar, or pin a numeric version prefix for node, npm, python3, rustc or cargo. Prefix setup-built executables with `./`.
+- `files` names nonempty readable setup outputs relative to the workspace. Files and local executables must be regular files without symlinks. The check never reads their contents.
+- `logins` accepts gh and glab. The launcher checks service login status without printing command output. Worker client identity is separate.
+- `listeners` lists keys in `slots.ports` that must accept a loopback connection after setup. Include the database port. Omit ports reserved for later use. Give the database a Compose health check. Every declared service must be running and healthy if monitored, or have exited successfully.
+
+Fresh `--preflight` checks host inputs without allocation. Launch checks those inputs again and verifies the prepared workspace. For a completed slot, redispatch checks the outputs before stopping the worker and never repeats setup. For interrupted setup, `--redispatch --preflight` reports pending preparation without running it. Actual redispatch retries pending preparation and checks the outputs before opening the worker. The result gives `readiness_ms` excluding setup and client startup. Probes share five seconds, with at most two seconds and 64 KiB per command stream and 100 ms per connection.
+
+On a managed launch, the command reports the manager, host, worker, failed check, fix and elapsed check time. If setup ran but left an output missing or unsafe, escalate the setup or checklist defect to the operator. When setup was already complete, check the local file first. Inspect any retained worktree, slot and claim before recovery. After repairing a prepared workspace, check the same launch with `--redispatch --preflight`. Release resources only through the ordered slot procedure.
 
 ## Check allocations
 

@@ -104,14 +104,18 @@ pub(super) fn run(
         Some(r) => repository::roots(r)?,
         None => workspace::ROOTS.into_iter().map(String::from).collect(),
     };
+    let mut readiness = slots::Readiness::default();
     let prior = if reuse {
-        if let Some(repo) = &repo {
-            repository::registered(repo, &ws, &o.name)?;
-        }
-        if ws.canonicalize().ok().as_deref() != Some(&ws) {
-            return Err("missing or unsafe workspace".into());
-        }
-        let prior = workspace::verify(&ws)?;
+        let prior = readiness.check(|_| {
+            if let Some(repo) = &repo {
+                repository::registered(repo, &ws, &o.name)
+                    .map_err(|e| format!("{e}. Check git worktree list."))?;
+            }
+            if ws.canonicalize().ok().as_deref() != Some(&ws) {
+                return Err("missing or unsafe workspace. Check the saved workspace path.".into());
+            }
+            workspace::verify(&ws).map_err(|e| format!("{e}. Check the saved workspace files."))
+        })?;
         if !o.has("upgrade")
             && let Some(release) = prior.get("release")
         {
@@ -195,6 +199,11 @@ pub(super) fn run(
     } else {
         Some(watch::owner(manager)?)
     };
+    if !manager.is_empty() {
+        let host = slop_core::api::hosts::own(&paths.config().join("host"))
+            .unwrap_or_else(|_| "local".into());
+        readiness.context = format!("manager={manager} host={host} worker={} ", o.name);
+    }
     let unattended = super::input::mode(o, prior.as_ref())?;
     let mut state = json!({"version":3,"worktree":ws,"task":o.name,"plot":o.plot,"directory":directory,
         "run":if dispatcher.is_some(){"dispatcher"}else if proof.is_some(){"proof"}else{"worker"},"environment":"local","release":pin.release,
@@ -204,20 +213,39 @@ pub(super) fn run(
         "unattended":unattended,"native":o.native,
         "proof_owner":proof,"repository_add":!directory && proof.is_none(),"manager_run":manager,"tool":o.tool(),
         "weekly_update":o.has("weekly-update"),"weekly_housekeeping":o.has("weekly-housekeeping"),"allocation":null});
-    let gate = if state["shipping"] == "allow"
-        && dispatcher.is_none()
-        && prior.as_ref().is_none_or(|p| p["spine_digest"].is_null())
-    {
-        Some(slop_spine::gate::required(&settings)?.1)
-    } else {
-        None
-    };
+    let gate = readiness.check(|deadline| {
+        if launching {
+            slots::host(
+                &plot,
+                o.slot || prior.as_ref().is_some_and(|p| !p["allocation"].is_null()),
+                deadline,
+            )?;
+        }
+        if state["shipping"] == "allow"
+            && dispatcher.is_none()
+            && (launching || prior.as_ref().is_none_or(|p| p["spine_digest"].is_null()))
+        {
+            Ok(Some(slop_spine::gate::required(&settings)?.1))
+        } else {
+            Ok(None)
+        }
+    })?;
     if let Some(mut saved) = prior {
+        if saved["grants"] != state["grants"] {
+            let previous = saved["grants"].as_array().ok_or("invalid saved grants")?;
+            let reason = if previous.len() < grants.len()
+                && std::env::var_os("SLOPMEISTER_VAULT").is_some()
+            {
+                "SLOPMEISTER_VAULT adds a vault grant absent at launch. Retry with SLOPMEISTER_VAULT unset."
+            } else {
+                "Saved grants differ from this launch. Restore the original HOME and SLOPMEISTER_VAULT settings."
+            };
+            return Err(readiness.error(reason));
+        }
         for field in [
             "worktree",
             "plot",
             "directory",
-            "grants",
             "commit",
             "shipping",
             "service_actions",
@@ -268,9 +296,39 @@ pub(super) fn run(
             &home,
         )?)
     };
+    let redispatch_slot = o.has("redispatch") && state["allocation"] == ".slot.env";
+    let check_outputs = |ready: &mut slots::Readiness, allocated: bool, prepared: bool| {
+        ready.check(|deadline| {
+            let slot = if allocated {
+                let repo = repo.as_deref().ok_or("missing slot checkout")?;
+                let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"))
+                    .map_err(|e| format!(".slot.env {e}. Inspect slot status before recovery."))?;
+                // Only interrupted setup can still produce missing outputs on redispatch.
+                if !prepared && redispatch_slot && slot.pending(repo, &ws, o, &plot)?.is_some() {
+                    if o.has("preflight") {
+                        return Err("slot preparation pending. Fix setup and retry redispatch without --preflight.".into());
+                    }
+                    return Ok(true);
+                }
+                Some(slot)
+            } else {
+                None
+            };
+            if launching {
+                slots::outputs(&plot, &ws, slot.as_ref(), allocated && prepared, deadline)?;
+            }
+            Ok(false)
+        })
+    };
+    let pending = reuse
+        && check_outputs(
+            &mut readiness,
+            o.slot || !state["allocation"].is_null(),
+            false,
+        )?;
     if o.has("preflight") {
         return Ok(
-            json!({"preflight":true,"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
+            json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
         );
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
@@ -289,13 +347,6 @@ pub(super) fn run(
             "resource plot needs slot up {} {} with the same repository, options and kickoff",
             o.plot, o.name
         ));
-    }
-    if reuse && (o.slot || !state["allocation"].is_null()) {
-        let repo = repo.as_deref().ok_or("missing slot checkout")?;
-        let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"))?;
-        if o.has("redispatch") && state["allocation"] == ".slot.env" {
-            slot.pending(repo, &ws, o, &plot)?;
-        }
     }
     let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("abandon") {
@@ -333,8 +384,12 @@ pub(super) fn run(
             previous = Some(workspace::pinned(&old)?);
         }
         super::recovery::stop(o, &ws, &home)?;
-        if state["allocation"] == ".slot.env" {
-            slots::recover(repo.as_deref(), &ws, o, &plot)?;
+        if redispatch_slot {
+            slots::recover(repo.as_deref(), &ws, o, &plot, pending).map_err(|e| {
+                readiness.error(format!(
+                    "slot recovery failed. {e}. Inspect the allocated slot before retrying."
+                ))
+            })?;
         }
         if upgrade {
             workspace::reload(&ws, &state, &delivery)?;
@@ -349,7 +404,8 @@ pub(super) fn run(
             &o.name,
             o.get("slot"),
             &plot,
-        )?;
+        )
+        .map_err(|e| readiness.error(format!("slot reservation {e}. Inspect slot status.")))?;
         state["allocation"] = json!(".slot.env");
         Some(slot)
     } else {
@@ -395,9 +451,18 @@ pub(super) fn run(
         delivery.attach(&ws, &mut state, companion)?;
     }
     if let Some(slot) = allocation {
-        slot.prepare(&ws, &plot["slots"])?;
+        slot.prepare(&ws, &plot["slots"]).map_err(|e| {
+            readiness.error(format!(
+                "slot preparation {e}. Inspect the allocated slot before recovery."
+            ))
+        })?;
     }
-    workspace::verify(&ws)?;
+    readiness.check(|_| {
+        workspace::verify(&ws).map_err(|e| format!("{e}. Inspect the saved workspace files."))
+    })?;
+    if (!reuse || pending) && launching {
+        check_outputs(&mut readiness, !state["allocation"].is_null(), true)?;
+    }
     let trust_root = match repo.as_deref() {
         Some(repo) => repo,
         None if dispatcher.is_none() && o.tool() == "claude" => {
@@ -467,5 +532,6 @@ pub(super) fn run(
                 .ok_or("missing worker session")?,
         )?;
     }
+    result["readiness_ms"] = json!(readiness.ms());
     Ok(result)
 }

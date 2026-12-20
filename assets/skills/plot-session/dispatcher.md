@@ -8,6 +8,8 @@ Before starting a ticket, perform the existing-work search in [Sow](../sow/SKILL
 
 For a fresh repository worker, run `slop plots show --slots <plot>`. If it declares resources and `<repo>` holds its compose file, use `slop slot up <repo> <plot> <name> [launcher args] < kickoff.md`. If it declares none, or `<repo>` lacks that compose file, use `slop launch <repo> <plot> <name> [launcher args] < kickoff.md`. Resolve the repository from the owning source or declared default. Keep tool, model, issue association and native arguments. Remote forms need `--host <alias>` before `--`. Failed lookup stops launch. Directory and redispatch forms remain unchanged.
 
+On a readiness failure, stop and give the manager the item and fix. In your own notes record one line with plot, item, host, worker and ms. Escalate a second worker or host with that item, or any plot setup, Slop or vault cause, to the operator with a proposed Slop or vault fix. Inspect partial state before recovery.
+
 For a slot-required refusal, run its printed retry on the same host. Re-add `--host <alias>` for a remote retry. Preserve name and kickoff source, piping stdin again. Restore original native arguments after `--` when instructed, because their values are not printed. No worktree or worker was created. No cleanup or replacement name is needed. Report allocation residue. Only ordered release uses [the slot ritual](../slot/SKILL.md#the-ritual), from outside the stopped worker.
 
 ## Remove an orphaned workspace

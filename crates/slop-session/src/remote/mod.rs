@@ -15,6 +15,7 @@ use std::{
 };
 
 // A launch refused before any task-state write carries its reason after this prefix.
+const PARTIAL: &str = "uncertain_mutation: ";
 const REFUSED: &str = "launch_refused: ";
 
 const OPTIONS: [&str; 15] = [
@@ -296,22 +297,33 @@ fn exchange(
             crate::claims::ALREADY_CLAIMED
         )),
         // Escaping keeps remote text from driving or spoofing the local terminal.
-        (1, None, Some(reason)) if launch && reason.starts_with(REFUSED) => Err(format!(
-            "remote launch refused: {}",
-            reason[REFUSED.len()..]
-                .chars()
-                .map(|c| match c {
-                    // Control characters drive the terminal, and these format characters reorder or hide text.
-                    '\u{61c}'
-                    | '\u{200b}'..='\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{2069}'
-                    | '\u{feff}' => c.escape_debug().to_string(),
-                    _ if c.is_control() => c.escape_debug().to_string(),
-                    _ => c.to_string(),
-                })
-                .collect::<String>()
-        )),
+        (1, None, Some(reason))
+            if launch && (reason.starts_with(REFUSED) || reason.starts_with(PARTIAL)) =>
+        {
+            Err(format!(
+                "{}{}",
+                if reason.starts_with(PARTIAL) {
+                    ""
+                } else {
+                    "remote launch refused: "
+                },
+                reason
+                    .strip_prefix(REFUSED)
+                    .unwrap_or(reason)
+                    .chars()
+                    .map(|c| match c {
+                        // Control characters drive the terminal, and these format characters reorder or hide text.
+                        '\u{61c}'
+                        | '\u{200b}'..='\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2060}'..='\u{2069}'
+                        | '\u{feff}' => c.escape_debug().to_string(),
+                        _ if c.is_control() => c.escape_debug().to_string(),
+                        _ => c.to_string(),
+                    })
+                    .collect::<String>()
+            ))
+        }
         (
             1,
             None,
