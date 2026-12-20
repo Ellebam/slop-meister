@@ -405,10 +405,9 @@ fn diff_waiver_excludes_mixed_failures_at_the_cap() {
         ),
         ("security_lens", json!("findings")),
         ("acceptance", json!("unverified")),
-        (
-            "scenarios",
-            json!([{"id":"read","status":"fail","reason":"Broken"}]),
-        ),
+        ("status", json!("fail")),
+        ("result", json!("fail")),
+        ("blocker", json!("setup")),
     ] {
         let w = World::new("");
         worker_inbox(&w);
@@ -417,7 +416,10 @@ fn diff_waiver_excludes_mixed_failures_at_the_cap() {
         report["passed"] = false.into();
         report["guide_findings"] =
             json!([{"file":args.last(),"kind":"procedure","scenario":"read","problem":"Order"}]);
-        report[field] = problem;
+        match field {
+            "status" | "result" | "blocker" => report["scenarios"][0][field] = problem,
+            _ => report[field] = problem,
+        }
         reviews::emit(&w, &report);
         let status = ["review", "replace", "--mode", "diff", "--status"];
         w.fails(&args, "failed diff");

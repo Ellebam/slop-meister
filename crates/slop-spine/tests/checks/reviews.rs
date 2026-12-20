@@ -478,20 +478,12 @@ fn diff_gate_refuses_contradictory_or_missing_proof() {
             "findings",
             json!([{"severity":"low","file":"change","title":"Wrong output"}]),
         ),
-        (
-            "scenarios",
-            json!([{"id":"read","status":"fail","reason":"Test failed"}]),
-        ),
-        (
-            "scenarios",
-            json!([{"id":"other","status":"pass","reason":"Different test"}]),
-        ),
+        ("status", json!("fail")),
+        ("id", json!("other")),
+        ("result", json!("fail")),
+        ("blocker", json!("setup")),
         ("security_lens", json!("findings")),
         ("security_must_fix", json!(true)),
-        (
-            "scenarios",
-            json!([{"id":"read","status":"pass","reason":"OK","result":"fail"}]),
-        ),
         ("security_lens", Value::Null),
         ("acceptance", json!("unverified")),
         ("findings", Value::Null),
@@ -500,7 +492,10 @@ fn diff_gate_refuses_contradictory_or_missing_proof() {
         let w = World::new("");
         let args = scratch_diff(&w, "Read change.");
         let mut report = clean_diff();
-        report[field] = value;
+        match field {
+            "status" | "id" | "result" | "blocker" => report["scenarios"][0][field] = value,
+            _ => report[field] = value,
+        }
         emit(&w, &report);
         w.fails(&args, "failed diff review");
         w.fails(DELIVER, "failed diff");
