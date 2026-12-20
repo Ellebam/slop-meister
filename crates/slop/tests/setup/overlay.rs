@@ -211,6 +211,16 @@ fn install_mixed_plots_outside_checkout() {
     t.ok(&["install", "drift"]);
     assert!(t.ok(&["doctor"]).contains("bots: ok"));
 
+    let saved = snapshot(&bot.join(".slop"));
+    put(
+        bot.join("bot.json"),
+        r#"{"id":"sample","name":"Example","agent":"claude","model":"new","skillProjects":[],"updatedAt":1}"#,
+    );
+    assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
+    t.ok(&["install"]);
+    t.ok(&["install", "drift"]);
+    assert!(t.ok(&["doctor"]).contains("bots: ok"));
+    assert_eq!(snapshot(&bot.join(".slop")), saved);
     put(
         t.home.join(".config/slop/config.toml"),
         "[features]\nonepassword=true\n",

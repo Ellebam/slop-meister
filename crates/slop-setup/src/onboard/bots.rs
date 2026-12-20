@@ -200,7 +200,10 @@ pub(super) fn instructions(home: &Path, root: &Path, interactive: bool) -> io::R
             .map(|p| p.get_ref().as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        rows.push(format!("{} on {}: check {} model {}, effort {}. In a new chat verify its job ({}) and plots [{}].",bot.name,bot.host,bot.tool,bot.model,bot.effort.as_deref().unwrap_or("default"),bot.role,plots));
+        rows.push(format!(
+            "{} on {}. To reset to roster defaults, run orca bot set --bot '{}' {}. In a new chat verify its job ({}) and plots [{}].",
+            bot.name, bot.host, bot.name, install::bots::defaults(&bot, true), bot.role, plots
+        ));
     }
     Ok(rows)
 }
