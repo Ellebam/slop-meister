@@ -104,13 +104,14 @@ impl Setup {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        if !input.is_empty() {
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(input.as_bytes())
-                .unwrap();
+        if !input.is_empty()
+            && let Err(e) = child.stdin.take().unwrap().write_all(input.as_bytes())
+        {
+            // An expected refusal can close stdin before reading the request.
+            assert!(
+                !error.is_empty() && e.kind() == std::io::ErrorKind::BrokenPipe,
+                "{cmd:?} {e}"
+            );
         }
         let out = child.wait_with_output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
