@@ -26,9 +26,32 @@ switch (key) {
     break
   case 'terminal create': {
     result = {terminal:{handle}}
+    if (process.env.TEST_TOOL === 'codex') {
+      const file = ws+'/.codex/hooks.json'
+      const {hooks} = JSON.parse(fs.readFileSync(file,'utf8'))
+      const config = fs.readFileSync(codex+'/config.toml','utf8')
+      for (const [event, native] of [['PreToolUse','pre_tool_use'],['PermissionRequest','permission_request']]) {
+        const group = hooks[event][0]
+        group.event_name = native
+        group.hooks[0].async = false
+        const data = JSON.stringify(group,['async','command','event_name','hooks','matcher','timeout','type'])
+        const hash = require('node:crypto').createHash('sha256').update(data).digest('hex')
+        if (!config.includes(`[hooks.state."${file}:${native}:0:0"]\ntrusted_hash = 'sha256:${hash}'`))
+          throw Error('missing hook trust at terminal creation')
+      }
+    }
     fs.writeFileSync(live,'')
     if (process.env.TEST_TOOL) execFileSync(base+'/'+name+'.command',[],{
       env:{...process.env,ORCA_TERMINAL_HANDLE:handle},timeout:15000})
+    if (process.env.TEST_TOOL === 'claude') {
+      const sessionId = fs.readFileSync(base+'/'+name+'.command','utf8').match(/--session-id ([a-f0-9-]+)/)[1]
+      const rows = [
+        {type:'user',sessionId,cwd:ws,message:{content:fs.readFileSync(base+'/'+name+'.md','utf8').trimEnd()}},
+        {type:'assistant',sessionId,cwd:ws,message:{model:process.env.TEST_MODEL || 'fixture-model'}},
+      ]
+      fs.writeFileSync(process.env.CLAUDE_CONFIG_DIR+'/projects/'+sessionId+'.jsonl',rows.map(v=>JSON.stringify(v)+'\n').join(''))
+      break
+    }
     const items = [
       {type:'session_meta',payload:{cwd:ws,id:session}},
       {type:'turn_context',payload:{model:process.env.TEST_MODEL || 'fixture-model'}},

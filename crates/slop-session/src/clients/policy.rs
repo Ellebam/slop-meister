@@ -197,27 +197,49 @@ pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, S
     Ok(config)
 }
 
-const AGY: &str = ".gemini/antigravity-cli/settings.json";
 pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
+    use slop_policy::hooks::{AGY_GUARD, AGY_SETTINGS, agy_home_denies};
     let expected = render(Client::Agy, source).map_err(|_| "invalid agy policy")?;
-    let settings = workspace::read(&home.join(AGY)).map_err(|_| "missing agy guard settings")?;
-    let installed: Value =
-        serde_json::from_slice(&settings).map_err(|_| "invalid agy guard settings")?;
     let policy: Value = serde_json::from_slice(&expected).map_err(|_| "invalid agy policy")?;
-    let hooks: Value = serde_json::from_slice(
-        &workspace::read(&home.join(".gemini/config/hooks.json"))
-            .map_err(|_| "missing agy guard")?,
-    )
-    .map_err(|_| "invalid agy guard")?;
-    let handler = slop_policy::hooks::AGY_GUARD;
-    if installed["useG1Credits"] != false
-        || installed["permissions"]["deny"] != policy["permissions"]["deny"]
-        || hooks["slopmeister-guard"]
-            != json!({"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":handler,"timeout":10}]}]})
+    let denies = agy_home_denies(home)?;
+    let settings = workspace::read(&home.join(AGY_SETTINGS))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .ok_or_else(|| format!("~/{AGY_SETTINGS} is not valid JSON, run slop install"))?;
+    // Install drops a false useG1Credits and adds its own denies, so absent counts as off and extra denies only tighten.
+    if settings
+        .get("useG1Credits")
+        .is_some_and(|value| value != false)
     {
-        return Err("unsafe or stale agy guard settings".into());
+        return Err(format!(
+            "~/{AGY_SETTINGS} lets agy spend paid credits, run slop install"
+        ));
+    }
+    let missing = policy["permissions"]["deny"]
+        .as_array()
+        .ok_or("invalid agy policy")?
+        .iter()
+        .filter(|rule| !rule.as_str().is_some_and(|r| denies.iter().any(|d| d == r)))
+        .count();
+    if missing > 0 {
+        return Err(format!(
+            "~/{AGY_SETTINGS} missing required deny rules ({missing}), run slop install"
+        ));
+    }
+    let stale =
+        "~/.gemini/config/hooks.json lacks the current slopmeister-guard hook, run slop install";
+    let hooks: Value = workspace::read(&home.join(".gemini/config/hooks.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or(stale)?;
+    let handler = AGY_GUARD;
+    if hooks["slopmeister-guard"]
+        != json!({"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":handler,"timeout":10}]}]})
+    {
+        return Err(stale.into());
     }
     const PROBE: &str = "slopmeister-agy-guard-probe";
+    const FAILED: &str = "~/.local/bin/slop hook agy-guard failed its probe, run slop install";
     for (rules, decision) in [
         (json!([]), "allow"),
         (json!([format!("command({PROBE})")]), "deny"),
@@ -226,14 +248,13 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
         cmd.env("SLOPMEISTER_AGY_DENY",rules.to_string()).args(["-c",&format!("printf '%s' '{{\"toolCall\":{{\"args\":{{\"CommandLine\":\"{PROBE}\"}}}}}}' | ( {handler}\n)")]);
         let result =
             slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(10), 65536)
-                .map_err(|_| "agy guard unavailable")?;
-        let answer: Value =
-            serde_json::from_slice(&result.stdout).map_err(|_| "invalid agy guard reply")?;
+                .map_err(|_| FAILED)?;
+        let answer: Value = serde_json::from_slice(&result.stdout).map_err(|_| FAILED)?;
         if result.code != 0
             || answer["decision"] != decision
             || decision == "deny" && !answer["reason"].as_str().is_some_and(|s| s.contains(PROBE))
         {
-            return Err("agy guard did not enforce session rules".into());
+            return Err(FAILED.into());
         }
     }
     Ok(())
@@ -248,6 +269,9 @@ pub(super) fn agy(
     let bytes = render(Client::Agy, source).map_err(|_| "invalid agy policy")?;
     let mut config: Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid agy permissions")?;
+    if config["toolPermission"] != "always-proceed" || config["enableTerminalSandbox"] != false {
+        return Err("wrong agy permission mode".into());
+    }
     config["trustedWorkspaces"] = json!([ws]);
     let grants = s["grants"].as_array().ok_or("missing grants")?;
     for dir in grants {
@@ -264,11 +288,8 @@ pub(super) fn agy(
         home.join(".local/state/slop"),
         home.join(".local/state/slopmeister"),
     ];
-    for path in slop_policy::rules::parse(source)
-        .map_err(|_| "invalid private memory rules")?
-        .private_memory
-        .paths
-    {
+    let rules = slop_policy::rules::parse(source).map_err(|_| "invalid agy policy")?;
+    for path in &rules.private_memory.paths {
         roots.push(
             home.join(
                 path.split('/')
@@ -294,8 +315,15 @@ pub(super) fn agy(
                 .iter()
                 .map(|root| json!(format!("write_file({})", root.display()))),
         );
+    // The guard lifts home terminal-input denies inside bot homes, never session denies. A launched agy session is never a dispatcher, because dispatch supports only Claude and Codex.
+    let terminal = rules
+        .entries()
+        .filter(|(_, rule)| rule.terminal_input)
+        .map(|(prefix, _)| prefix.to_owned())
+        .collect::<Vec<_>>();
     let denies = gates(s)
         .iter()
+        .chain(&terminal)
         .map(|rule| json!(format!("command({rule})")))
         .collect::<Vec<_>>();
     config["permissions"]["deny"]
@@ -354,4 +382,26 @@ fn opencode_agent_rules_keep_global_defaults_denies_under_size_limit() {
             "{key}"
         );
     }
+}
+
+#[test]
+fn agy_workers_keep_terminal_input_denied_in_their_session_rules() {
+    let s = json!({"commit":"allow","shipping":"allow","grants":[]});
+    let (_, denies) = agy(
+        slop_policy::rules::SOURCE,
+        Path::new("/home/example"),
+        Path::new("/work/example"),
+        &s,
+    )
+    .unwrap();
+    let denies: Vec<String> = serde_json::from_str(&denies).unwrap();
+    assert_eq!(
+        denies,
+        [
+            "command(/usr/bin/orca-ide terminal send)",
+            "command(/usr/bin/orca-ide terminal close)",
+            "command(/Applications/Orca.app/Contents/Resources/bin/orca terminal send)",
+            "command(/Applications/Orca.app/Contents/Resources/bin/orca terminal close)",
+        ]
+    );
 }

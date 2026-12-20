@@ -5,6 +5,46 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 #[test]
+fn reuse_checks_client_options_against_the_restored_tool() {
+    let options = |native: &[&str], extra: &[&str]| {
+        let mut flags = BTreeMap::from([("redispatch".into(), vec![])]);
+        for key in extra {
+            flags.insert(
+                (*key).into(),
+                vec!["00000000-0000-4000-8000-000000000001".into()],
+            );
+        }
+        Options {
+            repo: None,
+            plot: "slopmeister".into(),
+            name: "slopmeister-test".into(),
+            slot: false,
+            flags,
+            native: native.iter().map(|s| (*s).into()).collect(),
+        }
+    };
+    let codex_option = options(&["--no-alt-screen"], &[]);
+    // Before restore the saved tool is unknown, so Codex options wait for it.
+    codex_option.validate().unwrap();
+    let restored = recovery::restore(&codex_option, Some(&json!({"tool":"codex"}))).unwrap();
+    assert_eq!(restored.tool(), "codex");
+    // A workspace without a saved tool needs an explicit --tool, never the default.
+    let error = recovery::restore(&options(&[], &[]), Some(&json!({}))).err();
+    assert_eq!(
+        error.as_deref(),
+        Some("workspace has no saved tool, pass --tool")
+    );
+    let mut explicit = codex_option.clone();
+    explicit.flags.insert("tool".into(), vec!["codex".into()]);
+    let restored = recovery::restore(&explicit, Some(&json!({}))).unwrap();
+    assert_eq!(restored.tool(), "codex");
+    let resume = options(&[], &["resume"]);
+    resume.validate().unwrap();
+    assert!(recovery::restore(&resume, Some(&json!({"tool":"codex"}))).is_err());
+    recovery::restore(&resume, Some(&json!({"tool":"claude"}))).unwrap();
+}
+
+#[test]
 fn launch_preflight_and_installed_replay() {
     use std::{
         io::Write,
@@ -66,14 +106,14 @@ fn launch_preflight_and_installed_replay() {
     let file = config.join("models.toml");
     fs::write(
         &file,
-        "[pause.codex]\nreason='weekly limit'\nuntil=2099-01-01T12:00:00+01:00",
+        "[pause.claude]\nreason='weekly limit'\nuntil=2099-01-01T12:00:00+01:00",
     )
     .unwrap();
     run("paused");
     assert!(!ws.exists());
     fs::write(
         file,
-        "[pause.claude]\nreason='quota'\nuntil=2099-01-01T00:00:00Z",
+        "[pause.codex]\nreason='quota'\nuntil=2099-01-01T00:00:00Z",
     )
     .unwrap();
     run("preflight");
@@ -84,6 +124,7 @@ fn launch_preflight_and_installed_replay() {
     assert_eq!(saved["task"], "slopmeister-test");
     assert_eq!(saved["run"], "worker");
     assert_eq!(saved["commit"], "-");
+    assert_eq!(saved["tool"], "claude");
     assert_eq!(fs::read(ws.join("slopmeister-test-NOTES.md")).unwrap(), b"");
     run("verify");
     symlink("/usr/bin/true", bin.join("lsof")).unwrap();
@@ -158,12 +199,14 @@ fn inside_guest() {
     if mode == "paused" {
         let error = result.unwrap_err();
         assert!(
-            error.contains("codex is paused until 2099-01-01T12:00:00+01:00")
+            error.contains("claude is paused until 2099-01-01T12:00:00+01:00")
                 && error.contains("weekly limit"),
             "{error}"
         );
     } else if mode == "preflight" {
-        assert_eq!(result.unwrap()["preflight"], true);
+        let result = result.unwrap();
+        assert_eq!(result["preflight"], true);
+        assert_eq!(result["worker"]["tool"], "claude");
     } else {
         assert!(result.unwrap_err().contains("Orca"));
     }

@@ -1,5 +1,5 @@
 # agy reviewer
 
-On request follow the [review procedure](SKILL.md). Keep agy in sandboxed plan mode with paid credits off. A read-only review cannot prove test execution.
+On request follow the [review procedure](SKILL.md). Keep paid credits off. Guided agy reviews start with full permission unless an explicit ask-first setting selects the plan sandbox. Count a test only with evidence that the reviewer ran it.
 
 For an optional Neon opinion use `slop review run --mode end --direction <worker>-to-agy --candidate <digest> --prompt-file <prompt>`. Verify the frozen digest and head.

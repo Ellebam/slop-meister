@@ -167,7 +167,9 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 manager,
             } = serde_json::from_value(payload.clone()).map_err(|_| BAD)?;
             options.validate().map_err(refused)?;
-            if options.has("host")
+            // Older senders expect Codex when the tool is omitted.
+            if !options.has("tool") && !options.reuse()
+                || options.has("host")
                 || options.slot != (request.op() == Operation::Slots)
                 || options.has("proof-for")
                 || options.has("abandon")

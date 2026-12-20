@@ -71,7 +71,7 @@ fn check_route(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn route(home: &Path, host: &str) -> Result<Command, String> {
+pub(crate) fn route(home: &Path, host: &str) -> Result<Command, String> {
     if !crate::plots::name(host) || host.len() > 32 {
         return Err("invalid host alias".into());
     }
@@ -119,13 +119,7 @@ fn route(home: &Path, host: &str) -> Result<Command, String> {
     for option in OPTIONS {
         cmd.args(["-o", option]);
     }
-    cmd.args([
-        "-o",
-        "ServerAliveCountMax=2",
-        "--",
-        host,
-        ".local/bin/slop remote-stdio",
-    ]);
+    cmd.args(["-o", "ServerAliveCountMax=2", "--", host]);
     Ok(cmd)
 }
 
@@ -216,7 +210,7 @@ pub fn request(
 ) -> Result<Value, String> {
     let home = std::env::var_os("HOME").ok_or("missing HOME")?;
     exchange(
-        &mut route(Path::new(&home), host)?,
+        route(Path::new(&home), host)?.arg(".local/bin/slop remote-stdio"),
         operation,
         payload,
         mutating,
@@ -329,10 +323,27 @@ fn exchange(
 
 pub(crate) mod server;
 
+/// Both hosts then start the same fresh tool, whatever default an older release has.
+fn fix_fresh_tool(options: &mut crate::launch::Options) {
+    if !options.has("tool") && !options.reuse() {
+        let tool = crate::launch::DEFAULT_TOOL.into();
+        options.flags.insert("tool".into(), vec![tool]);
+    }
+}
+
+/// A reuse without --tool runs the workspace's saved tool, which only the remote host knows.
+fn confirms_tool(options: &crate::launch::Options, tool: &Value) -> bool {
+    match options.get("tool") {
+        Some(expected) => tool == expected,
+        None => tool.as_str().is_some_and(crate::launch::supported),
+    }
+}
+
 pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultData {
     use crate::{launch::watch, workspace};
     use slop_core::api::hosts;
     let host = options.flags.remove("host").unwrap().remove(0);
+    fix_fresh_tool(&mut options);
     let mut manager = None;
     let mut owner = None;
     if let Some(run) = options.get("managed-by") {
@@ -367,7 +378,7 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
             .ok_or((1, "uncertain_mutation".into()))?;
         if result["confirmed"] != true
             || result["task"] != options.name
-            || result["tool"] != options.tool()
+            || !confirms_tool(&options, &result["tool"])
         {
             return Err((1, "uncertain_mutation".into()));
         }

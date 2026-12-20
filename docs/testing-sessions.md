@@ -6,7 +6,27 @@ The worker and support each run the [test guide](../assets/skills/test-guide/SKI
 
 ## Run real session QA
 
-Run `task test:live` once with approval and existing Claude and Codex sign-ins. It uses one paid session per tool. Each gets the same notes app in a disposable worktree with a synthetic home and a stopped local board. The opening must explain the local or synced choice, recommend one option, identify the locked device and leave a plan with three proof routes and a live check. Product edits fail the test. Stop if either client needs a fresh login.
+With approval run `task test:live` once on the Mac and once on the Linux workstation from the same clean commit. Each run uses one paid session each for Claude, Codex and agy. Stop if a client needs a fresh login. Each gets the same notes app in a disposable worktree with a stopped local board. Claude uses the login home at startup and a disposable home for tools. Codex uses the signed-in profile. agy uses the existing login with its sandbox and credits off.
+
+The test first prints the host and the launch arguments checked by local test clients for workers, proof sessions, dispatchers and guided reviewers. It checks full permission, explicit opt-outs and the refusal of agy proof sessions. These checks make no model calls. The signed-in notes exercise uses disposable workspaces and its own edit limits.
+
+With separate approval, run `cargo test --locked -p slop-spine --test workflow live_guided_reviewers_run_tests -- --ignored --show-output` in the same private proof environment. Each host uses one real guided reviewer per tool. Check the mode, build number, test receipt, advisory result and test status for each tool.
+
+Check the first opening even if a status follows it. Failures report only known heading names, counts or fixed diagnostics. A forbidden summary token reports its category and section without printing the text. Allow 20 to 650 words across seven nonempty sections. The goal must restate note persistence. The choice must compare local and synced storage and recommend an option. Repeated support and alternative wording are fine. Require the device unlock, task notes with three proof routes and a live check. Product edits fail the test.
+
+Set `SLOP_PROOF_COMMIT` to the full commit SHA. On each host build that commit and install its test binary under `SLOP_PROOF_HOME`, a private directory with mode `0700` directly below a directory named by the SHA. Use a separate home per tester. The test compares the installed binary with the build and leaves the normal installation in place. Any exact commit works, including one without a remote. CI runs only offline checks.
+
+For a private worker start, set `HOME` to that private installation and `SLOP_PROOF_LOGIN_HOME` to the signed-in home. Keep the host’s existing client profile selection. On Linux the worker probe asks Orca for its active Claude profile when SSH supplies no `CLAUDE_CONFIG_DIR`. For the signed-in openings use the same profile as the Orca terminal. Setting `CLAUDE_CONFIG_DIR` on a host that normally leaves it unset can select a different trust store. Keep the launcher records and sessions inside the private home. The host command `slop --json worker live-starts --paid SHA256 UUID` needs the installed binary’s digest and the same fresh run ID on both hosts. Check both receipts for the run ID, host digest, tools and modes. The test checks Claude’s `bypassPermissions` and Codex’s `never` and `danger-full-access` in their native transcripts. agy reports no transcript mode, so the launcher checks its `always-proceed` settings before starting.
+
+### Six first replies before release
+
+Use the local release command from a clean trusted release tag on the Mac. It verifies and installs both signed candidates before calling the following check. The SSH alias must name the same Linux workstation for install and launch in `~/.ssh/slopmeister-remote.conf`. Both hosts need Orca, installed guards and signed-in Claude Code, Codex and agy. This uses up to six paid sessions. Keep host logins and this check outside GitHub Actions.
+
+```sh
+SLOP_LINUX_HOST="$host" cargo run --locked -p xtask -- live-starts "$mac_sha256" "$linux_sha256"
+```
+
+The release command checks the tag and supplies lowercase SHA-256 digests. The live check verifies the clean checkout and installed candidates without looking up remote refs. The installed `slop worker live-starts --paid` helper starts fresh directory workers. Each must confirm the candidate, prompt and model, then answer the notes exercise in its first reply. The same opening checks apply without file edits. A missing or wrong answer, a tool call, an incomplete host result or a cleanup error stops publication. Inspect both hosts for unfinished `slopmeister-start-*` sessions after interruption. Rerun the whole release check. The command reports success only after all six replies and prints no reply text. Native client histories stay on their hosts.
 
 ### Live read matrix
 

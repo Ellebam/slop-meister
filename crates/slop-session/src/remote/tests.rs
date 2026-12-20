@@ -69,3 +69,35 @@ fn launch_refusal_shows_only_on_a_matching_reply() {
         }
     }
 }
+
+#[test]
+fn reuse_without_tool_confirms_the_saved_tool_only() {
+    let options = |flags: &[(&str, &[&str])]| crate::launch::Options {
+        repo: None,
+        plot: "slopmeister".into(),
+        name: "slopmeister-remote".into(),
+        slot: false,
+        flags: flags
+            .iter()
+            .map(|(k, v)| ((*k).into(), v.iter().map(|s| (*s).into()).collect()))
+            .collect(),
+        native: vec![],
+    };
+    let bare = options(&[("redispatch", &[])]);
+    assert!(confirms_tool(&bare, &json!("codex")));
+    assert!(!confirms_tool(&bare, &json!("other")));
+    assert!(!confirms_tool(&bare, &json!(null)));
+    let explicit = options(&[("redispatch", &[]), ("tool", &["claude"])]);
+    assert!(confirms_tool(&explicit, &json!("claude")));
+    assert!(!confirms_tool(&explicit, &json!("codex")));
+    let mut fresh = options(&[]);
+    fix_fresh_tool(&mut fresh);
+    assert_eq!(fresh.get("tool"), Some("claude"));
+    assert!(!confirms_tool(&fresh, &json!("codex")));
+    let mut chosen = options(&[("tool", &["agy"])]);
+    fix_fresh_tool(&mut chosen);
+    assert_eq!(chosen.all("tool"), ["agy"]);
+    let mut reuse = bare.clone();
+    fix_fresh_tool(&mut reuse);
+    assert!(!reuse.has("tool"));
+}

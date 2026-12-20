@@ -154,6 +154,8 @@ exec "$EXE" remote-stdio
     let (_, ready) = run(&sender, &args);
     assert_eq!(ready["result"]["release"], digest, "{ready}");
     assert_eq!(ready["result"]["worker"]["tool"], "codex");
+    let (_, default) = run(&sender, &[&args[..4], &["--preflight"]].concat());
+    assert_eq!(default["result"]["worker"]["tool"], "claude", "{default}");
     let ws = home.join(".slop/sessions/slopmeister-remote");
     assert!(!ws.exists());
     private_dir(&ws);
