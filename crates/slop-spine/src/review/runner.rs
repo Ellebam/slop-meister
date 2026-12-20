@@ -44,9 +44,14 @@ pub fn execute(
     cwd: &Path,
     selection: &Choice,
     prompt: &str,
-    council: bool,
+    plot: Option<&str>,
     directories: &[std::path::PathBuf],
 ) -> Result<Observation> {
+    let council = plot.is_none();
+    let full = plot
+        .map(|name| crate::resolve::full_permission(&selection.tool, name))
+        .transpose()?
+        .unwrap_or(false);
     let mut cmd = crate::ship::child(cwd, &selection.tool)?;
     let model = &selection.model;
     let effort = &selection.effort;
@@ -74,7 +79,13 @@ pub fn execute(
             "--effort",
             effort,
             "--permission-mode",
-            "auto",
+            if full {
+                "bypassPermissions"
+            } else if council {
+                "auto"
+            } else {
+                "default"
+            },
             "--tools",
             "Read,Grep,Glob",
             "--restricted",
@@ -106,7 +117,11 @@ pub fn execute(
                 "--sandbox",
                 "--disable-slash-commands",
                 "--settings",
-                r#"{"useG1Credits":false}"#,
+                if full {
+                    r#"{"useG1Credits":false,"toolPermission":"always-proceed"}"#
+                } else {
+                    r#"{"useG1Credits":false}"#
+                },
                 "--input-format",
                 "stream-json",
                 "--output-format",
@@ -122,6 +137,9 @@ pub fn execute(
             schema_file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
             serde_json::to_writer(&schema_file, &schema())
                 .map_err(|_| "cannot write verdict schema")?;
+            if full {
+                cmd.args(["--ask-for-approval", "never"]);
+            }
             cmd.args([
                 "exec",
                 "--sandbox",

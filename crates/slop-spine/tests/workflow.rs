@@ -335,3 +335,41 @@ fn disabled_review_and_candidate_drift() {
 }
 mod checks;
 mod signing;
+
+#[test]
+fn guided_reviewer_permission_modes() {
+    for (tool, full, expected) in [
+        ("claude", true, "--permission-mode bypassPermissions"),
+        ("codex", true, "--ask-for-approval never"),
+        ("agy", true, r#""toolPermission":"always-proceed""#),
+        ("claude", false, "--permission-mode default"),
+    ] {
+        let w = World::new(&format!("[profile.default]\nsupport.tool='{tool}'"));
+        if !full {
+            fs::write(
+                w.home.join(".config/slop/config.toml"),
+                "permissions.claude.code.mode='ask-first'\n",
+            )
+            .unwrap();
+        }
+        let client = w.home.join("bin").join(tool);
+        let stub = fs::read_to_string(&client).unwrap();
+        script(
+            &client,
+            &format!("printf '%s' \"$*\" > \"$HOME/args\"\n{stub}"),
+        );
+        w.slop(PLAN);
+        let args = fs::read_to_string(w.home.join("args")).unwrap();
+        assert!(args.contains(expected) && !args.contains("--permission-mode auto"));
+        let guard = match tool {
+            "claude" => "--tools Read,Grep,Glob --restricted --strict-mcp-config",
+            "codex" => "--sandbox read-only",
+            _ => "--mode plan --sandbox",
+        };
+        assert!(args.contains(guard));
+        println!(
+            "{} guided reviewer argv {tool} {expected} {guard}",
+            std::env::consts::OS
+        );
+    }
+}

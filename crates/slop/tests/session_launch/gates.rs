@@ -336,3 +336,65 @@ echo '{"passed":true}'
     t.error(ws, &review, "members changed");
     t.error(&companion, &push, "members changed");
 }
+
+#[test]
+fn proof_permission_modes() {
+    for (tool, full, flag) in [
+        ("claude", true, "--dangerously-skip-permissions"),
+        ("codex", true, "--dangerously-bypass-approvals-and-sandbox"),
+        ("claude", false, "--permission-mode auto"),
+        ("codex", false, "approval_policy=\"on-request\""),
+    ] {
+        let owner = "slopmeister-owner";
+        let mut t = World::new(owner);
+        if !full {
+            put(
+                t.home.join(".config/slop/config.toml"),
+                format!("permissions.{tool}.slopmeister.mode='ask-first'\n"),
+            );
+        }
+        t.env.insert("TEST_TOOL", tool.into());
+        if tool == "claude" {
+            private_dir(&t.root.join("claude/projects"));
+        }
+        let args = ["--tool", tool, "--model", "fixture-model"];
+        let reply = t.launch(&args);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(text(t.state.join(format!("{owner}.command"))).contains(flag));
+        fs::remove_file(t.state.join("live")).unwrap();
+        t.env.insert("TEST_OWNER", path(&t.ws).into());
+        t.ws = t.repo.join(".worktrees/slopmeister-proof");
+        t.env.insert("TEST_WS", path(&t.ws).into());
+        if tool == "codex" && full {
+            let refused = t.launch(&["--tool", "agy", "--proof-for", owner]);
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("proof requires")
+            );
+            println!("{} proof agy unsupported", std::env::consts::OS);
+        }
+        let reply = t.launch(&[&args[..], &["--proof-for", owner]].concat());
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(text(t.state.join("slopmeister-proof.command")).contains(flag));
+        let state = read(t.config(&t.ws).join("state.json"));
+        assert_eq!(state["unattended"], full);
+        assert_eq!(state["shipping"], "deny");
+        let access = read(t.ws.join(".claude/access-settings.json"));
+        let denies = access["permissions"]["deny"].as_array().unwrap();
+        assert!(denies.contains(&json!("Bash(gh issue create *)")));
+        assert!(denies.contains(&json!("Bash(/usr/bin/orca-ide terminal send *)")));
+        let rules = text(t.ws.join(".codex/rules/permissions.rules"));
+        assert!(
+            rules
+                .lines()
+                .any(|r| r.contains(r#"["gh", "issue", "create"]"#)
+                    && r.contains(r#"decision="forbidden""#))
+        );
+        println!(
+            "{} worker and proof argv {tool} {flag}",
+            std::env::consts::OS
+        );
+    }
+}

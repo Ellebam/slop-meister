@@ -234,25 +234,8 @@ pub(super) fn mode(o: &Options, prior: Option<&Value>) -> Result<bool, String> {
             .as_bool()
             .ok_or_else(|| "missing pinned permission mode".into());
     }
-    let cfg =
-        Config::load(&workspace::home()?, []).map_err(|_| "invalid permission configuration")?;
-    let mut full = !o.has("proof-for");
-    for key in [
-        "permissions.mode".to_string(),
-        format!("permissions.{}.mode", o.tool()),
-        format!("permissions.{}.{}.mode", o.tool(), o.plot),
-    ] {
-        if let Some(value) = cfg.get(&key) {
-            full = match value.as_str() {
-                Some("full") => true,
-                Some("ask-first") => false,
-                _ => return Err("expected full or ask-first permission mode".into()),
-            }
-        }
-    }
-    if o.has("proof-for") || o.tool() == "codex" && o.user_wait() {
-        full = false;
-    }
+    let full = slop_spine::resolve::full_permission(o.tool(), &o.plot)?
+        && !(o.tool() == "codex" && o.user_wait());
     if !full && o.tool() == "agy" {
         return Err("agy worker cannot honor ask-first".into());
     }
