@@ -75,7 +75,18 @@ pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
         .create(&directory)
         .map_err(|_| "watch directory unavailable")?;
     private(&directory)?;
-    let lock = Lock::acquire(&directory.join("control")).map_err(|_| "watch busy")?;
+    // The timer can publish a reminder or roster just before releasing control.
+    let control = directory.join("control");
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let lock = loop {
+        match Lock::acquire(&control) {
+            Ok(lock) => break lock,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => return Err("watch busy".into()),
+        }
+    };
     let config = directory.join("roster.json");
     let old = load(&config)?.unwrap_or_default();
     let same = old["owner"] == bot;
