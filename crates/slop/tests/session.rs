@@ -295,3 +295,93 @@ fn launch_validates_before_allocation_including_slot_forwarding() {
         );
     }
 }
+
+#[test]
+fn merge_tree_prerequisite() {
+    let skill = include_str!("../../../assets/skills/merge/SKILL.md");
+    let block = skill
+        .split_once("## Slopmeister merge-tree proof")
+        .unwrap()
+        .1
+        .split("```")
+        .nth(1)
+        .unwrap();
+    assert!(
+        !block
+            .split_whitespace()
+            .any(|word| word.trim_start_matches('\'') == "rm")
+    );
+    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let setup = r#"
+set -eu
+git init -q -b main repo
+cd repo
+git config user.name Test
+git config user.email test@example.test
+git config "url.file://$PWD.insteadOf" "https://github.com/sample/repo.git"
+git commit -qm root --allow-empty
+git checkout -qb topic
+touch topic
+git add topic
+git commit -qm topic
+merge_head=$(git rev-parse HEAD)
+git checkout -q main
+touch base
+git add base
+git commit -qm base
+git update-ref refs/remotes/origin/main HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+expected=$(git merge-tree --write-tree HEAD "$merge_head")
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+merge_repository=sample/repo
+merge_base=main
+gh() { echo "$comparison"; }
+slop() {
+    [ "$PWD" != "$HOME/repo" ] && [ -f topic ] && [ -f base ] &&
+    [ "$(git rev-parse HEAD)" = "$merge_head" ] &&
+    [ "$(git write-tree)" = "$expected" ] &&
+    [ "$(git rev-parse --path-format=absolute --git-common-dir)" = "$common" ] || return 1
+    echo "$*" >>"$HOME/calls"
+    [ "$*" != "$fail" ]
+}
+refs=$(git for-each-ref)
+trees=$(git worktree list --porcelain)
+proof() {
+"#;
+    let cases = r#"
+}
+check() {
+    comparison=$1 merge_proof=$2 fail=$3
+    : >"$HOME/calls"
+    if proof; then result=pass; else result=fail; fi
+    [ "$result" = "$4" ]
+    [ "$(cat "$HOME/calls")" = "$5" ]
+    [ "$(git for-each-ref)" = "$refs" ]
+    [ "$(git worktree list --porcelain)" = "$trees" ]
+    [ -z "$(ls -A "$TMPDIR")" ]
+}
+both='quality
+render
+render --check'
+check ahead ci none pass ''
+[ ! -e .git/FETCH_HEAD ]
+check diverged bootstrap none fail ''
+check diverged ci none pass "$both"
+check diverged ci quality fail quality
+check diverged ci render fail 'quality
+render'
+check diverged ci 'render --check' fail "$both"
+git update-ref refs/remotes/origin/main "$merge_head"
+refs=$(git for-each-ref)
+check diverged ci none fail ''
+"#;
+    let out = sandbox
+        .command("/bin/sh")
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .args(["-c", &format!("{setup}{block}{cases}")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
