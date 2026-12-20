@@ -54,7 +54,7 @@ The worker tracks its decisions, current step, and evidence in an untracked `<TA
 
 Planned coding work follows one structured pipeline called **the spine**: one ticket, one worker, one task branch (shared across companion repos if the task spans multiple repositories). The worker runs the steps in order and stops only where your judgment is needed.
 
-Every spine starts with a **tracer bullet**, the thinnest end-to-end slice that proves the feature works. For the shop, that means typing "blue" and seeing "Blue mug" before handling empty queries, no-match states, and edge cases. Reviews are optional. A failed test or an open security must-fix blocks a push.
+Every spine starts with a **tracer bullet**, the thinnest end-to-end slice that proves the feature works. For the shop, that means typing "blue" and seeing "Blue mug" before handling empty queries, no-match states, and edge cases. Review opinions are advisory. Only the final review is optional. A failed test or an open security must-fix blocks a push.
 
 [![The ten steps run from planning through testing to harvest on your order.](../assets/spine.svg)](../assets/spine.svg)
 
@@ -63,10 +63,10 @@ At the end of the spine, the worker also runs the live check named in its plan (
 | # | Step | What the worker does | What you (or your bot) do |
 |---|---|---|---|
 | 1–2 | [sow](../assets/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and sends one plan message listing any real forks or remote-consent needs. | Answer once (or let a bot under [Hypergrowth](../assets/skills/plot-session/hypergrowth.md) settle routine plan choices). |
-| 3 | [Optional plan review](../assets/skills/cross-tool-review/SKILL.md) | Asks for advice on the plan when useful. | |
+| 3 | [Plan check](../assets/skills/cross-tool-review/SKILL.md) | Always has support check the plan before implementation. | |
 | 4 | [implement](../assets/skills/implement/SKILL.md) | Builds the tracer bullet first, then the rest of the plan test-first inside `## Scope`. | |
 | 5 | [local-qa](../assets/skills/local-qa/SKILL.md) & [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives the change like a real user, tries counterexamples to break it, runs local gates (`task check`), writes a [test guide](../assets/skills/test-guide/SKILL.md), and freezes the candidate. | |
-| 6 | [Proof and optional review](../assets/skills/cross-tool-review/SKILL.md) | Runs the test gate on the frozen copy. Records any review separately and names tests that did not run. | |
+| 6 | [Independent proof](../assets/skills/cross-tool-review/SKILL.md) | Runs the test gate. Support independently tests the same frozen change. Both report live results and unrun tests, even when final review is off. | |
 | 7 | [fix pass](../assets/skills/implement/SKILL.md) | Applies only the findings that survived `prune` and re-proves each fix. | |
 | 8 | [hand off](../assets/skills/execute-plan/SKILL.md) | Ships the branch and PR via [deliver](../assets/skills/deliver/SKILL.md) where allowed, and reports the result with the test guide. | |
 | 9 | Testing | Waits for acceptance. | Your manager bot checks the result and runs the Goal checks. You review the observed outcome (or run device-only checks) and accept. |

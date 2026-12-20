@@ -5,11 +5,11 @@ description: "Check plans, guided diffs or final candidates with pinned reviewer
 
 # Cross-tool review
 
-Reviews are advisory. Ask for a plan, security or final opinion when useful. Support always tests the diff. No review, label or exception is needed to push. Follow [tests and security](../deliver/SKILL.md#2-tests-and-security) for the two quality stops. Keep existing access, consent and sandbox limits.
+Reviews are advisory. Always run the plan check at spine step 3 and the guided diff check with independent testing at step 6. Only the final review is optional. The setting `end_reviewer.enabled` controls that review alone. No review, label or exception is needed to push. Follow [tests and security](../deliver/SKILL.md#2-tests-and-security) for the two quality stops. Keep existing access, consent and sandbox limits.
 
 ## Independent proof
 
-Every change needs independent testing by support. Use the pinned support role for the guided diff check regardless of `end_reviewer.enabled`. Have support repeat the worker's real user path and a failing control on the same revision. Keep both results. A review command that can only read files cannot prove execution. Use an authorized [proof session](../plot-session/manage.md#proof-sessions) for checks the reviewer cannot run. Report any remaining gap before handoff.
+Every change needs independent testing by support. Use the pinned support role for both checks. Have support repeat the worker's real user path and a failing control on the same revision. Keep both results. A review command that can only read files cannot prove execution. Use an authorized [proof session](../plot-session/manage.md#proof-sessions) for checks the reviewer cannot run. Report any remaining gap before handoff.
 
 ## Result boundary
 

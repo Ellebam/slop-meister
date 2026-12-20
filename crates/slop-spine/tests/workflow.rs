@@ -325,17 +325,16 @@ fn active_models_pauses_and_observed_values() {
 }
 #[test]
 fn disabled_end_review_keeps_support_and_candidate_checks() {
-    let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    let w = World::new("plan_required=false\n[profile.default.end_reviewer]\nenabled=false");
+    let tool = &w.slop(&["spine", "explain"])["roles"]["support"]["tool"];
+    assert_eq!(w.slop(PLAN)["tool"], *tool);
     w.slop(&["candidate", "freeze"]);
     w.fails(
         &["review", "run", "--mode", "end", "--prompt", "Check"],
         "end reviewer disabled",
     );
     let support = w.slop(DIFF);
-    assert_eq!(
-        support["tool"],
-        w.slop(&["spine", "explain"])["roles"]["support"]["tool"]
-    );
+    assert_eq!(support["tool"], *tool);
     assert_eq!(support["tests"], "not run");
     w.slop(&["spine", "gate"]);
     fs::write(w.repo.join("change"), "two").unwrap();

@@ -5,7 +5,7 @@ description: "Write runnable independent and operator checks for observable chan
 
 # Test guide
 
-Write a runnable guide for the changed behavior using copyable commands with expected output or exact product interactions for independent testing, an optional diff review or the operator.
+Write a runnable guide for the changed behavior using copyable commands with expected output or exact product interactions for the independent diff check or the operator.
 
 Only a change with no observable behavior (prose typo, comment, rename with identical renders) gets a one-sentence N/A. Scripts, launchers and executed instructions have observable behavior. Missing access or environment is blocked, not N/A. Every diff-checked change needs at least one scenario.
 

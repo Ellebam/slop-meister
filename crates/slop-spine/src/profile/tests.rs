@@ -16,6 +16,8 @@ fn validate_after_last_override() {
     for (setting, reason) in [
         ("handoff='after_plan'", "handoff"),
         ("performance='high'", "benchmark"),
+        ("worker.enabled=false", "cannot disable worker"),
+        ("support.enabled=false", "cannot disable support"),
         ("support.tier='light'", "strong"),
         ("worker.tier='unknown'", "unknown"),
         (

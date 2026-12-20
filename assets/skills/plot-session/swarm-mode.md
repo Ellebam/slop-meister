@@ -7,7 +7,7 @@ Swarm mode is the default way every plot bot runs its crew. The bot plans, decid
 The built-in models and task kinds come from `assets/spine.toml`. Check the resolved profile for the host and plot. [Short-term overrides](#short-term-overrides) apply to launches, reviews and council runs.
 
 - The default model does all ordinary work. Independent testers always run on it.
-- Optional reviews use the role shown by `slop spine explain`.
+- Plan checks and diff tests use the support role shown by `slop spine explain`.
 - The advanced model runs only on the operator's explicit order for that work, through `--model`. A bot or worker never chooses it.
 - The light model is for very small, tightly scoped tasks and small freeform fixes.
 

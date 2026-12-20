@@ -67,4 +67,4 @@ Only the operator decides whether to split a task, even under Hypergrowth. Under
 
 ## After the answer
 
-Fold the operator's feedback into `## Plan` in place, without a second question. Use `cross-tool-review` for optional advice, then continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.
+Fold the operator's feedback into `## Plan` in place, without a second question. Always run the step 3 plan check with `cross-tool-review` before implementation. Record any missing verdict and continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.
