@@ -110,7 +110,9 @@ fn clients_require_the_rendered_guards() {
             for file in ["agy/settings.json", "codex/config.toml"] {
                 put(home.join("dist").join(file), text(dist.join(file)));
             }
-            symlink(SLOP, home.join(".local/bin/slop")).unwrap();
+            let installed_bin = paths.data().join("current/slop");
+            fs::set_permissions(&installed_bin, fs::Permissions::from_mode(0o755)).unwrap();
+            symlink("../share/slop/current/slop", home.join(".local/bin/slop")).unwrap();
             // The real install merge adds its own denies and drops useG1Credits, which launch must accept.
             t.ok(home, &["install"]);
             let settings = home.join(".gemini/antigravity-cli/settings.json");
@@ -521,6 +523,8 @@ fn check_port_conflicts(ip: &str) {
         path(&t.repo),
         "slopmeister",
         name,
+        "--tool",
+        "codex",
         "--model",
         "fixture-model",
         "--confirm-timeout",
@@ -580,6 +584,8 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
         path(&t.repo),
         "slopmeister",
         name,
+        "--tool",
+        "codex",
         "--model",
         "fixture-model",
         "--confirm-timeout",
