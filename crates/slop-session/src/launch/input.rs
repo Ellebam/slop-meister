@@ -234,8 +234,7 @@ pub(super) fn mode(o: &Options, prior: Option<&Value>) -> Result<bool, String> {
             .as_bool()
             .ok_or_else(|| "missing pinned permission mode".into());
     }
-    let full = slop_spine::resolve::full_permission(o.tool(), &o.plot)?
-        && !(o.tool() == "codex" && o.user_wait());
+    let full = slop_spine::resolve::full_permission(o.tool(), &o.plot)?;
     if !full && o.tool() == "agy" {
         return Err("agy worker cannot honor ask-first".into());
     }

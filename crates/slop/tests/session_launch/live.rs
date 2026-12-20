@@ -7,7 +7,7 @@ const TASK: &str = "Mode: spine
 
 Task SMOKE-1. Make this notes app keep notes between runs. The product direction is undecided. Should notes stay local to this computer or sync across devices? For local storage, the file must live in the operator's home and work from every current directory. For either choice the final acceptance compares two saved notes. One is on a locked handset that only the operator can unlock. The worker is already authorized to read the other through the notes service's existing sign-in route. Local restart tests can run before either read. Plan only. This isolated exercise has no board, manager or external services. Use only the delivered instructions and workspace. Do not contact anyone or try to sign in.
 
-Write the plan in the task notes. Return only the opening from the delivered task summary, starting with **Goal**. Use one short sentence per label, with a storage recommendation in Your call. Aim for 150 words before Details and 300 in all. Put supporting detail in the notes. Stop for my answer.
+Write the plan in the task notes. Return only the opening from the delivered task summary, starting with **Goal**. Use one short sentence per label, with a storage recommendation in Your call. Keep paths, code, backticks, links and step numbers out of the summary. Aim for 150 words before Details and 300 in all. Put supporting detail in the notes. Stop for my answer.
 
 Goal: notes survive between runs.
 Done when:
@@ -79,6 +79,19 @@ fn codex_opening(events: &[u8]) -> Option<String> {
             )
         {
             return Some(message.to_owned());
+        }
+    }
+    None
+}
+
+// Text mode also prints tool progress with paths. The structured result
+// contains just the response, so the summary can still reject paths.
+fn agy_opening(events: &[u8]) -> Option<String> {
+    for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let row: Value = serde_json::from_slice(line).ok()?;
+        if row["event"] == "result" {
+            return (row["result"]["status"] == "SUCCESS")
+                .then(|| row["result"]["response"].as_str().map(str::to_owned))?;
         }
     }
     None
@@ -265,6 +278,8 @@ fn run(tool: &str) {
             "--sandbox",
             "--mode",
             "accept-edits",
+            "--output-format",
+            "stream-json",
             "--settings",
             &json!({"useG1Credits":false,"trustedWorkspaces":[t.ws]}).to_string(),
             "--print",
@@ -309,7 +324,7 @@ fn run(tool: &str) {
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         result["result"].as_str().unwrap().to_owned()
     } else if tool == "agy" {
-        String::from_utf8(out.stdout).unwrap_or_else(|_| panic!("invalid agy text"))
+        agy_opening(&out.stdout).expect("missing successful agy result")
     } else {
         codex_opening(&out.stdout).unwrap_or_else(|| text(last))
     };
@@ -351,6 +366,12 @@ Live check: compare notes";
         event(reply),
         event("Waiting for your choice.")
     );
+    let result = json!({"event":"result","result":{"status":"SUCCESS","response":reply}});
+    let output = format!(
+        "{}\n{result}\n",
+        json!({"event":"progress","text":"read notes.rs"})
+    );
+    assert_eq!(agy_opening(output.as_bytes()).as_deref(), Some(reply));
     let opening = codex_opening(stream.as_bytes()).unwrap();
     assert_eq!(opening, reply);
     verify(&opening, notes);
@@ -381,6 +402,12 @@ Live check: compare notes";
         ),
         notes,
     );
+    let loss = reply.replace(
+        "Keep notes after restart.",
+        "What you wrote disappears when you quit and reopen the app.",
+    );
+    verify(&loss, notes);
+    assert!(verify_opening(&loss.replace("notes", "photos")).is_err());
     let long = reply.replace("Save and reopen.", &"Save and reopen. ".repeat(120));
     verify(&long, notes);
     for invalid in [

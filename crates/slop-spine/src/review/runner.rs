@@ -44,20 +44,25 @@ pub fn execute(
     cwd: &Path,
     selection: &Choice,
     prompt: &str,
-    plot: Option<&str>,
+    session: Option<&crate::lock::Session>,
     directories: &[std::path::PathBuf],
 ) -> Result<Observation> {
-    let council = plot.is_none();
-    let full = plot
-        .map(|name| crate::resolve::full_permission(&selection.tool, name))
+    let council = session.is_none();
+    let full = session
+        .map(|s| crate::resolve::full_permission(&selection.tool, &s.settings.plot))
         .transpose()?
         .unwrap_or(false);
     let mut cmd = crate::ship::child(cwd, &selection.tool)?;
     let model = &selection.model;
     let effort = &selection.effort;
     let mut input = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let role = if full {
+        "You may run tests and builds. Do not edit the reviewed files, publish or contact anyone."
+    } else {
+        "Review read-only."
+    };
     let prompt = format!(
-        "Review read-only. Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action) and scenarios (id, status, reason). Do not reproduce secrets, logs or private inputs.\n{prompt}"
+        "{role} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action) and scenarios (id, status, reason). Do not reproduce secrets, logs or private inputs.\n{prompt}"
     );
     let message = json!({"role":"user","content":prompt});
     match selection.tool.as_str() {
@@ -72,31 +77,59 @@ pub fn execute(
     input.rewind().map_err(|e| e.to_string())?;
     let schema_file;
     match selection.tool.as_str() {
-        "claude" => cmd.args([
-            "-p",
-            "--model",
-            model,
-            "--effort",
-            effort,
-            "--permission-mode",
+        "claude" => {
+            if let Some(s) = session {
+                // A frozen review checkout has no launcher files. Use the verified
+                // session denies without accepting settings from the reviewed tree.
+                crate::ship::workspace(s)?;
+                let text = crate::read(&s.repo().join(".claude/access-settings.json"), false)?;
+                let access: serde_json::Value = serde_json::from_str(&text)
+                    .map_err(|_| "invalid Claude reviewer permissions")?;
+                let deny = access["permissions"]["deny"]
+                    .as_array()
+                    .filter(|a| {
+                        !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                    })
+                    .ok_or("missing Claude reviewer denies")?;
+                cmd.args([
+                    "--setting-sources",
+                    "",
+                    "--disable-slash-commands",
+                    "--settings",
+                ])
+                .arg(json!({"permissions":{"deny":deny}}).to_string());
+            }
             if full {
-                "bypassPermissions"
-            } else if council {
-                "auto"
+                cmd.args([
+                    "--permission-mode",
+                    "bypassPermissions",
+                    "--tools",
+                    "Bash,Read,Grep,Glob",
+                ]);
             } else {
-                "default"
-            },
-            "--tools",
-            "Read,Grep,Glob",
-            "--restricted",
-            "--strict-mcp-config",
-            "--no-session-persistence",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-        ]),
+                cmd.args([
+                    "--permission-mode",
+                    if council { "auto" } else { "dontAsk" },
+                    "--tools",
+                    "Read,Grep,Glob",
+                    "--restricted",
+                ]);
+            }
+            cmd.args([
+                "-p",
+                "--model",
+                model,
+                "--effort",
+                effort,
+                "--strict-mcp-config",
+                "--no-session-persistence",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ])
+        }
         "agy" => {
             let path = Path::new(&std::env::var_os("HOME").ok_or("missing HOME")?)
                 .join(".gemini/antigravity-cli/settings.json");
@@ -107,21 +140,23 @@ pub fn execute(
                     return Err("agy paid credits enabled".into());
                 }
             }
+            if full {
+                cmd.args(["--settings",r#"{"useG1Credits":false,"toolPermission":"always-proceed","enableTerminalSandbox":false}"#]);
+            } else {
+                cmd.args([
+                    "--mode",
+                    "plan",
+                    "--sandbox",
+                    "--settings",
+                    r#"{"useG1Credits":false}"#,
+                ]);
+            }
             cmd.args([
                 "--model",
                 model,
                 "--effort",
                 effort,
-                "--mode",
-                "plan",
-                "--sandbox",
                 "--disable-slash-commands",
-                "--settings",
-                if full {
-                    r#"{"useG1Credits":false,"toolPermission":"always-proceed"}"#
-                } else {
-                    r#"{"useG1Credits":false}"#
-                },
                 "--input-format",
                 "stream-json",
                 "--output-format",
@@ -137,13 +172,13 @@ pub fn execute(
             schema_file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
             serde_json::to_writer(&schema_file, &schema())
                 .map_err(|_| "cannot write verdict schema")?;
+            cmd.arg("exec");
             if full {
-                cmd.args(["--ask-for-approval", "never"]);
+                cmd.arg("--dangerously-bypass-approvals-and-sandbox");
+            } else {
+                cmd.args(["--sandbox", "read-only"]);
             }
             cmd.args([
-                "exec",
-                "--sandbox",
-                "read-only",
                 "--ephemeral",
                 "--color",
                 "never",

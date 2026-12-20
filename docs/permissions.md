@@ -10,15 +10,13 @@
 | `needs_intent` | Requires the operator's intent as the delivered agreement states it. Claude gets `autoMode.soft_deny` beside `"$defaults"`, Codex a `prompt` judged against the conversation. Claude's token lists, `allow_unless` and `ask_when`, generate native `ask` rules. OpenCode asks for these. In an unattended plot it allows them, except GitLab API calls, which it refuses. [agy](agy-rules.md) runs only there, with the same rules. |
 | `deny` | Refuses the matching direct command. |
 
-**Full permission and ask-first.** Fresh workers and proof sessions default to full permission. Claude uses `--dangerously-skip-permissions` and Codex uses `--dangerously-bypass-approvals-and-sandbox`. agy uses `always-proceed` and refuses proof sessions or ask-first. Denies, secret checks and service approvals still apply. The dispatcher keeps ask-first. An explicit Codex `approvals_reviewer="user"` requests a user prompt.
+**Full permission and ask-first.** Fresh workers, proof sessions and dispatchers default to full permission. Claude uses `--dangerously-skip-permissions` and Codex uses `--dangerously-bypass-approvals-and-sandbox`. agy uses `always-proceed` and refuses proof sessions or ask-first. Denies, secret checks and service approvals still apply. Codex `approvals_reviewer="user"` selects the reviewer only in ask-first mode.
 
 In the host or overlay `config.toml`, set `permissions.mode` to `"ask-first"` or `"full"`. A tool setting such as `permissions.claude.mode` overrides that choice. A plot setting such as `permissions.claude.slopmeister.mode` wins over both. Redispatch keeps the saved choice. Start fresh to change it.
 
-Guided reviewers use the same permission defaults within their read-only roles. Claude uses `bypassPermissions` with only Read, Grep and Glob. Codex uses `never` for approvals and a read-only sandbox. agy uses `always-proceed` in its plan sandbox with credits off. The council keeps its own settings.
-
 Claude joins home and launch `autoMode.soft_deny` lists. Yes removes `"$defaults"` at home. Unattended launches omit it too. Either layer can restore built-ins such as Permission Grant. Ask-first launches and `task dispatch` supply it. Custom rules, managed rules, provider refusals, explicit asks and [service approvals](service-actions-native.md) can still block a request.
 
-The [restricted Claude reviewer](review-consent.md#give-the-reviewer-its-inputs) keeps Claude's built-in rules and uses the deny rules and classifier guidance from the checkout that runs the review. It skips home settings. In tests the session's marked `op` wrapper refused a value read in plain, ask-first, unattended and restricted sessions.
+[Guided reviewers](review-consent.md#give-the-reviewer-its-inputs) use the same permission settings as fresh workers. They may run tests and builds. Claude gets the deny list from the verified launcher workspace. An explicit ask-first selection limits the noninteractive reviewer to a restricted review. The council keeps its own settings.
 
 Denies cover reads outside `op`, such as `gh auth token`, `op` misuse, such as `op inject` or `op run --no-masking`, and `gh` or `glab` login. Workflow denies such as `AskUserQuestion` stay. Other actions reach the reviewer or the unattended agent. The 1Password desktop app still asks for `op desktop`. In an unattended plot where commit and shipping both allow, a raw `git push`, also a force push of the task branch, runs with no question.
 

@@ -358,7 +358,12 @@ fn proof_permission_modes() {
             private_dir(&t.root.join("claude/projects"));
         }
         let args = ["--tool", tool, "--model", "fixture-model"];
-        let reply = t.launch(&args);
+        let native = if tool == "codex" {
+            &["--", "-c", r#"approvals_reviewer="user""#][..]
+        } else {
+            &[]
+        };
+        let reply = t.launch(&[&args[..], native].concat());
         assert_eq!(reply["ok"], true, "{reply}");
         assert!(text(t.state.join(format!("{owner}.command"))).contains(flag));
         fs::remove_file(t.state.join("live")).unwrap();
@@ -375,7 +380,7 @@ fn proof_permission_modes() {
             );
             println!("{} proof agy unsupported", std::env::consts::OS);
         }
-        let reply = t.launch(&[&args[..], &["--proof-for", owner]].concat());
+        let reply = t.launch(&[&args[..], &["--proof-for", owner], native].concat());
         assert_eq!(reply["ok"], true, "{reply}");
         assert!(text(t.state.join("slopmeister-proof.command")).contains(flag));
         let state = read(t.config(&t.ws).join("state.json"));

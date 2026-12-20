@@ -32,6 +32,35 @@ pub(super) fn login(home: &Path, ws: &Path) -> Result<std::path::PathBuf, String
     Ok(login)
 }
 
+// SSH has no Orca terminal environment. Use the active account only for
+// the signed Linux probe, leaving explicit profile selection alone.
+pub(super) fn claude_profile(login: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    if !cfg!(target_os = "linux") || env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return Ok(None);
+    }
+    let accounts = clients::orca(&["account", "list", "--agent", "claude"])?;
+    if accounts.get("activeAccountId").is_some_and(Value::is_null) {
+        return Ok(None);
+    }
+    let invalid = "invalid active Claude profile";
+    let id = accounts["activeAccountId"]
+        .as_str()
+        .filter(|s| slop_core::api::validate::is_uuid_lower(s))
+        .ok_or(invalid)?;
+    let dir = login
+        .join(".config/orca/claude-profiles")
+        .join(id)
+        .join("home");
+    if !accounts["accounts"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|a| a["id"] == id && a["home"] == json!(dir))
+    }) || !dir.is_dir()
+    {
+        return Err(invalid.into());
+    }
+    Ok(Some(dir))
+}
+
 fn probe(home: &Path, tool: &str, digest: &Digest, render: Renderer) -> Result<(), String> {
     let o = Options {
         repo: None,

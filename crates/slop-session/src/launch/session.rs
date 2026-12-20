@@ -193,7 +193,7 @@ pub(super) fn run(
     } else {
         Some(watch::owner(manager)?)
     };
-    let unattended = dispatcher.is_none() && super::input::mode(o, prior.as_ref())?;
+    let unattended = super::input::mode(o, prior.as_ref())?;
     let mut state = json!({"version":3,"worktree":ws,"task":o.name,"plot":o.plot,"directory":directory,
         "run":if dispatcher.is_some(){"dispatcher"}else if proof.is_some(){"proof"}else{"worker"},"environment":"local","release":pin.release,
         "grants":grants,"commit":if directory{"-"}else{field("commit").ok_or("missing commit permission")?},
@@ -386,8 +386,21 @@ pub(super) fn run(
     } else {
         home.clone()
     };
-    let flags = clients::trust(&login, o, trust_root, &ws, &pin.binary)?;
-    let policy = if flags.is_empty() {
+    let profile = if probe.is_some() && o.tool() == "claude" {
+        super::live::claude_profile(&login)?
+    } else {
+        None
+    };
+    let flags = clients::trust(
+        profile.as_deref().unwrap_or(&login),
+        o,
+        trust_root,
+        &ws,
+        &pin.binary,
+    )?;
+    let policy = if let Some(dir) = profile {
+        clients::Policy::Claude(dir)
+    } else if flags.is_empty() {
         policy
     } else {
         clients::Policy::Codex(flags)

@@ -245,9 +245,16 @@ fn omitted_tool_keeps_profile_refusal() {
 
 #[test]
 fn trust_and_identity_precede_terminal_creation() {
-    for case in ["identity", "hook", "flag", "link", "writable"] {
+    for case in [
+        "identity",
+        "hook",
+        "flag",
+        "link",
+        "writable",
+        "shared-link",
+    ] {
         let t = World::new("slopmeister-refuse");
-        let tool = if matches!(case, "link" | "writable") {
+        let tool = if matches!(case, "link" | "writable" | "shared-link") {
             "claude"
         } else {
             "codex"
@@ -262,6 +269,13 @@ fn trust_and_identity_precede_terminal_creation() {
                 )
                 .unwrap();
                 "identity"
+            }
+            "shared-link" => {
+                let target = t.root.join("shared");
+                private_dir(&target);
+                fs::set_permissions(&target, fs::Permissions::from_mode(0o770)).unwrap();
+                symlink(target, t.root.join("claude/projects")).unwrap();
+                "unsafe transcript directory"
             }
             "writable" => {
                 let projects = t.root.join("claude/projects");

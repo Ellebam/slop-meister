@@ -88,7 +88,7 @@ exec "$@"
 }
 
 #[test]
-fn dispatcher_prepares_a_private_standing_session_without_starting_a_worker() {
+fn dispatcher_permission_modes_without_starting_a_worker() {
     let sandbox = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home().canonicalize().unwrap();
     let digest = release(&home, b"pinned", true);
@@ -126,7 +126,7 @@ fn dispatcher_prepares_a_private_standing_session_without_starting_a_worker() {
     let state = read(ws.join(".slopmeister-config/state.json"));
     assert_eq!(state["run"], "dispatcher");
     assert_eq!(state["release"], digest);
-    assert_eq!(state["unattended"], false);
+    assert_eq!(state["unattended"], true);
     assert!(
         cli(&home)
             .args(["workspace", "check", workspace])
@@ -146,7 +146,10 @@ fn dispatcher_prepares_a_private_standing_session_without_starting_a_worker() {
             .starts_with("slopmeister-dispatcher=guest-codex role=standing")
     );
     let cmd = row["command"].as_str().unwrap();
-    assert!(cmd.contains("--model fixture") && cmd.contains("approval_policy="));
+    assert!(
+        cmd.contains("--model fixture")
+            && cmd.contains("--dangerously-bypass-approvals-and-sandbox")
+    );
     let config: toml::Table =
         toml::from_str(&fs::read_to_string(home.join(".codex/config.toml")).unwrap()).unwrap();
     assert_eq!(
@@ -168,8 +171,25 @@ fn dispatcher_prepares_a_private_standing_session_without_starting_a_worker() {
         other["result"]["command"]
             .as_str()
             .unwrap()
-            .contains("--permission-mode auto")
+            .contains("--dangerously-skip-permissions")
     );
+    println!(
+        "{} dispatcher argv claude bypassPermissions codex full",
+        std::env::consts::OS
+    );
+    write_file(
+        &home.join(".config/slop/config.toml"),
+        "permissions.mode='ask-first'\n",
+        0o600,
+    );
+    for (tool, flag) in [
+        ("claude", "--permission-mode auto"),
+        ("codex", "approval_policy="),
+    ] {
+        let reply = run(&[tool, "limited"]);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(reply["result"]["command"].as_str().unwrap().contains(flag));
+    }
     assert_eq!(
         read(home.join(".claude.json"))["projects"][other["result"]["workspace"].as_str().unwrap()]
             ["hasTrustDialogAccepted"],

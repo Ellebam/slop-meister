@@ -363,13 +363,7 @@ pub(crate) fn run(
             .collect::<Result<Vec<_>>>()
     };
     let before = status()?;
-    let observed = runner::execute(
-        cwd,
-        &selected,
-        &prompt,
-        Some(&s.settings.plot),
-        &directories,
-    )?;
+    let observed = runner::execute(cwd, &selected, &prompt, Some(s), &directories)?;
     group.verify()?;
     if before != status()?
         || s.bindings(mode)? != members

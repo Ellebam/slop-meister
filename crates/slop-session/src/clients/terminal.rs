@@ -190,7 +190,7 @@ pub(crate) fn start(
     {
         crate::meter::identity::Identity::read(ws)?;
     }
-    let root = super::confirm::root(login, o.tool())?;
+    let root = super::confirm::root(login, o.tool(), &policy)?;
     let records = records(&home);
     let file = |ext: &str| records.join(format!("{}.{ext}", o.name));
     let pending = dir.join("pending.json");

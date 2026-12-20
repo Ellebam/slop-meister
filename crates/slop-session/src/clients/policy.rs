@@ -315,7 +315,7 @@ pub(super) fn agy(
                 .iter()
                 .map(|root| json!(format!("write_file({})", root.display()))),
         );
-    // The guard lifts home terminal-input denies inside bot homes, never session denies. A launched agy session is never a dispatcher, because dispatchers are not unattended.
+    // The guard lifts home terminal-input denies inside bot homes, never session denies. A launched agy session is never a dispatcher, because dispatch supports only Claude and Codex.
     let terminal = rules
         .entries()
         .filter(|(_, rule)| rule.terminal_input)

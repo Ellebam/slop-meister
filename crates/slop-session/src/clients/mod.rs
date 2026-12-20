@@ -190,6 +190,7 @@ pub(crate) mod provider;
 
 pub(crate) enum Policy {
     Native,
+    Claude(std::path::PathBuf),
     Codex(Vec<String>),
     OpenCode(String),
     Agy(String, String),

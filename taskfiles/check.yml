@@ -40,5 +40,6 @@ tasks:
     desc: Exercise the opening message with Claude, Codex and agy in isolated worktrees
     cmds:
       - cargo test --locked -p slop-spine --test workflow permission_modes -- --show-output
+      - cargo test --locked -p slop --test session_clients dispatcher_permission_modes -- --show-output
       - cargo test --locked -p slop --test session_launch permission_modes -- --show-output
       - cargo test --locked -p slop --test session_launch live_sow -- --ignored --test-threads=1

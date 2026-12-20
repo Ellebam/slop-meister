@@ -66,7 +66,7 @@ fn private_group(gid: u32) -> Option<bool> {
     )
 }
 
-pub(super) fn root(home: &Path, tool: &str) -> Result<PathBuf, String> {
+pub(super) fn root(home: &Path, tool: &str, policy: &super::Policy) -> Result<PathBuf, String> {
     use std::os::unix::fs::MetadataExt;
     if !matches!(tool, "codex" | "claude") {
         return Ok(home.to_owned());
@@ -76,6 +76,8 @@ pub(super) fn root(home: &Path, tool: &str) -> Result<PathBuf, String> {
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".codex"))
             .join("sessions")
+    } else if let super::Policy::Claude(dir) = policy {
+        dir.join("projects")
     } else {
         std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(PathBuf::from)
@@ -98,7 +100,9 @@ pub(super) fn root(home: &Path, tool: &str) -> Result<PathBuf, String> {
         || !meta.is_dir()
         || meta.uid() != rustix::process::getuid().as_raw()
         || meta.mode() & 0o002 != 0
-        || meta.mode() & 0o020 != 0 && (path != root || private_group(meta.gid()) != Some(true))
+        || meta.mode() & 0o020 != 0
+            && ((path != root && path != home.join(".claude/projects"))
+                || private_group(meta.gid()) != Some(true))
     {
         return Err(error.into());
     }

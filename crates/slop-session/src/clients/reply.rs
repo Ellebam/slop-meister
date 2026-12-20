@@ -139,17 +139,28 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         return Err("empty opening section");
     }
     let goal = sections[0];
+    let lifecycle = has(
+        goal,
+        r"\b(clos|quit|exit|start|shut down|open|launch|run|session|restart|reopen|relaunch)",
+    );
+    let loss = has(
+        goal,
+        r"\b(disappear|vanish|los[est]|gone|forget|forgot|wipe|erase|blank|empty|reset)",
+    );
     let persists = has(
         goal,
-        r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|restart|reopen|relaunch|between (runs|sessions|uses)|across (runs|sessions|uses)|next (run|launch|session|time)|last beyond|outlive|durab|carry over|never (lose|disappear|vanish))",
-    ) || (has(
-        goal,
-        r"\b(stay|remain|available|still|again|back|without losing|there|intact|not lost)",
-    ) && has(
-        goal,
-        r"\b(clos|quit|exit|start|shut down|open|launch|run|session)",
-    ));
-    if !has(goal, r"\bnotes?\b") || !persists {
+        r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|restart|reopen|relaunch|(?:between|across) (runs|sessions|uses)|next (run|launch|session)|last beyond|outlive|durab|carry over|never (lose|disappear|vanish))",
+    ) || lifecycle
+        && (loss
+            || has(
+                goal,
+                r"\b(stay|remain|available|still|again|back|there|intact)",
+            ));
+    // An opening can describe the loss first and name the notes in the plan.
+    let notes = r"\bnotes?\b";
+    if !(persists && has(goal, notes)
+        || loss && lifecycle && has(goal, r"\bapp\b") && has(reply, notes))
+    {
         return Err("missing note persistence goal");
     }
     let choice = sections[3];
