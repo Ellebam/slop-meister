@@ -161,6 +161,10 @@ fn installed_lookups_on_each_tool() {
         let s = setup(tool);
         let h = s.home();
         install(&s, &[]);
+        let record = h.join(BOT).join("bot.json");
+        let mut data: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        data["agent"] = json!(if tool == "claude" { "codex" } else { "claude" });
+        fs::write(&record, serde_json::to_vec(&data).unwrap()).unwrap();
         let settings = match tool {
             "claude" => ".orca/bots/sample/.claude/settings.json",
             "agy" => ".gemini/antigravity-cli/settings.json",
