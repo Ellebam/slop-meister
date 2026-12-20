@@ -172,10 +172,28 @@ fn run(tool: &str) {
             .status()
             .unwrap()
             .success(),
-        "live openings require a trusted checkout"
+        "live openings require the exact clean proof commit"
+    );
+    let home = PathBuf::from(env::var_os("HOME").unwrap());
+    let commit = env::var_os("SLOP_PROOF_COMMIT").expect("missing proof commit");
+    let private =
+        PathBuf::from(env::var_os("SLOP_PROOF_HOME").expect("missing private proof install"));
+    let meta = private.symlink_metadata().unwrap();
+    assert!(
+        private.is_absolute()
+            && private.canonicalize().unwrap() == private
+            && private != home.canonicalize().unwrap()
+            && meta.is_dir()
+            && meta.permissions().mode() & 0o077 == 0
+            && private.parent().and_then(Path::file_name) == Some(commit.as_os_str())
+    );
+    let installed = private.join(".local/bin/slop").canonicalize().unwrap();
+    assert!(installed.starts_with(&private));
+    assert!(
+        fs::read(installed).unwrap() == fs::read(SLOP).unwrap(),
+        "wrong proof install"
     );
     let t = prepare();
-    let home = PathBuf::from(env::var_os("HOME").unwrap());
     let last = t.root.join("last.txt");
     let mut cmd = Command::new(home.join(".local/bin").join(tool));
     // Only the signed-in client store is shared. No inherited board, broker or terminal route.

@@ -104,10 +104,8 @@ pub(crate) fn run(args: &[&str], paid: bool, render: Renderer) -> Result<Value, 
         return Err("live starts require local --paid".into());
     }
     match args {
-        [linux, nonce]
-            if cfg!(target_os = "linux") && slop_core::api::validate::is_uuid_lower(nonce) =>
-        {
-            host(&Digest::try_from(linux.to_string())?, nonce, render)
+        [digest, nonce] if slop_core::api::validate::is_uuid_lower(nonce) => {
+            host(&Digest::try_from(digest.to_string())?, nonce, render)
         }
         [mac, linux, alias, nonce]
             if cfg!(target_os = "macos") && slop_core::api::validate::is_uuid_lower(nonce) =>

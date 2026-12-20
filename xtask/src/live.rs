@@ -8,11 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn trusted_checkout() -> Result<()> {
+fn clean_checkout(commit: Option<&str>) -> Result<()> {
     let git = |args: &[&str]| -> Result<String> {
         let out = Command::new("git").args(args).output()?;
         if !out.status.success() {
-            return Err("cannot verify release checkout".into());
+            return Err("cannot verify live checkout".into());
         }
         Ok(String::from_utf8(out.stdout)?.trim().to_owned())
     };
@@ -20,28 +20,8 @@ fn trusted_checkout() -> Result<()> {
         return Err("live starts require a clean checkout".into());
     }
     let head = git(&["rev-parse", "HEAD"])?;
-    // The release caller also verifies the tag, ancestry and signed run.
-    let refs = git(&[
-        "ls-remote",
-        "https://github.com/Ellebam/slop-meister.git",
-        "refs/heads/main",
-        "refs/tags/v*",
-    ])?;
-    if !refs.lines().any(|line| {
-        let Some((id, name)) = line.split_once('\t') else {
-            return false;
-        };
-        let name = name.strip_suffix("^{}").unwrap_or(name);
-        id == head
-            && (name == "refs/heads/main"
-                || name.strip_prefix("refs/tags/v").is_some_and(|tag| {
-                    tag.split('.').count() == 3
-                        && tag
-                            .split('.')
-                            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                }))
-    }) {
-        return Err("live starts require trusted main or a release tag".into());
+    if !install::valid_hex(&head, 40) || commit.is_some_and(|sha| sha != head) {
+        return Err("wrong live proof commit".into());
     }
     Ok(())
 }
@@ -58,7 +38,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         return Err("live starts run only on a local Mac".into());
     }
     if args == ["--check-ref"] {
-        return trusted_checkout();
+        return clean_checkout(Some(&env::var("SLOP_PROOF_COMMIT")?));
     }
     if !cfg!(target_os = "macos") {
         return Err("live starts require a local Mac".into());
@@ -79,7 +59,8 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     {
         return Err("invalid host alias or candidate digest".into());
     }
-    trusted_checkout()?;
+    // The release caller checks the tag and signed build. Local proof needs no remote.
+    clean_checkout(None)?;
     let bin = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?)
         .join(".local/bin/slop")
         .canonicalize()?;

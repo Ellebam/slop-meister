@@ -6,9 +6,11 @@ Use the [test guide](../assets/skills/test-guide/SKILL.md) and [delivery proof](
 
 ## Run real session QA
 
-With approval run `task test:live` once on the Mac and once on the Linux workstation from clean trusted main or a release tag. Each run uses one paid session each for Claude, Codex and agy. Stop if a client needs a fresh login. Each gets the same notes app in a disposable worktree with a stopped local board. Claude on macOS uses the login home at startup and a disposable home for tools. Codex uses the signed-in profile. agy uses the existing login with its sandbox and credits off.
+With approval run `task test:live` once on the Mac and once on the Linux workstation from the same clean commit. Each run uses one paid session each for Claude, Codex and agy. Stop if a client needs a fresh login. Each gets the same notes app in a disposable worktree with a stopped local board. Claude on macOS uses the login home at startup and a disposable home for tools. Codex uses the signed-in profile. agy uses the existing login with its sandbox and credits off.
 
 Check the first opening even if a status follows it. Allow 20 to 650 words across seven nonempty sections. The goal must restate note persistence. The choice must compare local and synced storage and recommend an option. Repeated support and alternative wording are fine. Require the device unlock, task notes with three proof routes and a live check. Product edits fail the test.
+
+Set `SLOP_PROOF_COMMIT` to the full commit SHA. On each host build that commit and install its test binary under `SLOP_PROOF_HOME`, a private directory with mode `0700` directly below a directory named by the SHA. Use a separate home per tester. The test compares the installed binary with the build and leaves the normal installation in place. Any exact commit works, including one without a remote. CI runs only offline checks.
 
 ### Six first replies before release
 
@@ -18,7 +20,7 @@ Use the local release command from a clean trusted release tag on the Mac. It ve
 SLOP_LINUX_HOST="$host" cargo run --locked -p xtask -- live-starts "$mac_sha256" "$linux_sha256"
 ```
 
-The check accepts only trusted main or a release tag. The release command supplies lowercase SHA-256 digests. The installed `slop worker live-starts --paid` helper starts fresh directory workers. Each must confirm the candidate, prompt and model, then answer the notes exercise in its first reply. The same opening checks apply without file edits. A missing or wrong answer, a tool call, an incomplete host result or a cleanup error stops publication. Inspect both hosts for unfinished `slopmeister-start-*` sessions after interruption. Rerun the whole release check. The command reports success only after all six replies and prints no reply text. Native client histories stay on their hosts.
+The release command checks the tag and supplies lowercase SHA-256 digests. The live check verifies the clean checkout and installed candidates without looking up remote refs. The installed `slop worker live-starts --paid` helper starts fresh directory workers. Each must confirm the candidate, prompt and model, then answer the notes exercise in its first reply. The same opening checks apply without file edits. A missing or wrong answer, a tool call, an incomplete host result or a cleanup error stops publication. Inspect both hosts for unfinished `slopmeister-start-*` sessions after interruption. Rerun the whole release check. The command reports success only after all six replies and prints no reply text. Native client histories stay on their hosts.
 
 ### Live read matrix
 

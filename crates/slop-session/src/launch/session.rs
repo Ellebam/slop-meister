@@ -400,7 +400,7 @@ pub(super) fn run(
         record.then_some(branches),
     )?;
     if probe.is_some() {
-        clients::first_reply(&home, &evidence)?;
+        clients::first_reply(&home, &ws, &evidence)?;
     }
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(

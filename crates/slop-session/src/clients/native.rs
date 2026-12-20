@@ -87,9 +87,29 @@ fn first(path: &Path, kind: &str) -> Option<Value> {
     None
 }
 
+// Orca runs agy under the existing login. Only read its history for a
+// private live probe. Keep launcher receipts under the test home.
+pub(super) fn agy_home(home: &Path, ws: &Path) -> Option<std::path::PathBuf> {
+    use std::{env, os::unix::fs::MetadataExt, path::PathBuf};
+    if env::var_os("SLOP_PROOF_HOME").as_deref() != Some(home.as_os_str())
+        || !ws.starts_with(home)
+        || !ws.file_name()?.to_str()?.starts_with("slopmeister-start-")
+    {
+        return Some(home.into());
+    }
+    let login = PathBuf::from(env::var_os("SLOP_PROOF_LOGIN_HOME")?);
+    let meta = login.metadata().ok()?;
+    (login.is_absolute()
+        && login.canonicalize().ok()? == login
+        && meta.is_dir()
+        && meta.uid() == rustix::process::getuid().as_raw()
+        && meta.mode() & 0o022 == 0)
+        .then_some(login)
+}
+
 fn agy(home: &Path, ws: &Path, after: u64, text: &str) -> Option<Vec<(String, String)>> {
     use rusqlite::{Connection, OpenFlags};
-    let root = home.join(".gemini/antigravity-cli");
+    let root = agy_home(home, ws)?.join(".gemini/antigravity-cli");
     let file = root.join("conversation_summaries.db");
     if file.canonicalize().ok()? != file || !file.is_file() {
         return None;

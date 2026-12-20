@@ -12,7 +12,7 @@ From a complete checkout with a current `origin/HEAD`, follow [developer setup](
 | `task host:test` | Approval client, local services, browser views and dashboard against the built binary |
 | `task check` | All four groups above |
 | `task check:all` | The same gate plus the reviewed backup, push and escape mutations |
-| `task test:live` | Three paid openings per host on trusted main or a release tag after approval |
+| `task test:live` | Three paid openings per host from an exact commit in a [private test home](testing-sessions.md#run-real-session-qa) after approval |
 
 For a quick check run `cargo test --locked -p slop --test session`. Use the [Rust drills](testing-rust.md) to check update, rollback, private overlays, sandbox faults and individual mutations. A passing mutation run prints `intact passed, caught backup, push and escape`.
 
