@@ -161,3 +161,26 @@ pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, Unavailable> {
     result.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(result.into_iter().map(|(_, binding)| binding).collect())
 }
+
+#[test]
+fn snapshot_rejects_a_wal_created_during_the_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("store");
+    fs::create_dir(&root).unwrap();
+    let db = root.join("agy.db");
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    writer
+        .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(x)")
+        .unwrap();
+    drop(writer);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    let wal = sqlite::sidecar(&db, "-wal");
+    assert!(!wal.exists());
+    assert!(snapshot(&db, &root.join("stable.db")).is_some());
+
+    // Use the absent WAL as the destination so it appears exactly between
+    // the two source checks, without a timing race or a production hook.
+    assert!(snapshot(&db, &wal).is_none());
+    assert_eq!(fs::read(wal).unwrap(), fs::read(db).unwrap());
+}
