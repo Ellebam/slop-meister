@@ -78,10 +78,8 @@ fn security(s: &Session) -> Result<()> {
     {
         return Err(error.into());
     }
-    if notes.lines().any(|line| {
-        line.trim_start()
-            .starts_with("**Security Lens:** open must-fix")
-    }) {
+    let open = Regex::new(r"(?im)^\s*(?:[-*+]\s+)?\*\*Security Lens:\*\* open must-fix").unwrap();
+    if open.is_match(&notes) {
         return Err(
             "open security must-fix in task notes, recheck that finding after repair".into(),
         );

@@ -238,13 +238,19 @@ fn rejects_stale_failed_and_foreign_records_before_every_write() {
     state::save(&w.dir.join("gate.json"), &gate).unwrap();
     let notes = w.repo.join("demo-NOTES.md");
     let leak = "**Security Lens:** open must-fix: diagnostic exposes a private field";
-    fs::write(
-        &notes,
-        format!("{leak}\n**Security Lens:** fixed another finding"),
-    )
-    .unwrap();
-    w.fails(DELIVER, "security must-fix");
-    w.absent();
+    for marker in [
+        leak.to_owned(),
+        format!("- {leak}"),
+        leak.replace("open", "Open"),
+    ] {
+        fs::write(
+            &notes,
+            format!("{marker}\n**Security Lens:** fixed another finding"),
+        )
+        .unwrap();
+        w.fails(DELIVER, "security must-fix");
+        w.absent();
+    }
     fs::write(
         &notes,
         "**Security Lens:** fixed diagnostic leak, rechecked the same input",
