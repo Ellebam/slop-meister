@@ -46,7 +46,7 @@ Give startup, access and state.
 
 ## Review
 
-Reviews are advisory. Always use `cross-tool-review` for the plan check and independent support proof. Check tests and security per `deliver`. Freeform uses `execute-plan` steps 2-6 and findings even before harvest delivery. Directory checks read-only. Write in launched worktrees.
+Run `cross-tool-review` for plan and support proof. Advice never gates `deliver`. Freeform uses `execute-plan` steps 2-6 and findings even before harvest delivery. Directory checks read-only. Write in launched worktrees.
 
 ## Security
 
