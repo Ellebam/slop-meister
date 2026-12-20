@@ -47,7 +47,12 @@ exec "$EXE" remote-stdio
         let exe = env!("CARGO_BIN_EXE_slop");
         let mut child = Command::new(exe)
             .env_clear()
-            .current_dir(&home)
+            .current_dir(if args.contains(&"--managed-by") {
+                sender.join(".orca/bots/sample")
+            } else {
+                home.clone()
+            })
+            .env("ORCA_AGENT_SESSION_ID", "chat")
             .env("HOME", sender)
             .env("EXE", exe)
             .env("TEST_REMOTE_HOME", &home)
@@ -189,6 +194,64 @@ exec "$EXE" remote-stdio
     );
     assert!(!home.join("absent-repository").exists());
     assert!(!home.join(".slop/sessions/slopmeister-early").exists());
+
+    let overlay = local.join("overlay/plots/slopmeister/plot.toml");
+    write_file(
+        &overlay,
+        concat!(
+            include_str!("../../../assets/plots/slopmeister/plot.toml"),
+            "\n[target.readiness]\nfiles=['.env.local']\n"
+        ),
+        0o600,
+    );
+    let mut missing = args[..6].to_vec();
+    missing[2] = "slopmeister-missing";
+    let (_, reply) = run(&sender, &missing);
+    let message = reply["error"].as_str().unwrap();
+    assert!(
+        message.starts_with("uncertain_mutation: readiness")
+            && message.contains(".env.local")
+            && message.contains("Repair"),
+        "{reply}"
+    );
+    assert!(home.join(".slop/sessions/slopmeister-missing").is_dir());
+    write_file(&sender.join(".config/slop/host"), "control", 0o600);
+    write_file(
+        &sender.join(".orca/bots/sample/bot.json"),
+        r#"{"id":"sample-id"}"#,
+        0o600,
+    );
+    write_file(
+        &local.join("hosts.json"),
+        r#"{"agent_hosts":{"hosts":{"sample":{}}},"bots":{"hosts":{"control":{}}}}"#,
+        0o600,
+    );
+    write_file(
+        &home.join("orca"),
+        r#"#!/bin/sh
+case "$1 $2" in
+    "bot list") echo '{"ok":true,"result":{"bots":[{"name":"sample","id":"sample-id"}]}}' ;;
+    "bot chats") echo '{"ok":true,"result":{"bot":"sample","chats":[{"self":true}]}}' ;;
+    *) exit 1 ;;
+esac
+"#,
+        0o700,
+    );
+    missing[2] = "slopmeister-managed";
+    missing.extend(["--managed-by", "bot:sample"]);
+    let (code, managed) = run(&sender, &missing);
+    assert_eq!(code, 1, "{managed}");
+    let message = managed["error"].as_str().unwrap();
+    for item in [
+        "uncertain_mutation: readiness",
+        "ms)",
+        "manager=control:bot:sample host=sample worker=slopmeister-managed",
+        ".env.local",
+        "Repair",
+    ] {
+        assert!(message.contains(item), "{managed}");
+    }
+    fs::remove_file(overlay).unwrap();
 
     // A failure after the first write stays uncertain, even though the server knows the reason.
     write_file(

@@ -57,6 +57,7 @@ none = true
 | `repository.shipping` | `allow` or `deny`, omitted means deny. With both `allow`, the fixed deliver helper pushes the task branch and updates its PR without asking, or on another forge only pushes the recorded remote branch through `--push-only`. |
 | `repository.default` | Optional absolute or `~/` checkout path, used when the launch names no repository. |
 | `service_actions` | Optional fixed read and write actions, see [service actions](service-actions.md). |
+| `readiness` | Optional [worker checklist](slots.md#worker-readiness) for host tools, service logins, setup files and slot listeners. |
 | `mcp_servers` | Optional `[target.mcp_servers.<name>]` tables, each exactly `command` and `args`, which launched Claude sessions of this plot load beside strict MCP and Codex sessions read as optional servers from the delivered `.codex/config.toml`. Pin package versions. A plot with a write action cannot declare one. |
 | `unattended` | Optional. `true` starts the plot's sessions in bypass mode (required for `agy` workers, excluded for an optional standing dispatcher), see [ask-first and unattended plots](permissions.md). Omitted, they ask first. |
 | `night_mode` | Retired. A plot that still sets it is refused with a message that names [Hypergrowth](../assets/skills/plot-session/hypergrowth.md), which a bot holds and which is the only unattended grant. |

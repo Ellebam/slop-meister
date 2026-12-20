@@ -564,7 +564,7 @@ fn slot_setup_recovery() {
         PLOT.replace(
             "none = true",
             &format!(
-                "max = 1\nsetup = ['sh', 'prepare.sh']\n[slots.ports]\nAPP_PORT = {}",
+                "max = 1\nsetup = ['sh', 'prepare.sh']\n[slots.ports]\nAPP_PORT = {}\n[target.readiness]\nfiles = ['.env.local']",
                 port - 1
             ),
         ),
@@ -626,6 +626,11 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
     );
     t.error(&t.home, &retry, "declaration changed");
     put(&declaration, original);
+    t.error(
+        &t.home,
+        &[&retry[..], &["--preflight"]].concat(),
+        "preparation pending",
+    );
     let failed_retry = t.error(&t.home, &retry, "slot setup exited 23");
     assert!(!t.state.join("live").exists());
     let log = data.join("setup.log");
@@ -641,6 +646,10 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
     assert_eq!(read(&marker)[0], true);
     assert_eq!(text(&env), allocation);
     let live = t.state.join("live");
+    fs::remove_file(&output).unwrap();
+    t.error(&t.home, &retry, ".env.local");
+    assert!(live.exists(), "missing output stopped the worker");
+    put(&output, format!("APP_PORT={port}\n"));
     let original = text(&declaration);
     put(&declaration, original.replace("prepare.sh", "other.sh"));
     t.error(&t.home, &retry, "declaration changed");

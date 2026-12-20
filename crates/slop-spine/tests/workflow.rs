@@ -112,7 +112,10 @@ impl World {
         );
     }
     fn new(profile: &str) -> Self {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let repo = home.join("work");
         fs::create_dir(&repo).unwrap();
