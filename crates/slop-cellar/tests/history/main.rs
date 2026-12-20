@@ -271,6 +271,7 @@ fn notes_and_read_only_tools() {
         "[x](other.md/)\n",
         "[x](other.md/.)\n",
         "[x](./other.md) [x](./other.md/)\n",
+        "[x](other.md/../other.md)\n",
         "[[../../etc/passwd]]\n",
     ] {
         a.note("index.md", broken);
@@ -280,6 +281,13 @@ fn notes_and_read_only_tools() {
     a.note("index.md", "[x](alias.md) [x](alias.md/)\n");
     a.expect(&["lint"], 1);
     fs::remove_file(a.root().join("alias.md")).unwrap();
+    // A symlink target can use a file as a folder too.
+    std::os::unix::fs::symlink("other.md/", a.root().join("slash.md")).unwrap();
+    a.note("index.md", "[[other#Sample topic]]\n");
+    a.run(&["lint"]);
+    a.note("index.md", "[x](slash.md)\n");
+    a.expect(&["lint"], 1);
+    fs::remove_file(a.root().join("slash.md")).unwrap();
     fs::create_dir_all(a.root().join("nest/deep")).unwrap();
     std::os::unix::fs::symlink(a.root().join("nest/deep"), a.root().join("ln")).unwrap();
     a.note("b.md", "# Root B\n");

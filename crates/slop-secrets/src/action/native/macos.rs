@@ -97,7 +97,7 @@ impl Channel {
         if other == 0 || n <= 0 || n as usize > fds.len() {
             return Err(DENIED);
         }
-        for chunk in fds[..n as usize].chunks_exact(8) {
+        for chunk in fds[..n as usize].as_chunks::<8>().0 {
             let fd = i32::from_ne_bytes(chunk[..4].try_into().unwrap());
             if i32::from_ne_bytes(chunk[4..].try_into().unwrap()) == kind
                 && unsafe { proc_pidfdinfo(pid, fd, flavor, info.as_mut_ptr(), size) } == size

@@ -19,7 +19,7 @@ fn recorded_ci_only_retries_the_failed_job_once() {
         ),
     ] {
         let binary = env!("CARGO_BIN_EXE_slop");
-        let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+        let sandbox = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
         let home = sandbox.home().canonicalize().unwrap();
         let repo = super::confirmed(&home, "task");
         fs::create_dir(repo.join(".slopmeister-tmp")).unwrap();

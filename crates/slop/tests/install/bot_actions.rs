@@ -5,7 +5,7 @@ use std::process::Command;
 const BOT: &str = ".orca/bots/sample";
 
 fn setup(tool: &str) -> Sandbox {
-    let s = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let s = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let h = s.home();
     put(h, ".config/slop/host", b"test\n");
     put(

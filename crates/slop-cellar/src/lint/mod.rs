@@ -102,6 +102,11 @@ fn resolve_candidate(
     canon_cache
         .entry(key)
         .or_insert_with(|| {
+            // macOS realpath accepts a file used as a folder, such as `note.md/`.
+            // The kernel lookup refuses it there with ENOTDIR, as Linux does.
+            if !candidate.metadata().is_ok_and(|m| m.is_file()) {
+                return None;
+            }
             candidate
                 .canonicalize()
                 .ok()

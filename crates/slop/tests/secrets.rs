@@ -88,7 +88,7 @@ fn installed_bot_brokers_without_a_worker_mark() {
         os::unix::fs::{PermissionsExt, symlink},
         path::Path,
     };
-    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home();
     let bot = home.join(".orca/bots/sample");
     let config = home.join(".config/slop");

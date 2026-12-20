@@ -67,6 +67,15 @@ fn launch_reads_the_same_linked_checkout_and_rechecks_manifest_inputs() {
         fs::read_to_string(first.join(soul)).unwrap(),
         "Private job\nShared"
     );
+    // The manifest's Lead replaces the shipped lead, so each bot has one folder in any case.
+    let mut bots = fs::read_dir(first.join("orca/bots"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    let count = bots.len();
+    bots.sort();
+    bots.dedup();
+    assert_eq!(bots.len(), count);
     fs::write(root.join("common.md"), "Updated").unwrap();
     let next = render().unwrap();
     assert_ne!(first, next);

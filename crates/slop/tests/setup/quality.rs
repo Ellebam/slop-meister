@@ -15,7 +15,7 @@ fn render_and_check_detect_single_faults() {
     mode(&agent, 0o700);
     t.check(&["render", "--check"], "dist/codex/AGENTS.md is stale");
     mode(&agent, saved);
-    t.ok(&["check"]);
+    t.lean_check();
     for (name, old, new, error) in [
         (
             "plots/beta/plot.md",
@@ -118,7 +118,7 @@ fn render_and_check_detect_single_faults() {
             t.ok(&["render"]);
         }
     }
-    t.ok(&["check"]);
+    t.lean_check();
 }
 
 #[test]
@@ -141,7 +141,7 @@ Use `slop check --root=. --json` before `slop cellar commit`.
     let notes = root.join("plots/alpha/skills/prepare/notes.md");
     put(&notes, "# Extra\n");
     t.ok(&["render"]);
-    t.ok(&["check"]);
+    t.lean_check();
     for client in ["claude", "codex", "agy", "opencode"] {
         let dist = root.join("dist").join(client);
         let main = text(dist.join("skills/prepare/SKILL.md"));

@@ -59,7 +59,7 @@ struct World {
 
 impl World {
     fn new(name: &str) -> Self {
-        let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+        let sandbox = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
         let root = sandbox.home().canonicalize().unwrap();
         let home = root.join("home");
         let tools = root.join("tools");
@@ -76,7 +76,7 @@ impl World {
         );
         executable(tools.join("pgrep"), "#!/bin/sh\nexit 1\n");
         for name in ["gh", "glab", "az", "rclone", "tailscale", "ssh"] {
-            symlink("/bin/false", tools.join(name)).unwrap();
+            symlink("/usr/bin/false", tools.join(name)).unwrap();
         }
         executable(
             tools.join("lsof"),

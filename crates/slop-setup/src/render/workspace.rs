@@ -87,6 +87,19 @@ fn render(root: &Path, manifest: Option<&Manifest>) -> io::Result<Tree> {
                 *bytes = m.rules.replace("{{TOOL}}", label).into_bytes();
             }
         }
+        // A manifest bot replaces the shipped job of the same name, ignoring case,
+        // so `Lead` and `lead` never both land on a case-insensitive filesystem.
+        files.retain(|path, _| {
+            let shipped = path
+                .strip_prefix("orca/bots")
+                .ok()
+                .and_then(|p| p.iter().next());
+            !shipped.is_some_and(|name| {
+                m.bots
+                    .iter()
+                    .any(|bot| name.eq_ignore_ascii_case(bot.name.get_ref()))
+            })
+        });
         for bot in &m.bots {
             let path = Path::new("orca/bots")
                 .join(bot.name.get_ref())

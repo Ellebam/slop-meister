@@ -10,7 +10,7 @@ use std::{
 
 #[test]
 fn dedicated_route_and_remote_role_required_before_slot_reads() {
-    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home().canonicalize().unwrap();
     let ssh = home.join(".ssh");
     let config = ssh.join("slopmeister-remote.conf");
