@@ -73,6 +73,8 @@ test('answers, slider notes, Mac remove, phone source and non-operator refusals 
       response.pipe(res);
     });
     upstream.on('error',e=>res.destroy(e));
+    // Send small forms and end() together. A fast 403 can close the socket before a separate final write.
+    if (Number(headers['content-length']) <= 16384) upstream.cork();
     req.pipe(upstream);
   }).listen(0,'127.0.0.1');
   await once(proxy,'listening');
