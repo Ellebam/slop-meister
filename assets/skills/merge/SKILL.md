@@ -152,21 +152,23 @@ Only for plots declaring the slopmeister merge-tree prerequisite. Before the mer
     then
         git fetch --no-tags "https://github.com/$merge_repository.git" "$merge_base" "$merge_head" \
             || merge_refuse 'merge-tree fetch failed'
-        merge_tree=$(git merge-tree --write-tree FETCH_HEAD "$merge_head") \
-            || merge_refuse 'merge-tree failed'
+        merge_tip=$(git rev-parse --verify FETCH_HEAD) || merge_refuse 'missing fetched base'
+        merge_point=$(git merge-base --all "$merge_tip" "$merge_head") || merge_refuse 'missing merge base'
+        case "$merge_point" in *[!0-9a-f]*|'') merge_refuse 'need one merge base' ;; esac
+        [ "$(git merge-base --all refs/remotes/origin/HEAD "$merge_head")" = "$merge_point" ] \
+            || merge_refuse 'check origin/HEAD and fetch the default branch before retrying'
+        merge_tree=$(git merge-tree --write-tree "$merge_tip" "$merge_head") || merge_refuse 'merge-tree failed'
         merge_scratch=$(mktemp -d) || merge_refuse 'scratch creation failed'
-        trap 'rm -rf "$merge_scratch"' EXIT
-        git init --quiet "$merge_scratch" || merge_refuse 'scratch initialization failed'
-        printf '%s\n' "$(git rev-parse --path-format=absolute --git-path objects)" \
-            > "$merge_scratch/.git/objects/info/alternates" || merge_refuse 'scratch object sharing failed'
-        git -C "$merge_scratch" read-tree --reset -u "$merge_tree" \
-            && git -C "$merge_scratch" update-ref refs/remotes/origin/main "$(git rev-parse FETCH_HEAD)" \
-            && git -C "$merge_scratch" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main \
-            && git -C "$merge_scratch" update-ref HEAD "$merge_head" || merge_refuse 'scratch checkout failed'
+        git worktree add --quiet --detach --no-checkout "$merge_scratch" "$merge_head" || {
+            rmdir "$merge_scratch"
+            merge_refuse 'scratch setup failed'
+        }
+        trap 'git worktree remove --force "$merge_scratch" || exit 1' EXIT
+        git -C "$merge_scratch" read-tree --reset -u "$merge_tree" || merge_refuse 'scratch checkout failed'
         (cd "$merge_scratch" && slop quality) \
             || merge_refuse 'slop quality failed on merge tree'
-        (cd "$merge_scratch" && slop render --check) \
-            || merge_refuse 'slop render --check failed on merge tree'
+        (cd "$merge_scratch" && slop render && slop render --check) \
+            || merge_refuse 'render or render check failed on merge tree'
     fi
 )
 ```
