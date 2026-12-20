@@ -141,11 +141,8 @@ exec "$EXE" remote-stdio
     ];
     let (code, refused) = run(&sender, &args);
     assert_eq!(code, 1, "{refused}");
-    assert!(
-        refused["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("remote launch refused: "),
+    assert_eq!(
+        refused["error"], "remote launch refused: worker tool codex unavailable",
         "{refused}"
     );
     let clients = home.join(".local/bin");
@@ -189,6 +186,7 @@ exec "$EXE" remote-stdio
         "{refused}"
     );
     assert!(!home.join("absent-repository").exists());
+    assert!(!home.join(".slop/sessions/slopmeister-early").exists());
 
     // A failure after the first write stays uncertain, even though the server knows the reason.
     write_file(

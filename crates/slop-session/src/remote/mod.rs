@@ -263,8 +263,16 @@ fn exchange(
         request_id: String,
         ok: bool,
         exit_code: u8,
+        // A null result is malformed, so it cannot pass as an absent one.
+        #[serde(default, deserialize_with = "present")]
         result: Option<Value>,
         error: Option<String>,
+    }
+    fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+        match <Value as serde::Deserialize>::deserialize(d)? {
+            Value::Null => Err(serde::de::Error::custom("null result")),
+            v => Ok(Some(v)),
+        }
     }
     if out.stdout.last() != Some(&b'\n') {
         return Err(lost.into());

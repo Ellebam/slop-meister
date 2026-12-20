@@ -57,6 +57,7 @@ fn launch_refusal_shows_only_on_a_matching_reply() {
             reply(&"0".repeat(32), 1, ""),
             reply("", 0, ""),
             reply("", 1, r#""result":{},"#),
+            reply("", 1, r#""result":null,"#),
         ] {
             let result = exchange(&mut forged, Operation::Launch, json!({}), mutate);
             assert_eq!(result.unwrap_err(), lost);
