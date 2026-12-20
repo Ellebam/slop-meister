@@ -4,6 +4,32 @@ const TOOL: &str = "BROWSER_PAGE_TOOL_FAILED: the page outcome is unknown";
 const CLOSED: &str = "BROWSER_CLOSE_UNCONFIRMED";
 const INSTALL: &str = "BROWSER_PREREQUISITE: run task browser:install";
 const SECONDS: Duration = Duration::from_secs(60);
+const DISPLAY: &str = "Chrome cannot open the display";
+const TIMEOUT: &str = "timed out or exited 124";
+
+// Either stream can contain profile paths, tab titles and complete sign-in URLs.
+fn launch_cause(stdout: &[u8], stderr: &[u8]) -> &'static str {
+    for bytes in [stderr, stdout] {
+        let text = String::from_utf8_lossy(bytes);
+        if text.contains("Missing X server or $DISPLAY") || text.contains("headed browser without")
+        {
+            return DISPLAY;
+        }
+        if text.contains("ProcessSingleton")
+            || text.contains("SingletonLock")
+            || text.contains("profile appears to be in use")
+        {
+            return "Chrome profile lock failed";
+        }
+        if text.contains("Executable doesn't exist")
+            || text.contains("distribution 'chrome' is not found")
+        {
+            return "Chrome executable not found";
+        }
+    }
+    "check Chrome and the pinned Playwright installation"
+}
+
 pub(super) fn library() -> Result<PathBuf> {
     let data = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -103,11 +129,40 @@ impl Browser {
         if hidden {
             cmd.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
         }
-        let out = process::run(&mut cmd, SECONDS, 1024 * 1024).map_err(|_| TOOL)?;
-        if out.code != 0 {
-            return Err(TOOL);
+        let stage = match args {
+            ["-s=keep", "open", ..] => "open",
+            ["list"] if keeper => "list",
+            ["attach", ..] => "attach",
+            ["-s=job", "tab-list"] if self.owner["filtered"] != true => "tab-list",
+            _ => "",
+        };
+        let failed = |cause: &str| {
+            if !stage.is_empty() {
+                eprintln!("Playwright {stage}: {cause}");
+            }
+            TOOL
+        };
+        let out = process::run(&mut cmd, SECONDS, 1024 * 1024).map_err(|e| match e.kind() {
+            std::io::ErrorKind::FileTooLarge => failed("output limit exceeded"),
+            kind => failed(&format!("could not run the tool ({kind})")),
+        })?;
+        if out.code == 0 {
+            return String::from_utf8(out.stdout).map_err(|_| failed("invalid UTF-8 output"));
         }
-        String::from_utf8(out.stdout).map_err(|_| TOOL)
+        let cause = match out.code {
+            124 => TIMEOUT,
+            _ if stage == "open" => launch_cause(&out.stdout, &out.stderr),
+            _ => "check the Playwright session and installation",
+        };
+        failed(&format!("exit {}: {cause}", out.code));
+        if cfg!(target_os = "linux")
+            && stage == "open"
+            && !hidden
+            && matches!(cause, DISPLAY | TIMEOUT)
+        {
+            eprintln!("For headless Chrome use --private-display");
+        }
+        Err(TOOL)
     }
     pub(super) fn attach(&mut self, url: &str, hidden: bool) -> Result<()> {
         let runtime = self.runtime()?;
@@ -128,6 +183,11 @@ impl Browser {
         }
         let folder = profiles.join(self.owner["profile"].as_str().ok_or(PROFILE)?);
         private(&folder)?;
+        let cleanup = || {
+            if self.close_if_idle().is_err() {
+                eprintln!("Playwright cleanup failed. Chrome may still be running");
+            }
+        };
         if !self
             .tool(true, &["list"], false)?
             .contains("- keep:\n  - status: open")
@@ -145,7 +205,7 @@ impl Browser {
             }
             args.push("about:blank");
             if let Err(e) = self.tool(true, &args, hidden) {
-                self.close_if_idle()?;
+                cleanup();
                 return Err(e);
             }
         }
@@ -156,7 +216,13 @@ impl Browser {
             .and_then(|v| v["target"].as_str())
             .filter(|s| !s.is_empty())
         else {
-            self.close_if_idle()?;
+            let cause = match reply {
+                Err("BROWSER_CONNECTION_LOST") => "expected one Playwright browser socket",
+                Err(_) => "page helper could not connect or open a tab",
+                Ok(_) => "page helper returned no tab identifier",
+            };
+            eprintln!("Open tab: {cause}");
+            cleanup();
             return Err("BROWSER_PAGE_NOT_REACHED");
         };
         self.owner["own"] = json!(target);
@@ -166,10 +232,31 @@ impl Browser {
             return Err("BROWSER_TAB_ISOLATION_FAILED");
         }
         drop(lock);
-        if self.request(json!({"action":"load","url":url}))?["result"] != "LOADED" {
-            return Err("BROWSER_PAGE_NOT_REACHED");
-        }
-        self.guard()
+        let reply = self
+            .request(json!({"action":"load","url":url}))
+            .inspect_err(|_| eprintln!("Page load: no valid reply from the page helper"))?;
+        let cause = match reply["result"].as_str() {
+            Some("LOADED") => return self.guard(),
+            Some("PAGE_LOST") => "the tab closed or disappeared",
+            Some(
+                code @ ("net::ERR_UNSAFE_PORT"
+                | "net::ERR_NAME_NOT_RESOLVED"
+                | "net::ERR_CONNECTION_REFUSED"
+                | "net::ERR_CONNECTION_RESET"
+                | "net::ERR_CONNECTION_TIMED_OUT"
+                | "net::ERR_TIMED_OUT"
+                | "net::ERR_INTERNET_DISCONNECTED"
+                | "net::ERR_CERT_AUTHORITY_INVALID"
+                | "net::ERR_CERT_COMMON_NAME_INVALID"
+                | "net::ERR_CERT_DATE_INVALID"
+                | "net::ERR_SSL_PROTOCOL_ERROR"
+                | "net::ERR_TOO_MANY_REDIRECTS"
+                | "net::ERR_ABORTED"),
+            ) => code,
+            _ => "navigation failed. Check the HTTPS address and network",
+        };
+        eprintln!("Page load: {cause}");
+        Err("BROWSER_PAGE_NOT_REACHED")
     }
     fn tabs(&self) -> Result<Vec<(usize, bool)>> {
         static TAB: std::sync::LazyLock<Regex> =

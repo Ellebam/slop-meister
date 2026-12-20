@@ -66,6 +66,7 @@ function reply(s, route, data) {
 
 async function tool(home, name, args) {
   assert.ok(!Object.keys(process.env).some(k => k.startsWith('BROWSER_LOGIN_')))
+  const fault = fs.existsSync(home+'/failure') ? fs.readFileSync(home+'/failure','utf8') : ''
   async function request(route, data) {
     const url = fs.readFileSync(home+'/service','utf8') + route
     const response = await fetch(url,{method:'POST',body:JSON.stringify(data),signal:AbortSignal.timeout(3000)})
@@ -75,9 +76,27 @@ async function tool(home, name, args) {
   else if (args.includes('eval')) console.log('### Result\n'+JSON.stringify(JSON.stringify(await request('/page',{})))+'\n###')
   else if (basename(args[0]) === 'playwright-cli.js') {
     fs.appendFileSync(home+'/calls',args.slice(1).join(' ')+'\n')
+    if (args.includes('open') && fault && !fault.startsWith('load:')) {
+      process.stdout.write(Buffer.from([0xff]))
+      console.log('### Open tabs\n- canary-title https://example.test/?key=canary\x1b[2J')
+      console.error('profile /canary/path')
+      if (fault === 'display') console.log('Missing X server or $DISPLAY')
+      if (fault === 'lock') console.error('Failed to create a ProcessSingleton for your profile directory')
+      if (fault === 'overflow') process.stdout.write('x'.repeat(1024*1024))
+      process.exitCode = fault === 'timeout' ? 124 : fault === 'invalid' ? 0 : 7
+    }
+    if (args.includes('close') && fault === 'lock') process.exitCode = 2
+    if (args.includes('tab-list')) console.log('- 0: (current) canary-title')
     if (fs.existsSync(home+'/peer')) console.log('- keep:\n  - status: open\n- job: (attached)')
   } else {
     const data = JSON.parse(fs.readFileSync(0,'utf8'))
+    if (data.action === 'open') return console.log('{"target":"owned"}')
+    if (data.action === 'close') return console.log('{"result":"CLOSED"}')
+    if (data.action === 'load') {
+      assert.equal(data.own,'owned')
+      if (fault === 'load:failed') process.exitCode = 1
+      return console.log(JSON.stringify({result:fault.slice(5)}))
+    }
     assert.ok(['filled','fill'].includes(data.action))
     console.log(JSON.stringify(data.action === 'filled' ? {result:'EMPTY',address:origin+'/test'} : await request('/fill',data)))
   }
@@ -116,16 +135,60 @@ async function test(binary, home, state, runtime, server, s) {
   }
   fs.unlinkSync(socket)
   fs.writeFileSync(home+'/tmutil','#!/bin/sh\nexit 0\n',{mode:0o700})
+  const start = ['browser','start','--profile',profile,'https://example.test/']
+  for (const [fault,diagnosis] of [
+    ['display',/cannot open the display/], ['timeout',/timed out.*124/], ['invalid',/UTF-8/],
+    ['unknown',/exit.*7/], ['overflow',/output limit/], ['lock',/profile.*lock/i],
+  ]) {
+    fs.writeFileSync(home+'/failure',fault)
+    const {code,stdout,stderr} = await invoke(start)
+    assert.equal(code,1)
+    assert.equal(JSON.parse(stdout).reason,'BROWSER_PAGE_TOOL_FAILED: the page outcome is unknown')
+    assert.match(stderr,/Playwright open/)
+    assert.match(stderr,diagnosis)
+    if (fault === 'lock') assert.match(stderr,/cleanup/)
+    assert.equal(stderr.includes('--private-display'),process.platform === 'linux' && ['display','timeout'].includes(fault))
+    assert.doesNotMatch(stdout+stderr,/canary|\x1b|\ufffd|example\.test/)
+  }
+  fs.writeFileSync(home+'/failure','timeout')
+  const hidden = await invoke([...start.slice(0,-1),'--private-display',start.at(-1)])
+  assert.equal(hidden.code,1)
+  assert.match(hidden.stderr,/timed out.*124/)
+  assert.doesNotMatch(hidden.stderr,/--private-display/)
+  fs.unlinkSync(home+'/failure')
   for (const peer of [false,true]) {
     if (peer) fs.writeFileSync(home+'/peer','')
     fs.writeFileSync(home+'/calls','')
-    const result = await invoke(['browser','start','--profile',profile,'https://example.test/'])
+    const result = await invoke(start)
     assert.equal(result.code,1)
     const log = fs.readFileSync(home+'/calls','utf8')
     assert.equal(log.includes('-s=keep open'),!peer)
     assert.ok(log.includes('list --all'))
     assert.equal(log.includes('-s=keep close'),!peer)
     assert.equal(JSON.parse(result.stdout).reason,'BROWSER_PAGE_NOT_REACHED')
+    assert.match(result.stderr,/socket/)
+  }
+  fs.writeFileSync(socket,'')
+  fs.unlinkSync(home+'/peer')
+  for (const [result,diagnosis,peer=false] of [
+    ['PAGE_LOST',/tab.*closed/i],
+    ['net::ERR_CANARY\x1b[2J?key=canary',/navigation failed/],
+    ['failed',/load.*helper/],
+    ['net::ERR_UNSAFE_PORT',/net::ERR_UNSAFE_PORT/,true],
+  ]) {
+    if (peer) fs.writeFileSync(home+'/peer','')
+    fs.writeFileSync(home+'/failure','load:'+result)
+    fs.writeFileSync(home+'/calls','')
+    const {code,stdout,stderr} = await invoke(start)
+    assert.equal(code,1)
+    assert.match(stderr,diagnosis)
+    assert.doesNotMatch(stdout+stderr,/canary|\x1b|example\.test/i)
+    assert.equal(JSON.parse(stdout).reason,result === 'failed'
+      ? 'BROWSER_OPERATION_FAILED: do not retry submission' : 'BROWSER_PAGE_NOT_REACHED')
+    const log = fs.readFileSync(home+'/calls','utf8')
+    assert.match(log,/attach keep/)
+    assert.match(log,/list --all/)
+    assert.equal(log.includes('-s=keep close'),!peer)
   }
 }
 
