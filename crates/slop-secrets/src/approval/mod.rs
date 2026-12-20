@@ -9,7 +9,15 @@ use std::{
     io::Read,
     time::{Duration, Instant},
 };
-use ureq::{Agent, http::Uri};
+use ureq::{
+    Agent, Error,
+    config::Config,
+    http::Uri,
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport},
+    },
+};
 
 const INVALID: &str = "Home Assistant returned an invalid reply";
 const FAILED: &str = "Home Assistant did not take the question";
@@ -164,14 +172,59 @@ fn poll(
     }
     Err("timed out")
 }
+// Tag failures at their source. An I/O error after sending the question can
+// look identical to a failed connection, but must never trigger app access.
+#[derive(Debug)]
+struct Opening;
+impl Resolver for Opening {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> std::result::Result<ResolvedSocketAddrs, Error> {
+        DefaultResolver::default()
+            .resolve(uri, config, timeout)
+            .map_err(|e| match e {
+                Error::Io(_) | Error::Timeout(_) => Error::HostNotFound,
+                other => other,
+            })
+    }
+}
+impl Connector<()> for Opening {
+    type Out = Box<dyn Transport>;
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> std::result::Result<Option<Self::Out>, Error> {
+        DefaultConnector::default()
+            .connect(details, chained)
+            .map_err(|e| match e {
+                Error::Timeout(_) => Error::ConnectionFailed,
+                Error::Io(ref io)
+                    if matches!(
+                        io.kind(),
+                        std::io::ErrorKind::ConnectionRefused
+                            | std::io::ErrorKind::HostUnreachable
+                            | std::io::ErrorKind::NetworkUnreachable
+                            | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    Error::ConnectionFailed
+                }
+                other => other,
+            })
+    }
+}
 fn agent(timeout: Duration) -> Agent {
-    Agent::config_builder()
+    let config = Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
-        .build()
-        .into()
+        .build();
+    Agent::with_parts(config, Opening, Opening)
 }
 fn reply(mut response: ureq::http::Response<ureq::Body>) -> Result<Value> {
     if !response.status().is_success() {
@@ -185,8 +238,13 @@ fn reply(mut response: ureq::http::Response<ureq::Body>) -> Result<Value> {
         .map_err(|_| INVALID)?;
     serde_json::from_slice(&bytes).map_err(|_| INVALID)
 }
+pub(crate) enum Outcome {
+    Approved,
+    Unreachable,
+}
+
 impl Route {
-    fn exchange(&self, id: &str, body: &[u8], cancel: impl Fn() -> bool) -> Result<()> {
+    fn exchange(&self, id: &str, body: &[u8], cancel: impl Fn() -> bool) -> Result<Outcome> {
         if !safe(&self.ask_url)
             || !safe(&self.answer_url)
             || self.token.is_empty()
@@ -196,11 +254,16 @@ impl Route {
             return Err(FAILED);
         }
         let start = Instant::now();
-        let response = agent(EXCHANGE)
+        // Once the POST might have reached the server, only its decision counts.
+        let response = match agent(EXCHANGE)
             .post(&self.ask_url)
             .header("Content-Type", "application/json")
             .send(body)
-            .map_err(|_| FAILED)?;
+        {
+            Ok(response) => response,
+            Err(Error::HostNotFound | Error::ConnectionFailed) => return Ok(Outcome::Unreachable),
+            Err(_) => return Err(FAILED),
+        };
         if reply(response)?["accepted"] != true {
             return Err(INVALID);
         }
@@ -229,10 +292,17 @@ impl Route {
                 Ok(decision(&reply(response)?, id)?.map_or(Poll::Pending, Poll::Decided))
             },
             std::thread::sleep,
-        )
+        )?;
+        Ok(Outcome::Approved)
     }
 }
 pub(crate) fn approve(r: Request<'_>, cancel: impl Fn() -> bool) -> Result<()> {
+    match request(r, cancel)? {
+        Outcome::Approved => Ok(()),
+        Outcome::Unreachable => Err(FAILED),
+    }
+}
+pub(crate) fn request(r: Request<'_>, cancel: impl Fn() -> bool) -> Result<Outcome> {
     if !crate::op::enabled("home_assistant") {
         return Err("home_assistant is disabled");
     }
@@ -251,9 +321,12 @@ pub(crate) fn approve(r: Request<'_>, cancel: impl Fn() -> bool) -> Result<()> {
     )?;
     let config = tier::private(&tier::directory()?.join("home-assistant.json"))?;
     let route: Route = serde_json::from_slice(&config).map_err(|_| FAILED)?;
-    route.exchange(&id, &body, &cancel)?;
+    let outcome = route.exchange(&id, &body, &cancel)?;
     if origin::session()? != session || cancel() {
         return Err("approval origin changed");
     }
-    Ok(())
+    if session.is_none() && matches!(outcome, Outcome::Unreachable) {
+        return Err(FAILED);
+    }
+    Ok(outcome)
 }

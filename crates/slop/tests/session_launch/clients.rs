@@ -226,9 +226,30 @@ fn managed_directory_uses_plot_model_and_trusts_hooks_before_open() {
         } else {
             args.extend(["--tool", "codex", "--model", "fixture-model"]);
         }
+        let client = if tool == "claude" {
+            t.tools.join(tool)
+        } else {
+            t.home.join(".local/bin/codex")
+        };
+        executable(
+            client,
+            r#"#!/bin/sh
+if test "$1" = agents; then echo '[]'; exit 0; fi
+test "$SLOPMEISTER_SECRET_BROKER" = 1 || exit 3
+command -v op > "$HOME/selected"
+"#,
+        );
+        executable(t.home.join(".local/bin/op"), "#!/bin/sh\nexit 88\n");
         let reply = t.ok(&bot, &args);
         assert_eq!(reply["confirmed"], true);
         assert_eq!(reply["tool"], tool);
+        let selected = PathBuf::from(text(t.home.join("selected")).trim());
+        let pinned = t
+            .home
+            .join(".local/share/slop/current/slop")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(fs::read_link(selected).unwrap(), pinned);
     }
 }
 
@@ -260,6 +281,7 @@ fn trust_and_identity_precede_terminal_creation() {
         "link",
         "writable",
         "shared-link",
+        "op",
     ] {
         let t = World::new("slopmeister-refuse");
         let tool = if matches!(case, "link" | "writable" | "shared-link") {
@@ -268,6 +290,14 @@ fn trust_and_identity_precede_terminal_creation() {
             "codex"
         };
         let expected = match case {
+            "op" => {
+                let current = fs::read_link(t.home.join(".local/share/slop/current")).unwrap();
+                let digest = current.file_name().unwrap().to_str().unwrap();
+                let path = t.home.join(format!(".local/state/slop/op-{digest}"));
+                private_dir(&path);
+                symlink(t.home.join(".local/bin/op"), path.join("op")).unwrap();
+                "unsafe pinned op directory"
+            }
             "identity" => {
                 let launch = t.home.join(".local/state/slop/launch");
                 private_dir(&launch);

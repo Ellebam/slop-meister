@@ -214,4 +214,17 @@ fn timer_accepts_only_the_verified_new_home_chat() {
         1,
     );
     assert_eq!(load::<Value>(&path).unwrap(), foreign);
+
+    // The timer inherits the saved bot. An explicit watch can name a different one.
+    foreign["owner"]["handle"] = json!("chat");
+    save(&path, &foreign).unwrap();
+    let refused = result(
+        w.slop(&["worker"])
+            .args(WATCH)
+            .current_dir(&t.bot)
+            .env("ORCA_AGENT_SESSION_ID", "chat"),
+        1,
+    );
+    assert_eq!(refused["error"], "different watch owner");
+    assert_eq!(load::<Value>(&path).unwrap(), foreign);
 }

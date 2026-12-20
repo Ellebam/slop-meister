@@ -38,11 +38,25 @@ echo started
         0o700,
     );
     write_file(
-        &home.join(".local/bin/op"),
+        &home.join(".config/slop/config.toml"),
+        "[features]\nonepassword=true\n",
+        0o600,
+    );
+    let tier = home.join(".config/slopmeister/op");
+    write_file(
+        &tier.join("tiers.json"),
+        r#"{"tier-one":[{"name":"example"}],"tier-two":[]}"#,
+        0o600,
+    );
+    write_file(&tier.join("tier-one.token"), "synthetic-only", 0o600);
+    write_file(&home.join(".local/bin/op"), "#!/bin/sh\nexit 88\n", 0o700);
+    write_file(
+        &home.join("provider/op"),
         r#"#!/bin/sh
 set -eu
 test "$1" = run && test "$2" = --
 test "$SLOPMEISTER_SECRET_BROKER" = 1
+test "$OP_SERVICE_ACCOUNT_TOKEN" = synthetic-only
 test "$PROVIDER" = op://example/item/provider
 test -z "${UNRELATED-}"
 test -z "${EXTRA-}"
@@ -59,7 +73,16 @@ exec "$@"
         0o600,
     );
     let mut cmd = cli(&home);
-    cmd.env("UNRELATED", "op://example/item/unrelated")
+    cmd.env("XDG_RUNTIME_DIR", &home)
+        .env(
+            "PATH",
+            format!(
+                "{}/.local/bin:{}/provider:/usr/bin:/bin",
+                home.display(),
+                home.display()
+            ),
+        )
+        .env("UNRELATED", "op://example/item/unrelated")
         .args(["opencode", "start", "--"])
         .arg(client)
         .args(["--prompt", "a b"]);
