@@ -29,15 +29,15 @@ Guard rails. On the default branch, stop and warn, never commit or push there. N
 Keep exactly one plain review line per delivery in the task notes and handoff, in one of these forms.
 
 ```
-Independent review: PASS - <tool, model, date>, verdict <exact verdict>, fix result <none needed | fixed by <proving check> | accepted by the operator>
+Independent review: PASS - <tool, model, date>, verdict <exact verdict>, fix result <none needed | fixed by <proving check>>
 Independent review: N/A - <why this diff executes nothing>
 Independent review: N/A - operator exception: "<verbatim order>"
 Independent review: PENDING - <what it is waiting on>, verdict <exact verdict or none yet>, fix result still open
 ```
 
-Use PASS for a passing diff. For a failed diff at the cap, only a guide procedure objection can qualify. Post the exact `waiver` from `slop review replace --mode diff --status` per [board](../board/SKILL.md). Only verified remote approval without a note permits `--diff-waiver <number>` on `slop deliver --check` and delivery. Keep the failed verdict. Use N/A with the exact exception or for an exempt delivery. Record the order in notes, replacing line breaks with spaces. PENDING blocks merge. Missing reviews, product bugs, failed tests, missing proof and security findings still block.
+Use PASS for a passing diff. For a failed diff at the cap, only a guide procedure objection can qualify. Post the exact `waiver` from `slop review replace --mode diff --status` per [board](../board/SKILL.md). Only verified remote approval without a note permits `--diff-waiver <number>` on `slop deliver --check` and delivery. For a waiver use `Independent review: N/A - operator exception: "Waive this diff review"`. Keep the failed verdict and answer number in notes. Use N/A for exempt deliveries. A deferral under `prune` cannot clear a failed review. PENDING blocks merge. Missing reviews, product bugs, failed tests, missing proof and security findings still block.
 
-A verdict covers this delivery only when HEAD is its gate's `Tested:` commit or adds only the recorded scoped fix pass with its proof, or when the runner bound it to this delivery's final candidate. A tested commit that is an ancestor of an earlier merged pull request head of this task belongs to that delivery. A completed task-and-mode result replays until it is replaced, so a replayed result of an earlier delivery covers nothing. Then replace it under the `cross-tool-review` replacement rule, or ask the operator for an exception.
+Require a verdict for the final candidate, including any scoped fixes. A tested commit that is an ancestor of an earlier merged pull request head of this task belongs to that delivery. A completed task-and-mode result replays until it is replaced, so a replayed result of an earlier delivery covers nothing. Then replace it under the `cross-tool-review` replacement rule, or ask the operator for an exception.
 
 Push nothing for a delivery that changes something a program or a session executes until its line carries a covering verdict or the operator's exception. Without either, push only on the operator's order to push this named delivery first, for example when its pull request CI run is the tracer, and keep the line PENDING.
 

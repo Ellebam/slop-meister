@@ -465,22 +465,6 @@ fn diff_waiver_requires_verified_answer_for_this_delivery() {
     let check = ["deliver", "--check", "--diff-waiver", "43"];
     w.fails(&args, "failed diff");
     assert!(w.slop(&status)["waiver"].is_null());
-    w.slop(&status[..4]);
-    w.fails(&args, "failed diff");
-    let result = w.slop(&status);
-    let mut q = result["waiver"].clone();
-    assert_eq!(q["options"][0], "Waive this diff review");
-    assert!(
-        q["context"]
-            .as_str()
-            .unwrap()
-            .contains(&w.git(&["rev-parse", "HEAD"]))
-    );
-    w.fails(&check, "waiver");
-    grant(&w, "diff", 42);
-    w.fails(&["deliver", "--check", "--diff-waiver", "42"], "waiver");
-    w.absent();
-
     // Exercise remote pickup, including the read/take/ack protocol, with a private test peer.
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let home = root.path().canonicalize().unwrap();
@@ -521,7 +505,7 @@ printf '{"v":1,"request_id":"%s","ok":true,"exit_code":0,"result":%s}\n' "$id" "
     let pickup = |question: &Value| {
         state::save(&home.join("read"), question).unwrap();
         let mut taken = question.clone();
-        taken["answer"]["taken_at"] = result["previous"]["at"].clone();
+        taken["answer"]["taken_at"] = w.slop(&status)["previous"]["at"].clone();
         state::save(&home.join("taken"), &taken).unwrap();
         w.cmd(binary())
             .env("HOME", &home)
@@ -536,15 +520,37 @@ printf '{"v":1,"request_id":"%s","ok":true,"exit_code":0,"result":%s}\n' "$id" "
             .output()
             .unwrap()
     };
-    q["state"] = "answered".into();
-    q["number"] = 43.into();
-    q["answer"] = json!({"option":q["options"][0],"choice":1,"source":"local","note":""});
     let refused = |question: &Value, why: &str| {
         let out = pickup(question);
         assert!(!out.status.success());
         let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert!(reply["error"].as_str().unwrap().contains(why), "{reply}");
     };
+    refused(
+        &json!({"state":"answered","number":43,"title":"Waive the remaining test guide objection?","context":"Review diff as support for demo.",
+        "options":["Waive this diff review","Keep delivery blocked"],
+        "answer":{"choice":1,"option":"Waive this diff review","source":"phone","note":""}}),
+        "no capped review",
+    );
+    w.slop(&status[..4]);
+    w.fails(&args, "failed diff");
+    let result = w.slop(&status);
+    let mut q = result["waiver"].clone();
+    assert_eq!(q["options"][0], "Waive this diff review");
+    assert!(
+        q["context"]
+            .as_str()
+            .unwrap()
+            .contains(&w.git(&["rev-parse", "HEAD"]))
+    );
+    w.fails(&check, "waiver");
+    grant(&w, "diff", 42);
+    w.fails(&["deliver", "--check", "--diff-waiver", "42"], "waiver");
+    w.absent();
+
+    q["state"] = "answered".into();
+    q["number"] = 43.into();
+    q["answer"] = json!({"option":q["options"][0],"choice":1,"source":"local","note":""});
     refused(&q, "invalid extra review answer");
     q["answer"]["source"] = "phone".into();
     q["answer"]["note"] = "Only if changed".into();
@@ -575,6 +581,14 @@ printf '{"v":1,"request_id":"%s","ok":true,"exit_code":0,"result":%s}\n' "$id" "
     );
     assert_eq!(w.slop(&check)["diff_waiver"], 43);
     w.absent();
+    let path = other.dir.join("state.json");
+    let original: Value = state::load(&path).unwrap();
+    let mut changed = original.clone();
+    changed["ship_target"]["push"] = "alternate".into();
+    state::save(&path, &changed).unwrap();
+    w.fails(&check, "mismatched diff waiver");
+    other.fails(&check, "mismatched diff waiver");
+    state::save(&path, &original).unwrap();
     let push = ["deliver", "--push-only", "--diff-waiver", "43"];
     assert_eq!(w.slop(&push)["pushed"], true);
     assert_eq!(w.slop(&push)["pushed"], false);
@@ -583,6 +597,6 @@ printf '{"v":1,"request_id":"%s","ok":true,"exit_code":0,"result":%s}\n' "$id" "
     other.git(&["commit", "--allow-empty", "-m", "New head"]);
     other.slop(&["candidate", "freeze"]);
     other.slop(&["spine", "gate"]);
-    w.fails(&check, "diff");
-    other.fails(&check, "diff");
+    w.fails(&check, "review members changed");
+    other.fails(&check, "review members changed");
 }
