@@ -16,7 +16,7 @@ Each host keeps the immediately preceding binary. Check `readlink ~/.local/share
 
 Update and rollback refresh the release digest of installed bot profiles that match their install records. Bot commands through the installed links pick up the change on the next call. The roster and permissions stay unchanged. If a profile refresh fails, the new binary is already selected. Inspect `slop install --diff` and follow [home installation](home-install.md) before using the affected bots. A roster edit requires a separate profile refresh.
 
-New workers use the selected binary. A running client can still have hooks and service actions pinned to its original release. Check [running workers and restart](launcher-recovery.md#switch-the-worker-build) before validating the fix on each host.
+New workers use the selected binary. Running workers keep their pins. After installation or rollback, run `slop worker status --json` on each host. For each worker that needs the change, save its next step in the workspace notes and [restart from those notes](launcher-recovery.md#switch-the-worker-build) with `--redispatch --upgrade`. Check that its `release` matches the selected digest before resuming work. Leave other workers running.
 
 ### Trust choices
 
