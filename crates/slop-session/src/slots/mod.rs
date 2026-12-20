@@ -478,7 +478,7 @@ impl Allocation {
 
 #[test]
 fn slot_port_excludes_loopback_on_both_families() {
-    use std::net::TcpListener;
+    use std::net::{SocketAddr, TcpListener};
     for (ip, family) in [
         ("127.0.0.1", AddressFamily::INET),
         ("::1", AddressFamily::INET6),
@@ -487,13 +487,28 @@ fn slot_port_excludes_loopback_on_both_families() {
             Err(_) if ip == "::1" => continue,
             result => result.unwrap(),
         };
-        let addr = listener.local_addr().unwrap();
-        assert!(bind_port(addr.port()).is_err(), "missed busy {addr}");
+        let mut addr = listener.local_addr().unwrap();
+        assert_eq!(
+            bind_port(addr.port()).unwrap_err(),
+            Errno::ADDRINUSE,
+            "{addr}"
+        );
         drop(listener);
-        let held = bind_port(addr.port()).unwrap();
+
+        // A released port can be taken immediately. Port zero picks one per family.
+        let (v4, v6) = bind_port(0).unwrap();
+        let held = if addr.is_ipv4() { v4 } else { v6.unwrap() };
+        if addr.is_ipv6() {
+            assert!(net::sockopt::ipv6_v6only(&held).unwrap());
+        }
+        assert!(!net::sockopt::socket_reuseaddr(&held).unwrap());
+        assert!(!net::sockopt::socket_reuseport(&held).unwrap());
+        let bound = SocketAddr::try_from(net::getsockname(&held).unwrap()).unwrap();
+        addr.set_port(bound.port());
         let probe = net::socket(family, SocketType::STREAM, None).unwrap();
         assert_eq!(net::bind(&probe, &addr), Err(Errno::ADDRINUSE), "{addr}");
         drop(held);
+        addr.set_port(0);
         net::bind(&probe, &addr).unwrap();
     }
 }
