@@ -65,7 +65,11 @@ none = true
 | `[hypergrowth] acceptance` | Optional, needs `target`. `proof`, `live`, `by-risk` or `operator`, omitted means `proof`. Sets when a Hypergrowth grant accepts this plot's work, see [Hypergrowth](../assets/skills/plot-session/hypergrowth.md#acceptance). Session rules name the value. |
 | `[plot] seed` | `true` records that outside configuration was reviewed into Slopmeister. It changes nothing at runtime. |
 
-The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `slop plots show <name>` reads one plot, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field and `--list` for the whole source directory inventory as TSV. Template rows cannot be used to launch a session. Tests point `PLOT_DECLARATIONS` at another declaration directory.
+The [shared validator](../crates/slop-session/src/plots/mod.rs) checks the whole tree before answering any lookup. Unknown fields, wrong types, contradictions, invalid names and unsafe paths fail with the file, key and reason, and nothing is trimmed or coerced. `slop plots show <name>` reads one plot, with `--commit`, `--shipping`, `--tasks` or `--slots` for one field. Use `slop plots list` for the source directory inventory as TSV. Template rows cannot launch a session.
+
+`slop plots show` and `slop slot status` without a repository use `PLOT_DECLARATIONS` when set, then local `plots/`, then the checkout’s `assets/plots/`. Outside a source tree they use the installed release and merged overlay that launch reads first. This can populate the private render cache. For `slop slot status --host <alias>` the lookup and cache are on the selected host. If a launch or render holds the lock, retry when it finishes.
+
+The installed overlay entry may link to a trusted checkout. Its `plots/` directory, plot directories and declaration files must be regular entries. A broken or unsafe source reports an error. `slop plots declare` writes only to the selected source directory, never to the installed cache.
 
 ## The rendered shape
 
