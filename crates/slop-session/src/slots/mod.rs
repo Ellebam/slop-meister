@@ -16,6 +16,11 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 use crate::{clients, launch::Options, plots, workspace::hash};
+use rustix::{
+    fd::OwnedFd,
+    io::{Errno, FdFlags, fcntl_setfd},
+    net::{self, AddressFamily, SocketType},
+};
 use slop_core::api::state;
 use std::{
     collections::BTreeMap,
@@ -182,14 +187,28 @@ pub struct Allocation {
     pub data: PathBuf,
 }
 
-fn bind_port(port: u16) -> std::io::Result<std::net::TcpListener> {
-    // A dual-stack wildcard can conflict with our own IPv4 bind. Probe it first.
-    if let Err(e) = std::net::TcpListener::bind(("::", port))
-        && e.kind() == std::io::ErrorKind::AddrInUse
-    {
-        return Err(e);
+fn bind_port(port: u16) -> rustix::io::Result<(OwnedFd, Option<OwnedFd>)> {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+
+    // TcpListener enables address reuse. On macOS a wildcard bind can then
+    // succeed over an existing loopback listener. Bind without reuse or listening.
+    let socket = |family| -> rustix::io::Result<_> {
+        let fd = net::socket(family, SocketType::STREAM, None)?;
+        fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
+        Ok(fd)
+    };
+    let v4 = socket(AddressFamily::INET)?;
+    net::bind(&v4, &SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
+    let v6 = socket(AddressFamily::INET6).and_then(|fd| {
+        net::sockopt::set_ipv6_v6only(&fd, true)?;
+        net::bind(&fd, &SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0))?;
+        Ok(fd)
+    });
+    match v6 {
+        Ok(fd) => Ok((v4, Some(fd))),
+        Err(Errno::AFNOSUPPORT | Errno::PROTONOSUPPORT | Errno::ADDRNOTAVAIL) => Ok((v4, None)),
+        Err(e) => Err(e),
     }
-    std::net::TcpListener::bind(("0.0.0.0", port))
 }
 
 pub fn reserve(
@@ -219,7 +238,7 @@ pub fn reserve(
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     });
     let mut blocked = Vec::new();
-    // Hold each IPv4 reservation until the allocation is claimed.
+    // Hold both address families until the allocation is claimed.
     let mut sockets = Vec::new();
     let n = 'candidate: loop {
         let Some(n) = candidates.next() else {
@@ -231,8 +250,8 @@ pub fn reserve(
         };
         for port in ports(t, n).into_values() {
             match bind_port(port as u16) {
-                Ok(listener) => sockets.push(listener),
-                Err(e) if wanted.is_none() && e.kind() == std::io::ErrorKind::AddrInUse => {
+                Ok(pair) => sockets.push(pair),
+                Err(Errno::ADDRINUSE) if wanted.is_none() => {
                     blocked.push(format!("port {port} unavailable"));
                     sockets.clear();
                     continue 'candidate;
@@ -447,6 +466,28 @@ impl Allocation {
         }
         state::save(&marker, &(true, declaration))
             .map_err(|e| format!("cannot record completed slot setup: {e}"))
+    }
+}
+
+#[test]
+fn slot_port_excludes_loopback_on_both_families() {
+    use std::net::TcpListener;
+    for (ip, family) in [
+        ("127.0.0.1", AddressFamily::INET),
+        ("::1", AddressFamily::INET6),
+    ] {
+        let listener = match TcpListener::bind((ip, 0)) {
+            Err(_) if ip == "::1" => continue,
+            result => result.unwrap(),
+        };
+        let addr = listener.local_addr().unwrap();
+        assert!(bind_port(addr.port()).is_err(), "missed busy {addr}");
+        drop(listener);
+        let held = bind_port(addr.port()).unwrap();
+        let probe = net::socket(family, SocketType::STREAM, None).unwrap();
+        assert_eq!(net::bind(&probe, &addr), Err(Errno::ADDRINUSE), "{addr}");
+        drop(held);
+        net::bind(&probe, &addr).unwrap();
     }
 }
 

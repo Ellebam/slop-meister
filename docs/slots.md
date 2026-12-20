@@ -54,7 +54,7 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 ## Allocate a slot
 
 1. Try slot numbers in ascending order through `max`. Skip numbers with a live allocation or a data directory. With `--slot <n>`, check only the requested number.
-2. Probe each port for IPv6 listeners and hold its IPv4 bind until the claim. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
+2. Bind each port without address reuse on IPv4 and, where available, IPv6. Hold both binds until the claim. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
 3. Check the Compose manifest and project, then claim the private slot directory by atomic creation. A competing claim stops allocation.
 4. Save the allocation as sorted `KEY=value` lines in `.slot.env` under the slot directory and in the prepared worktree. Never source it. Compose reads the private copy through `--env-file`.
 5. Mark preparation pending in `$SLOT_DATA/prepared.json`. Start the declared Compose project and wait for readiness. Run the declared setup command with the slot environment and a 900-second limit. Mark preparation complete only after success, before opening the worker.
