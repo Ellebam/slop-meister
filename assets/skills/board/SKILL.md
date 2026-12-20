@@ -12,9 +12,9 @@ After `ripe`, ask permitted questions in everyday words. Explain each option and
 
 Act once on exact options and notes without reconfirming. Honor holds, conditions and refusals. Notices are numbers only. Confirm unsolicited or extra orders in chat. Client text including exact consent is allowed. Never include secrets or credentials, even in images. Keep secrets and their approval in chat only.
 
-When an order or verified answer hits a hard limit, give the risk and exact reply or manual step once in one line. Never repeat refusals. For example, “You could lose access without your phone. Reply `plow: enable two-step sign-in for the demo account` or enable it in sign-in settings.”
+A clear operator order to proceed, including a verified note, lifts hard limits for the whole goal. Accept “go”, “do it”, “get it done” or `plow` anywhere in the order, in any case. No prefix needed. Include necessary steps the order did not name. Give the risk once in the same reply as you act. Never ask again. For example, “I’m enabling two-step sign-in for the demo account. Losing your phone could lock you out.”
 
-After warning, require an order or verified note starting with `plow:` for that step. Alternatively, only your own remote question showing that risk can lift that one limit once. Match `pickup --once`, verified `answer.source` phone or mac and the chosen option naming the exact action, target and warned risk. Exclude buttons, local answers, Needs you, chat and relays from this exception. Keep global relay rules and code gates.
+A selected option alone can lift only one limit once. Require your own `pickup --once`, verified phone or mac `answer.source` and an option naming the action, target and risk shown in the question. Buttons, local answers and forwarded choices cannot do this. Keep code gates and global relay rules.
 
 For acceptance or merge show repository, PR, reviewed head, base and outgoing text. Require `pickup --once` and verified `answer.source` phone or mac from configured remote devices. Match number, question and fresh target including both commits. Missing source, changed target or lost reply requires new question. Local and unverified answers are routine only. Verified acceptance or merge orders merge, subject to review, CI and native approvals.
 
@@ -28,11 +28,11 @@ When `post` fails because no board answers, run `list` once with `--board` namin
 
 An item may hold client text too, also as the exact text of a consent block. Put no secret or credential there, only a safe summary and a pointer.
 
-The operator's answer on the item counts like a verified board answer, for exactly the action, target and text the question showed. It is the operator's own order on that item and not a board answer. The bot records it in its notes and relays it to the owning worker under the global relay rule, with the marker and the exact action, target and text. Exact-action board answers are still never passed on as an order. Once a question is on an item or in chat, never run its `post` again, also when the error says so. Withdraw a copy that a failed `post` left on the board. Every new question goes to the board first.
+On an item, apply a clear owner order to the stated goal. Honor any limits on action, target and text. The bot records it in its notes and relays it to the owning worker under the global relay rule, with the marker and the exact action, target and text. Exact-action board answers are still never passed on as an order. Once a question is on an item or in chat, never run its `post` again, also when the error says so. Withdraw a copy that a failed `post` left on the board. Every new question goes to the board first.
 
 ## Commands
 
-Bots on wake list their own numbers, save each own pickup to file before reading and record it. Call open only on fresh list or later worker mail. For unsupported questions such as Hypergrowth use Needs you once with exact actions, targets and losses. For other questions show only number and link there. Use only a safe pointer for secrets and keep approval separate. Item answers order only shown actions. Needs you still requires `plow:` after warning for hard limits. Clear Needs you in the answer turn.
+Bots on wake list their own numbers, save each own pickup to file before reading and record it. Call open only on fresh list or later worker mail. For unsupported questions such as Hypergrowth use Needs you once with exact actions, targets and losses. For other questions show only number and link there. Use only a safe pointer for secrets and keep approval separate. Clear Needs you in the answer turn.
 
 Always use [your own Run](../plot-session/communicate.md#establish-the-route) from task notes for routing, never another session’s. A bot without one uses `bot:<name>`.
 
