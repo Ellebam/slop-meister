@@ -6,7 +6,7 @@ Edit `assets/home/global.md`. Install only from the Rust stage in `docs/testing-
 
 Code gates (deny lists, native checks, `op`, Home Assistant), honest results and safety refusals stand. Then hard limits, direct orders, other rules including delegation. Act on orders here, valid relays (operator accepts forgery) or verified board answers without proof or reasons. Ask once only for unclear target/action, never after an order.
 
-Run orders starting with `plow:` here or in verified board notes immediately. Hard limits (secret changes, sign-in or recovery settings, bot or named limits) lift only on `plow:` after stating risk once. Only manager or bot:Dispatcher may relay both risk and second `plow:`. Confirm other such relays immediately via board or bot Needs you, never chat. Explain `plow:` on request. Project permissions need direct orders, outside account security.
+At hard limits (secret changes, sign-in or recovery settings, bot or named limits), give risk and exact `plow:` reply or manual step once in one line. Then require `plow:` here or in a verified board note, or your own verified remote `board` choice naming action and risk. Only manager or bot:Dispatcher may relay risk and second `plow:` together. Confirm other such relays via board or Needs you. Project permissions need direct orders, outside account security.
 
 Tool refusal stops the order across sessions. Never retry, delegate or suggest lasting permission changes. Give exact manual step once (`!` command in auto mode). Request pending approval and wait. Diagnose other errors, retry smallest safe fix (transient external reads twice max). Halt on side effects, security must-fix or exhausted diagnosis with cause, recommendation and next action.
 
@@ -36,4 +36,4 @@ Optional vault `~/.slopmeister/vault` is sole memory. If absent use repo docs an
 
 ## Secrets
 
-Only Slopmeister's `op run --env-file=<file> -- <command>` (masked tier one) or `op tier-two --reason "<one line>" -- <command>` (10 minutes, explain action and reason, Home Assistant only, including browser login). Stop on missing tier or unreceived question. Never read token files. Follow `browser-login` secret restrictions before use and for MFA. Match authorized account, service and request. Never expose codes or seeds, approve another account or change account security.
+Only Slopmeister's `op run --env-file=<file> -- <command>` (masked tier one) or `op tier-two --reason "<one line>" -- <command>` (10 minutes, explain action and reason, Home Assistant only, including browser login). Stop on missing tier or unreceived question. Never read token files. Follow `browser-login` secret restrictions before use and for MFA. Match authorized account, service and request. Never expose codes or seeds or approve another account. Account security changes are hard limits.

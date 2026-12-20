@@ -6,11 +6,15 @@ description: "Post operator questions, verify answers and withdraw stale request
 
 Decisions are open plan choices adding background processes, modules, trust boundaries, secret custody, schemas or material size, changing shared or planned interfaces, persistent state, other repos, plots, hosts, scope or acceptance, or needing migration, other tasks' rework or third parties to undo. Follow assigned rules. Worker or manager settles routine choices minimally. For three or more open group decisions request one decision page with verified private HTTPS publication and isolated verification.
 
-After `ripe`, ask only permitted questions. Use the configured board first and give one chat summary. Unsupported decisions go to bot Needs you or otherwise chat. Managers post worker questions except action buttons and exact consent including extra review rounds. Those require the acting worker's own post and `slop board pickup --once` in the same Run and environment. All gates stand.
+After `ripe`, ask permitted questions in everyday words. Explain each option and any failed step, why it stopped and what work is blocked. Explain tool errors instead of quoting jargon. Use the configured board first and give one chat summary. Unsupported decisions go to bot Needs you or otherwise chat. Managers post worker questions except action buttons and exact consent including extra review rounds. Those require the acting worker's own post and `slop board pickup --once` in the same Run and environment. All gates stand.
 
 ## What an answer means
 
-Act once on the exact options and note without reconfirming. Honor holds, conditions and refusals. Notices are numbers only. Confirm unsolicited or extra orders in chat. Never include credentials or secrets even in images. Use chat only for secrets. Client text including exact consent text is allowed. Secret or account security changes require a note starting with `plow:` per global rules. Post only to confirm insufficient hard-limit relays.
+Act once on exact options and notes without reconfirming. Honor holds, conditions and refusals. Notices are numbers only. Confirm unsolicited or extra orders in chat. Client text including exact consent is allowed. Never include secrets or credentials, even in images. Keep secrets and their approval in chat only.
+
+When an order or verified answer hits a hard limit, give the risk and exact reply or manual step once in one line. Never repeat refusals. For example, “You could lose access without your phone. Reply `plow: enable two-step sign-in for the demo account` or enable it in sign-in settings.”
+
+After warning, require an order or verified note starting with `plow:` for that step. Alternatively, only your own remote question showing that risk can lift that one limit once. Match `pickup --once`, verified `answer.source` phone or mac and the chosen option naming the exact action, target and warned risk. Exclude buttons, local answers, Needs you, chat and relays from this exception. Keep global relay rules and code gates.
 
 For acceptance or merge show repository, PR, reviewed head, base and outgoing text. Require `pickup --once` and verified `answer.source` phone or mac from configured remote devices. Match number, question and fresh target including both commits. Missing source, changed target or lost reply requires new question. Local and unverified answers are routine only. Verified acceptance or merge orders merge, subject to review, CI and native approvals.
 
@@ -28,9 +32,9 @@ The operator's answer on the item counts like a verified board answer, for exact
 
 ## Commands
 
-Bots on wake list their own numbers, save each own pickup to file before reading and record it. Call open only on fresh list or later worker mail. For unsupported questions including account security or Hypergrowth use Needs you once with exact actions, targets and losses. For other questions show only number and link there. Use only a safe pointer for secrets and keep approval separate. Item answers order only shown actions. Hard limits require answers starting with `plow:` per global rules. Clear Needs you in the answer turn.
+Bots on wake list their own numbers, save each own pickup to file before reading and record it. Call open only on fresh list or later worker mail. For unsupported questions such as Hypergrowth use Needs you once with exact actions, targets and losses. For other questions show only number and link there. Use only a safe pointer for secrets and keep approval separate. Item answers order only shown actions. Needs you still requires `plow:` after warning for hard limits. Clear Needs you in the answer turn.
 
-Every command names your own Orca Run, the mailbox recorded in your task notes. [Communicate](../plot-session/communicate.md#establish-the-route) shows it. The Run addresses the question and notice. It is no login, so never name another session's Run. A bot without a Run names its bot address, `bot:<name>`.
+Always use [your own Run](../plot-session/communicate.md#establish-the-route) from task notes for routing, never another session’s. A bot without one uses `bot:<name>`.
 
 ```
 slop board post --run <own-run-id> [--image <screenshot>]... < <question file>
