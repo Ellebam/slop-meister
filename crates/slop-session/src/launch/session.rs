@@ -184,6 +184,11 @@ pub(crate) fn prepare(
     } else {
         Some(watch::owner(manager)?)
     };
+    if !manager.is_empty() {
+        let host = slop_core::api::hosts::own(&paths.config().join("host"))
+            .unwrap_or_else(|_| "local".into());
+        readiness.context = format!("manager={manager} host={host} worker={} ", o.name);
+    }
     let unattended = dispatcher.is_none() && super::input::mode(o, prior.as_ref())?;
     let mut state = json!({"version":3,"worktree":ws,"task":o.name,"plot":o.plot,"directory":directory,
         "run":if dispatcher.is_some(){"dispatcher"}else if proof.is_some(){"proof"}else{"worker"},"environment":"local","release":pin.release,
@@ -211,11 +216,21 @@ pub(crate) fn prepare(
         }
     })?;
     if let Some(mut saved) = prior {
+        if saved["grants"] != state["grants"] {
+            let previous = saved["grants"].as_array().ok_or("invalid saved grants")?;
+            let reason = if previous.len() < grants.len()
+                && std::env::var_os("SLOPMEISTER_VAULT").is_some()
+            {
+                "SLOPMEISTER_VAULT adds a vault grant absent at launch. Retry with SLOPMEISTER_VAULT unset."
+            } else {
+                "Saved grants differ from this launch. Restore the original HOME and SLOPMEISTER_VAULT settings."
+            };
+            return Err(readiness.error(reason));
+        }
         for field in [
             "worktree",
             "plot",
             "directory",
-            "grants",
             "commit",
             "shipping",
             "service_actions",
@@ -276,7 +291,7 @@ pub(crate) fn prepare(
                 None
             };
             if launching {
-                slots::outputs(&plot, &ws, slot.as_ref(), deadline)?;
+                slots::outputs(&plot, &ws, slot.as_ref(), allocated && !reuse, deadline)?;
             }
             Ok(())
         })

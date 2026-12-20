@@ -350,22 +350,25 @@ pub(crate) use down::{execute, owned, run};
 
 // Charge only verification time. Allocation, setup and opening the client have their own limits.
 #[derive(Default)]
-pub(crate) struct Readiness(Duration);
+pub(crate) struct Readiness {
+    elapsed: Duration,
+    pub context: String,
+}
 
 impl Readiness {
     pub fn ms(&self) -> u128 {
-        self.0.as_micros().div_ceil(1000)
+        self.elapsed.as_micros().div_ceil(1000)
     }
 
     pub fn error(&self, reason: impl std::fmt::Display) -> String {
-        format!("readiness ({} ms) {reason}", self.ms())
+        format!("readiness ({} ms) {}{reason}", self.ms(), self.context)
     }
 
     pub fn check<T>(&mut self, f: impl FnOnce(Instant) -> Result<T, String>) -> Result<T, String> {
         let start = Instant::now();
-        let deadline = start + Duration::from_secs(5).saturating_sub(self.0);
+        let deadline = start + Duration::from_secs(5).saturating_sub(self.elapsed);
         let result = f(deadline);
-        self.0 += start.elapsed();
+        self.elapsed += start.elapsed();
         result.map_err(|reason| self.error(reason))
     }
 }
@@ -447,6 +450,7 @@ pub(crate) fn outputs(
     plot: &toml::Table,
     ws: &Path,
     slot: Option<&Allocation>,
+    prepared: bool,
     deadline: Instant,
 ) -> Result<(), String> {
     use rustix::fs::{Access, access};
@@ -464,9 +468,13 @@ pub(crate) fn outputs(
                 .is_ok_and(|m| m.is_file() && m.len() > 0)
             || access(&path, mode).is_err()
         {
-            return Err(format!(
-                "setup output {name} missing or unsafe. Repair the plot setup output."
-            ));
+            return Err(if prepared && plot["slots"].get("setup").is_some() {
+                format!(
+                    "Systemic plot setup failure. Setup output {name} missing or unsafe. Repair the plot setup or its vault checklist."
+                )
+            } else {
+                format!("setup output {name} missing or unsafe. Repair {name} from the plot setup.")
+            });
         }
     }
     let Some(slot) = slot else {

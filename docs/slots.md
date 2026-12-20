@@ -78,7 +78,7 @@ Each plot can list what it needs in the optional `[target.readiness]` table. Use
 
 Fresh `--preflight` checks host inputs without allocation. Launch checks those inputs again and verifies the prepared workspace. Redispatch checks the saved slot before stopping the worker, including with `--preflight`. It never repeats setup. The result gives `readiness_ms` excluding setup and client startup. Probes share five seconds, with at most two seconds and 64 KiB per command stream and 100 ms per connection.
 
-On failure, give the manager the item and fix. Inspect any retained worktree, slot and claim before recovery. After repairing a prepared workspace, check the same launch with `--redispatch --preflight`. Release resources only through the ordered slot procedure.
+On a managed launch, the command reports the manager, host, worker, failed check, fix and elapsed check time. If setup ran but left an output missing or unsafe, escalate the setup or checklist defect to the operator. On reuse, check the local file first. Inspect any retained worktree, slot and claim before recovery. After repairing a prepared workspace, check the same launch with `--redispatch --preflight`. Release resources only through the ordered slot procedure.
 
 ## Check allocations
 

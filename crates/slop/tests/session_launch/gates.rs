@@ -603,6 +603,9 @@ echo '{"passed":true}'
 fn readiness_stops_before_worker_and_rechecks_owned_slot() {
     let name = "slopmeister-ready";
     let mut t = World::new(name);
+    let (bot, _guard) = manager(&mut t);
+    let extra = t.root.join("extra-vault");
+    t.env.insert("SLOPMEISTER_VAULT", path(&extra).into());
     let home = &t.home;
     let ws = &t.ws;
     t.env
@@ -630,6 +633,8 @@ fn readiness_stops_before_worker_and_rechecks_owned_slot() {
         "codex",
         "--model",
         "fixture-model",
+        "--managed-by",
+        "bot:sample",
         "--confirm-timeout",
         "3",
     ];
@@ -640,17 +645,25 @@ fn readiness_stops_before_worker_and_rechecks_owned_slot() {
         "slopmeister",
         name,
         "--redispatch",
+        "--managed-by",
+        "bot:sample",
         "--preflight",
     ];
     let declare = |list: &str| put(&config, format!("{plot}\n[target.readiness]\n{list}\n"));
     let fail = |args: &[&str], expected: &str| {
-        let v = t.error(home, args, expected);
+        let v = t.error(&bot, args, expected);
         assert!(
             v["error"].as_str().unwrap().contains("ms")
                 && !v.to_string().contains("synthetic-secret"),
             "{v}"
         );
+        let error = v["error"].as_str().unwrap();
+        assert!(
+            error.contains("manager=bot:sample host=local worker=slopmeister-ready"),
+            "{error}"
+        );
         assert!(!t.state.join("live").exists());
+        v
     };
     for bad in [
         "files=['../file']",
@@ -659,7 +672,7 @@ fn readiness_stops_before_worker_and_rechecks_owned_slot() {
         "tools=['sh@1']",
     ] {
         declare(bad);
-        t.error(home, &check, "readiness");
+        t.error(&bot, &check, "readiness");
     }
     put(t.repo.join("db.yml"), "services: {}");
     t.git(&t.repo, &["add", "db.yml"]);
@@ -695,12 +708,35 @@ esac
     executable(&gh, "#!/bin/sh\nsleep 30\n");
     fail(&check, "timed out");
     executable(&gh, "#!/bin/sh\ntest \"$1 $2\" = 'auth status'\n");
-    let pre = t.ok(home, &check);
+    let pre = t.ok(&bot, &check);
     assert!(pre["readiness_ms"].is_number() && !ws.exists(), "{pre}");
-    fail(&up, ".env.local");
+    let missing = fail(&up, ".env.local");
+    let error = missing["error"].as_str().unwrap();
+    assert!(
+        error.contains("Systemic") && error.contains("vault") && error.contains("missing"),
+        "{error}"
+    );
+    let state = t.config(ws).join("state.json");
+    let before = read(&state);
+    assert_eq!(before["manager_run"], "bot:sample");
+    private_dir(&extra);
+    let mismatch = fail(&reuse, "SLOPMEISTER_VAULT");
+    let reason = mismatch["error"].as_str().unwrap();
+    assert!(
+        reason.contains("unset") && !reason.contains(path(&t.root)),
+        "{reason}"
+    );
+    fs::remove_dir(&extra).unwrap();
+    assert_eq!(read(state), before);
+    assert!(!text(t.state.join("calls")).contains("orchestration send"));
     let file = ws.join(".env.local");
     symlink(home.join("calls"), &file).unwrap();
-    fail(&reuse, ".env.local");
+    let local = fail(&reuse, ".env.local");
+    let error = local["error"].as_str().unwrap();
+    assert!(
+        error.contains("Repair") && !error.contains("Systemic"),
+        "{error}"
+    );
     fs::remove_file(&file).unwrap();
     put(&file, "fixture");
     fail(&reuse, "bin/check");
@@ -724,7 +760,7 @@ esac
     health("healthy");
     fail(&reuse, "DB_PORT");
     let _db = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
-    let ready = t.ok(home, &reuse);
+    let ready = t.ok(&bot, &reuse);
     assert!(ready["readiness_ms"].is_number(), "{ready}");
     eprintln!(
         "readiness host {} ms, owned slot {} ms",
@@ -733,7 +769,7 @@ esac
     for result in [&pre, &ready] {
         assert!(result["readiness_ms"].as_u64().unwrap() < 5000);
     }
-    let started = t.ok(home, &reuse[..reuse.len() - 1]);
+    let started = t.ok(&bot, &reuse[..reuse.len() - 1]);
     assert_eq!(started["confirmed"], true, "{started}");
     assert!(started["readiness_ms"].is_number() && t.state.join("live").exists());
     assert_eq!(text(home.join("calls")), "setup\n");
