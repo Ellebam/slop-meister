@@ -4,7 +4,7 @@
 
 ## One Chrome per profile
 
-The first `start` of a profile opens that profile's Chrome as a page tool session named `keep`, with `open --persistent --profile=<folder> --browser=chrome`. It adds `--headed` unless you request [headless Chrome](#private-display). The page tool starts Chrome with `--remote-debugging-pipe`, so Chrome opens no network port. Each state then attaches to `keep` as a page tool session of its own and has the page helper open its own tab. Every page tool call of a profile shares that profile's owner-only runtime folder, `/tmp/sm-browser-<uid>/<name>`, which holds the session sockets, the session list and a lock file. Two profiles never see each other's sessions. The folder path is short because socket paths have a length limit.
+The first `start` of a profile opens that profile's Chrome as a page tool session named `keep`, with `open --persistent --profile=<folder> --browser=chrome`. It adds `--headed` when starting [with a display](#private-display). The page tool starts Chrome with `--remote-debugging-pipe`, so Chrome opens no network port. Each state then attaches to `keep` as a page tool session of its own and has the page helper open its own tab. Every page tool call of a profile shares that profile's owner-only runtime folder, `/tmp/sm-browser-<uid>/<name>`, which holds the session sockets, the session list and a lock file. Two profiles never see each other's sessions. The folder path is short because socket paths have a length limit.
 
 A lock file serializes the start and close of one profile, so a close never ends Chrome under a new start. `start` releases it before its page loads, so a slow page holds no other session. `close` closes this state's tabs and detaches its session. When `list` then shows no other attached session, it also closes `keep`. A failed start checks for attached peers before closing Chrome. If cleanup cannot confirm closure of an owned tab, the command reports the retained state path.
 
@@ -14,6 +14,8 @@ The page helper connects to every tab of the profile but acts only on own ones. 
 
 Background windows keep drawing while the profile is running.
 
+Under the profile lock, the launcher replaces an old `0644` keeper `cli.config.json` with a fresh owner-only config. It does this only for a regular file owned by the current user with one link inside the private keeper directory. Never change permissions on a shared profile to work around a refusal.
+
 ## Trust boundary
 
 Any process of the operator's user can drive a profile's Chrome through its owner-only socket, as it can read the profile folder. There is no token, extension or port. `run` cuts every page and link address at its query or fragment, because these can carry an account name or a sign-in flow value. A snapshot file the page tool saves keeps its link addresses whole. The cut scans each run of address characters once, so a hostile page cannot slow it down. The page tool uses the real home to find Chrome, so `PWTEST_CLI_GLOBAL_CONFIG` replaces its global settings, which could otherwise redirect it to another browser.
@@ -22,4 +24,4 @@ The page tool saves each download into the state's `playwright/.playwright-cli` 
 
 ## Private display
 
-On Linux without a usable display, use `--private-display` on the first start. The Playwright launcher removes `DISPLAY` and `WAYLAND_DISPLAY` and starts Chrome headless. It starts no separate display service. Later starts reuse the running Chrome even if they specify a different display mode. Close each state when finished. There is no 30-minute shutdown guarantee.
+On Linux, `start` selects headless Chrome when both `DISPLAY` and `WAYLAND_DISPLAY` are empty or unset. If Playwright reports a missing display or Chrome exits with `SIGTRAP` during the initial blank launch, `start` retries once headless under the profile lock. It never retries page navigation or a submission. Use `--private-display` to start headless directly. The Playwright launcher removes `DISPLAY` and `WAYLAND_DISPLAY` and starts Chrome headless. It starts no separate display service. Later starts reuse the running Chrome even if they specify a different display mode. Close each state when finished. There is no 30-minute shutdown guarantee.

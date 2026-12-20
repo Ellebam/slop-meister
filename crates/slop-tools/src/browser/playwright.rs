@@ -5,6 +5,7 @@ const CLOSED: &str = "BROWSER_CLOSE_UNCONFIRMED";
 const INSTALL: &str = "BROWSER_PREREQUISITE: run task browser:install";
 const SECONDS: Duration = Duration::from_secs(60);
 const DISPLAY: &str = "Chrome cannot open the display";
+const CRASH: &str = "Chrome exited with SIGTRAP";
 const TIMEOUT: &str = "timed out or exited 124";
 
 // Either stream can contain profile paths, tab titles and complete sign-in URLs.
@@ -25,6 +26,9 @@ fn launch_cause(stdout: &[u8], stderr: &[u8]) -> &'static str {
             || text.contains("distribution 'chrome' is not found")
         {
             return "Chrome executable not found";
+        }
+        if text.contains("<process did exit: exitCode=null, signal=SIGTRAP>") {
+            return CRASH;
         }
     }
     "check Chrome and the pinned Playwright installation"
@@ -113,7 +117,24 @@ impl Browser {
             config["browser"] = json!({"initPage":[script]});
             cmd.env("BROWSER_OWN_TAB", self.owner["own"].as_str().ok_or(STATE)?);
         }
-        state::save(&work.join(".playwright/cli.config.json"), &config).map_err(|_| STATE)?;
+        let path = work.join(".playwright/cli.config.json");
+        // Older keepers wrote this generated file as 0644. Replace it under
+        // the profile lock without reading its contents or chmod'ing a link.
+        if keeper
+            && let Ok(meta) = path.symlink_metadata()
+            && meta.is_file()
+            && meta.uid() == rustix::process::getuid().as_raw()
+            && meta.nlink() == 1
+            && meta.mode() & 0o7777 == 0o644
+            && meta.len() <= 1024 * 1024
+        {
+            let dir = tempfile::tempdir_in(&work).map_err(|_| STATE)?;
+            let fresh = dir.path().join("cli.config.json");
+            state::save(&fresh, &config).map_err(|_| STATE)?;
+            fs::rename(fresh, path).map_err(|_| STATE)?;
+        } else {
+            state::save(&path, &config).map_err(|_| STATE)?;
+        }
         cmd.arg(
             library()?
                 .with_file_name("@playwright")
@@ -154,12 +175,22 @@ impl Browser {
             _ if stage == "open" => launch_cause(&out.stdout, &out.stderr),
             _ => "check the Playwright session and installation",
         };
-        failed(&format!("exit {}: {cause}", out.code));
+        // Only the blank keeper can retry. No page request has been sent yet.
         if cfg!(target_os = "linux")
-            && stage == "open"
-            && !hidden
-            && matches!(cause, DISPLAY | TIMEOUT)
+            && keeper
+            && matches!(cause, DISPLAY | CRASH)
+            && let [open @ .., "--headed", "about:blank"] = args
         {
+            eprintln!(
+                "Playwright open: exit {}: {cause}, retrying headless",
+                out.code
+            );
+            let mut retry = open.to_vec();
+            retry.push("about:blank");
+            return self.tool(true, &retry, true);
+        }
+        failed(&format!("exit {}: {cause}", out.code));
+        if cfg!(target_os = "linux") && stage == "open" && !hidden && cause == TIMEOUT {
             eprintln!("For headless Chrome use --private-display");
         }
         Err(TOOL)
@@ -192,6 +223,11 @@ impl Browser {
             .tool(true, &["list"], false)?
             .contains("- keep:\n  - status: open")
         {
+            let hidden = hidden
+                || (cfg!(target_os = "linux")
+                    && ["DISPLAY", "WAYLAND_DISPLAY"]
+                        .iter()
+                        .all(|key| env::var_os(key).is_none_or(|v| v.is_empty())));
             let profile = format!("--profile={}", folder.display());
             let mut args = vec![
                 "-s=keep",

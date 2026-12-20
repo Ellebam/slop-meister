@@ -5,7 +5,7 @@ import { randomInt, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import * as fs from 'node:fs'
 import { createServer } from 'node:http'
-import { basename } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
@@ -77,13 +77,15 @@ async function tool(home, name, args) {
   else if (basename(args[0]) === 'playwright-cli.js') {
     fs.appendFileSync(home+'/calls',args.slice(1).join(' ')+'\n')
     if (args.includes('open') && fault && !fault.startsWith('load:')) {
-      fs.writeFileSync(home+'/launch',JSON.stringify([
+      fs.appendFileSync(home+'/launch',JSON.stringify([
         args.includes('--headed'), process.env.DISPLAY, process.env.WAYLAND_DISPLAY,
-      ]))
+      ])+'\n')
+      if (fault === 'crash' && !args.includes('--headed')) return
       process.stdout.write(Buffer.from([0xff]))
       console.log('### Open tabs\n- canary-title https://example.test/?key=canary\x1b[2J')
       console.error('profile /canary/path')
       if (fault === 'display') console.log('Missing X server or $DISPLAY')
+      if (fault === 'crash') console.error('<process did exit: exitCode=null, signal=SIGTRAP>')
       if (fault === 'lock') console.error('Failed to create a ProcessSingleton for your profile directory')
       if (fault === 'overflow') process.stdout.write('x'.repeat(1024*1024))
       process.exitCode = fault === 'timeout' ? 124 : fault === 'invalid' ? 0 : 7
@@ -98,7 +100,7 @@ async function tool(home, name, args) {
     if (data.action === 'load') {
       assert.equal(data.own,'owned')
       if (fault === 'load:failed') process.exitCode = 1
-      return console.log(JSON.stringify({result:fault.slice(5)}))
+      return console.log(JSON.stringify({result:fault === 'crash' ? 'LOADED' : fault.slice(5)}))
     }
     assert.ok(['filled','fill'].includes(data.action))
     console.log(JSON.stringify(data.action === 'filled' ? {result:'EMPTY',address:origin+'/test'} : await request('/fill',data)))
@@ -139,27 +141,57 @@ async function test(binary, home, state, runtime, server, s) {
   fs.unlinkSync(socket)
   fs.writeFileSync(home+'/tmutil','#!/bin/sh\nexit 0\n',{mode:0o700})
   const start = ['browser','start','--profile',profile,'https://example.test/']
+  const config = runtime+'/keeper/.playwright/cli.config.json'
+  fs.mkdirSync(dirname(config),{recursive:true,mode:0o700})
+  const linkTarget = runtime+'/linkTarget'
+  fs.writeFileSync(linkTarget,'canary')
+  fs.chmodSync(linkTarget,0o644)
+  for (const link of [fs.symlinkSync,fs.linkSync]) {
+    link(linkTarget,config)
+    const refused = await invoke(start)
+    assert.equal(JSON.parse(refused.stdout).reason,'BROWSER_STATE_REFUSED')
+    assert.equal(fs.statSync(linkTarget).mode & 0o777,0o644)
+    assert.equal(fs.readFileSync(linkTarget,'utf8'),'canary')
+    fs.unlinkSync(config)
+  }
+  fs.writeFileSync(config,'canary')
+  fs.chmodSync(config,0o666)
+  assert.equal(JSON.parse((await invoke(start)).stdout).reason,'BROWSER_STATE_REFUSED')
+  assert.equal(fs.readFileSync(config,'utf8'),'canary')
+  fs.chmodSync(config,0o644)
+  fs.writeFileSync(home+'/failure','unknown')
+  const recovered = await invoke(start)
+  assert.match(recovered.stderr,/Playwright open/)
+  assert.equal(fs.statSync(config).mode & 0o777,0o600)
+  assert.deepEqual(JSON.parse(fs.readFileSync(config)),{console:{level:'none'}})
+  assert.deepEqual(JSON.parse(fs.readFileSync(home+'/launch','utf8')), [process.platform !== 'linux',null,null])
   env.DISPLAY = ':99'
   env.WAYLAND_DISPLAY = 'wayland-test'
+  const launches = () => fs.readFileSync(home+'/launch','utf8').trim().split('\n').map(line => JSON.parse(line))
+  const headed = [true,':99','wayland-test'], headless = [false,null,null]
   for (const [fault,diagnosis] of [
     ['display',/cannot open the display/], ['timeout',/timed out.*124/], ['invalid',/UTF-8/],
     ['unknown',/exit.*7/], ['overflow',/output limit/], ['lock',/profile.*lock/i],
   ]) {
     fs.writeFileSync(home+'/failure',fault)
+    fs.writeFileSync(home+'/launch','')
     const {code,stdout,stderr} = await invoke(start)
     assert.equal(code,1)
     assert.equal(JSON.parse(stdout).reason,'BROWSER_PAGE_TOOL_FAILED: the page outcome is unknown')
     assert.match(stderr,/Playwright open/)
     assert.match(stderr,diagnosis)
-    assert.deepEqual(JSON.parse(fs.readFileSync(home+'/launch')), [true,':99','wayland-test'])
+    const fallback = process.platform === 'linux' && fault === 'display'
+    assert.deepEqual(launches(),fallback ? [headed,headless] : [headed])
+    assert.equal(stderr.includes('retrying headless'),fallback)
     if (fault === 'lock') assert.match(stderr,/cleanup/)
-    assert.equal(stderr.includes('--private-display'),process.platform === 'linux' && ['display','timeout'].includes(fault))
+    assert.equal(stderr.includes('--private-display'),process.platform === 'linux' && fault === 'timeout')
     assert.doesNotMatch(stdout+stderr,/canary|\x1b|\ufffd|example\.test/)
   }
   fs.writeFileSync(home+'/failure','timeout')
+  fs.writeFileSync(home+'/launch','')
   const hidden = await invoke([...start.slice(0,-1),'--private-display',start.at(-1)])
   assert.equal(hidden.code,1)
-  assert.deepEqual(JSON.parse(fs.readFileSync(home+'/launch')), [false,null,null])
+  assert.deepEqual(launches(),[headless])
   assert.match(hidden.stderr,/timed out.*124/)
   assert.doesNotMatch(hidden.stderr,/--private-display/)
   fs.unlinkSync(home+'/failure')
@@ -177,6 +209,19 @@ async function test(binary, home, state, runtime, server, s) {
   }
   fs.writeFileSync(socket,'')
   fs.unlinkSync(home+'/peer')
+  if (process.platform === 'linux') {
+    fs.writeFileSync(home+'/launch','')
+    fs.writeFileSync(home+'/failure','crash')
+    const {stdout,stderr} = await invoke(start)
+    const ready = JSON.parse(stdout)
+    assert.equal(ready.result,'BROWSER_READY')
+    assert.deepEqual(launches(),[headed,headless])
+    assert.match(stderr,/SIGTRAP.*retrying headless/)
+    assert.doesNotMatch(stdout+stderr,/canary|\x1b/)
+    const closed = await invoke(['browser','close',ready.state])
+    assert.equal(JSON.parse(closed.stdout).result,'BROWSER_CLOSED')
+    assert.ok(!fs.existsSync(ready.state))
+  }
   for (const [result,diagnosis,peer=false] of [
     ['PAGE_LOST',/tab.*closed/i],
     ['net::ERR_CANARY\x1b[2J?key=canary',/navigation failed/],
