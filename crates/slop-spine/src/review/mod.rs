@@ -368,12 +368,6 @@ pub(crate) fn run(
     }
     let members = s.bindings(mode)?;
     let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
-    if guided {
-        for copy in &copies {
-            std::fs::set_permissions(copy.path(), std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
-        }
-    }
     // Porcelain v2 includes staged blob IDs and the branch header records HEAD.
     let check: &[&str] = if guided {
         &["status", "--porcelain=v2", "--branch"]

@@ -343,7 +343,7 @@ mod checks;
 mod signing;
 
 #[test]
-fn guided_claude_bash_is_limited_to_diff_and_refuses_edits() {
+fn guided_claude_runs_bash_only_for_diff_and_rejects_an_unstaged_primary_edit() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nsecurity='high'");
     w.slop(&["candidate", "freeze"]);
     let tool = w.home.join("bin/claude");

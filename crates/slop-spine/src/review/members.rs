@@ -1,6 +1,7 @@
 use super::{Result, Session, candidate, digest, snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 // Ask the pinned launcher to verify Git registration, permissions and backlinks.
@@ -132,7 +133,10 @@ impl Session {
                 return Err("review subject changed".into());
             }
             c.base = s.git(&["rev-parse", "HEAD"])?;
-            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let dir = tempfile::Builder::new()
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .map_err(|e| e.to_string())?;
             candidate::checkout(s, &c, dir.path())?;
             prompt.push_str(&format!(
                 "\nInclude companion {} at {} (candidate {}) in this verdict.",
