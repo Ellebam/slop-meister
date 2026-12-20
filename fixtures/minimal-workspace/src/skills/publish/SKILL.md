@@ -6,7 +6,7 @@ owns: publication
 
 # Publish
 
-Run `slop check --mutate`. Preserve `**Security Lens:**`, `Independent review:` and `<!-- payload -->`.
+Run `slop check --mutate`. Preserve `**Security Lens:**` and `<!-- payload -->`.
 
 ```sh reviewed
 can_replace() {

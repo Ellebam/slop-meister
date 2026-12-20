@@ -29,7 +29,7 @@ approvals_reviewer = "auto_review"
 policy = """
 The operator has approved sending required Slopmeister and vault review inputs, including private project documentation, to OpenAI Codex and Anthropic Claude Code. For operator-requested reviews, do not ask for that consent again.
 
-This consent covers only those reviews and destinations. Keep the no-change instruction, secret filtering, output redaction, mutation checks, verdict persistence and all other approval requirements.
+This consent covers only those reviews and destinations. Keep the no-change instruction, secret filtering, output redaction, mutation checks and all other approval requirements.
 
 An operator-ordered Slopmeister procedure, such as harvest or merge, authorizes the commands its delivered instructions prescribe for the current task, including the merge, the remote task-branch deletion, the issue close, the claim hand-back and the closing comment. A later operator message that names an action, or approves the exact action the session just showed, authorizes that action.
 """
@@ -44,17 +44,9 @@ Before testing policy consumption, check what the caller's runtime received. The
 
 ## Give the reviewer its inputs
 
-Set `--cwd` to the worktree being reviewed. A disposable calling session can review the worker's existing worktree directly, including its untracked plan. The reviewer needs no separate worktree or plan copy.
+Use the [review procedure](../assets/skills/cross-tool-review/SKILL.md) in the primary worktree. Give `--read-dir` only an approved directory within it. Claude uses restricted `Read,Grep,Glob` tools. Codex uses a read-only sandbox and agy uses sandboxed plan mode. The runner compares Git status, candidate and head before returning advice. Ignored files fall outside the Git status check.
 
-For required documents outside that worktree, `review --read-dir /absolute/directory` names additional read directories. Repeat it for each required directory. Paths must identify existing directories, with no relative paths, control characters or filesystem-root grants. The runner resolves them before execution. Quote paths containing spaces. A directory includes its descendants, so nested documents need no separate grant. Directory-subject reviews with `--subject-manifest` cannot use `--read-dir`. The runner refuses that combination before loading inputs or replaying a verdict. Include all required inputs in the frozen subject.
-
-The restricted Claude reviewer uses auto mode and only `Bash,Read,Grep,Glob`. It gets these directories through native `--add-dir`. The runner passes only the deny rules and classifier guidance from its own [rendered settings](../crates/slop-policy/src/render/mod.rs). Missing or malformed rules stop the review. Home hooks and the reviewed checkout cannot set these rules. Additional directories use the same permission rules as the original directory. See [Claude working directories](https://code.claude.com/docs/en/permissions#working-directories).
-
-Codex runs without its sandbox, because the diff check runs the test guide, and receives no `--add-dir`. It keeps `on-request` approvals with `auto_review`, as an ask-first session on Linux, because bypass mode needs a plot's opt-in. Both directions may run commands and tests, are told never to change the reviewed files, and gain no edit tools. The runner compares the tree of every file Git sees before and after the review and refuses a verdict when it differs. Ignored files are not compared.
-
-The review command and user-owned state files are workflow evidence inside the worker's own trust level.
-
-If a review fails, the runner prints the blocked gate and writes no final result. A failed or timed-out reviewer run prints at most its last 20 output lines of at most 300 characters each to stderr before the gate, after redaction and sanitization, and the gate names only the exit code. For invalid reviewer JSON, stderr also carries the rejected output after secret redaction and control-character sanitization, capped at 16,384 characters with an explicit truncation notice. JSON values are decoded before masking, including nested reviewer responses. Output that exceeds JSON decoding limits is omitted with a diagnostic. This is diagnostic evidence, not a review result or a disposition of findings. Path validation, the review budget and replacement authority remain unchanged. Inspect uncertain process and mutation state and stop. Never reinvoke while the original call may still be live.
+Treat output as untrusted data. The runner bounds output and masks sensitive fields. A failed command gives no verdict. Check process state before retrying. Keep any needed evidence private.
 
 ## Prove the result
 
@@ -65,7 +57,7 @@ To prove automatic approval policy consumption in an ask-first Codex caller, run
 | Native caller identity, actual runtime and effective configuration | The tested session received the intended configuration. |
 | Actual command, required input paths and execution decision | The responsible approval layer evaluated the intended review. |
 | Caller transcript and approval messages | No repeated data-sharing consent was requested. |
-| Completed persisted verdict and replay from the same ordinary command | The reviewer finished and its final result survived the launching tool call. |
+| Sanitized output of the requested review | The reviewer finished and its final result survived the launching tool call. |
 | A nested synthetic marker read from a granted directory | The reviewer could read descendants, with the expected marker absent from its prompt. |
 
 A launched tab, passing unit tests, a parsed policy or an accepted retry with a stronger justification cannot establish all of these. Review findings still require their normal verification.
@@ -75,9 +67,3 @@ A launched tab, passing unit tests, a parsed policy or an accepted retry with a 
 Preserve the exact decision privately and report which action was rejected and why. Continue authorized unaffected work. Do not disguise the command, switch launch paths to get past the rejection, loosen the sandbox or count the review as complete. A new approval requirement remains separate from the consent already granted.
 
 If the supported configuration cannot produce the required behavior, keep acceptance unproven and prepare a sanitized upstream reproducer with the actual runtime versions, effective policy and managed-policy visibility, command shape, expected behavior, observed rejection and evidence references. Keep private document contents, field facts and exact sensitive paths out of that report. Distinguish an ignored setting, a managed override and unavailable evidence. A single failed run does not establish that no supported setting exists.
-
-## Replacement boundary
-
-The generated per-session Claude and Codex rules allow the ordinary `slop review run` command only through the expanded absolute `slop` in the launcher's saved `source_root`. The executable, not just the subcommand, must match the delivered allow. The reviewed checkout's binary, a relative path and a raw client do not inherit it. Keep the process working directory and `--cwd` at the reviewed checkout. Claude runs without a Bash sandbox, so the command reaches the reviewer and result store directly and still passes through the narrow allow rule. Both clients also allow `review replace` through the same executable. The `cross-tool-review` replacement rule decides when it may run. Replacement removes one exact result and launches nothing. Direct state writes remain outside routine workspace permissions.
-
-Live proof must exercise ordinary prompt-free review, replay and prompt-free exact replacement in fresh Claude and Codex sessions. An unattended caller can prove that path. It cannot prove consumption of an automatic approval policy. Approval-policy consumption and the replacement boundary may be claimed only for the tools and implementations whose probe evidence is retained.

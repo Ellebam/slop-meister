@@ -289,7 +289,6 @@ fn inspect(
             "## Plan",
             "## Validation",
             "**Security Lens:**",
-            "Independent review:",
             "<!-- payload -->",
         ] {
             if !instructions.contains(marker) {

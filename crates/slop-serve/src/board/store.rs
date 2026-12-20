@@ -135,50 +135,16 @@ pub(super) fn request(config: &Value, mut request: Value) -> Result<Value> {
                         .map(serde_json::from_str::<Value>)
                         .transpose()?
                         .unwrap_or_default();
-                    let review = q.get("actions").is_none()
-                        && q["context"]
-                            .as_str()
-                            .is_some_and(|v| v.starts_with("Review ") && v.contains(". Request "))
-                        && q["options"]
-                            == json!([
-                                "One more review round",
-                                "Abandon this attempt and restart the task"
-                            ])
-                        && a["option"] == q["options"][0]
-                        && a["choice"] == 1
-                        && a["note"] == ""
-                        && a.get("type").is_none();
-                    let withdraw = matches!(operation, Operation::Withdraw { .. });
-                    // Owner withdrawal is explicit. Never discard an in-flight recovery.
-                    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-                    let recovering = a["taken_at"]
-                        .as_i64()
-                        .is_some_and(|at| now.saturating_sub(at) < 24 * 60 * 60);
-                    if withdraw && answer.is_some() && !removed && (!review || recovering) {
+                    if matches!(operation, Operation::Withdraw { .. })
+                        && answer.is_some()
+                        && !removed
+                    {
                         return Err("answered".into());
                     }
-                    let mut held = false;
-                    if review && !withdraw {
-                        q["answer"] = a;
-                        // Only the owner can release a first take, after syncing the matching receipt.
-                        if expect == Some(&json!({"review":q})) {
-                            held = true;
-                            if q["answer"].get("taken_at").is_none() {
-                                q["answer"]["taken_at"] = now.into();
-                                tx.execute("UPDATE question SET answer=? WHERE number=? AND run=? AND environment=?",
-                                    params![q["answer"].to_string(),number,run,env])?;
-                            }
-                        } else if delete
-                            || (take
-                                && (!q["answer"]["taken_at"].is_i64()
-                                    || expect != Some(&json!({"review_ack":q}))))
-                        {
-                            return Err("review needs a matching receipt".into());
-                        }
-                    } else if !delete && !removed {
+                    if !delete && !removed {
                         q["answer"] = actions::checked(&q, a, take, expect)?;
                     }
-                    if !held && (delete || removed || (take && answer.is_some())) {
+                    if delete || removed || (take && answer.is_some()) {
                         tx.execute(
                             "DELETE FROM question WHERE number=? AND run=? AND environment=?",
                             owner,
@@ -302,7 +268,7 @@ pub(super) fn submit(
 }
 
 #[test]
-fn review_take_survives_until_exact_owner_ack() {
+fn only_owner_can_take_answer_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("board");
     let db = Connection::open(&path).unwrap();
@@ -315,7 +281,7 @@ fn review_take_survives_until_exact_owner_ack() {
         }
         request(&config, req)
     };
-    let q = json!({"title":"Approve diff round 3?","context":"Review diff as support. Request test","options":["One more review round","Abandon this attempt and restart the task"]});
+    let q = json!({"title":"Run tests?","options":["Yes","No"]});
     let post = json!({"op":"post","run":"run_abcdef","environment":"here","question":q});
     request(&config, post.clone()).unwrap();
     let token: String = db
@@ -330,36 +296,12 @@ fn review_take_survives_until_exact_owner_ack() {
     )
     .unwrap();
     let read = ask("read", Value::Null).unwrap();
-    let held = ask("take", json!({"review":read})).unwrap();
-    assert!(held["answer"]["taken_at"].as_i64().unwrap() > 0);
-    assert!(ask("remove", Value::Null).is_err());
-    assert!(ask("withdraw", Value::Null).is_err());
-    assert!(ask("take", Value::Null).is_err());
-    assert!(ask("take", json!({"review_ack":read})).is_err());
-    let mut other = json!({"op":"take","run":"run_abcdef","environment":"away","number":1,"expect":{"review_ack":held}});
+    let mut other = json!({"op":"take","run":"run_abcdef","environment":"away","number":1});
     assert!(request(&config, other.clone()).is_err());
     other["environment"] = json!("here");
     other["run"] = json!("run_fedcba");
     assert!(request(&config, other).is_err());
-    assert_eq!(ask("read", Value::Null).unwrap(), held);
-    assert_eq!(ask("take", json!({"review":held})).unwrap(), held);
-    assert_eq!(ask("take", json!({"review_ack":held})).unwrap(), held);
+    assert!(ask("withdraw", Value::Null).is_err());
+    assert_eq!(ask("take", Value::Null).unwrap(), read);
     assert!(ask("read", Value::Null).is_err());
-
-    for at in [Value::Null, json!(1)] {
-        let mut answer = read["answer"].clone();
-        if !at.is_null() {
-            answer["taken_at"] = at;
-        }
-        let n = request(&config, post.clone()).unwrap()["number"].clone();
-        db.execute(
-            "UPDATE question SET answer=? WHERE answer IS NULL",
-            [answer.to_string()],
-        )
-        .unwrap();
-        let mut req = json!({"op":"withdraw","run":"run_fedcba","environment":"here","number":n});
-        assert!(request(&config, req.clone()).is_err());
-        req["run"] = "run_abcdef".into();
-        assert_eq!(request(&config, req).unwrap()["removed"], n);
-    }
 }

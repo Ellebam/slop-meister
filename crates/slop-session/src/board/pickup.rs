@@ -1,7 +1,6 @@
 use super::{Client, Result, TEXT, arg, print, transport};
 use clap::ArgMatches;
 use serde_json::{Value, json};
-use slop_spine::review::PendingPickup;
 use std::path::Path;
 
 fn expected(name: &str) -> Result<Value> {
@@ -80,19 +79,7 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
         req["expect"] = expected(file)?;
     }
     let expect = req.get("expect").is_some();
-    let cwd = std::env::current_dir().map_err(|_| "missing workspace")?;
-    let root = cwd.ancestors().find(|dir| dir.join(".git").exists());
-    let pinned = !expect
-        && client.run.starts_with("run_")
-        && root
-            .and_then(|ws| crate::workspace::location(ws).ok())
-            .is_some_and(|dir| dir.join("spine.lock.toml").exists());
-    let preflight = once && pinned;
-    let q = if preflight {
-        client.ask(json!({"op":"read","number":n}))?
-    } else {
-        client.ask(req.clone())?
-    };
+    let q = client.ask(req.clone())?;
     if q["answer"].is_null() {
         return Err("no answer yet");
     }
@@ -100,81 +87,6 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
         return Err("invalid board answer");
     }
     let action = q.get("actions").is_some() || q["answer"]["type"] == "action" || expect;
-    let extra = !action && q["answer"]["option"] == "One more review round";
-    if pinned && extra && q["answer"]["note"] == "" {
-        if !once {
-            return Err("review pickup requires --once from the workspace root");
-        }
-        if root != Some(cwd.as_path()) {
-            return Err("pick up the review answer from the workspace root");
-        }
-        if q["answer"]["choice"] != 1
-            || q["options"][0] != q["answer"]["option"]
-            || q["options"][1] != "Abandon this attempt and restart the task"
-            || q["answer"].get("type").is_some()
-            || !matches!(
-                (&client.endpoint, q["answer"]["source"].as_str()),
-                (transport::Endpoint::Local, Some("local"))
-                    | (
-                        transport::Endpoint::Remote(..) | transport::Endpoint::Socket(_),
-                        Some("mac" | "phone")
-                    )
-            )
-            || arg(m, "config").is_some()
-        {
-            return Err("invalid extra review answer");
-        }
-        let environment = match &client.endpoint {
-            transport::Endpoint::Remote(_, own) => {
-                if client.environment.is_some_and(|env| env != own) {
-                    return Err("foreign board environment");
-                }
-                "local"
-            }
-            _ => client
-                .environment
-                .filter(|e| !e.is_empty())
-                .unwrap_or("local"),
-        };
-        let mut grant = PendingPickup::prepare(&q, client.run, environment)?;
-        // Older boards reject expect on non-actions without consuming the answer.
-        req["expect"] = json!({"review":q});
-        let taken = client.ask(req.clone()).map_err(
-            |_| "review take unconfirmed, retry the same pickup on a board supporting recovery",
-        )?;
-        let at = taken["answer"]["taken_at"]
-            .as_i64()
-            .ok_or("missing first take time")?;
-        let mut expected = q;
-        if expected["answer"].get("taken_at").is_none() {
-            expected["answer"]["taken_at"] = at.into();
-        }
-        if taken != expected {
-            return Err("board answer changed during pickup");
-        }
-        let next = grant.save(at)?;
-        req["expect"] = json!({"review_ack":taken});
-        let ack = client.ask(req).is_ok_and(|v| v == taken);
-        let mut result = taken;
-        result["next"] = next.into();
-        result["acknowledged"] = ack.into();
-        if !ack {
-            eprintln!(
-                "board: receipt saved, acknowledgement uncertain. Retry the same pickup if still listed."
-            );
-        }
-        print(m.get_flag("json"), 0, &result)?;
-        return Ok(0);
-    }
-    if extra {
-        eprintln!("board: no review grant for a note or outside the owning worker session");
-    }
-    if preflight {
-        let taken = client.ask(req.clone())?;
-        if taken != q {
-            return Err("board answer changed during pickup");
-        }
-    }
     let (code, result) = if action {
         actions(&q, &req["expect"])?
     } else {

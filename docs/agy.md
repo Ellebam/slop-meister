@@ -86,7 +86,7 @@ The launcher refuses before creating a worktree if:
 ## Not supported yet
 
 - **Proof sessions and weekly sessions** (refused by the launcher).
-- **Step-6 diff checks with a test guide** (`agy` reviews read-only and refuses `--guide` and `--slot-target`, see the [agy reviewer](../assets/skills/cross-tool-review/agy.md)).
+- **Running the test guide** (`agy` reviews read-only, see the [agy reviewer](../assets/skills/cross-tool-review/agy.md)).
 
 ## Recovery and rollback
 

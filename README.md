@@ -43,7 +43,7 @@ If you keep a separate Markdown **vault**, the worker looks up project facts, ru
 Slopmeister puts **bot management first**. You talk to project bots in Orca, and each bot launches and manages its own workers:
 
 - **Manager bots** own one or more plots. Tell a bot which issues to tackle and which tool to use. It prepares each kickoff, launches workers in their own worktrees, relays your answers, checks finished results, and reports back when work is ready for you.
-- **Workers** build one task each inside a dedicated worktree and follow a ten-step workflow (the **spine**): plan, independent plan review, test-first implementation, local QA, independent diff review, fixes, and handoff.
+- **Workers** build one task each inside a dedicated worktree and follow a ten-step workflow (the **spine**): plan, test-first implementation, local QA, fixes, and handoff. Support checks the plan and tests the change independently. Review opinions are advisory. Only the final review is optional.
 - **Hypergrowth** lets a bot settle routine plan decisions and accept verified work on your behalf within the limits you set. Turn it on or off in the bot's chat with `"hypergrowth on"` or `"hypergrowth off"` ([Hypergrowth](assets/skills/plot-session/hypergrowth.md)).
 - **Council mode** asks the default model of Claude Code, Codex, and `agy` to grade one plan, diff, design, or draft from 1 to 10 in a single table, read-only ([council](assets/skills/council/SKILL.md)).
 

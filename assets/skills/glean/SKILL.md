@@ -37,12 +37,6 @@ Count distinct tickets of the plot's own board, as its context note defines the 
 
 Read the bug tickets created in either week. For each one, search the local clone's history for the functions, settings and files the ticket names (`git log -S<symbol>`), then find the commit's pull request and author. A bug counts as our defect only when its introducing delivery is ours. Count it once, in the merge week of that delivery. A bug without a mapping, or with missing dates, is `unknown`. A bug ticket alone counts nothing.
 
-### Review lines
-
-Count each plot's harvest reports and their `Independent review:` values per week, operator exceptions apart. On each host use the [result logs](../harvest/SKILL.md#result-log) changed in that week. Match the workspace in the final line to its plot. Count a report once across cleanup attempts. Leave ambiguous matches unknown. Request only plot names and counts in the census mail.
-
-`no line` counts reports without a review line. A host that did not answer is `not read`, never zero.
-
 ## 3. Attribution
 
 List the configuration exposure times in both weeks, so each change has a clean before and after.
@@ -89,7 +83,7 @@ Then follow [Repeated problems](retros.md) for the retro lines of W2.
 
 ## 5. Fact review
 
-Before writing the note, follow [the fact review](fact-review.md). The other tool checks every claim of the recap against the saved sources, in a glean session of its own.
+Before writing the note, follow [the fact review](fact-review.md). The other tool checks every claim of the recap against the saved sources, in the current session.
 
 ## 6. Report
 

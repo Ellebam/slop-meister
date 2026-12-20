@@ -36,7 +36,7 @@ Slopmeister now runs as a single Rust binary, `slop`. This release retires the p
 
 Installed standing bots can use masked tier-one `op run` lookups and configured `slop action` reads from their registered homes in Claude, Codex, agy and OpenCode. These features default to off. In your private `~/.config/slop/config.toml`, set `onepassword = true` under `[features]` for [1Password](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/1password-access.md) and add `service_actions = true` for [service reads](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/service-actions.md). Writes and tier-two requests also need `home_assistant = true`, a worker and approval.
 
-Sessions load shorter rules. `slop check` enforces [byte limits](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/budgets.md) on instructions. Each worker keeps the delivery checks selected at launch. [Proof receipts](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/testing-rust.md#prove-a-delivery) tie independent test results to the candidate under review. End reviews run alongside CI on the same commit. For live progress and time estimates in Ikarus, set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary. The collector runs `slop spine-timing` to read current and past session times.
+Sessions load shorter rules. `slop check` enforces [byte limits](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/budgets.md) on instructions. Each worker keeps the delivery checks selected at launch. [Proof receipts](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/testing-rust.md#prove-a-delivery) tie independent test results to the candidate under review. For live progress and time estimates in Ikarus, set `IKARUS_SLOPMEISTER` to the absolute path of the installed `slop` binary. The collector runs `slop spine-timing` to read current and past session times.
 
 Follow the [build and verification guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/CONTRIBUTING.md#rust-candidate) to test a candidate. For pull requests from this repository, CI builds a static Linux x86-64 binary. In an isolated Linux environment, verify the reviewed test merge, then use the installer to check the digest and signed build attestation before switching. On an Apple silicon Mac, build the same revision locally. The Mac build has no workflow attestation.
 
@@ -79,7 +79,7 @@ This release fixes the restricted Claude review limitation in 0.14.0. The review
 
 Workers report browser startup errors, check for listeners that exited and keep track of work across compactions. [Automatic worker recovery](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/host-meter.md) is optional. Only a named install enables or updates it. A full install leaves it off or on as you set it.
 
-Review results keep file locations and limit repeated rounds. Board questions can carry up to four screenshots for compatible clients. Use `groom` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
+Review results keep file locations. Board questions can carry up to four screenshots for compatible clients. Use `groom` for a whole-vault audit. Jira and Confluence permission checks now use the read entries. Writes still require approval.
 
 Pull the release, run `task tools`, inspect `task home:diff` and [reinstall your chosen entries](https://github.com/Ellebam/slop-meister/blob/v0.15.0/docs/home-install.md). Start fresh sessions.
 
