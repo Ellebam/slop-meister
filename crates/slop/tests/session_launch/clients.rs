@@ -130,3 +130,55 @@ fn clients_require_the_rendered_guards() {
         t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
     }
 }
+
+#[test]
+fn slot_port_conflicts() {
+    use std::net::TcpListener;
+    let (first, second, port) = (0..100)
+        .find_map(|_| {
+            let first = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = first.local_addr().unwrap().port();
+            let second = TcpListener::bind(("127.0.0.1", port.checked_add(1)?)).ok()?;
+            Some((first, second, port))
+        })
+        .unwrap();
+    let name = "slopmeister-busy";
+    let mut t = World::new(name);
+    let slots = t.home.join("slots");
+    t.env.insert("SLOT_STATE_DIR", path(&slots).into());
+    put(
+        t.home
+            .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+        PLOT.replace(
+            "none = true",
+            &format!("max = 2\n[slots.ports]\nAPP_PORT = {}", port - 1),
+        ),
+    );
+    let up = [
+        "slot",
+        "up",
+        path(&t.repo),
+        "slopmeister",
+        name,
+        "--model",
+        "fixture-model",
+        "--confirm-timeout",
+        "3",
+    ];
+    let conflict = format!("port {port} unavailable");
+    t.error(&t.home, &[&up[..], &["--slot", "1"]].concat(), &conflict);
+    let busy = t.error(&t.home, &up, &conflict);
+    assert!(!t.ws.exists());
+    drop(second);
+    t.ok(&t.home, &up);
+    assert!(text(t.ws.join(".slot.env")).contains("SLOT=2\n"));
+    assert!(!slots.join("slopmeister-slot1").exists());
+    assert!(
+        busy["error"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("port {} unavailable", port + 1)),
+        "{busy}"
+    );
+    drop(first);
+}

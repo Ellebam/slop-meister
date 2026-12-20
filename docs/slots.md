@@ -53,9 +53,9 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 
 ## Allocate a slot
 
-1. Pick the lowest number unused by the repository's worktrees and Slopmeister's `tmp/slots/` data directories, or use `--slot <n>`.
-2. Expand the ports and check live listeners. A collision names the port and process.
-3. Claim `tmp/slots/<plot>-slot<N>` with atomic directory creation. Concurrent allocation or leftover state fails with the matching teardown command.
+1. Try slot numbers in ascending order through `max`. Skip numbers with a live allocation or a data directory. With `--slot <n>`, check only the requested number.
+2. Bind all ports for the candidate. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
+3. Check the Compose manifest and project, then claim the private slot directory by atomic creation. A competing claim stops allocation.
 4. Write sorted `KEY=value` lines for reserved keys and ports to `.slot.env`. Never source it. Compose reads it as data through `--env-file`.
 5. Prepare the normal worktree, deliver fixed Slopmeister configuration and `.slot.env`, exclude the allocation from Git status and protect it from commits.
 6. Resolve the repository-owned compose manifest inside that prepared worktree and wait for every declared service. Running services must be healthy when they declare a health check, and completed one-shot services must exit zero. A missing, unhealthy or nonzero-exit service reverses allocation.

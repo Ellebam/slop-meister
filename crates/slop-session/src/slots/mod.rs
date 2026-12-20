@@ -196,18 +196,40 @@ pub fn reserve(
         .ok_or("no slot resources")?;
     let dir = data_root()?;
     let held = live(root)?;
-    let n = (1..=max(t))
-        .find(|n| {
-            wanted.is_none_or(|s| s == n.to_string())
-                && !held
-                    .iter()
-                    .any(|r| r["SLOT_TARGET"] == target && r["SLOT"] == n.to_string())
-                && dir
-                    .join(format!("{target}-slot{n}"))
-                    .symlink_metadata()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        })
-        .ok_or("slot out of range, live or holds residue")?;
+    let mut candidates = (1..=max(t)).filter(|n| {
+        wanted.is_none_or(|s| s == n.to_string())
+            && !held
+                .iter()
+                .any(|r| r["SLOT_TARGET"] == target && r["SLOT"] == n.to_string())
+            && dir
+                .join(format!("{target}-slot{n}"))
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    });
+    let mut blocked = Vec::new();
+    // Keep every successful bind until the allocation is claimed.
+    let mut sockets = Vec::new();
+    let n = 'candidate: loop {
+        let Some(n) = candidates.next() else {
+            return Err(if blocked.is_empty() {
+                "slot out of range, live or holds residue".into()
+            } else {
+                blocked.join(", ")
+            });
+        };
+        for port in ports(t, n).into_values() {
+            match std::net::TcpListener::bind(("0.0.0.0", port as u16)) {
+                Ok(listener) => sockets.push(listener),
+                Err(e) if wanted.is_none() && e.kind() == std::io::ErrorKind::AddrInUse => {
+                    blocked.push(format!("port {port} unavailable"));
+                    sockets.clear();
+                    continue 'candidate;
+                }
+                Err(_) => return Err(format!("port {port} unavailable")),
+            }
+        }
+        break n;
+    };
     let project = format!("{target}-slot{n}");
     let data = dir.join(&project);
     if !data.is_absolute()
@@ -224,12 +246,7 @@ pub fn reserve(
         ("SLOT_PROJECT".into(), project.clone()),
         ("SLOT_DATA".into(), data.display().to_string()),
     ]);
-    let mut sockets = Vec::new();
     for (k, v) in ports(t, n) {
-        sockets.push(
-            std::net::TcpListener::bind(("0.0.0.0", v as u16))
-                .map_err(|_| format!("port {v} unavailable"))?,
-        );
         env.insert(k, v.to_string());
     }
     if let Some(relative) = t.get("compose").and_then(Value::as_str) {
