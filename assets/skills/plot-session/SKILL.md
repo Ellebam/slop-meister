@@ -27,6 +27,8 @@ For remote workers, add `--host <dedicated-ssh-alias>` before `--`, including on
 
 ## Launch
 
+To check roles before launch, even outside a worktree, use `slop spine resolve --plot <plot> --tool <tool> [--kind <kind>] [--set <key=value>] --json`. Pass the same overrides as the launch and read `roles` and `sources`. Add `--preflight` to the launch or slot command to preview its roles. Use `slop spine explain` in a running session for its saved settings.
+
 For fresh repository workers, follow [Choose the worker command](dispatcher.md#choose-the-worker-command) before launching. The plain launcher refuses an unslotted spine launch for a resource-declaring plot and prints the slot retry with the same name and options.
 
 Read the plot's vault context first, then pass a repository only when it or the brief names an owning source repository, otherwise the launcher uses the plot's declared default. A plot without a default keeps the two-positional directory form. A directory session lives in `~/.slopmeister/sessions/<name>` with an empty `<name>-NOTES.md`, and, where a vault is set up, receives vault access through Claude's `permissions.additionalDirectories` or the `writable_roots` of the workspace `.codex/config.toml`.
