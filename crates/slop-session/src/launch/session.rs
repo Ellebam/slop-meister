@@ -99,7 +99,9 @@ pub(crate) fn prepare(
             return Err("missing or unsafe workspace".into());
         }
         let prior = workspace::verify(&ws)?;
-        if let Some(release) = prior.get("release") {
+        if !o.has("upgrade")
+            && let Some(release) = prior.get("release")
+        {
             pin.release = slop_core::api::release::Digest::try_from(
                 release.as_str().ok_or("missing release")?.to_owned(),
             )?;
@@ -220,6 +222,12 @@ pub(crate) fn prepare(
             "manager_run",
             "tool",
         ] {
+            if field == "release" && o.has("upgrade") {
+                saved[field]
+                    .as_str()
+                    .ok_or("cannot upgrade a legacy workspace")?;
+                continue;
+            }
             if !saved[field].is_null() && saved[field] != state[field] {
                 return Err(format!("saved {field} mismatch"));
             }
@@ -292,10 +300,22 @@ pub(crate) fn prepare(
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = true;
+    let delivery = repository::Delivery {
+        pin: &pin,
+        dist: &dist,
+        settings: &settings,
+        home: &home,
+        plot: &plot,
+    };
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home)?;
         if state["allocation"] == ".slot.env" {
             slots::recover(repo.as_deref(), &ws, o, &plot)?;
+        }
+        if o.has("upgrade") && state["release"] != pin.release.as_str() {
+            workspace::reload(&ws, &state, &delivery)?;
+            state["files"] = workspace::verify(&ws)?["files"].take();
+            state["release"] = json!(pin.release);
         }
     }
     let allocation = if o.slot && !reuse {
@@ -344,13 +364,6 @@ pub(crate) fn prepare(
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
     pin.record(&ws)?;
-    let delivery = repository::Delivery {
-        pin: &pin,
-        dist: &dist,
-        settings: &settings,
-        home: &home,
-        plot: &plot,
-    };
     if o.has("reload") {
         return workspace::reload(&ws, &state, &delivery);
     }

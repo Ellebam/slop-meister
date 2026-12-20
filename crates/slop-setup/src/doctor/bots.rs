@@ -93,16 +93,13 @@ fn status(
     Ok((row, missing > 0 || duplicated > 0 || collisions > 0))
 }
 
-pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
-    let root = dist
-        .parent()
-        .ok_or_else(|| io::Error::other("missing workspace"))?;
-    let manifest = crate::config::bots::load(home, root)?;
+pub(super) fn rows(home: &Path, source: &crate::install::Distribution) -> io::Result<Vec<String>> {
+    let manifest = &source.manifest;
     let roster = crate::install::bots::Roster::new(home, manifest.as_ref(), true)?;
     if roster.homes.is_empty() && roster.pending.is_empty() {
         return Ok(vec!["bots: ok, no bots configured".into()]);
     }
-    let inventory = skills::inventory(home, dist);
+    let inventory = skills::inventory(home, &source.dist);
     let mut repos = std::cell::OnceCell::new();
     let mut rows = vec![];
     let mut problem = !roster.pending.is_empty();
@@ -123,7 +120,7 @@ pub(super) fn rows(home: &Path, dist: &Path) -> io::Result<Vec<String>> {
             let bytes = read(&soul, false)?;
             bytes.iter().all(u8::is_ascii_whitespace) || crate::install::bots::starter(&bytes, name)
         };
-        if let Some(manifest) = &manifest
+        if let Some(manifest) = manifest
             && !roster.managed.contains_key(bot)
         {
             problem = true;
