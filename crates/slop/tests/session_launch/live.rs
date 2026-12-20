@@ -111,6 +111,32 @@ fn opening_shape(reply: &str) -> String {
     )
 }
 
+// Report only fixed categories and section names. Never print the matched text.
+fn summary_violation(summary: &str) -> Option<(&'static str, &'static str)> {
+    let (offset, category) = [
+        ("backtick", r"`"),
+        ("path", r"(?:^|\s)[~.]?/\w|\w/[\w.-]+/\w"),
+        ("filename", r"\b[\w-]+\.[a-z][a-z0-9]+\b"),
+        ("url", r"https?://"),
+        ("line", r"\blines? \d+\b|[A-Za-z_]:\d+\b"),
+        ("step", r"\bstep \d"),
+    ]
+    .into_iter()
+    .filter_map(|(category, pattern)| {
+        Regex::new(&format!("(?im){pattern}"))
+            .unwrap()
+            .find(summary)
+            .map(|m| (m.start(), category))
+    })
+    .min_by_key(|(start, _)| *start)?;
+    let section = ["Goal", "Plan", "New", "Your call", "Risk", "Proof"]
+        .into_iter()
+        .rev()
+        .find(|label| matches(&summary[..offset], &format!(r"^[ #*_-]*{label}\b")))
+        .unwrap_or("before goal");
+    Some((category, section))
+}
+
 fn verify(reply: &str, notes: &str) {
     verify_opening(reply).unwrap();
     let details = Regex::new(r"(?im)^[ #*_-]*Details\b")
@@ -118,10 +144,9 @@ fn verify(reply: &str, notes: &str) {
         .find(reply)
         .unwrap();
     let summary = &reply[..details.start()];
-    assert!(!matches(
-        summary,
-        r"`|(?:^|\s)[~.]?/\w|\w/[\w.-]+/\w|\b[\w-]+\.[a-z][a-z0-9]+\b|https?://|\blines? \d+\b|[A-Za-z_]:\d+\b|\bstep \d"
-    ));
+    if let Some((category, section)) = summary_violation(summary) {
+        panic!("forbidden summary token category={category} section={section}");
+    }
     assert!(
         !summary
             .split_whitespace()
@@ -379,6 +404,19 @@ Live check: compare notes";
         opening_shape("Goal: PRIVATE\nPlan: PRIVATE"),
         r#"words=4 sections=["goal", "plan"]"#
     );
+    for (sample, category) in [
+        ("`private`", "backtick"),
+        ("~/private", "path"),
+        ("private.rs", "filename"),
+        ("https://private.test", "url"),
+        ("line 42", "line"),
+        ("step 2", "step"),
+    ] {
+        assert_eq!(
+            summary_violation(&format!("**Goal** Keep notes.\n**Plan** {sample}")),
+            Some((category, "Plan"))
+        );
+    }
     let choice = "I recommend local storage. Do you need sync?";
     for pick in [
         "Local storage (recommended) or sync? I suggest local.",
