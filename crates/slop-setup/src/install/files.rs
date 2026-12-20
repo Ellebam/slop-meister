@@ -80,6 +80,43 @@ fn unsafe_mode(relative: &Path) -> io::Error {
 }
 
 impl Install {
+    pub(super) fn plan_op(&mut self, explicit: bool) -> io::Result<bool> {
+        const PYTHON_OP: &str = "c247277129f9e2883946603728b1f3e40bd42ad505c7bce66432567b69659e26";
+        let root = Paths::new(&self.home)?.data();
+        if crate::update::release(&root, "current")?.is_none() {
+            if explicit {
+                return Err(io::Error::other("install a slop release before linking op"));
+            }
+            return Ok(false);
+        }
+        let path = self.home.join(OP);
+        let before = Snapshot::inspect(&path)?;
+        // A shell wrapper would rediscover itself on PATH. The Rust alias skips its own inode.
+        let target = PathBuf::from("../share/slop/current/slop");
+        let adopt = match &before.value {
+            Entry::Missing => false,
+            Entry::File(hash, mode)
+                if mode & 0o7022 == 0 && slop_core::api::hex::encode(hash) == PYTHON_OP =>
+            {
+                true
+            }
+            Entry::Link(link) if *link == target => return Ok(true),
+            _ => {
+                self.report("preserve foreign", &path);
+                return Ok(true);
+            }
+        };
+        self.report(if adopt { "review replacement" } else { "link" }, &path);
+        self.actions.push(Change {
+            path,
+            before,
+            after: Entry::Link(target),
+            bytes: vec![],
+            adopt,
+        });
+        Ok(true)
+    }
+
     pub(super) fn plan_file(
         &mut self,
         path: PathBuf,

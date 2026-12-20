@@ -22,6 +22,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("proof-for", 1),
         ("host", 1),
         ("redispatch", 0),
+        ("upgrade", 0),
         ("reload", 0),
         ("confirm", 0),
         ("confirm-timeout", 1),
@@ -125,6 +126,9 @@ impl Options {
             || !self.name.starts_with(&format!("{}-", self.plot))
         {
             return Err("session name must begin with the plot and a dash".into());
+        }
+        if self.has("upgrade") && !self.has("redispatch") {
+            return Err("--upgrade requires --redispatch".into());
         }
         if self.has("directory")
             && (self.repo.is_some()

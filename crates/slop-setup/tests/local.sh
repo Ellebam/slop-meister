@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 scratch=$(mktemp -d)
+scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf "$scratch"' EXIT
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export HOME="$scratch/home" CARGO_PROFILE_DEV_DEBUG=0
@@ -34,26 +35,54 @@ ln -s ../share/slop/current/slop "$slop"
 test "$("$slop" --version)" = "slop 1.0.0"
 refuse "no previous release" --rollback
 refuse "select one" --local "$checkout" --rollback
-refuse "expected a local slop checkout" --local "$scratch"
+refuse "unsigned builds require" --local "$scratch"
+SLOPMEISTER_SECRET_BROKER=1 refuse "outside workers" --local "$checkout" --allow-unsigned
 test ! -L "$data/previous"
 test "$(digest "$slop")" = "$original"
 cp -R crates xtask assets Cargo.toml Cargo.lock rust-toolchain.toml "$checkout/"
 cp -R fixtures/minimal-workspace "$checkout/fixtures/"
 cp host/dil/bloom.js.gz host/dil/hashes.json "$checkout/host/dil/"
 cd "$checkout"
+# Embed a throwaway test key only in the isolated verifier. Production must reject it.
+ssh-keygen -q -t ed25519 -N '' -f "$scratch/key"
+cp "$scratch/key.pub" crates/slop-setup/src/update/release.pub
 cargo build --locked -p slop --bin slop
+cp target/debug/slop "$scratch/verifier"
 source_file=crates/slop/src/main.rs
 sed 's/\.version(env!("CARGO_PKG_VERSION"))/.version("1.0.0-local")/' "$source_file" > "$scratch/source"
 mv "$scratch/source" "$source_file"
 start=$SECONDS
-"$slop" update --local "$checkout"
+cargo build --locked -p slop --bin slop
+file="$checkout/target/debug/slop"
+revision=0123456789abcdef0123456789abcdef01234567
+case $(uname -sm) in
+    "Darwin arm64") target=aarch64-apple-darwin ;;
+    "Linux x86_64") target=x86_64-unknown-linux-gnu ;;
+    *) exit 2 ;;
+esac
+ssh-keygen -Y sign -f "$scratch/key" -n "slop-trial-$target-$revision" "$file"
+signed=(--signed "$file" --revision "$revision" --trial)
+refuse "signature refused" "${signed[@]}"
+installed=$slop
+slop="$scratch/verifier"
+refuse "signature refused" --signed "$file" --revision "$revision"
+refuse "signature refused" --signed "$file" --revision "$(printf '%040d' 0)" --trial
+cp "$file" "$scratch/clean"
+printf x >> "$file"
+refuse "signature refused" "${signed[@]}"
+test ! -L "$data/previous"
+test "$(digest "$installed")" = "$original"
+cp "$scratch/clean" "$file"
+"$slop" update "${signed[@]}"
+slop=$installed
 test "$("$slop" --version)" = "slop 1.0.0-local"
 build=$((SECONDS-start))
 candidate=$(digest "$slop")
 test "$candidate" != "$original"
 links "$candidate" "$original"
 echo 'compile_error!("fixture");' > "$source_file"
-refuse "local build failed" --local "$checkout"
+if cargo build --locked -p slop --bin slop 2>"$scratch/error"; then exit 1; fi
+grep -F fixture "$scratch/error"
 links "$candidate" "$original"
 cp "$prior" "$scratch/prior"
 echo damaged > "$prior"

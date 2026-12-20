@@ -221,7 +221,21 @@ fn managed_group_keeps_settings_and_unsaved_work() {
         false
     );
     assert!(t.state.join("live").exists());
+    let old = read(&state)["release"].clone();
+    fs::remove_file(home.join(".local/share/slop/current")).unwrap();
+    let next = release(
+        home,
+        b"#!/bin/sh\n# next\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    assert_eq!(restart(&["--preflight"])["result"]["release"], old);
+    assert_eq!(
+        restart(&["--upgrade", "--preflight"])["result"]["release"],
+        next
+    );
+    assert_eq!(read(&state)["release"], old);
     let result = restart(&[
+        "--upgrade",
         "--model",
         "fixture-model",
         "--",
@@ -236,6 +250,13 @@ fn managed_group_keeps_settings_and_unsaved_work() {
             && command.contains("fixture-model")
             && command.matches(effort).count() == 1
     );
+    for tree in [ws, &companion] {
+        assert_eq!(read(t.config(tree).join("state.json"))["release"], next);
+        for file in [".codex/hooks.json", ".claude/access-settings.json"] {
+            assert!(text(tree.join(file)).contains(&next));
+        }
+        t.ok(home, &["workspace", "check", "--verify-only", path(tree)]);
+    }
     assert_eq!(read(&state)["manager_run"], "bot:sample");
     assert_eq!(read(&roster)["workers"].as_array().unwrap().len(), 1);
     let remove = ["workspace", "remove", path(ws)];
