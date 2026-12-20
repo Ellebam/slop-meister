@@ -8,7 +8,7 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 
 | Area | Supported on this branch | Real limit to know |
 |---|---|---|
-| **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only in plots with `target.unattended = true` (no interactive approval menu) and no `service_actions`. Agreement must be 24,000 bytes or smaller. |
+| **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu) and no `service_actions`. Agreement must be 24,000 bytes or smaller. |
 | **Reviewer** | Yes, read-only plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Runs in plan mode inside its sandbox and runs no test guide (`--guide` and `--slot-target` are refused), so Claude Code or Codex owns the step-6 diff check. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
@@ -64,7 +64,7 @@ The launcher includes the selected service commands in the agreement and deliver
 
 ## Launching an `agy` worker
 
-`agy` has no interactive approval menu, so it starts only in plots declaring `target.unattended = true` ([Permissions](permissions.md)):
+`agy` has no interactive approval menu, so it refuses an explicit ask-first setting. [Full permission](permissions.md) is the default.
 
 ```bash
 task plot-session -- [<repo>] <plot> <name> [--directory] --tool agy [--model <model> | [--kind <kind>] [--tier default <reason>]] < kickoff.md

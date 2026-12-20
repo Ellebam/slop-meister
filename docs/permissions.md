@@ -10,7 +10,11 @@
 | `needs_intent` | Requires the operator's intent as the delivered agreement states it. Claude gets `autoMode.soft_deny` beside `"$defaults"`, Codex a `prompt` judged against the conversation. Claude's token lists, `allow_unless` and `ask_when`, generate native `ask` rules. OpenCode asks for these. In an unattended plot it allows them, except GitLab API calls, which it refuses. [agy](agy-rules.md) runs only there, with the same rules. |
 | `deny` | Refuses the matching direct command. |
 
-**Ask-first and unattended plots.** Claude starts in auto mode with ask rules. Codex uses `on-request` with automatic review. [Full permission](../assets/skills/workstation/plots-and-bots.md#full-permission) opts plain Claude chats and bots into `bypassPermissions` and selected plots into `target.unattended = true`. Those plots use Claude's `--dangerously-skip-permissions` without ask rules and Codex's `--dangerously-bypass-approvals-and-sandbox` without prompt rules. GitLab credential routes remain denied in both modes. Tool arguments cannot change mode. Start fresh after a change.
+**Full permission and ask-first.** Fresh workers and proof sessions default to full permission. Claude uses `--dangerously-skip-permissions` and Codex uses `--dangerously-bypass-approvals-and-sandbox`. agy uses `always-proceed` and refuses proof sessions or ask-first. Denies, secret checks and service approvals still apply. The dispatcher keeps ask-first. An explicit Codex `approvals_reviewer="user"` requests a user prompt.
+
+In the host or overlay `config.toml`, set `permissions.mode` to `"ask-first"` or `"full"`. A tool setting such as `permissions.claude.mode` overrides that choice. A plot setting such as `permissions.claude.slopmeister.mode` wins over both. Redispatch keeps the saved choice. Start fresh to change it.
+
+Guided reviewers use the same permission defaults within their read-only roles. Claude uses `bypassPermissions` with only Read, Grep and Glob. Codex uses `never` for approvals and a read-only sandbox. agy uses `always-proceed` in its plan sandbox with credits off. The council keeps its own settings.
 
 Claude joins home and launch `autoMode.soft_deny` lists. Yes removes `"$defaults"` at home. Unattended launches omit it too. Either layer can restore built-ins such as Permission Grant. Ask-first launches and `task dispatch` supply it. Custom rules, managed rules, provider refusals, explicit asks and [service approvals](service-actions-native.md) can still block a request.
 

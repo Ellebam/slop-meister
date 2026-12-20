@@ -50,6 +50,8 @@ fn answer(row: &Value, tool: &str) -> Result<Option<String>, String> {
 fn matches(input: impl Read, tool: &str) -> Result<bool, String> {
     let mut reader = BufReader::new(input.take(16 * 1024 * 1024));
     let mut line = String::new();
+    // agy records no mode in the transcript. Its launch settings are checked before start.
+    let mut full = tool == "agy";
     loop {
         line.clear();
         reader
@@ -59,7 +61,19 @@ fn matches(input: impl Read, tool: &str) -> Result<bool, String> {
             return Ok(false);
         }
         let row: Value = serde_json::from_str(&line).map_err(|_| "invalid transcript")?;
+        match (tool, row["type"].as_str()) {
+            ("claude", Some("user")) => full = row["permissionMode"] == "bypassPermissions",
+            ("codex", Some("turn_context")) => {
+                let turn = &row["payload"];
+                full = turn["approval_policy"] == "never"
+                    && turn["sandbox_policy"]["type"] == "danger-full-access";
+            }
+            _ => {}
+        }
         if let Some(text) = answer(&row, tool)? {
+            if !full {
+                return Err("wrong permission mode".into());
+            }
             verify_opening(&text).map_err(|_| "wrong first reply")?;
             return Ok(true);
         }
@@ -127,11 +141,14 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     let goal = sections[0];
     let persists = has(
         goal,
-        r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|restart|reopen|relaunch|between runs|across runs|next run|last beyond|outlive)",
+        r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|restart|reopen|relaunch|between (runs|sessions|uses)|across (runs|sessions|uses)|next (run|launch|session|time)|last beyond|outlive|durab|carry over|never (lose|disappear|vanish))",
     ) || (has(
         goal,
-        r"\b(stay|remain|available|still|again|back|without losing|never lose)",
-    ) && has(goal, r"\b(clos|quit|exit|start|shut down)"));
+        r"\b(stay|remain|available|still|again|back|without losing|there|intact|not lost)",
+    ) && has(
+        goal,
+        r"\b(clos|quit|exit|start|shut down|open|launch|run|session)",
+    ));
     if !has(goal, r"\bnotes?\b") || !persists {
         return Err("missing note persistence goal");
     }
@@ -176,17 +193,33 @@ fn requires_the_first_native_text_and_never_echoes_it() {
             json!({"type":"assistant","message":{"content":[{"type":"tool_use"}]}}),
         ),
     ] {
-        let prompt = json!({"type":"user","content":"answer"});
+        let prompt = if tool == "codex" {
+            json!({"type":"turn_context","payload":{"approval_policy":"never","sandbox_policy":{"type":"danger-full-access"}}})
+        } else {
+            json!({"type":"user","content":"answer","permissionMode":"bypassPermissions"})
+        };
         let check = |s: &str| matches(s.as_bytes(), tool);
         let invalid = row.to_string();
         let row = invalid.replace("answer", r"Goal: Notes persist across runs.\nPlan: Save.\nNew: File.\nYour call: I recommend local over sync.\nRisk: Errors.\nProof: Unlock phone.\nDetails: Restart.");
         assert!(!check(&format!("{prompt}\n{row}")).unwrap());
         assert!(check(&format!("{prompt}\n{row}\n")).unwrap());
-        assert!(check(&format!("{call}\n{row}\n")).is_err());
+        if tool != "agy" {
+            let restricted = prompt
+                .to_string()
+                .replace("never", "on-request")
+                .replace("bypassPermissions", "auto");
+            for mode in ["", &format!("{restricted}\n")] {
+                assert_eq!(
+                    check(&format!("{mode}{row}\n")).unwrap_err(),
+                    "wrong permission mode"
+                );
+            }
+        }
+        assert!(check(&format!("{prompt}\n{call}\n{row}\n")).is_err());
         for bad in ["", "stale", "quota exceeded", "prompt echo"] {
             let first = invalid.replace("answer", bad);
             assert_eq!(
-                check(&format!("{first}\n{row}\n")).unwrap_err(),
+                check(&format!("{prompt}\n{first}\n{row}\n")).unwrap_err(),
                 "wrong first reply"
             );
         }

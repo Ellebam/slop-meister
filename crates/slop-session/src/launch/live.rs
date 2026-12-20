@@ -94,7 +94,7 @@ fn probe(home: &Path, tool: &str, digest: &Digest, render: Renderer) -> Result<(
 }
 
 fn receipt(digest: &Digest, nonce: &str) -> Value {
-    json!({"release":digest.as_str(),"run":nonce,"tools":TOOLS})
+    json!({"release":digest.as_str(),"run":nonce,"tools":TOOLS,"modes":{"claude":"bypassPermissions","codex":"never/danger-full-access","agy":"always-proceed"}})
 }
 
 fn host(digest: &Digest, nonce: &str, render: Renderer) -> Result<Value, String> {
@@ -118,6 +118,7 @@ fn host(digest: &Digest, nonce: &str, render: Renderer) -> Result<Value, String>
                 "unexpected first reply" | "wrong first reply" | "missing first reply" => {
                     "first reply"
                 }
+                "wrong permission mode" => "permission check",
                 "delivery unconfirmed, check the terminal then use --confirm" => "confirmation",
                 "unconfirmed terminal stop" | "terminal closure not confirmed" => "cleanup",
                 _ => "launch",
@@ -175,7 +176,7 @@ fn rejects_partial_stale_or_failed_host() {
     let mut response = json!({"v":1,"ok":true,"exit_code":0,"result":receipt(&digest,"new")});
     let valid = |v: &Value| complete(v.to_string().as_bytes(), &digest, "new");
     assert!(valid(&response));
-    for field in ["run", "release", "tools"] {
+    for field in ["run", "release", "tools", "modes"] {
         let mut bad = response.clone();
         bad["result"][field] = json!("old");
         assert!(!valid(&bad));

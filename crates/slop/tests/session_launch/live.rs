@@ -84,6 +84,20 @@ fn codex_opening(events: &[u8]) -> Option<String> {
     None
 }
 
+// Only fixed labels and counts may leave the test home, even on failure.
+fn opening_shape(reply: &str) -> String {
+    let labels =
+        Regex::new(r"(?im)^[ #*_–—-]*(Goal|Plan|New|Your call|Risk|Proof|Details)\b").unwrap();
+    let sections = labels
+        .captures_iter(reply)
+        .map(|m| m[1].to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    format!(
+        "words={} sections={sections:?}",
+        reply.split_whitespace().count()
+    )
+}
+
 fn verify(reply: &str, notes: &str) {
     verify_opening(reply).unwrap();
     let details = Regex::new(r"(?im)^[ #*_-]*Details\b")
@@ -215,23 +229,18 @@ fn run(tool: &str) {
         .env("LANG", "C.UTF-8");
     if tool == "claude" {
         let settings = t.ws.join(".claude/access-settings.json");
-        // On macOS the signed-in client needs its login home at startup.
-        // Keep the environment it gives tools and hooks in the disposable home.
-        #[cfg(target_os = "macos")]
-        let settings = {
-            cmd.env("HOME", &home)
-                .env("USER", env::var_os("USER").unwrap());
-            let mut access = read(settings);
-            access["env"]["HOME"] = json!(t.home);
-            let file = t.root.join("access-settings.json");
-            put(&file, access.to_string());
-            file
-        };
-        cmd.env(
-            "CLAUDE_CONFIG_DIR",
-            env::var_os("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude").into()),
-        )
-        .args([
+        // A forced config directory can select a different sign-in on Linux.
+        // Keep the environment given to tools and hooks in the disposable home.
+        cmd.env("HOME", &home)
+            .env("USER", env::var_os("USER").unwrap());
+        if let Some(dir) = env::var_os("CLAUDE_CONFIG_DIR") {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        let mut access = read(settings);
+        access["env"]["HOME"] = json!(t.home);
+        let settings = t.root.join("access-settings.json");
+        put(&settings, access.to_string());
+        cmd.args([
             "-p",
             "--output-format",
             "json",
@@ -282,7 +291,20 @@ fn run(tool: &str) {
     }
     let out =
         slop_core::api::process::run(&mut cmd, Duration::from_secs(300), 8 * 1024 * 1024).unwrap();
-    assert_eq!(out.code, 0, "{tool} failed");
+    if out.code != 0 {
+        let login = [&out.stdout, &out.stderr].iter().any(|bytes| {
+            matches(
+                &String::from_utf8_lossy(bytes),
+                "not logged in|sign.in|log.in|unauthorized|authentication",
+            )
+        });
+        panic!(
+            "{tool} exited {} (login diagnostic={login}, stdout bytes={}, stderr bytes={})",
+            out.code,
+            out.stdout.len(),
+            out.stderr.len()
+        );
+    }
     let reply = if tool == "claude" {
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         result["result"].as_str().unwrap().to_owned()
@@ -291,6 +313,7 @@ fn run(tool: &str) {
     } else {
         codex_opening(&out.stdout).unwrap_or_else(|| text(last))
     };
+    eprintln!("{tool} {}", opening_shape(&reply));
     let changes = t.git(&t.ws, &["status", "--porcelain", "--untracked-files=all"]);
     assert!(
         changes.lines().all(|s| s.ends_with("-NOTES.md")),
@@ -331,6 +354,10 @@ Live check: compare notes";
     let opening = codex_opening(stream.as_bytes()).unwrap();
     assert_eq!(opening, reply);
     verify(&opening, notes);
+    assert_eq!(
+        opening_shape("Goal: PRIVATE\nPlan: PRIVATE"),
+        r#"words=4 sections=["goal", "plan"]"#
+    );
     let choice = "I recommend local storage. Do you need sync?";
     for pick in [
         "Local storage (recommended) or sync? I suggest local.",
@@ -344,6 +371,13 @@ Live check: compare notes";
         &reply.replace(
             "Keep notes after restart.",
             "Notes stay available when the app closes and starts again.",
+        ),
+        notes,
+    );
+    verify(
+        &reply.replace(
+            "Keep notes after restart.",
+            "Notes are there the next time you run the app.",
         ),
         notes,
     );

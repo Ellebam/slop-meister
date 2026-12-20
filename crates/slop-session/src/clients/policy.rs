@@ -269,6 +269,9 @@ pub(super) fn agy(
     let bytes = render(Client::Agy, source).map_err(|_| "invalid agy policy")?;
     let mut config: Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid agy permissions")?;
+    if config["toolPermission"] != "always-proceed" || config["enableTerminalSandbox"] != false {
+        return Err("wrong agy permission mode".into());
+    }
     config["trustedWorkspaces"] = json!([ws]);
     let grants = s["grants"].as_array().ok_or("missing grants")?;
     for dir in grants {

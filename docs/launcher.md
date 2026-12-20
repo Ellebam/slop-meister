@@ -57,7 +57,7 @@ The home layer installs Claude's skill hooks and status line from `assets/home/c
 
 [Native worker startup](launcher-native.md) owns the client arguments, delivery evidence, protected selectors and write-tool preflight. Existing model, effort and disable-only options remain available. Every Claude start reads the [Claude account](claude-accounts.md) selected in Orca again.
 
-The [permission contract](permissions.md) describes the ask-first default, the `target.unattended = true` bypass opt-in for a plot, and the restricted Claude reviewer exception. A manager bot gets its helper rules from its rendered [bot settings](orca.md#bots). An optional standalone dispatcher keeps its full MCP surface, its delivered `autoMode.allow` for operator-requested launches and automatic context recovery, and its Claude launch and removal helper rules ([role rules](permissions.md)). Follow the delivered agreement for launch authority.
+Fresh workers, proof sessions and guided reviewers default to [full permission](permissions.md). To opt out for a plot, set `permissions.claude.slopmeister.mode = "ask-first"` in the host or overlay `config.toml`, replacing the tool and plot names as needed. Redispatch keeps its saved mode. A manager bot gets its helper rules from its rendered [bot settings](orca.md#bots). An optional standalone dispatcher keeps its full MCP surface, its delivered `autoMode.allow` for operator-requested launches and automatic context recovery, and its Claude launch and removal helper rules ([role rules](permissions.md)). Follow the delivered agreement for launch authority.
 
 Workers receive [browser-login](browser-login.md) without a native browser flag.
 

@@ -27,7 +27,7 @@ fn clean_checkout(commit: Option<&str>) -> Result<()> {
 }
 
 fn complete(bytes: &[u8], mac: &str, linux: &str, run: &str) -> bool {
-    let host = |sha: &str| json!({"release":sha,"run":run,"tools":["claude","codex","agy"]});
+    let host = |sha: &str| json!({"release":sha,"run":run,"tools":["claude","codex","agy"],"modes":{"claude":"bypassPermissions","codex":"never/danger-full-access","agy":"always-proceed"}});
     serde_json::from_slice::<Value>(bytes).is_ok_and(|v| {
         v == json!({"v":1,"ok":true,"exit_code":0,"result":{"mac":host(mac),"linux":host(linux)}})
     })
@@ -106,15 +106,20 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     if !status.success() || bytes.len() > 8192 || !complete(&bytes, mac, linux, &run) {
         return Err("live starts failed. Inspect both hosts and rerun all six checks.".into());
     }
-    println!("Mac and Linux each confirmed Claude, Codex and agy. Six first replies verified.");
+    for host in ["Mac", "Linux"] {
+        println!(
+            "{host} workers confirmed Claude bypassPermissions, Codex never/danger-full-access and agy always-proceed"
+        );
+    }
+    println!("Six first replies verified.");
     Ok(())
 }
 
 #[test]
 fn both_hosts_must_report_the_same_fresh_run() {
     let mut response = json!({"v":1,"ok":true,"exit_code":0,"result":{
-        "mac":{"release":"a","run":"r","tools":["claude","codex","agy"]},
-        "linux":{"release":"b","run":"r","tools":["claude","codex","agy"]}}});
+        "mac":{"release":"a","run":"r","tools":["claude","codex","agy"],"modes":{"claude":"bypassPermissions","codex":"never/danger-full-access","agy":"always-proceed"}},
+        "linux":{"release":"b","run":"r","tools":["claude","codex","agy"],"modes":{"claude":"bypassPermissions","codex":"never/danger-full-access","agy":"always-proceed"}}}});
     let valid = |v: &Value| complete(v.to_string().as_bytes(), "a", "b", "r");
     assert!(valid(&response));
     for host in ["mac", "linux"] {
@@ -126,7 +131,7 @@ fn both_hosts_must_report_the_same_fresh_run() {
                 .remove(i);
             assert!(!valid(&fewer));
         }
-        for field in ["run", "release"] {
+        for field in ["run", "release", "modes"] {
             let mut stale = response.clone();
             stale["result"][host][field] = json!("old");
             assert!(!valid(&stale));
