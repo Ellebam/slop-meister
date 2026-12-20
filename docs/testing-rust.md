@@ -31,6 +31,8 @@ On failure, read the step, base, runtime versions and private log path in the er
 
 In each workspace run `slop candidate freeze` and `slop spine gate`. For high stability launch an independent tester with `--proof-for OWNER`. Give the tester the candidate ID from `slop candidate status`. After testing, use the proof terminal to run `slop spine receipt tester --candidate ID --verdict pass --evidence-file FILE` with private observations (mode 600). Use `--verdict fail` for a failed test. The receipt contains a digest of the observations. In the corresponding owner workspace run `slop spine receipt tester --run RUN` with the confirmed proof Run. A failure blocks delivery. After a fix freeze and prove the new candidate and also send and pick up `recheck`.
 
+Run `slop review run --mode diff --candidate ID --guide GUIDE --prompt-file PROMPT` on the frozen tree or its exact child commit. Give each [guide scenario](../assets/skills/test-guide/SKILL.md#write) a unique ID. The runner ignores surrounding spaces when checking for duplicates. Use text for each reason. Missing scenarios prevent a `passed` test summary. Scratch guide notes appear in `guide_findings`. If a sandbox prevents a rerun, keep it marked `could_not_run` even when the gate passed.
+
 Run `slop --json deliver --check` after committing the frozen trees. It checks each member without pushing. Run delivery separately from each target workspace. Test against local Git remotes with `cargo test --locked -p slop --test session_launch gate_and_proof_delivery`. See [tests and security](../assets/skills/deliver/SKILL.md#2-tests-and-security) for findings and [independent proof](../assets/skills/cross-tool-review/SKILL.md) for the support check.
 
 ## Stage the Rust workspace

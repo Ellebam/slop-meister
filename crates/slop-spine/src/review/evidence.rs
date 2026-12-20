@@ -59,7 +59,7 @@ impl<'de> Deserialize<'de> for Evidence {
 }
 
 impl Evidence {
-    pub(super) fn tests(&self) -> &'static str {
+    pub(super) fn tests(&self, mut required: std::collections::BTreeSet<String>) -> &'static str {
         let scenarios = self.0.get("scenarios").and_then(Value::as_array);
         let rows = scenarios.map(Vec::as_slice).unwrap_or_default();
         if rows.iter().any(|r| {
@@ -84,9 +84,13 @@ impl Evidence {
             })
         {
             "not run"
-        } else if rows
-            .iter()
-            .all(|r| matches!(r["status"].as_str(), Some("pass" | "passed")))
+        } else if rows.iter().all(|r| {
+            let Some(id) = r["id"].as_str() else {
+                return false;
+            };
+            required.remove(id);
+            matches!(r["status"].as_str(), Some("pass" | "passed"))
+        }) && required.is_empty()
         {
             "passed"
         } else {
