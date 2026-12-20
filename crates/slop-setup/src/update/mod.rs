@@ -356,6 +356,14 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let root = paths.data();
     install::parents(&root, true)?;
     let _guard = Lock::acquire(&root.join("update.lock"))?;
+    let finish = |message| {
+        install::refresh_bot_releases(&home).map_err(|e| {
+            io::Error::other(format!(
+                "release selected but bot refresh failed: {e}. Review slop install --diff"
+            ))
+        })?;
+        Ok(message)
+    };
     if checkout.is_some() || signed.is_some() {
         let active = release(&root, "current")?
             .ok_or_else(|| io::Error::other("install a release before a local update"))?;
@@ -370,21 +378,21 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
             ));
         }
         if let Some(checkout) = checkout {
-            return local(&root, &checkout);
+            return finish(local(&root, &checkout)?);
         }
         if let (Some(input), Some(revision)) = (signed, revision) {
-            return select_build(
+            return finish(select_build(
                 &root,
                 Path::new(input),
                 Some((revision, args.get_flag("trial"))),
-            );
+            )?);
         }
     }
     if args.get_flag("rollback") {
         let previous =
             release(&root, "previous")?.ok_or_else(|| io::Error::other("no previous release"))?;
         switch(&root, &previous)?;
-        return Ok("restored previous release".into());
+        return finish("restored previous release".into());
     }
     let artifact = format!("candidate-{}", platform()?);
     let cfg = config::load(&config::home()?)?;
@@ -436,7 +444,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         pr,
         Path::new("gh"),
     )?;
-    Ok("verified and selected candidate".into())
+    finish("verified and selected candidate".into())
 }
 
 #[test]

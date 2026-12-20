@@ -164,7 +164,10 @@ fn install_mixed_plots_outside_checkout() {
         "Private hook",
     );
     let bot = t.home.join(".orca/bots/Example");
-    put(bot.join("bot.json"), r#"{"skillProjects":[]}"#);
+    put(
+        bot.join("bot.json"),
+        r#"{"id":"sample","name":"Example","agent":"codex","skillProjects":[]}"#,
+    );
 
     assert!(t.ok(&["install", "--diff"]).contains("Example/SOUL.md"));
     assert!(!bot.join("SOUL.md").exists());
@@ -207,6 +210,54 @@ fn install_mixed_plots_outside_checkout() {
     assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
     t.ok(&["install", "drift"]);
     assert!(t.ok(&["doctor"]).contains("bots: ok"));
+
+    put(
+        t.home.join(".config/slop/config.toml"),
+        "[features]\nonepassword=true\n",
+    );
+    let probe = || {
+        let mut cmd = t.cmd(&t.slop);
+        cmd.current_dir(&bot)
+            .env("ORCA_AGENT_SESSION_ID", "chat")
+            .args(["op", "run", "--", "/usr/bin/true"]);
+        cmd
+    };
+    t.run(probe(), "", "");
+    put(&manifest, format!("{source}\n# roster edited\n"));
+    t.run(probe(), "", "slop install --diff");
+    let profile = ".orca/bots/Example/.slop/bot.json";
+    assert!(
+        t.ok(&["install", "--diff", profile])
+            .contains("modified manifest")
+    );
+    t.run(probe(), "", "slop install --diff");
+    t.ok(&["install", profile]);
+    t.run(probe(), "", "");
+
+    let original = text(t.home.join(profile));
+    let active = Digest::of(&t.slop).unwrap();
+    let other = slop_core::api::hex::sha256("other");
+    for (link, hash) in [("current", active.as_str()), ("previous", &other)] {
+        let release = Path::new("releases").join(hash);
+        let bin = paths.data().join(&release).join("slop");
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        if link == "current" {
+            fs::copy(&t.slop, &bin).unwrap();
+        } else {
+            put(&bin, "other");
+        }
+        mode(&bin, 0o755);
+        symlink(release, paths.data().join(link)).unwrap();
+    }
+    t.ok(&["update", "--rollback"]);
+    assert_eq!(
+        text(t.home.join(profile)),
+        original.replace(active.as_str(), &other)
+    );
+    t.run(probe(), "", "unverified");
+    t.ok(&["update", "--rollback"]);
+    assert_eq!(text(t.home.join(profile)), original);
+    t.run(probe(), "", "");
 
     put(&manifest, source.replace("slopmeister", "missing"));
     t.check(&["install", "--diff"], "unknown plot");

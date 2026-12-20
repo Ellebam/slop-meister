@@ -25,6 +25,8 @@ With a release installed, `slop install --diff .local/bin/op` previews the Rust 
 
 Use `task home:install` only for an approved full installation. It checks the render before invoking `slop install --all`. Review the [permissions](permissions.md) and [bot definitions](orca.md#bots) separately.
 
+After editing `bots.toml`, refresh all local bot profiles. Every profile records the hash of the whole roster. Run `slop install --diff` and review each changed `.orca/bots/<folder>/.slop/bot.json`. To refresh just these files, pass their paths to the preview and then to `slop install`. Check the registered name and tool against the roster. A stale roster, a changed identity or an edited profile blocks bot access to 1Password.
+
 Repeat the preview and run `slop install drift` and `slop doctor`. Preserve existing edits, backups and private files. Review any adoption request against the live content. Stop on unsafe paths or changed ownership. Use `slop install --rollback <managed-path>` only after confirming the prior content and the replacement target. Never print live settings or saved approvals.
 
 Use `slop install clean` to preview retired files. Apply only an approved cleanup with `slop install clean --apply`. Changed, linked or referenced wrappers need separate review. Leave running sessions on their pinned releases.

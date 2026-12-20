@@ -12,7 +12,11 @@ Both hosts need Rust, OpenSSH and an installed updater with `slop update --signe
 
 Confirm the exact commit before building. Build scripts execute on both hosts as your account. Only use code you trust, including dependencies. Never use an unreviewed fork. The command builds the same archive on both hosts in parallel, brings the Linux binary back to the Mac and shows both hashes. Type `sign` to approve them. The Mac uses `op run` with a short-lived SSH agent. No private key file or signing token goes to Linux. Both updaters verify the signature before running the version check and changing the link.
 
-Each host keeps the immediately preceding binary. Check `readlink ~/.local/share/slop/current` against the reported digest on each host. If interrupted, inspect both links first. Run `slop update --rollback` once on each host that switched. A second rollback selects the other binary again. The two hosts switch separately. This changes no home files or services. For changed rules see [home installation](home-install.md). New workers use the selected binary. Check [running workers and restart](launcher-recovery.md#switch-the-worker-build) before validating the fix on each host.
+Each host keeps the immediately preceding binary. Check `readlink ~/.local/share/slop/current` against the reported digest on each host. If interrupted, inspect both links first. Run `slop update --rollback` once on each host that switched. A second rollback selects the other binary again. The two hosts switch separately.
+
+Update and rollback refresh the release digest of installed bot profiles that match their install records. Bot commands through the installed links pick up the change on the next call. The roster and permissions stay unchanged. If a profile refresh fails, the new binary is already selected. Inspect `slop install --diff` and follow [home installation](home-install.md) before using the affected bots. A roster edit requires a separate profile refresh.
+
+New workers use the selected binary. A running client can still have hooks and service actions pinned to its original release. Check [running workers and restart](launcher-recovery.md#switch-the-worker-build) before validating the fix on each host.
 
 ### Trust choices
 

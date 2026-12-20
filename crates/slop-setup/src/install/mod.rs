@@ -203,26 +203,14 @@ enum Approval<'a> {
     Reviewed(&'a str),
 }
 
-fn select(
+fn begin(
     home: &Path,
-    source: &Distribution,
     preview: bool,
-    reset: Option<&str>,
-    rollback: Option<&str>,
-    names: &[&Path],
-    approval: Approval<'_>,
-) -> io::Result<String> {
-    if !names.is_empty() && (reset.is_some() || rollback.is_some()) {
-        return Err(io::Error::other("select names or one reset or rollback"));
-    }
-    if reset.is_some() && rollback.is_some() {
-        return Err(io::Error::other("select reset or rollback"));
-    }
-    let selected = reset;
-
+    approval: &Approval<'_>,
+) -> io::Result<(Install, Option<Lock>)> {
     let base = Paths::new(home)?.state();
     parents(&base, !preview)?;
-    let _lock = if preview {
+    let lock = if preview {
         None
     } else {
         Some(Lock::acquire(&base.join("install.lock"))?)
@@ -247,6 +235,56 @@ fn select(
     };
     session.reconcile(false)?;
     session.recover_file()?;
+    Ok((session, lock))
+}
+
+// An update can renew a receipt, but must never regenerate grants from a changed roster.
+pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<()> {
+    let paths = Paths::new(home)?;
+    if !paths.state().join("install.json").try_exists()? {
+        return Ok(());
+    }
+    let (mut session, _lock) = begin(home, false, &Approval::None)?;
+    let active = crate::update::release(&paths.data(), "current")?
+        .ok_or_else(|| io::Error::other("missing active release"))?;
+    let digest = active.file_name().unwrap().to_string_lossy();
+    for bot in skills::bots(home)? {
+        let path = bot.join(".slop/bot.json");
+        let Some(expected) = session.state.files.get(&path) else {
+            continue;
+        };
+        let before = Snapshot::inspect(&path)?;
+        let bytes = read(&path, true)?;
+        if !session.state.owns(&path, &before) || Sha256::digest(&bytes).as_slice() != expected {
+            return Err(io::Error::other("edited bot profile"));
+        }
+        let mut profile: serde_json::Value = serde_json::from_slice(&bytes)?;
+        if profile["release"] != digest.as_ref() {
+            profile["release"] = serde_json::json!(digest);
+            session.plan_file(path, before, serde_json::to_vec(&profile)?, false)?;
+        }
+    }
+    session.finish(&[], Approval::None)
+}
+
+fn select(
+    home: &Path,
+    source: &Distribution,
+    preview: bool,
+    reset: Option<&str>,
+    rollback: Option<&str>,
+    names: &[&Path],
+    approval: Approval<'_>,
+) -> io::Result<String> {
+    if !names.is_empty() && (reset.is_some() || rollback.is_some()) {
+        return Err(io::Error::other("select names or one reset or rollback"));
+    }
+    if reset.is_some() && rollback.is_some() {
+        return Err(io::Error::other("select reset or rollback"));
+    }
+    let selected = reset;
+
+    let (mut session, _lock) = begin(home, preview, &approval)?;
     if let Some(name) = rollback {
         if Path::new(name).is_absolute() {
             return Err(io::Error::other("invalid rollback path"));
