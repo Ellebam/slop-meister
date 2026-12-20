@@ -42,8 +42,8 @@ fn launch_refusal_shows_only_on_a_matching_reply() {
             id,
             &code.to_string(),
             extra,
-            // Printable quotes and backslashes stay, control characters are escaped.
-            r#"launch_refused: bad \"q\" \\ \u001b[2J"#,
+            // Printable quotes, backslashes and combining accents stay, control and bidi characters are escaped.
+            r#"launch_refused: bad \"q\" \\ \u001b[2J e\u0301 \u202e"#,
         ]);
         cmd
     };
@@ -51,7 +51,7 @@ fn launch_refusal_shows_only_on_a_matching_reply() {
         let refused = exchange(&mut reply("", 1, ""), Operation::Launch, json!({}), mutate);
         assert_eq!(
             refused.unwrap_err(),
-            r#"remote launch refused: bad "q" \ \u{1b}[2J"#
+            "remote launch refused: bad \"q\" \\ \\u{1b}[2J e\u{301} \\u{202e}"
         );
         let lost = if mutate {
             "uncertain_mutation"
