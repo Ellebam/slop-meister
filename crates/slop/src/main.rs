@@ -29,6 +29,9 @@ fn add(
         ("spine", "gate") => Some(
             "Run the pinned gate on the frozen candidate from its workspace. Use slop spine explain to inspect settings.",
         ),
+        ("slop", "update") => Some(
+            "Verify an attested CI build (--to DIGEST) or --signed FILE --revision SHA with FILE.sig. Add --trial for a signed trial. Unsigned --local PATH needs --allow-unsigned and desktop approval. --rollback restores the previous binary.",
+        ),
         ("slop", "deliver") => Some(
             "Use --check for readiness across all members. Push the current member with --push-only or supply --title and --body-file for a PR.",
         ),

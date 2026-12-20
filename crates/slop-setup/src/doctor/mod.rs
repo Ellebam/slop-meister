@@ -247,7 +247,6 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
     let home = config::home()?;
     let paths = Paths::new(&home)?;
     let root = std::env::current_dir()?;
-    let dist = root.join("dist");
     let mut rows = tools(&home)?;
     rows.extend(host::rows(&home));
     rows.push(match install::clean::run(&home, false) {
@@ -294,16 +293,19 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
         }
         Err(e) => format!("agent-browser: problem, {e}"),
     });
+    let source = install::Distribution::resolve(&home, &root, None).ok();
     rows.push(
-        match install::install(&home, &dist, true, None, None) {
-            Ok(diff) if diff == "no changes" => "home-install: ok",
+        match source.as_ref().and_then(|s| s.preview(&home).ok()) {
+            Some(diff) if diff == "no changes" => "home-install: ok",
             _ => "home-install: problem, review slop install --diff",
         }
         .into(),
     );
     rows.extend(
-        bots::rows(&home, &dist)
-            .unwrap_or_else(|_| vec!["bots: unknown, check source inventory and bot homes".into()]),
+        source
+            .as_ref()
+            .and_then(|s| bots::rows(&home, s).ok())
+            .unwrap_or_else(|| vec!["bots: unknown, check source inventory and bot homes".into()]),
     );
     rows.extend(declared(&paths, modules));
     Ok(rows.join("\n"))

@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -127,9 +128,36 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  mac:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      TARGET: aarch64-apple-darwin
+    steps:
+      - *checkout
+      - run: |
+          cargo build --locked --release --target "$TARGET" -p slop
+          cp "target/$TARGET/release/slop" "slop-$TARGET"
+          "./slop-$TARGET" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: binary-${{ env.TARGET }}
+          path: slop-${{ env.TARGET }}
+          if-no-files-found: error
+          retention-days: 7
+
   attest:
-    needs: [dependencies, build]
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'Ellebam/slop-meister'
+    needs: [dependencies, build, mac]
+    if: >-
+      github.repository == 'Ellebam/slop-meister' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-apple-darwin]
+    env:
+      TARGET: ${{ matrix.target }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -156,6 +184,43 @@ jobs:
         with:
           name: candidate-${{ env.TARGET }}
           path: stage/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    needs: [attest, tests]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'Ellebam/slop-meister'
+    environment: release-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require a tag on main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status | grep -Ex 'ahead|identical'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/sign.sh
+            /crates/slop-setup/src/update/release.pub
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: stage
+      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb
+        with:
+          version: 2.42.0
+      - name: Sign both binaries without executing them
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: bash .github/scripts/sign.sh release "$GITHUB_SHA" stage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-binaries
+          path: stage/slop-*
           if-no-files-found: error
           retention-days: 7
 
@@ -200,7 +265,17 @@ jobs:
 
   install:
     needs: attest
-    runs-on: ubuntu-24.04
+    if: github.event_name == 'pull_request'
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: macos-15
+            target: aarch64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -217,6 +292,7 @@ jobs:
         run: |
           cargo build --locked -p xtask
           root=$(mktemp -d)
+          root=$(cd "$root" && pwd -P)
           hash=$(cut -d' ' -f1 stage/SHA256SUMS)
           verify_install() {
             target/debug/xtask install stage "$root" "$1" "$2" "$PR"
@@ -235,5 +311,5 @@ jobs:
           assert_refused "$hash" "$(printf '%040d' 0)" 'attestation refused'
           # A new checksum must not make the original bundle valid for different bytes.
           printf x >> "stage/slop-$TARGET"
-          (cd stage && sha256sum "slop-$TARGET" > SHA256SUMS)
+          (cd stage && shasum -a 256 "slop-$TARGET" > SHA256SUMS)
           assert_refused "$(cut -d' ' -f1 stage/SHA256SUMS)" "$GITHUB_SHA" 'attestation refused'

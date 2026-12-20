@@ -18,6 +18,42 @@ fn workspace() -> (tempfile::TempDir, PathBuf, PathBuf) {
 }
 
 #[test]
+fn op_tracks_current_and_preserves_unrecognized_entries() {
+    let (_temp, home, dist) = workspace();
+    let root = Paths::new(&home).unwrap().data();
+    let alias = home.join(OP);
+    let apply =
+        |preview| apply_selection(&home, &dist, preview, None, None, &[Path::new(OP)], false);
+    assert!(apply(true).is_err());
+    for data in ["first", "second"] {
+        let release = Path::new("releases").join(slop_core::api::hex::sha256(data));
+        let bin = root.join(&release).join("slop");
+        atomic(&bin, data.as_bytes(), None).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        if data == "second" {
+            fs::remove_file(root.join("current")).unwrap();
+        }
+        symlink(release, root.join("current")).unwrap();
+        if data == "first" {
+            assert_eq!(apply(true).unwrap(), "link .local/bin/op");
+            assert!(!alias.is_symlink());
+            install(&home, &dist, false, None, None).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&alias).unwrap(), data);
+        assert_eq!(apply(false).unwrap(), "no changes");
+    }
+    install(&home, &dist, false, None, Some(OP)).unwrap();
+    assert!(!alias.is_symlink());
+    fs::write(&alias, "foreign").unwrap();
+    assert_eq!(apply(false).unwrap(), "preserve foreign .local/bin/op");
+    assert_eq!(fs::read_to_string(&alias).unwrap(), "foreign");
+    fs::remove_file(&alias).unwrap();
+    symlink("other", &alias).unwrap();
+    assert_eq!(apply(false).unwrap(), "preserve foreign .local/bin/op");
+    assert_eq!(fs::read_link(alias).unwrap(), Path::new("other"));
+}
+
+#[test]
 fn preview_move_and_remove_only_owned_links() {
     let (_temp, home, dist) = workspace();
     let link = home.join(".orca/bots/Dispatcher/skills/demo");

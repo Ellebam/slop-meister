@@ -47,7 +47,9 @@ pub(crate) fn installed() -> Result<Option<Value>> {
         overlay.join("bots.toml")
     };
     if profile["manifest"] != Digest::of(&manifest).map_err(|_| BAD)?.as_str() {
-        return Err(BAD);
+        return Err(
+            "unverified bot profile: roster changed. Review slop install --diff and refresh the bot profiles with slop install",
+        );
     }
     let file = fs::OpenOptions::new()
         .read(true)

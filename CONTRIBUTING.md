@@ -42,9 +42,9 @@ cargo build --locked --release --target aarch64-apple-darwin -p slop
 target/aarch64-apple-darwin/release/slop --version
 ```
 
-Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.0.0`. The local build has no workflow attestation. Skip the signed install on Mac.
+Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.0.0`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
 
-The [Rust workflow](.github/workflows/slop.yml) stages a Linux x86-64 test artifact for pull requests from this repository. It has no release job. Use the signed Linux candidate in an isolated Linux environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, merge commit and pull request number from the reviewed build. Confirm its parents and tree match the reviewed base, head and candidate before installing.
+The [Rust workflow](.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pull requests from this repository. Use the matching attested candidate in an isolated environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, merge commit and pull request number from the reviewed build. Confirm its parents and tree match the reviewed base, head and candidate before installing.
 
 ```sh
 cargo build --locked -p xtask
@@ -57,7 +57,7 @@ Expect `slop 1.0.0`. The installer checks the platform file against the supplied
 
 ### Fix a blocked worker
 
-For rules or prompts loaded from files, edit the runtime input and check the next invocation first. Embedded defaults and Rust changes need a build. With Rust installed, warm the checkout once with `CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p slop`. From that trusted checkout run `slop update --local .` after the edit. It builds, runs a version check and selects the result for subsequent calls. Run `slop update --rollback` once to switch back. Both commands use the installation behind `~/.local/bin/slop`. See [testing](docs/testing.md) for the isolated timing check.
+For rules or prompts loaded from files, edit the runtime input and check the next invocation first. For embedded defaults or Rust, use the [signed two-host trial](docs/releases.md#try-a-fix-before-release). The [isolated timing check](docs/testing-rust.md) uses a disposable key.
 
 ### Hotfix drill before switching workstations
 
@@ -65,8 +65,8 @@ Use two isolated accounts with a working previous release selected, Rust install
 
 1. Review the diff and record the full base and head commits. Start one timer immediately before pushing a `hotfix/` branch and open a pull request against `main` in this repository. Include queue time. Only Rust source files under one crate's `src/` qualify. Use a regular branch for other changes.
 2. Confirm the test merge has those parents in order and the same tree as the head. Stop if either commit changes. Linux CI runs the changed crate's tests, builds the static binary and checks its version. The dependency check and these steps must pass before signing. The signed candidate is available when `attest` succeeds. This creates no tag or public release.
-3. In parallel on Apple silicon, check out the same test merge in a clean trusted tree. Run `bash .github/scripts/hotfix.sh "$base"` with the full base commit, then `slop update --local .`. This builds and smoke-tests on the Mac. No Mac runner or downloaded Mac binary is involved.
-4. On Linux, set the following fields in `~/.config/slop/config.toml` using the reviewed run. Use the merge commit, pull request number and Actions run ID. Replace the example values.
+3. On Apple silicon, check out the same test merge in a clean trusted tree. Run `bash .github/scripts/hotfix.sh "$base"` with the full base commit. Confirm that the Mac attestation and Linux attestation both passed.
+4. On each host set the following fields in `~/.config/slop/config.toml` using the reviewed run. Use the merge commit, pull request number and Actions run ID. Replace the example values.
 
    ```toml
    [update]
@@ -75,7 +75,7 @@ Use two isolated accounts with a working previous release selected, Rust install
    run = 456
    ```
 
-   Take the SHA-256 from the digest step of that run's `attest` job. Run `slop update --to "$sha256"` to download, verify and select it. Check that `readlink ~/.local/share/slop/current` prints `releases/<sha256>`.
+   Take the SHA-256 from the digest step of that host’s `attest` job. Run `slop update --to "$sha256"` to download, verify and select it. Check that `readlink ~/.local/share/slop/current` prints `releases/<sha256>`.
 
 5. Stop the timer only after `slop launch --help` shows the fix on both hosts. Require less than 600 seconds. On each host time `slop update --rollback` through verification of the original link and help. Require less than 60 seconds each. Record the run, commits, both digests, observations and elapsed times in the readiness results. A missing result or missed limit blocks the switch.
 
