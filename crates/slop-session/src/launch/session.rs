@@ -187,13 +187,15 @@ pub(super) fn run(
         .or(o.get("managed-by"))
         .or(saved_route)
         .unwrap_or("");
-    if saved_route.is_some_and(|prior| prior != manager) {
+    if saved_route.is_some_and(|prior| prior != manager)
+        || (reuse && o.has("managed-by") && saved_route.is_none())
+    {
         return Err("manager mismatch".into());
     }
     let _owner = crate::node::guard(&o.plot, Some(manager))?;
     let owner = if manager.is_empty()
         || remote_manager.is_some()
-        || (saved_route.is_some() && !o.has("managed-by"))
+        || (saved_route.is_some() && !o.has("managed-by") && !o.has("confirm") && !o.has("abandon"))
     {
         None
     } else {

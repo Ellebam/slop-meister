@@ -24,6 +24,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("managed-by", 1),
         ("proof-for", 1),
         ("host", 1),
+        ("remote-binary", 1),
         ("redispatch", 0),
         ("upgrade", 0),
         ("reload", 0),
@@ -172,7 +173,20 @@ impl Options {
                 "proof requires a new Claude or Codex session without a claim or group".into(),
             );
         }
-        if self.has("managed-by") && (self.has("proof-for") || self.has("abandon")) {
+        // SSH runs the selected executable through a shell on the paired host.
+        if let Some(path) = self.get("remote-binary")
+            && (!self.has("host")
+                || !path.starts_with('/')
+                || !path.ends_with("/slop")
+                || path.len() > 4096
+                || path[1..].split('/').any(|p| matches!(p, "" | "." | ".."))
+                || !path
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"/_-.".contains(&c)))
+        {
+            return Err("invalid --remote-binary path or missing --host".into());
+        }
+        if self.has("managed-by") && self.has("proof-for") {
             return Err("conflicting session owners".into());
         }
         if count(&["abandon", "redispatch", "reload", "confirm"]) > 1
@@ -322,12 +336,19 @@ pub(crate) fn run(
     render: crate::api::Renderer,
 ) -> ResultData {
     let opts = Options::parse(args, m, slot).map_err(|e| (2, e))?;
-    if opts.has("host") {
-        return crate::remote::launch(opts);
+    let report = !m.get_flag("json") && !opts.has("preflight") && !opts.has("reload");
+    let (code, value) = if opts.has("host") {
+        crate::remote::launch(opts)?
+    } else {
+        (
+            0,
+            execute(&opts, render, None, None, &mut false).map_err(|e| (1, e))?,
+        )
+    };
+    if report && code == 0 && value["confirmed"] == true {
+        return Ok((0, format!("plot-session: delivered {value}").into()));
     }
-    execute(&opts, render, None, None, &mut false)
-        .map(|value| (0, value))
-        .map_err(|e| (1, e))
+    Ok((code, value))
 }
 pub mod pin;
 #[cfg(test)]

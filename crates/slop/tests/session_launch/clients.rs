@@ -74,7 +74,7 @@ fn slot_release_checks_allocation_and_worker() {
 
 #[test]
 fn clients_require_the_rendered_guards() {
-    for tool in ["opencode", "agy"] {
+    for (tool, linked) in [("opencode", false), ("agy", false), ("agy", true)] {
         let name = format!("slopmeister-{tool}");
         let mut t = World::new(&name);
         let home = &t.home;
@@ -152,6 +152,12 @@ fn clients_require_the_rendered_guards() {
             }
             assert!(!t.ws.exists());
             put(&settings, installed.to_string());
+            if linked {
+                let root = settings.parent().unwrap();
+                let target = home.join("store");
+                fs::rename(root, &target).unwrap();
+                symlink(target, root).unwrap();
+            }
         }
         let reply = t.launch(&args);
         assert!(
@@ -220,9 +226,30 @@ fn managed_directory_uses_plot_model_and_trusts_hooks_before_open() {
         } else {
             args.extend(["--tool", "codex", "--model", "fixture-model"]);
         }
+        let client = if tool == "claude" {
+            t.tools.join(tool)
+        } else {
+            t.home.join(".local/bin/codex")
+        };
+        executable(
+            client,
+            r#"#!/bin/sh
+if test "$1" = agents; then echo '[]'; exit 0; fi
+test "$SLOPMEISTER_SECRET_BROKER" = 1 || exit 3
+command -v op > "$HOME/selected"
+"#,
+        );
+        executable(t.home.join(".local/bin/op"), "#!/bin/sh\nexit 88\n");
         let reply = t.ok(&bot, &args);
         assert_eq!(reply["confirmed"], true);
         assert_eq!(reply["tool"], tool);
+        let selected = PathBuf::from(text(t.home.join("selected")).trim());
+        let pinned = t
+            .home
+            .join(".local/share/slop/current/slop")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(fs::read_link(selected).unwrap(), pinned);
     }
 }
 
@@ -254,6 +281,7 @@ fn trust_and_identity_precede_terminal_creation() {
         "link",
         "writable",
         "shared-link",
+        "op",
     ] {
         let t = World::new("slopmeister-refuse");
         let tool = if matches!(case, "link" | "writable" | "shared-link") {
@@ -262,6 +290,14 @@ fn trust_and_identity_precede_terminal_creation() {
             "codex"
         };
         let expected = match case {
+            "op" => {
+                let current = fs::read_link(t.home.join(".local/share/slop/current")).unwrap();
+                let digest = current.file_name().unwrap().to_str().unwrap();
+                let path = t.home.join(format!(".local/state/slop/op-{digest}"));
+                private_dir(&path);
+                symlink(t.home.join(".local/bin/op"), path.join("op")).unwrap();
+                "unsafe pinned op directory"
+            }
             "identity" => {
                 let launch = t.home.join(".local/state/slop/launch");
                 private_dir(&launch);
@@ -721,4 +757,129 @@ fn installed_plot_queries() {
                 .contains(&format!("slot 1: APP_PORT={}", base + 1))
         );
     }
+}
+
+#[test]
+fn codex_sessions_link_accepts_only_an_owned_store() {
+    let t = World::new("slopmeister-linked");
+    let store = t.home.join("store");
+    private_dir(&store);
+    symlink(&store, t.root.join("codex/sessions")).unwrap();
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+}
+
+#[test]
+fn remote_directory_reports_confirmed_delivery() {
+    for json in [true, false] {
+        let name = "slopmeister-folder";
+        let mut t = World::new(name);
+        let ws = t.root.join("sessions").join(name);
+        t.env.insert("TEST_WS", path(&ws).into());
+        let sender = t.root.join("sender");
+        put(sender.join(".ssh/slopmeister-remote.conf"), "Host sample\n");
+        let config = t.home.join(".config/slop");
+        put(config.join("host"), "sample");
+        put(
+            config.join("hosts.json"),
+            r#"{"agent_hosts":{"hosts":{"sample":{}}}}"#,
+        );
+        put(config.join("config.toml"), "[features]\norca=true\n");
+        executable(
+            t.home.join(".local/bin/ssh"),
+            r#"#!/bin/sh
+for last do :; done
+printf '%s\n' "$last" >>"$HOME/requests"
+export HOME="$TEST_REMOTE_HOME"
+exec "$TEST_SLOP" remote-stdio
+"#,
+        );
+        let mut command = t.cmd(&t.home, SLOP);
+        command
+            .env("HOME", &sender)
+            .env("TEST_REMOTE_HOME", &t.home);
+        if json {
+            command.arg("--json");
+        }
+        let input = t.root.join("kickoff");
+        put(&input, t.kickoff);
+        let output = command
+            .args([
+                "launch",
+                "slopmeister",
+                name,
+                "--directory",
+                "--host",
+                "sample",
+                "--remote-binary",
+                "/scratch/test/slop",
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--confirm-timeout",
+                "3",
+            ])
+            .stdin(fs::File::open(input).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            text(sender.join("requests")),
+            "/scratch/test/slop remote-stdio\n".repeat(2)
+        );
+        let line = String::from_utf8(output.stdout).unwrap();
+        if json {
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["result"]["confirmed"], true);
+            assert_eq!(reply["result"]["workspace"], json!(ws));
+        } else {
+            assert!(line.starts_with("plot-session: delivered "), "{line}");
+            assert_eq!(line.lines().count(), 1);
+            assert!(
+                line.contains(path(&ws))
+                    && line.contains("orca_session")
+                    && line.contains("rollout-")
+            );
+        }
+    }
+}
+
+#[test]
+fn remote_binary_is_only_a_path_for_the_sender() {
+    let t = World::new("slopmeister-remote");
+    for path in [
+        "slop",
+        "/a/../slop",
+        "/a;whoami/slop",
+        "/a b/slop",
+        "/tmp/other",
+    ] {
+        t.error(
+            &t.home,
+            &[
+                "launch",
+                "slopmeister",
+                "slopmeister-remote",
+                "--directory",
+                "--host",
+                "sample",
+                "--remote-binary",
+                path,
+            ],
+            "invalid --remote-binary",
+        );
+    }
+    t.error(
+        &t.home,
+        &[
+            "launch",
+            "slopmeister",
+            "slopmeister-remote",
+            "--directory",
+            "--remote-binary",
+            "/scratch/slop",
+        ],
+        "invalid --remote-binary",
+    );
 }

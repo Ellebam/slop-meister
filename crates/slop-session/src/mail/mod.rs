@@ -223,7 +223,18 @@ pub(crate) fn send_once(args: &[&str], message: &str) -> Value {
     let (code, reply) = orca(args, message, Duration::from_secs(15)).unwrap_or((1, Value::Null));
     let req = request_id(&reply);
     let msg = field(&reply, &["/result/messageId", "/result/message/id"]);
-    if code == 0 && reply["ok"] == true && msg.is_string() {
+    let target = args.windows(2).find(|a| a[0] == "--to").map(|a| a[1]);
+    let result = &reply["result"];
+    let bot_receipt = target.is_none_or(|to| {
+        !to.starts_with("bot:")
+            || (result["message"]
+                .get("to")
+                .is_none_or(|actual| actual == to)
+                && result.get("accepted").is_none_or(|v| v == true)
+                && result.get("delivered").is_none_or(|v| v == true)
+                && msg.as_str().is_some_and(|s| id(s, "msg_")))
+    });
+    if code == 0 && reply["ok"] == true && msg.is_string() && bot_receipt {
         json!({"sent":true,"message_id":msg,"send_request_id":req})
     } else if reply["ok"] == false && req.is_null() && reply["error"]["data"]["committed"] != true {
         json!({"sent":false,"message_id":null,"send_request_id":null,"error":"send refused before enqueue"})
@@ -280,7 +291,11 @@ fn send(m: &ArgMatches) -> Result<Value> {
         if !matches!(kind, "status" | "question" | "handoff" | "escalation") {
             return Err("invalid --type");
         }
-        args.extend(["--type", kind])
+        // Orca records status without waking the bot, even for an explicit block.
+        let report = bot
+            && kind == "status"
+            && (arg(m, "to").is_none() || inbox::manager(&ws).as_deref() == Ok(target));
+        args.extend(["--type", if report { "handoff" } else { kind }])
     }
     finish_args(m, subject, &mut args)?;
     let run = (wait > 0)

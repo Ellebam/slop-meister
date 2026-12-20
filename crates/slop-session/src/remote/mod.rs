@@ -369,7 +369,14 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
     }
     let _guard =
         crate::node::guard(&options.plot, options.get("managed-by")).map_err(|e| (1, e))?;
-    let status = request(&host, Operation::Preflight, json!({"host":host}), false)
+    let binary = options.flags.remove("remote-binary");
+    let binary = binary
+        .as_ref()
+        .map_or(".local/bin/slop", |paths| paths[0].as_str());
+    let home = std::env::var_os("HOME").ok_or((1, "missing HOME".into()))?;
+    let mut peer = route(Path::new(&home), &host).map_err(|e| (69, e))?;
+    peer.arg(format!("{binary} remote-stdio"));
+    let status = exchange(&mut peer, Operation::Preflight, json!({"host":host}), false)
         .map_err(|e| (if e == "remote unavailable" { 78 } else { 69 }, e))?;
     if status["host"] != host || status["ready"] != true {
         return Err((69, "invalid remote identity".into()));
@@ -381,7 +388,7 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
         Operation::Launch
     };
     let frame = json!({"host":host,"options":options,"input":input,"manager":manager});
-    let result = request(&host, op, frame, !options.has("preflight")).map_err(|e| (1, e))?;
+    let result = exchange(&mut peer, op, frame, !options.has("preflight")).map_err(|e| (1, e))?;
     if !options.has("preflight") && !options.has("reload") {
         let path = result["workspace"]
             .as_str()

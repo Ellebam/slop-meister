@@ -78,27 +78,28 @@ pub(crate) fn run(args: &[String]) -> Result<u8> {
     let tier = tier::select(std::iter::once(vault.as_str()))?;
     let mut command = vec!["op".into(), "metadata".into()];
     command.extend_from_slice(args);
-    op::approval_for(Request {
-        reason: &std::env::var("SECRET_ASK_REASON").unwrap_or_default(),
-        args: &command,
-        references: &[("VAULT_METADATA".into(), format!("op://{vault}"))],
-        files: &[],
-        literals: &[],
-    })?;
-    let token = tier::token(tier)?;
-    cmd.env("OP_SERVICE_ACCOUNT_TOKEN", &token)
-        .env("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
-        .args(["item", "list", &format!("--vault={vault}"), "--format=json"]);
+    let token = op::approval_for(
+        &mut cmd,
+        Request {
+            reason: &std::env::var("SECRET_ASK_REASON").unwrap_or_default(),
+            args: &command,
+            references: &[("VAULT_METADATA".into(), format!("op://{vault}"))],
+            files: &[],
+            literals: &[],
+        },
+        tier,
+    )?;
+    cmd.args(["item", "list", &format!("--vault={vault}"), "--format=json"]);
     let output = slop_core::api::process::run(&mut cmd, Duration::from_secs(60), LIMIT)
         .map_err(|_| FAILED)?;
     if output.code != 0 {
         return Err(FAILED);
     }
     let rows = project(&output.stdout, vault, search)?;
-    if rows
-        .iter()
-        .any(|row| crate::action::transport::contains(row, &token))
-    {
+    if token.is_some_and(|token| {
+        rows.iter()
+            .any(|row| crate::action::transport::contains(row, &token))
+    }) {
         return Err(FAILED);
     }
     println!("{}", json!(rows));

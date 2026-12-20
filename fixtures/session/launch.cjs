@@ -13,7 +13,7 @@ let result = {}
 switch (key) {
   case 'orchestration send': result = {messageId:'msg_test',requestId:'req_test'}; break
   case 'bot list': result = {bots:[{name:'sample',id:'sample-id'}]}; break
-  case 'bot chats': result = {bot:'sample',chats:[{self:true,id:'chat'}]}; break
+  case 'bot chats': result = {bot:'sample',chats:[{self:true,id:'chat',home:true}]}; break
   case 'repo list': result = {repos:[]}; break
   case 'terminal list':
     result = {truncated:false,terminals:[]}
