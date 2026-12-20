@@ -6,7 +6,7 @@ const END: &[&str] = &["review", "run", "--mode", "end", "--prompt", "Final chec
 fn separate_reviews() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nend_reviewer.tool='agy'");
     for (tool, reply) in [
-        ("claude", claude("claude-opus-5-5", json!({"passed":true}))),
+        ("claude", claude("claude-opus-5-5", clean_diff())),
         ("agy", AGY.into()),
     ] {
         script(
@@ -349,4 +349,181 @@ fn requested_neon_keeps_the_pinned_end_review() {
     assert_eq!(w.slop(END), pinned);
     let history: Value = state::load(&w.dir.join("reviews.json")).unwrap();
     assert_eq!(history["rounds"]["end:agy"][0], neon);
+}
+
+#[test]
+fn diff_gate_distinguishes_guide_notes_and_blockers() {
+    let w = World::new("");
+    let args = scratch_diff(&w, "Check the file.");
+    let guide = args.last().unwrap();
+    let mut report = json!({"passed":false,"security_lens":"clean","acceptance":"proved",
+        "findings":[], "reason":"Guide typo",
+        "guide_findings":[{"file":guide,"scenario":"read","kind":"wording","problem":"Typo"}],
+        "scenarios":[{"id":"read","status":"pass","reason":"Checked file"},{"id":"extra","status":"pass","reason":"Checked encoding"}]});
+    emit(&w, &report);
+    let pass = w.slop(&args);
+    assert_eq!(pass["code"], 0);
+    assert_eq!(pass["guide_findings"][0]["problem"], "Typo");
+    assert_eq!(pass["security_lens"], "clean");
+    assert_eq!(pass["reviewer_passed"], false);
+    assert_eq!(w.slop(&args), pass);
+    assert_eq!(w.slop(&["deliver", "--check"])["ready"], true);
+    w.slop(&["review", "replace", "--mode", "diff"]);
+    report["guide_findings"][0]["file"] = json!("change");
+    report["passed"] = json!(true);
+    emit(&w, &report);
+    w.fails(&args, "failed diff review");
+    w.fails(DELIVER, "failed diff");
+    w.absent();
+}
+
+pub(super) fn scratch_diff(w: &World, body: &str) -> Vec<&'static str> {
+    let guide = ".slopmeister-scratch/demo-TEST-GUIDE.md";
+    fs::create_dir(w.repo.join(".slopmeister-scratch")).unwrap();
+    fs::write(w.repo.join(".git/info/exclude"), ".slopmeister-scratch/\n").unwrap();
+    fs::write(
+        w.repo.join(guide),
+        format!("### Scenario read: Read change\n{body}\n"),
+    )
+    .unwrap();
+    fs::set_permissions(w.repo.join(guide), fs::Permissions::from_mode(0o600)).unwrap();
+    let mut args = DIFF.to_vec();
+    *args.last_mut().unwrap() = guide;
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    args
+}
+
+pub(super) fn emit(w: &World, report: &Value) {
+    fs::write(w.home.join("reply"), report.to_string()).unwrap();
+    script(
+        &w.home.join("bin/codex"),
+        &format!(
+            r#"{CODEX}
+cat > "$HOME/prompt"
+cat "$HOME/reply""#
+        ),
+    );
+}
+
+#[test]
+fn diff_gate_matches_the_actual_check() {
+    let report = json!({"passed":false,"security_lens":"clean","acceptance":"proved",
+        "findings":[], "guide_findings":[], "reason":"Read-only sandbox",
+        "scenarios":[{"id":"read","status":"could_not_run","blocker":"sandbox","reason":"Cache lock"},{"id":"extra","status":"pass","reason":"Checked encoding"}]});
+    let exact = r#"Gate: ["test","-f","change"]"#;
+    let w = World::new("");
+    let args = scratch_diff(&w, exact);
+    emit(&w, &report);
+    let pass = w.slop(&args);
+    assert_eq!(pass["code"], 0);
+    assert_eq!(pass["scenarios"][0]["status"], "could_not_run");
+    assert_eq!(pass["scenarios"][0]["blocker"], "sandbox");
+    assert_eq!(w.slop(&args), pass);
+    assert!(
+        fs::read_to_string(w.home.join("prompt"))
+            .unwrap()
+            .contains(w.repo.to_str().unwrap())
+    );
+    assert_eq!(w.slop(&["deliver", "--check"])["ready"], true);
+    for failure in [
+        "different command",
+        "additional check",
+        "missing",
+        "failed",
+        "foreign",
+        "not sandbox",
+        "no independent input",
+    ] {
+        let w = World::new("");
+        let args = scratch_diff(
+            &w,
+            match failure {
+                "different command" => r#"Gate: ["test","-f","other"]"#,
+                "additional check" => "Gate: [\"test\",\"-f\",\"change\"]\nAlso check the API.",
+                _ => exact,
+            },
+        );
+        let file = w.dir.join("gate.json");
+        let mut gate: Value = state::load(&file).unwrap();
+        let mut bad = report.clone();
+        bad["passed"] = json!(true);
+        match failure {
+            "missing" => fs::remove_file(file).unwrap(),
+            "failed" | "foreign" => {
+                if failure == "failed" {
+                    gate["code"] = json!(1)
+                } else {
+                    gate["candidate"] = json!("other")
+                }
+                state::save(&file, &gate).unwrap();
+            }
+            "no independent input" => {
+                bad["scenarios"].as_array_mut().unwrap().pop();
+            }
+            "not sandbox" => bad["scenarios"][0]["blocker"] = json!("setup"),
+            _ => (),
+        }
+        emit(&w, &bad);
+        w.fails(&args, "failed diff review");
+        w.fails(DELIVER, "failed diff");
+        w.absent();
+    }
+}
+
+#[test]
+fn diff_gate_refuses_contradictory_or_missing_proof() {
+    for (field, value) in [
+        (
+            "findings",
+            json!([{"severity":"low","file":"change","title":"Wrong output"}]),
+        ),
+        (
+            "scenarios",
+            json!([{"id":"read","status":"fail","reason":"Test failed"}]),
+        ),
+        (
+            "scenarios",
+            json!([{"id":"other","status":"pass","reason":"Different test"}]),
+        ),
+        ("security_lens", json!("findings")),
+        ("security_must_fix", json!(true)),
+        (
+            "scenarios",
+            json!([{"id":"read","status":"pass","reason":"OK","result":"fail"}]),
+        ),
+        ("security_lens", Value::Null),
+        ("acceptance", json!("unverified")),
+        ("findings", Value::Null),
+        ("reason", json!("too much ".repeat(6000))),
+    ] {
+        let w = World::new("");
+        let args = scratch_diff(&w, "Read change.");
+        let mut report = clean_diff();
+        report[field] = value;
+        emit(&w, &report);
+        w.fails(&args, "failed diff review");
+        w.fails(DELIVER, "failed diff");
+        w.absent();
+    }
+}
+
+#[test]
+fn diff_gate_does_not_grandfather_legacy_passes() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    w.slop(DIFF);
+    let path = w.dir.join("reviews.json");
+    let mut saved: Value = state::load(&path).unwrap();
+    let v = saved["active"]["diff"].as_object_mut().unwrap();
+    v.remove("reviewer_passed");
+    v.remove("security_lens");
+    state::save(&path, &saved).unwrap();
+    let status = w.slop(&["review", "replace", "--mode", "diff", "--status"]);
+    assert_eq!(status["previous"]["code"], 0);
+    assert_eq!(status["current"], false);
+    w.fails(DIFF, "legacy diff");
+    w.fails(DELIVER, "failed diff");
+    w.absent();
 }

@@ -101,7 +101,11 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
     }
     let action = q.get("actions").is_some() || q["answer"]["type"] == "action" || expect;
     let extra = !action && q["answer"]["option"] == "One more review round";
-    if pinned && extra && q["answer"]["note"] == "" {
+    let waiver = !action && q["answer"]["option"] == "Waive this diff review";
+    if waiver && (!pinned || q["answer"]["note"] != "" || client.endpoint.name() != "remote") {
+        return Err("diff waiver needs a verified remote answer without a note");
+    }
+    if pinned && (extra || waiver) && q["answer"]["note"] == "" {
         if !once {
             return Err("review pickup requires --once from the workspace root");
         }
@@ -110,7 +114,7 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
         }
         if q["answer"]["choice"] != 1
             || q["options"][0] != q["answer"]["option"]
-            || q["options"][1] != "Abandon this attempt and restart the task"
+            || (extra && q["options"][1] != "Abandon this attempt and restart the task")
             || q["answer"].get("type").is_some()
             || !matches!(
                 (&client.endpoint, q["answer"]["source"].as_str()),
@@ -136,7 +140,7 @@ pub(super) fn pickup(m: &ArgMatches, client: &Client, n: u64) -> Result<u8> {
                 .filter(|e| !e.is_empty())
                 .unwrap_or("local"),
         };
-        let mut grant = PendingPickup::prepare(&q, client.run, environment)?;
+        let grant = PendingPickup::prepare(&q, client.run, environment)?;
         // Older boards reject expect on non-actions without consuming the answer.
         req["expect"] = json!({"review":q});
         let taken = client.ask(req.clone()).map_err(

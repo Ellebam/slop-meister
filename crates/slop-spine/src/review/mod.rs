@@ -28,12 +28,14 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
 ];
+mod diff;
 mod evidence;
 mod manager;
 pub(crate) mod members;
 use members::{Binding, Group};
 mod pickup;
 mod rounds;
+pub(crate) mod waiver;
 pub use pickup::PendingPickup;
 use pickup::Pickup;
 use rounds::next_round;
@@ -50,6 +52,10 @@ pub struct Verdict {
     members: Vec<Binding>,
     pub subject: String,
     pub code: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewer_passed: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    guide_objection: bool,
     pub model: String,
     pub effort: String,
     pub tool: String,
@@ -64,7 +70,17 @@ pub struct Verdict {
     evidence: evidence::Evidence,
 }
 impl Verdict {
+    fn passed(&self) -> bool {
+        self.code == 0 && (self.mode != "diff" || self.reviewer_passed.is_some())
+    }
+
     fn output(&self) -> Result<serde_json::Value> {
+        if self.mode == "diff" && self.reviewer_passed.is_none() {
+            return Err(
+                "legacy diff review lacks proof, inspect review replace --mode diff --status"
+                    .into(),
+            );
+        }
         if self.code != 0 {
             return Err(format!(
                 "failed {} review: {}",
@@ -231,7 +247,9 @@ fn matching<'a>(
     Ok(v)
 }
 pub fn require(s: &Session, mode: &str, id: &str) -> Result<()> {
-    if matching(s, &history(s)?, mode, id, pinned(s, mode)?)?.code != 0 {
+    let h = history(s)?;
+    let v = matching(s, &h, mode, id, pinned(s, mode)?)?;
+    if !v.passed() {
         return Err(format!("failed {mode} review"));
     }
     Ok(())
@@ -312,6 +330,7 @@ pub(crate) fn run(
     let original = s.git(&["rev-parse", "HEAD"])?;
     let mut head = original.clone();
     let default_tip = rounds::default_tip(s).unwrap_or_else(|| s.launch.baseline.clone());
+    let mut guide = diff::Guide::default();
     let cwd = if mode == "plan" {
         prompt.push_str(&format!("\nPlan:\n{}", plan(s)?));
         s.repo()
@@ -329,7 +348,9 @@ pub(crate) fn run(
         }
         if mode == "diff" {
             if let Some(path) = arg(args, "guide") {
-                prompt.push_str(&format!("\nGuide:\n{}", read(Path::new(path), false)?));
+                let text = read(Path::new(path), false)?;
+                guide = diff::Guide::parse(s, Path::new(path), &text)?;
+                prompt.push_str(&format!("\nGuide:\n{text}"));
             } else if s.settings.profile.stability != "low" {
                 return Err("diff requires guide".into());
             }
@@ -363,7 +384,10 @@ pub(crate) fn run(
             .collect::<Result<Vec<_>>>()
     };
     let before = status()?;
-    let observed = runner::execute(cwd, &selected, &prompt, false, &directories)?;
+    if mode == "diff" {
+        prompt.push_str(&guide.instructions(s));
+    }
+    let observed = runner::execute_mode(cwd, &selected, &prompt, mode, &directories)?;
     group.verify()?;
     if before != status()?
         || s.bindings(mode)? != members
@@ -372,10 +396,23 @@ pub(crate) fn run(
     {
         return Err("review subject changed".into());
     }
+    let evidence = observed.evidence.fit(budget);
+    let decision = (mode == "diff").then(|| {
+        if evidence.incomplete() {
+            diff::Decision::Block
+        } else {
+            guide.classify(s, &observed.raw)
+        }
+    });
+    let passed = decision
+        .as_ref()
+        .map_or(observed.passed, |v| *v == diff::Decision::Pass);
     let v = Verdict {
         members,
         subject: id,
-        code: i32::from(!observed.passed),
+        code: i32::from(!passed),
+        reviewer_passed: decision.as_ref().map(|_| observed.passed),
+        guide_objection: decision == Some(diff::Decision::Operator),
         model: observed.model,
         effort: observed.effort,
         tool: tool.clone(),
@@ -385,7 +422,7 @@ pub(crate) fn run(
         default_tip,
         mode: mode.into(),
         owner: s.binding(),
-        evidence: observed.evidence.fit(budget),
+        evidence,
     };
     h.active.insert(k, v.clone());
     s.save("reviews.json", &h)?;

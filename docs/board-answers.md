@@ -20,6 +20,12 @@ In every plot, a verified phone or computer answer that accepts the displayed de
 
 A verified press of an action button is the operator's exact-action consent for the one action it shows, once. An Approve all press is that consent for each action it shows, once each. So is a verified answer choosing the option that approves one other exact action shown with its target and text. The session that runs it posts and picks it up itself, and a relay is only a notice. For limits on these answers, see [what an answer means](../assets/skills/board/SKILL.md#what-an-answer-means) and [operator orders](../assets/home/global.md#operator-orders). Acceptance alone never covers a production deploy. Native approval and Hypergrowth have separate checks. Notice mail carries no order.
 
+## Diff review waivers
+
+Only the owning worker can pick up a waiver. After two failed diff rounds and exhaustion of the configured limit, `slop review replace --mode diff --status` can offer a separate `waiver` question for a guide procedure objection. Verify the security result, proof and commits. Post that object unchanged on the remote board. The operator must choose “Waive this diff review” on a verified phone or computer without adding a note. An extra round, local answer or manager reply grants no waiver.
+
+Run `slop board pickup --once --board remote --run RUN --number NUMBER` from the primary workspace. The board keeps the answer until pickup saves the receipt and acknowledges it. Retry that same pickup if acknowledgement is uncertain and the question is still listed. The receipt expires 24 hours after first take. Use `slop deliver --check --diff-waiver NUMBER` and keep that flag on each authorized member delivery. A retry must match the same review, frozen candidates, member commits and destinations. The failed verdict stays visible. All other checks and separate push and merge permissions still apply.
+
 ## What the operator accepts
 
 Root on the board's machine could forge a merge order, an exact-action answer or an action button press, and an agent process on the operator's computer could submit any of them through the board's data routes. On a local board with `actions` on, any process of the user could press a button the same way, so that board refuses a merge button press. Set a board up only where the operator accepts this.

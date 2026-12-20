@@ -16,6 +16,8 @@ In each workspace run `slop candidate freeze` and `slop spine gate`. For high st
 
 Run one `slop review run --mode diff --candidate ID --prompt-file PROMPT --guide GUIDE` from the primary with its ID. The reviewer gets clean copies of all frozen members. A changed member or new repository requires a fresh combined review. After committing the frozen trees run `slop --json deliver --check` to check every member without pushing. Run delivery separately from each target workspace. Check this flow against local Git remotes with `cargo test --locked -p slop --test session_launch gate_and_proof_delivery`.
 
+Run `cargo test --locked -p slop-spine --test workflow diff_` for guide notes, sandbox repeats and [waiver pickup](board-answers.md#diff-review-waivers). The tests use disposable Git remotes and a synthetic board. Check that failed tests, missing proof and product or security findings prevent delivery even if the reviewer reports success.
+
 ## Stage the Rust workspace
 
 Use a fresh checkout matching the trusted `slop` binary on PATH. The public renderer reads `assets/` and composes instructions in a private temporary directory. It writes local output to `dist/`. The installer reads that output. Stop on any error.

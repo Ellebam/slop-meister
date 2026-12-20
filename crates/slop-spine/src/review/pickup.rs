@@ -5,20 +5,22 @@ use std::path::{Path, PathBuf};
 
 const LIFETIME: i64 = 24 * 60 * 60;
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pickup {
-    number: u64,
+    pub(super) number: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) heads: Vec<String>,
     task: String,
     run: String,
     environment: String,
     pub(super) mode: String,
     pub(super) round: u32,
-    at: i64,
+    pub(super) at: i64,
     #[serde(default)]
     owner: String,
     #[serde(default)]
-    subject: String,
+    pub(super) subject: String,
     #[serde(default)]
     pub(super) target: String,
 }
@@ -78,7 +80,7 @@ pub(super) fn target(
     if mode == "end" {
         let support = super::matching(s, h, "diff", &subject, super::pinned(s, "diff")?)
             .map_err(|_| "review the current diff first")?;
-        if support.code != 0 {
+        if !support.passed() {
             return Err("resolve the failed support review first".into());
         }
     }
@@ -110,6 +112,7 @@ pub(super) fn target(
     );
     Ok(Pickup {
         number: 0,
+        heads: Vec::new(),
         task: s.launch.task.clone(),
         run,
         environment: s.launch.environment.clone(),
@@ -137,6 +140,13 @@ pub(super) fn authorized(s: &Session, h: &History, k: &str, round: u32) -> Resul
 }
 
 fn question(grant: &Pickup, role: &str) -> Value {
+    if !grant.heads.is_empty() {
+        return json!({
+            "title":"Waive the remaining test guide objection?",
+            "context":format!("Review diff as support for {}. Only the guide procedure is disputed. No permission to push or merge. Commits {}. Subject {}. Request {}", grant.task,grant.heads.join(", "),grant.subject,grant.target),
+            "options":["Waive this diff review","Keep delivery blocked"]
+        });
+    }
     let mode = &grant.mode;
     json!({
         "title":format!("Approve {mode} round {}?",grant.round),
@@ -177,7 +187,7 @@ pub(super) fn status(s: &Session, h: &History, mode: &str, k: &str) -> Result<Va
     };
     let role = if k == super::NEON { "agy" } else { role };
     let direction = direction(s, k == super::NEON);
-    let current = super::matching(s, h, mode, &subject, tool).is_ok_and(|v| v.code == 0);
+    let current = super::matching(s, h, mode, &subject, tool).is_ok_and(Verdict::passed);
     let guide = if mode == "diff" {
         " --guide <guide>"
     } else {
@@ -197,6 +207,11 @@ pub(super) fn status(s: &Session, h: &History, mode: &str, k: &str) -> Result<Va
                 ),
             };
             result["question"] = question(&grant, role);
+            if mode == "diff"
+                && let Ok(waiver) = super::waiver::target(s, h)
+            {
+                result["waiver"] = question(&waiver, role);
+            }
             result["next"] = format!("slop --json review replace --mode {mode}{direction} --status | jq -e '.result.question' | slop board post --run {}", grant.run).into();
             result["pickup"] = format!(
                 "slop board pickup --once --run {} --board <board> --number <number>",
@@ -251,6 +266,7 @@ impl PendingPickup {
         let role = if neon { "agy" } else { role };
         let number = q["number"].as_u64().ok_or(wrong)?;
         let used = h.exceptions.get(&number.to_string());
+        let waiver = q["answer"]["option"] == "Waive this diff review";
         // After replace, a lost ack can only confirm the exact receipt already spent.
         let pickup = if let Some(spent) = used {
             let saved: Pickup = s
@@ -281,11 +297,19 @@ impl PendingPickup {
             if round <= cap(s, mode) {
                 return Err("no capped review");
             }
-            let mut pickup = target(s, &h, old, round, false).map_err(|_| wrong)?;
+            let mut pickup = if waiver {
+                super::waiver::target(s, &h)
+            } else {
+                target(s, &h, old, round, false)
+            }
+            .map_err(|_| wrong)?;
             pickup.number = number;
             pickup.at = old.at;
             pickup
         };
+        if waiver != !pickup.heads.is_empty() {
+            return Err(wrong);
+        }
         let expected = question(&pickup, role);
         if ["title", "context", "options"]
             .iter()
@@ -305,7 +329,7 @@ impl PendingPickup {
         })
     }
 
-    pub fn save(&mut self, at: i64) -> std::result::Result<String, &'static str> {
+    pub fn save(mut self, at: i64) -> std::result::Result<String, &'static str> {
         let disk =
             "cannot save review receipt, check disk space and ownership then retry the same pickup";
         if at < self.pickup.at || !fresh(at, now()) {
@@ -321,10 +345,19 @@ impl PendingPickup {
         } else {
             s.save(&name, &self.pickup).map_err(|_| disk)?;
         }
-        // State save syncs the file. The rename must also survive before board deletion.
+        let number = self.pickup.number;
+        if !self.pickup.heads.is_empty() && !self.used {
+            let mut h = history(s).map_err(|_| disk)?;
+            h.exceptions.insert(number.to_string(), self.pickup.clone());
+            s.save("reviews.json", &h).map_err(|_| disk)?;
+        }
+        // State save syncs each file. The renames must also survive before board deletion.
         std::fs::File::open(&s.dir)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| disk)?;
+        if !self.pickup.heads.is_empty() {
+            return Ok(format!("slop deliver --check --diff-waiver {number}"));
+        }
         let direction = direction(s, self.neon);
         if self.used {
             return Ok(format!(

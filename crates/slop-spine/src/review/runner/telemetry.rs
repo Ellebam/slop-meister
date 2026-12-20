@@ -1,4 +1,5 @@
 use super::{Choice, Observation, Result};
+use serde::Deserialize;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
 
@@ -171,8 +172,10 @@ pub(super) fn parse(
             return Err(error.into());
         }
     }
-    let response: Observation =
-        serde_json::from_value(payload).map_err(|_| "missing review verdict")?;
+    let mut response: Observation =
+        Observation::deserialize(&payload).map_err(|_| "missing review verdict")?;
+    // Classify before the evidence projection can omit malformed or oversized rows.
+    response.raw = payload;
     if council && !matches!(response.score, Some(1..=10)) {
         return Err("invalid council score".into());
     }

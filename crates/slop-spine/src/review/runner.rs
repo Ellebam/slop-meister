@@ -15,13 +15,15 @@ pub struct Observation {
     pub effort: String,
     pub passed: bool,
     pub score: Option<u8>,
+    #[serde(skip)]
+    pub(super) raw: serde_json::Value,
     #[serde(flatten)]
     pub(super) evidence: super::evidence::Evidence,
 }
 mod telemetry;
 use telemetry::LIMIT;
 
-fn schema() -> serde_json::Value {
+fn schema(diff: bool) -> serde_json::Value {
     let rows = |fields: &[&str]| {
         let mut properties = serde_json::Map::new();
         for &name in fields {
@@ -31,13 +33,22 @@ fn schema() -> serde_json::Value {
         json!({"type":"array","items":{"type":"object","properties":properties,
             "required":fields,"additionalProperties":false}})
     };
-    json!({"type":"object","additionalProperties":false,
+    let mut schema = json!({"type":"object","additionalProperties":false,
     "required":["passed","score","reason","findings","scenarios"],
     "properties":{
         "passed":{"type":"boolean"},"score":{"type":"integer"},"reason":{"type":"string"},
         "findings":rows(&["severity","file","line","title","failure","suggested_action"]),
         "scenarios":rows(&["id","status","reason"])
-    }})
+    }});
+    if diff {
+        let properties = &mut schema["properties"];
+        properties["scenarios"] = rows(&["id", "status", "reason", "blocker"]);
+        properties["guide_findings"] = rows(&["file", "scenario", "kind", "problem"]);
+        properties["security_lens"] = json!({"type":"string","enum":["clean","findings"]});
+        properties["acceptance"] = json!({"type":"string","enum":["proved","unverified"]});
+        schema["required"] = json!(properties.as_object().unwrap().keys().collect::<Vec<_>>());
+    }
+    schema
 }
 
 pub fn execute(
@@ -45,6 +56,22 @@ pub fn execute(
     selection: &Choice,
     prompt: &str,
     council: bool,
+    directories: &[std::path::PathBuf],
+) -> Result<Observation> {
+    execute_mode(
+        cwd,
+        selection,
+        prompt,
+        if council { "council" } else { "review" },
+        directories,
+    )
+}
+
+pub(super) fn execute_mode(
+    cwd: &Path,
+    selection: &Choice,
+    prompt: &str,
+    mode: &str,
     directories: &[std::path::PathBuf],
 ) -> Result<Observation> {
     let mut cmd = crate::ship::child(cwd, &selection.tool)?;
@@ -120,7 +147,7 @@ pub fn execute(
                 return Err("invalid review directory".into());
             }
             schema_file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-            serde_json::to_writer(&schema_file, &schema())
+            serde_json::to_writer(&schema_file, &schema(mode == "diff"))
                 .map_err(|_| "cannot write verdict schema")?;
             cmd.args([
                 "exec",
@@ -197,5 +224,10 @@ pub fn execute(
     }
     output.rewind().map_err(|e| e.to_string())?;
     diagnostics.rewind().map_err(|e| e.to_string())?;
-    telemetry::parse(output.take(STREAM_LIMIT), diagnostics, selection, council)
+    telemetry::parse(
+        output.take(STREAM_LIMIT),
+        diagnostics,
+        selection,
+        mode == "council",
+    )
 }

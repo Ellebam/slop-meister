@@ -6,6 +6,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("cwd", 1),
         ("push-only", 0),
         ("check", 0),
+        ("diff-waiver", 1),
         ("tag", 1),
         ("title", 1),
         ("body-file", 1),
@@ -58,7 +59,7 @@ fn records(s: &Session, id: &str) -> Result<()> {
     }
     Ok(())
 }
-fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String)> {
+fn check(group: &Group, sha: &str, dry: bool, waiver: Option<u64>) -> Result<(String, String)> {
     let mut ids = Vec::new();
     let mut selected = None;
     for (index, s) in group.primary.members().enumerate() {
@@ -82,7 +83,9 @@ fn check(group: &Group, sha: &str, dry: bool) -> Result<(String, String)> {
         review::require_plan(primary)?;
     }
     let id = primary.review_id(&ids[0])?;
-    if primary.settings.end_review != "disabled" {
+    if let Some(number) = waiver {
+        review::waiver::require(primary, number, &id, group.current, sha)?;
+    } else if primary.settings.end_review != "disabled" {
         review::require(primary, "diff", &id)?;
     }
     if primary.settings.profile.security == "high" {
@@ -103,6 +106,14 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
         .nth(group.current)
         .ok_or("missing delivery member")?;
     let dry = args.get_flag("check");
+    let waiver = arg(args, "diff-waiver")
+        .map(|n| {
+            n.parse::<u64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or("diff waiver requires a positive board number")
+        })
+        .transpose()?;
     let only = args.get_flag("push-only");
     let tag = arg(args, "tag");
     let title = arg(args, "title");
@@ -122,12 +133,17 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
         .members()
         .map(crate::receipt::proof_guard)
         .collect::<Result<Vec<_>>>()?;
-    let (branch, base) = check(group, &sha, dry)?;
+    let (branch, base) = check(group, &sha, dry, waiver)?;
     if dry {
-        return Ok(
-            json!({"ready":true,"sha":sha,"branch":branch,"members":group.primary.companions.len()+1,
-            "next":"In each ready workspace run slop deliver --push-only or slop deliver --title TITLE --body-file FILE"}),
-        );
+        let flag = waiver
+            .map(|n| format!(" --diff-waiver {n}"))
+            .unwrap_or_default();
+        let mut result = json!({"ready":true,"sha":sha,"branch":branch,"members":group.primary.companions.len()+1,
+            "next":format!("In each ready workspace run slop deliver{flag} --push-only or slop deliver{flag} --title TITLE --body-file FILE")});
+        if let Some(number) = waiver {
+            result["diff_waiver"] = json!(number);
+        }
+        return Ok(result);
     }
     let pr = if let (Some(t), Some(b)) = (title, body) {
         let body = read(Path::new(b), false)?;
@@ -166,19 +182,22 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<Value> {
     }
     let mut result =
         json!({"sha":sha,"branch":branch,"pushed":pushed,"end_review":s.settings.end_review});
+    if let Some(number) = waiver {
+        result["diff_waiver"] = json!(number);
+    }
     result["support_review"] = json!(support_review(s));
     if let Some(t) = tag {
         result["tag"] = json!(t);
         result["tag_pushed"] = json!(tag_push.is_some());
         if let Some((local, r)) = tag_push {
-            if check(group, &sha, false)? != (branch.clone(), base.clone()) {
+            if check(group, &sha, false, waiver)? != (branch.clone(), base.clone()) {
                 return Err("target changed".into());
             }
             ship::push(s, &local, &r)?;
         }
     }
     if let Some(pr) = pr {
-        if check(group, &sha, false)? != (branch, base) {
+        if check(group, &sha, false, waiver)? != (branch, base) {
             return Err("target changed".into());
         }
         pr.write(s, &sha, &mut result)?;

@@ -78,6 +78,10 @@ pub(super) fn replay<'de, D: Deserializer<'de>>(d: D) -> Result<Evidence, D::Err
 }
 
 impl Evidence {
+    pub(super) fn incomplete(&self) -> bool {
+        self.0.contains_key("incomplete_evidence")
+    }
+
     pub(super) fn fit(self, budget: usize) -> Self {
         if budget == BUDGET {
             self
@@ -88,6 +92,12 @@ impl Evidence {
 
     fn project(input: &Value, budget: usize, replay: bool) -> Self {
         let mut clean = Map::new();
+        if let Some(lens @ ("clean" | "findings")) = input["security_lens"].as_str() {
+            clean.insert("security_lens".into(), lens.into());
+        }
+        if let Some(proof @ ("proved" | "unverified")) = input["acceptance"].as_str() {
+            clean.insert("acceptance".into(), proof.into());
+        }
         let mut omitted = Map::new();
         let mut left = budget - METADATA;
         let mut keep = |value: &Value| {
@@ -107,13 +117,16 @@ impl Evidence {
             "suggested_action",
             "reason",
         ][..];
-        let scenarios = &["id", "status", "reason", "result"][..];
+        let scenarios = &["id", "status", "reason", "result", "blocker"][..];
         for (key, fields) in [
             ("reason", &[][..]),
             ("reasons", &[][..]),
             ("findings", findings),
             ("scenarios", scenarios),
-            ("guide_findings", &["scenario", "problem"][..]),
+            (
+                "guide_findings",
+                &["scenario", "problem", "kind", "file"][..],
+            ),
         ] {
             let mut lost = if replay {
                 input["omitted"][key].as_u64().unwrap_or(0)

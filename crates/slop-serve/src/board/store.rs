@@ -139,11 +139,15 @@ pub(super) fn request(config: &Value, mut request: Value) -> Result<Value> {
                         && q["context"]
                             .as_str()
                             .is_some_and(|v| v.starts_with("Review ") && v.contains(". Request "))
-                        && q["options"]
+                        && (q["options"]
                             == json!([
                                 "One more review round",
                                 "Abandon this attempt and restart the task"
                             ])
+                            || (!local
+                                && matches!(a["source"].as_str(), Some("mac" | "phone"))
+                                && q["options"]
+                                    == json!(["Waive this diff review", "Keep delivery blocked"])))
                         && a["option"] == q["options"][0]
                         && a["choice"] == 1
                         && a["note"] == ""
@@ -303,11 +307,32 @@ pub(super) fn submit(
 
 #[test]
 fn review_take_survives_until_exact_owner_ack() {
+    for (mode, source, options) in [
+        (
+            "local",
+            "local",
+            [
+                "One more review round",
+                "Abandon this attempt and restart the task",
+            ],
+        ),
+        (
+            "remote",
+            "phone",
+            ["Waive this diff review", "Keep delivery blocked"],
+        ),
+    ] {
+        check_review_take(mode, source, options);
+    }
+}
+
+#[cfg(test)]
+fn check_review_take(mode: &str, source: &str, options: [&str; 2]) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("board");
     let db = Connection::open(&path).unwrap();
     db.execute_batch(include_str!("schema.sql")).unwrap();
-    let config = json!({"store":path,"mode":"local","origin":"http://localhost"});
+    let config = json!({"store":path,"mode":mode,"origin":"http://localhost"});
     let ask = |op: &str, expect: Value| {
         let mut req = json!({"run":"run_abcdef","environment":"here","op":op,"number":1});
         if !expect.is_null() {
@@ -315,7 +340,7 @@ fn review_take_survives_until_exact_owner_ack() {
         }
         request(&config, req)
     };
-    let q = json!({"title":"Approve diff round 3?","context":"Review diff as support. Request test","options":["One more review round","Abandon this attempt and restart the task"]});
+    let q = json!({"title":"Approve diff round 3?","context":"Review diff as support. Request test","options":options});
     let post = json!({"op":"post","run":"run_abcdef","environment":"here","question":q});
     request(&config, post.clone()).unwrap();
     let token: String = db
@@ -326,7 +351,7 @@ fn review_take_survives_until_exact_owner_ack() {
         1,
         false,
         &vec![("token".into(), token), ("choice".into(), "1".into())],
-        Some("local"),
+        Some(source),
     )
     .unwrap();
     let read = ask("read", Value::Null).unwrap();

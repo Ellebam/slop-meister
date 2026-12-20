@@ -16,7 +16,7 @@ fn high_floors_require_benchmark_security_review_and_proof() {
     *) exit 2 ;;
 esac
 printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: %s\nreasoning effort: high\n--------\n' "$model" >&2
-echo '{"passed":true}' "#,
+echo '{"passed":true,"score":8,"security_lens":"clean","acceptance":"proved","findings":[],"guide_findings":[],"scenarios":[{"id":"read","status":"pass","reason":"Read change"}]}' "#,
     );
     w.slop(&["candidate", "freeze"]);
     assert_eq!(w.slop(&["spine", "gate"])["depth"], "mutation");
@@ -228,7 +228,7 @@ fn rejects_mismatched_metadata_and_failed_review() {
         &tool,
         &claude(
             "claude-fable-5-2",
-            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"retry","status":"pass"}]})
+            json!({"passed":true,"security_lens":"clean","acceptance":"proved","findings":[],"guide_findings":[],"reasons":["Fixed"],"scenarios":[{"id":"retry","status":"pass","reason":"Fixed"}]})
                 .to_string()
                 .into(),
         ),

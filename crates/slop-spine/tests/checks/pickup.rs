@@ -395,3 +395,194 @@ fn neon_approval_cannot_replace_the_pinned_reviewer() {
     assert_eq!(w.slop(&[&end[..], &pair].concat())["round"], 2);
     assert_eq!(w.slop(&end)["round"], 1);
 }
+
+#[test]
+fn diff_waiver_excludes_mixed_failures_at_the_cap() {
+    for (field, problem) in [
+        (
+            "findings",
+            json!([{"severity":"low","title":"Incorrect result"}]),
+        ),
+        ("security_lens", json!("findings")),
+        ("acceptance", json!("unverified")),
+        (
+            "scenarios",
+            json!([{"id":"read","status":"fail","reason":"Broken"}]),
+        ),
+    ] {
+        let w = World::new("");
+        worker_inbox(&w);
+        let args = reviews::scratch_diff(&w, "Read change.");
+        let mut report = clean_diff();
+        report["passed"] = false.into();
+        report["guide_findings"] =
+            json!([{"file":args.last(),"kind":"procedure","scenario":"read","problem":"Order"}]);
+        report[field] = problem;
+        reviews::emit(&w, &report);
+        let status = ["review", "replace", "--mode", "diff", "--status"];
+        w.fails(&args, "failed diff");
+        w.slop(&status[..4]);
+        w.fails(&args, "failed diff");
+        let result = w.slop(&status);
+        assert!(result["question"].is_object());
+        assert!(result["waiver"].is_null());
+        w.fails(DELIVER, "failed diff");
+        w.absent();
+    }
+}
+
+#[test]
+fn diff_waiver_requires_verified_answer_for_this_delivery() {
+    let w = World::new("");
+    worker_inbox(&w);
+    let other = World::new("");
+    worker_inbox(&other);
+    other.git(&["commit", "--allow-empty", "-m", "Second member"]);
+    let rows = json!([{"worktree":w.repo},{"worktree":other.repo}]);
+    for member in [&w, &other] {
+        let path = member.dir.join("state.json");
+        let mut launch: Value = state::load(&path).unwrap();
+        if member.repo == w.repo {
+            launch["repositories"] = rows.clone();
+        } else {
+            launch["session"] = json!(w.repo);
+        }
+        state::save(&path, &launch).unwrap();
+        state::save(
+            &member.home.join("inventory"),
+            &json!({"v":1,"ok":true,"exit_code":0,"result":{"repositories":rows}}),
+        )
+        .unwrap();
+    }
+    other.slop(&["candidate", "freeze"]);
+    other.slop(&["spine", "gate"]);
+    let args = reviews::scratch_diff(&w, "Read the file.");
+    let mut report = clean_diff();
+    report["passed"] = false.into();
+    report["guide_findings"] = json!([{"file":args.last(),"kind":"procedure","scenario":"read","problem":"Prefer another order"}]);
+    reviews::emit(&w, &report);
+    let status = ["review", "replace", "--mode", "diff", "--status"];
+    let check = ["deliver", "--check", "--diff-waiver", "43"];
+    w.fails(&args, "failed diff");
+    assert!(w.slop(&status)["waiver"].is_null());
+    w.slop(&status[..4]);
+    w.fails(&args, "failed diff");
+    let result = w.slop(&status);
+    let mut q = result["waiver"].clone();
+    assert_eq!(q["options"][0], "Waive this diff review");
+    assert!(
+        q["context"]
+            .as_str()
+            .unwrap()
+            .contains(&w.git(&["rev-parse", "HEAD"]))
+    );
+    w.fails(&check, "waiver");
+    grant(&w, "diff", 42);
+    w.fails(&["deliver", "--check", "--diff-waiver", "42"], "waiver");
+    w.absent();
+
+    // Exercise remote pickup, including the read/take/ack protocol, with a private test peer.
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let home = root.path().canonicalize().unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    let pin = home.join(w.pinned.strip_prefix(&w.home).unwrap());
+    fs::create_dir_all(pin.parent().unwrap()).unwrap();
+    fs::copy(&w.pinned, pin).unwrap();
+    fs::copy(w.home.join("inventory"), home.join("inventory")).unwrap();
+    let config = home.join(".config/slop");
+    fs::create_dir_all(&config).unwrap();
+    state::save(
+        &config.join("hosts.json"),
+        &json!({"board":{"hosts":{"peer":{}}}}),
+    )
+    .unwrap();
+    let host = config.join("host");
+    fs::write(&host, "test").unwrap();
+    fs::set_permissions(host, fs::Permissions::from_mode(0o600)).unwrap();
+    let ssh = home.join(".ssh");
+    fs::create_dir(&ssh).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    let route = ssh.join("slopmeister-remote.conf");
+    fs::write(&route, "Host peer\n").unwrap();
+    fs::set_permissions(route, fs::Permissions::from_mode(0o600)).unwrap();
+    script(
+        &w.home.join("bin/ssh"),
+        r#"
+read -r request
+id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([0-9a-f]*\)".*/\1/p')
+case "$request" in
+  *review_ack*) test ! -f "$HOME/lost" || exit 1; reply=taken ;;
+  *'"op":"take"'*) reply=taken ;;
+  *) reply=read ;;
+esac
+printf '{"v":1,"request_id":"%s","ok":true,"exit_code":0,"result":%s}\n' "$id" "$(cat "$HOME/$reply")"
+"#,
+    );
+    let pickup = |question: &Value| {
+        state::save(&home.join("read"), question).unwrap();
+        let mut taken = question.clone();
+        taken["answer"]["taken_at"] = result["previous"]["at"].clone();
+        state::save(&home.join("taken"), &taken).unwrap();
+        w.cmd(binary())
+            .env("HOME", &home)
+            .env(
+                "PLOT_SESSION_STATE_DIR",
+                w.home.join(".slopmeister/checkout/tmp/plot-session"),
+            )
+            .args([
+                "--json", "board", "pickup", "--once", "--run", RUN, "--board", "remote",
+                "--number", "43",
+            ])
+            .output()
+            .unwrap()
+    };
+    q["state"] = "answered".into();
+    q["number"] = 43.into();
+    q["answer"] = json!({"option":q["options"][0],"choice":1,"source":"local","note":""});
+    let refused = |question: &Value, why: &str| {
+        let out = pickup(question);
+        assert!(!out.status.success());
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(reply["error"].as_str().unwrap().contains(why), "{reply}");
+    };
+    refused(&q, "invalid extra review answer");
+    q["answer"]["source"] = "phone".into();
+    q["answer"]["note"] = "Only if changed".into();
+    refused(&q, "without a note");
+    q["answer"]["note"] = "".into();
+    let mut wrong = q.clone();
+    wrong["context"] = "Review diff as support. Request other".into();
+    refused(&wrong, "review target differs");
+    w.fails(&check, "waiver");
+    fs::write(home.join("lost"), "").unwrap();
+    let reply: Value = serde_json::from_str(&ok(pickup(&q))).unwrap();
+    assert_eq!(reply["result"]["acknowledged"], false);
+    fs::remove_file(home.join("lost")).unwrap();
+    q["answer"]["taken_at"] = result["previous"]["at"].clone();
+    let recovered: Value = serde_json::from_str(&ok(pickup(&q))).unwrap();
+    assert_eq!(recovered["result"]["acknowledged"], true);
+    w.fails(DELIVER, "failed diff");
+    w.fails(
+        &[
+            "review",
+            "replace",
+            "--mode",
+            "diff",
+            "--board-answer",
+            "43",
+        ],
+        "already used",
+    );
+    assert_eq!(w.slop(&check)["diff_waiver"], 43);
+    w.absent();
+    let push = ["deliver", "--push-only", "--diff-waiver", "43"];
+    assert_eq!(w.slop(&push)["pushed"], true);
+    assert_eq!(w.slop(&push)["pushed"], false);
+    assert_eq!(other.slop(&push)["pushed"], true);
+    assert_eq!(w.slop(&status)["previous"]["code"], 1);
+    other.git(&["commit", "--allow-empty", "-m", "New head"]);
+    other.slop(&["candidate", "freeze"]);
+    other.slop(&["spine", "gate"]);
+    w.fails(&check, "diff");
+    other.fails(&check, "diff");
+}

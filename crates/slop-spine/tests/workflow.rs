@@ -45,6 +45,10 @@ const CODEX: &str = r#"printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmode
 const AGY: &str = r#"echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
 printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"{\"passed\":true,\"score\":8}"}}'"#;
 
+fn clean_diff() -> Value {
+    json!({"passed":true,"score":8,"security_lens":"clean","acceptance":"proved","findings":[],"guide_findings":[],"scenarios":[{"id":"read","status":"pass","reason":"Read change"},{"id":"extra","status":"pass","reason":"Checked encoding"}]})
+}
+
 fn claude(model: &str, verdict: Value) -> String {
     let settings = json!({"type":"control_response","response":{"request_id":"settings",
         "subtype":"success","response":{"applied":{"model":model,"effort":"high"}}}});
@@ -149,6 +153,7 @@ impl World {
             &check,
             r#"echo check >> "$HOME/checks"
 test ! -e "$HOME/blocked" || exit 78
+if test "$3" = repository; then cat "$HOME/inventory"; exit; fi
 if test -f "$HOME/foreign"; then set -- "$1" "$2" "$3" "$4" /other; fi
 test "$1 $2 $3 $4" = "--json workspace check --verify-only"
 printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","verified":true}}' "$5""#,
@@ -162,15 +167,13 @@ printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","
         fs::create_dir_all(w.pinned.parent().unwrap()).unwrap();
         fs::rename(check, &w.pinned).unwrap();
         for (tool, reply) in [
-            (
-                "claude",
-                claude("claude-opus-5-5", json!({"passed":true,"score":8})),
-            ),
+            ("claude", claude("claude-opus-5-5", clean_diff())),
             (
                 "codex",
                 format!(
                     r#"{CODEX}
-echo '{{"passed":true,"score":8}}'"#
+echo '{}'"#,
+                    clean_diff()
                 ),
             ),
             ("agy", AGY.into()),
