@@ -112,7 +112,9 @@ pub(super) fn run(
             return Err("missing or unsafe workspace".into());
         }
         let prior = workspace::verify(&ws)?;
-        if let Some(release) = prior.get("release") {
+        if !o.has("upgrade")
+            && let Some(release) = prior.get("release")
+        {
             pin.release = slop_core::api::release::Digest::try_from(
                 release.as_str().ok_or("missing release")?.to_owned(),
             )?;
@@ -233,6 +235,12 @@ pub(super) fn run(
             "manager_run",
             "tool",
         ] {
+            if field == "release" && o.has("upgrade") {
+                saved[field]
+                    .as_str()
+                    .ok_or("cannot upgrade a legacy workspace")?;
+                continue;
+            }
             if !saved[field].is_null() && saved[field] != state[field] {
                 return Err(format!("saved {field} mismatch"));
             }
@@ -306,8 +314,31 @@ pub(super) fn run(
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = true;
+    let delivery = repository::Delivery {
+        pin: &pin,
+        dist: &dist,
+        settings: &settings,
+        home: &home,
+        plot: &plot,
+    };
+    let mut previous = None;
     if o.has("redispatch") {
+        let upgrade = o.has("upgrade") && state["release"] != pin.release.as_str();
+        if upgrade && o.tool() == "codex" {
+            let old = slop_core::api::release::Digest::try_from(
+                state["release"]
+                    .as_str()
+                    .ok_or("missing release")?
+                    .to_owned(),
+            )?;
+            previous = Some(workspace::pinned(&old)?);
+        }
         super::recovery::stop(o, &ws, &home)?;
+        if upgrade {
+            workspace::reload(&ws, &state, &delivery)?;
+            state["files"] = workspace::verify(&ws)?["files"].take();
+            state["release"] = json!(pin.release);
+        }
     }
     let allocation = if o.slot && !reuse {
         let slot = slots::reserve(
@@ -355,13 +386,6 @@ pub(super) fn run(
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
     pin.record(&ws)?;
-    let delivery = repository::Delivery {
-        pin: &pin,
-        dist: &dist,
-        settings: &settings,
-        home: &home,
-        plot: &plot,
-    };
     if o.has("reload") {
         return workspace::reload(&ws, &state, &delivery);
     }
@@ -397,6 +421,7 @@ pub(super) fn run(
         trust_root,
         &ws,
         &pin.binary,
+        previous.as_deref(),
     )?;
     let policy = if let Some(dir) = profile {
         clients::Policy::Claude(dir)

@@ -11,6 +11,7 @@ fn codex(
     key: &str,
     ws: &Path,
     binary: &Path,
+    previous: Option<&Path>,
     reuse: bool,
 ) -> Result<(Option<String>, Vec<String>), String> {
     let mut flags = Vec::new();
@@ -42,9 +43,13 @@ fn codex(
             .symlink_metadata()
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
-        let hooks = workspace::payload::codex_hooks(&super::quote(
-            binary.to_str().ok_or("invalid binary")?,
-        ));
+        let pinned = |path: &Path| {
+            path.to_str()
+                .map(|s| workspace::payload::codex_hooks(&super::quote(s)))
+                .ok_or("invalid binary")
+        };
+        let hooks = pinned(binary)?;
+        let prior = previous.map(pinned).transpose()?;
         if workspace::read(&path)? != format!("{hooks}\n").as_bytes() {
             return Err("unexpected Codex workspace hooks".into());
         }
@@ -62,6 +67,21 @@ fn codex(
         ] {
             let id = format!("{}:{native}:0:0", path.display());
             let hash = slop_policy::hooks::codex_hash(hooks["hooks"][event][0].clone(), native);
+            let registration =
+                |value: &str| format!("\n[hooks.state.{}]\ntrusted_hash = '{value}'\n", json!(id));
+            // Only rotate this workspace's generated entry on a verified upgrade.
+            // The final TOML comparison also protects unrelated entries and comments.
+            if let Some(old) = &prior
+                && let Some(entry) = state.get_mut(&id)
+                && let Some(value) = entry.get_mut("trusted_hash")
+            {
+                let old_hash =
+                    slop_policy::hooks::codex_hash(old["hooks"][event][0].clone(), native);
+                if value.as_str() == Some(&old_hash) {
+                    result = result.replacen(&registration(&old_hash), &registration(&hash), 1);
+                    *value = hash.clone().into();
+                }
+            }
             let approved = |id: &str| -> Result<bool, String> {
                 let Some(entry) = state.get(id) else {
                     return Ok(false);
@@ -87,10 +107,7 @@ fn codex(
                 hashes.insert(session, trust.clone().into());
             }
             if !approved(&id)? {
-                result.push_str(&format!(
-                    "\n[hooks.state.{}]\ntrusted_hash = '{hash}'\n",
-                    json!(id)
-                ));
+                result.push_str(&registration(&hash));
                 state.insert(id, trust.into());
             }
         }
@@ -135,6 +152,7 @@ pub(crate) fn apply(
     root: &Path,
     ws: &Path,
     binary: &Path,
+    previous: Option<&Path>,
 ) -> Result<Vec<String>, String> {
     let tool = o.tool();
     let key = root.to_str().ok_or("invalid trust path")?;
@@ -172,7 +190,7 @@ pub(crate) fn apply(
         .as_ref()
         .map_or(("", 0o600), |(s, m)| (s.as_str(), *m));
     let (next, flags) = if tool == "codex" {
-        codex(source, key, ws, binary, o.reuse())?
+        codex(source, key, ws, binary, previous, o.reuse())?
     } else {
         (claude(source, key)?, Vec::new())
     };
@@ -193,7 +211,8 @@ fn codex_trust_is_bound_to_both_pinned_hooks() {
     fs::create_dir(path.parent().unwrap()).unwrap();
     let hooks = workspace::payload::codex_hooks("/pinned/slop");
     fs::write(&path, format!("{hooks}\n")).unwrap();
-    let apply = |s: &str| codex(s, "repo", &ws, Path::new("/pinned/slop"), false);
+    let binary = Path::new("/pinned/slop");
+    let apply = |s: &str| codex(s, "repo", &ws, binary, None, false);
     let source = "# preserve\n[projects.repo]\ntrust_level='trusted'\n";
     let next = apply(source).unwrap().0.unwrap();
     assert!(next.starts_with(source));
@@ -208,4 +227,12 @@ fn codex_trust_is_bound_to_both_pinned_hooks() {
     )
     .unwrap();
     assert!(apply(source).is_err());
+    let upgraded = workspace::payload::codex_hooks("/next/slop");
+    fs::write(&path, format!("{upgraded}\n")).unwrap();
+    let upgrade = |s: &str| codex(s, "repo", &ws, Path::new("/next/slop"), Some(binary), true);
+    assert!(upgrade(&next.replace("sha256:", "wrong:")).is_err());
+    assert!(upgrade(&format!("{next}enabled = false\n")).is_err());
+    let refreshed = upgrade(&next).unwrap().0.unwrap();
+    assert!(refreshed.starts_with(source));
+    assert!(upgrade(&refreshed).unwrap().0.is_none());
 }

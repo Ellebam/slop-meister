@@ -200,6 +200,13 @@ pub(crate) fn staged(root: &Path) -> io::Result<Tree> {
 }
 
 pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
+    produce_with_manifest(paths, release).map(|(dist, _)| dist)
+}
+
+pub(crate) fn produce_with_manifest(
+    paths: &Paths,
+    release: &Digest,
+) -> io::Result<(PathBuf, Option<Manifest>)> {
     let overlay = paths.overlay_root()?;
     let inputs = inputs(paths, &overlay)?;
     let base = paths.data().join("dist");
@@ -252,7 +259,7 @@ pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
         if checksum(&tree) != saved.0 {
             return Err(io::Error::other("changed distribution"));
         }
-        return Ok(target);
+        return Ok((target, bots));
     }
     if bots.is_none() {
         public()?;
@@ -263,6 +270,12 @@ pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
         "permissions.toml".into(),
         (fs::read(root.join("src/permissions.toml"))?, 0o600),
     );
+    if bots.is_some() {
+        for hook in ["bot-housekeeping-hook.sh", "notes-after-compaction.sh"] {
+            let path = Path::new("plots/home/claude").join(hook);
+            rendered.insert(path.clone(), (fs::read(root.join(path))?, 0o600));
+        }
+    }
     let plots = root.join("plots");
     for name in sources::dirs(&plots)? {
         let file = Path::new("plots").join(name).join("plot.toml");
@@ -277,7 +290,7 @@ pub(crate) fn produce(paths: &Paths, release: &Digest) -> io::Result<PathBuf> {
     }
     write(&next, Path::new(".digest"), &checksum(&rendered), 0o600)?;
     fs::rename(next, &target)?;
-    Ok(target)
+    Ok((target, bots))
 }
 
 fn checksum(tree: &Tree) -> Vec<u8> {

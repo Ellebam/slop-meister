@@ -2,6 +2,10 @@
 
 Save a nonempty handoff in the workspace. `--abandon --handoff <absolute-notes>` checks ownership, stops the worker and descendants child-first, verifies exit and [releases the open issue](issue-claims.md) if managed. Workspace, branch, notes and companions stay. For a directory use `task plot-session -- <plot> <name> --directory --abandon --handoff <absolute-notes>`. Add `--host <alias>` with a handoff on that host for remote stops. Inspect before retrying. Each claim-free abandon acts on the current worker.
 
+## Switch the worker build
+
+Run `slop worker status --json` on the host. Each matched workspace shows its pinned SHA-256 in `release`. A missing or ambiguous match cannot identify a build. Compare it with `readlink ~/.local/share/slop/current`. A normal restart keeps the pin. To switch, repeat the launch command with `--redispatch --upgrade --preflight`, check the proposed `release`, then repeat without `--preflight`. Use the original kickoff source and native arguments. The restart updates the primary and companions together, including pinned hooks. It preserves frozen permissions and notes. If startup fails after the switch, check the saved digest before retrying. To revert, select the previous binary and restart with the same upgrade option.
+
 A redispatch reuses the saved inbox. Only an explicit `run_not_found` allows creation of a replacement.
 
 Orca creation failures print a code, `timeout`, `unreadable_reply` or `execution_failed`. Only `selector_not_found` permits retries within 60 seconds, including call timeouts. Every failure then polls for a possibly created terminal.

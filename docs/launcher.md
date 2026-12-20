@@ -80,7 +80,7 @@ Before opening a terminal, the launcher trusts the root each tool uses:
 
 Native stores use Claude's `hasTrustDialogAccepted` or Codex's `trust_level`. The launcher checks the identity file destination and the transcript directory before opening a worker terminal. Claude's `projects` directory may link to a directory you own that other users cannot write. Links inside the scan tree stop launch. Confirmation still requires matching native session evidence.
 
-For Codex the launcher compares the workspace hook file with the two commands generated for its pinned binary. It adds trust for those exact guard and notice hashes at that path. Modified files, disabled or conflicting registrations and unsafe trust store writes stop launch. Review conflicts in `/hooks` before retrying.
+For Codex the launcher compares the workspace hook file with the two commands generated for its pinned binary. It adds trust for those exact guard and notice hashes at that path. On an explicit upgrade it updates only its own registrations that match the previous pinned binary. Modified files, disabled or conflicting registrations and unsafe trust store writes stop launch. Review conflicts in `/hooks` before retrying.
 
 ## Git in a prepared worktree
 
