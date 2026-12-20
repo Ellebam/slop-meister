@@ -9,7 +9,7 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 | Area | Supported on this branch | Real limit to know |
 |---|---|---|
 | **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu) and no `service_actions`. Agreement must be 24,000 bytes or smaller. |
-| **Reviewer** | Yes, plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Full permission permits commands and builds. An explicit ask-first selection keeps plan mode and the sandbox. It runs no step-6 test guide (`--guide` and `--slot-target` are refused), so Claude Code or Codex owns the step-6 diff check. |
+| **Reviewer** | Yes, plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Full permission permits commands and builds. An explicit ask-first selection keeps plan mode and the sandbox. Claude Code or Codex owns the step-6 test guide. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
 | **Model tiers** | `default` and `advanced` (in [`spine.toml`](../assets/spine.toml)) | No `light` model (`--tier light` is refused, and light task kinds fall back to `default` with a notice). |
@@ -88,7 +88,7 @@ Each refusal names the file and the fix, usually `slop install`.
 ## Not supported yet
 
 - **Proof sessions and weekly sessions** (refused by the launcher).
-- **Step-6 diff checks with a test guide** (`agy` refuses `--guide` and `--slot-target`, see the [agy reviewer](../assets/skills/cross-tool-review/agy.md)).
+- **Running the test guide** (`agy` remains an optional opinion, see the [agy reviewer](../assets/skills/cross-tool-review/agy.md)).
 
 ## Recovery and rollback
 

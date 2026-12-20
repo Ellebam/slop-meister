@@ -8,7 +8,7 @@ Deliver once per branch. Repeat without duplicate commits or PRs.
 
 Read the fixed session permissions. Commit and shipping allow grant standing authority for ordinary commit, push and PR create/update through the fixed helper on the saved owned repository and current non-default task branch after proof. The helper refuses main and the default branch. An operator order can authorize an exact commit when commit permission is denied. A saved shipping denial blocks the helper even with that order. Stop and hand off without pushing. If the client asks for approval, follow that request. Approval changes no saved permission. Directory sessions cannot ship. Merge remains an operator gate.
 
-Use GitHub via `gh`. Other forges use push-only and the plot’s change request route. Keep one open request per branch, an honest review line and reported mergeability.
+Use GitHub via `gh`. Other forges use push-only and the plot’s change request route. Keep one open request per branch and report mergeability.
 
 Use supplied message or PR hints, else infer from the changes.
 
@@ -16,34 +16,21 @@ Use supplied message or PR hints, else infer from the changes.
 
 ### 1. Assess
 
-List the primary and companions with the invoking Slopmeister's `slop workspace repository status --workspace <primary>`. Apply this procedure to each changed repository under its own saved permission and remote. Run the fixed helper inside each member with that member’s absolute path as `--cwd`. Verify every member’s proof and the combined review before the first push. Stop if either is missing. The helper refuses foreign sessions and mismatched permissions.
+List the primary and companions with the invoking Slopmeister's `slop workspace repository status --workspace <primary>`. Apply this procedure to each changed repository under its own saved permission and remote. Run the fixed helper inside each member with that member’s absolute path as `--cwd`. Check every member’s test records before the first push. The helper refuses foreign sessions and mismatched permissions.
 
 Run a companion's direct Git history writes and any push outside the fixed helper as `cd <companion> && git <command>`, never through `git -C <companion>`. This keeps the bare Git command spelling for clients that check it. The fixed deliver helper still takes `--cwd`.
 
 Run in parallel, `git status`, `git diff --stat`, `git log --oneline -5` to match the existing message style, `git branch --show-current`, `gh pr list --repo <saved owner/repository> --head <branch> --json number,url,state,body,baseRefName`, and a lookup of the task notes file if any.
 
-Guard rails. On the default branch, stop and warn, never commit or push there. Nothing to commit, nothing unpushed, and no PR line to sync, report "There is nothing to ship."
+Guard rails. On the default branch, stop and warn, never commit or push there. Nothing to commit, nothing unpushed, and no PR change to sync, report "There is nothing to ship."
 
-### 2. Independent-review line
+### 2. Tests and security
 
-Keep exactly one plain review line per delivery in the task notes and handoff, in one of these forms.
+Reviews are advisory. Only failing tests and open security must-fixes block a push on quality grounds. Keep permissions, branch protection, workspace checks and the test record guard. A required command that fails during setup is a failed test. Run it again after repair. Report tests that did not run and missing reviews plainly. Never count them as passed.
 
-```
-Independent review: PASS - <tool, model, date>, verdict <exact verdict>, fix result <none needed | fixed by <proving check> | accepted by the operator>
-Independent review: N/A - <why this diff executes nothing>
-Independent review: N/A - operator exception: "<verbatim order>"
-Independent review: PENDING - <what it is waiting on>, verdict <exact verdict or none yet>, fix result still open
-```
+Anyone can flag a security must-fix. Give the location, reachable harm and evidence without private data. The worker records each finding on its own line under `## Validation` in the primary task notes, starting with `**Security Lens:** open must-fix`. The helper checks those lines on every delivery. Keep each open across candidate changes until that specific finding is resolved.
 
-Decide the value here once. PASS when the diff check verdict passed, or when every failing finding and scenario is fixed with its proving check or accepted by the operator. A security must-fix finding cannot be accepted and stays a stop. N/A when the working agreement's exemption applies, a judgment already made at step 3, or when the operator excepts this named delivery. Record that order verbatim in the notes. Keep saved results unchanged. A missing required review still blocks delivery. Check the pinned review policy with `slop spine explain`. The line quotes the order on one line, with its line breaks as spaces. PENDING while review or a fix is still owed. A pending line blocks at the merge.
-
-A verdict covers this delivery only when HEAD is its gate's `Tested:` commit or adds only the recorded scoped fix pass with its proof, or when the runner bound it to this delivery's final candidate. A tested commit that is an ancestor of an earlier merged pull request head of this task belongs to that delivery. A completed task-and-mode result replays until it is replaced, so a replayed result of an earlier delivery covers nothing. Then replace it under the `cross-tool-review` replacement rule, or ask the operator for an exception.
-
-Push nothing for a delivery that changes something a program or a session executes until its line carries a covering verdict or the operator's exception. Without either, push only on the operator's order to push this named delivery first, for example when its pull request CI run is the tracer, and keep the line PENDING.
-
-For every forge, include that line in a pull request or merge request body only where the plot fully owns the project. Where it does not, the line stays in the notes and handoff and never reaches the body, including writes without the GitHub helper. This ownership rule also applies to the review-line principle for other forges above. Add `--review-in-notes` to step 3's helper command for this case. The helper then refuses a review line in the body. Its default still requires exactly one line.
-
-The line does not grant approval. Use the value verbatim wherever it belongs, whether the request is new or existing. Never re-derive it or strip an operator's quoted words out of the internal record.
+After repair, reproduce the original case on the fixed candidate. Only after that check passes, change that finding to `**Security Lens:** fixed` and include the input and result. An unrelated passing test or generic review cannot close it. Only the operator can dismiss a proven false alarm. Verify that decision through the usual operator route and record `**Security Lens:** refuted` with the counterevidence and decision for that finding. The worker verifies this evidence and authority, the helper does not authenticate notes.
 
 ### 3. Commit and push
 
@@ -55,19 +42,19 @@ The line does not grant approval. Use the value verbatim wherever it belongs, wh
 6. Commit messages follow the global layer, one imperative line, no body, no attribution trailer, unless the project's log shows another convention, then match the log. A denied commit uses the native exact-command approval boundary.
 7. Prepare the title and exact body under step 4 and check them with `rinse`, then run `slop deliver --cwd <absolute worktree> --title <title> --body-file <absolute body file>`. Check the saved shipping permission first. Follow any approval the client actually requests. The fixed helper checks the declaration, the saved repository, remote and branch, and PR identity. It pushes without force or tags only when the remote branch differs from HEAD, creates or edits the PR only when its title or body differ, and reads each write back. It then reads mergeability up to five times two seconds apart and reports the answer without failing on it. It accepts no stronger action or arbitrary Git flags. Success prints one JSON line with `pr`, `sha`, `pushed`, `pr_action` (`created`, `updated` or `unchanged`) and `mergeable`. Failure prints `SPINE BLOCKED: shipping:` with the failed check or command and exits 1.
    When origin is not GitHub, run `slop deliver --push-only --cwd <absolute worktree>` as its own command, with nothing chained before or after it. Pass a companion as `--cwd` the same way. It pushes HEAD without force to the remote branch recorded at launch, which may differ from the local branch name, creates that branch when origin lacks it, refuses main and the default branch and prints one JSON line with `sha`, `branch` and `pushed`. Add `--tag <name>` to also push a new pre-release version tag such as `0.2.1-dev1` that points at HEAD. It never moves or deletes a tag and refuses a release tag. With both allows this command runs on standing authority. For every other push, including a release tag, follow the global agreement's Real-world changes rule and any approval the client requests. The plot's own route opens the merge request.
-8. When [Review a done result](../plot-session/manage.md#review-a-done-result) requires an end review, start `--mode end` as a native managed background task on the pushed SHA alongside CI. Keep the pre-push support check. Without CI run the plan's focused check in a clean checkout of that commit. Wait for all required results in the same turn. For CI fixes follow [Result boundary](../cross-tool-review/SKILL.md#result-boundary). On GitHub, find the run with `gh run list --repo <owner/repo> --branch <branch> --commit <sha>` and watch it with `gh run watch <run-id> --repo <owner/repo> --exit-status`. On another forge, read the pipeline for the pushed SHA through the plot's read route until it finishes. A refused push or a failed check means not finished. Record the PR URL, or the pushed branch where the helper writes no PR, and the shipped SHA in the notes. Git is the shipping state, the remote branch at HEAD with its open PR, or with no PR after `--push-only`, is shipped, anything else is not. After a failure or interruption, fix the named cause and rerun the same authorized command with the same inputs, a confirmed push or PR write is never repeated. Never bypass the helper or infer success from a launch line.
+8. Without CI run the plan's focused check in a clean checkout of that commit. Wait for all required results in the same turn. Freeze and retest CI fixes. On GitHub, find the run with `gh run list --repo <owner/repo> --branch <branch> --commit <sha>` and watch it with `gh run watch <run-id> --repo <owner/repo> --exit-status`. On another forge, read the pipeline for the pushed SHA through the plot's read route until it finishes. A refused push or a failed check means not finished. Record the PR URL, or the pushed branch where the helper writes no PR, and the shipped SHA in the notes. Git is the shipping state, the remote branch at HEAD with its open PR, or with no PR after `--push-only`, is shipped, anything else is not. After a failure or interruption, fix the named cause and rerun the same authorized command with the same inputs, a confirmed push or PR write is never repeated. Never bypass the helper or infer success from a launch line.
 
 ### 4. The pull request
 
 For a session spanning repositories, record each confirmed PR URL in the task notes. After creating the eligible PRs, add links to the other session PRs in each exact body, run `rinse`, and update through the same fixed helper. Read back every link. Preserve already confirmed writes on a retry and report any member still unshipped. No repository's permission authorizes another repository's write.
 
-Pin every GitHub read and write to the saved owner/repository. The helper validates PR base and head identity against that repository. If an open PR already exists, do not create another. After earlier PRs are merged, include exactly one `Follows #<number>` line naming the latest merged PR in the new body. Keep that line on updates and retries. The helper refuses closed unmerged or ambiguous history and requires new commits on the merged PR head before creating a follow-up. Where step 2 puts the review line in the body, replace its single existing value. Otherwise remove any existing review line from the body and retain the value internally. Preserve the rest of the body byte for byte. Re-read the body afterwards and confirm the line's presence or absence matches step 2. Report the URL and whether the line changed.
+Pin every GitHub read and write to the saved owner/repository. The helper validates PR base and head identity against that repository. If an open PR already exists, do not create another. After earlier PRs are merged, include exactly one `Follows #<number>` line naming the latest merged PR in the new body. Keep that line on updates and retries. The helper refuses closed unmerged or ambiguous history and requires new commits on the merged PR head before creating a follow-up.
 
-If no PR exists, base it on the default branch unless told otherwise. Read the commits for this request so the body covers the whole change, not just the last commit. For a follow-up, start after the previous merged PR head. Title under 70 characters. The body carries a summary and a test plan. Include the independent-review line verbatim only where step 2 permits it. Never add attribution lines.
+If no PR exists, base it on the default branch unless told otherwise. Read the commits for this request so the body covers the whole change, not just the last commit. For a follow-up, start after the previous merged PR head. Title under 70 characters. The body carries a summary and a test plan. Never add attribution lines.
 
 ### 5. Report
 
-Use the [task summary](../execute-plan/task-summary.md), carrying branch, commits, files, PR URL and whether it is new or updated, mergeability and the independent-review line into the handoff. A non-clean mergeability answer leads the outcome and is never omitted. An `UNKNOWN` or `UNAVAILABLE` answer says only that, never that CI is blocked. During a continuing workflow, retain these results for its eventual handoff.
+Use the [task summary](../execute-plan/task-summary.md), carrying branch, commits, files, PR URL and whether it is new or updated, mergeability, tests and open findings into the handoff. A non-clean mergeability answer leads the outcome and is never omitted. An `UNKNOWN` or `UNAVAILABLE` answer says only that, never that CI is blocked. During a continuing workflow, retain these results for its eventual handoff.
 
 ## Rules
 

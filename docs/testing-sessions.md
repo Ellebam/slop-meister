@@ -2,7 +2,7 @@
 
 ## The diff check and readable handoff
 
-Use the [test guide](../assets/skills/test-guide/SKILL.md) and [delivery proof](testing-rust.md#prove-a-delivery) for an independent run in a clean checkout. Record the candidate, observable outcomes, refusals and remaining operator actions. Keep full logs with their producer. Follow the [task summary](../assets/skills/execute-plan/task-summary.md).
+The worker and support each run the [test guide](../assets/skills/test-guide/SKILL.md) and [delivery proof](testing-rust.md#prove-a-delivery) independently. Both must exercise the real user path before readiness or merge, including when end review is off. Reviews are advisory and cannot substitute for test results. Record each candidate, host, observable outcome, refusal and remaining operator action. Keep full logs with their producer. Follow the [task summary](../assets/skills/execute-plan/task-summary.md).
 
 ## Run real session QA
 
@@ -10,7 +10,7 @@ With approval run `task test:live` once on the Mac and once on the Linux worksta
 
 The test first prints the host and the launch arguments checked by local test clients for workers, proof sessions, dispatchers and guided reviewers. It checks full permission, explicit opt-outs and the refusal of agy proof sessions. These checks make no model calls. The signed-in notes exercise uses disposable workspaces and its own edit limits.
 
-With separate approval, run `cargo test --locked -p slop-spine --test workflow live_guided_reviewers_run_tests -- --ignored --show-output` in the same private proof environment. Each host uses one real guided reviewer per tool. Check the mode, test receipt and exit status for each tool.
+With separate approval, run `cargo test --locked -p slop-spine --test workflow live_guided_reviewers_run_tests -- --ignored --show-output` in the same private proof environment. Each host uses one real guided reviewer per tool. Check the mode, build number, test receipt, advisory result and test status for each tool.
 
 Check the first opening even if a status follows it. Failures report only known heading names, counts or fixed diagnostics. Allow 20 to 650 words across seven nonempty sections. The goal must restate note persistence. The choice must compare local and synced storage and recommend an option. Repeated support and alternative wording are fine. Require the device unlock, task notes with three proof routes and a live check. Product edits fail the test.
 

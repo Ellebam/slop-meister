@@ -24,7 +24,6 @@ echo {tool} >> "$HOME/calls"
     end.extend(["--direction", "codex-to-agy"]);
     let c = w.slop(&["candidate", "freeze"]);
     w.slop(&["spine", "gate"]);
-    w.fails(DELIVER, "missing diff");
     w.fails(
         &[
             "review",
@@ -38,6 +37,7 @@ echo {tool} >> "$HOME/calls"
     );
     let a = w.slop(&support);
     assert_eq!(a["tool"], "claude");
+    assert_eq!(a["tests"], "not run");
     assert_eq!(w.slop(DELIVER)["pushed"], true);
     let b = w.slop(&end);
     assert_eq!(b["tool"], "agy");
@@ -48,7 +48,7 @@ echo {tool} >> "$HOME/calls"
     assert_eq!(w.slop(&end), b);
     assert_eq!(
         fs::read_to_string(w.home.join("calls")).unwrap(),
-        "claude\nagy\n"
+        "claude\nagy\nclaude\nagy\n"
     );
     end.extend(["--candidate", "wrong"]);
     w.fails(&end, "candidate differs");
@@ -56,25 +56,19 @@ echo {tool} >> "$HOME/calls"
     w.git(&["commit", "-am", "Fix CI"]);
     let fix = w.slop(&["candidate", "freeze"]);
     w.slop(&["spine", "gate"]);
-    w.fails(DELIVER, "foreign diff");
-    w.fails(END, "foreign end");
-    w.slop(&["review", "replace", "--mode", "diff"]);
-    w.fails(DELIVER, "missing diff");
     assert_eq!(w.slop(&support)["subject"], fix["id"]);
     assert_eq!(w.slop(DELIVER)["pushed"], true);
-    w.slop(&["review", "replace", "--mode", "end"]);
     let final_review = w.slop(END);
-    assert_eq!(final_review["round"], 2);
     assert_eq!(final_review["subject"], fix["id"]);
     assert_eq!(final_review["head"], w.git(&["rev-parse", "HEAD"]));
     assert_eq!(
         fs::read_to_string(w.home.join("calls")).unwrap(),
-        "claude\nagy\nclaude\nagy\n"
+        "claude\nagy\nclaude\nagy\nclaude\nagy\n"
     );
 }
 
 #[test]
-fn same_tool_and_disclosure() {
+fn same_tool_support_and_optional_end_routes() {
     for profile in [
         "",
         "[profile.default.end_reviewer]\ntool='same'\ntier='default'",
@@ -84,7 +78,7 @@ fn same_tool_and_disclosure() {
         w.slop(&["spine", "gate"]);
         let diff = w.slop(DIFF);
         assert_eq!(diff["tool"], "codex");
-        assert_eq!(w.slop(DELIVER)["support_review"], "same_tool");
+        assert_eq!(w.slop(DELIVER)["pushed"], true);
         let end = w.slop(END);
         assert_eq!(end["mode"], "end");
         assert_eq!(
@@ -96,37 +90,6 @@ fn same_tool_and_disclosure() {
             }
         );
         assert_eq!(w.slop(DIFF), diff);
-    }
-}
-
-#[test]
-fn squash_on_moved_base_resets_both_reviews() {
-    let w = World::new("[profile.default]\nreview.max_rounds=1");
-    let base = "refs/remotes/origin/main";
-    w.git(&["update-ref", base, "main"]);
-    w.slop(&["candidate", "freeze"]);
-    w.slop(DIFF);
-    w.slop(END);
-    w.git(&["checkout", "main"]);
-    fs::write(w.repo.join("other"), "unrelated").unwrap();
-    w.git(&["add", "other"]);
-    w.git(&["commit", "-m", "Advance base"]);
-    w.git(&["update-ref", base, "main"]);
-    w.git(&["checkout", "feature"]);
-    for mode in ["diff", "end"] {
-        w.fails(&["review", "replace", "--mode", mode], "round limit");
-    }
-    w.git(&["checkout", "main"]);
-    w.git(&["merge", "--squash", "feature"]);
-    w.git(&["commit", "-m", "Squash feature"]);
-    w.git(&["commit", "--allow-empty", "-m", "Later work"]);
-    w.git(&["update-ref", base, "main"]);
-    w.git(&["checkout", "feature"]);
-    for mode in ["diff", "end"] {
-        assert_eq!(
-            w.slop(&["review", "replace", "--mode", mode])["next_round"],
-            1
-        );
     }
 }
 
@@ -157,29 +120,6 @@ test "$(cat change)" = verified
     let result = w.slop(END);
     assert_eq!(result["head"], head);
     assert_eq!(result["subject"], candidate["id"]);
-    let squash = w.git(&[
-        "commit-tree",
-        "HEAD^{tree}",
-        "-p",
-        "main",
-        "-m",
-        "Squash verified change",
-    ]);
-    let saved: Value = state::load(&w.dir.join("reviews.json")).unwrap();
-    for tip in [&head, &squash] {
-        w.git(&["update-ref", "refs/remotes/origin/main", tip]);
-        for mode in ["end", "diff"] {
-            assert_eq!(
-                w.slop(&["review", "replace", "--mode", mode, "--status"])["next_round"],
-                1
-            );
-            assert_eq!(
-                w.slop(&["review", "replace", "--mode", mode])["next_round"],
-                1
-            );
-        }
-        state::save(&w.dir.join("reviews.json"), &saved).unwrap();
-    }
 }
 
 #[test]
@@ -229,7 +169,7 @@ esac"#,
     );
     fs::write(w.home.join("pr-view.json"), row.to_string()).unwrap();
     let body = w.home.join("body");
-    fs::write(&body, "Independent review: N/A - disabled\nFollows #7").unwrap();
+    fs::write(&body, "Follows #7").unwrap();
     fs::set_permissions(&body, fs::Permissions::from_mode(0o600)).unwrap();
     let args = [
         "deliver",
@@ -294,7 +234,7 @@ esac"#,
     w.absent();
     fs::remove_file(broken).unwrap();
     let head = w.git(&["rev-parse", "HEAD"]);
-    let open = json!({"number":8,"state":"OPEN","headRefOid":head,"headRefName":"feature","baseRefName":"main","headRepository":row["headRepository"],"title":"Next","url":"https://github.com/example/demo/pull/8","body":"Independent review: N/A - disabled\nFollows #7\n\nEnd review is disabled."});
+    let open = json!({"number":8,"state":"OPEN","headRefOid":head,"headRefName":"feature","baseRefName":"main","headRepository":row["headRepository"],"title":"Next","url":"https://github.com/example/demo/pull/8","body":"Follows #7"});
     fs::write(w.home.join("open.json"), json!([row, open]).to_string()).unwrap();
     assert_eq!(w.slop(&args)["pr_action"], "created");
     assert!(w.home.join("create").exists());
@@ -315,20 +255,11 @@ fn requested_neon_keeps_the_pinned_end_review() {
         "--candidate",
         candidate["id"].as_str().unwrap(),
     ]);
-    let replace = [
-        "review",
-        "replace",
-        "--mode",
-        "end",
-        "--direction",
-        "codex-to-agy",
-    ];
     for direction in ["codex-to-codex", "claude-to-agy"] {
         w.fails(
             &[END, &["--direction", direction]].concat(),
             "direction differs",
         );
-        w.fails(&[&replace[..5], &[direction]].concat(), "direction differs");
     }
     let pinned = w.slop(END);
     assert_eq!(pinned["tool"], "claude");
@@ -341,12 +272,6 @@ fn requested_neon_keeps_the_pinned_end_review() {
     let neon = w.slop(&run);
     assert_eq!(neon["model"], "gemini-4-neon-high");
     assert_eq!(w.slop(&run), neon);
-    let status = [&replace[..], &["--status"]].concat();
-    assert_eq!(w.slop(&status)["previous"], neon);
-    assert_eq!(w.slop(&replace)["next_round"], 2);
-    assert_eq!(w.slop(&status)["current"], false);
-    assert_eq!(w.slop(&run)["round"], 2);
     assert_eq!(w.slop(END), pinned);
-    let history: Value = state::load(&w.dir.join("reviews.json")).unwrap();
-    assert_eq!(history["rounds"]["end:agy"][0], neon);
+    assert!(!w.dir.join("reviews.json").exists());
 }

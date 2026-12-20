@@ -62,7 +62,7 @@ pub fn execute(
         "Review read-only."
     };
     let prompt = format!(
-        "{role} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action) and scenarios (id, status, reason). Do not reproduce secrets, logs or private inputs.\n{prompt}"
+        "{role} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action) and scenarios (id, status, reason). Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
     );
     let message = json!({"role":"user","content":prompt});
     match selection.tool.as_str() {
