@@ -1,6 +1,12 @@
 # Install the chosen home entries
 
-Use a verified release and [matching sources](testing-rust.md#stage-the-rust-workspace). Run from the checkout root. Check the target home and review the intended files before allowing any writes.
+Use the [two-host trial](releases.md#try-a-fix-before-release) for binary fixes. Merge and validate each fix on both hosts before publishing a batch. Binary rollback leaves home entries alone. Preview them again before restoring any settings.
+
+Use a verified release. Check the target home and review the intended files before installing.
+
+Outside a source checkout, if your overlay has a [bot manifest](orca.md#bots), run `slop install --diff` to preview the combined built-in and private plots. Preview, install, `slop install drift` and `slop doctor` can save and reuse a private copy under `~/.local/share/slop/dist/<hash>/`. Preview leaves installed settings unchanged. Keep copies that supply linked bot skills. Deleting them breaks those links. Preview and install again after an upgrade to refresh the links.
+
+To install from [matching sources](testing-rust.md#stage-the-rust-workspace), render and preview from the checkout root.
 
 ```sh
 slop render

@@ -1,18 +1,11 @@
 use super::*;
 
-#[test]
-fn private_render_install_and_launch_share_overlay_inputs() {
-    let mut t = Setup::new();
-    let root = &t.root;
-    let home = &t.home;
-    let stage = root.join("stage");
-    t.cwd = stage.clone();
+fn bot_overlay(home: &Path, manifest: &Path) {
     let cfg = home.join(".config/slop");
     put(cfg.join("host"), "sample");
     let overlay = cfg.join("overlay");
-    let manifest = overlay.join("slop/bots.toml");
     put(
-        &manifest,
+        manifest,
         r#"version = 1
 global = "rules.md"
 shared = "common.md"
@@ -30,6 +23,18 @@ job = "job.md"
     put(overlay.join("rules.md"), "Private {{TOOL}}");
     put(overlay.join("common.md"), "Shared");
     put(overlay.join("job.md"), "Private job");
+}
+
+#[test]
+fn private_render_install_and_launch_share_overlay_inputs() {
+    let mut t = Setup::new();
+    let root = &t.root;
+    let home = &t.home;
+    let stage = root.join("stage");
+    t.cwd = stage.clone();
+    let overlay = home.join(".config/slop/overlay");
+    let manifest = overlay.join("slop/bots.toml");
+    bot_overlay(home, &manifest);
     let skill = overlay.join("skills/sample/SKILL.md");
     put(
         &skill,
@@ -137,4 +142,74 @@ job = "job.md"
             "{file}"
         );
     }
+}
+
+#[test]
+fn install_mixed_plots_outside_checkout() {
+    let t = Setup::new();
+    let paths = Paths::new(&t.home).unwrap();
+    let overlay = paths.overlay();
+    let manifest = overlay.join("bots.toml");
+    bot_overlay(&t.home, &manifest);
+    mode(&overlay, 0o700);
+    let source = text(&manifest)
+        .replace("[\"slopmeister\"]", "[\"local\", \"slopmeister\"]")
+        .replace("[\"sample\"]", "[\"board\"]")
+        .replace("job.md", "plots/home/orca/bots/lead.md");
+    put(&manifest, &source);
+    put(overlay.join("plots/local/plot.toml"), "[plot]\n");
+    put(overlay.join("plots/local/plot.md"), "Local plot");
+    put(
+        overlay.join("plots/home/claude/notes-after-compaction.sh"),
+        "Private hook",
+    );
+    let bot = t.home.join(".orca/bots/Example");
+    put(bot.join("bot.json"), r#"{"skillProjects":[]}"#);
+
+    assert!(t.ok(&["install", "--diff"]).contains("Example/SOUL.md"));
+    assert!(!bot.join("SOUL.md").exists());
+    assert!(!paths.state().join("install.json").exists());
+    let dist = fs::read_dir(paths.data().join("dist"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir())
+        .unwrap();
+    assert!(dist.join(".digest").is_file());
+    for plot in ["local", "slopmeister"] {
+        assert!(dist.join("plots").join(plot).join("plot.toml").is_file());
+    }
+    put(t.cwd.join("dist/codex/AGENTS.md"), "Unrelated project");
+    t.ok(&["install"]);
+    assert_eq!(text(t.home.join(".codex/AGENTS.md")), "Private Codex");
+    assert_eq!(
+        text(bot.join("SOUL.md")),
+        text(dist.join("orca/bots/Example/SOUL.md"))
+    );
+    assert_eq!(
+        fs::read_link(bot.join("skills/board")).unwrap(),
+        dist.join("claude/skills/board")
+    );
+    assert_eq!(
+        text(t.home.join(".claude/notes-after-compaction.sh")),
+        "Private hook"
+    );
+    {
+        let hook = "bot-housekeeping-hook.sh";
+        assert_eq!(
+            text(t.home.join(".claude").join(hook)),
+            text(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../assets/home/claude")
+                    .join(hook)
+            )
+        );
+    }
+    assert_eq!(t.ok(&["install", "--diff"]).trim(), "no changes");
+    t.ok(&["install", "drift"]);
+    assert!(t.ok(&["doctor"]).contains("bots: ok"));
+
+    put(&manifest, source.replace("slopmeister", "missing"));
+    t.check(&["install", "--diff"], "unknown plot");
+    let report = t.ok(&["doctor"]);
+    assert!(report.contains("home-install: problem") && report.contains("bots: unknown"));
 }

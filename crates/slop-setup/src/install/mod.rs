@@ -23,7 +23,7 @@ pub const COMMANDS: &[Command] = &[
 
 pub(crate) mod bots;
 pub(crate) mod skills;
-use crate::{config, quality::read};
+use crate::{config, quality::read, render::workspace};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use slop_core::{lock::Lock, paths::Paths};
@@ -116,6 +116,52 @@ fn expand_home(home: &Path, text: &str) -> io::Result<Vec<u8>> {
     Ok(text.into_bytes())
 }
 
+pub(crate) struct Distribution {
+    pub dist: PathBuf,
+    pub manifest: Option<config::bots::Manifest>,
+    checkout: Option<PathBuf>,
+}
+
+impl Distribution {
+    fn staged(home: &Path, dist: &Path, rollback: Option<&str>) -> io::Result<Self> {
+        let root = dist
+            .parent()
+            .ok_or_else(|| io::Error::other("missing workspace"))?;
+        let manifest = if rollback.is_some() {
+            None
+        } else {
+            config::bots::load(home, root)?
+        };
+        Ok(Self {
+            dist: dist.into(),
+            manifest,
+            checkout: Some(root.into()),
+        })
+    }
+
+    pub(crate) fn resolve(home: &Path, root: &Path, rollback: Option<&str>) -> io::Result<Self> {
+        if rollback.is_some()
+            || workspace::public(root)
+            || root.join("plots/home").is_dir()
+            || !config::bots::path(&config::bots::overlay(home)?)?.try_exists()?
+        {
+            return Self::staged(home, &root.join("dist"), rollback);
+        }
+        // Only the producer has both the bundled sources and the overlay, even on a cache hit.
+        let release = slop_core::api::release::Digest::of(&std::env::current_exe()?)?;
+        let (dist, manifest) = workspace::produce_with_manifest(&Paths::new(home)?, &release)?;
+        Ok(Self {
+            dist,
+            manifest,
+            checkout: None,
+        })
+    }
+
+    pub(crate) fn preview(&self, home: &Path) -> io::Result<String> {
+        select(home, self, true, None, None, &[], Approval::None)
+    }
+}
+
 pub(crate) fn install(
     home: &Path,
     dist: &Path,
@@ -136,7 +182,7 @@ pub(crate) fn apply_selection(
 ) -> io::Result<String> {
     select(
         home,
-        dist,
+        &Distribution::staged(home, dist, rollback)?,
         preview,
         reset,
         rollback,
@@ -158,7 +204,7 @@ enum Approval<'a> {
 
 fn select(
     home: &Path,
-    dist: &Path,
+    source: &Distribution,
     preview: bool,
     reset: Option<&str>,
     rollback: Option<&str>,
@@ -172,9 +218,6 @@ fn select(
         return Err(io::Error::other("select reset or rollback"));
     }
     let selected = reset;
-    let root = dist
-        .parent()
-        .ok_or_else(|| io::Error::other("missing workspace"))?;
 
     let base = Paths::new(home)?.state();
     parents(&base, !preview)?;
@@ -210,9 +253,9 @@ fn select(
         session.restore(home.join(name))?;
         return Ok(session.changes.join("\n"));
     }
-    let manifest = config::bots::load(home, root)?;
+    let dist = &source.dist;
     parents(dist, false)?;
-    let roster = bots::Roster::new(home, manifest.as_ref(), false)?;
+    let roster = bots::Roster::new(home, source.manifest.as_ref(), false)?;
     let bots = &roster.homes;
     let link_bots: Vec<_> = bots
         .iter()
@@ -230,7 +273,7 @@ fn select(
             files.push((src, home.join(target)))
         }
     }
-    let mut generated = roster.plan(home, dist, manifest.as_ref(), &mut files)?;
+    let mut generated = roster.plan(home, source, &mut files)?;
     if names.iter().any(|name| {
         name.is_absolute()
             || !files.iter().any(|(_, p)| home.join(name) == *p)
@@ -340,9 +383,10 @@ pub(crate) fn run(args: &clap::ArgMatches, drift: bool) -> io::Result<String> {
     {
         return Err(io::Error::other("choose --all or a selection"));
     }
+    let home = config::home()?;
     let result = select(
-        &config::home()?,
-        &std::env::current_dir()?.join("dist"),
+        &home,
+        &Distribution::resolve(&home, &std::env::current_dir()?, rollback)?,
         preview,
         reset,
         rollback,
