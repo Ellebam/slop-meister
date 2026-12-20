@@ -18,7 +18,7 @@ Where the decision board is set up, post each open operator decision on the [boa
 **Goal** <today's problem with one example and what the user gets>
 **Plan** <smallest path first, what is cut and why, then what you will do>
 **New** <each new rule, process, command, credential, schema, setup step, test, document, file kind or recurring record, what it replaces or why nothing can go, and the existing tool tried and why it fails, or "Nothing new.">
-**Your call** <each open fork with its options and the one option you recommend right here, or "There is no open choice. Answer the board question or reply go to approve.">
+**Your call** <open choices and one recommendation each. If none, ask for approval only when sow requires it. Otherwise say no decision is needed.>
 **Risk** <the main thing that could go wrong>
 **Proof** <proof depth and any operator-only action needed>
 

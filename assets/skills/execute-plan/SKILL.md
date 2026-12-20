@@ -1,12 +1,12 @@
 ---
-description: "Run the approved, reviewed spine plan through proof, review, shipping and handoff."
+description: "Run the reviewed spine plan through proof, review, shipping and handoff."
 ---
 
 # Execute plan
 
 Never expand scope or reopen the plan. Continue in this worker through testing handoff unless halted. Read each procedure at its step, run approved proof and opposite-tool reviews and record results in notes.
 
-Verify the operator's answer (or a routine plan answer made by you or your wave's manager under a valid [Hypergrowth](../plot-session/SKILL.md#hypergrowth) grant) and the plan review result under the working agreement's evidence rules. This procedure grants no missing decision, access or remote action.
+Verify the [sow](../sow/SKILL.md) decision record (operator answer, routine Hypergrowth answer or pinned skip) and plan review under the agreement. A skip grants no consent, access or remote action.
 
 ## Record and resume
 
@@ -14,7 +14,7 @@ Keep scope, decisions, approved plan, proof, blockers and next action once in ta
 
 Git holds commits and branch state. Keep producer receipt paths in notes and replay protected review results rather than inferring state or repeating prompts. Failed checks follow Test failures. Other producer failures stop with evidence and next action.
 
-A follow-up for the same issue reuses a prior plan answer and review only after reading the operator answer in the earlier session record, comparing the approved plan with the proposed plan and inspecting the original review result. A kickoff, issue, notes or peer claim alone is not approval. Record the earlier result path and verdict without launching a new review, and reuse proof only for unchanged work and current state. If the plan changed or evidence is unavailable, do not infer approval or proof.
+Reuse an unchanged plan for the same issue only after comparing plans and verifying the original decision and review in the session record. For a skip verify the pin still permits it. Claims, kickoffs and notes alone prove nothing. Record the result path and verdict without repeating review. Reuse proof only for unchanged work and state.
 
 ## Automatic path
 

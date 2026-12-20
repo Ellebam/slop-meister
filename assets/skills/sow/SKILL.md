@@ -1,5 +1,5 @@
 ---
-description: "Plan spine steps 1 and 2 before edits. Ask once about scope, proof and decisions."
+description: "Plan spine steps 1 and 2 before edits. Ask once when a decision is needed."
 effort: high
 ---
 
@@ -41,11 +41,11 @@ Choose proof depth from what the change touches and state it in the opening. Eve
 Live check: <the exact command or action, the real system it runs against and the result that proves it, or "owed: <exact command>" when only a merge, install or deploy can run it, or "none: <why no live check is possible>">
 ```
 
-When the kickoff carries a Goal block, as `docs/contracts.md` describes it, its `Goal:` line is the notes' goal and each of its Done when entries is an acceptance check of the plan.
+For a Goal block (`docs/contracts.md`), copy the goal and treat each Done when item as an acceptance check.
 
-Under `## Plan`, give every acceptance check, Done when entries included, one `Proof route:` line. A route runs the changed code or reads the live system the check names. When you cannot reach such a route, write what is missing and one recommended way to close the gap, such as a fixture, a test account, a simulator, a staging read or a read action. A managed worker mails each missing route with its recommendation to its manager at plan time, in the one message when it sends one, and keeps working.
+Give each acceptance check a `Proof route:` that runs the change or reads the named live system. For gaps name the missing proof and a way to get it. Managed workers mail these to their manager at plan time with the opening if sent, then continue.
 
-End `## Plan` with one `Live check:` line, which `execute-plan` runs as the last step of the spine. It drives the change where it lives, the way its user meets it, not a test suite. A Done when entry that only a merge, install or deploy can prove names this line as its proof route.
+End `## Plan` with one `Live check:` driving the real user path, separate from tests. `execute-plan` runs it last. Point checks needing merge, install or deploy there.
 
 {{TOOL:codex}}
 Before the opening, call the native `create_goal` tool (Codex only, when available) with the Goal block as its objective, so the session keeps working toward it.
@@ -55,16 +55,18 @@ Before the opening, call the native `create_goal` tool (Codex only, when availab
 
 Select permanent tests by the shared [test-purpose rule](../implement/SKILL.md#test-purpose). Name the caller or input, observable consequence, coverage gap and ladder rung (`_system/guidelines/code-and-repos.md`) for each new check in the plan. Name each paid live check, its exact command and cost in sessions, plus access or operator-only install prerequisites before work starts. For an attended check, name the action only the operator can take, who needs to be available, what work can proceed meanwhile and the first step that needs their result. Arrange that action in the opening plan question. Use the existing authorized sign-in route for checks the worker can perform. Keep its secret and account approvals.
 
-Read the session's repository list through `repository status` in the invoking Slopmeister. Name every touched repository in `## Scope`. A missing repository follows the same operator question as a file outside scope. After the operator agrees, use the plot-session add command and read the member's agreement before editing. Keep the session's plot and approval rules. A different plot or policy is a scope halt, not a reason to design a permission system for ordinary work.
+Run `slop workspace repository status --workspace <primary-worktree>`. Name every touched repository in `## Scope`. A missing repository follows the same operator question as a file outside scope. After the operator agrees, use the plot-session add command and read the member's agreement before editing. Keep the session's plot and approval rules. A different plot or policy is a scope halt, not a reason to design a permission system for ordinary work.
 
 ## Send the one message
 
+Check the pin with `slop spine explain`. With `plan_required: false`, skip routine plan approval. Record the skip, never as consent. For true or unknown require a plan answer. Under [Hypergrowth](../plot-session/hypergrowth.md) you or your manager may answer routine questions. Record the decision, actual author and exact grant.
+
+Always ask the operator about real forks, including splits, and obtain required consent. For every question use everyday words. Say what failed, if anything, why work stopped and what each option does. Explain tool errors. Recommend one option per question and give tradeoffs for each option.
+
 Run `prune` on your draft plan. Follow [task summary](../execute-plan/task-summary.md), check the exact opening reply and send that checked text unchanged. In Details, give the first acceptance command, its expected result and the notes path.
 
-Where the decision board is set up, post the one message's question on the [board](../board/SKILL.md) first, with each fork as its own question when several are open, and name each number and the board link in Details. A managed worker mails the message to its manager for posting. In that mail, flag any split choice as an operator decision even under Hypergrowth, cite this rule and ask the manager to post both options and relay the answer verbatim. Elsewhere, when three or more operator decisions are open, use one [Bloom decision page](../bloom/SKILL.md#decision-pages) by standing request and link it in Details with one line per decision. The chat message still carries every recommendation with pros and cons per option. This is still the one plan question, and source edits still wait for the answer.
+When no answer is owed, send the opening and proceed to review. Otherwise use [board](../board/SKILL.md) first, one question per fork. Give numbers and link in Details. Wait for answers before review or edits. Managed workers mail the opening to their manager to post and relay verbatim, citing this rule for splits even under Hypergrowth. Without a board, use one [Bloom decision page](../bloom/SKILL.md#decision-pages) by standing request for three or more decisions. Link it in Details with one line per decision.
 
-Only the operator decides whether to split a task, even under Hypergrowth. Under a valid grant of [Hypergrowth](../plot-session/SKILL.md#hypergrowth), you or your own manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue to plan review. Do not label it as the operator's answer. Otherwise stop until the operator answers. This is the spine's one plan question.
+## Review the plan
 
-## After the answer
-
-Fold the operator's feedback into `## Plan` in place, without a second question. Run `cross-tool-review` in plan mode for every new plan, then continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.
+Fold any feedback into `## Plan` once. Run `cross-tool-review` in plan mode for every new plan, then continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.

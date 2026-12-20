@@ -10,9 +10,9 @@ Every launched session receives the same shared skills, rendered from [`assets/s
 
 | Skill | What it does | When | Who |
 |---|---|---|---|
-| [sow](../assets/skills/sow/SKILL.md) | Reads the ticket and code, sets the scope, drafts a plan, and sends one clear proposal. | Spine steps 1 and 2 | Agent |
+| [sow](../assets/skills/sow/SKILL.md) | Reads the ticket and code, sets the scope, sends a plan and asks about open choices or required approval. | Spine steps 1 and 2 | Agent |
 | [cross-tool-review](../assets/skills/cross-tool-review/SKILL.md) | Has another tool (Claude Code, Codex, or `agy`) review the plan or diff once, then verifies, prunes, and applies surviving findings. | Spine steps 3 and 6, and before a freeform push | Agent |
-| [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives an approved plan through implementation, local QA, diff review, fix pass, and `deliver`. | After plan review | Agent |
+| [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives a reviewed plan through implementation, local QA, diff review, fix pass, and `deliver`. | After plan review | Agent |
 | [implement](../assets/skills/implement/SKILL.md) | Builds the plan test-first (starting with the tracer bullet), or applies surviving review fixes. | Spine steps 4 and 7 | Agent |
 | [local-qa](../assets/skills/local-qa/SKILL.md) | Runs acceptance checks, drives the change as its user, tries to break it, and runs local gates. | Spine step 5 | Agent |
 | [ripe](../assets/skills/ripe/SKILL.md) | Checks whether the work delivers the intended outcome, flags overwork, and runs the context check before ending each worker turn. | Before any question, handoff, or done claim | Agent |

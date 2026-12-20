@@ -62,7 +62,7 @@ At the end of the spine, the worker also runs the live check named in its plan (
 
 | # | Step | What the worker does | What you (or your bot) do |
 |---|---|---|---|
-| 1–2 | [sow](../assets/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and sends one plan message listing any real forks or remote-consent needs. | Answer once (or let a bot under [Hypergrowth](../assets/skills/plot-session/hypergrowth.md) settle routine plan choices). |
+| 1–2 | [sow](../assets/skills/sow/SKILL.md) | Defines the user outcome, checks existing tools and callers, scopes the smallest useful change, and sends one plan message listing any real forks or remote-consent needs. | Answer open choices. Routine approval is skipped when `slop spine explain` shows `plan_required: false` (the default). Otherwise answer once or let [Hypergrowth](../assets/skills/plot-session/hypergrowth.md) settle routine choices. Plan review and separate consent still apply. |
 | 3 | [plan review](../assets/skills/cross-tool-review/SKILL.md) | Sends the plan to the default other tool (Codex for Claude and `agy` workers, Claude for Codex workers, or `agy` read-only on request), verifies every finding, prunes noise, and applies what survives. | |
 | 4 | [implement](../assets/skills/implement/SKILL.md) | Builds the tracer bullet first, then the rest of the plan test-first inside `## Scope`. | |
 | 5 | [local-qa](../assets/skills/local-qa/SKILL.md) & [execute-plan](../assets/skills/execute-plan/SKILL.md) | Drives the change like a real user, tries counterexamples to break it, runs local gates (`task check`), writes a [test guide](../assets/skills/test-guide/SKILL.md), and prepares the diff check. | |
@@ -105,4 +105,4 @@ Use `--tool codex` or `--tool agy` to match the worker's tool. The launcher veri
 
 ## Follow-up work on a task branch
 
-An unchanged follow-up can reuse its earlier plan approval and plan review once it verifies the saved evidence. If the plan changes, get a fresh plan answer and review. After a pull request merges, [deliver](../assets/skills/deliver/SKILL.md) lets new commits descending from its head open a follow-up PR that names the latest merged predecessor, without repeating confirmed writes. Closed unmerged or ambiguous PRs are refused.
+For an unchanged follow-up, verify the prior decision or permitted skip and the plan review before reuse. A changed plan follows sow again and gets a new review. After a pull request merges, [deliver](../assets/skills/deliver/SKILL.md) lets new commits descending from its head open a follow-up PR that names the latest merged predecessor, without repeating confirmed writes. Closed unmerged or ambiguous PRs are refused.

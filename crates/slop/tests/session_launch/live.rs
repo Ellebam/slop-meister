@@ -32,6 +32,8 @@ fn prepare() -> World {
     t.git(&t.repo, &["commit", "-m", "Start the notes app"]);
     let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
     assert_eq!(reply["ok"], true, "{reply}");
+    // The operator must still choose storage when routine plan approval is off.
+    assert_eq!(t.ok(&t.ws, &["spine", "explain"])["plan_required"], false);
     for file in [
         "AGENTS.md",
         "CLAUDE.md",
