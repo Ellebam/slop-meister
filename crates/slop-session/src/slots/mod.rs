@@ -491,6 +491,9 @@ fn slot_port_excludes_loopback_on_both_families() {
         // A released port can be taken immediately. Port zero picks one per family.
         let (v4, v6) = bind_port(0).unwrap();
         let held = if addr.is_ipv4() { v4 } else { v6.unwrap() };
+        if addr.is_ipv6() {
+            assert!(net::sockopt::ipv6_v6only(&held).unwrap());
+        }
         assert!(!net::sockopt::socket_reuseaddr(&held).unwrap());
         assert!(!net::sockopt::socket_reuseport(&held).unwrap());
         let bound = SocketAddr::try_from(net::getsockname(&held).unwrap()).unwrap();
