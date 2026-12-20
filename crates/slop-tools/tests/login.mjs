@@ -77,6 +77,9 @@ async function tool(home, name, args) {
   else if (basename(args[0]) === 'playwright-cli.js') {
     fs.appendFileSync(home+'/calls',args.slice(1).join(' ')+'\n')
     if (args.includes('open') && fault && !fault.startsWith('load:')) {
+      fs.writeFileSync(home+'/launch',JSON.stringify([
+        args.includes('--headed'), process.env.DISPLAY, process.env.WAYLAND_DISPLAY,
+      ]))
       process.stdout.write(Buffer.from([0xff]))
       console.log('### Open tabs\n- canary-title https://example.test/?key=canary\x1b[2J')
       console.error('profile /canary/path')
@@ -136,6 +139,8 @@ async function test(binary, home, state, runtime, server, s) {
   fs.unlinkSync(socket)
   fs.writeFileSync(home+'/tmutil','#!/bin/sh\nexit 0\n',{mode:0o700})
   const start = ['browser','start','--profile',profile,'https://example.test/']
+  env.DISPLAY = ':99'
+  env.WAYLAND_DISPLAY = 'wayland-test'
   for (const [fault,diagnosis] of [
     ['display',/cannot open the display/], ['timeout',/timed out.*124/], ['invalid',/UTF-8/],
     ['unknown',/exit.*7/], ['overflow',/output limit/], ['lock',/profile.*lock/i],
@@ -146,6 +151,7 @@ async function test(binary, home, state, runtime, server, s) {
     assert.equal(JSON.parse(stdout).reason,'BROWSER_PAGE_TOOL_FAILED: the page outcome is unknown')
     assert.match(stderr,/Playwright open/)
     assert.match(stderr,diagnosis)
+    assert.deepEqual(JSON.parse(fs.readFileSync(home+'/launch')), [true,':99','wayland-test'])
     if (fault === 'lock') assert.match(stderr,/cleanup/)
     assert.equal(stderr.includes('--private-display'),process.platform === 'linux' && ['display','timeout'].includes(fault))
     assert.doesNotMatch(stdout+stderr,/canary|\x1b|\ufffd|example\.test/)
@@ -153,6 +159,7 @@ async function test(binary, home, state, runtime, server, s) {
   fs.writeFileSync(home+'/failure','timeout')
   const hidden = await invoke([...start.slice(0,-1),'--private-display',start.at(-1)])
   assert.equal(hidden.code,1)
+  assert.deepEqual(JSON.parse(fs.readFileSync(home+'/launch')), [false,null,null])
   assert.match(hidden.stderr,/timed out.*124/)
   assert.doesNotMatch(hidden.stderr,/--private-display/)
   fs.unlinkSync(home+'/failure')
@@ -174,6 +181,10 @@ async function test(binary, home, state, runtime, server, s) {
     ['PAGE_LOST',/tab.*closed/i],
     ['net::ERR_CANARY\x1b[2J?key=canary',/navigation failed/],
     ['failed',/load.*helper/],
+    ['net::ERR_SSL_CLIENT_AUTH_CERT_NEEDED',/net::ERR_SSL_CLIENT_AUTH_CERT_NEEDED/],
+    ['net::ERR_BAD_SSL_CLIENT_AUTH_CERT',/net::ERR_BAD_SSL_CLIENT_AUTH_CERT/],
+    ['net::ERR_CERT_REVOKED',/net::ERR_CERT_REVOKED/],
+    ['net::ERR_ADDRESS_UNREACHABLE',/net::ERR_ADDRESS_UNREACHABLE/],
     ['net::ERR_UNSAFE_PORT',/net::ERR_UNSAFE_PORT/,true],
   ]) {
     if (peer) fs.writeFileSync(home+'/peer','')

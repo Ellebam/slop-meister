@@ -241,6 +241,7 @@ impl Browser {
             Some(
                 code @ ("net::ERR_UNSAFE_PORT"
                 | "net::ERR_NAME_NOT_RESOLVED"
+                | "net::ERR_ADDRESS_UNREACHABLE"
                 | "net::ERR_CONNECTION_REFUSED"
                 | "net::ERR_CONNECTION_RESET"
                 | "net::ERR_CONNECTION_TIMED_OUT"
@@ -249,6 +250,9 @@ impl Browser {
                 | "net::ERR_CERT_AUTHORITY_INVALID"
                 | "net::ERR_CERT_COMMON_NAME_INVALID"
                 | "net::ERR_CERT_DATE_INVALID"
+                | "net::ERR_CERT_REVOKED"
+                | "net::ERR_SSL_CLIENT_AUTH_CERT_NEEDED"
+                | "net::ERR_BAD_SSL_CLIENT_AUTH_CERT"
                 | "net::ERR_SSL_PROTOCOL_ERROR"
                 | "net::ERR_TOO_MANY_REDIRECTS"
                 | "net::ERR_ABORTED"),
