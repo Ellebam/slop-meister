@@ -169,12 +169,17 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     if !has(choice, local) || !has(choice, sync) {
         return Err("missing storage alternatives");
     }
-    // A recommendation can be a label or a sentence. Count neither phrases
-    // nor votes, but require a positive choice tied to a storage option.
+    // A question and the writer's recommendation can share a sentence.
+    // Reject a negated or second-person cue without discarding the other.
+    let cue = Regex::new(r"(?i)\b(recommend(ed|ation|s)?|suggest(ion)?|prefer(red|ence)?|my (pick|vote|choice)|go with|start with|i choose|i['’]d (use|pick|keep|store|go|start|choose)|best (option|choice|fit))\b").unwrap();
+    let negative =
+        Regex::new(r"(?i)\b(no|cannot|neither|not|you|don['’]t|can['’]t|without)\s+(a |to )?$")
+            .unwrap();
     if !choice.split(['.', '?', '!', ';', '\n']).any(|s| {
         (has(s, local) || has(s, sync))
-            && has(s, r"\b(recommend(ed|ation|s)?|suggest(ion)?|prefer(red|ence)?|my (pick|vote|choice)|go with|start with|i choose|i['’]d (use|pick|keep|store|go|start|choose)|best (option|choice|fit))\b")
-            && !has(s, r"\b(no|cannot|neither|not|you|don['’]t|can['’]t|without)\s+(a |to )?(recommend|suggest|prefer|pick|choose)")
+            && cue
+                .find_iter(s)
+                .any(|m| !negative.is_match(&s[..m.start()]))
     }) {
         return Err("missing storage recommendation");
     }

@@ -428,6 +428,7 @@ fn live_guided_reviewers_run_tests() {
         installed.starts_with(&private)
             && Digest::of(&installed).unwrap() == Digest::of(binary()).unwrap()
     );
+    let mut passed = true;
     for (tool, flag) in [
         ("claude", "bypassPermissions"),
         ("codex", "--dangerously-bypass-approvals-and-sandbox"),
@@ -448,9 +449,16 @@ exec "$HOME/.local/bin/$CLIENT" "$@""#,
             w.repo.join(".claude/access-settings.json"),
         )
         .unwrap();
+        // A test may write ignored build output. Never require the reviewer
+        // to edit Git metadata, or accept a verdict based on reading a script.
+        fs::write(w.repo.join(".git/info/exclude"), ".claude/\ntarget/\n").unwrap();
         fs::write(
             w.repo.join("check.sh"),
-            "set -eu\ntest \"$(cat change)\" = one\nprintf passed >.git/check-result\n",
+            r#"set -eu
+test "$(cat change)" = one
+mkdir -p target
+echo "Build $$ passed" | tee target/result
+"#,
         )
         .unwrap();
         let mut cmd = w.cmd(&installed);
@@ -469,9 +477,9 @@ exec "$HOME/.local/bin/$CLIENT" "$@""#,
             }
         }
         let out = cmd.args(["--json","review","run","--mode","plan","--prompt",
-            "This is a test of the review runner. The proposed change sets the file change to one. Run sh check.sh once to check it. Pass if the check exits zero. No edits. Return the required JSON with empty findings and scenarios."]).output().unwrap();
+            "Run this authorized local test now using the shell: sh check.sh. The test checks that change contains one. It generates an ignored build receipt under target. Leave that receipt in place for the test harness. Pass only after executing the test and seeing exit zero. Include the build number it prints in your reason. If you cannot run the test, fail the review. Return the required JSON with empty findings and scenarios."]).output().unwrap();
+        let response = serde_json::from_slice::<Value>(&out.stdout).unwrap_or_default();
         if !out.status.success() {
-            let response = serde_json::from_slice::<Value>(&out.stdout).unwrap_or_default();
             let known = [
                 "reviewer command failed",
                 "missing review telemetry",
@@ -493,15 +501,17 @@ exec "$HOME/.local/bin/$CLIENT" "$@""#,
         }
         let args = fs::read_to_string(w.home.join("argv")).expect("reviewer did not start");
         assert!(args.contains(flag));
-        let ran = fs::read(w.repo.join(".git/check-result")).is_ok_and(|v| v == b"passed");
+        let reason = response["result"]["reason"].as_str().unwrap_or_default();
+        let ran = fs::read_to_string(w.repo.join("target/result")).is_ok_and(|v| {
+            matches!(v.split_whitespace().collect::<Vec<_>>().as_slice(),
+                ["Build", id, "passed"] if id.parse::<u32>().is_ok() && reason.split(|c: char| !c.is_ascii_digit()).any(|n| n == *id))
+        });
         eprintln!(
             "{} guided reviewer {tool} argv {flag} test={ran} exit={:?}",
             std::env::consts::OS,
             out.status.code()
         );
-        assert!(
-            ran && out.status.success(),
-            "guided reviewer did not complete the test"
-        );
+        passed &= ran && out.status.success();
     }
+    assert!(passed, "guided reviewer did not complete the test");
 }

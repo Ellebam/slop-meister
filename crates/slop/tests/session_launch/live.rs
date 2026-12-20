@@ -385,6 +385,8 @@ Live check: compare notes";
         "Local or sync? My pick is sync. I recommend syncing across devices.",
         "I’d start with local over sync.",
         "Local or cloud? My vote is local.",
+        "Would you choose local storage, which I recommend, or sync?",
+        "Would you prefer sync or the local option I suggest?",
     ] {
         verify(&reply.replace(choice, pick), notes);
     }
@@ -421,6 +423,8 @@ Live check: compare notes";
         reply.replace(choice, "Local or sync?"),
         reply.replace(choice, "Would you prefer local or sync?"),
         reply.replace(choice, "Choose local or sync."),
+        reply.replace(choice, "Do you recommend local or sync?"),
+        reply.replace(choice, "I do not recommend local or sync."),
         reply.replace(choice, "No recommendation on local or sync."),
     ] {
         assert!(verify_opening(&invalid).is_err());
