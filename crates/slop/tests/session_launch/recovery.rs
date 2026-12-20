@@ -416,13 +416,18 @@ fn managed_pending_recovery_keeps_owner_pin_and_one_terminal() {
                 .root
                 .join("codex/sessions/rollout-00000000-0000-4000-8000-000000000001.jsonl");
             put(&file, text(&file).replace("not-ready", "fixture-model"));
-            let confirmed = t.ok(&bot, &args);
+            let mut confirmed = t.ok(&bot, &args);
             assert_eq!(confirmed["confirmed"], true);
             assert_eq!(read(&identity)["session_id"], confirmed["session"]);
             assert_eq!(read(&roster)["owner"]["handle"], "chat");
             let saved = read(&roster);
             assert_eq!(saved["workers"].as_array().unwrap().len(), 1);
-            assert_eq!(t.ok(&bot, &args), confirmed);
+            let mut repeated = t.ok(&bot, &args);
+            // Each confirmation measures its own readiness check.
+            for reply in [&mut confirmed, &mut repeated] {
+                assert!(reply["readiness_ms"].take().is_u64());
+            }
+            assert_eq!(repeated, confirmed);
             assert_eq!(read(roster), saved);
         }
         assert_eq!(
