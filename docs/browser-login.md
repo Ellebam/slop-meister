@@ -1,6 +1,6 @@
 # Browser login
 
-If Chrome fails to start, check the reported display or daemon error. The helper strips the tab listing and hides URL queries before it reports a launch failure.
+When Playwright startup fails, check stderr for the failed step and a safe diagnostic. Follow [browser recovery](../assets/skills/browser-login/recover.md#failures) for the JSON reason.
 
 Launched Claude Code, Codex, and `agy` workers use the [browser-login skill](../assets/skills/browser-login/SKILL.md). This guide owns setup, architecture and implementation boundaries. The skill owns task scope, commands, credential steps, approvals, human handoffs, verification and cleanup instructions. The [secret-access contract](1password-access.md) owns the session's `op` routes.
 
@@ -19,7 +19,6 @@ The browser skill drives a persistent agent profile through pinned Playwright. A
 | Need | Provided by |
 |---|---|
 | Google Chrome | The operator, once per machine |
-| `systemd-run` and `xvfb-run` for the private display on a Linux desktop with no monitor | The machine's packages |
 | Node | The machine, see [Agent machines](agent-hosts.md#who-provides-what) |
 | The pinned page tool | `task browser:install`, once per machine and after a version change |
 | A client certificate, where a service requires one | The operator, `task browser:certificate -- <vault> <document item> <url pattern>` in their own terminal. On Linux it imports the certificate and writes Chrome's selection policy. On a Mac the certificate must be in the login keychain, and the task opens a configuration profile with the policy, which the operator installs in System Settings, General, Device Management. Chrome reads this policy on a Mac only from such a profile. The vault's login file names the arguments |
@@ -42,9 +41,7 @@ A new profile copies from the operator's `Default` Chrome profile the `Bookmarks
 
 A failed start keeps its state when the new tab may still be open. A page has about 50 seconds to load.
 
-The first `start` runs `open --persistent --profile=<folder> --browser=chrome --headed` as session `keep`. Chrome uses `--remote-debugging-pipe` without a network port. Each state attaches a separate session and opens its own tab. The owner-only runtime folder `/tmp/sm-browser-<uid>/<name>` isolates each profile's sockets, session list and lock. Short paths fit the socket limit.
-
-A per-profile lock serializes start and close, releasing before navigation. `close` closes owned tabs and detaches the session. Only when `list` shows no peers does it close `keep` and stop the private display. Failed starts first delete page tool files that could name peer pages, then use the same teardown.
+The first start selects [headed or headless Chrome](browser-runtime.md#private-display). Later sessions share it. Each state owns its own tab. See [browser runtime](browser-runtime.md#one-chrome-per-profile) for startup, locking and cleanup.
 
 A tab is this session's own when its Chrome target is the one the open call returned to `start`, or when its opener is own. Each state's page tool holds only those tabs. Its `browser.initPage` setting runs `own-tabs.cjs`, which reports every other tab closed to this page tool only, so a peer's tab shifts no number and no command can reach it. `start` refuses unless exactly one tab is left, then saves `filtered` in the state. A state without it, such as one of an earlier release, can only be closed.
 
@@ -60,7 +57,7 @@ The page tool saves each download into the state's `playwright/.playwright-cli` 
 
 ## Private display
 
-See [browser profiles at runtime](browser-runtime.md) for tab ownership, downloads, display setup and cleanup.
+See [browser profiles at runtime](browser-runtime.md) for tab ownership, downloads, headless startup and cleanup.
 
 ## Credential and capture boundary
 
