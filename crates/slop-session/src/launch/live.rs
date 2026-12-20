@@ -6,6 +6,32 @@ use std::{env, path::Path, time::Duration};
 
 const TOOLS: [&str; 3] = ["claude", "codex", "agy"];
 
+pub(super) fn login(home: &Path, ws: &Path) -> Result<std::path::PathBuf, String> {
+    use std::{os::unix::fs::MetadataExt, path::PathBuf};
+    let error = "invalid private proof home";
+    let login = PathBuf::from(env::var_os("SLOP_PROOF_LOGIN_HOME").ok_or(error)?);
+    let sha = env::var("SLOP_PROOF_COMMIT").map_err(|_| error)?;
+    let meta = login.metadata().map_err(|_| error)?;
+    if env::var_os("SLOP_PROOF_HOME").as_deref() != Some(home.as_os_str())
+        || sha.len() != 40
+        || !sha
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        || home.parent().and_then(Path::file_name) != Some(sha.as_ref())
+        || home == login
+        || !ws.starts_with(home)
+        || !login.is_absolute()
+        || login.canonicalize().map_err(|_| error)? != login
+        || !meta.is_dir()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.mode() & 0o022 != 0
+    {
+        return Err(error.into());
+    }
+    workspace::private(home)?;
+    Ok(login)
+}
+
 fn probe(home: &Path, tool: &str, digest: &Digest, render: Renderer) -> Result<(), String> {
     let o = Options {
         repo: None,
@@ -86,7 +112,18 @@ fn host(digest: &Digest, nonce: &str, render: Renderer) -> Result<Value, String>
         return Err("missing client".into());
     }
     for tool in TOOLS {
-        probe(home, tool, digest, render).map_err(|_| format!("{tool} live start failed"))?;
+        probe(home, tool, digest, render).map_err(|reason| {
+            // Never forward a native error or transcript to the release caller.
+            let stage = match reason.as_str() {
+                "unexpected first reply" | "wrong first reply" | "missing first reply" => {
+                    "first reply"
+                }
+                "delivery unconfirmed, check the terminal then use --confirm" => "confirmation",
+                "unconfirmed terminal stop" | "terminal closure not confirmed" => "cleanup",
+                _ => "launch",
+            };
+            format!("{tool} live start failed during {stage}")
+        })?;
     }
     if Pin::select(None)?.release != *digest {
         return Err("candidate changed".into());

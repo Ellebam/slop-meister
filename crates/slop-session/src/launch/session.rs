@@ -379,7 +379,14 @@ pub(super) fn run(
         }
         None => &ws,
     };
-    let flags = clients::trust(&home, o, trust_root, &ws, &pin.binary)?;
+    // Only the paid host probe may use a separate signed-in home. Keep
+    // normal startup, release pins and launcher records in the original home.
+    let login = if probe.is_some() && std::env::var_os("SLOP_PROOF_HOME").is_some() {
+        super::live::login(&home, &ws)?
+    } else {
+        home.clone()
+    };
+    let flags = clients::trust(&login, o, trust_root, &ws, &pin.binary)?;
     let policy = if flags.is_empty() {
         policy
     } else {
@@ -396,11 +403,11 @@ pub(super) fn run(
         &settings,
         &kickoff,
         claim.as_ref(),
-        policy,
+        (&login, policy),
         record.then_some(branches),
     )?;
     if probe.is_some() {
-        clients::first_reply(&home, &ws, &evidence)?;
+        clients::first_reply(&login, &evidence)?;
     }
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(

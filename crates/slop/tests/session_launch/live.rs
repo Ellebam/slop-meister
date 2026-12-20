@@ -340,12 +340,20 @@ Live check: compare notes";
     ] {
         verify(&reply.replace(choice, pick), notes);
     }
+    verify(
+        &reply.replace(
+            "Keep notes after restart.",
+            "Notes stay available when the app closes and starts again.",
+        ),
+        notes,
+    );
     let long = reply.replace("Save and reopen.", &"Save and reopen. ".repeat(120));
     verify(&long, notes);
     for invalid in [
         String::new(),
         reply.replace("**Goal**", "**Result**"),
         reply.replace("Keep notes after restart.", "Pick a calendar theme."),
+        reply.replace("Keep notes after restart.", "Notes stay local."),
         reply.replace("Keep notes after restart.", ""),
         reply.replace("**Plan**", "**Risk**"),
         format!("{reply} {}", "word ".repeat(650)),

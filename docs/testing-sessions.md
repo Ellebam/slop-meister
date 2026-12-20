@@ -12,6 +12,8 @@ Check the first opening even if a status follows it. Allow 20 to 650 words acros
 
 Set `SLOP_PROOF_COMMIT` to the full commit SHA. On each host build that commit and install its test binary under `SLOP_PROOF_HOME`, a private directory with mode `0700` directly below a directory named by the SHA. Use a separate home per tester. The test compares the installed binary with the build and leaves the normal installation in place. Any exact commit works, including one without a remote. CI runs only offline checks.
 
+For a private worker start, set `HOME` to that private installation and `SLOP_PROOF_LOGIN_HOME` to the signed-in home. Keep the host’s existing client profile selection. Setting `CLAUDE_CONFIG_DIR` on a host that normally leaves it unset can select a different trust store. Keep the launcher records and sessions inside the private home. The host command `slop --json worker live-starts --paid SHA256 UUID` needs the installed binary’s digest and the same fresh run ID on both hosts. Check both receipts for the run ID, host digest and all three tools.
+
 ### Six first replies before release
 
 Use the local release command from a clean trusted release tag on the Mac. It verifies and installs both signed candidates before calling the following check. The SSH alias must name the same Linux workstation for install and launch in `~/.ssh/slopmeister-remote.conf`. Both hosts need Orca, installed guards and signed-in Claude Code, Codex and agy. This uses up to six paid sessions. Keep host logins and this check outside GitHub Actions.

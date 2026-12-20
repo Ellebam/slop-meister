@@ -177,7 +177,7 @@ pub(crate) fn start(
     settings: &Resolved,
     kickoff: &str,
     claim: Option<&Claim>,
-    policy: super::Policy,
+    (login, policy): (&Path, super::Policy),
     branches: Option<std::collections::BTreeSet<String>>,
 ) -> Result<(Value, Value), String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
@@ -190,7 +190,7 @@ pub(crate) fn start(
     {
         crate::meter::identity::Identity::read(ws)?;
     }
-    let root = super::confirm::root(&home, o.tool())?;
+    let root = super::confirm::root(login, o.tool())?;
     let records = records(&home);
     let file = |ext: &str| records.join(format!("{}.{ext}", o.name));
     let pending = dir.join("pending.json");
