@@ -257,6 +257,18 @@ fn managed_group_keeps_settings_and_unsaved_work() {
         }
         t.ok(home, &["workspace", "check", "--verify-only", path(tree)]);
     }
+    // Without --tool the restart takes the saved Codex tool before checking Codex options.
+    let bare = t.launch(&[
+        "--redispatch",
+        "--model",
+        "fixture-model",
+        "--",
+        "--no-alt-screen",
+        "-c",
+        effort,
+    ]);
+    assert_eq!(bare["ok"], true, "{bare}");
+    assert_eq!(read(&state)["tool"], "codex");
     assert_eq!(read(&state)["manager_run"], "bot:sample");
     assert_eq!(read(&roster)["workers"].as_array().unwrap().len(), 1);
     let remove = ["workspace", "remove", path(ws)];

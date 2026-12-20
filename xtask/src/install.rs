@@ -10,7 +10,7 @@ const REPO: &str = "Ellebam/slop-meister";
 const WORKFLOW: &str = "Ellebam/slop-meister/.github/workflows/slop.yml";
 const LIMIT: u64 = 128 * 1024 * 1024;
 
-fn digest(path: &Path) -> Result<String> {
+pub(super) fn digest(path: &Path) -> Result<String> {
     let mut hash = Sha256::new();
     let mut file = File::open(path)?.take(LIMIT + 1);
     let mut buffer = [0; 16384];
@@ -29,7 +29,7 @@ fn digest(path: &Path) -> Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn valid_hex(value: &str, n: usize) -> bool {
+pub(super) fn valid_hex(value: &str, n: usize) -> bool {
     value.len() == n
         && value
             .bytes()

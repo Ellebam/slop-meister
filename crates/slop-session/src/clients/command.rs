@@ -76,6 +76,11 @@ pub(crate) fn script(
             ] {
                 argv.extend(["-c".into(), opt.into()]);
             }
+            if let Policy::Codex(settings) = policy {
+                for setting in settings {
+                    argv.extend(["-c".into(), setting]);
+                }
+            }
             let config: toml::Table = fs::read_to_string(ws.join(".codex/config.toml"))
                 .map_err(|_| "missing Codex configuration")?
                 .parse()
@@ -96,7 +101,11 @@ pub(crate) fn script(
             }
         }
         "claude" => {
-            if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+            let dir = match policy {
+                Policy::Claude(dir) => Some(dir.into_os_string()),
+                _ => std::env::var_os("CLAUDE_CONFIG_DIR"),
+            };
+            if let Some(dir) = dir {
                 env.push(format!(
                     "CLAUDE_CONFIG_DIR={}",
                     dir.to_str()

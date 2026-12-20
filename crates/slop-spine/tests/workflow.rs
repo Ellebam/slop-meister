@@ -125,6 +125,12 @@ impl World {
             home,
         };
         w.git(&["init", "-b", "main"]);
+        fs::create_dir(w.repo.join(".claude")).unwrap();
+        fs::write(
+            w.repo.join(".claude/access-settings.json"),
+            r#"{"permissions":{"deny":["Bash(test-denied *)"]}}"#,
+        )
+        .unwrap();
         w.git(&["config", "--global", "user.name", "Example"]);
         w.git(&[
             "config",
@@ -132,7 +138,11 @@ impl World {
             "user.email",
             "example@example.invalid",
         ]);
-        fs::write(w.repo.join(".gitignore"), "*-NOTES.md\n").unwrap();
+        fs::write(
+            w.repo.join(".gitignore"),
+            "*-NOTES.md\n.claude/access-settings.json\ntarget/result\n",
+        )
+        .unwrap();
         w.git(&["add", ".gitignore"]);
         w.git(&["commit", "-m", "Baseline"]);
         let baseline = w.git(&["rev-parse", "HEAD"]);
@@ -184,8 +194,10 @@ echo '{{"passed":true,"score":8}}'"#
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("spine.toml"),format!("[plot.code]\nprofile='default'\ngate={{command=['test','-f','change'],timeout_s=10}}\n{profile}")).unwrap();
         fs::set_permissions(config.join("spine.toml"), fs::Permissions::from_mode(0o600)).unwrap();
-        let resolved: Resolved =
-            serde_json::from_value(w.slop(&["spine", "resolve", "--plot", "code"])).unwrap();
+        let resolved: Resolved = serde_json::from_value(
+            w.slop(&["spine", "resolve", "--plot", "code", "--tool", "codex"]),
+        )
+        .unwrap();
         let digest = pin(&w.dir, &resolved).unwrap();
         let launch = json!({"worktree":w.repo,"task":"demo","environment":"local","run":"worker","release":release,"spine_digest":digest,"commit":"allow","shipping":"allow","roots":["AGENTS.md"],"baseline":baseline,"ship_target":{"branch":"feature","remote":w.remote}});
         state::save(&w.dir.join("state.json"), &launch).unwrap();
@@ -352,3 +364,177 @@ fn disabled_end_review_keeps_support_and_candidate_checks() {
 }
 mod checks;
 mod signing;
+
+#[test]
+fn guided_reviewer_refuses_empty_denies_before_launch() {
+    let w = World::new("[profile.default]\nsupport.tool='claude'");
+    fs::write(
+        w.repo.join(".claude/access-settings.json"),
+        r#"{"permissions":{"deny":[]}}"#,
+    )
+    .unwrap();
+    w.fails(PLAN, "missing Claude reviewer denies");
+}
+
+#[test]
+fn guided_reviewer_permission_modes() {
+    for (tool, full, expected) in [
+        ("claude", true, "--permission-mode bypassPermissions"),
+        ("codex", true, "--dangerously-bypass-approvals-and-sandbox"),
+        ("agy", true, r#""toolPermission":"always-proceed""#),
+        ("claude", false, "--permission-mode dontAsk"),
+        ("codex", false, "--sandbox read-only"),
+        ("agy", false, "--mode plan --sandbox"),
+    ] {
+        let w = World::new(&format!("[profile.default]\nsupport.tool='{tool}'"));
+        if !full {
+            fs::write(
+                w.home.join(".config/slop/config.toml"),
+                format!("permissions.{tool}.code.mode='ask-first'\n"),
+            )
+            .unwrap();
+        }
+        let client = w.home.join("bin").join(tool);
+        let stub = fs::read_to_string(&client).unwrap();
+        script(
+            &client,
+            &format!("printf '%s' \"$*\" > \"$HOME/args\"\n{stub}"),
+        );
+        w.slop(PLAN);
+        let args = fs::read_to_string(w.home.join("args")).unwrap();
+        assert!(args.contains(expected) && !args.contains("--permission-mode auto"));
+        if tool == "claude" {
+            assert_eq!(args.contains("--restricted"), !full);
+            assert_eq!(args.contains("--tools Bash,Read,Grep,Glob"), full);
+            assert!(args.contains("Bash(test-denied *)") && args.contains("--strict-mcp-config"));
+        }
+        println!(
+            "{} guided reviewer argv {tool} {expected}",
+            std::env::consts::OS
+        );
+    }
+}
+
+#[test]
+#[ignore = "uses one signed-in guided review per tool"]
+fn live_guided_reviewers_run_tests() {
+    use std::env;
+    assert!(env::var_os("CI").is_none() && env::var_os("GITHUB_ACTIONS").is_none());
+    assert!(
+        Command::new(env!("CARGO"))
+            .args([
+                "run",
+                "--locked",
+                "-p",
+                "xtask",
+                "--",
+                "live-starts",
+                "--check-ref"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let login = PathBuf::from(env::var_os("HOME").unwrap());
+    let private = PathBuf::from(env::var_os("SLOP_PROOF_HOME").unwrap());
+    let commit = env::var_os("SLOP_PROOF_COMMIT").unwrap();
+    assert!(
+        private.is_absolute()
+            && private.canonicalize().unwrap() == private
+            && private != login
+            && private.parent().and_then(Path::file_name) == Some(commit.as_os_str())
+            && private.metadata().unwrap().permissions().mode() & 0o077 == 0
+    );
+    let installed = private.join(".local/bin/slop").canonicalize().unwrap();
+    assert!(
+        installed.starts_with(&private)
+            && Digest::of(&installed).unwrap() == Digest::of(binary()).unwrap()
+    );
+    let mut passed = true;
+    for (tool, flag) in [
+        ("claude", "bypassPermissions"),
+        ("codex", "--dangerously-bypass-approvals-and-sandbox"),
+        ("agy", r#""toolPermission":"always-proceed""#),
+    ] {
+        let w = World::new(&format!("[profile.default]\nsupport.tool='{tool}'"));
+        // Only the real client uses the signed-in home. Keep the runner and
+        // all state for the simulated task in the test world.
+        script(
+            &w.home.join("bin").join(tool),
+            r#"printf '%s\n' "$@" > "$HOME/argv"
+unset XDG_CONFIG_HOME
+export HOME="$LOGIN_HOME" PATH="$LOGIN_PATH"
+exec "$HOME/.local/bin/$CLIENT" "$@""#,
+        );
+        fs::copy(
+            private.join(".claude/settings.json"),
+            w.repo.join(".claude/access-settings.json"),
+        )
+        .unwrap();
+        // A test may write ignored build output. Never require the reviewer
+        // to edit Git metadata, or accept a verdict based on reading a script.
+        fs::write(
+            w.repo.join("check.sh"),
+            r#"set -eu
+test "$(cat change)" = one
+mkdir -p target
+echo "Build $$ passed" | tee target/result
+"#,
+        )
+        .unwrap();
+        let mut cmd = w.cmd(&installed);
+        cmd.env("LOGIN_HOME", &login)
+            .env("LOGIN_PATH", env::var_os("PATH").unwrap())
+            .env("CLIENT", tool);
+        for key in [
+            "USER",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "XDG_RUNTIME_DIR",
+            "TMPDIR",
+        ] {
+            if let Some(value) = env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        let out = cmd.args(["--json","review","run","--mode","plan","--prompt",
+            "Run this authorized local test now using the shell: sh check.sh. The test checks that change contains one. It generates an ignored build receipt under target. Leave that receipt in place for the test harness. Pass only after executing the test and seeing exit zero. Include the build number it prints in your reason. If you cannot run the test, fail the review. Return the required JSON with empty findings and one scenario with id build and its observed status."]).output().unwrap();
+        let response = serde_json::from_slice::<Value>(&out.stdout).unwrap_or_default();
+        if !out.status.success() {
+            let known = [
+                "reviewer command failed",
+                "missing review telemetry",
+                "Claude review failed",
+                "invalid reviewer JSON",
+                "invalid reviewer result",
+                "observed review model mismatch",
+                "observed review effort mismatch",
+                "review subject changed",
+                "agy review failed",
+                "reviewer left running processes",
+            ];
+            let stage = known.iter().find(|msg| {
+                response["error"]
+                    .as_str()
+                    .is_some_and(|s| s.contains(**msg))
+            });
+            eprintln!("{tool} review failed stage={stage:?}");
+        }
+        let args = fs::read_to_string(w.home.join("argv")).expect("reviewer did not start");
+        assert!(args.contains(flag));
+        let reason = response["result"]["reason"].as_str().unwrap_or_default();
+        let ran = fs::read_to_string(w.repo.join("target/result")).is_ok_and(|v| {
+            matches!(v.split_whitespace().collect::<Vec<_>>().as_slice(),
+                ["Build", id, "passed"] if id.parse::<u32>().is_ok() && reason.split(|c: char| !c.is_ascii_digit()).any(|n| n == *id))
+        });
+        let verified = response["result"]["reviewer_passed"] == true
+            && response["result"]["tests"] == "passed";
+        eprintln!(
+            "{} guided reviewer {tool} argv {flag} test={ran} advisory_pass={verified} exit={:?}",
+            std::env::consts::OS,
+            out.status.code()
+        );
+        passed &= ran && verified && out.status.success();
+    }
+    assert!(passed, "guided reviewer did not complete the test");
+}

@@ -26,6 +26,90 @@ pub(crate) fn uuid() -> String {
     )
 }
 
+// Linux can create a group-writable store under umask 002. Require the
+// login's primary group with no other primary or supplementary members.
+fn private_group(gid: u32) -> Option<bool> {
+    if !cfg!(target_os = "linux") || gid != rustix::process::getgid().as_raw() {
+        return Some(false);
+    }
+    let lookup = |args: &[&str]| {
+        let out = slop_core::api::process::run(
+            std::process::Command::new("/usr/bin/getent").args(args),
+            Duration::from_secs(2),
+            1024 * 1024,
+        )
+        .ok()?;
+        (out.code == 0)
+            .then(|| String::from_utf8(out.stdout).ok())
+            .flatten()
+    };
+    let gid = gid.to_string();
+    let uid = rustix::process::getuid().as_raw().to_string();
+    let users = lookup(&["passwd"])?;
+    let mut owner = None;
+    for row in users.lines() {
+        let mut fields = row.split(':');
+        let name = fields.next()?;
+        let user = fields.nth(1)?;
+        if fields.next()? == gid {
+            if user != uid {
+                return Some(false);
+            }
+            owner = Some(name);
+        }
+    }
+    let owner = owner?;
+    let group = lookup(&["group", &gid])?;
+    let fields = group.trim_end().split(':').collect::<Vec<_>>();
+    Some(
+        matches!(fields.as_slice(), [_, _, id, members] if *id == gid && members.split(',').all(|n| n.is_empty() || n == owner)),
+    )
+}
+
+pub(super) fn root(home: &Path, tool: &str, policy: &super::Policy) -> Result<PathBuf, String> {
+    use std::os::unix::fs::MetadataExt;
+    if !matches!(tool, "codex" | "claude") {
+        return Ok(home.to_owned());
+    }
+    let root = if tool == "codex" {
+        std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".codex"))
+            .join("sessions")
+    } else if let super::Policy::Claude(dir) = policy {
+        dir.join("projects")
+    } else {
+        std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".claude"))
+            .join("projects")
+    };
+    let error = "unsafe transcript directory";
+    if !root.is_absolute() || root.parent().unwrap().ancestors().any(Path::is_symlink) {
+        return Err(error.into());
+    }
+    if root
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(root);
+    }
+    let path = root.canonicalize().map_err(|_| error)?;
+    let meta = path.metadata().map_err(|_| error)?;
+    if (tool != "claude" && path != root)
+        || !meta.is_dir()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.mode() & 0o002 != 0
+        || meta.mode() & 0o020 != 0
+            && ((path != root && path != home.join(".claude/projects"))
+                || private_group(meta.gid()) != Some(true))
+    {
+        return Err(error.into());
+    }
+    transcripts(&path, u64::MAX)?;
+    Ok(path)
+}
+
 fn transcripts(root: &Path, after: u64) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -34,8 +118,10 @@ fn transcripts(root: &Path, after: u64) -> Result<Vec<PathBuf>, String> {
         if dir.is_symlink() {
             return Err("unsafe transcript directory".into());
         }
-        let Ok(entries) = dir.read_dir() else {
-            continue;
+        let entries = match dir.read_dir() {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("unreadable transcript directory".into()),
         };
         for entry in entries {
             count += 1;
@@ -44,6 +130,9 @@ fn transcripts(root: &Path, after: u64) -> Result<Vec<PathBuf>, String> {
             }
             let entry = entry.map_err(|_| "invalid session entry")?;
             let ty = entry.file_type().map_err(|_| "invalid session type")?;
+            if ty.is_symlink() {
+                return Err("unsafe transcript entry".into());
+            }
             if ty.is_dir() {
                 stack.push(entry.path());
             } else if ty.is_file()
@@ -116,7 +205,7 @@ fn orca_session(ws: &Path) -> Result<String, String> {
 }
 
 pub(super) fn wait(
-    home: &Path,
+    root: &Path,
     ws: &Path,
     start: &Value,
     text: &str,
@@ -126,17 +215,6 @@ pub(super) fn wait(
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let tool = start["tool"].as_str().ok_or("missing tool")?;
     let codex = tool == "codex";
-    let root = if codex {
-        std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".codex"))
-            .join("sessions")
-    } else {
-        std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".claude"))
-            .join("projects")
-    };
     static JSONL_UUID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$").unwrap()
     });
@@ -151,11 +229,10 @@ pub(super) fn wait(
             && row["cwd"] == json!(ws)
         {
             let proof = if matches!(tool, "opencode" | "agy") {
-                super::native::find(home, ws, start, text, model, deadline)?
+                super::native::find(root, ws, start, text, model, deadline)?
             } else {
                 let mut proof = None;
-                for file in
-                    transcripts(&root, start["time"].as_u64().ok_or("missing launch time")?)?
+                for file in transcripts(root, start["time"].as_u64().ok_or("missing launch time")?)?
                 {
                     let Some(id) = file
                         .file_name()

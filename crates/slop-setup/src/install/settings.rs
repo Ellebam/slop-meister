@@ -120,6 +120,14 @@ fn agy(home: &Path, host: &mut Value, mut source: Value) -> io::Result<()> {
     for (name, value) in rules.as_object().ok_or_else(invalid)? {
         append(section(host, "permissions")?, name, value, false)?;
     }
+    // A deny the guard cannot evaluate makes it refuse every command, so name it instead of installing it.
+    let denies: Vec<String> =
+        serde_json::from_value(host["permissions"]["deny"].clone()).map_err(|_| invalid())?;
+    if let Some(rule) = slop_policy::hooks::agy_unusable(&denies) {
+        return Err(io::Error::other(format!(
+            "~/{AGY} has invalid deny rule #{rule}, check its command syntax"
+        )));
+    }
     for (key, value) in source.as_object().ok_or_else(invalid)? {
         if key == "permissions" {
             continue;

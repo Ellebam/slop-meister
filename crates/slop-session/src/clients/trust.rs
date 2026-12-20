@@ -6,33 +6,119 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn codex(source: &str, key: &str) -> Result<Option<String>, String> {
-    let original = source
+fn codex(
+    source: &str,
+    key: &str,
+    ws: &Path,
+    binary: &Path,
+    previous: Option<&Path>,
+    reuse: bool,
+) -> Result<(Option<String>, Vec<String>), String> {
+    let mut flags = Vec::new();
+    let mut hashes = toml::Table::new();
+    let mut expected = source
         .parse::<toml::Table>()
         .map_err(|_| "invalid Codex trust store")?;
-    if let Some(entry) = original.get("projects").and_then(|v| v.get(key)) {
-        return if entry.get("trust_level").and_then(|v| v.as_str()) == Some("trusted") {
-            Ok(None)
-        } else {
-            Err("existing Codex project trust conflicts".into())
-        };
-    }
-    let entry = format!("[projects.{}]\ntrust_level = \"trusted\"\n", json!(key));
-    let addition = entry
-        .parse::<toml::Table>()
-        .map_err(|_| "invalid Codex trust path")?;
-    let result = format!("{source}\n{entry}");
-    let mut expected = original;
-    expected
+    let mut result = source.to_owned();
+    let projects = expected
         .entry("projects")
         .or_insert_with(|| toml::Table::new().into())
         .as_table_mut()
-        .ok_or("invalid Codex projects")?
-        .insert(key.into(), addition["projects"][key].clone());
+        .ok_or("invalid Codex projects")?;
+    if let Some(entry) = projects.get(key) {
+        if entry.get("trust_level").and_then(|v| v.as_str()) != Some("trusted") {
+            return Err("existing Codex project trust conflicts".into());
+        }
+    } else {
+        result.push_str(&format!(
+            "\n[projects.{}]\ntrust_level = 'trusted'\n",
+            json!(key)
+        ));
+        projects.insert(key.into(), toml::toml! { trust_level = "trusted" }.into());
+    }
+    let path = ws.join(".codex/hooks.json");
+    // Legacy workspaces without local hooks have nothing to register.
+    if !reuse
+        || !path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        let pinned = |path: &Path| {
+            path.to_str()
+                .map(|s| workspace::payload::codex_hooks(&super::quote(s)))
+                .ok_or("invalid binary")
+        };
+        let hooks = pinned(binary)?;
+        let prior = previous.map(pinned).transpose()?;
+        if workspace::read(&path)? != format!("{hooks}\n").as_bytes() {
+            return Err("unexpected Codex workspace hooks".into());
+        }
+        let mut state = &mut expected;
+        for table in ["hooks", "state"] {
+            state = state
+                .entry(table)
+                .or_insert_with(|| toml::Table::new().into())
+                .as_table_mut()
+                .ok_or("invalid Codex hook state")?;
+        }
+        for (event, native) in [
+            ("PreToolUse", "pre_tool_use"),
+            ("PermissionRequest", "permission_request"),
+        ] {
+            let id = format!("{}:{native}:0:0", path.display());
+            let hash = slop_policy::hooks::codex_hash(hooks["hooks"][event][0].clone(), native);
+            let registration =
+                |value: &str| format!("\n[hooks.state.{}]\ntrusted_hash = '{value}'\n", json!(id));
+            // Only rotate this workspace's generated entry on a verified upgrade.
+            // The final TOML comparison also protects unrelated entries and comments.
+            if let Some(old) = &prior
+                && let Some(entry) = state.get_mut(&id)
+                && let Some(value) = entry.get_mut("trusted_hash")
+            {
+                let old_hash =
+                    slop_policy::hooks::codex_hash(old["hooks"][event][0].clone(), native);
+                if value.as_str() == Some(&old_hash) {
+                    result = result.replacen(&registration(&old_hash), &registration(&hash), 1);
+                    *value = hash.clone().into();
+                }
+            }
+            let approved = |id: &str| -> Result<bool, String> {
+                let Some(entry) = state.get(id) else {
+                    return Ok(false);
+                };
+                if entry
+                    .get("enabled")
+                    .is_some_and(|v| v.as_bool() != Some(true))
+                    || entry.get("trusted_hash").and_then(|v| v.as_str()) != Some(&hash)
+                {
+                    return Err("conflicting Codex hook trust, review /hooks".into());
+                }
+                Ok(true)
+            };
+            let trust = toml::Table::from_iter([("trusted_hash".to_owned(), hash.clone().into())]);
+            // In a linked worktree Codex searches the main checkout for hooks.
+            // Supply pinned handlers and their trust only to this process.
+            if Path::new(key) != ws {
+                let session = format!("/<session-flags>/config.toml:{native}:0:0");
+                approved(&session)?;
+                let handlers = toml::Value::try_from(&hooks["hooks"][event])
+                    .map_err(|_| "invalid Codex hook settings")?;
+                flags.push(format!("hooks.{event}={handlers}"));
+                hashes.insert(session, trust.clone().into());
+            }
+            if !approved(&id)? {
+                result.push_str(&registration(&hash));
+                state.insert(id, trust.into());
+            }
+        }
+    }
     if result.parse::<toml::Table>().ok() != Some(expected) {
         return Err("cannot preserve Codex settings".into());
     }
-    Ok(Some(result))
+    if !hashes.is_empty() {
+        flags.push(format!("hooks.state={}", toml::Value::Table(hashes)));
+    }
+    Ok(((source != result).then_some(result), flags))
 }
 
 fn claude(source: &str, key: &str) -> Result<Option<String>, String> {
@@ -60,8 +146,16 @@ fn claude(source: &str, key: &str) -> Result<Option<String>, String> {
     Ok(Some(format!("{data:#}\n")))
 }
 
-pub(crate) fn apply(home: &Path, tool: &str, ws: &Path) -> Result<(), String> {
-    let key = ws.to_str().ok_or("invalid trust path")?;
+pub(crate) fn apply(
+    home: &Path,
+    o: &crate::launch::Options,
+    root: &Path,
+    ws: &Path,
+    binary: &Path,
+    previous: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let tool = o.tool();
+    let key = root.to_str().ok_or("invalid trust path")?;
     let path = match tool {
         "claude" => std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(PathBuf::from)
@@ -71,7 +165,7 @@ pub(crate) fn apply(home: &Path, tool: &str, ws: &Path) -> Result<(), String> {
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".codex"))
             .join("config.toml"),
-        _ => return Ok(()),
+        _ => return Ok(Vec::new()),
     };
     let parent = path.parent().ok_or("missing trust directory")?;
     if !path.is_absolute() || parent.ancestors().any(Path::is_symlink) {
@@ -95,10 +189,10 @@ pub(crate) fn apply(home: &Path, tool: &str, ws: &Path) -> Result<(), String> {
     let (source, mode) = before
         .as_ref()
         .map_or(("", 0o600), |(s, m)| (s.as_str(), *m));
-    let next = if tool == "codex" {
-        codex(source, key)?
+    let (next, flags) = if tool == "codex" {
+        codex(source, key, ws, binary, previous, o.reuse())?
     } else {
-        claude(source, key)?
+        (claude(source, key)?, Vec::new())
     };
     if let Some(text) = next {
         if read()? != before {
@@ -106,5 +200,39 @@ pub(crate) fn apply(home: &Path, tool: &str, ws: &Path) -> Result<(), String> {
         }
         super::terminal::write(&path, &text, mode)?;
     }
-    Ok(())
+    Ok(flags)
+}
+
+#[test]
+fn codex_trust_is_bound_to_both_pinned_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().canonicalize().unwrap();
+    let path = ws.join(".codex/hooks.json");
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let hooks = workspace::payload::codex_hooks("/pinned/slop");
+    fs::write(&path, format!("{hooks}\n")).unwrap();
+    let binary = Path::new("/pinned/slop");
+    let apply = |s: &str| codex(s, "repo", &ws, binary, None, false);
+    let source = "# preserve\n[projects.repo]\ntrust_level='trusted'\n";
+    let next = apply(source).unwrap().0.unwrap();
+    assert!(next.starts_with(source));
+    assert!(apply(&next).unwrap().0.is_none());
+    for name in ["pre_tool_use", "permission_request"] {
+        assert!(next.contains(&format!("{}:{name}:0:0", path.display())));
+    }
+    assert!(apply(&next.replace("sha256:", "wrong:")).is_err());
+    fs::write(
+        &path,
+        format!("{hooks}\n").replace("/pinned/slop", "foreign"),
+    )
+    .unwrap();
+    assert!(apply(source).is_err());
+    let upgraded = workspace::payload::codex_hooks("/next/slop");
+    fs::write(&path, format!("{upgraded}\n")).unwrap();
+    let upgrade = |s: &str| codex(s, "repo", &ws, Path::new("/next/slop"), Some(binary), true);
+    assert!(upgrade(&next.replace("sha256:", "wrong:")).is_err());
+    assert!(upgrade(&format!("{next}enabled = false\n")).is_err());
+    let refreshed = upgrade(&next).unwrap().0.unwrap();
+    assert!(refreshed.starts_with(source));
+    assert!(upgrade(&refreshed).unwrap().0.is_none());
 }

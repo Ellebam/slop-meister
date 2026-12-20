@@ -181,12 +181,17 @@ pub(crate) use command::script;
 pub(crate) use confirm::uuid;
 pub(crate) use trust::apply as trust;
 mod confirm;
+mod reply;
+pub(crate) use reply::first_reply;
+pub use reply::verify_opening;
 mod terminal;
 pub(crate) use terminal::{known, proof_owner, register, start, stop, write};
 pub(crate) mod provider;
 
 pub(crate) enum Policy {
     Native,
+    Claude(std::path::PathBuf),
+    Codex(Vec<String>),
     OpenCode(String),
     Agy(String, String),
 }
