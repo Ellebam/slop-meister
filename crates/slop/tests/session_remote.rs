@@ -188,6 +188,28 @@ exec "$EXE" remote-stdio
     assert!(!home.join("absent-repository").exists());
     assert!(!home.join(".slop/sessions/slopmeister-early").exists());
 
+    let overlay = local.join("overlay/plots/slopmeister/plot.toml");
+    write_file(
+        &overlay,
+        concat!(
+            include_str!("../../../assets/plots/slopmeister/plot.toml"),
+            "\n[target.readiness]\nfiles=['.env.local']\n"
+        ),
+        0o600,
+    );
+    let mut missing = args[..6].to_vec();
+    missing[2] = "slopmeister-missing";
+    let (_, reply) = run(&sender, &missing);
+    let message = reply["error"].as_str().unwrap();
+    assert!(
+        message.starts_with("uncertain_mutation: readiness")
+            && message.contains(".env.local")
+            && message.contains("Repair"),
+        "{reply}"
+    );
+    assert!(home.join(".slop/sessions/slopmeister-missing").is_dir());
+    fs::remove_file(overlay).unwrap();
+
     // A failure after the first write stays uncertain, even though the server knows the reason.
     write_file(
         &home.join("orca"),

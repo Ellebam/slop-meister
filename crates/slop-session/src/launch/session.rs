@@ -91,14 +91,18 @@ pub(crate) fn prepare(
         Some(r) => repository::roots(r)?,
         None => workspace::ROOTS.into_iter().map(String::from).collect(),
     };
+    let mut readiness = slots::Readiness::default();
     let prior = if reuse {
-        if let Some(repo) = &repo {
-            repository::registered(repo, &ws, &o.name)?;
-        }
-        if ws.canonicalize().ok().as_deref() != Some(&ws) {
-            return Err("missing or unsafe workspace".into());
-        }
-        let prior = workspace::verify(&ws)?;
+        let prior = readiness.check(|_| {
+            if let Some(repo) = &repo {
+                repository::registered(repo, &ws, &o.name)
+                    .map_err(|e| format!("{e}. Check git worktree list."))?;
+            }
+            if ws.canonicalize().ok().as_deref() != Some(&ws) {
+                return Err("missing or unsafe workspace. Check the saved workspace path.".into());
+            }
+            workspace::verify(&ws).map_err(|e| format!("{e}. Check the saved workspace files."))
+        })?;
         if let Some(release) = prior.get("release") {
             pin.release = slop_core::api::release::Digest::try_from(
                 release.as_str().ok_or("missing release")?.to_owned(),
@@ -189,14 +193,23 @@ pub(crate) fn prepare(
         "unattended":unattended,"native":o.native,
         "proof_owner":proof,"repository_add":!directory && proof.is_none(),"manager_run":manager,"tool":o.tool(),
         "weekly_update":o.has("weekly-update"),"weekly_housekeeping":o.has("weekly-housekeeping"),"allocation":null});
-    let gate = if state["shipping"] == "allow"
-        && dispatcher.is_none()
-        && prior.as_ref().is_none_or(|p| p["spine_digest"].is_null())
-    {
-        Some(slop_spine::gate::required(&settings)?.1)
-    } else {
-        None
-    };
+    let gate = readiness.check(|deadline| {
+        if launching {
+            slots::host(
+                &plot,
+                o.slot || prior.as_ref().is_some_and(|p| !p["allocation"].is_null()),
+                deadline,
+            )?;
+        }
+        if state["shipping"] == "allow"
+            && dispatcher.is_none()
+            && (launching || prior.as_ref().is_none_or(|p| p["spine_digest"].is_null()))
+        {
+            Ok(Some(slop_spine::gate::required(&settings)?.1))
+        } else {
+            Ok(None)
+        }
+    })?;
     if let Some(mut saved) = prior {
         for field in [
             "worktree",
@@ -247,9 +260,33 @@ pub(crate) fn prepare(
             &home,
         )?)
     };
+    let check_outputs = |ready: &mut slots::Readiness, allocated: bool| {
+        ready.check(|deadline| {
+            let slot = if allocated {
+                Some(
+                    slots::owned(
+                        repo.as_deref().ok_or("missing slot checkout")?,
+                        &ws,
+                        &o.plot,
+                        o.get("slot"),
+                    )
+                    .map_err(|e| format!(".slot.env {e}. Inspect slot status before recovery."))?,
+                )
+            } else {
+                None
+            };
+            if launching {
+                slots::outputs(&plot, &ws, slot.as_ref(), deadline)?;
+            }
+            Ok(())
+        })
+    };
+    if reuse {
+        check_outputs(&mut readiness, o.slot || !state["allocation"].is_null())?;
+    }
     if o.has("preflight") {
         return Ok(
-            json!({"preflight":true,"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
+            json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
         );
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
@@ -268,14 +305,6 @@ pub(crate) fn prepare(
             "resource plot needs slot up {} {} with the same repository, options and kickoff",
             o.plot, o.name
         ));
-    }
-    if reuse && (o.slot || !state["allocation"].is_null()) {
-        slots::owned(
-            repo.as_deref().ok_or("missing slot checkout")?,
-            &ws,
-            &o.plot,
-            o.get("slot"),
-        )?;
     }
     let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("abandon") {
@@ -303,7 +332,8 @@ pub(crate) fn prepare(
             &o.name,
             o.get("slot"),
             &plot,
-        )?;
+        )
+        .map_err(|e| readiness.error(format!("slot reservation {e}. Inspect slot status.")))?;
         state["allocation"] = json!(".slot.env");
         Some(slot)
     } else {
@@ -356,9 +386,18 @@ pub(crate) fn prepare(
         delivery.attach(&ws, &mut state, companion)?;
     }
     if let Some(slot) = allocation {
-        slot.prepare(&ws, &plot["slots"])?;
+        slot.prepare(&ws, &plot["slots"]).map_err(|e| {
+            readiness.error(format!(
+                "slot preparation {e}. Inspect the allocated slot before recovery."
+            ))
+        })?;
     }
-    workspace::verify(&ws)?;
+    readiness.check(|_| {
+        workspace::verify(&ws).map_err(|e| format!("{e}. Inspect the saved workspace files."))
+    })?;
+    if !reuse && launching {
+        check_outputs(&mut readiness, !state["allocation"].is_null())?;
+    }
     let trust_root = match repo.as_deref() {
         Some(repo) => repo,
         None if dispatcher.is_none() && o.tool() == "claude" => {
@@ -399,5 +438,6 @@ pub(crate) fn prepare(
                 .ok_or("missing worker session")?,
         )?;
     }
+    result["readiness_ms"] = json!(readiness.ms());
     Ok(result)
 }

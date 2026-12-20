@@ -231,6 +231,7 @@ pub(super) fn validate(data: &Table) -> Result<(), String> {
             "repository",
             "light_tier",
             "service_actions",
+            "readiness",
             "mcp_servers",
             "cheap_tier",
             "night_mode",
@@ -238,6 +239,59 @@ pub(super) fn validate(data: &Table) -> Result<(), String> {
         ],
     )?;
     tools(t)?;
+    if t.contains_key("readiness") {
+        let list = table(t, "readiness", "target.readiness")?;
+        keys(
+            list,
+            "target.readiness.",
+            &["tools", "files", "logins", "listeners"],
+        )?;
+        let file = |s: &str| {
+            s.split('/').all(|part| {
+                !matches!(part, "" | "." | "..")
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+            })
+        };
+        for (key, items) in list {
+            if !items.as_array().is_some_and(|v| v.len() <= 32)
+                || !unique(items, |s| {
+                    s.len() <= 160
+                        && match key.as_str() {
+                            "tools" => {
+                                if let Some(path) = s.strip_prefix("./") {
+                                    file(path)
+                                } else if let Some((tool, version)) = s.split_once('@') {
+                                    matches!(tool, "node" | "npm" | "python3" | "rustc" | "cargo")
+                                        && version.split('.').count() <= 3
+                                        && version.split('.').all(|v| {
+                                            v.parse::<u16>().is_ok_and(|n| n.to_string() == v)
+                                        })
+                                } else {
+                                    name(s)
+                                        || (!s.contains('/')
+                                            && file(s)
+                                            && !s.starts_with(['-', '.']))
+                                }
+                            }
+                            "files" => file(s),
+                            "logins" => matches!(s, "gh" | "glab"),
+                            "listeners" => data
+                                .get("slots")
+                                .and_then(|t| t.get("ports"))
+                                .and_then(|ports| ports.get(s))
+                                .is_some(),
+                            _ => false,
+                        }
+                })
+            {
+                return Err(format!(
+                    "target.readiness.{key}: expected up to 32 unique valid entries"
+                ));
+            }
+        }
+    }
     choice(t, "tasks", "target.tasks", &["github", "vault", "manual"])?;
     if t.contains_key("night_mode") {
         return Err(

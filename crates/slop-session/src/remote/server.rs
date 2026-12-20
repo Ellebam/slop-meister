@@ -220,6 +220,9 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
             result.map_err(|reason| match reason.as_str() {
                 launch::WORKSPACE_EXISTS => Refusal::Launch("workspace_exists".into()),
                 crate::claims::ALREADY_CLAIMED => Refusal::Launch("issue_already_claimed".into()),
+                _ if written && reason.starts_with("readiness (") => {
+                    Refusal::Launch(format!("{}{reason}", super::PARTIAL))
+                }
                 _ if written => Error::UncertainMutation.into(),
                 _ => refused(reason),
             })

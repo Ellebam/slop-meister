@@ -284,6 +284,10 @@ pub fn build(
         ".claude/settings.json",
         format!("{settings:#}\n"),
     );
+    writable.push(json!(slop_spine::receipt::gate_root(
+        home,
+        s["task"].as_str().ok_or("missing task")?
+    )?));
     let roots = writable
         .iter()
         .map(Value::to_string)

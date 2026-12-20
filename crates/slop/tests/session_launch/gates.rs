@@ -1,6 +1,269 @@
 use super::*;
 
 #[test]
+fn gate_isolates_node() {
+    let name = "slopmeister-node";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck the package.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.origin(&t.repo);
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\nsetup=['absent-prep']\ncommand=['absent-gate']\ntimeout_s=10\n",
+    );
+    for args in [
+        vec!["--tool", "codex", "--preflight"],
+        vec!["--tool", "codex"],
+    ] {
+        let reply = t.launch(&args);
+        let error = reply["error"].as_str().unwrap();
+        assert!(
+            error.contains("absent-prep") && error.contains("absent-gate") && !t.ws.exists(),
+            "{reply}"
+        );
+    }
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand=['node','pkg/check.cjs']\ntimeout_s=10\n",
+    );
+    let launch = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(launch["ok"], true, "{launch}");
+    let ws = &t.ws;
+    put(ws.join(".gitignore"), "node_modules/\n");
+    put(
+        ws.join("node_modules/example-dep/index.js"),
+        "module.exports=1",
+    );
+    put(
+        ws.join("pkg/node_modules/example-dep/index.js"),
+        "module.exports=2",
+    );
+    for (dir, version) in [(ws.clone(), "1"), (ws.join("pkg"), "2")] {
+        let out = t
+            .cmd(&dir, "node")
+            .args(["-p", "require('example-dep')"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), version);
+    }
+    put(
+        ws.join("pkg/check.cjs"),
+        r#"
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const scratch = require('node:module').createRequire(path.join(os.tmpdir(), 'probe.js'));
+const version = load => { try { return load('example-dep'); } catch (e) {
+    if (e.code !== 'MODULE_NOT_FOUND') throw e;
+    return 'missing';
+}};
+const before = [version(require), version(scratch)];
+fs.mkdirSync('pkg/node_modules/example-dep', {recursive:true});
+fs.writeFileSync('pkg/node_modules/example-dep/index.js', 'module.exports=2');
+fs.writeFileSync(path.join(os.homedir(), 'observed'), JSON.stringify([
+    ...before, version(require), process.cwd(), os.tmpdir(), process.env.PWD
+]));
+"#,
+    );
+    t.env
+        .insert("TMPDIR", path(&ws.join(".slopmeister-tmp")).into());
+    t.env
+        .insert("NODE_PATH", path(&ws.join("node_modules")).into());
+    t.ok(ws, &["candidate", "freeze"]);
+    t.ok(ws, &["spine", "gate"]);
+    let observed = read(t.home.join("observed"));
+    assert_eq!(observed[0], "missing", "{observed}");
+    assert_eq!(observed[1], "missing", "{observed}");
+    assert_eq!(observed[2], 2);
+    assert_eq!(observed[3], observed[5]);
+    for i in [3, 4] {
+        let dir = Path::new(observed[i].as_str().unwrap());
+        assert!(dir.starts_with(t.home.join(format!(".slop-gate-{name}"))));
+        assert!(!dir.starts_with(ws) && !dir.exists());
+    }
+    let root = t.home.join(format!(".slop-gate-{name}"));
+    let planted = root.join("node_modules/example-dep/index.js");
+    put(&planted, "module.exports=3");
+    t.error(ws, &["spine", "gate"], "unexpected entry in gate directory");
+    assert_eq!(text(&planted), "module.exports=3");
+    assert_eq!(read(t.config(ws).join("gate.json"))["code"], 125);
+    fs::remove_dir_all(root.join("node_modules")).unwrap();
+    fs::remove_dir(&root).unwrap();
+    symlink(ws.join(".slopmeister-tmp"), root).unwrap();
+    t.error(ws, &["spine", "gate"], "unsafe gate directory");
+    assert_eq!(read(t.config(ws).join("gate.json"))["code"], 125);
+}
+
+#[test]
+fn gate_prepares_slot_and_workspace_dependencies() {
+    let name = "slopmeister-deps";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck the workspace.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env
+        .insert("SLOT_STATE_DIR", path(&t.home.join("slots")).into());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let config = t.home.join(".config/slop");
+    put(
+        config.join("overlay/plots/slopmeister/plot.toml"),
+        PLOT.replace(
+            "none = true",
+            &format!("max = 1\n[slots.ports]\nSAMPLE_PORT = {}", port - 1),
+        ),
+    );
+    let profile = config.join("spine.toml");
+    put(
+        &profile,
+        "[plot.slopmeister.gate]\nsetup=['node','prepare.cjs']\ncommand=['node','check.cjs']\ntimeout_s=8\n",
+    );
+    t.origin(&t.repo);
+    t.ok(
+        &t.home,
+        &[
+            "slot",
+            "up",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--slot",
+            "1",
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    put(profile, "");
+    let ws = &t.ws;
+    put(ws.join(".gitignore"), "node_modules/\n.env.local\n");
+    put(ws.join("lib/index.js"), "module.exports=42");
+    put(
+        ws.join("package.json"),
+        r#"{"name":"gate","private":true,"workspaces":["lib"]}"#,
+    );
+    put(
+        ws.join("lib/package.json"),
+        r#"{"name":"workspace-lib","version":"1.0.0"}"#,
+    );
+    put(
+        ws.join("package-lock.json"),
+        r#"{"name":"gate","lockfileVersion":3,"packages":{"":{"name":"gate","workspaces":["lib"]},"lib":{"name":"workspace-lib","version":"1.0.0"},"node_modules/workspace-lib":{"resolved":"lib","link":true}}}"#,
+    );
+    put(
+        ws.join("prepare.cjs"),
+        r#"
+const fs = require('node:fs');
+const git = (...args) => require('node:child_process').execFileSync('git', args);
+if (fs.existsSync('.env.local')) throw Error('setup ran twice');
+fs.copyFileSync('.slot.env','.env.local');
+switch (process.env.CASE) {
+    case 'staged': git('rm','--cached','lib/index.js'); break;
+    case 'hidden': git('update-index','--assume-unchanged','lib/index.js');
+                   fs.writeFileSync('lib/index.js',''); break;
+    case 'extra': fs.writeFileSync('injected.js',''); break;
+    case 'slot': fs.writeFileSync('.slot.env','SLOT=9'); break;
+    case 'timeout': setTimeout(() => {}, 15000); break;
+    case 'verbose': process.stdout.write('x'.repeat(1024 * 1024 + 1)); break;
+    case 'broken': console.error('dependency unavailable'); process.exit(7);
+    default:
+        require('node:child_process').execFileSync('npm',
+            ['ci','--offline','--ignore-scripts','--no-audit','--no-fund','--cache',require('node:os').tmpdir()+'/npm'],
+            {stdio:'inherit'});
+}
+"#,
+    );
+    put(
+        ws.join("check.cjs"),
+        r#"
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+assert.equal(require('workspace-lib'),42);
+assert.equal(process.version,process.env.EXPECTED_NODE);
+if (process.env.IN_GATE) assert.equal(process.umask(),0o077);
+fs.writeFileSync(process.env.HOME+'/ran','yes');
+require('node:assert').equal(fs.readFileSync('.env.local','utf8').match(/^SAMPLE_PORT=(\d+)$/m)[1], process.env.EXPECTED_PORT);
+if (process.env.CASE === 'fail') {
+    console.log('discard me'+'x'.repeat(5000)+'\nsuite failed');
+    console.error('API_TOKEN=synthetic-sensitive-value');
+    console.error('\x1b[31mfailed: widget\u202e');
+    process.exit(9);
+}
+"#,
+    );
+    t.env.insert("EXPECTED_PORT", port.to_string());
+    let version = t.cmd(ws, "node").arg("--version").output().unwrap();
+    t.env.insert(
+        "EXPECTED_NODE",
+        String::from_utf8(version.stdout).unwrap().trim().into(),
+    );
+    let frozen = t.ok(ws, &["candidate", "freeze"]);
+    for script in ["prepare.cjs", "check.cjs"] {
+        let out = t.cmd(ws, "node").arg(script).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    fs::remove_file(t.home.join("ran")).unwrap();
+    let env = text(ws.join(".env.local"));
+    t.env.insert("IN_GATE", "1".into());
+    let gate = ["spine", "gate"];
+    t.ok(ws, &gate);
+    let ran = t.home.join("ran");
+    fs::remove_file(&ran).unwrap();
+    assert_eq!(text(ws.join(".env.local")), env);
+    assert_eq!(t.ok(ws, &["candidate", "status"]), frozen);
+    let record = t.config(ws).join("gate.json");
+    for (case, expected) in [
+        ("hidden", "setup changed"),
+        ("staged", "setup changed"),
+        ("extra", "setup changed"),
+        ("slot", "setup changed"),
+        ("broken", "dependency unavailable"),
+        ("verbose", "gate setup output exceeded"),
+        ("timeout", "124"),
+    ] {
+        t.env.insert("CASE", case.into());
+        let reply = t.error(ws, &gate, "gate setup");
+        let message = reply["error"].as_str().unwrap();
+        let log = Path::new(message.rsplit_once("Log: ").unwrap().1);
+        assert!(text(log).contains(expected), "{message}");
+        assert!(!ran.exists());
+        assert_ne!(read(&record)["code"], 0);
+    }
+    t.env.insert("CASE", "fail".into());
+    let reply = t.error(ws, &gate, "exit 9");
+    let msg = reply["error"].as_str().unwrap();
+    assert!(
+        msg.contains(frozen["base"].as_str().unwrap()) && msg.contains(&t.env["EXPECTED_NODE"])
+    );
+    assert!(!msg.contains("widget") && !msg.contains("synthetic-sensitive-value"));
+    let log = Path::new(msg.rsplit_once("Log: ").unwrap().1);
+    assert!(!log.starts_with(ws) && log.starts_with(&t.home));
+    assert_eq!(log.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let output = text(log);
+    assert!(output.contains("suite failed") && output.contains("failed: widget"));
+    assert!(!output.contains("discard me") && !output.contains(['\x1b', '\u{202e}']));
+    assert!(!output.contains("synthetic-sensitive-value") && output.contains("[REDACTED]"));
+    assert!(!text(&record).contains("widget"));
+    t.env.remove("CASE");
+    t.ok(ws, &gate);
+    assert_eq!(read(record)["code"], 0);
+    assert_eq!(text(log), output);
+    assert!(
+        fs::read_dir(t.home.join(format!(".slop-gate-{name}")))
+            .unwrap()
+            .all(|e| e
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "log"))
+    );
+}
+
+#[test]
 fn gate_and_proof_delivery() {
     delivery(true);
 }
@@ -335,4 +598,143 @@ echo '{"passed":true}'
     assert_eq!(t.ok(ws, &status)["current"], false);
     t.error(ws, &review, "members changed");
     t.error(&companion, &push, "members changed");
+}
+#[test]
+fn readiness_stops_before_worker_and_rechecks_owned_slot() {
+    let name = "slopmeister-ready";
+    let mut t = World::new(name);
+    let home = &t.home;
+    let ws = &t.ws;
+    t.env
+        .insert("SLOT_STATE_DIR", path(&home.join("slots")).into());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let config = home.join(".config/slop/overlay/plots/slopmeister/plot.toml");
+    let plot = PLOT.replace(
+        "none = true",
+        &format!(
+            "max=1\nsetup=['prepare']\ncompose='db.yml'\n[slots.ports]\nDB_PORT={}",
+            port - 1
+        ),
+    );
+    let up = [
+        "slot",
+        "up",
+        path(&t.repo),
+        "slopmeister",
+        name,
+        "--tool",
+        "codex",
+        "--model",
+        "fixture-model",
+        "--confirm-timeout",
+        "3",
+    ];
+    let check = [&up[..], &["--preflight"]].concat();
+    let reuse = [
+        "launch",
+        path(&t.repo),
+        "slopmeister",
+        name,
+        "--redispatch",
+        "--preflight",
+    ];
+    let declare = |list: &str| put(&config, format!("{plot}\n[target.readiness]\n{list}\n"));
+    let fail = |args: &[&str], expected: &str| {
+        let v = t.error(home, args, expected);
+        assert!(
+            v["error"].as_str().unwrap().contains("ms")
+                && !v.to_string().contains("synthetic-secret"),
+            "{v}"
+        );
+        assert!(!t.state.join("live").exists());
+    };
+    for bad in [
+        "files=['../file']",
+        "listeners=['OTHER']",
+        "logins=['sh']",
+        "tools=['sh@1']",
+    ] {
+        declare(bad);
+        t.error(home, &check, "readiness");
+    }
+    put(t.repo.join("db.yml"), "services: {}");
+    t.git(&t.repo, &["add", "db.yml"]);
+    t.git(&t.repo, &["commit", "-m", "fixture"]);
+    executable(
+        t.tools.join("prepare"),
+        "#!/bin/sh\necho setup >> \"$HOME/calls\"\n",
+    );
+    executable(
+        t.tools.join("docker"),
+        r#"#!/bin/sh
+case "$*" in
+    *"config --services"*) echo db ;;
+    *" ps "*) cat "$HOME/health" ;;
+esac
+"#,
+    );
+    declare("tools=['missing-host-tool']");
+    fail(&check, "missing-host-tool");
+    declare("tools=['node@999']");
+    fail(&up, "node@999");
+    declare("tools=['gnu-tar']");
+    executable(t.tools.join("tar"), "#!/bin/sh\necho bsdtar\n");
+    fail(&check, "GNU tar");
+    fs::remove_file(t.tools.join("tar")).unwrap();
+    declare(
+        "tools=['node','./bin/check']\nfiles=['.env.local']\nlisteners=['DB_PORT']\nlogins=['gh']",
+    );
+    let gh = t.tools.join("gh");
+    fs::remove_file(&gh).unwrap();
+    executable(&gh, "#!/bin/sh\necho synthetic-secret >&2\nexit 1\n");
+    fail(&check, "gh auth login");
+    executable(&gh, "#!/bin/sh\nsleep 30\n");
+    fail(&check, "timed out");
+    executable(&gh, "#!/bin/sh\ntest \"$1 $2\" = 'auth status'\n");
+    let pre = t.ok(home, &check);
+    assert!(pre["readiness_ms"].is_number() && !ws.exists(), "{pre}");
+    fail(&up, ".env.local");
+    let file = ws.join(".env.local");
+    symlink(home.join("calls"), &file).unwrap();
+    fail(&reuse, ".env.local");
+    fs::remove_file(&file).unwrap();
+    put(&file, "fixture");
+    fail(&reuse, "bin/check");
+    executable(ws.join("bin/check"), "#!/bin/sh\nexit 1\n");
+    let allocation = ws.join(".slot.env");
+    let row = text(&allocation);
+    put(
+        &allocation,
+        row.replace(&format!("DB_PORT={port}"), "DB_PORT=0"),
+    );
+    fail(&reuse, ".slot.env");
+    put(&allocation, row);
+    let health = |status: &str| {
+        put(
+            home.join("health"),
+            json!({"State":"running","Service":"db","Health":status}).to_string(),
+        )
+    };
+    health("unhealthy");
+    fail(&reuse, "db");
+    health("healthy");
+    fail(&reuse, "DB_PORT");
+    let _db = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let ready = t.ok(home, &reuse);
+    assert!(ready["readiness_ms"].is_number(), "{ready}");
+    eprintln!(
+        "readiness host {} ms, owned slot {} ms",
+        pre["readiness_ms"], ready["readiness_ms"]
+    );
+    for result in [&pre, &ready] {
+        assert!(result["readiness_ms"].as_u64().unwrap() < 5000);
+    }
+    let started = t.ok(home, &reuse[..reuse.len() - 1]);
+    assert_eq!(started["confirmed"], true, "{started}");
+    assert!(started["readiness_ms"].is_number() && t.state.join("live").exists());
+    assert_eq!(text(home.join("calls")), "setup\n");
 }

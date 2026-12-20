@@ -16,6 +16,8 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 use crate::plots;
+use slop_core::api::process;
+use slop_spine::gate;
 use std::{
     collections::BTreeMap,
     fs,
@@ -23,7 +25,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Command as Process,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use toml::Value;
 
@@ -309,16 +311,17 @@ impl Allocation {
         }
         if let Some(args) = t.get("setup").and_then(Value::as_array) {
             let mut words = args.iter().map(|v| v.as_str().unwrap());
-            let mut cmd = Process::new(words.next().unwrap());
+            let tool = words.next().unwrap();
+            let mut cmd = Process::new(tool);
             cmd.args(words)
                 .env_remove("SLOPMEISTER_SLOT_PHASE")
                 .envs(&self.env)
                 .current_dir(workspace);
             let result =
                 slop_core::api::process::run(&mut cmd, Duration::from_secs(900), 1024 * 1024)
-                    .map_err(|_| "slot setup failed")?;
+                    .map_err(|_| format!("slot setup {tool} failed"))?;
             if result.code != 0 {
-                return Err(format!("slot setup exited {}", result.code));
+                return Err(format!("slot setup exited {} ({tool})", result.code));
             }
         }
         Ok(())
@@ -344,3 +347,221 @@ fn allocation_is_sorted_and_duplicate_writes_preserve_it() {
 }
 mod down;
 pub(crate) use down::{execute, owned, run};
+
+// Charge only verification time. Allocation, setup and opening the client have their own limits.
+#[derive(Default)]
+pub(crate) struct Readiness(Duration);
+
+impl Readiness {
+    pub fn ms(&self) -> u128 {
+        self.0.as_micros().div_ceil(1000)
+    }
+
+    pub fn error(&self, reason: impl std::fmt::Display) -> String {
+        format!("readiness ({} ms) {reason}", self.ms())
+    }
+
+    pub fn check<T>(&mut self, f: impl FnOnce(Instant) -> Result<T, String>) -> Result<T, String> {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5).saturating_sub(self.0);
+        let result = f(deadline);
+        self.0 += start.elapsed();
+        result.map_err(|reason| self.error(reason))
+    }
+}
+
+fn entries<'a>(plot: &'a toml::Table, key: &str) -> impl Iterator<Item = &'a str> {
+    plot["target"]
+        .get("readiness")
+        .and_then(|v| v.get(key))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+fn probe(
+    deadline: Instant,
+    tool: &str,
+    args: &[&str],
+    fix: &str,
+) -> Result<process::Output, String> {
+    let path = gate::program(tool).ok_or_else(|| format!("tool {tool} missing. Check PATH."))?;
+    let timeout = deadline
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_secs(2));
+    let timed_out = || format!("{tool} {} timed out. {fix}", args[0]);
+    if timeout.is_zero() {
+        return Err(timed_out());
+    }
+    let out = process::run(Process::new(path).args(args), timeout, 65536)
+        .map_err(|_| format!("{tool} {} failed. {fix}", args[0]))?;
+    if out.code == 124 {
+        return Err(timed_out());
+    }
+    Ok(out)
+}
+
+pub(crate) fn host(plot: &toml::Table, slot: bool, deadline: Instant) -> Result<(), String> {
+    let slots = plot.get("slots").filter(|_| slot);
+    let compose = slots.and_then(|t| t.get("compose")).map(|_| "docker");
+    let setup = slots
+        .and_then(|t| t.get("setup"))
+        .and_then(|v| v[0].as_str())
+        .filter(|s| !s.contains('/'));
+    for tool in compose.into_iter().chain(setup) {
+        if gate::program(tool).is_none() {
+            return Err(format!("slot tool {tool} missing. Check PATH."));
+        }
+    }
+    for item in entries(plot, "tools").filter(|s| !s.starts_with("./")) {
+        if let Some((tool, want)) = item.split_once('@') {
+            let fix = format!("Select {item} on PATH.");
+            let out = probe(deadline, tool, &["--version"], &fix)?;
+            let found = gate::version(&out.stdout).unwrap_or_default();
+            let found = found.trim_start_matches('v');
+            if out.code != 0 || !(found == want || found.starts_with(&format!("{want}."))) {
+                return Err(format!("runtime {item} unavailable. {fix}"));
+            }
+        } else if item == "gnu-tar" {
+            let fix = "Select GNU tar on PATH.";
+            let out = probe(deadline, "tar", &["--version"], fix)?;
+            if out.code != 0 || !out.stdout.starts_with(b"tar (GNU tar)") {
+                return Err(fix.into());
+            }
+        } else if gate::program(item).is_none() {
+            return Err(format!("tool {item} missing. Check PATH."));
+        }
+    }
+    for id in entries(plot, "logins") {
+        let fix = format!("Check {id} auth login on this host.");
+        let out = probe(deadline, id, &["auth", "status"], &fix)?;
+        if !gate::service_login(id, &out) {
+            return Err(format!("login {id} failed. {fix}"));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn outputs(
+    plot: &toml::Table,
+    ws: &Path,
+    slot: Option<&Allocation>,
+    deadline: Instant,
+) -> Result<(), String> {
+    use rustix::fs::{Access, access};
+    let tools = entries(plot, "tools")
+        .filter_map(|s| s.strip_prefix("./"))
+        .map(|s| (s, Access::EXEC_OK));
+    for (name, mode) in entries(plot, "files")
+        .map(|s| (s, Access::READ_OK))
+        .chain(tools)
+    {
+        let path = ws.join(name);
+        if path.canonicalize().ok().as_ref() != Some(&path)
+            || !path
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+            || access(&path, mode).is_err()
+        {
+            return Err(format!(
+                "setup output {name} missing or unsafe. Repair the plot setup output."
+            ));
+        }
+    }
+    let Some(slot) = slot else {
+        return if let Some(key) = entries(plot, "listeners").next() {
+            Err(format!("listener {key} needs a slot. Use slot up."))
+        } else {
+            Ok(())
+        };
+    };
+    let t = plot
+        .get("slots")
+        .filter(|t| t.get("ports").is_some())
+        .ok_or("missing slots.ports. Restore the plot declaration.")?;
+    let n = slot.env["SLOT"].parse::<i64>().unwrap();
+    let expected = ports(t, n);
+    for (key, port) in &expected {
+        if n > max(t) || slot.env.get(key) != Some(&port.to_string()) {
+            return Err(format!(
+                ".slot.env {key} mismatch. Check the slot declaration."
+            ));
+        }
+    }
+    if let Some(relative) = t.get("compose").and_then(Value::as_str) {
+        let file = ws.join(relative);
+        if slot.env.get("SLOT_COMPOSE").map(Path::new) != Some(&file)
+            || check_compose(ws, relative).is_err()
+        {
+            return Err(format!(
+                "Compose file {relative} mismatch. Restore the slot manifest."
+            ));
+        }
+        let fix = "Inspect the slot with docker compose ps --all.";
+        let env = slot.data.join(FILE);
+        let args = vec![
+            "compose",
+            "--env-file",
+            env.to_str().ok_or(fix)?,
+            "-f",
+            file.to_str().ok_or(fix)?,
+            "-p",
+            &slot.env["SLOT_PROJECT"],
+        ];
+        let run = |tail: &[&str]| {
+            let mut command = args.clone();
+            command.extend_from_slice(tail);
+            let out = probe(deadline, "docker", &command, fix)?;
+            if out.code != 0 {
+                return Err(format!("docker compose {} failed. {fix}", tail[0]));
+            }
+            String::from_utf8(out.stdout).map_err(|_| fix.to_string())
+        };
+        let services = run(&["config", "--services"])?;
+        let rows = run(&["ps", "--all", "--format", "json"])?;
+        let mut states = Vec::new();
+        for row in serde_json::Deserializer::from_str(&rows).into_iter::<serde_json::Value>() {
+            match row.map_err(|_| fix)? {
+                serde_json::Value::Array(items) => states.extend(items),
+                item => states.push(item),
+            }
+        }
+        if services.trim().is_empty() {
+            return Err(format!("No Compose services. {fix}"));
+        }
+        for name in services.lines() {
+            let mut matches = states.iter().filter(|v| v["Service"] == name).peekable();
+            if matches.peek().is_none()
+                || !matches.all(|v| {
+                    v["State"] == "running"
+                        && matches!(v["Health"].as_str(), Some("" | "healthy") | None)
+                        || v["State"] == "exited" && v["ExitCode"] == 0
+                })
+            {
+                let id = if name.len() <= 80
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                {
+                    name
+                } else {
+                    "unknown"
+                };
+                return Err(format!("Compose service {id} missing or unhealthy. {fix}"));
+            }
+        }
+    } else if slot.env.contains_key("SLOT_COMPOSE") {
+        return Err("unexpected Compose allocation. Check the slot declaration.".into());
+    }
+    for key in entries(plot, "listeners") {
+        let port = expected[key] as u16;
+        let timeout = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(100));
+        std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), timeout).map_err(
+            |_| format!("listener {key} port {port} unavailable. Check the slot service."),
+        )?;
+    }
+    Ok(())
+}

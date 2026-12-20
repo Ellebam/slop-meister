@@ -26,6 +26,12 @@ Use `<plot>-<ticket>-<one or two words>` for new session names, keeping them nea
 Each repository plot declares its resources in `[slots]` inside plot.toml. A plot without a repository has no slots table. A repository without resources declares only `none = true`.
 
 ```toml
+[target.readiness]
+tools = ["node@24", "npm", "./bin/check"]
+files = [".env.local"]
+logins = ["gh"]
+listeners = ["PG_PORT"]
+
 [slots]
 max = 3
 compose = "docker/compose.yml"
@@ -54,16 +60,25 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 ## Allocate a slot
 
 1. Pick the lowest number unused by the repository's worktrees and Slopmeister's `tmp/slots/` data directories, or use `--slot <n>`.
-2. Expand the ports and check live listeners. A collision names the port and process.
-3. Claim `tmp/slots/<plot>-slot<N>` with atomic directory creation. Concurrent allocation or leftover state fails with the matching teardown command.
+2. Expand the ports and check live listeners. A collision names the port.
+3. Claim `tmp/slots/<plot>-slot<N>` with atomic directory creation. Concurrent allocation or leftover state stops launch.
 4. Write sorted `KEY=value` lines for reserved keys and ports to `.slot.env`. Never source it. Compose reads it as data through `--env-file`.
 5. Prepare the normal worktree, deliver fixed Slopmeister configuration and `.slot.env`, exclude the allocation from Git status and protect it from commits.
-6. Resolve the repository-owned compose manifest inside that prepared worktree and wait for every declared service. Running services must be healthy when they declare a health check, and completed one-shot services must exit zero. A missing, unhealthy or nonzero-exit service reverses allocation.
-7. Run declared setup, record generated output digests and open the worker only after setup succeeds. Setup has a 900-second limit and its owned children are stopped before rollback. Failure retains a private `setup.log`.
+6. Resolve the repository-owned Compose manifest in that worktree and run Compose with `--wait`.
+7. Run the declared setup once with a 900-second limit. Verify the worktree, allocation, services and declared outputs before opening the worker.
 
-Startup failure saves services' `docker compose logs --no-color --timestamps` before teardown. Workers use `tmp/slots/<name>.failed-<unique>/compose.log`, or `<SLOT_STATE_DIR>/<name>.failed-<unique>/compose.log`. Directory mode 700 and log mode 600 protect sensitive data. Evidence survives teardown. Delete it after diagnosis. `slop install clean` lists such folders older than 24 hours and removes them with `--apply`. Collection failure preserves startup errors and partial logs.
+## Worker readiness
 
-The launcher refuses tracked delivery basenames. Preparation, Compose or setup failure before terminal opening reverses allocation. `SLOT_LAUNCHER` refuses Compose and setup declarations. After allocation delivery, reversal deletes the branch only at its starting commit, permitting retry. Earlier failures keep it. After terminal opening is attempted, resources stay up because a worker may exist. Inspect it before cleanup.
+Each plot can list what it needs in the optional `[target.readiness]` table. Use up to 32 unique entries per list. Leave out unused lists.
+
+- `tools` names programs on PATH. Use `gnu-tar` for GNU tar, or pin a numeric version prefix for node, npm, python3, rustc or cargo. Prefix setup-built executables with `./`.
+- `files` names nonempty readable setup outputs relative to the workspace. Files and local executables must be regular files without symlinks. The check never reads their contents.
+- `logins` accepts gh and glab. The launcher checks service login status without printing command output. Worker client identity is separate.
+- `listeners` lists keys in `slots.ports` that must accept a loopback connection after setup. Include the database port. Omit ports reserved for later use. Give the database a Compose health check. Every declared service must be running and healthy if monitored, or have exited successfully.
+
+Fresh `--preflight` checks host inputs without allocation. Launch checks those inputs again and verifies the prepared workspace. Redispatch checks the saved slot before stopping the worker, including with `--preflight`. It never repeats setup. The result gives `readiness_ms` excluding setup and client startup. Probes share five seconds, with at most two seconds and 64 KiB per command stream and 100 ms per connection.
+
+On failure, give the manager the item and fix. Inspect any retained worktree, slot and claim before recovery. After repairing a prepared workspace, check the same launch with `--redispatch --preflight`. Release resources only through the ordered slot procedure.
 
 ## Check allocations
 

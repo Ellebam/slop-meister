@@ -232,13 +232,17 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
     if profile.performance == "high" && plot.benchmark.is_none() {
         return Err("high performance needs benchmark".into());
     }
+    if plot.benchmark.as_ref().is_some_and(|h| h.setup.is_some()) {
+        return Err("benchmark does not support gate setup".into());
+    }
+    let invalid = |argv: &Vec<String>| {
+        argv.first().is_none_or(|s| s.trim().is_empty()) || argv.iter().any(|s| s.contains('\0'))
+    };
     for hook in [&plot.benchmark, &plot.gate, &plot.mutation]
         .into_iter()
         .flatten()
     {
-        if hook.command.first().is_none_or(|s| s.trim().is_empty())
-            || hook.command.iter().any(|s| s.contains('\0'))
-            || hook.timeout_s == 0
+        if invalid(&hook.command) || hook.setup.as_ref().is_some_and(invalid) || hook.timeout_s == 0
         {
             return Err("invalid hook command or timeout".into());
         }

@@ -36,7 +36,7 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 Use a disposable home for the [Rust launch and Git checks](launcher-native.md#rust-test-candidate).
 
-Rust workers with shipping permission need a reviewed gate before launch. Use the same launch arguments with `--preflight` to check the selected depth. A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
+Rust workers with shipping permission need a reviewed gate before launch. Run `slop doctor` on the executing host to see tool gaps. Use the same launch arguments with `--preflight` to check the selected depth, gate programs and [worker checklist](slots.md#worker-readiness). A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
 
 ## Fixed delivery
 
@@ -65,7 +65,7 @@ The primary task branch starts at the target checkout’s current HEAD. The oper
 
 Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and a standalone dispatcher gets the invoking checkout. Claude receives grants in `.claude/access-settings.json` (`permissions.additionalDirectories`), Codex receives `writable_roots` in `.codex/config.toml`, and `agy` receives `read_file`/`write_file` allow rules in its inline `--settings` (never `--add-dir`). A grant is file access, never permission to load vault configuration as instructions.
 
-Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants.
+Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants and allows writes to the [task's gate folder](testing-rust.md#prove-a-delivery) outside the worktree.
 
 Use a private scratch root outside a Git checkout for directory sessions. See [test cleanup](testing.md#test-files-and-cleanup).
 

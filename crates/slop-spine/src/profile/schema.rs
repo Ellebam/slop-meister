@@ -39,6 +39,8 @@ pub struct Profile {
 #[serde(deny_unknown_fields)]
 pub struct Hook {
     pub command: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Vec<String>>,
     pub timeout_s: u64,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
