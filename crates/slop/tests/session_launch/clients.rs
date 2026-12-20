@@ -100,19 +100,58 @@ fn clients_require_the_rendered_guards() {
                 ),
             );
         } else {
-            let refused = t.launch(&[&args[..], &["--preflight"]].concat());
-            assert!(refused["error"].as_str().unwrap().contains("agy guard") && !t.ws.exists());
+            let preflight = [&args[..], &["--preflight"]].concat();
+            let refused = t.launch(&preflight);
+            assert!(refused["error"].as_str().unwrap().contains("missing") && !t.ws.exists());
             let paths = slop_core::api::paths::Paths::new(home).unwrap();
             let digest = slop_core::api::release::Digest::try_from("0".repeat(64)).unwrap();
             let dist = slop_setup::api::workspace_tree(&paths, &digest).unwrap();
-            write_file(
-                &home.join(".gemini/antigravity-cli/settings.json"),
-                text(dist.join("agy/settings.json")),
-                0o644,
+            // Install writes the agy guard hook together with the Codex config.
+            for file in ["agy/settings.json", "codex/config.toml"] {
+                put(home.join("dist").join(file), text(dist.join(file)));
+            }
+            let installed_bin = paths.data().join("current/slop");
+            fs::set_permissions(&installed_bin, fs::Permissions::from_mode(0o755)).unwrap();
+            symlink("../share/slop/current/slop", home.join(".local/bin/slop")).unwrap();
+            // The real install merge adds its own denies and drops useG1Credits, which launch must accept.
+            t.ok(home, &["install"]);
+            let settings = home.join(".gemini/antigravity-cli/settings.json");
+            let installed = read(&settings);
+            assert!(installed.get("useG1Credits").is_none());
+            assert!(
+                installed["permissions"]["deny"].as_array().unwrap().len()
+                    > read(dist.join("agy/settings.json"))["permissions"]["deny"]
+                        .as_array()
+                        .unwrap()
+                        .len()
             );
-            let hooks = json!({"slopmeister-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":slop_policy::hooks::AGY_GUARD,"timeout":10}]}]}});
-            put(home.join(".gemini/config/hooks.json"), hooks.to_string());
-            symlink(SLOP, home.join(".local/bin/slop")).unwrap();
+            let check = t.launch(&preflight);
+            assert_eq!(check["ok"], true, "{check}");
+            let mut stale = installed.clone();
+            stale["permissions"]["deny"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0);
+            put(&settings, stale.to_string());
+            assert!(
+                t.launch(&preflight)["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("missing required deny")
+            );
+            for value in [json!(true), json!("false"), Value::Null] {
+                let mut paid = installed.clone();
+                paid["useG1Credits"] = value;
+                put(&settings, paid.to_string());
+                assert!(
+                    t.launch(&preflight)["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("credits")
+                );
+            }
+            assert!(!t.ws.exists());
+            put(&settings, installed.to_string());
         }
         let reply = t.launch(&args);
         assert!(
@@ -128,6 +167,322 @@ fn clients_require_the_rendered_guards() {
             0o600
         );
         t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
+    }
+}
+
+#[test]
+fn omitted_tool_preflights_claude() {
+    let name = "slopmeister-default";
+    let t = World::new(name);
+    let home = &t.home;
+    put(
+        home.join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+        PLOT.replace("none = true", "max = 2\n[slots.ports]\nSAMPLE_PORT = 40000"),
+    );
+    let repo = path(&t.repo);
+    for args in [
+        &["launch", repo, "slopmeister", name][..],
+        &["launch", "slopmeister", name, "--directory"],
+        &["slot", "up", repo, "slopmeister", name, "--slot", "1"],
+    ] {
+        let result = t.ok(home, &[args, &["--preflight"]].concat());
+        assert_eq!(result["worker"]["tool"], "claude", "{args:?} {result}");
+        assert!(!Path::new(result["workspace"].as_str().unwrap()).exists());
+    }
+}
+
+#[test]
+fn managed_directory_uses_plot_model_and_trusts_hooks_before_open() {
+    let spine: toml::Table = toml::from_str(include_str!("../../../../assets/spine.toml")).unwrap();
+    let default = spine["tier"]["default"]["claude"]["model"]
+        .as_str()
+        .unwrap();
+    for tool in ["claude", "codex"] {
+        let name = "slopmeister-folder";
+        let mut t = World::new(name);
+        let (bot, _guard) = manager(&mut t);
+        t.ws = t.root.join("sessions").join(name);
+        t.env.insert("TEST_WS", path(&t.ws).into());
+        t.env.insert("TEST_TOOL", tool.into());
+        let mut args = vec![
+            "launch",
+            "slopmeister",
+            name,
+            "--directory",
+            "--managed-by",
+            "bot:sample",
+            "--confirm-timeout",
+            "3",
+        ];
+        if tool == "claude" {
+            private_dir(&t.root.join("claude/projects"));
+            t.env.insert("TEST_MODEL", default.into());
+        } else {
+            args.extend(["--tool", "codex", "--model", "fixture-model"]);
+        }
+        let reply = t.ok(&bot, &args);
+        assert_eq!(reply["confirmed"], true);
+        assert_eq!(reply["tool"], tool);
+    }
+}
+
+#[test]
+fn omitted_tool_keeps_profile_refusal() {
+    let t = World::new("slopmeister-pinned");
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister]\nprofile = \"pinned\"\n[profile.pinned.worker]\ntool = \"codex\"\ntier = \"kind\"\n",
+    );
+    let refused = t.launch(&["--preflight"]);
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("profile and client disagree")),
+        "{refused}"
+    );
+    let pinned = t.launch(&["--tool", "codex", "--preflight"]);
+    assert_eq!(pinned["result"]["worker"]["tool"], "codex", "{pinned}");
+    assert!(!t.ws.exists());
+}
+
+#[test]
+fn trust_and_identity_precede_terminal_creation() {
+    for case in [
+        "identity",
+        "hook",
+        "flag",
+        "link",
+        "writable",
+        "shared-link",
+    ] {
+        let t = World::new("slopmeister-refuse");
+        let tool = if matches!(case, "link" | "writable" | "shared-link") {
+            "claude"
+        } else {
+            "codex"
+        };
+        let expected = match case {
+            "identity" => {
+                let launch = t.home.join(".local/state/slop/launch");
+                private_dir(&launch);
+                symlink(
+                    t.root.join("missing"),
+                    launch.join(format!("{}.json", sha256(path(&t.ws)))),
+                )
+                .unwrap();
+                "identity"
+            }
+            "shared-link" => {
+                let target = t.root.join("shared");
+                private_dir(&target);
+                fs::set_permissions(&target, fs::Permissions::from_mode(0o770)).unwrap();
+                symlink(target, t.root.join("claude/projects")).unwrap();
+                "unsafe transcript directory"
+            }
+            "writable" => {
+                let projects = t.root.join("claude/projects");
+                private_dir(&projects);
+                fs::set_permissions(projects, fs::Permissions::from_mode(0o707)).unwrap();
+                "unsafe transcript directory"
+            }
+            "hook" | "flag" => {
+                let id = if case == "flag" {
+                    "/<session-flags>/config.toml:permission_request:0:0".to_owned()
+                } else {
+                    format!("{}/.codex/hooks.json:pre_tool_use:0:0", t.ws.display())
+                };
+                put(
+                    t.root.join("codex/config.toml"),
+                    format!("[hooks.state.{}]\nenabled=false\n", json!(id)),
+                );
+                "conflicting Codex hook trust"
+            }
+            _ => {
+                let projects = t.root.join("claude/projects");
+                private_dir(&projects);
+                symlink(t.root.join("vault"), projects.join("nested")).unwrap();
+                "unsafe transcript entry"
+            }
+        };
+        let reply = t.launch(&["--tool", tool, "--model", "fixture-model"]);
+        assert!(
+            reply["error"]
+                .as_str()
+                .is_some_and(|s| s.contains(expected)),
+            "{reply}"
+        );
+        assert!(!t.state.join("live").exists());
+    }
+}
+
+#[test]
+fn linked_claude_root_confirms_delivery() {
+    let mut t = World::new("slopmeister-linked");
+    t.env.insert("TEST_TOOL", "claude".into());
+    let root = t.root.join("linked-projects");
+    private_dir(&root);
+    symlink(&root, t.root.join("claude/projects")).unwrap();
+    let reply = t.launch(&["--model", "fixture-model"]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert_eq!(
+        read(t.home.join(format!(
+            ".local/state/slop/launch/{}.json",
+            sha256(path(&t.ws))
+        )))["session_id"],
+        reply["result"]["session"]
+    );
+}
+
+#[test]
+fn hook_trust_precedes_start_even_in_trusted_repo() {
+    check_worktree_hooks(false);
+}
+
+#[test]
+#[ignore = "needs Codex app-server in PATH, no login"]
+fn native_codex_hooks() {
+    check_worktree_hooks(true);
+}
+
+fn check_worktree_hooks(native: bool) {
+    let mut t = World::new("slopmeister-hooks");
+    t.env.insert("TEST_TOOL", "codex".into());
+    executable(
+        t.home.join(".local/bin/codex"),
+        r#"#!/bin/sh
+printf '%s\0' "$@" > "$PLOT_SESSION_STATE_DIR/args"
+"#,
+    );
+    let saved = format!(
+        "# keep\n[projects.{}]\ntrust_level='trusted'\n",
+        json!(t.repo)
+    );
+    let config = t.root.join("codex/config.toml");
+    put(&config, &saved);
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert!(text(config).starts_with(&saved));
+
+    let settings = || {
+        text(t.state.join("args"))
+            .split('\0')
+            .filter(|arg| arg.starts_with("hooks."))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let flags = settings();
+    let opts: Value = toml::from_str(&flags).unwrap();
+    assert_eq!(opts["hooks"].as_object().unwrap().len(), 3);
+    assert_eq!(opts["hooks"]["state"].as_object().unwrap().len(), 2);
+    let file = t.ws.join(".codex/hooks.json");
+    let hooks = read(&file);
+    let store: toml::Table = toml::from_str(&text(t.root.join("codex/config.toml"))).unwrap();
+    assert_eq!(store["hooks"]["state"].as_table().unwrap().len(), 2);
+    for (event, name) in [
+        ("PreToolUse", "pre_tool_use"),
+        ("PermissionRequest", "permission_request"),
+    ] {
+        assert_eq!(opts["hooks"][event], hooks["hooks"][event]);
+        let key = format!("/<session-flags>/config.toml:{name}:0:0");
+        let project = format!("{}:{name}:0:0", path(&file));
+        assert_eq!(
+            opts["hooks"]["state"][&key]["trusted_hash"].as_str(),
+            store["hooks"]["state"][&project]["trusted_hash"].as_str()
+        );
+        assert!(store["hooks"]["state"].get(&key).is_none());
+    }
+    let restart = || {
+        t.launch(&[
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--redispatch",
+        ])
+    };
+    let original = text(&file);
+    let calls = || {
+        text(t.state.join("calls"))
+            .matches("terminal create")
+            .count()
+    };
+    fs::write(&file, original.replace("hook guard", "hook foreign")).unwrap();
+    let refused = restart();
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("configuration changed")),
+        "{refused}"
+    );
+    assert_eq!(calls(), 1);
+    assert!(t.state.join("live").exists());
+    fs::write(&file, original).unwrap();
+    let reply = restart();
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    assert_eq!(calls(), 2);
+    assert_eq!(settings(), flags);
+    if native {
+        assert!(t.ws.join(".git").is_file());
+        native_list(&t, &opts);
+    }
+}
+
+fn native_list(t: &World, opts: &Value) {
+    use std::io::{BufRead, BufReader};
+    let mut cmd = Command::new("codex");
+    cmd.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &t.home)
+        .env("CODEX_HOME", t.root.join("codex"))
+        .current_dir(&t.ws)
+        .args([
+            "app-server",
+            "-c",
+            "features.daemon_auto_start=false",
+            "-c",
+            "features.remote_plugin=false",
+            "-c",
+            r#"project_root_markers=["AGENTS.md"]"#,
+        ]);
+    for setting in text(t.state.join("args"))
+        .split('\0')
+        .filter(|arg| arg.starts_with("hooks."))
+    {
+        cmd.args(["-c", setting]);
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for message in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"},"capabilities":{"experimentalApi":true}}}),
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"hooks/list","params":{"cwds":[t.ws]}}),
+    ] {
+        writeln!(input, "{message}").unwrap();
+    }
+    let answer = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+        .find(|row| row["id"] == 2);
+    drop(input);
+    child.wait().unwrap();
+    let result = answer.expect("Codex exited without a hooks/list response");
+    let row = &result["result"]["data"][0];
+    assert_eq!(row["cwd"], json!(t.ws));
+    let hooks = row["hooks"].as_array().unwrap();
+    assert_eq!(hooks.len(), 2);
+    for (key, state) in opts["hooks"]["state"].as_object().unwrap() {
+        let hook = hooks
+            .iter()
+            .find(|h| h["key"] == *key)
+            .expect("missing pinned hook");
+        assert_eq!(hook["enabled"], true);
+        assert_eq!(hook["trustStatus"], "trusted");
+        assert_eq!(hook["currentHash"], state["trusted_hash"]);
     }
 }
 
@@ -168,6 +523,8 @@ fn check_port_conflicts(ip: &str) {
         path(&t.repo),
         "slopmeister",
         name,
+        "--tool",
+        "codex",
         "--model",
         "fixture-model",
         "--confirm-timeout",
@@ -227,6 +584,8 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
         path(&t.repo),
         "slopmeister",
         name,
+        "--tool",
+        "codex",
         "--model",
         "fixture-model",
         "--confirm-timeout",

@@ -130,8 +130,9 @@ fn follow_up_on_verified_squash_only() {
     launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
     state::save(&path, &launch).unwrap();
     let shared = w.repo.join(".gitignore");
-    let common = "*-NOTES.md\n1\n2\n3\n4\n5\n6\n7\n8\n9\n";
-    fs::write(&shared, common).unwrap();
+    let rules = fs::read_to_string(&shared).unwrap();
+    let common = format!("{rules}1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    fs::write(&shared, &common).unwrap();
     w.git(&["commit", "-am", "Prepare shared file"]);
     w.git(&["branch", "-f", "main"]);
     fs::write(&shared, format!("{common}feature\n")).unwrap();

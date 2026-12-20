@@ -34,6 +34,43 @@ fn first_match(body: &str, commands: &[String]) -> Option<Option<usize>> {
     }))
 }
 
+pub const SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
+
+/// Returns the first deny the guard cannot evaluate, which makes it refuse every command.
+pub fn unusable(denies: &[String]) -> Option<usize> {
+    // An empty command list reaches first_match's None only when the rule cannot be compiled.
+    denies
+        .iter()
+        .position(|rule| {
+            match rule
+                .strip_prefix("command(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                Some(body) => first_match(body, &[]).is_none(),
+                None => rule.starts_with("command"),
+            }
+        })
+        .map(|index| index + 1)
+}
+
+fn settings(home: &Path) -> Result<Vec<String>, String> {
+    rules::settings(&home.join(SETTINGS)).ok_or_else(|| {
+        format!("~/{SETTINGS} is missing, not valid agy settings or writable by others, fix it or run slop install")
+    })
+}
+
+fn invalid(rule: usize) -> String {
+    format!("~/{SETTINGS} has invalid deny rule #{rule}, check its command syntax")
+}
+
+pub fn home_denies(home: &Path) -> Result<Vec<String>, String> {
+    let denies = settings(home)?;
+    if let Some(rule) = unusable(&denies) {
+        return Err(invalid(rule));
+    }
+    Ok(denies)
+}
+
 pub(super) fn decision(
     event: &Value,
     home: &Path,
@@ -42,7 +79,16 @@ pub(super) fn decision(
 ) -> Option<Value> {
     let line = event["toolCall"]["args"]["CommandLine"].as_str()?;
     let cwd = Path::new(event["cwd"].as_str().unwrap_or_default());
-    let home_rules = rules::settings(&home.join(".gemini/antigravity-cli/settings.json"))?;
+    let deny = |reason: String| {
+        Some(json!({
+            "decision":"deny",
+            "reason":format!("The Slopmeister guard refuses every command because {reason}.")
+        }))
+    };
+    let home_rules = match settings(home) {
+        Ok(rules) => rules,
+        Err(reason) => return deny(reason),
+    };
     let extra: Vec<String> = serde_json::from_str(session.unwrap_or("[]")).ok()?;
     let commands = shell::commands(line)?;
     if commands
@@ -67,12 +113,15 @@ pub(super) fn decision(
             if local && !rule.starts_with("command") {
                 continue;
             }
-            return None;
+            return if local { deny(invalid(i + 1)) } else { None };
         };
         if local && bot && policy.entries().any(|(p, r)| r.terminal_input && p == body) {
             continue;
         }
-        if let Some(index) = first_match(body, remaining)? {
+        let Some(matched) = first_match(body, remaining) else {
+            return if local { deny(invalid(i + 1)) } else { None };
+        };
+        if let Some(index) = matched {
             refused = Some(rule);
             remaining = &remaining[..index];
             if remaining.is_empty() {

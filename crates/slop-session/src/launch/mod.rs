@@ -1,6 +1,9 @@
 use slop_core::Command;
 
 pub(crate) const WORKSPACE_EXISTS: &str = "workspace exists, inspect it before redispatch";
+pub(crate) const NO_SAVED_TOOL: &str = "workspace has no saved tool, pass --tool";
+/// The documented worker tool when neither `--tool` nor a saved workspace names one.
+pub(crate) const DEFAULT_TOOL: &str = "claude";
 
 pub const COMMANDS: &[Command] = &[Command {
     path: &["launch"],
@@ -62,7 +65,12 @@ impl Options {
         self.all(key).first().map(String::as_str)
     }
     pub fn tool(&self) -> &str {
-        self.get("tool").unwrap_or("codex")
+        self.get("tool").unwrap_or(DEFAULT_TOOL)
+    }
+    pub(crate) fn reuse(&self) -> bool {
+        ["redispatch", "confirm", "reload", "abandon"]
+            .iter()
+            .any(|k| self.has(k))
     }
 
     fn parse(args: &[&str], m: &ArgMatches, slot: bool) -> Result<Self, String> {
@@ -139,6 +147,8 @@ impl Options {
             return Err("--directory excludes repository and slot options".into());
         }
         let count = |keys: &[&str]| keys.iter().filter(|k| self.has(k)).count();
+        // A reuse without --tool runs the saved tool. `recovery::restore` sets it and validates again.
+        let tool_known = self.has("tool") || !self.reuse();
         if count(&["issue", "issue-id", "note"]) > 1 {
             return Err("choose one kickoff source".into());
         }
@@ -169,7 +179,7 @@ impl Options {
             || self.has("abandon") != self.has("handoff")
             || self.has("resume")
                 && (!self.has("redispatch")
-                    || self.tool() != "claude"
+                    || tool_known && self.tool() != "claude"
                     || self.has("issue")
                     || self.has("note"))
         {
@@ -183,7 +193,7 @@ impl Options {
         {
             return Err("weekly roles require one new Claude repository worker".into());
         }
-        if !matches!(self.tool(), "codex" | "claude" | "agy" | "opencode") {
+        if !supported(self.tool()) {
             return Err("unsupported client".into());
         }
         if self.tool() == "opencode" && (self.has("kind") || self.has("tier")) {
@@ -213,7 +223,10 @@ impl Options {
             return Err("redispatch only supports --tier default <reason>".into());
         }
         self.wait()?;
-        self.native_effort().map(|_| ())
+        if tool_known {
+            self.native_effort()?;
+        }
+        Ok(())
     }
     pub fn user_wait(&self) -> bool {
         self.tool() == "claude"
@@ -291,7 +304,12 @@ impl Options {
     }
 }
 
+pub(crate) fn supported(tool: &str) -> bool {
+    matches!(tool, "codex" | "claude" | "agy" | "opencode")
+}
+
 pub(crate) mod input;
+pub(crate) mod live;
 mod models;
 mod recovery;
 mod session;

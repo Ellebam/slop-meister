@@ -1,4 +1,5 @@
 mod install;
+mod live;
 mod mutate;
 mod vm;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,11 +20,12 @@ fn main() -> Result<()> {
     }
     std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())?;
     match args.first().map(String::as_str) {
+        Some("live-starts") => live::run(&args[1..]),
         Some("graph") => graph(),
         Some("mutate") => mutate::run(&args[1..]),
         Some("vm-gh-login") => vm::run(&args[1..]),
         Some("assets") => assets(),
-        _ => Err("expected graph, assets, install, mutate or vm-gh-login".into()),
+        _ => Err("expected graph, assets, install, live-starts, mutate or vm-gh-login".into()),
     }
 }
 

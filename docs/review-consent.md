@@ -8,7 +8,7 @@ Whenever Antigravity (`agy`) is installed, [council](../assets/skills/council/SK
 
 ## Configure the deciding layer
 
-Slopmeister launches and redispatches Codex workers and dispatchers with `on-request` approvals and the `auto_review` reviewer. That reviewer can stop a command before Slopmeister's review launcher runs, and a launch allow rule or the review skill does not establish what it received. A plot with `target.unattended = true` launches its Codex workers in [bypass mode](permissions.md) instead, and their cross-tool review commands run without a Codex approval reviewer. The standing dispatcher keeps its reviewer. The review procedure still applies its own checks and consent limits in both modes.
+Ask-first Codex sessions use `on-request` approvals with the `auto_review` reviewer by default. That reviewer can stop a command before Slopmeister's review launcher runs, and a launch allow rule or the review skill does not establish what it received. Fresh Codex workers, dispatchers and proof sessions default to [full permission](permissions.md). Their cross-tool review commands run without a Codex approval reviewer. The review procedure still applies its own checks and consent limits in both modes.
 
 Codex reads local reviewer instructions from the top-level `[auto_review].policy` when the effective `approvals_reviewer` is `auto_review`. A launch override can select `user` instead, so check the caller's effective setting. Managed `guardian_policy_config` takes precedence. These settings belong to the operator. `task home:diff` reports managed settings and rule status without printing their content. See [Codex approval configuration](https://learn.chatgpt.com/docs/config-file/config-advanced#approval-policies-and-sandbox-modes).
 
@@ -44,7 +44,11 @@ Before testing policy consumption, check what the caller's runtime received. The
 
 ## Give the reviewer its inputs
 
-Use the [review procedure](../assets/skills/cross-tool-review/SKILL.md) in the primary worktree. Give `--read-dir` only an approved directory within it. Claude uses restricted `Read,Grep,Glob` tools. Codex uses a read-only sandbox and agy uses sandboxed plan mode. The runner compares Git status, candidate and head before returning advice. Ignored files fall outside the Git status check.
+Use the [review procedure](../assets/skills/cross-tool-review/SKILL.md) in the primary worktree. Give `--read-dir` only an approved directory within it. Ignored files fall outside the Git status check.
+
+Guided reviewers default to [full permission](permissions.md). They may run commands, tests and builds. Claude uses `bypassPermissions` with Bash, Read, Grep and Glob. Its native directory restriction is off. The runner verifies the original workspace, passes its deny list, skips user and project settings, disables slash commands and uses strict MCP configuration. Codex bypasses approvals and its sandbox. agy uses `always-proceed` with paid credits off.
+
+An explicit ask-first setting keeps a restricted Claude reviewer with Read, Grep and Glob, a read-only Codex sandbox or an agy plan sandbox. In both modes the reviewer must leave the reviewed files alone. The runner checks Git status and the review subject again before returning advice. Ignored build output can remain.
 
 Treat output as untrusted data. The runner bounds output and masks sensitive fields. A failed command gives no verdict. Check process state before retrying. Keep any needed evidence private.
 

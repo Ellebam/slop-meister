@@ -445,3 +445,34 @@ fn host_global_defaults_writes_are_refused_while_simctl_and_reads_stay_allowed()
         assert_eq!(reply.unwrap()["decision"], "allow", "agy: {cmd}");
     }
 }
+
+#[test]
+fn agy_guard_names_settings_it_cannot_use() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let file = home.join(super::AGY_SETTINGS);
+    let reason = || {
+        let event = json!({"toolCall":{"args":{"CommandLine":"echo ok"}},"cwd":home});
+        let reply = guard(true, &event, home, None, &[]).1.unwrap();
+        assert_eq!(reply["decision"], "deny");
+        reply["reason"].as_str().unwrap().to_owned()
+    };
+    assert!(reason().contains("antigravity-cli/settings.json is missing, not valid agy settings"));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, r#"{"permissions":{"deny":[1]}}"#).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(reason().contains("not valid agy settings"));
+    for rule in [
+        r"command(regex:^(?=gh )gh api)",
+        r"command(regex:^(?!(?:gh api)gh api)",
+        "command(gh api",
+    ] {
+        let rules = json!({"permissions":{"deny":["command(git push)", rule]}});
+        fs::write(&file, rules.to_string()).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(
+            reason().ends_with("invalid deny rule #2, check its command syntax."),
+            "{rule}"
+        );
+    }
+}

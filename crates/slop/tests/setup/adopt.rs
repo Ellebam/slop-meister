@@ -132,7 +132,11 @@ fn configured_remote_board_never_posts_locally() {
         let mut cmd = t.cmd(&t.slop);
         cmd.args(["board", action, "--run", "run_abcdef"])
             .args(extra);
-        let result = t.run(cmd, r#"{"title":"Test"}"#, error);
+        let input = match action {
+            "post" => r#"{"title":"Test"}"#,
+            _ => "",
+        };
+        let result = t.run(cmd, input, error);
         if error.is_empty() {
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&result).unwrap(),

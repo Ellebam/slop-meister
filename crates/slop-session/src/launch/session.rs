@@ -26,6 +26,18 @@ pub(crate) fn prepare(
     dispatcher: Option<(&str, bool)>,
     written: &mut bool,
 ) -> Result<Value, String> {
+    run(o, render, input, remote_manager, dispatcher, written, None)
+}
+
+pub(super) fn run(
+    o: &Options,
+    render: Renderer,
+    input: Option<&str>,
+    remote_manager: Option<&str>,
+    dispatcher: Option<(&str, bool)>,
+    written: &mut bool,
+    probe: Option<&slop_core::api::release::Digest>,
+) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let paths = workspace::home()?;
     let launching =
@@ -36,6 +48,9 @@ pub(crate) fn prepare(
         None
     };
     let mut pin = Pin::select(None)?;
+    if probe.is_some_and(|digest| digest != &pin.release) {
+        return Err("installed candidate changed".into());
+    }
     let dist = render(&paths, &pin.release).map_err(|e| format!("workspace render failed: {e}"))?;
     let plot_root = dist.join("plots");
     let plot = if plot_root.is_dir() {
@@ -77,9 +92,7 @@ pub(crate) fn prepare(
     if o.has("note") && target["tasks"].as_str() != Some("vault") {
         return Err("note requires vault tasks".into());
     }
-    let reuse = ["redispatch", "confirm", "reload", "abandon"]
-        .iter()
-        .any(|key| o.has(key));
+    let reuse = o.reuse();
     let ws = match &repo {
         Some(r) => r.join(".worktrees").join(&o.name),
         None => sessions(&home)?.join(&o.name),
@@ -191,7 +204,7 @@ pub(crate) fn prepare(
             .unwrap_or_else(|_| "local".into());
         readiness.context = format!("manager={manager} host={host} worker={} ", o.name);
     }
-    let unattended = dispatcher.is_none() && super::input::mode(o, prior.as_ref())?;
+    let unattended = super::input::mode(o, prior.as_ref())?;
     let mut state = json!({"version":3,"worktree":ws,"task":o.name,"plot":o.plot,"directory":directory,
         "run":if dispatcher.is_some(){"dispatcher"}else if proof.is_some(){"proof"}else{"worker"},"environment":"local","release":pin.release,
         "grants":grants,"commit":if directory{"-"}else{field("commit").ok_or("missing commit permission")?},
@@ -358,7 +371,18 @@ pub(crate) fn prepare(
         home: &home,
         plot: &plot,
     };
+    let mut previous = None;
     if o.has("redispatch") {
+        let upgrade = o.has("upgrade") && state["release"] != pin.release.as_str();
+        if upgrade && o.tool() == "codex" {
+            let old = slop_core::api::release::Digest::try_from(
+                state["release"]
+                    .as_str()
+                    .ok_or("missing release")?
+                    .to_owned(),
+            )?;
+            previous = Some(workspace::pinned(&old)?);
+        }
         super::recovery::stop(o, &ws, &home)?;
         if redispatch_slot {
             slots::recover(repo.as_deref(), &ws, o, &plot, pending).map_err(|e| {
@@ -367,7 +391,7 @@ pub(crate) fn prepare(
                 ))
             })?;
         }
-        if o.has("upgrade") && state["release"] != pin.release.as_str() {
+        if upgrade {
             workspace::reload(&ws, &state, &delivery)?;
             state["files"] = workspace::verify(&ws)?["files"].take();
             state["release"] = json!(pin.release);
@@ -446,21 +470,50 @@ pub(crate) fn prepare(
         }
         None => &ws,
     };
-    clients::trust(&home, o.tool(), trust_root)?;
+    // Only the paid host probe may use a separate signed-in home. Keep
+    // normal startup, release pins and launcher records in the original home.
+    let login = if probe.is_some() && std::env::var_os("SLOP_PROOF_HOME").is_some() {
+        super::live::login(&home, &ws)?
+    } else {
+        home.clone()
+    };
+    let profile = if probe.is_some() && o.tool() == "claude" {
+        super::live::claude_profile(&login)?
+    } else {
+        None
+    };
+    let flags = clients::trust(
+        profile.as_deref().unwrap_or(&login),
+        o,
+        trust_root,
+        &ws,
+        &pin.binary,
+        previous.as_deref(),
+    )?;
+    let policy = if let Some(dir) = profile {
+        clients::Policy::Claude(dir)
+    } else if flags.is_empty() {
+        policy
+    } else {
+        clients::Policy::Codex(flags)
+    };
     drop(pin);
 
     if let Some((name, open)) = dispatcher {
         return crate::dispatch::start(o, &state, &settings, name, open);
     }
-    let mut result = clients::start(
+    let (mut result, evidence) = clients::start(
         o,
         &state,
         &settings,
         &kickoff,
         claim.as_ref(),
-        policy,
+        (&login, policy),
         record.then_some(branches),
     )?;
+    if probe.is_some() {
+        clients::first_reply(&login, &evidence)?;
+    }
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
             "Proof launched but registration failed ({e}). Check both live inboxes, then retry launch with --confirm."

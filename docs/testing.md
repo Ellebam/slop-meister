@@ -12,11 +12,13 @@ From a complete checkout with a current `origin/HEAD`, follow [developer setup](
 | `task host:test` | Approval client, local services, browser views and dashboard against the built binary |
 | `task check` | All four groups above |
 | `task check:all` | The same gate plus the reviewed backup, push and escape mutations |
-| `task test:live` | Two paid opening sessions, only after approval |
+| `task test:live` | Three paid openings per host from an exact commit in a [private test home](testing-sessions.md#run-real-session-qa) after approval |
 
 For a quick check run `cargo test --locked -p slop --test session`. Use the [Rust drills](testing-rust.md) to check update, rollback, private overlays, sandbox faults and individual mutations. A passing mutation run prints `intact passed, caught backup, push and escape`.
 
 ## Workstation and CI boundaries
+
+Before publication, run the [six first replies](testing-sessions.md#six-first-replies-before-release) from the Mac through the local release command. CI uses offline fixtures for agent startup.
 
 The [check workflow](../.github/workflows/check.yml) runs lint, quality and host jobs. CI uses synthetic patterns. Run the real private scan before committing. The [candidate workflow](../.github/workflows/slop.yml) reports the required tests result after the workspace suite, including the follow-up suite on a hotfix. It also checks the merge tree, licenses, advisories, static build, setup, attestation and installer refusals. See [environment boundaries](testing-environments.md).
 
