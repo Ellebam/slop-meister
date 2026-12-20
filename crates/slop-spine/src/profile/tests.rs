@@ -104,7 +104,7 @@ fn opencode_uses_native_default_or_provider_model_only_as_worker() {
     ] {
         assert!(run(invalid, |_| true).is_err(), "{invalid}");
     }
-    assert!(run("", |t| t == "opencode").is_ok());
+    assert!(run("end_reviewer.enabled=false", |t| t == "opencode").is_err());
     assert!(run("", |t| t != "opencode").is_err());
 }
 

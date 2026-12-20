@@ -278,7 +278,7 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
             );
             continue;
         }
-        if !matches!(tool, "claude" | "codex" | "agy") || (key == "worker" && !has(tool)) {
+        if !matches!(tool, "claude" | "codex" | "agy") || (key != "end_reviewer" && !has(tool)) {
             return Err(format!("{key} tool {tool} unavailable"));
         }
         let tier = match role.tier.as_deref().unwrap_or("default") {
