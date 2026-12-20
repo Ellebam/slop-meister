@@ -11,7 +11,11 @@ pub const COMMANDS: &[Command] = &[Command {
 }];
 use crate::{Result, candidate, digest, lock::Session, profile::Hook};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use slop_core::api::process;
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -71,6 +75,154 @@ impl Record {
         Ok(())
     }
 }
+pub fn gate_root(home: &Path, task: &str) -> Result<PathBuf> {
+    if !crate::valid_id(task) {
+        return Err("invalid gate task".into());
+    }
+    // Bound the parent path for tools that create Unix sockets under TMPDIR.
+    let name = if task.len() > 20 {
+        format!("~{}", &digest(task)[..16])
+    } else {
+        task.into()
+    };
+    Ok(home.join(format!(".slop-gate-{name}")))
+}
+
+pub(crate) fn private_root(s: &Session) -> Result<PathBuf> {
+    // The launcher sets TMPDIR inside the source checkout. Node searches all parents.
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
+    let root = gate_root(&home, &s.launch.task)?;
+    let owned = |path: &Path, mask| {
+        path.symlink_metadata().is_ok_and(|m| {
+            m.is_dir() && m.uid() == rustix::process::getuid().as_raw() && m.mode() & mask == 0
+        })
+    };
+    if !owned(&home, 0o022)
+        || home.canonicalize().as_ref().ok() != Some(&home)
+        || root.starts_with(s.repo())
+    {
+        return Err("unsafe gate home or root inside workspace".into());
+    }
+    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&root)
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(format!(
+            "cannot create private gate directory {}: {e}",
+            root.display()
+        ));
+    }
+    if !owned(&root, 0o077) {
+        return Err("unsafe gate directory".into());
+    }
+    // A package or config here would affect every copy below this root.
+    const RUN: &str = ".run-";
+    for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        if !(ty.is_dir() && name.starts_with(RUN)
+            || ty.is_file() && name.starts_with("failure-") && name.ends_with(".log"))
+        {
+            return Err(format!(
+                "unexpected entry in gate directory {}",
+                root.display()
+            ));
+        }
+    }
+    Ok(root)
+}
+
+fn gate_dir(s: &Session) -> Result<tempfile::TempDir> {
+    tempfile::Builder::new()
+        .prefix(".run-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(private_root(s)?)
+        .map_err(|e| e.to_string())
+}
+
+fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()> {
+    use crate::ship;
+    let changed = "gate setup changed the frozen tree";
+    if ship::git(copy, &["write-tree"])? != tree {
+        return Err(changed.into());
+    }
+    // A fresh index sees edits even when setup has marked files assume-unchanged.
+    let git = |args: &[&str]| {
+        ship::output(
+            ship::child(copy, "git")?
+                .env("GIT_INDEX_FILE", index)
+                .args([
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    "core.untrackedCache=false",
+                ])
+                .args(args),
+        )
+    };
+    git(&["read-tree", tree])?;
+    if let Some(slot) = &s.launch.allocation {
+        // checkout validates the allocation name and stages this one private file.
+        if crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)? {
+            return Err("gate setup changed the slot allocation".into());
+        }
+        git(&["add", "-A", "--", ".", ":(exclude,top,literal).slot.env"])?;
+    } else {
+        git(&["add", "-A", "--", "."])?;
+    }
+    if git(&["write-tree"])? != tree {
+        return Err(changed.into());
+    }
+    Ok(())
+}
+
+fn run_gate(
+    s: &Session,
+    c: &candidate::Candidate,
+    hook: &Hook,
+    dir: &Path,
+) -> Result<(&'static str, process::Output)> {
+    let copy = dir.join("copy");
+    let scratch = dir.join("tmp");
+    fs::create_dir(&scratch).map_err(|e| e.to_string())?;
+    candidate::checkout(s, c, &copy).map_err(|e| format!("gate checkout: {e}"))?;
+    let start = Instant::now();
+    let run = |phase: &str, command: &[String]| {
+        let (cmd, args) = command.split_first().ok_or("missing hook command")?;
+        let mut child = crate::ship::child(&copy, cmd)?;
+        child
+            .env("PWD", &copy)
+            .env("TMPDIR", &scratch)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch)
+            .env_remove("NODE_PATH")
+            .env_remove("SLOPMEISTER_SESSION_WORKSPACE")
+            .env_remove("INIT_CWD")
+            .env_remove("OLDPWD");
+        let remaining = Duration::from_secs(hook.timeout_s).saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Err("gate setup exhausted the gate timeout".to_string());
+        }
+        process::run(child.args(args), remaining, 1024 * 1024).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::FileTooLarge {
+                format!("{phase} output exceeded 1 MiB per stream")
+            } else {
+                format!("cannot run {phase} {cmd}: {e}")
+            }
+        })
+    };
+    if let Some(setup) = &hook.setup {
+        let out = run("gate setup", setup)?;
+        if out.code != 0 {
+            return Ok(("gate setup", out));
+        }
+        verify_setup(s, &c.tree, &copy, &dir.join("index"))
+            .map_err(|e| format!("gate setup verification: {e}"))?;
+    }
+    Ok(("gate", run("gate", &hook.command)?))
+}
+
 pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_json::Value> {
     let c = candidate::current(s)?;
     let mut record = Record {
@@ -85,24 +237,36 @@ pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_j
     };
     let file = format!("{kind}.json");
     s.save(&file, &record)?;
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    candidate::checkout(s, &c, dir.path())?;
-    let (cmd, args) = hook.command.split_first().ok_or("missing hook command")?;
-    let out = slop_core::api::process::run(
-        crate::ship::child(dir.path(), cmd)?.args(args),
-        Duration::from_secs(hook.timeout_s),
-        1024 * 1024,
-    )
-    .map_err(|_| format!("{kind} did not complete"))?;
+    let (phase, out) = if kind == "gate" {
+        gate_dir(s)
+            .and_then(|dir| run_gate(s, &c, hook, dir.path()))
+            .map_err(|e| crate::gate::failure(s, &c, &e, None))
+    } else {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        candidate::checkout(s, &c, dir.path())?;
+        let (cmd, args) = hook.command.split_first().ok_or("missing hook command")?;
+        let out = process::run(
+            crate::ship::child(dir.path(), cmd)?.args(args),
+            Duration::from_secs(hook.timeout_s),
+            1024 * 1024,
+        )
+        .map_err(|_| format!("{kind} did not complete"))?;
+        Ok((kind, out))
+    }?;
     record.code = out.code;
-    record.output = digest([out.stdout, out.stderr].concat());
+    record.output = digest([out.stdout.as_slice(), out.stderr.as_slice()].concat());
     if c != candidate::current(s)? {
         return Err("candidate changed during hook".into());
     }
     s.save(&file, &record)?;
-    record.check(s, kind, &c.id).map_err(|e| format!(
-        "{e} (exit {}). Inspect the pinned command with slop spine explain, reproduce it on the frozen tree and run slop spine {kind} again after fixing the cause.", record.code
-    ))?;
+    record.check(s, kind, &c.id).map_err(|e| {
+        let message = format!("{e} ({phase} exit {}). Inspect slop spine explain and retry slop spine {kind} after fixing the cause.", record.code);
+        if kind == "gate" {
+            crate::gate::failure(s, &c, &message, Some(&out))
+        } else {
+            message
+        }
+    })?;
     Ok(serde_json::json!(record))
 }
 fn kind(args: &clap::ArgMatches) -> Result<&str> {

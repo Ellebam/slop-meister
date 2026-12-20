@@ -30,14 +30,15 @@ pub(crate) fn distribution(root: &Path) -> std::path::PathBuf {
 #[test]
 fn copies_frozen_plot_and_pins_guard_and_budget() {
     let temp = tempfile::tempdir().unwrap();
-    let ws = temp.path().canonicalize().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let ws = home.join("work");
     let dist = distribution(&ws);
     let binary = ws.join("pinned slop");
     let state = json!({"plot":"slopmeister","worktree":ws,"task":"slopmeister-unit","directory":false,"commit":"allow","shipping":"allow","grants":[],"service_actions":[]});
     let plot: toml::Table = include_str!("../../../../assets/plots/slopmeister/plot.toml")
         .parse()
         .unwrap();
-    let files = build(&dist, &binary, &ws, &state, &plot, &ws).unwrap();
+    let files = build(&dist, &binary, &ws, &state, &plot, &home).unwrap();
     write(&ws, &files).unwrap();
     let read = |path: &str| fs::read_to_string(ws.join(path)).unwrap();
     let body = read("AGENTS.md");
@@ -53,7 +54,22 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
         fs::read_to_string(dist.join("codex/skills/sow/SKILL.md")).unwrap()
     );
     assert!(read(".codex/hooks.json").contains("pinned slop"));
+    let config: toml::Table = read(".codex/config.toml").parse().unwrap();
+    let sandbox = &config["sandbox_workspace_write"];
+    assert_eq!(
+        serde_json::to_value(&sandbox["writable_roots"]).unwrap(),
+        json!([
+            ws.join(".slopmeister-tmp"),
+            home.join(".slop-gate-slopmeister-unit")
+        ])
+    );
+    assert_eq!(sandbox["exclude_slash_tmp"].as_bool(), Some(true));
+    assert_eq!(sandbox["exclude_tmpdir_env_var"].as_bool(), Some(true));
     let data: Value = serde_json::from_str(&read(".claude/access-settings.json")).unwrap();
+    assert_eq!(
+        data["permissions"]["additionalDirectories"],
+        json!([ws.join(".slopmeister-tmp")])
+    );
     assert_eq!(
         data["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
         300
@@ -63,7 +79,7 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
     role["shipping"] = "deny".into();
     role["commit"] = "deny".into();
     role["proof_owner"] = json!({"name":"owner"});
-    let proof = build(&dist, &binary, &ws, &role, &plot, &ws).unwrap();
+    let proof = build(&dist, &binary, &ws, &role, &plot, &home).unwrap();
     let access: Value = serde_json::from_slice(&proof[".claude/access-settings.json"].0).unwrap();
     let deny = access["permissions"]["deny"].as_array().unwrap();
     assert!(deny.contains(&json!("Bash(gh issue create *)")));
@@ -80,7 +96,7 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
     ));
     role["proof_owner"] = Value::Null;
     role["unattended"] = true.into();
-    let full = build(&dist, &binary, &ws, &role, &plot, &ws).unwrap();
+    let full = build(&dist, &binary, &ws, &role, &plot, &home).unwrap();
     let access: Value = serde_json::from_slice(&full[".claude/access-settings.json"].0).unwrap();
     assert!(access["permissions"]["ask"].is_null());
     let rules = String::from_utf8_lossy(&full[".codex/rules/permissions.rules"].0);

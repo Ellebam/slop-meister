@@ -30,7 +30,7 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 `--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line.
 
-`--managed-by bot:<name>` names the worker's manager, an Orca bot on this host, and `<environment>:bot:<name>` one on a saved paired Orca environment, for worker management and routing any native permission requests the worker receives. A bare `bot:<name>` this host lacks takes the one paired host listing it, so a bot manages its worker on another host. Each form refuses unless that host's Orca lists the bot. A bare name that several paired hosts list refuses. A session is never a manager. A redispatch keeps a live route, takes a new one except as proof session, warns and skips a dead one, and refuses when Orca is silent.
+`--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager. The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
 
 `--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
 
@@ -38,7 +38,7 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 Use a disposable home for the [Rust launch and Git checks](launcher-native.md#rust-test-candidate).
 
-Rust workers with shipping permission need a reviewed gate before launch. Use the same launch arguments with `--preflight` to check the selected depth. A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
+Rust workers with shipping permission need a reviewed gate before launch. Run `slop doctor` on the executing host to see tool gaps. Use the same launch arguments with `--preflight` to check the selected depth, gate programs and [worker checklist](slots.md#worker-readiness). A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
 
 ## Fixed delivery
 
@@ -67,7 +67,7 @@ The primary task branch starts at the target checkout’s current HEAD. The oper
 
 Where a vault is set up, every launch grants file access to the vault selected by `SLOPMEISTER_VAULT`, defaulting to `~/.slopmeister/vault`. Without one, the launch grants no vault folder. A Slopmeister worker also gets the Slopmeister checkout it was launched for, and a standalone dispatcher gets the invoking checkout. Claude receives grants in `.claude/access-settings.json` (`permissions.additionalDirectories`), Codex receives `writable_roots` in `.codex/config.toml`, and `agy` receives `read_file`/`write_file` allow rules in its inline `--settings` (never `--add-dir`). A grant is file access, never permission to load vault configuration as instructions.
 
-Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants.
+Each workspace gets `.slopmeister-tmp` with mode 700. All three tools use it as `TMPDIR`. Claude and Codex grant that path instead of shared temporary roots. Codex also excludes implicit temporary grants and allows writes to the [task's gate folder](testing-rust.md#prove-a-delivery) outside the worktree.
 
 Use a private scratch root outside a Git checkout for directory sessions. See [test cleanup](testing.md#test-files-and-cleanup).
 

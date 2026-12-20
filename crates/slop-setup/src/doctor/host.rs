@@ -73,13 +73,7 @@ pub(super) fn login(home: &Path, id: &str, required: bool, installed: bool) -> S
             Ok(output) => {
                 let data = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default();
                 match id {
-                    "glab"
-                        if [&output.stdout, &output.stderr]
-                            .iter()
-                            .any(|b| String::from_utf8_lossy(b).contains("Logged in to ")) =>
-                    {
-                        "ok"
-                    }
+                    "gh" | "glab" if slop_spine::gate::service_login(id, &output) => "ok",
                     "claude" if data["loggedIn"] == false => {
                         let source =
                             claude_config(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref());
@@ -203,6 +197,16 @@ fn codex_memory(dir: &Path) -> bool {
 
 pub(super) fn rows(home: &Path) -> Vec<String> {
     let mut rows = orca().to_vec();
+    // Only the plot knows which of these tools its scripts need.
+    for tool in ["cargo", "rustc", "node", "npm", "flock", "GNU tar"] {
+        let available = if tool == "GNU tar" {
+            probe("tar", &["--version"]).is_some_and(|v| v.starts_with(b"tar (GNU tar)"))
+        } else {
+            slop_spine::gate::program(tool).is_some()
+        };
+        let status = if available { "ok" } else { "missing from PATH" };
+        rows.push(format!("gate:{tool}: {status}"));
+    }
     rows.push(row(
         "checkout",
         home.join(".local/share/slop/current/slop").is_file(),

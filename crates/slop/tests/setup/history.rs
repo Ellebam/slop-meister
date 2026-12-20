@@ -178,3 +178,32 @@ fn doctor_reports_unsigned_claude_config_and_waits_for_glab() {
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(!t.cwd.join("late").exists());
 }
+
+#[test]
+fn doctor_names_missing_gate_tools_and_detects_bsd_tar() {
+    let t = minimal();
+    let tools = t.root.join("clients");
+    let check = || {
+        let mut cmd = t.cmd(&t.slop);
+        cmd.arg("doctor").env("PATH", &tools);
+        t.run(cmd, "", "")
+    };
+    let tar = tools.join("tar");
+    put(&tar, "#!/bin/sh\necho bsdtar\n");
+    mode(&tar, 0o700);
+    let report = check();
+    for tool in ["GNU tar", "flock", "cargo", "rustc", "npm", "node"] {
+        assert!(
+            report.contains(&format!("gate:{tool}: missing")),
+            "{report}"
+        );
+    }
+    put(&tar, "#!/bin/sh\necho 'tar (GNU tar) 1.35'\n");
+    mode(&tar, 0o700);
+    symlink("/bin/true", tools.join("flock")).unwrap();
+    let report = check();
+    assert!(
+        report.contains("gate:GNU tar: ok") && report.contains("gate:flock: ok"),
+        "{report}"
+    );
+}
