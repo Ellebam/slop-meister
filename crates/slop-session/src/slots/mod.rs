@@ -182,6 +182,16 @@ pub struct Allocation {
     pub data: PathBuf,
 }
 
+fn bind_port(port: u16) -> std::io::Result<std::net::TcpListener> {
+    // A dual-stack wildcard can conflict with our own IPv4 bind. Probe it first.
+    if let Err(e) = std::net::TcpListener::bind(("::", port))
+        && e.kind() == std::io::ErrorKind::AddrInUse
+    {
+        return Err(e);
+    }
+    std::net::TcpListener::bind(("0.0.0.0", port))
+}
+
 pub fn reserve(
     root: &Path,
     target: &str,
@@ -209,7 +219,7 @@ pub fn reserve(
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     });
     let mut blocked = Vec::new();
-    // Keep every successful bind until the allocation is claimed.
+    // Hold each IPv4 reservation until the allocation is claimed.
     let mut sockets = Vec::new();
     let n = 'candidate: loop {
         let Some(n) = candidates.next() else {
@@ -220,7 +230,7 @@ pub fn reserve(
             });
         };
         for port in ports(t, n).into_values() {
-            match std::net::TcpListener::bind(("0.0.0.0", port as u16)) {
+            match bind_port(port as u16) {
                 Ok(listener) => sockets.push(listener),
                 Err(e) if wanted.is_none() && e.kind() == std::io::ErrorKind::AddrInUse => {
                     blocked.push(format!("port {port} unavailable"));
@@ -310,40 +320,65 @@ pub(crate) fn recover(
 ) -> Result<(), String> {
     let repo = repo.ok_or("missing slot checkout")?;
     let slot = owned(repo, ws, &o.plot, o.get("slot"))?;
-    let t = plot
-        .get("slots")
-        .filter(|v| v.get("ports").is_some())
-        .ok_or("missing slot resources")?;
-    let n = slot.env["SLOT"]
-        .parse::<i64>()
-        .map_err(|_| "invalid slot number")?;
-    if n > max(t) || slot.env != environment(t, n, &o.plot, ws, &slot.data) {
-        return Err("slot allocation differs from declaration".into());
+    if let Some(t) = slot.pending(repo, ws, o, plot)? {
+        slot.setup(ws, t)?;
     }
-    let marker = slot.data.join(PREPARED);
-    match state::load::<(bool, String)>(&marker) {
-        Ok((_, setup)) if setup != hash(t.to_string().as_bytes()) => {
-            return Err("slot declaration changed, restore it before redispatch".into());
+    Ok(())
+}
+
+// The allocation already covers ports and Compose. A higher slot limit is harmless.
+fn setup_hash(t: &Value) -> String {
+    hash(
+        t.get("setup")
+            .map(Value::to_string)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+}
+
+impl Allocation {
+    pub(crate) fn pending<'a>(
+        &self,
+        repo: &Path,
+        ws: &Path,
+        o: &Options,
+        plot: &'a toml::Table,
+    ) -> Result<Option<&'a Value>, String> {
+        let t = plot
+            .get("slots")
+            .filter(|v| v.get("ports").is_some())
+            .ok_or("missing slot resources")?;
+        let n = self.env["SLOT"]
+            .parse::<i64>()
+            .map_err(|_| "invalid slot number")?;
+        if n > max(t) || self.env != environment(t, n, &o.plot, ws, &self.data) {
+            return Err("slot allocation differs from declaration".into());
         }
-        Ok((true, _)) => return Ok(()),
-        Ok((false, _)) => (),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !marker.is_symlink() => {
-            // Older slots have no record. Never repeat a possibly destructive hook implicitly.
-            if t.get("setup").is_none() && t.get("compose").is_none() {
-                return Ok(());
+        let marker = self.data.join(PREPARED);
+        match state::load::<(bool, String)>(&marker) {
+            Ok((_, setup)) if setup != setup_hash(t) => {
+                return Err("slot declaration changed, restore it before redispatch".into());
             }
-            if !o.slot {
-                return Err(format!(
-                    "slot preparation unknown. To repeat setup, use slop slot up {} {} {} --redispatch with the same kickoff and options",
-                    clients::quote(&repo.to_string_lossy()),
-                    o.plot,
-                    o.name
-                ));
+            Ok((true, _)) => return Ok(None),
+            Ok((false, _)) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !marker.is_symlink() => {
+                // Older slots have no record. Never repeat a possibly destructive hook implicitly.
+                if t.get("setup").is_none() && t.get("compose").is_none() {
+                    return Ok(None);
+                }
+                if !o.slot {
+                    return Err(format!(
+                        "slot preparation unknown. To repeat setup, use slop slot up {} {} {} --redispatch with the same kickoff and options",
+                        clients::quote(&repo.to_string_lossy()),
+                        o.plot,
+                        o.name
+                    ));
+                }
             }
+            Err(e) => return Err(format!("invalid slot preparation record: {e}")),
         }
-        Err(e) => return Err(format!("invalid slot preparation record: {e}")),
+        Ok(Some(t))
     }
-    slot.setup(ws, t)
 }
 
 fn check_compose(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -368,7 +403,7 @@ impl Allocation {
 
     fn setup(&self, workspace: &Path, t: &Value) -> Result<(), String> {
         let marker = self.data.join(PREPARED);
-        let declaration = hash(t.to_string().as_bytes());
+        let declaration = setup_hash(t);
         state::save(&marker, &(false, &declaration))
             .map_err(|e| format!("cannot record pending slot setup: {e}"))?;
         if let Some(relative) = t.get("compose").and_then(Value::as_str) {

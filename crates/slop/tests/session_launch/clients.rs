@@ -133,10 +133,17 @@ fn clients_require_the_rendered_guards() {
 
 #[test]
 fn slot_port_conflicts() {
+    check_port_conflicts("127.0.0.1");
+    if std::net::TcpListener::bind("[::1]:0").is_ok() {
+        check_port_conflicts("::1");
+    }
+}
+
+fn check_port_conflicts(ip: &str) {
     use std::net::TcpListener;
     let (first, second, port) = (0..100)
         .find_map(|_| {
-            let first = TcpListener::bind("127.0.0.1:0").unwrap();
+            let first = TcpListener::bind((ip, 0)).unwrap();
             let port = first.local_addr().unwrap().port();
             let second = TcpListener::bind(("127.0.0.1", port.checked_add(1)?)).ok()?;
             Some((first, second, port))
@@ -191,11 +198,8 @@ fn slot_setup_recovery() {
     let data = slots.join("slopmeister-slot1");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
     private_dir(&t.state);
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
@@ -228,6 +232,7 @@ echo ready > initialized
         "3",
     ];
     let up = [&["slot", "up"][..], &target].concat();
+    drop(listener);
     let failure = t.error(&t.home, &up, "slot setup exited 23");
     let retry = [&["launch"][..], &target, &["--redispatch"]].concat();
     let env = t.ws.join(".slot.env");
@@ -235,7 +240,7 @@ echo ready > initialized
     assert_eq!(text(data.join(".slot.env")), allocation);
     assert!(!t.state.join("live").exists());
     fs::remove_file(&env).unwrap();
-    t.error(&t.home, &retry, "allocation");
+    t.error(&t.home, &retry, "unsafe allocation");
     put(&env, &allocation);
     put(data.join("tester.json"), "{}");
     t.error(&t.home, &retry, "lease");
@@ -255,11 +260,12 @@ echo ready > initialized
         &declaration,
         original.replace("setup = ['sh', 'prepare.sh']", ""),
     );
-    t.error(&t.home, &retry, "declaration");
+    t.error(&t.home, &retry, "declaration changed");
     put(&declaration, original);
-    t.error(&t.home, &retry, "slot setup exited 23");
+    let failed_retry = t.error(&t.home, &retry, "slot setup exited 23");
     assert!(!t.state.join("live").exists());
     let log = data.join("setup.log");
+    assert!(failed_retry["error"].as_str().unwrap().contains(path(&log)));
     assert!(failure["error"].as_str().unwrap().contains(path(&log)));
     assert!(text(&log).contains("seed failed"));
     assert_eq!(log.metadata().unwrap().permissions().mode() & 0o777, 0o600);
@@ -267,13 +273,21 @@ echo ready > initialized
     assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
     assert_eq!(text(t.ws.join("initialized")), "ready\n");
     assert_eq!(text(&env), allocation);
+    let live = t.state.join("live");
+    let original = text(&declaration);
+    put(&declaration, original.replace("prepare.sh", "other.sh"));
+    t.error(&t.home, &retry, "declaration changed");
+    assert!(live.exists(), "changed setup stopped the worker");
+    put(&declaration, original.replace("max = 1", "max = 2"));
     assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
     let marker = data.join("prepared.json");
     fs::rename(&marker, data.join("saved")).unwrap();
     symlink("saved", &marker).unwrap();
     t.error(&t.home, &retry, "invalid slot preparation record");
+    assert!(live.exists(), "linked record stopped the worker");
     fs::remove_file(marker).unwrap();
     t.error(&t.home, &retry, "slop slot up");
+    assert!(live.exists(), "legacy slot stopped the worker");
     assert_eq!(text(t.ws.join("attempts")), format!("{port}\n").repeat(3));
     assert_eq!(
         t.ok(&t.home, &[&up[..], &["--redispatch"]].concat())["confirmed"],
@@ -283,7 +297,7 @@ echo ready > initialized
 
 #[test]
 fn installed_plot_queries() {
-    let t = World::new("slopmeister-inspect");
+    let mut t = World::new("slopmeister-inspect");
     let overlay = t.root.join("overlay");
     put(
         overlay.join("plots/slopmeister/plot.toml"),
@@ -310,4 +324,26 @@ fn installed_plot_queries() {
     fs::rename(overlay.join("plots"), overlay.join("other")).unwrap();
     symlink("other", overlay.join("plots")).unwrap();
     t.error(&t.home, &["slot", "status"], "overlay/plots");
+    for (source, base) in [("assets/plots", 4200), ("plots", 4300), ("custom", 4400)] {
+        let dir = t.home.join(source);
+        put(
+            dir.join("slopmeister/plot.toml"),
+            PLOT.replace("none = true", &format!("[slots.ports]\nAPP_PORT = {base}")),
+        );
+        if source == "custom" {
+            t.env.insert("PLOT_DECLARATIONS", path(&dir).into());
+        }
+        assert!(
+            t.ok(&t.home, &show)
+                .as_str()
+                .unwrap()
+                .contains(&format!("port\tAPP_PORT\t{base}"))
+        );
+        assert!(
+            t.ok(&t.home, &["slot", "status"])
+                .as_str()
+                .unwrap()
+                .contains(&format!("slot 1: APP_PORT={}", base + 1))
+        );
+    }
 }

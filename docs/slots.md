@@ -54,7 +54,7 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 ## Allocate a slot
 
 1. Try slot numbers in ascending order through `max`. Skip numbers with a live allocation or a data directory. With `--slot <n>`, check only the requested number.
-2. Bind all ports for the candidate. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
+2. Probe each port for IPv6 listeners and hold its IPv4 bind until the claim. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
 3. Check the Compose manifest and project, then claim the private slot directory by atomic creation. A competing claim stops allocation.
 4. Save the allocation as sorted `KEY=value` lines in `.slot.env` under the slot directory and in the prepared worktree. Never source it. Compose reads the private copy through `--env-file`.
 5. Mark preparation pending in `$SLOT_DATA/prepared.json`. Start the declared Compose project and wait for readiness. Run the declared setup command with the slot environment and a 900-second limit. Mark preparation complete only after success, before opening the worker.
@@ -63,7 +63,7 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 
 If Compose or setup fails, the worker stays closed. Keep the worktree and slot. A nonzero setup exit reports the exit code and the path to `$SLOT_DATA/setup.log`. The latest failed run replaces this private file. It can contain sensitive output.
 
-Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. After stopping the previous worker, the launcher checks the allocation copies, owner, lease and declaration. It repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed declarations before retrying.
+Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports, Compose path or setup arguments before retrying. Raising `max` does not invalidate the allocation.
 
 Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `slop slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `slop slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
 
@@ -106,6 +106,6 @@ Status makes two `lsof` passes, for listeners and working directories. A listene
 
 ## Check the mechanism
 
-The [unit](../crates/slop-session/src/slots/), [integration](../crates/slop/tests/session_launch/clients.rs) and [native](../crates/slop/tests/session.rs) suites use scratch repositories, [fixture definitions](../crates/slop-session/src/slots/mod.rs), suppressed launches and disposable listeners. Their overrides are `PLOT_DECLARATIONS`, `SLOT_STATE_DIR`, the non-Compose launcher double `SLOT_LAUNCHER`, and a test-owned `CODEX_HOME`.
+The [unit](../crates/slop-session/src/slots/), [integration](../crates/slop/tests/session_launch/clients.rs) and [native](../crates/slop/tests/session.rs) suites use scratch repositories, [fixture definitions](../crates/slop-session/src/slots/mod.rs), suppressed launches and disposable listeners. Their overrides are `PLOT_DECLARATIONS`, `SLOT_STATE_DIR` and a test-owned `CODEX_HOME`.
 
 The suite does not touch Docker. Real container, volume and network behaviour needs the separate local QA run described by the [procedure](../assets/skills/slot/SKILL.md). A borrowed stack needs one real Compose diff check, proving the same worker resources remain and no checker checkout or lease remains.

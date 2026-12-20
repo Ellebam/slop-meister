@@ -56,7 +56,7 @@ pub(crate) fn inspection_root(render: crate::api::Renderer) -> Result<PathBuf, S
     let paths = crate::workspace::home()?;
     let pin = crate::launch::pin::Pin::select(None).map_err(|e| {
         if e == "launch index busy or unsafe" {
-            format!("{e}, retry after launch")
+            format!("{e}, retry after launch if busy")
         } else {
             format!("cannot inspect installed plots: {e}")
         }
