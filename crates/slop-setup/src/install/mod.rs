@@ -35,6 +35,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const OP: &str = ".local/bin/op";
 const TARGETS: &[(&str, &str)] = &[
     ("claude/CLAUDE.md", ".claude/CLAUDE.md"),
     ("codex/AGENTS.md", ".codex/AGENTS.md"),
@@ -276,7 +277,8 @@ fn select(
     let mut generated = roster.plan(home, source, &mut files)?;
     if names.iter().any(|name| {
         name.is_absolute()
-            || !files.iter().any(|(_, p)| home.join(name) == *p)
+            || *name != Path::new(OP)
+                && !files.iter().any(|(_, p)| home.join(name) == *p)
                 && !link_bots
                     .iter()
                     .any(|bot| home.join(name) == bot.join("skills"))
@@ -294,7 +296,9 @@ fn select(
     } else {
         None
     };
-    let mut found = false;
+    let mut found = selected.is_none()
+        && (names.is_empty() || names.contains(&Path::new(OP)))
+        && session.plan_op(!names.is_empty())?;
     let config = dist.join("codex/config.toml");
     if selected.is_none() && names.is_empty() && config.is_file() {
         parents(config.parent().unwrap(), false)?;

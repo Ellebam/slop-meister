@@ -77,7 +77,8 @@ fn allowed(home: &Path, path: &Path) -> io::Result<bool> {
         .ok()
         .and_then(Path::to_str)
         .ok_or_else(|| io::Error::other("invalid rollback path"))?;
-    if TARGETS.iter().any(|(_, target)| relative == *target)
+    if relative == OP
+        || TARGETS.iter().any(|(_, target)| relative == *target)
         || matches!(
             relative,
             ".codex/hooks.json"

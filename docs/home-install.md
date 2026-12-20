@@ -21,6 +21,8 @@ The preview shows only known field names, selected settings, digests and recogni
 
 If the preview shows only plain install, merge or link actions, use `slop install` with the same selection after approval. No adoption digest is needed. For example, run `slop install .claude/CLAUDE.md .codex/AGENTS.md` for the selection above. When the preview offers `--adopt`, use `slop install --adopt <digest>` with the same selection only after reviewing the replacements and merges. Repeat the preview if the files change.
 
+With a release installed, `slop install --diff .local/bin/op` previews the Rust [1Password wrapper](1password-access.md). A full install or `slop install .local/bin/op` links a missing entry to the active release. For the original Python launcher, review the preview and run `slop install --adopt <digest> .local/bin/op` to back it up and replace it. Other files and links stay in place with `preserve foreign`. Use `slop install --rollback .local/bin/op` to restore the previous launcher or undo a new link.
+
 Use `task home:install` only for an approved full installation. It checks the render before invoking `slop install --all`. Review the [permissions](permissions.md) and [bot definitions](orca.md#bots) separately.
 
 Repeat the preview and run `slop install drift` and `slop doctor`. Preserve existing edits, backups and private files. Review any adoption request against the live content. Stop on unsafe paths or changed ownership. Use `slop install --rollback <managed-path>` only after confirming the prior content and the replacement target. Never print live settings or saved approvals.
