@@ -301,10 +301,16 @@ fn exchange(
             "remote launch refused: {}",
             crate::claims::ALREADY_CLAIMED
         )),
-        // Escaping keeps remote text from driving the local terminal.
+        // Escaping non-printable characters keeps remote text from driving the local terminal.
         (1, None, Some(reason)) if launch && reason.starts_with(REFUSED) => Err(format!(
             "remote launch refused: {}",
-            reason[REFUSED.len()..].escape_debug()
+            reason[REFUSED.len()..]
+                .chars()
+                .map(|c| match c {
+                    '"' | '\'' | '\\' => c.to_string(),
+                    _ => c.escape_debug().to_string(),
+                })
+                .collect::<String>()
         )),
         (
             1,

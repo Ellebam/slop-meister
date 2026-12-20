@@ -290,7 +290,8 @@ pub(crate) fn prepare(
     } else {
         None
     };
-    // Keep every task-state write below this line. A remote launch reports earlier failures as refusals.
+    // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
+    // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = true;
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home)?;

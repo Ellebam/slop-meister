@@ -37,17 +37,22 @@ fn launch_refusal_shows_only_on_a_matching_reply() {
         let mut cmd = Command::new("sh");
         cmd.args([
             "-c",
-            r#"id=$(sed 's/.*"request_id":"\([0-9a-f]*\)".*/\1/'); [ -n "$1" ] && id=$1; printf '{"v":1,"request_id":"%s","ok":false,"exit_code":1,%s"error":"launch_refused: bad\\u001b[2J"}\n' "$id" "$3"; exit "$2""#,
+            r#"id=$(sed 's/.*"request_id":"\([0-9a-f]*\)".*/\1/'); [ -n "$1" ] && id=$1; printf '{"v":1,"request_id":"%s","ok":false,"exit_code":1,%s"error":"%s"}\n' "$id" "$3" "$4"; exit "$2""#,
             "sh",
             id,
             &code.to_string(),
             extra,
+            // Printable quotes and backslashes stay, control characters are escaped.
+            r#"launch_refused: bad \"q\" \\ \u001b[2J"#,
         ]);
         cmd
     };
     for mutate in [true, false] {
         let refused = exchange(&mut reply("", 1, ""), Operation::Launch, json!({}), mutate);
-        assert_eq!(refused.unwrap_err(), r"remote launch refused: bad\u{1b}[2J");
+        assert_eq!(
+            refused.unwrap_err(),
+            r#"remote launch refused: bad "q" \ \u{1b}[2J"#
+        );
         let lost = if mutate {
             "uncertain_mutation"
         } else {
