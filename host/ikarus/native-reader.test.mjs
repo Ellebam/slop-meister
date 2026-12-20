@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile, appendFile, rm, symlink, link, mkdir, realpath} from 'node:fs/promises';
+import {chmod, mkdtemp, writeFile, appendFile, rm, symlink, link, mkdir, realpath} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -211,7 +211,12 @@ test('a Claude permission wait reads approval from its private signal file, and 
       message: {model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{type: 'text', text: 'Done.'}]}}) + '\n');
     const sessions = [{id: 'spruce:term-fixture', host: 'spruce', workspace}], options = {home, vault: join(home, 'vault')};
     const turn = async () => { const value = await readActivities(sessions, {}, options); assert.ok(!JSON.stringify(value).includes('PRIVATE_CANARY')); return value.facts['spruce:term-fixture'].turn; };
-    const write = async (value, mode = 0o600) => { await rm(signal, {force: true}); await writeFile(signal, typeof value === 'string' ? value : JSON.stringify(value), {mode}); };
+    const write = async (value, mode = 0o600) => {
+      await rm(signal, {force: true});
+      await writeFile(signal, typeof value === 'string' ? value : JSON.stringify(value), {mode: 0o600});
+      // A private umask would otherwise turn the group-readable fixture into a valid signal.
+      await chmod(signal, mode);
+    };
     const waiting = {session_id: session, tool: 'claude', state: 'waiting', since: '2026-11-28T10:00:00.000000Z'};
     assert.equal(await turn(), 'ended', 'no signal file');
     await write(waiting); assert.equal(await turn(), 'approval');

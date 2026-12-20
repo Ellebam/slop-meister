@@ -6,6 +6,8 @@ use std::fs;
 fn declared_approval_guards_reach_shared_and_named_bot_templates() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    // Render this fixture as a public checkout even when TMPDIR is outside one.
+    fs::write(root.join("Cargo.toml"), "").unwrap();
     let bots = root.join("plots/home/orca/bots");
     fs::create_dir_all(&bots).unwrap();
     fs::write(root.join("plots/home/global.md"), "Global").unwrap();

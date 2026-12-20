@@ -12,6 +12,23 @@ Run `cargo test --locked -p slop --test session` to check kickoff input, rule di
 
 Use `slop spine resolve --plot PLOT` before launch. The shipped coding plots provide standard gates. For a custom plot set `[plot.PLOT.gate]` in `~/.config/slop/spine.toml`. High stability requires `[plot.PLOT.mutation]` instead. Set `command` to the reviewed argument array and `timeout_s` to a positive integer. Retry the original launch with `--preflight`. Changes apply only to new pins. Inspect the active pin and registered Runs with `slop spine explain`.
 
+The gate runs in a fresh copy under `$HOME/.slop-gate-<task>`. Codex gets write access to this private task folder outside the worktree. Task names over 20 bytes use a short digest. Use an absolute home path without symlinks. You must own the home directory and only you may write to it. The gate refuses unexpected entries in the task folder because tools can load packages or settings from a parent directory. Leave only the gate's `.run-*` directories and `failure-*.log` files there. The gate removes each run directory on exit. After a crash, check for leftover copies before removing only the abandoned run.
+
+The gate uses umask 077, sets `TMPDIR` to a sibling of the copy and clears `NODE_PATH` so temporary scripts avoid worktree packages. Node can still search home and global package directories.
+
+For a project that needs dependencies or local settings, pin an optional reviewed `setup` command with the gate or mutation command. For example, with Node installed and a tracked preparation script, use the following configuration.
+
+```toml
+[plot.example-app.gate]
+setup = ["node", "scripts/prepare-check.cjs"]
+command = ["npm", "test"]
+timeout_s = 900
+```
+
+Both commands run directly as your user in the copy and share one timeout. Use the same runtime selection and preparation script as the worktree. Run it once per copy. For npm, have the script run `npm ci` and generate the required settings. Select the runtime for both commands because setup cannot export variables to the next process. In a restricted Mac session, direct package caches to scratch or use a populated cache. Read the allocated `.slot.env` as data to generate ignored settings. Gate setup does not run the [slot reset sequence](slots.md#independent-checks) or import other ignored files. Keep writes in the copy and scratch. A separate temporary Git index checks the prepared files against the frozen tree. Git's normal ignore rules apply to new files. Changes to tracked files, staged content or the slot file stop the gate.
+
+On failure, read the step, base, runtime versions and private log path in the error. The log keeps up to 4 KiB per stream with common secret patterns masked. A stream over 1 MiB stops the command without a tail. Exit 124 can indicate a timeout. Keep secrets out of command output and inspect logs before sharing. Fix the cause and retry `slop spine gate`. The gate builds and prepares a fresh copy automatically. The regression tests use Node, npm and local packages only.
+
 In each workspace run `slop candidate freeze` and `slop spine gate`. For high stability launch an independent tester with `--proof-for OWNER`. Give the tester the candidate ID from `slop candidate status`. After testing, use the proof terminal to run `slop spine receipt tester --candidate ID --verdict pass --evidence-file FILE` with private observations (mode 600). Use `--verdict fail` for a failed test. The receipt contains a digest of the observations. In the corresponding owner workspace run `slop spine receipt tester --run RUN` with the confirmed proof Run. A failure blocks delivery. After a fix freeze and prove the new candidate and also send and pick up `recheck`.
 
 Run `slop --json deliver --check` after committing the frozen trees. It checks each member without pushing. Run delivery separately from each target workspace. Test against local Git remotes with `cargo test --locked -p slop --test session_launch gate_and_proof_delivery`. See [tests and security](../assets/skills/deliver/SKILL.md#2-tests-and-security) for findings and [independent proof](../assets/skills/cross-tool-review/SKILL.md) for the support check.

@@ -109,6 +109,25 @@ fn opencode_uses_native_default_or_provider_model_only_as_worker() {
 }
 
 #[test]
+fn validate_gate_setup() {
+    let parse = |kind: &str, setup: &str| {
+        let config = format!("[plot.code.{kind}]\ncommand=['test']\ntimeout_s=10\nsetup={setup}");
+        resolve(Request::new("code"), [Some(&config), None], |_| true)
+    };
+    for kind in ["gate", "mutation"] {
+        parse(kind, "['node','prepare.js']").unwrap();
+        for bad in ["[]", "[' ']", r#"["tool","\u0000"]"#] {
+            assert!(parse(kind, bad).unwrap_err().contains("invalid hook"));
+        }
+    }
+    assert!(
+        parse("benchmark", "['node']")
+            .unwrap_err()
+            .contains("benchmark")
+    );
+}
+
+#[test]
 fn shipping_plots_have_a_standard_gate() {
     for plot in ["slopmeister", "example-app"] {
         let settings = resolve(Request::new(plot), [None, None], |_| true).unwrap();
