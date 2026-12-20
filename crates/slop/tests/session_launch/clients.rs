@@ -280,3 +280,34 @@ echo ready > initialized
         true
     );
 }
+
+#[test]
+fn installed_plot_queries() {
+    let t = World::new("slopmeister-inspect");
+    let overlay = t.root.join("overlay");
+    put(
+        overlay.join("plots/slopmeister/plot.toml"),
+        PLOT.replace("none = true", "max = 2\n[slots.ports]\nAPP_PORT = 4100"),
+    );
+    let config = t.home.join(".config/slop");
+    private_dir(&config);
+    symlink(&overlay, config.join("overlay")).unwrap();
+    let show = ["plots", "show", "--slots", "slopmeister"];
+    assert!(
+        t.ok(&t.home, &show)
+            .as_str()
+            .unwrap()
+            .contains("port\tAPP_PORT\t4100")
+    );
+    let status = t.ok(&t.home, &["slot", "status"]);
+    let inventory = status.as_str().unwrap();
+    assert!(inventory.contains("slot 2: APP_PORT=4102") && inventory.contains("example-app:"));
+    let guard =
+        slop_core::api::lock::Lock::acquire(&t.home.join(".local/state/slop/launch-index.lock"))
+            .unwrap();
+    t.error(&t.home, &show, "retry");
+    drop(guard);
+    fs::rename(overlay.join("plots"), overlay.join("other")).unwrap();
+    symlink("other", overlay.join("plots")).unwrap();
+    t.error(&t.home, &["slot", "status"], "overlay/plots");
+}

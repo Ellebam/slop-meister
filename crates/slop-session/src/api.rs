@@ -151,7 +151,7 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
                 .map(|v| (0, v.into()))
                 .map_err(|e| (1, e))
         }
-        ["plots", command] => crate::plots::run(command, &args, matches)
+        ["plots", command] => crate::plots::run(command, &args, matches, render)
             .map(|s| (0, s.into()))
             .map_err(|e| (1, e)),
         ["kickoff", command] => crate::kickoff::run(command, &args),

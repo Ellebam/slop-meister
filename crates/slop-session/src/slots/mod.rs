@@ -96,7 +96,7 @@ fn live(repo: &Path) -> Result<Vec<BTreeMap<String, String>>, String> {
     Ok(rows)
 }
 
-pub(crate) fn status(args: &[&str]) -> Result<String, String> {
+pub(crate) fn status(args: &[&str], render: crate::api::Renderer) -> Result<String, String> {
     if let [repo] = args {
         return Ok(live(Path::new(repo))?
             .iter()
@@ -114,7 +114,7 @@ pub(crate) fn status(args: &[&str]) -> Result<String, String> {
     }
     let mut out = Vec::new();
     let mut shared: BTreeMap<i64, Vec<String>> = BTreeMap::new();
-    for (key, t) in plots::load(&plots::root())? {
+    for (key, t) in plots::load(&plots::inspection_root(render)?)? {
         if !t.contains_key("target") {
             continue;
         }
