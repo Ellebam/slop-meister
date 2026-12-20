@@ -221,6 +221,103 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     assert_eq!(decision("verify", &status, 1)["action"], "unknown-figures");
 }
 
+#[test]
+fn agy_recovery_reads_committed_bindings_in_a_readable_store() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "agy", SESSION);
+    let state = prepare(&w, &ws);
+    let mut saved: Value = load(&state).unwrap();
+    saved["tool"] = "agy".into();
+    save(&state, &saved).unwrap();
+    write_file(
+        &ws.join("demo-NOTES.md"),
+        format!("Context redispatch request: {SESSION}\nContext recovery owner: host:local\n"),
+        0o600,
+    );
+    let root = w.home.join(".gemini/antigravity-cli");
+    let log = root
+        .join("brain")
+        .join(SESSION)
+        .join(".system_generated/logs/transcript.jsonl");
+    let checkpoint = r##"{"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","content":"# Resuming from a compaction"}"##;
+    write_file(&log, format!("{checkpoint}\n").repeat(3), 0o600);
+    let db = root.join("conversation_summaries.db");
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode=WAL;
+        CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,
+        parent_conversation_id TEXT,workspace_uris TEXT,last_modified_time TEXT)",
+        )
+        .unwrap();
+    writer
+        .execute(
+            "INSERT INTO conversation_summaries VALUES (?1,NULL,?2,'2026-01-01')",
+            [
+                SESSION,
+                &json!([format!("file://{}", ws.display())]).to_string(),
+            ],
+        )
+        .unwrap();
+    let agent = json!({"state":"done","agentWait":null,"agentType":"antigravity","hasLivePty":true,"orcaSessionId":"live","updatedAt":10});
+    let status =
+        json!({"truncated":false,"worktrees":[{"path":ws,"hostId":"local","agents":[agent]}]});
+    let bin = w.home.join("bin");
+    write_file(&bin.join("lsof"), "#!/bin/sh\nexit 0\n", 0o700);
+    let run = |args: &[&str], code| {
+        let mut cmd = w.slop(args);
+        cmd.env("TEST_WORKERS", status.to_string())
+            .env_remove("XDG_STATE_HOME")
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            );
+        result(&mut cmd, code)
+    };
+    let path = ws.to_str().unwrap();
+    let inspect = ["redispatch", "inspect", "--workspace", path];
+    let verify = [
+        "redispatch",
+        "verify",
+        "--workspace",
+        path,
+        "--tool",
+        "agy",
+        "--session-id",
+        SESSION,
+        "--owner-run",
+        "host:local",
+        "--self-run",
+        "host:local",
+        "--handoff-checked",
+        "--questions-clear",
+        "--windows-clear",
+    ];
+    let workers = || {
+        run(&["worker", "status", "--environment", "local"], 0)["workers"][0]["compactions"].clone()
+    };
+    let sweep = || run(&["meter", "run", "--dry-run"], 0)["actions"][0]["action"].clone();
+    assert_eq!(run(&inspect, 0)["compactions"], 3);
+    assert_eq!(workers(), 3);
+    assert_eq!(run(&verify, 0)["action"], "redispatch");
+    assert_eq!(sweep(), "would-redispatch");
+    assert_eq!(
+        run(&["meter", "usage"], 0)["coverage"]["source_roots"]["agy"],
+        "present"
+    );
+    writer
+        .execute_batch("UPDATE conversation_summaries SET parent_conversation_id='other'")
+        .unwrap();
+    assert_eq!(run(&inspect, 1)["reason"], "unknown-session");
+    assert_eq!(workers(), "unknown");
+    assert_eq!(run(&verify, 1)["action"], "unknown-figures");
+    assert_eq!(sweep(), "unknown-session");
+}
+
 fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
     let bot = w.home.join(".orca/bots/demo");
     let watch = bot.join(".slopmeister-tmp/worker-watch");
