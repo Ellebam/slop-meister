@@ -145,7 +145,8 @@ fn check_port_conflicts(ip: &str) {
         .find_map(|_| {
             let first = TcpListener::bind((ip, 0)).unwrap();
             let port = first.local_addr().unwrap().port();
-            let second = TcpListener::bind(("127.0.0.1", port.checked_add(1)?)).ok()?;
+            // A loopback-only bind can miss a connection on another interface.
+            let second = TcpListener::bind(("0.0.0.0", port.checked_add(1)?)).ok()?;
             Some((first, second, port))
         })
         .unwrap();
@@ -198,7 +199,7 @@ fn slot_setup_recovery() {
     let data = slots.join("slopmeister-slot1");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
     private_dir(&t.state);
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     put(
         t.home
@@ -216,8 +217,8 @@ fn slot_setup_recovery() {
         r#"set -eu
 test ! -e "$PLOT_SESSION_STATE_DIR/live"
 echo "$APP_PORT" >> attempts
-if test ! -f allow; then echo 'seed failed' >&2; exit 23; fi
-echo ready > initialized
+if test -f allow; then echo "APP_PORT=$APP_PORT" > .env.local; fi
+test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
 "#,
     );
     t.git(&t.repo, &["add", "prepare.sh"]);
@@ -237,6 +238,10 @@ echo ready > initialized
     let retry = [&["launch"][..], &target, &["--redispatch"]].concat();
     let env = t.ws.join(".slot.env");
     let allocation = text(&env);
+    let output = t.ws.join(".env.local");
+    let marker = data.join("prepared.json");
+    assert!(!output.exists());
+    assert_eq!(read(&marker)[0], false);
     assert_eq!(text(data.join(".slot.env")), allocation);
     assert!(!t.state.join("live").exists());
     fs::remove_file(&env).unwrap();
@@ -267,11 +272,14 @@ echo ready > initialized
     let log = data.join("setup.log");
     assert!(failed_retry["error"].as_str().unwrap().contains(path(&log)));
     assert!(failure["error"].as_str().unwrap().contains(path(&log)));
-    assert!(text(&log).contains("seed failed"));
+    assert!(text(&log).contains("seed failed: missing .env.local"));
+    assert!(!output.exists());
+    assert_eq!(read(&marker)[0], false);
     assert_eq!(log.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     put(t.ws.join("allow"), "");
     assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
-    assert_eq!(text(t.ws.join("initialized")), "ready\n");
+    assert_eq!(text(&output), format!("APP_PORT={port}\n"));
+    assert_eq!(read(&marker)[0], true);
     assert_eq!(text(&env), allocation);
     let live = t.state.join("live");
     let original = text(&declaration);
@@ -280,7 +288,6 @@ echo ready > initialized
     assert!(live.exists(), "changed setup stopped the worker");
     put(&declaration, original.replace("max = 1", "max = 2"));
     assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
-    let marker = data.join("prepared.json");
     fs::rename(&marker, data.join("saved")).unwrap();
     symlink("saved", &marker).unwrap();
     t.error(&t.home, &retry, "invalid slot preparation record");

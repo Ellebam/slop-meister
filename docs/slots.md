@@ -61,6 +61,8 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 
 ### Recover interrupted setup
 
+The preparation record tracks the setup command's exit status. Check required output in the command before returning success. For example, a script that creates `.env.local` can end with `test -s .env.local || exit 1`. A zero exit alone cannot show whether a particular file exists.
+
 If Compose or setup fails, the worker stays closed. Keep the worktree and slot. A nonzero setup exit reports the exit code and the path to `$SLOT_DATA/setup.log`. The latest failed run replaces this private file. It can contain sensitive output.
 
 Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. Before stopping the previous worker, the launcher checks the allocation copies, owner, lease, declaration and preparation record. It checks again after stopping the worker, repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed ports, Compose path or setup arguments before retrying. Raising `max` does not invalidate the allocation.
