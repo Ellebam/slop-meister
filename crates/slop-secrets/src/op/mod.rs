@@ -53,7 +53,7 @@ const MISSING: &str = "the 1Password CLI is not installed on this machine";
 
 // Copies of the retired helper can survive elsewhere on PATH.
 fn provider_file(path: &Path) -> bool {
-    const LEGACY: &[u8] = b"from slopmeister.session.secret_run import main";
+    const LEGACY: &[u8] = b"slopmeister.session.secret_run";
     let mut prefix = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(4096).read_to_end(&mut prefix))

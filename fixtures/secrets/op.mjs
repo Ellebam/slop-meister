@@ -126,7 +126,9 @@ try {
   symlinkSync(home+'/.local/bin/op',home+'/alias/op')
   mkdirSync(home+'/old')
   writeFileSync(home+'/old/op','#!/bin/sh\n# from slopmeister.session.secret_run import main\nexit 89\n',{mode:0o700})
-  env.PATH = home+'/bin:'+home+'/alias:'+home+'/.local/bin:'+home+'/old:'+home+'/real:/usr/bin:/bin'
+  mkdirSync(home+'/bash')
+  writeFileSync(home+'/bash/op','#!/bin/bash\n# exec "$python" -P -s -m slopmeister.session.secret_run "$@"\nexit 90\n',{mode:0o700})
+  env.PATH = home+'/bin:'+home+'/alias:'+home+'/.local/bin:'+home+'/old:'+home+'/bash:'+home+'/real:/usr/bin:/bin'
   await exercise(['run','--env-file=one','--','true'],0,true)
   await exercise([...outer,...request],23,true)
   await exercise([...outer,...request])
