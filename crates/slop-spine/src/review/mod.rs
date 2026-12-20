@@ -250,6 +250,24 @@ fn role(s: &Session, mode: &str) -> Result<&'static str> {
     })
 }
 
+// A guided shell can change the clone's Git configuration or redirect Git.
+fn checkout_config(path: &Path) -> Result<slop_core::api::release::Digest> {
+    let git = path.join(".git");
+    let config = git.join("config");
+    if !path.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !git.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !config.symlink_metadata().is_ok_and(|m| m.is_file())
+        || ["commondir", "config.worktree"].iter().any(|name| {
+            !git.join(name)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+    {
+        return Err("review subject changed".into());
+    }
+    slop_core::api::release::Digest::of(&config).map_err(|_| "review subject changed".into())
+}
+
 pub(crate) fn run(
     group: &Group,
     args: &clap::ArgMatches,
@@ -368,16 +386,35 @@ pub(crate) fn run(
     }
     let members = s.bindings(mode)?;
     let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
-    // Porcelain v2 includes staged blob IDs and the branch header records HEAD.
-    let check: &[&str] = if guided {
-        &["status", "--porcelain=v2", "--branch"]
-    } else {
-        &["status", "--porcelain"]
-    };
+    let paths = || std::iter::once(cwd).chain(copies.iter().map(|d| d.path()));
+    let configs = || paths().map(checkout_config).collect::<Result<Vec<_>>>();
+    let expected = guided.then(configs).transpose()?;
     let status = || {
-        std::iter::once(cwd)
-            .chain(copies.iter().map(|d| d.path()))
-            .map(|path| crate::ship::git(path, check))
+        paths()
+            .map(|path| {
+                if !guided {
+                    return crate::ship::git(path, &["status", "--porcelain"]);
+                }
+                // Porcelain v2 includes staged blob IDs and the branch header records HEAD.
+                crate::ship::output(
+                    crate::ship::child(path, "/usr/bin/git")?
+                        .env_clear()
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .args([
+                            "--git-dir=.git",
+                            "--work-tree=.",
+                            "--no-optional-locks",
+                            "-c",
+                            "core.fsmonitor=false",
+                            "-c",
+                            "core.hooksPath=/dev/null",
+                            "status",
+                            "--porcelain=v2",
+                            "--branch",
+                        ]),
+                )
+            })
             .collect::<Result<Vec<_>>>()
     };
     let before = status()?;
@@ -389,6 +426,9 @@ pub(crate) fn run(
         &directories,
         guided.then_some(s),
     )?;
+    if guided.then(configs).transpose()? != expected {
+        return Err("review subject changed".into());
+    }
     group.verify()?;
     if before != status()?
         || s.bindings(mode)? != members

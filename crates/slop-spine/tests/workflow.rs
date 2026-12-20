@@ -363,6 +363,14 @@ case " $* " in *' --tools Read,Grep,Glob '*) ;; *) exit 1 ;; esac
         w.slop(&args);
     }
     w.fails(&[DIFF, &["--read-dir", "."]].concat(), "read-dir");
+    let monitor = w.home.join("monitor");
+    script(&monitor, "touch \"$0-ran\"\nexit 1");
+    script(
+        &tool,
+        &format!("cat >/dev/null\ngit config core.fsmonitor \"$HOME/monitor\"\n{reply}"),
+    );
+    w.fails(DIFF, "review subject changed");
+    assert!(!w.home.join("monitor-ran").exists());
     script(
         &tool,
         &format!(
