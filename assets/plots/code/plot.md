@@ -10,9 +10,9 @@ Read that context first, then search by project and topic.
 
 ## The spine
 
-One worker, session and branch per ticket. No orchestrator or spawned stages. Use `plot-session/swarm-mode.md` for helpers and models. Give each repo its own worktree, permissions, Git identity, remote and files in `## Scope`. Adding one requires the scope answer then `repository add`. Different plot or approval policy halts. Combine QA, freeze, review and delivery.
+One worker, session and branch per ticket. No orchestrator or spawned stages. Use `plot-session/swarm-mode.md` for helpers and models. Give each repo its own worktree, permissions, Git identity, remote and files in `## Scope`. Adding one requires the scope answer then `repository add`. Different plot or approval policy halts. Combine QA, freeze and delivery.
 
-Use `sow` for consumers, forks, plan, acceptance commands and expected results. Before plan review or edits (even tests/readiness) require one plan answer, valid routine Hypergrowth answer or verified `execute-plan` reuse. Follow `execute-plan` through report. Review plan then run tracer acceptance before later edits. No grant waives a halt.
+Use `sow` for consumers, forks, plan, acceptance commands and expected results. Before plan review or edits (even tests/readiness) require one plan answer, valid routine Hypergrowth answer or verified `execute-plan` reuse. Follow `execute-plan` through report. Run tracer acceptance before later edits. No grant waives a halt.
 
 Halt after answer for security must-fix, wrong approach (ship unchanged with follow-up or abandon and re-ticket, never re-plan), ticket drift, changed acceptance, out-of-scope file, required host action or exhausted diagnosis. Report cause, smallest remedy and user result after checking obvious causes and origin/main. Only forced existing test/doc updates, required near-cap splits or repo-generated files with only this change's entries may cross scope. Record paths in notes and handoff. No other new files, product source, executed rules, behavior or gate exceptions.
 
@@ -46,7 +46,7 @@ Give startup, access and state.
 
 ## Review
 
-Follow `cross-tool-review` for new plans and executable deliveries before push. Freeform uses `execute-plan` steps 2-6 and findings even before harvest delivery. Directory checks read-only. Write in launched worktrees.
+Run `cross-tool-review` for plan and support proof. Advice never gates `deliver`. Freeform uses `execute-plan` steps 2-6 and findings even before harvest delivery. Directory checks read-only. Write in launched worktrees.
 
 ## Security
 

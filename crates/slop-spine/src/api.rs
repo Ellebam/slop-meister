@@ -18,8 +18,8 @@ pub fn resolve(plot: &Path, stage: &str) -> Result<Profile, Unavailable> {
     let resolved =
         crate::profile::load(crate::profile::Request::new(name)).map_err(|_| Unavailable)?;
     let role = match stage {
-        "plan" | "plan_review" | "security" | "support" => "support",
-        "diff" | "end_review" | "end_reviewer" => "end_reviewer",
+        "plan" | "plan_review" | "security" | "support" | "diff" => "support",
+        "end_review" | "end_reviewer" => "end_reviewer",
         "worker" | "implement" => "worker",
         _ => return Err(Unavailable),
     };
@@ -50,7 +50,7 @@ pub fn run(
         }
         ["spine", "resolve"] => crate::resolve::show(matches),
         ["spine", "explain" | "gate" | "bench" | "timing" | "receipt"]
-        | ["review", "run" | "replace" | "council"]
+        | ["review", "run" | "council"]
         | ["candidate", "freeze" | "status" | "verify-commit"]
         | ["deliver"] => session_command(command, matches),
         _ => return None,
@@ -87,7 +87,7 @@ fn session_command(command: &[&str], args: &ArgMatches) -> crate::Result<Value> 
         ["spine", "bench"] => crate::bench::run(&s),
         ["spine", "receipt"] => crate::receipt::accept(&s, args),
         ["review", "council"] => crate::council::run(&s, args),
-        ["review", action] => crate::review::run(&Group::open(s)?, args, *action == "replace"),
+        ["review", "run"] => crate::review::run(&Group::open(s)?, args),
         ["candidate", "freeze"] => Ok(json!(candidate::freeze(&s)?)),
         ["candidate", "status"] => Ok(json!(candidate::current(&s)?)),
         ["candidate", "verify-commit"] => Ok(json!(candidate::verify(

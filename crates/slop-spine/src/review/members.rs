@@ -4,7 +4,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 // Ask the pinned launcher to verify Git registration, permissions and backlinks.
-// The same check applies when board pickup opens a session outside CLI dispatch.
 fn inventory(s: &Session) -> Result<Vec<Value>> {
     crate::ship::workspace(s)?;
     let primary = s.launch.session.as_deref().unwrap_or(s.repo());
@@ -106,7 +105,6 @@ impl Session {
             .collect()
     }
 
-    // Approval and replay use the same subject before and after the operator commits.
     pub(crate) fn review_id(&self, id: &str) -> Result<String> {
         if self.companions.is_empty() {
             return Ok(id.into());

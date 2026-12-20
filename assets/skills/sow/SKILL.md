@@ -23,7 +23,7 @@ Do not split a task on your own or impose a fixed size limit. If a ticket looks 
 
 Separate the ticket's required outcome from any mechanism it names, its proposed fixes are suggestions. A fork is real only when its options lead to different behaviour, visible output or scope and the ticket does not decide it. An operator decision, as the global rules define it, is always a fork. State every behaviour choice the ticket leaves open as a fork with its options, never as a remark inside another part. Security work is threat-mapped, name the concrete threat, the reachable path and the smallest sufficient change.
 
-Choose proof depth from what the change touches and state it in the opening. Every change the step 6 diff check covers is also tested by it against the test guide, so the opening names no tester choice. Use existing tests for a covered code path, one real session per tool for instruction text when needed, a deploy window for a live system, and the must-fix gates for security. The operator can correct the proof with the plan answer. Extra probe or rerun rounds beyond that proof need the operator's order. Keep mandatory security, authority and recovery gates.
+Choose proof depth from what the change touches and state it in the opening. Plan tests independently of any advisory review. Use existing tests for a covered code path, one real session per tool for instruction text when needed, a deploy window for a live system, and the must-fix gates for security. The operator can correct the proof with the plan answer. Extra probe or rerun rounds beyond that proof need the operator's order. Keep mandatory security, authority and recovery gates.
 
 ## Write the notes
 
@@ -59,12 +59,12 @@ Read the session's repository list through `repository status` in the invoking S
 
 ## Send the one message
 
-Run `prune` on your draft plan. Follow [task summary](../execute-plan/task-summary.md), check the exact opening reply and send that checked text unchanged. In Details, give the first acceptance command, its expected result and the notes path.
+Run `prune` on your draft plan. Follow [task summary](../execute-plan/task-summary.md), count words in the exact opening and send it unchanged only after it fits. Use at most 200 words before Details and 350 words in total. In Details, give the first acceptance command, its expected result and the notes path.
 
 Where the decision board is set up, post the one message's question on the [board](../board/SKILL.md) first, with each fork as its own question when several are open, and name each number and the board link in Details. A managed worker mails the message to its manager for posting. In that mail, flag any split choice as an operator decision even under Hypergrowth, cite this rule and ask the manager to post both options and relay the answer verbatim. Elsewhere, when three or more operator decisions are open, use one [Bloom decision page](../bloom/SKILL.md#decision-pages) by standing request and link it in Details with one line per decision. The chat message still carries every recommendation with pros and cons per option. This is still the one plan question, and source edits still wait for the answer.
 
-Only the operator decides whether to split a task, even under Hypergrowth. Under a valid grant of [Hypergrowth](../plot-session/SKILL.md#hypergrowth), you or your own manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue to plan review. Do not label it as the operator's answer. Otherwise stop until the operator answers. This is the spine's one plan question.
+Only the operator decides whether to split a task, even under Hypergrowth. Under a valid grant of [Hypergrowth](../plot-session/SKILL.md#hypergrowth), you or your own manager may decide the routine plan answer. Record the choice, its actual decision maker and the exact grant in task notes, then continue with the plan. Do not label it as the operator's answer. Otherwise stop until the operator answers. This is the spine's one plan question.
 
 ## After the answer
 
-Fold the operator's feedback into `## Plan` in place, without a second question. Run `cross-tool-review` in plan mode for every new plan, then continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.
+Fold the operator's feedback into `## Plan` in place, without a second question. Always run the step 3 plan check with `cross-tool-review` before implementation. Record any missing verdict and continue with `execute-plan`. For a follow-up, first check the reuse rule in `execute-plan`.

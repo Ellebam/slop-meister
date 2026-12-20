@@ -28,7 +28,7 @@ For each user and project, the loop will combine three kinds of evidence.
 
 - Session usage, the census and stage timings show tokens and elapsed time per verified completion. Count all participants and attempts, including retries and failures.
 - Board questions and manual interventions show how often you had to help. Count required approvals and account steps separately.
-- Review results and test records show whether the work passed. Check for later fixes or reverts using Glean's 72-hour window.
+- Use test records for pass or failure. Record review advice separately. Check for later fixes or reverts using Glean's 72-hour window.
 
 Replay one change in an isolated copy with synthetic inputs and no live writes. Stay within the time and token limits you authorize. Use the [same workload](../fixtures/baseline/workloads.toml), input, machine image, resources, client, model, effort, policy and cache state for both runs. Missing data stays unknown. Skip the suggestion if the evidence is incomplete, the gain is unclear, safeguards weaken, data changes unexpectedly or error, timeout or follow-up fix rates rise.
 

@@ -4,7 +4,7 @@
 
 Applications record their owned process groups under the slot state directory's applications folder. Release runs the declared stop phase before deleting their records, stack or worktree. A failed stop or nonempty registry keeps the slot intact.
 
-A diff check holds an exclusive lease on its worker slot. Ordinary release refuses while that check runs. Recovery of a retained check lease restores the worker without releasing its stack or allocation. Follow [Independent checks](slots.md#independent-checks) before ordinary teardown.
+An independent test holds an exclusive lease on its worker slot. Ordinary release refuses while that check runs. Recovery of a retained check lease restores the worker without releasing its stack or allocation. Follow [Independent checks](slots.md#independent-checks) before ordinary teardown.
 
 Run `task slot:down` outside the worktree. It verifies the plot and session allocation, refuses occupying workers and refuses uncommitted tracked changes, also those an index flag hides as [workspace removal](workspace-removal.md) counts them, and nested worktrees. A slot without a valid Git link refuses and names the repair command. A detached HEAD refuses, because its commits are on no branch. Untracked and ignored files are not checked. `--force` confirms discarding uncommitted tracked changes, detached commits and the submodule commits and stashes that no remote branch holds, as [workspace removal](workspace-removal.md) describes. An issue association outside `released` or `closed` refuses and names the abandon command. Its Git metadata preserves this check even without a worktree or Git link. Harvest or abandon first.
 
