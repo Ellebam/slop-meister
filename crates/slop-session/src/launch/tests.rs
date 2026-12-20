@@ -153,6 +153,7 @@ fn inside_guest() {
         },
         None,
         None,
+        &mut false,
     );
     if mode == "paused" {
         let error = result.unwrap_err();

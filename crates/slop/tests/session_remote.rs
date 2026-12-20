@@ -52,6 +52,7 @@ exec "$EXE" remote-stdio
             .env("EXE", exe)
             .env("TEST_REMOTE_HOME", &home)
             .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+            .env("PLOT_SESSION_ORCA", home.join("orca"))
             .arg("--json")
             .args(args)
             .args(["--host", "sample"])
@@ -66,10 +67,11 @@ exec "$EXE" remote-stdio
             .write_all(b"Mode: freeform\n\nCheck it.\n")
             .unwrap();
         let out = child.wait_with_output().unwrap();
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+        let reply = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
+        (out.status.code().unwrap(), reply)
     };
     let status = |ok| {
-        let v = run(&home, &["slot", "status", home.to_str().unwrap()]);
+        let (_, v) = run(&home, &["slot", "status", home.to_str().unwrap()]);
         assert_eq!(v["ok"], ok, "{v}");
     };
     status(true);
@@ -118,7 +120,8 @@ exec "$EXE" remote-stdio
         run(
             &home,
             &["claims", "inspect", "--workspace", home.to_str().unwrap()]
-        )["ok"],
+        )
+        .1["ok"],
         false
     );
     assert_eq!(calls(), 5);
@@ -136,24 +139,25 @@ exec "$EXE" remote-stdio
         "codex",
         "--preflight",
     ];
-    let refused = run(&sender, &args);
-    assert!(
-        refused["error"].as_str().unwrap().contains("client tools"),
+    let (code, refused) = run(&sender, &args);
+    assert_eq!(code, 1, "{refused}");
+    assert_eq!(
+        refused["error"], "remote launch refused: worker tool codex unavailable",
         "{refused}"
     );
     let clients = home.join(".local/bin");
     let codex = clients.join("codex");
     write_file(&codex, "#!/bin/sh\nexit 0\n", 0o600);
     symlink("/usr/bin/true", clients.join("claude")).unwrap();
-    assert_eq!(run(&sender, &args)["ok"], false);
+    assert_eq!(run(&sender, &args).1["ok"], false);
     fs::set_permissions(codex, fs::Permissions::from_mode(0o700)).unwrap();
-    let ready = run(&sender, &args);
+    let (_, ready) = run(&sender, &args);
     assert_eq!(ready["result"]["release"], digest, "{ready}");
     assert_eq!(ready["result"]["worker"]["tool"], "codex");
     let ws = home.join(".slop/sessions/slopmeister-remote");
     assert!(!ws.exists());
     private_dir(&ws);
-    let duplicate = run(&sender, &args[..6]);
+    let (_, duplicate) = run(&sender, &args[..6]);
     assert!(
         duplicate["error"]
             .as_str()
@@ -162,4 +166,45 @@ exec "$EXE" remote-stdio
         "{duplicate}"
     );
     assert_eq!(ws.read_dir().unwrap().count(), 0);
+
+    // A refusal before any task-state write keeps its reason and exit code.
+    let absent = "~/absent-repository";
+    let (code, refused) = run(
+        &sender,
+        &[
+            "launch",
+            absent,
+            "slopmeister",
+            "slopmeister-early",
+            "--tool",
+            "codex",
+        ],
+    );
+    assert_eq!(code, 1, "{refused}");
+    assert_eq!(
+        refused["error"], "remote launch refused: missing repository",
+        "{refused}"
+    );
+    assert!(!home.join("absent-repository").exists());
+    assert!(!home.join(".slop/sessions/slopmeister-early").exists());
+
+    // A failure after the first write stays uncertain, even though the server knows the reason.
+    write_file(
+        &home.join("orca"),
+        "#!/bin/sh\necho called >> \"$HOME/orca-calls\"\nexit 1\n",
+        0o700,
+    );
+    let late = &[
+        "launch",
+        "slopmeister",
+        "slopmeister-late",
+        "--directory",
+        "--tool",
+        "codex",
+    ];
+    let (code, uncertain) = run(&sender, late);
+    assert_eq!(code, 1, "{uncertain}");
+    assert_eq!(uncertain["error"], "uncertain_mutation", "{uncertain}");
+    assert!(home.join(".slop/sessions/slopmeister-late").is_dir());
+    assert!(home.join("orca-calls").exists(), "{uncertain}");
 }

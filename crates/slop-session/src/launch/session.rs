@@ -13,9 +13,10 @@ pub(crate) fn execute(
     render: Renderer,
     input: Option<&str>,
     remote_manager: Option<&str>,
+    written: &mut bool,
 ) -> Result<Value, String> {
     o.validate()?;
-    prepare(o, render, input, remote_manager, None)
+    prepare(o, render, input, remote_manager, None, written)
 }
 pub(crate) fn prepare(
     o: &Options,
@@ -23,6 +24,7 @@ pub(crate) fn prepare(
     input: Option<&str>,
     remote_manager: Option<&str>,
     dispatcher: Option<(&str, bool)>,
+    written: &mut bool,
 ) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let paths = workspace::home()?;
@@ -288,6 +290,9 @@ pub(crate) fn prepare(
     } else {
         None
     };
+    // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
+    // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
+    *written = true;
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home)?;
     }
