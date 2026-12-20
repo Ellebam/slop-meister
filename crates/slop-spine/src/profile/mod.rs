@@ -24,7 +24,8 @@ struct Plot {
     benchmark: Option<Hook>,
     gate: Option<Hook>,
     mutation: Option<Hook>,
-    plan_required: bool,
+    #[serde(rename = "plan_required")]
+    _legacy_plan: bool,
     parallel: bool,
 }
 #[derive(Deserialize)]
@@ -193,12 +194,6 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
     for k in req.order.keys() {
         sources.insert(k.clone(), "order".into());
     }
-    let disabled_by_order = req
-        .order
-        .get("end_reviewer")
-        .and_then(|r| r.get("enabled"))
-        .and_then(Value::as_bool)
-        == Some(false);
     merge(&mut row, req.order);
     let mut levers = Map::new();
     for axis in AXES {
@@ -219,16 +214,7 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
     if profile.handoff != "none" {
         return Err("handoff must be none for a single worker".into());
     }
-    if !(1..=2).contains(&profile.review.max_rounds) {
-        return Err("max_rounds must be 1 or 2".into());
-    }
     let disabled = profile.end_reviewer.enabled == Some(false);
-    if disabled && !(disabled_by_order || plot.profile.as_deref() == Some(name)) {
-        return Err("disabled end reviewer requires operator plot or launch order".into());
-    }
-    if disabled && (profile.security == "high" || profile.performance == "high") {
-        return Err("disabled end reviewer conflicts with high security or performance".into());
-    }
     if profile.performance == "high" && plot.benchmark.is_none() {
         return Err("high performance needs benchmark".into());
     }
@@ -292,7 +278,7 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
             );
             continue;
         }
-        if !matches!(tool, "claude" | "codex" | "agy") || !has(tool) {
+        if !matches!(tool, "claude" | "codex" | "agy") || (key != "end_reviewer" && !has(tool)) {
             return Err(format!("{key} tool {tool} unavailable"));
         }
         let tier = match role.tier.as_deref().unwrap_or("default") {
@@ -353,7 +339,6 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
         gate: plot.gate,
         mutation: plot.mutation,
         benchmark: plot.benchmark,
-        plan_required: plot.plan_required,
         proposal_dropped: dropped,
     })
 }

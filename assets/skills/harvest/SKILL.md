@@ -30,7 +30,7 @@ Confirm with `slop cellar status --porcelain -- <path>` that each note this sess
 
 | State | Action |
 |---|---|
-| Commits or uncommitted task changes, both allows, finished | `deliver` commits the named task files and pushes with its review line. Then run the merge procedure and wait for its integration proof, or satisfy its red-gate recovery rule. A refused or red merge stops here and leaves the issue open and claimed. |
+| Commits or uncommitted task changes, both allows, finished | `deliver` commits the named task files and pushes after checking tests and security findings. Then run the merge procedure and wait for its integration proof, or satisfy its red-gate recovery rule. A refused or red merge stops here and leaves the issue open and claimed. |
 | A finished part, both allows | The row above for that part alone, when it stands on its own and its proof is on record. Its pull request text must not close the issue. The rest counts as not finished. |
 | Not finished | Nothing. The work stays in the worktree and an open pull request stays open. |
 | Commits or uncommitted task changes, commit or shipping deny | Commit or push nothing without the operator's exact order. Show the file list and commit text once in the report. Until that order is carried out and the remote branch is at HEAD, the task counts as not finished. |

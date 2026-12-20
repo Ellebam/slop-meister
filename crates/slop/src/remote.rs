@@ -35,7 +35,7 @@ pub fn dispatch() -> ExitCode {
         }
         Ok(request) => match slop_session::api::remote(&request, slop_setup::api::workspace_tree) {
             Ok(reply) => reply,
-            Err(reason) => return refused(Some(request.id()), 1, reason),
+            Err(reason) => return refused(Some(request.id()), 1, &reason),
         },
         Err(reply) => reply,
     };

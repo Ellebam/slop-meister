@@ -93,7 +93,7 @@ job = "bots/shop.md"
     );
     t.check(&["check"], "bots.toml:18: duplicate plot owner");
     put(&path, source);
-    t.ok(&["check"]);
+    t.lean_check();
     put(cfg.join("host"), "mac\n");
     let offer = t.ok(&["onboard", "--step", "bots", "--headless"]);
     assert!(offer.contains("orca bot create --offer") && offer.contains("Describe shopbot here"));

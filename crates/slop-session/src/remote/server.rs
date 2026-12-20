@@ -78,10 +78,16 @@ fn check(host: &str, feature: &str) -> Result<(), Error> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
 enum Refusal {
     Protocol(Error),
-    Launch(&'static str),
+    Launch(String),
+}
+
+const BAD: Refusal = Refusal::Protocol(Error::InvalidRequest);
+
+// The caller holds this account's SSH key, so a launch reason exposes nothing it cannot read.
+fn refused(reason: String) -> Refusal {
+    Refusal::Launch(format!("{}{reason}", super::REFUSED))
 }
 
 impl From<Error> for Refusal {
@@ -91,22 +97,21 @@ impl From<Error> for Refusal {
 }
 
 fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
-    let bad = Refusal::Protocol(Error::InvalidRequest);
     let payload = request.payload();
     match request.op() {
         Operation::Node | Operation::WorkerStatus => {
-            check(payload["host"].as_str().ok_or(bad)?, "core")?;
+            check(payload["host"].as_str().ok_or(BAD)?, "core")?;
             if request.op() == Operation::Node {
                 crate::node::remote(payload)
             } else {
                 crate::worker::status::remote(payload)
             }
-            .map_err(|_| bad)
+            .map_err(|_| BAD)
         }
         Operation::Preflight => {
-            let host = payload["host"].as_str().ok_or(bad)?;
+            let host = payload["host"].as_str().ok_or(BAD)?;
             if payload.as_object().unwrap().len() != 1 {
-                return Err(bad);
+                return Err(BAD);
             }
             check(host, "core")?;
             Ok(json!({"host":host,"ready":true}))
@@ -116,20 +121,20 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 host,
                 action,
                 mut fields,
-            } = serde_json::from_value(payload.clone()).map_err(|_| bad)?;
+            } = serde_json::from_value(payload.clone()).map_err(|_| BAD)?;
             check(&host, "github")?;
             let key = if action == "backlog" {
                 "repo"
             } else {
                 "workspace"
             };
-            let arg = fields.get_mut(key).ok_or(bad)?;
+            let arg = fields.get_mut(key).ok_or(BAD)?;
             *arg = path(arg)?;
             crate::claims::execute(&action, &fields).map_err(|_| {
                 if matches!(action.as_str(), "close" | "reconcile" | "release") {
                     Error::UncertainMutation.into()
                 } else {
-                    bad
+                    BAD
                 }
             })
         }
@@ -140,7 +145,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 mut args,
                 slot,
                 force,
-            } = serde_json::from_value(payload.clone()).map_err(|_| bad)?;
+            } = serde_json::from_value(payload.clone()).map_err(|_| BAD)?;
             check(&host, "slots")?;
             if let Some(repo) = args.first_mut() {
                 *repo = path(repo)?;
@@ -150,7 +155,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 if action == "down" {
                     Error::UncertainMutation.into()
                 } else {
-                    bad
+                    BAD
                 }
             })
         }
@@ -160,8 +165,8 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 options,
                 input,
                 manager,
-            } = serde_json::from_value(payload.clone()).map_err(|_| bad)?;
-            options.validate().map_err(|_| bad)?;
+            } = serde_json::from_value(payload.clone()).map_err(|_| BAD)?;
+            options.validate().map_err(refused)?;
             if options.has("host")
                 || options.slot != (request.op() == Operation::Slots)
                 || options.has("proof-for")
@@ -176,7 +181,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                             || r.split('/').any(|p| p == "..")
                     })
             {
-                return Err(bad);
+                return Err(BAD);
             }
             check(&host, "orca")?;
             if options.slot {
@@ -188,9 +193,9 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
             match (options.get("managed-by"), manager.as_deref()) {
                 (None, None) => (),
                 (Some(local), Some(route)) => {
-                    let (sender, bot) = route.split_once(':').ok_or(bad)?;
+                    let (sender, bot) = route.split_once(':').ok_or(BAD)?;
                     let inventory = workspace::home()
-                        .map_err(|_| bad)?
+                        .map_err(|_| BAD)?
                         .config()
                         .join("hosts.json");
                     if local != bot
@@ -199,28 +204,31 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                         || !hosts::read(&inventory, Part::Bots)
                             .is_ok_and(|v| v.iter().any(|s| s == sender))
                     {
-                        return Err(bad);
+                        return Err(BAD);
                     }
                 }
-                _ => return Err(bad),
+                _ => return Err(BAD),
             }
-            launch::execute(&options, render, Some(&input), manager.as_deref()).map_err(|reason| {
-                match reason.as_str() {
-                    launch::WORKSPACE_EXISTS => Refusal::Launch("workspace_exists"),
-                    crate::claims::ALREADY_CLAIMED => Refusal::Launch("issue_already_claimed"),
-                    _ if !options.has("preflight") => Error::UncertainMutation.into(),
-                    _ if reason.contains(" tool ") && reason.ends_with(" unavailable") => {
-                        Error::Unavailable.into()
-                    }
-                    _ => bad,
-                }
+            let mut written = false;
+            let result = launch::execute(
+                &options,
+                render,
+                Some(&input),
+                manager.as_deref(),
+                &mut written,
+            );
+            result.map_err(|reason| match reason.as_str() {
+                launch::WORKSPACE_EXISTS => Refusal::Launch("workspace_exists".into()),
+                crate::claims::ALREADY_CLAIMED => Refusal::Launch("issue_already_claimed".into()),
+                _ if written => Error::UncertainMutation.into(),
+                _ => refused(reason),
             })
         }
         _ => Err(Error::Unavailable.into()),
     }
 }
 
-pub(crate) fn handle(request: &Request, render: Renderer) -> Result<Reply, &'static str> {
+pub(crate) fn handle(request: &Request, render: Renderer) -> Result<Reply, String> {
     match execute(request, render) {
         Ok(value) => Ok(Reply::success(request, value)),
         Err(Refusal::Protocol(error)) => Ok(Reply::refused(request, error)),

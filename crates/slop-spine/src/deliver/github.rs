@@ -9,10 +9,6 @@ static GITHUB: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-static REVIEW_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^Independent review: (?:PASS|PENDING|N/A) - .+$").unwrap());
-static REVIEW_TRACE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?im)^[^A-Za-z\n]*independent\W+review\b").unwrap());
 static FOLLOWS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Follows #[0-9]+$").unwrap());
 
 pub struct Request {
@@ -23,14 +19,7 @@ pub struct Request {
     body: String,
 }
 impl Request {
-    pub fn new(
-        s: &Session,
-        branch: &str,
-        base: &str,
-        title: &str,
-        body: &str,
-        notes: bool,
-    ) -> Result<Self> {
+    pub fn new(s: &Session, branch: &str, base: &str, title: &str, body: &str) -> Result<Self> {
         let saved = &s.launch.ship_target;
         let repo = GITHUB
             .captures(&saved.remote)
@@ -38,11 +27,6 @@ impl Request {
             .to_owned();
         if branch != saved.branch || title.trim().is_empty() {
             return Err("invalid PR title or push branch".into());
-        }
-        if notes && REVIEW_TRACE.is_match(body)
-            || !notes && REVIEW_LINE.find_iter(body).count() != 1
-        {
-            return Err("invalid independent review line".into());
         }
         let identity = ship::output(ship::child(s.repo(), "gh")?.args([
             "repo",
@@ -60,20 +44,12 @@ impl Request {
         {
             return Err("repository or default differs".into());
         }
-        let mut body = if s.settings.end_review == "independent" {
-            body.into()
-        } else {
-            format!("{body}\n\nEnd review is {}.", s.settings.end_review)
-        };
-        if super::support_review(s) == "same_tool" {
-            body.push_str("\n\nThe support reviewer uses the worker’s tool.");
-        }
         Ok(Self {
             repo,
             branch: branch.into(),
             base: base.into(),
             title: title.into(),
-            body,
+            body: body.into(),
         })
     }
     fn gh(&self, s: &Session, args: &[&str]) -> Result<String> {

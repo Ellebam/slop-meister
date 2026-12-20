@@ -27,7 +27,7 @@ fn run_install(mut command: std::process::Command, args: &[&str]) -> String {
 
 #[test]
 fn restore_hook() {
-    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home();
     let hook = ".codex/hooks.json";
     let original = b"{ \"hooks\": {} }\n";
@@ -48,7 +48,7 @@ fn restore_hook() {
 
 #[test]
 fn undo_creations_moves_and_retirements_without_the_render() {
-    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home();
     let link = ".orca/bots/demo/skills/run";
     put(home, ".orca/bots/demo/bot.json", b"{}");
@@ -99,7 +99,7 @@ fn refuse(sandbox: &Sandbox, args: &[&str], reason: &str) {
 
 #[test]
 fn rollback_preserves_changed_files_and_foreign_links() {
-    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home();
     let link = ".orca/bots/demo/skills/run";
     let name = ".claude/CLAUDE.md";
@@ -155,7 +155,7 @@ fn stage_settings(home: &Path, files: &[&str]) {
 }
 
 fn workstation() -> Sandbox {
-    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home();
     for (name, data) in ORIGINALS {
         put(home, name, data);
@@ -349,7 +349,7 @@ fn recovery_before_and_after_publication_keeps_the_right_backup() {
 
 #[test]
 fn codex_uses_the_rendered_decision_and_preserves_local_comments() {
-    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = sandbox.home();
     put(home, RULES, b"# local");
     put(

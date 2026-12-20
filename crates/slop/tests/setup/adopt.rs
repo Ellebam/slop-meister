@@ -35,11 +35,15 @@ fn adoption_only_writes_reviewed_config() {
     fs::rename(old.join("missing"), &hosts).unwrap();
     let before = snapshot(home);
     let interactive = |answer: &str| {
-        let mut cmd = t.cmd("/usr/bin/script");
-        if cfg!(target_os = "macos") {
-            cmd.args(["-q", "/dev/null"])
-                .arg(&t.slop)
-                .args(&headless[..2]);
+        let mac = cfg!(target_os = "macos");
+        let mut cmd = t.cmd(if mac { "/bin/sh" } else { "/usr/bin/script" });
+        if mac {
+            // BSD script drops queued input when its stdin closes and returns the child status.
+            // Hold stdin open and ignore the status, as util-linux script without -e does.
+            cmd.env("SLOP", &t.slop).args([
+                "-c",
+                r#"(cat; sleep 1) | script -q /dev/null "$SLOP" onboard --adopt-existing || :"#,
+            ]);
         } else {
             cmd.env("SLOP", &t.slop).args([
                 "-qc",

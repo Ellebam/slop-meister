@@ -71,11 +71,11 @@ Older slots may have no preparation record. If Compose or setup is configured, c
 
 ## Check allocations
 
-The step 6 diff check's `--slot-target <plot>` borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot, Compose project or simulator. Different worker slots can be checked concurrently. A second check of the same worker refuses.
+An independent test borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot, Compose project or simulator. Different worker slots can be checked concurrently. A second check of the same worker refuses.
 
 ## Independent checks
 
-Add `--slot-target <plot>` to `slop review run --mode diff --guide <absolute-guide>` when its guide needs services. The check borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot or Compose project. Different worker slots can be checked concurrently. A second check of the same worker refuses. Directory subjects cannot take a slot.
+Run service tests separately from read-only reviews. The tester borrows the calling worker's existing allocation for a clean checkout of its committed head or frozen candidate. It requires matching worker and owned-state `.slot.env` files and a declared setup command. It allocates no second slot or Compose project. Different worker slots can be checked concurrently. A second check of the same worker refuses. Directory subjects cannot take a slot.
 
 The check discards all disposable worker-slot data before testing and again on return, including application records, authentication state and uploaded objects. Preserve needed evidence outside disposable slot data before starting. The worker must not use its slot while the check holds it. Repository application entrypoints enforce this exclusion. Arbitrary external clients are not fenced by the advisory lease.
 
@@ -83,13 +83,13 @@ The declared setup command implements three explicit lifecycle phases through `S
 
 1. `stop` runs in the worker checkout before admission. It stops only recorded application processes, verifies their birth identities, and refuses unknown listeners. The worker keeps its stack.
 2. `reset` runs in the clean checker checkout. It installs required dependencies and resets the slot through the repository's own setup route. The checker starts applications from its clean checkout as its guide prescribes.
-3. After verified reviewer exit, `stop` runs in the checker checkout and `reset` runs in the worker checkout. A failing verdict returns that stopped, reset slot to the worker without restarting the rejected application. A passing check also requires `ready` to leave worker applications running for operator testing. Interrupted executions and explicit recovery use the full restoration route. No unverified stop, failed reset or required readiness failure releases the lease.
+3. After verified tester exit, `stop` runs in the checker checkout and `reset` runs in the worker checkout. A failing verdict returns that stopped, reset slot to the worker without restarting the rejected application. A passing check also requires `ready` to leave worker applications running for operator testing. Interrupted executions and explicit recovery use the full restoration route. No unverified stop, failed reset or required readiness failure releases the lease.
 
 The lease is `tester.json` inside the existing worker state directory. A held file lock excludes another check and ordinary teardown. Setup phases receive `SLOPMEISTER_SLOT_CHECK_RUN` naming the private check run. Their unique mode-600 logs live under its `evidence/` directory. The original worker `setup.log` and unrelated state stay intact. Repository applications keep process receipts under `SLOT_DATA/applications`. Ordinary slot release calls the declared stop phase before removing those receipts or the worker stack. Failed stops retain the slot.
 
 Cleanup verifies ownership and both allocation copies, restores the worker, removes only the checker checkout and lease, and retains evidence. It never removes the worker's Compose project, allocation file or state directory. A cleanup failure blocks the review result. Uncertain process exit, changed identity, failed setup or incomplete deletion keeps a visible recovery lease and the checkout. Status reports the held lease beside its worker.
 
-After the review command ends and its cause is resolved, recover the exact worker shown by status:
+After the test command ends and its cause is resolved, recover the exact worker shown by status:
 
 ```text
 task slot:down -- <repo> <plot> <worker-name> --slot <n>

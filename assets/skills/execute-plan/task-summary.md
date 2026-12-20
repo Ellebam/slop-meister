@@ -40,7 +40,7 @@ At testing handoff, lead Result with any failed or blocked check and its effect.
 - <At testing handoff, put the remaining operator-only checks here when steps are needed.>
 - This work follows <issue link>. <Explain each operator decision that departs from the issue.>
 - I <applied or dropped> <review finding or scenario that did not pass> because <reason>. <Use one bullet per finding, or write "There were no findings.">
-- Independent review: <value and detail of each delivery's line, one bullet per delivery, verbatim as `deliver` step 2 records it>
+- Say which reviews and tests ran. List missing reviews and unrun tests separately.
 - Live check: <for a spine task, PASS, FAIL, OWED or N/A, then the command and the observed result, the exact owed command, or why no live check is possible>
 - The pull request is <link>. Its merge state is <state>.
 - The changed files are listed in <location, normally the pull request>.
@@ -52,10 +52,10 @@ When the session worked a ticket and the vault has `fields/<plot>/tickets.md` fo
 
 A halt or a blocked exit uses the closing shape. **Result** states the blocker and its diagnosis, and **Your move** opens with the recommendation.
 
-The tracker closing comment has a different reader and survives cleanup. It opens with the same summary, keeps the full detail below it and has no limit on the whole. Where the plot does not fully own the project, it leaves out the `Independent review:` line, as `deliver` step 2 does for request bodies. List each changed file with its role in one line, state what a local file would tell the reader instead of pointing at a local path, and add the three retro lines last: went well, went wrong including every operator intervention and any step that changed no decision, worth changing. No taxonomy, score or counter.
+The tracker closing comment has a different reader and survives cleanup. It opens with the same summary, keeps the full detail below it and has no limit on the whole. List each changed file with its role in one line, state what a local file would tell the reader instead of pointing at a local path, and add the three retro lines last: went well, went wrong including every operator intervention and any step that changed no decision, worth changing. No taxonomy, score or counter.
 
 ## Evidence
 
 Preserve actual review verdicts, scenario statuses and uncertainty. The operator can reopen any finding from its line. Link evidence near the claim it supports and retain unchanged originals with their producers. Missing evidence stays unproven. Never infer approval, regrade a scenario or claim later cleanup has happened. At harvest, cite evidence that survives cleanup.
 
-Record each fact once, from the notes, Git state and existing producer receipts. Carry results into the handoff, not another report file, copied logs, phase or milestone table. At testing acceptance or a halt, give the report in the same response before the request. A completion notice, receipt list or test invitation is insufficient. After an authorized amendment or replacement review, replace stale facts and refresh the next handoff instead of repeating history. This guidance changes no workflow action or permission.
+Record each fact once, from the notes, Git state and existing producer receipts. Carry results into the handoff, not another report file, copied logs, phase or milestone table. At testing acceptance or a halt, give the report in the same response before the request. A completion notice, receipt list or test invitation is insufficient. After a fix or fresh review, replace stale facts and refresh the next handoff instead of repeating history. This guidance changes no workflow action or permission.
