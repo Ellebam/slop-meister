@@ -126,7 +126,6 @@ impl World {
         };
         w.git(&["init", "-b", "main"]);
         fs::create_dir(w.repo.join(".claude")).unwrap();
-        fs::write(w.repo.join(".git/info/exclude"), ".claude/\n").unwrap();
         fs::write(
             w.repo.join(".claude/access-settings.json"),
             r#"{"permissions":{"deny":["Bash(test-denied *)"]}}"#,
@@ -139,7 +138,11 @@ impl World {
             "user.email",
             "example@example.invalid",
         ]);
-        fs::write(w.repo.join(".gitignore"), "*-NOTES.md\n").unwrap();
+        fs::write(
+            w.repo.join(".gitignore"),
+            "*-NOTES.md\n.claude/access-settings.json\ntarget/result\n",
+        )
+        .unwrap();
         w.git(&["add", ".gitignore"]);
         w.git(&["commit", "-m", "Baseline"]);
         let baseline = w.git(&["rev-parse", "HEAD"]);
@@ -470,7 +473,6 @@ exec "$HOME/.local/bin/$CLIENT" "$@""#,
         .unwrap();
         // A test may write ignored build output. Never require the reviewer
         // to edit Git metadata, or accept a verdict based on reading a script.
-        fs::write(w.repo.join(".git/info/exclude"), ".claude/\ntarget/\n").unwrap();
         fs::write(
             w.repo.join("check.sh"),
             r#"set -eu
