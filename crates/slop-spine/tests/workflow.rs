@@ -184,8 +184,10 @@ echo '{{"passed":true,"score":8}}'"#
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("spine.toml"),format!("[plot.code]\nprofile='default'\ngate={{command=['test','-f','change'],timeout_s=10}}\n{profile}")).unwrap();
         fs::set_permissions(config.join("spine.toml"), fs::Permissions::from_mode(0o600)).unwrap();
-        let resolved: Resolved =
-            serde_json::from_value(w.slop(&["spine", "resolve", "--plot", "code"])).unwrap();
+        let resolved: Resolved = serde_json::from_value(
+            w.slop(&["spine", "resolve", "--plot", "code", "--tool", "codex"]),
+        )
+        .unwrap();
         let digest = pin(&w.dir, &resolved).unwrap();
         let launch = json!({"worktree":w.repo,"task":"demo","environment":"local","run":"worker","release":release,"spine_digest":digest,"commit":"allow","shipping":"allow","roots":["AGENTS.md"],"baseline":baseline,"ship_target":{"branch":"feature","remote":w.remote}});
         state::save(&w.dir.join("state.json"), &launch).unwrap();
@@ -319,6 +321,8 @@ fn active_models_pauses_and_observed_values() {
 #[test]
 fn disabled_review_and_candidate_drift() {
     let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    let omitted = w.slop(&["spine", "resolve", "--plot", "code"]);
+    assert_eq!(omitted["roles"]["worker"]["tool"], "claude");
     w.slop(&["candidate", "freeze"]);
     w.fails(DIFF, "disabled");
     w.slop(&["spine", "gate"]);

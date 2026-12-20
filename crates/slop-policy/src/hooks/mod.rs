@@ -6,6 +6,12 @@ pub const CODEX_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook guard 2>/d
 pub const AGY_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook agy-guard 2>/dev/null) && [ -n "$reply" ] || reply='{"decision":"deny","reason":"The Slopmeister guard failed, the command is refused."}'
 printf '%s\n' "$reply""#;
 
+pub fn codex_hash(mut group: serde_json::Value, event: &str) -> String {
+    group["event_name"] = json!(event);
+    group["hooks"][0]["async"] = json!(false);
+    format!("sha256:{}", slop_core::api::hex::sha256(group.to_string()))
+}
+
 pub const COMMANDS: &[Command] = &[
     Command {
         path: &["hook", "guard"],
@@ -29,6 +35,7 @@ pub const COMMANDS: &[Command] = &[
 mod tests;
 
 mod agy;
+pub use agy::{SETTINGS as AGY_SETTINGS, home_denies as agy_home_denies, unusable as agy_unusable};
 mod memory;
 mod shell;
 mod state;

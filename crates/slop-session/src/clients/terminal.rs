@@ -23,9 +23,15 @@ pub(super) fn records(home: &Path) -> PathBuf {
 
 pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>, String> {
     let file = records(home).join(format!("{name}.orca"));
-    let handle = if file.exists() {
+    let handle = if !file
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
         if !file.symlink_metadata().is_ok_and(|m| {
-            m.is_file() && m.uid() == rustix::process::getuid().as_raw() && m.len() <= 256
+            m.is_file()
+                && m.nlink() == 1
+                && m.uid() == rustix::process::getuid().as_raw()
+                && m.len() <= 256
         }) {
             return Err("unsafe terminal record".into());
         }
@@ -70,12 +76,9 @@ pub(crate) fn proof_owner(home: &Path, name: &str) -> Result<Value, String> {
 }
 
 fn identity(ws: &Path) -> Result<PathBuf, String> {
-    let dir = workspace::home()?.state().join("launch");
-    ensure(&dir)?;
-    Ok(dir.join(format!(
-        "{}.json",
-        workspace::hash(ws.as_os_str().as_encoded_bytes())
-    )))
+    let file = crate::meter::identity::path(ws)?;
+    ensure(file.parent().unwrap())?;
+    Ok(file)
 }
 
 pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> Result<(), String> {
@@ -176,10 +179,18 @@ pub(crate) fn start(
     claim: Option<&Claim>,
     policy: super::Policy,
     branches: Option<std::collections::BTreeSet<String>>,
-) -> Result<Value, String> {
+) -> Result<(Value, Value), String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let ws = Path::new(s["worktree"].as_str().ok_or("missing workspace")?);
     let dir = workspace::location(ws)?;
+    let path = identity(ws)?;
+    if !path
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        crate::meter::identity::Identity::read(ws)?;
+    }
+    let root = super::confirm::root(&home, o.tool())?;
     let records = records(&home);
     let file = |ext: &str| records.join(format!("{}.{ext}", o.name));
     let pending = dir.join("pending.json");
@@ -255,7 +266,7 @@ pub(crate) fn start(
         .map(|w| crate::launch::input::saved_worker(o, settings, w))
         .transpose()?;
     let worker = replacement.as_ref().unwrap_or(&settings.roles["worker"]);
-    let proof = super::confirm::wait(&home, ws, &start, text, &worker.model, o.wait()?)?;
+    let proof = super::confirm::wait(&root, ws, &start, text, &worker.model, o.wait()?)?;
     let mut identity = json!({"version":1,"state":"confirmed","task":o.name,"workspace":ws,"tool":o.tool(),"session_id":proof["session"]});
     if o.user_wait()
         && s["unattended"] != true
@@ -264,7 +275,6 @@ pub(crate) fn start(
         identity["manager_run"] = s["manager_run"].clone();
         identity["terminal"] = start["terminal"].clone();
     }
-    let path = self::identity(ws)?;
     state::save(&path, &identity).map_err(|_| "cannot publish confirmed identity")?;
     if let Some(entry) = start.get("tier") {
         crate::launch::tier::save(&file("tier"), entry, worker)?;
@@ -278,7 +288,8 @@ pub(crate) fn start(
     if let Some(claim) = claim {
         claim.confirm(ws, &proof)?;
     }
-    Ok(
+    Ok((
         json!({"workspace":ws,"task":o.name,"tool":o.tool(),"session":proof["session"],"orca_session":proof["orca_session"],"terminal":start["terminal"],"release":s["release"],"confirmed":true}),
-    )
+        proof,
+    ))
 }

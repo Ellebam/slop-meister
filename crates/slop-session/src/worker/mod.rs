@@ -2,6 +2,10 @@ use slop_core::Command;
 
 pub const COMMANDS: &[Command] = &[
     Command {
+        path: &["worker", "live-starts"],
+        flags: &[("paid", 0)],
+    },
+    Command {
         path: &["worker", "status"],
         flags: &[("environment", 1), ("host", 1)],
     },

@@ -9,7 +9,10 @@ use slop_policy::api::Client;
 use slop_spine::api::Profile;
 use slop_transcripts::api::Usage;
 
-pub use crate::{COMMANDS, clients::bootstrap};
+pub use crate::{
+    COMMANDS,
+    clients::{bootstrap, verify_opening},
+};
 #[path = "launch/session/proof.rs"]
 pub(crate) mod proof;
 pub use proof::submit as submit_proof;
@@ -80,6 +83,11 @@ pub fn run(path: &[&str], matches: &ArgMatches, render: Renderer) -> Option<Exit
             .map(|v| (0, v))
             .map_err(|e| (1, e)),
         ["redispatch", command] if args.is_empty() => crate::redispatch::run(command, matches),
+        ["worker", "live-starts"] => {
+            crate::launch::live::run(&args, matches.get_flag("paid"), render)
+                .map(|v| (0, v))
+                .map_err(|e| (1, e))
+        }
         ["worker", command] => crate::worker::run(command, &args, matches)
             .map(|v| (0, v))
             .map_err(|e| (1, e)),

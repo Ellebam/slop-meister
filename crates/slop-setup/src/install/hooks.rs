@@ -111,15 +111,12 @@ fn codex(value: &mut Value, path: &Path) -> io::Result<Vec<(String, String)>> {
         let position = groups.iter().position(ours).unwrap_or(groups.len());
         groups.retain(|g| !ours(g));
         groups.insert(position, wanted.clone());
-        wanted["event_name"] = json!(native);
-        wanted["hooks"][0]["async"] = json!(false);
-        let digest = slop_core::api::hex::sha256(serde_json::to_vec(&wanted)?);
         registrations.push((
             format!(
                 "{}:{native}:{position}:0",
                 path.to_str().ok_or_else(invalid)?
             ),
-            format!("sha256:{digest}"),
+            slop_policy::hooks::codex_hash(wanted, native),
         ));
     }
     Ok(registrations)

@@ -26,6 +26,45 @@ pub(crate) fn uuid() -> String {
     )
 }
 
+pub(super) fn root(home: &Path, tool: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::MetadataExt;
+    if !matches!(tool, "codex" | "claude") {
+        return Ok(home.to_owned());
+    }
+    let root = if tool == "codex" {
+        std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".codex"))
+            .join("sessions")
+    } else {
+        std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".claude"))
+            .join("projects")
+    };
+    let error = "unsafe transcript directory";
+    if !root.is_absolute() || root.parent().unwrap().ancestors().any(Path::is_symlink) {
+        return Err(error.into());
+    }
+    if root
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(root);
+    }
+    let path = root.canonicalize().map_err(|_| error)?;
+    let meta = path.metadata().map_err(|_| error)?;
+    if (tool != "claude" && path != root)
+        || !meta.is_dir()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.mode() & 0o022 != 0
+    {
+        return Err(error.into());
+    }
+    transcripts(&path, u64::MAX)?;
+    Ok(path)
+}
+
 fn transcripts(root: &Path, after: u64) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -34,8 +73,10 @@ fn transcripts(root: &Path, after: u64) -> Result<Vec<PathBuf>, String> {
         if dir.is_symlink() {
             return Err("unsafe transcript directory".into());
         }
-        let Ok(entries) = dir.read_dir() else {
-            continue;
+        let entries = match dir.read_dir() {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("unreadable transcript directory".into()),
         };
         for entry in entries {
             count += 1;
@@ -44,6 +85,9 @@ fn transcripts(root: &Path, after: u64) -> Result<Vec<PathBuf>, String> {
             }
             let entry = entry.map_err(|_| "invalid session entry")?;
             let ty = entry.file_type().map_err(|_| "invalid session type")?;
+            if ty.is_symlink() {
+                return Err("unsafe transcript entry".into());
+            }
             if ty.is_dir() {
                 stack.push(entry.path());
             } else if ty.is_file()
@@ -116,7 +160,7 @@ fn orca_session(ws: &Path) -> Result<String, String> {
 }
 
 pub(super) fn wait(
-    home: &Path,
+    root: &Path,
     ws: &Path,
     start: &Value,
     text: &str,
@@ -126,17 +170,6 @@ pub(super) fn wait(
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let tool = start["tool"].as_str().ok_or("missing tool")?;
     let codex = tool == "codex";
-    let root = if codex {
-        std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".codex"))
-            .join("sessions")
-    } else {
-        std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".claude"))
-            .join("projects")
-    };
     static JSONL_UUID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$").unwrap()
     });
@@ -151,11 +184,10 @@ pub(super) fn wait(
             && row["cwd"] == json!(ws)
         {
             let proof = if matches!(tool, "opencode" | "agy") {
-                super::native::find(home, ws, start, text, model, deadline)?
+                super::native::find(root, ws, start, text, model, deadline)?
             } else {
                 let mut proof = None;
-                for file in
-                    transcripts(&root, start["time"].as_u64().ok_or("missing launch time")?)?
+                for file in transcripts(root, start["time"].as_u64().ok_or("missing launch time")?)?
                 {
                     let Some(id) = file
                         .file_name()

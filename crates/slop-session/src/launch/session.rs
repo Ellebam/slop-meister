@@ -26,6 +26,18 @@ pub(crate) fn prepare(
     dispatcher: Option<(&str, bool)>,
     written: &mut bool,
 ) -> Result<Value, String> {
+    run(o, render, input, remote_manager, dispatcher, written, None)
+}
+
+pub(super) fn run(
+    o: &Options,
+    render: Renderer,
+    input: Option<&str>,
+    remote_manager: Option<&str>,
+    dispatcher: Option<(&str, bool)>,
+    written: &mut bool,
+    probe: Option<&slop_core::api::release::Digest>,
+) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let paths = workspace::home()?;
     let launching =
@@ -36,6 +48,9 @@ pub(crate) fn prepare(
         None
     };
     let mut pin = Pin::select(None)?;
+    if probe.is_some_and(|digest| digest != &pin.release) {
+        return Err("installed candidate changed".into());
+    }
     let dist = render(&paths, &pin.release).map_err(|e| format!("workspace render failed: {e}"))?;
     let plot_root = dist.join("plots");
     let plot = if plot_root.is_dir() {
@@ -77,9 +92,7 @@ pub(crate) fn prepare(
     if o.has("note") && target["tasks"].as_str() != Some("vault") {
         return Err("note requires vault tasks".into());
     }
-    let reuse = ["redispatch", "confirm", "reload", "abandon"]
-        .iter()
-        .any(|key| o.has(key));
+    let reuse = o.reuse();
     let ws = match &repo {
         Some(r) => r.join(".worktrees").join(&o.name),
         None => sessions(&home)?.join(&o.name),
@@ -366,13 +379,13 @@ pub(crate) fn prepare(
         }
         None => &ws,
     };
-    clients::trust(&home, o.tool(), trust_root)?;
+    clients::trust(&home, o, trust_root, &ws, &pin.binary)?;
     drop(pin);
 
     if let Some((name, open)) = dispatcher {
         return crate::dispatch::start(o, &state, &settings, name, open);
     }
-    let mut result = clients::start(
+    let (mut result, evidence) = clients::start(
         o,
         &state,
         &settings,
@@ -381,6 +394,9 @@ pub(crate) fn prepare(
         policy,
         record.then_some(branches),
     )?;
+    if probe.is_some() {
+        clients::first_reply(&home, &evidence)?;
+    }
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
             "Proof launched but registration failed ({e}). Check both live inboxes, then retry launch with --confirm."

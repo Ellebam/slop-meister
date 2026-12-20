@@ -488,3 +488,19 @@ fn permission_changes() {
     }
     assert!(!output.contains("SENTINEL") && !output.contains("Glob"));
 }
+
+#[test]
+fn agy_merge_refuses_a_deny_the_guard_cannot_evaluate() {
+    let home = std::path::Path::new("/example");
+    let path = std::path::Path::new(".gemini/antigravity-cli/settings.json");
+    let source = br#"{"permissions":{"deny":["command(git push)"]}}"#;
+    let old = br#"{"permissions":{"deny":["command(regex:^(?=gh )gh api)"]}}"#;
+    let error = super::settings::merge(home, path, source, Some(old)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .ends_with("invalid deny rule #1, check its command syntax"),
+        "{error}"
+    );
+    assert!(super::settings::merge(home, path, source, None).is_ok());
+}

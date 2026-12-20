@@ -70,9 +70,9 @@ pub(super) fn abandon(
 pub(super) fn restore(o: &Options, prior: Option<&Value>) -> Result<Options, String> {
     let mut result = o.clone();
     if let Some(saved) = prior {
-        if !result.has("tool")
-            && let Some(tool) = saved["tool"].as_str()
-        {
+        if !result.has("tool") {
+            // An older release saved no tool, so its client is unknown. Ask instead of guessing.
+            let tool = saved["tool"].as_str().ok_or(super::NO_SAVED_TOOL)?;
             result.flags.insert("tool".into(), vec![tool.into()]);
         }
         if result.native.is_empty()

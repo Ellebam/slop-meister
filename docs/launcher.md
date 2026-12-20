@@ -24,6 +24,8 @@ For fresh workers, follow [Choose the worker command](../assets/skills/plot-sess
 
 Use `--host <alias>` for a remote launch. The [remote-dispatch process](remote-dispatch.md) owns SSH setup, remote path semantics, preflight and recovery. The executing host supplies the fixed configuration and keeps delivery evidence.
 
+Fresh launches and slot starts default to Claude Code. Use `--tool` to select another client. Recovery keeps the saved tool. If the workspace predates that record, specify the tool explicitly.
+
 Launcher options precede the native `--` tail. `--model <name>` selects the model. Without `--model` or a native effort option, Claude Code, Codex and agy start with the default model and effort in `assets/spine.toml`. A redispatch without them keeps the worker's saved model and effort while the tool can use them. `--kind <kind>` and `--tier default|light <reason>` pick the model tier instead. [Swarm mode](../assets/skills/plot-session/swarm-mode.md) owns the tiers, the model check and short-term overrides. Delivery reports requested and observed names with evidence. A mismatch succeeds for operator judgment. No observation within 60 seconds exits nonzero with the worker running, so inspect it before recovery.
 
 `--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line.
@@ -76,7 +78,9 @@ Before opening a terminal, the launcher trusts the root each tool uses:
 | Repository worktree | The main checkout, which covers its worktrees | The main checkout | Only the worktree, passed inline via `--settings` (`trustedWorkspaces`) |
 | Directory session | `~/.slopmeister/sessions` | The session directory itself (Codex matches exact paths only) | Only the session directory, passed inline via `--settings` (`trustedWorkspaces`) |
 
-Native stores use Claude's `hasTrustDialogAccepted` or Codex's `trust_level`. Absent folders are pruned even when already trusted. Unsafe Codex rewrites stay unchanged. Pruning keeps `<store>.plot-session.bak` and prints its restore command. Malformed or concurrently changed stores refuse.
+Native stores use Claude's `hasTrustDialogAccepted` or Codex's `trust_level`. The launcher checks the identity file destination and the transcript directory before opening a worker terminal. Claude's `projects` directory may link to a directory you own that other users cannot write. Links inside the scan tree stop launch. Confirmation still requires matching native session evidence.
+
+For Codex the launcher compares the workspace hook file with the two commands generated for its pinned binary. It adds trust for those exact guard and notice hashes at that path. Modified files, disabled or conflicting registrations and unsafe trust store writes stop launch. Review conflicts in `/hooks` before retrying.
 
 ## Git in a prepared worktree
 

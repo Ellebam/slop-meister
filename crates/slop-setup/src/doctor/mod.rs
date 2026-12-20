@@ -243,6 +243,16 @@ fn has_context(cellar: &Path) -> bool {
         })
 }
 
+// The agy guard refuses every command when it cannot read its settings or evaluate one rule.
+fn agy_settings(home: &Path) -> Option<String> {
+    use slop_policy::hooks::{AGY_SETTINGS, agy_home_denies};
+    home.join(AGY_SETTINGS).symlink_metadata().ok()?;
+    Some(match agy_home_denies(home) {
+        Ok(_) => "agy-settings: ok".into(),
+        Err(e) => format!("agy-settings: problem, {e}"),
+    })
+}
+
 pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<String> {
     let home = config::home()?;
     let paths = Paths::new(&home)?;
@@ -287,6 +297,7 @@ pub(crate) fn run(args: &clap::ArgMatches, modules: &[Module]) -> io::Result<Str
     {
         rows.push("codex: problem, replace reasoning_effort with model_reasoning_effort".into())
     }
+    rows.extend(agy_settings(&home));
     rows.push(match crate::onboard::browser(&home, false) {
         Ok(()) => "agent-browser: ok".into(),
         Err(e) if e.to_string().contains("browser:install") => {
@@ -339,4 +350,24 @@ fn executes_supplied_checks() {
         ),
         ["synthetic: problem, repair fixture"]
     );
+}
+
+#[test]
+fn agy_settings_row_names_a_rule_the_guard_cannot_evaluate() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(agy_settings(home.path()), None);
+    let file = home.path().join(slop_policy::hooks::AGY_SETTINGS);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for (rule, row) in [
+        ("command(gh api)", "agy-settings: ok"),
+        (
+            "command(regex:^(?=x)y)",
+            "invalid deny rule #1, check its command syntax",
+        ),
+    ] {
+        std::fs::write(&file, format!(r#"{{"permissions":{{"deny":["{rule}"]}}}}"#)).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(agy_settings(home.path()).unwrap().ends_with(row), "{rule}");
+    }
 }

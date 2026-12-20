@@ -6,33 +6,84 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn codex(source: &str, key: &str) -> Result<Option<String>, String> {
-    let original = source
+fn codex(
+    source: &str,
+    key: &str,
+    ws: &Path,
+    binary: &Path,
+    reuse: bool,
+) -> Result<Option<String>, String> {
+    let mut expected = source
         .parse::<toml::Table>()
         .map_err(|_| "invalid Codex trust store")?;
-    if let Some(entry) = original.get("projects").and_then(|v| v.get(key)) {
-        return if entry.get("trust_level").and_then(|v| v.as_str()) == Some("trusted") {
-            Ok(None)
-        } else {
-            Err("existing Codex project trust conflicts".into())
-        };
-    }
-    let entry = format!("[projects.{}]\ntrust_level = \"trusted\"\n", json!(key));
-    let addition = entry
-        .parse::<toml::Table>()
-        .map_err(|_| "invalid Codex trust path")?;
-    let result = format!("{source}\n{entry}");
-    let mut expected = original;
-    expected
+    let mut result = source.to_owned();
+    let projects = expected
         .entry("projects")
         .or_insert_with(|| toml::Table::new().into())
         .as_table_mut()
-        .ok_or("invalid Codex projects")?
-        .insert(key.into(), addition["projects"][key].clone());
+        .ok_or("invalid Codex projects")?;
+    if let Some(entry) = projects.get(key) {
+        if entry.get("trust_level").and_then(|v| v.as_str()) != Some("trusted") {
+            return Err("existing Codex project trust conflicts".into());
+        }
+    } else {
+        result.push_str(&format!(
+            "\n[projects.{}]\ntrust_level = 'trusted'\n",
+            json!(key)
+        ));
+        projects.insert(key.into(), toml::toml! { trust_level = "trusted" }.into());
+    }
+    let path = ws.join(".codex/hooks.json");
+    // Legacy workspaces without local hooks have nothing to register.
+    if !reuse
+        || !path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        let hooks = workspace::payload::codex_hooks(&super::quote(
+            binary.to_str().ok_or("invalid binary")?,
+        ));
+        if workspace::read(&path)? != format!("{hooks}\n").as_bytes() {
+            return Err("unexpected Codex workspace hooks".into());
+        }
+        let mut state = &mut expected;
+        for table in ["hooks", "state"] {
+            state = state
+                .entry(table)
+                .or_insert_with(|| toml::Table::new().into())
+                .as_table_mut()
+                .ok_or("invalid Codex hook state")?;
+        }
+        for (event, native) in [
+            ("PreToolUse", "pre_tool_use"),
+            ("PermissionRequest", "permission_request"),
+        ] {
+            let id = format!("{}:{native}:0:0", path.display());
+            let hash = slop_policy::hooks::codex_hash(hooks["hooks"][event][0].clone(), native);
+            if let Some(entry) = state.get(&id) {
+                if entry
+                    .get("enabled")
+                    .is_some_and(|v| v.as_bool() != Some(true))
+                    || entry.get("trusted_hash").and_then(|v| v.as_str()) != Some(&hash)
+                {
+                    return Err("conflicting Codex hook trust, review /hooks".into());
+                }
+            } else {
+                result.push_str(&format!(
+                    "\n[hooks.state.{}]\ntrusted_hash = '{hash}'\n",
+                    json!(id)
+                ));
+                state.insert(
+                    id,
+                    toml::Table::from_iter([("trusted_hash".to_owned(), hash.into())]).into(),
+                );
+            }
+        }
+    }
     if result.parse::<toml::Table>().ok() != Some(expected) {
         return Err("cannot preserve Codex settings".into());
     }
-    Ok(Some(result))
+    Ok((source != result).then_some(result))
 }
 
 fn claude(source: &str, key: &str) -> Result<Option<String>, String> {
@@ -60,8 +111,15 @@ fn claude(source: &str, key: &str) -> Result<Option<String>, String> {
     Ok(Some(format!("{data:#}\n")))
 }
 
-pub(crate) fn apply(home: &Path, tool: &str, ws: &Path) -> Result<(), String> {
-    let key = ws.to_str().ok_or("invalid trust path")?;
+pub(crate) fn apply(
+    home: &Path,
+    o: &crate::launch::Options,
+    root: &Path,
+    ws: &Path,
+    binary: &Path,
+) -> Result<(), String> {
+    let tool = o.tool();
+    let key = root.to_str().ok_or("invalid trust path")?;
     let path = match tool {
         "claude" => std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(PathBuf::from)
@@ -96,7 +154,7 @@ pub(crate) fn apply(home: &Path, tool: &str, ws: &Path) -> Result<(), String> {
         .as_ref()
         .map_or(("", 0o600), |(s, m)| (s.as_str(), *m));
     let next = if tool == "codex" {
-        codex(source, key)?
+        codex(source, key, ws, binary, o.reuse())?
     } else {
         claude(source, key)?
     };
@@ -107,4 +165,29 @@ pub(crate) fn apply(home: &Path, tool: &str, ws: &Path) -> Result<(), String> {
         super::terminal::write(&path, &text, mode)?;
     }
     Ok(())
+}
+
+#[test]
+fn codex_trust_is_bound_to_both_pinned_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().canonicalize().unwrap();
+    let path = ws.join(".codex/hooks.json");
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let hooks = workspace::payload::codex_hooks("/pinned/slop");
+    fs::write(&path, format!("{hooks}\n")).unwrap();
+    let apply = |s: &str| codex(s, "repo", &ws, Path::new("/pinned/slop"), false);
+    let source = "# preserve\n[projects.repo]\ntrust_level='trusted'\n";
+    let next = apply(source).unwrap().unwrap();
+    assert!(next.starts_with(source));
+    assert!(apply(&next).unwrap().is_none());
+    for name in ["pre_tool_use", "permission_request"] {
+        assert!(next.contains(&format!("{}:{name}:0:0", path.display())));
+    }
+    assert!(apply(&next.replace("sha256:", "wrong:")).is_err());
+    fs::write(
+        &path,
+        format!("{hooks}\n").replace("/pinned/slop", "foreign"),
+    )
+    .unwrap();
+    assert!(apply(source).is_err());
 }
