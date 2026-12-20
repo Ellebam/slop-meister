@@ -161,7 +161,10 @@ fn delivery(high: bool) {
     );
     assert_eq!(proof["proof_run"], "run_proof");
     let evidence = t.root.join("evidence");
-    put(&evidence, "Checked the frozen change");
+    put(
+        &evidence,
+        "### Scenario read: Read change\nChecked the frozen change",
+    );
     let receipt = |t: &World, candidate: &str, verdict: &str, kind: &str, error: &str| {
         let args = [
             "spine",
@@ -233,7 +236,7 @@ grep -Eq '^(one|fixed)$' change
 test ! -e "$2/AGENTS.md"
 echo combined >> "$HOME/reviews"
 printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: gpt-6.2-sol\nreasoning effort: high\n--------\n' >&2
-echo '{"passed":true,"score":8,"security_lens":"clean","acceptance":"proved","findings":[],"guide_findings":[],"scenarios":[{"id":"read","status":"pass","reason":"Read change"}]}'
+echo '{"passed":true,"score":8,"security_lens":"clean","acceptance":"proved","findings":[],"guide_findings":[],"scenarios":[{"id":"read","status":"pass","reason":"Read change"},{"id":"extra","status":"pass","reason":"Checked companion"}]}'
 "#,
     );
     let review = [

@@ -128,7 +128,8 @@ Return security_lens (clean or findings), acceptance (proved or unverified), fin
             || raw["acceptance"] != "proved"
             || !findings.is_empty()
             || rows.is_empty()
-            || (self.scratch.is_some() && self.ids.is_empty())
+            || (self.ids.is_empty()
+                && (s.settings.profile.stability != "low" || self.scratch.is_some()))
         {
             return Decision::Block;
         }

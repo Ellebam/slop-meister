@@ -472,6 +472,23 @@ fn diff_gate_matches_the_actual_check() {
 }
 
 #[test]
+fn diff_gate_requires_a_named_scenario_outside_scratch() {
+    let w = World::new("");
+    fs::write(w.repo.join("demo-NOTES.md"), "# Plan\nRead change.\n").unwrap();
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    emit(&w, &clean_diff());
+    w.fails(DIFF, "failed diff review");
+    w.fails(DELIVER, "failed diff");
+    w.absent();
+
+    let optional = World::new("[profile.default]\nstability='low'");
+    optional.slop(&["candidate", "freeze"]);
+    optional.slop(&["spine", "gate"]);
+    assert_eq!(optional.slop(&DIFF[..DIFF.len() - 2])["code"], 0);
+}
+
+#[test]
 fn diff_gate_refuses_contradictory_or_missing_proof() {
     for (field, value) in [
         (
