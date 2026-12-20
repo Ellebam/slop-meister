@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn explain_outside_session_suggests_resolve() {
+    let t = World::new("slopmeister-preview");
+    for dir in [&t.home, &t.repo] {
+        let error = t.error(dir, &["spine", "explain"], "slop spine resolve --plot");
+        let gate = t.reply(dir, &["spine", "gate"]);
+        assert_eq!(gate["ok"], false);
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .starts_with(gate["error"].as_str().unwrap())
+        );
+        assert_ne!(error["error"], gate["error"]);
+    }
+}
+
+#[test]
 fn gate_and_proof_delivery() {
     delivery(true);
 }

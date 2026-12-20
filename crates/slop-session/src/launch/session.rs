@@ -246,9 +246,10 @@ pub(crate) fn prepare(
         )?)
     };
     if o.has("preflight") {
-        return Ok(
-            json!({"preflight":true,"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
-        );
+        return Ok(json!({
+            "preflight": true, "gate": gate, "workspace": ws, "release": pin.release,
+            "worker": settings.roles["worker"], "roles": settings.roles,
+        }));
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
     {

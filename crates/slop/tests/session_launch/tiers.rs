@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn preflight_roles() {
+    let name = "slopmeister-preview";
+    let t = World::new(name);
+    for reviewer in ["end_reviewer.tool=agy", "end_reviewer.enabled=false"] {
+        let flags = [
+            "--tool",
+            "codex",
+            "--set",
+            "worker.effort=xhigh",
+            "--set",
+            "support.tool=claude",
+            "--set",
+            reviewer,
+        ];
+        let resolved = t.ok(
+            &t.home,
+            &[&["spine", "resolve", "--plot", "slopmeister"][..], &flags].concat(),
+        );
+        for command in [&["launch"][..], &["slot", "up"]] {
+            let args = [path(&t.repo), "slopmeister", name, "--preflight"];
+            let preview = t.ok(&t.home, &[command, &args, &flags].concat());
+            let roles = &preview["roles"];
+            assert_eq!(roles["worker"], preview["worker"]);
+            assert_eq!(roles["worker"]["effort"], "xhigh");
+            assert_eq!(roles["support"], resolved["roles"]["support"]);
+            assert_eq!(
+                roles.get("end_reviewer"),
+                resolved["roles"].get("end_reviewer")
+            );
+            assert!(!t.ws.exists());
+        }
+    }
+}
+
+#[test]
 fn paused_launch_and_delivered_tiers() {
     let name = "slopmeister-replay";
     let mut t = World::new(name);

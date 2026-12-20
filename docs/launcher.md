@@ -36,7 +36,7 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 Use a disposable home for the [Rust launch and Git checks](launcher-native.md#rust-test-candidate).
 
-Rust workers with shipping permission need a reviewed gate before launch. Use the same launch arguments with `--preflight` to check the selected depth. A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
+Rust workers with shipping permission need a reviewed gate before launch. Outside a worktree, run `slop spine resolve --plot <plot> --tool <tool> [--kind <kind>] [--set <key=value>] --json` to inspect `roles` and their `sources`. Repeat each `--set` override. Add `--preflight` to `slop launch` or `slop slot up` to check gate depth and final roles after launcher overrides. The `roles` map contains `worker`, `support` and, when enabled, `end_reviewer`. The top-level `worker` remains available. Run `slop spine explain` in the session worktree to see its pinned settings. A confirmed Rust proof launch binds the independent Run to the live owner. Use the [receipt and delivery commands](testing-rust.md#prove-a-delivery) to submit observations and check all repositories.
 
 ## Fixed delivery
 
