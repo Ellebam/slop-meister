@@ -324,10 +324,19 @@ fn active_models_pauses_and_observed_values() {
     assert_eq!(w.slop(&args)["model"], "gpt-6.2-astra");
 }
 #[test]
-fn disabled_review_and_candidate_drift() {
+fn disabled_end_review_keeps_support_and_candidate_checks() {
     let w = World::new("[profile.default.end_reviewer]\nenabled=false");
     w.slop(&["candidate", "freeze"]);
-    w.slop(DIFF);
+    w.fails(
+        &["review", "run", "--mode", "end", "--prompt", "Check"],
+        "end reviewer disabled",
+    );
+    let support = w.slop(DIFF);
+    assert_eq!(
+        support["tool"],
+        w.slop(&["spine", "explain"])["roles"]["support"]["tool"]
+    );
+    assert_eq!(support["tests"], "not run");
     w.slop(&["spine", "gate"]);
     fs::write(w.repo.join("change"), "two").unwrap();
     w.fails(&["candidate", "status"], "changed");

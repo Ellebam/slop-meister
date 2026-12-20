@@ -2,7 +2,7 @@
 
 ## The diff check and readable handoff
 
-Use the [test guide](../assets/skills/test-guide/SKILL.md) and [delivery proof](testing-rust.md#prove-a-delivery) for an independent run in a clean checkout. Reviews are optional and cannot substitute for test results. Record the candidate, observable outcomes, refusals and remaining operator actions. Keep full logs with their producer. Follow the [task summary](../assets/skills/execute-plan/task-summary.md).
+The worker and support each run the [test guide](../assets/skills/test-guide/SKILL.md) and [delivery proof](testing-rust.md#prove-a-delivery) independently. Both must exercise the real user path before readiness or merge, including when end review is off. Reviews are advisory and cannot substitute for test results. Record each candidate, host, observable outcome, refusal and remaining operator action. Keep full logs with their producer. Follow the [task summary](../assets/skills/execute-plan/task-summary.md).
 
 ## Run real session QA
 

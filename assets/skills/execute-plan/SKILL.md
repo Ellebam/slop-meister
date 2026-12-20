@@ -25,9 +25,11 @@ For each saved member, run snapshot, freeze and gate commands in that member’s
 3. Freeze the proven tree via `slop candidate freeze --cwd <absolute-checkout>`. With commits allowed verify the tree matches the committed snapshot. Run `test-guide` and record its path, scenario IDs and expected results. Keep that candidate for the clean checkout check.
 4. Promote or fix real defects shown by your adversarial cases: Verify against code. Invoke `prune` first, fix defects inside `## Scope`, keep security escalations and pick permanent tests by [Test purpose](../implement/SKILL.md#test-purpose), recording dropped cases with reasons. Apply [behavior proof](../local-qa/SKILL.md#3-the-break-it-pass) to each distinct changed behavior or trust boundary, restore exact bytes and rerun affected checks. If the tree changed, commit the fixes when allowed. In both cases freeze the final tree again as in step 3. Use only its new digest for the gate.
 5. Check [tests and security](../deliver/SKILL.md#2-tests-and-security). A PR CI tracer pushes earlier only on the operator’s order for this delivery.
-6. Run `slop spine gate` on the final candidate. Verify required tests on the isolated checkout. For services require exclusive use of the allocated slot and restore its state per `docs/slots.md`. Record the result. For optional advice use `cross-tool-review` with the candidate and guide.
+6. Run `slop spine gate` on the final candidate. Verify required tests on the isolated checkout. For services require exclusive use of the allocated slot and restore its state per `docs/slots.md`. Record the result. Always give support the same candidate and guide for [independent proof](../cross-tool-review/SKILL.md#independent-proof), even with end review disabled.
 
 ## Findings and report
+
+Before calling a change ready or merging, require both the worker and support to run the same live check independently on the final change. Report each host, command or interaction and observed result separately. An unrun check leaves a proof gap. A reviewer's opinion cannot fill it.
 
 Verify findings with `prune`. Rerun affected tests after fixes and recheck each security must-fix against its evidence. Record what ran and what remains unverified. Run `deliver` where both commit and shipping are `allow`. Otherwise record `Shipping: N/A, denied by plot` and freeze the final candidate when commits are denied. An exact commit order cannot override the shipping guard. Apply Test failures to CI.
 
