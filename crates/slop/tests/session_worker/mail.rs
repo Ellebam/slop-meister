@@ -35,6 +35,9 @@ fn send(ws: Option<&Path>, params: &str, code: i32, count: usize) -> Value {
             calls.contains("orchestration send ") && calls.contains("--body-file -"),
             "{calls}"
         );
+        if params.contains("--subject blocked") {
+            assert!(calls.contains("--type handoff "), "{calls}");
+        }
         if params.contains("test") && !params.starts_with("bot-clear") {
             assert!(
                 calls.contains("--subject test ") && calls.contains("\tping\n"),
@@ -77,15 +80,14 @@ fn routes_retries_and_uncertain_sends() {
         send(None, "send --subject test --body-file - --wait-ms 1", 0, 3)["received"][0]["body"],
         "response"
     );
-    assert_eq!(
-        send(
-            None,
-            "send --to run:run_other --subject uncertain --body ping",
-            1,
-            2
-        )["sent"],
-        "unknown"
+    let uncertain = send(
+        None,
+        "send --to run:run_other --subject uncertain --body ping",
+        1,
+        2,
     );
+    assert_eq!(uncertain["sent"], "unknown");
+    assert_eq!(uncertain["send_request_id"], "req_maybe");
     send(
         None,
         "send --to paired:term_demo --retry-request req_1 --subject test --body ping --wait-ms 0",
@@ -176,4 +178,34 @@ fn clearance_requires_a_matching_clean_head() {
     let receipt = send(Some(&repo.join("app")), &request, 0, 1);
     assert_eq!(receipt["cleared"], true);
     assert_eq!(receipt["checks"]["leak_scan"], true);
+}
+
+#[test]
+fn manager_status_reports_use_waking_mail() {
+    for flags in ["", "--type status", "--to paired:bot:Demo --type status"] {
+        let request = format!("send {flags} --subject blocked --body ping --wait-ms 0");
+        assert_eq!(send(None, &request, 0, 1)["sent"], true);
+    }
+}
+
+#[test]
+fn rejected_or_misdirected_manager_mail_never_succeeds_or_resends() {
+    let refused = send(
+        None,
+        "send --subject rejected --body ping --wait-ms 0",
+        1,
+        1,
+    );
+    assert_eq!(refused["sent"], false);
+    let dropped = send(None, "send --subject dropped --body ping --wait-ms 0", 1, 1);
+    assert_eq!(dropped["sent"], "unknown");
+    assert_eq!(dropped["send_request_id"], "req_drop");
+    let wrong = send(
+        None,
+        "send --subject wrong-target --body ping --wait-ms 0",
+        1,
+        1,
+    );
+    assert_eq!(wrong["sent"], "unknown");
+    assert_eq!(wrong["send_request_id"], "req_wrong");
 }

@@ -289,7 +289,7 @@ pub(crate) fn start(
         claim.confirm(ws, &proof)?;
     }
     Ok((
-        json!({"workspace":ws,"task":o.name,"tool":o.tool(),"session":proof["session"],"orca_session":proof["orca_session"],"terminal":start["terminal"],"release":s["release"],"confirmed":true}),
+        json!({"workspace":ws,"task":o.name,"tool":o.tool(),"session":proof["session"],"orca_session":proof["orca_session"],"terminal":start["terminal"],"release":s["release"],"pid":proof["pid"],"evidence":proof["evidence"],"confirmed":true}),
         proof,
     ))
 }

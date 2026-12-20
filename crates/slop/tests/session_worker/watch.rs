@@ -181,3 +181,37 @@ fn installed_timer_board_and_harvest() {
 }
 #[path = "watch/ci.rs"]
 mod ci;
+
+#[test]
+fn timer_accepts_only_the_verified_new_home_chat() {
+    let w = World::new();
+    let t = Timer::new(&w);
+    private_dir(&t.folder);
+    let path = t.folder.join("roster.json");
+    let roster = json!({"owner":{"workspace":t.bot,"run":"bot:Demo","handle":"old"},"workers":[]});
+    save(&path, &roster).unwrap();
+    t.worker(&["timer"]);
+    let refreshed: Value = load(&path).unwrap();
+    assert_eq!(refreshed["owner"]["handle"], "chat");
+    let stale = result(
+        w.slop(&["worker", "timer"])
+            .current_dir(&t.bot)
+            .env("ORCA_AGENT_SESSION_ID", "old"),
+        1,
+    );
+    assert!(
+        stale["error"].as_str().unwrap().contains("owner"),
+        "{stale}"
+    );
+    assert_eq!(load::<Value>(&path).unwrap(), refreshed);
+    let mut foreign = roster;
+    foreign["owner"]["run"] = json!("bot:Other");
+    save(&path, &foreign).unwrap();
+    result(
+        w.slop(&["worker", "timer"])
+            .current_dir(&t.bot)
+            .env("ORCA_AGENT_SESSION_ID", "chat"),
+        1,
+    );
+    assert_eq!(load::<Value>(&path).unwrap(), foreign);
+}

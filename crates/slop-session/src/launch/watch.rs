@@ -35,6 +35,10 @@ use std::{
 };
 
 pub fn owner(run: &str) -> Result<Value, String> {
+    verified_owner(run, false)
+}
+
+fn verified_owner(run: &str, takeover: bool) -> Result<Value, String> {
     let selector = run
         .strip_prefix("bot:")
         .filter(|s| validate::is_ident(s, 64))
@@ -83,7 +87,29 @@ pub fn owner(run: &str) -> Result<Value, String> {
     {
         return Err("manager chat not verified".into());
     }
+    if takeover
+        && !rows.iter().any(|r| {
+            r["self"] == true && r["home"] == true && r["closed"] != true && r["id"] == handle
+        })
+    {
+        return Err("different watch owner".into());
+    }
     Ok(json!({"workspace":cwd,"handle":handle,"run":run}))
+}
+
+// Only a fresh Home Chat observation under the control lock may move the lease.
+pub(crate) fn rebind(previous: &Value, current: &Value) -> Result<(), String> {
+    let run = current["run"].as_str().ok_or("missing manager")?;
+    if previous["workspace"] != current["workspace"]
+        || previous["run"] != run
+        || !previous["handle"]
+            .as_str()
+            .is_some_and(|s| validate::is_word(s, 128))
+        || verified_owner(run, true).as_ref() != Ok(current)
+    {
+        return Err("different watch owner".into());
+    }
+    Ok(())
 }
 
 pub fn join(directory: &Path, owner: &Value, member: &Value) -> Result<(), String> {
@@ -128,8 +154,10 @@ pub fn join(directory: &Path, owner: &Value, member: &Value) -> Result<(), Strin
         }
         Err(_) => return Err("unreadable watch roster".into()),
     };
-    if roster["owner"] != *owner {
-        return Err("different watch owner".into());
+    let changed = roster["owner"] != *owner;
+    if changed {
+        rebind(&roster["owner"], owner)?;
+        roster["owner"] = owner.clone();
     }
     let workers = roster["workers"].as_array_mut().ok_or("invalid roster")?;
     let mut existing = None;
@@ -147,7 +175,11 @@ pub fn join(directory: &Path, owner: &Value, member: &Value) -> Result<(), Strin
         }
     }
     match existing {
-        Some(i) if workers[i]["session"] == member["session"] => return Ok(()),
+        Some(i) if workers[i]["session"] == member["session"] => {
+            if !changed {
+                return Ok(());
+            }
+        }
         Some(i) => workers[i] = member.clone(),
         None if workers.len() < 100 => workers.push(member.clone()),
         None => return Err("worker limit reached".into()),
