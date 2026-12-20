@@ -290,6 +290,9 @@ pub(crate) fn prepare(
     };
     if o.has("redispatch") {
         super::recovery::stop(o, &ws, &home)?;
+        if state["allocation"] == ".slot.env" {
+            slots::recover(repo.as_deref(), &ws, o, &plot)?;
+        }
     }
     let allocation = if o.slot && !reuse {
         let slot = slots::reserve(

@@ -56,14 +56,16 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 1. Try slot numbers in ascending order through `max`. Skip numbers with a live allocation or a data directory. With `--slot <n>`, check only the requested number.
 2. Bind all ports for the candidate. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
 3. Check the Compose manifest and project, then claim the private slot directory by atomic creation. A competing claim stops allocation.
-4. Write sorted `KEY=value` lines for reserved keys and ports to `.slot.env`. Never source it. Compose reads it as data through `--env-file`.
-5. Prepare the normal worktree, deliver fixed Slopmeister configuration and `.slot.env`, exclude the allocation from Git status and protect it from commits.
-6. Resolve the repository-owned compose manifest inside that prepared worktree and wait for every declared service. Running services must be healthy when they declare a health check, and completed one-shot services must exit zero. A missing, unhealthy or nonzero-exit service reverses allocation.
-7. Run declared setup, record generated output digests and open the worker only after setup succeeds. Setup has a 900-second limit and its owned children are stopped before rollback. Failure retains a private `setup.log`.
+4. Save the allocation as sorted `KEY=value` lines in `.slot.env` under the slot directory and in the prepared worktree. Never source it. Compose reads the private copy through `--env-file`.
+5. Mark preparation pending in `$SLOT_DATA/prepared.json`. Start the declared Compose project and wait for readiness. Run the declared setup command with the slot environment and a 900-second limit. Mark preparation complete only after success, before opening the worker.
 
-Startup failure saves services' `docker compose logs --no-color --timestamps` before teardown. Workers use `tmp/slots/<name>.failed-<unique>/compose.log`, or `<SLOT_STATE_DIR>/<name>.failed-<unique>/compose.log`. Directory mode 700 and log mode 600 protect sensitive data. Evidence survives teardown. Delete it after diagnosis. `slop install clean` lists such folders older than 24 hours and removes them with `--apply`. Collection failure preserves startup errors and partial logs.
+### Recover interrupted setup
 
-The launcher refuses tracked delivery basenames. Preparation, Compose or setup failure before terminal opening reverses allocation. `SLOT_LAUNCHER` refuses Compose and setup declarations. After allocation delivery, reversal deletes the branch only at its starting commit, permitting retry. Earlier failures keep it. After terminal opening is attempted, resources stay up because a worker may exist. Inspect it before cleanup.
+If Compose or setup fails, the worker stays closed. Keep the worktree and slot. A nonzero setup exit reports the exit code and the path to `$SLOT_DATA/setup.log`. The latest failed run replaces this private file. It can contain sensitive output.
+
+Fix the cause and run `slop launch <repo> <plot> <name> --redispatch` with the original options and kickoff. After stopping the previous worker, the launcher checks the allocation copies, owner, lease and declaration. It repeats pending preparation and skips completed preparation. Setup must tolerate a retry after partial work. Restore changed declarations before retrying.
+
+Older slots may have no preparation record. If Compose or setup is configured, check that repeating it is safe for existing data. Then use `slop slot up <repo> <plot> <name> --redispatch` with the original options and kickoff. A missing allocation copy or an unsafe record blocks recovery. Preserve the workspace for inspection. To release an intact allocation after inspecting the worker, use `slop slot down <repo> <plot> <name>` under the [slot procedure](../assets/skills/slot/SKILL.md).
 
 ## Check allocations
 

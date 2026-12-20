@@ -15,7 +15,8 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-use crate::plots;
+use crate::{clients, launch::Options, plots, workspace::hash};
+use slop_core::api::state;
 use std::{
     collections::BTreeMap,
     fs,
@@ -28,6 +29,7 @@ use std::{
 use toml::Value;
 
 const FILE: &str = ".slot.env";
+const PREPARED: &str = "prepared.json";
 fn max(t: &Value) -> i64 {
     t.get("max").and_then(Value::as_integer).unwrap_or(6)
 }
@@ -239,16 +241,6 @@ pub fn reserve(
     {
         return Err("invalid slot state path".into());
     }
-    let mut env = BTreeMap::from([
-        ("SLOT".into(), n.to_string()),
-        ("SLOT_TARGET".into(), target.into()),
-        ("SLOT_NAME".into(), name.into()),
-        ("SLOT_PROJECT".into(), project.clone()),
-        ("SLOT_DATA".into(), data.display().to_string()),
-    ]);
-    for (k, v) in ports(t, n) {
-        env.insert(k, v.to_string());
-    }
     if let Some(relative) = t.get("compose").and_then(Value::as_str) {
         check_compose(root, relative)?;
         for kind in ["container", "network", "volume"] {
@@ -263,15 +255,9 @@ pub fn reserve(
                 return Err("existing compose project".into());
             }
         }
-        env.insert(
-            "SLOT_COMPOSE".into(),
-            root.join(".worktrees")
-                .join(name)
-                .join(relative)
-                .display()
-                .to_string(),
-        );
     }
+    let workspace = root.join(".worktrees").join(name);
+    let env = environment(t, n, target, &workspace, &data);
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -286,6 +272,78 @@ pub fn reserve(
         .map_err(|_| "slot already reserved")?;
     write(&data.join(FILE), &env)?;
     Ok(Allocation { env, data })
+}
+
+fn environment(
+    t: &Value,
+    n: i64,
+    target: &str,
+    workspace: &Path,
+    data: &Path,
+) -> BTreeMap<String, String> {
+    let name = workspace.file_name().unwrap().to_string_lossy();
+    let project = format!("{target}-slot{n}");
+    let mut env = BTreeMap::from([
+        ("SLOT".into(), n.to_string()),
+        ("SLOT_TARGET".into(), target.into()),
+        ("SLOT_NAME".into(), name.into()),
+        ("SLOT_PROJECT".into(), project),
+        ("SLOT_DATA".into(), data.display().to_string()),
+    ]);
+    for (k, v) in ports(t, n) {
+        env.insert(k, v.to_string());
+    }
+    if let Some(relative) = t.get("compose").and_then(Value::as_str) {
+        env.insert(
+            "SLOT_COMPOSE".into(),
+            workspace.join(relative).display().to_string(),
+        );
+    }
+    env
+}
+
+pub(crate) fn recover(
+    repo: Option<&Path>,
+    ws: &Path,
+    o: &Options,
+    plot: &toml::Table,
+) -> Result<(), String> {
+    let repo = repo.ok_or("missing slot checkout")?;
+    let slot = owned(repo, ws, &o.plot, o.get("slot"))?;
+    let t = plot
+        .get("slots")
+        .filter(|v| v.get("ports").is_some())
+        .ok_or("missing slot resources")?;
+    let n = slot.env["SLOT"]
+        .parse::<i64>()
+        .map_err(|_| "invalid slot number")?;
+    if n > max(t) || slot.env != environment(t, n, &o.plot, ws, &slot.data) {
+        return Err("slot allocation differs from declaration".into());
+    }
+    let marker = slot.data.join(PREPARED);
+    match state::load::<(bool, String)>(&marker) {
+        Ok((_, setup)) if setup != hash(t.to_string().as_bytes()) => {
+            return Err("slot declaration changed, restore it before redispatch".into());
+        }
+        Ok((true, _)) => return Ok(()),
+        Ok((false, _)) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !marker.is_symlink() => {
+            // Older slots have no record. Never repeat a possibly destructive hook implicitly.
+            if t.get("setup").is_none() && t.get("compose").is_none() {
+                return Ok(());
+            }
+            if !o.slot {
+                return Err(format!(
+                    "slot preparation unknown. To repeat setup, use slop slot up {} {} {} --redispatch with the same kickoff and options",
+                    clients::quote(&repo.to_string_lossy()),
+                    o.plot,
+                    o.name
+                ));
+            }
+        }
+        Err(e) => return Err(format!("invalid slot preparation record: {e}")),
+    }
+    slot.setup(ws, t)
 }
 
 fn check_compose(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -305,6 +363,14 @@ impl Allocation {
             return Err("slot owner mismatch".into());
         }
         write(&workspace.join(FILE), &self.env)?;
+        self.setup(workspace, t)
+    }
+
+    fn setup(&self, workspace: &Path, t: &Value) -> Result<(), String> {
+        let marker = self.data.join(PREPARED);
+        let declaration = hash(t.to_string().as_bytes());
+        state::save(&marker, &(false, &declaration))
+            .map_err(|e| format!("cannot record pending slot setup: {e}"))?;
         if let Some(relative) = t.get("compose").and_then(Value::as_str) {
             let path = check_compose(workspace, relative)?;
             slop_spine::ship::output(
@@ -333,12 +399,19 @@ impl Allocation {
                 .current_dir(workspace);
             let result =
                 slop_core::api::process::run(&mut cmd, Duration::from_secs(900), 1024 * 1024)
-                    .map_err(|_| "slot setup failed")?;
+                    .map_err(|e| format!("slot setup failed: {e}"))?;
             if result.code != 0 {
-                return Err(format!("slot setup exited {}", result.code));
+                let log = self.data.join("setup.log");
+                let failure = format!("slot setup exited {}", result.code);
+                let mut output = result.stderr;
+                output.extend(result.stdout);
+                clients::write(&log, &String::from_utf8_lossy(&output), 0o600)
+                    .map_err(|e| format!("{failure}, cannot save setup log: {e}"))?;
+                return Err(format!("{failure}, see {}", log.display()));
             }
         }
-        Ok(())
+        state::save(&marker, &(true, declaration))
+            .map_err(|e| format!("cannot record completed slot setup: {e}"))
     }
 }
 

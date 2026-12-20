@@ -182,3 +182,101 @@ fn slot_port_conflicts() {
     );
     drop(first);
 }
+
+#[test]
+fn slot_setup_recovery() {
+    let name = "slopmeister-repair";
+    let mut t = World::new(name);
+    let slots = t.home.join("slots");
+    let data = slots.join("slopmeister-slot1");
+    t.env.insert("SLOT_STATE_DIR", path(&slots).into());
+    private_dir(&t.state);
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    put(
+        t.home
+            .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+        PLOT.replace(
+            "none = true",
+            &format!(
+                "max = 1\nsetup = ['sh', 'prepare.sh']\n[slots.ports]\nAPP_PORT = {}",
+                port - 1
+            ),
+        ),
+    );
+    put(
+        t.repo.join("prepare.sh"),
+        r#"set -eu
+test ! -e "$PLOT_SESSION_STATE_DIR/live"
+echo "$APP_PORT" >> attempts
+if test ! -f allow; then echo 'seed failed' >&2; exit 23; fi
+echo ready > initialized
+"#,
+    );
+    t.git(&t.repo, &["add", "prepare.sh"]);
+    t.git(&t.repo, &["commit", "-m", "Add setup hook"]);
+    let target = [
+        path(&t.repo),
+        "slopmeister",
+        name,
+        "--model",
+        "fixture-model",
+        "--confirm-timeout",
+        "3",
+    ];
+    let up = [&["slot", "up"][..], &target].concat();
+    let failure = t.error(&t.home, &up, "slot setup exited 23");
+    let retry = [&["launch"][..], &target, &["--redispatch"]].concat();
+    let env = t.ws.join(".slot.env");
+    let allocation = text(&env);
+    assert_eq!(text(data.join(".slot.env")), allocation);
+    assert!(!t.state.join("live").exists());
+    fs::remove_file(&env).unwrap();
+    t.error(&t.home, &retry, "allocation");
+    put(&env, &allocation);
+    put(data.join("tester.json"), "{}");
+    t.error(&t.home, &retry, "lease");
+    fs::remove_file(data.join("tester.json")).unwrap();
+    let altered = format!("{allocation}UNDECLARED=1\n");
+    for file in [&env, &data.join(".slot.env")] {
+        put(file, &altered);
+    }
+    t.error(&t.home, &retry, "differs from declaration");
+    put(&env, &allocation);
+    put(data.join(".slot.env"), &allocation);
+    let declaration = t
+        .home
+        .join(".config/slop/overlay/plots/slopmeister/plot.toml");
+    let original = text(&declaration);
+    put(
+        &declaration,
+        original.replace("setup = ['sh', 'prepare.sh']", ""),
+    );
+    t.error(&t.home, &retry, "declaration");
+    put(&declaration, original);
+    t.error(&t.home, &retry, "slot setup exited 23");
+    assert!(!t.state.join("live").exists());
+    let log = data.join("setup.log");
+    assert!(failure["error"].as_str().unwrap().contains(path(&log)));
+    assert!(text(&log).contains("seed failed"));
+    assert_eq!(log.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    put(t.ws.join("allow"), "");
+    assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
+    assert_eq!(text(t.ws.join("initialized")), "ready\n");
+    assert_eq!(text(&env), allocation);
+    assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
+    let marker = data.join("prepared.json");
+    fs::rename(&marker, data.join("saved")).unwrap();
+    symlink("saved", &marker).unwrap();
+    t.error(&t.home, &retry, "invalid slot preparation record");
+    fs::remove_file(marker).unwrap();
+    t.error(&t.home, &retry, "slop slot up");
+    assert_eq!(text(t.ws.join("attempts")), format!("{port}\n").repeat(3));
+    assert_eq!(
+        t.ok(&t.home, &[&up[..], &["--redispatch"]].concat())["confirmed"],
+        true
+    );
+}
