@@ -26,6 +26,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("host", 1),
         ("remote-binary", 1),
         ("redispatch", 0),
+        ("repin", 0),
         ("upgrade", 0),
         ("reload", 0),
         ("confirm", 0),
@@ -139,6 +140,9 @@ impl Options {
         if self.has("upgrade") && !self.has("redispatch") {
             return Err("--upgrade requires --redispatch".into());
         }
+        if self.has("repin") && !self.has("redispatch") {
+            return Err("--repin requires --redispatch".into());
+        }
         if self.has("directory")
             && (self.repo.is_some()
                 || self.slot
@@ -193,6 +197,7 @@ impl Options {
             || self.has("abandon") != self.has("handoff")
             || self.has("resume")
                 && (!self.has("redispatch")
+                    || self.has("repin")
                     || tool_known && self.tool() != "claude"
                     || self.has("issue")
                     || self.has("note"))
@@ -233,7 +238,10 @@ impl Options {
                 return Err("--tier needs one printable reason of at most 200 characters".into());
             }
         }
-        if self.has("redispatch") && (self.has("kind") || self.get("tier") == Some("light")) {
+        if self.has("redispatch")
+            && !self.has("repin")
+            && (self.has("kind") || self.get("tier") == Some("light"))
+        {
             return Err("redispatch only supports --tier default <reason>".into());
         }
         self.wait()?;
