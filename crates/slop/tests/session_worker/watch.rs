@@ -120,6 +120,9 @@ fn installed_timer_board_and_harvest() {
     let w = World::new();
     let mut timer = Timer::new(&w);
     let home = &w.home;
+    let cfg = home.join(".config/slop");
+    private_dir(&cfg);
+    write_file(&cfg.join("host"), "mybox\n", 0o600);
     for (reason, waiting) in [("review", true), ("none", false)] {
         fs::write(
             timer.work.join("demo-NOTES.md"),
@@ -145,7 +148,24 @@ fn installed_timer_board_and_harvest() {
     });
     assert_eq!(timer.arm(&ms(16)), json!({"watch":"armed","active":1}));
     let due = timer.due();
-    assert_eq!(peer.join().unwrap()["run"], "bot:Demo");
+    let posted = peer.join().unwrap();
+    assert_eq!(posted["run"], "bot:Demo");
+    let q = &posted["question"];
+    let title = q["title"].as_str().unwrap();
+    let ctx = q["context"].as_str().unwrap();
+    let opts = q["options"].as_array().unwrap();
+    assert!(title.contains("demo") && title.contains("mybox"), "{title}");
+    assert!(
+        ctx.contains("demo (codex) on mybox")
+            && ctx.contains("Task: demo")
+            && ctx.contains("no running local command")
+            && ctx.contains("UTC"),
+        "{ctx}"
+    );
+    assert!(opts.iter().all(|o| {
+        let s = o.as_str().unwrap();
+        s.contains("bot:Demo") || s.contains("Operator")
+    }));
     assert_eq!(due["workers"][0]["review"], "escalate");
     assert_eq!(due["workers"][0]["board"]["number"], 20);
     let calls = || fs::read(home.join("calls")).unwrap();
@@ -227,4 +247,83 @@ fn timer_accepts_only_the_verified_new_home_chat() {
     );
     assert_eq!(refused["error"], "different watch owner");
     assert_eq!(load::<Value>(&path).unwrap(), foreign);
+}
+
+#[test]
+fn running_local_command_prevents_stall_wake_until_limit() {
+    let w = World::new();
+    let timer = Timer::new(&w);
+    let home = &w.home;
+    let bin = home.join("fake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let ps_state = home.join("ps-state");
+    // Spawn a real idle process only so `signature_if_present` sees a live PID.
+    let mut sleeper = Command::new("sleep").arg("60").spawn().unwrap();
+    let pid = sleeper.id();
+    let ws = timer.work.to_str().unwrap();
+    write_file(
+        &bin.join("lsof"),
+        format!("#!/bin/sh\nprintf 'p{pid}\\ncagy\\nn{ws}\\n'\n"),
+        0o700,
+    );
+    let real_ps = std::env::var_os("PATH")
+        .and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join("ps"))
+                .find(|c| c.is_file())
+        })
+        .expect("ps binary on PATH");
+    write_file(
+        &bin.join("ps"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"-axo\" ]; then cat \"{}\"; exit 0; fi\nexec \"{}\" \"$@\"\n",
+            ps_state.display(),
+            real_ps.display()
+        ),
+        0o700,
+    );
+    // 1. Running local command under 20 minutes: visible in status, suppresses stall wake.
+    write_file(
+        &ps_state,
+        format!(
+            "  {pid} 1 Sl 01:00:00 agy\n  999001 {pid} S 10:00 /bin/bash\n  999002 999001 S 10:00 cargo\n"
+        ),
+        0o600,
+    );
+    let status = timer.worker(&["status", "--environment", "local"]);
+    assert_eq!(
+        status["workers"][0]["runningCommand"],
+        json!({"name":"cargo","ageMinutes":10,"ageSeconds":600})
+    );
+    assert_eq!(timer.arm(&ms(16)), json!({"watch":"armed","active":1}));
+    let stalls = timer.folder.join("stalls.json");
+    wait(|| stalls.exists());
+    assert!(!timer.folder.join("due.json").exists());
+
+    // 2. Same command crosses 20-minute limit: watch reports worker with command name and age.
+    let before = fs::read(&stalls).unwrap();
+    write_file(
+        &ps_state,
+        format!(
+            "  {pid} 1 Sl 01:00:00 agy\n  999001 {pid} S 25:00 /bin/bash\n  999002 999001 S 25:00 sleep\n"
+        ),
+        0o600,
+    );
+    let status2 = timer.worker(&["status", "--environment", "local"]);
+    assert_eq!(
+        status2["workers"][0]["runningCommand"],
+        json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500})
+    );
+    // Re-arming nudges the timer to wake immediately from its 2s poll loop.
+    timer.arm(&ms(17));
+    wait(|| fs::read(&stalls).unwrap() != before);
+    let due = timer.due();
+    assert_eq!(due["workers"][0]["review"], "escalate");
+    assert_eq!(
+        due["workers"][0]["runningCommand"],
+        json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500})
+    );
+    timer.stop();
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
 }

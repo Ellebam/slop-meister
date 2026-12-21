@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 const STALL: u64 = 15 * MINUTE;
+const COMMAND_LIMIT: u64 = 20 * MINUTE;
 const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
 const DAY: u64 = 1440 * MINUTE;
@@ -76,16 +77,23 @@ pub(super) struct Progress {
     uncounted: i64,
     pub board: Option<Value>,
     ci: CiState,
+    cmd_pause: u64,
 }
 
 impl Progress {
     pub fn last_wake(&self) -> u64 {
         self.last_notice
     }
+    pub fn latest_progress(&self) -> u64 {
+        self.latest
+    }
+    pub fn last_work(&self) -> u64 {
+        self.work
+    }
     pub fn record(&self, w: &Member) -> Value {
         json!({"host":w.host,"workspace":w.workspace,"session":w.session,
             "stall":[self.latest,self.work,self.response,self.notices,self.last_notice,self.eligible,self.restart,self.resumed,self.unread,self.quiet,
-            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board,self.ci]})
+            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board,self.ci,self.cmd_pause]})
     }
     pub fn sent(&mut self, review: &str, t: u64) {
         match review {
@@ -353,7 +361,8 @@ impl Progress {
             return None;
         }
         let nudge = if w.nudged > self.resumed { w.nudged } else { 0 };
-        let quiet = if self.notices == 0 && nudge == 0 || done {
+        let pending_nudge = nudge > 0 && self.work <= nudge;
+        let quiet = if self.notices == 0 && !pending_nudge || done {
             self.latest
         } else {
             self.work
@@ -363,6 +372,7 @@ impl Progress {
             self.quiet = quiet;
             self.notices = 0;
             self.board = None;
+            self.cmd_pause = 0;
         }
         if self.notices >= 2 {
             return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
@@ -372,7 +382,7 @@ impl Progress {
         } else {
             self.latest
         };
-        let (deadline, action) = if self.notices == 1 || nudge > 0 && self.work <= nudge {
+        let (deadline, action) = if self.notices == 1 || pending_nudge {
             (
                 self.last_notice
                     .max(nudge)
@@ -381,13 +391,26 @@ impl Progress {
                 "escalate",
             )
         } else {
-            let last = if nudge > 0 && !done { self.work } else { start };
             (
-                last.max(self.restart)
+                start
+                    .max(self.restart)
                     .saturating_add(if done { IDLE } else { STALL }),
                 "nudge",
             )
         };
-        (deadline <= t).then_some(action)
+        if deadline > t {
+            return None;
+        }
+        if let Some(secs) = r["runningCommand"]["ageSeconds"].as_u64()
+            && secs.saturating_mul(1000) < COMMAND_LIMIT
+        {
+            if self.cmd_pause == 0 {
+                self.cmd_pause = t;
+            }
+            if t < self.cmd_pause.saturating_add(COMMAND_LIMIT) {
+                return None;
+            }
+        }
+        Some(action)
     }
 }
