@@ -164,25 +164,54 @@ pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value
         validate(data, action)?;
         return Ok((data.clone(), args));
     }
-    Ok((worker(action)?, argv))
+    let id = origin::identity_wait(|| false)?;
+    Ok((worker_for(&id.workspace, &id.task, &id.tool, action)?, argv))
 }
 
-pub(crate) fn load(action: &str) -> Result<Value> {
+pub(crate) fn load_for(id: &origin::Identity, action: &str) -> Result<Value> {
     enabled()?;
-    worker(action)
+    worker_for(&id.workspace, &id.task, &id.tool, action)
 }
 
-fn worker(action: &str) -> Result<Value> {
-    let id = origin::identity()?;
-    if !matches!(id.tool.as_str(), "codex" | "claude") {
+pub(crate) fn load_startup(action: &str) -> Result<(PathBuf, String, Value)> {
+    enabled()?;
+    let ws = origin::workspace()?;
+    let state: Value = state::load(&state_file(&ws)?).map_err(|_| BAD)?;
+    let tool = state["tool"]
+        .as_str()
+        .filter(|t| matches!(*t, "codex" | "claude"))
+        .ok_or(BAD)?;
+    let task = ws
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(origin::WRONG_WORKSPACE)?;
+    let data = worker_with_state(&ws, task, tool, action, &state)?;
+    Ok((ws, tool.to_owned(), data))
+}
+
+fn worker_for(ws: &Path, task: &str, tool: &str, action: &str) -> Result<Value> {
+    if !matches!(tool, "codex" | "claude") {
         return Err(BAD);
     }
-    let state: Value = state::load(&state_file(&id.workspace)?).map_err(|_| BAD)?;
+    let state: Value = state::load(&state_file(ws)?).map_err(|_| BAD)?;
+    worker_with_state(ws, task, tool, action, &state)
+}
+
+fn worker_with_state(
+    ws: &Path,
+    task: &str,
+    tool: &str,
+    action: &str,
+    state: &Value,
+) -> Result<Value> {
     let selected = state["service_actions"].as_array().ok_or(BAD)?;
-    if state["worktree"] != id.workspace.to_str().ok_or(BAD)?
-        || state["task"] != id.task
+    if state["worktree"] != ws.to_str().ok_or(BAD)? {
+        return Err(origin::WRONG_WORKSPACE);
+    }
+    if state["task"] != task
         || state["run"] != "worker"
         || !selected.iter().any(|a| a == action)
+        || state.get("tool").is_some_and(|t| t != tool)
     {
         return Err(BAD);
     }
@@ -190,8 +219,8 @@ fn worker(action: &str) -> Result<Value> {
     if state["release"] != Digest::of(&exe).map_err(|_| BAD)?.as_str() {
         return Err(BAD);
     }
-    let name = format!(".{}/service-actions/{action}/config.json", id.tool);
-    let path = id.workspace.join(&name);
+    let name = format!(".{tool}/service-actions/{action}/config.json");
+    let path = ws.join(&name);
     let meta = path.symlink_metadata().map_err(|_| BAD)?;
     if path.canonicalize().map_err(|_| BAD)? != path
         || meta.nlink() != 1

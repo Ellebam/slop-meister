@@ -67,3 +67,49 @@ fn cancellation_stops_before_provider_access() {
     let data = json!({"action":"confluence-write"});
     assert_eq!(profile::execute(&data, &args, &|| true), Err("CANCELLED"));
 }
+
+#[test]
+fn server_discover_returns_jsonrpc_method_not_found() {
+    let id = json!("server-discover-probe-1");
+    let reply = discover_error(&id);
+    assert_eq!(reply["jsonrpc"], "2.0");
+    assert_eq!(reply["id"], id);
+    assert!(reply.get("result").is_none());
+    assert_eq!(reply["error"]["code"], -32601);
+    assert_eq!(reply["error"]["message"], "Method not found");
+}
+
+#[test]
+fn cross_tool_arguments_are_refused_by_pinning() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    let exe = env::current_exe().unwrap();
+    // Claude config with Codex argv must refuse.
+    let cfile = ws.join(".claude/service-actions/mcp.json");
+    fs::create_dir_all(cfile.parent().unwrap()).unwrap();
+    let server = json!({"command":exe,"args":["action","jira-write","--native"]});
+    fs::write(
+        &cfile,
+        json!({"mcpServers":{"jira_write":server}}).to_string(),
+    )
+    .unwrap();
+    let pin = format!(
+        r#"mcp_servers.jira_write={{ command = {:?}, args = ["action", "jira-write", "--native"] }}"#,
+        exe
+    );
+    fs::create_dir_all(ws.join(".codex")).unwrap();
+    fs::write(ws.join(".codex/config.toml"), &pin).unwrap();
+    let codex_args = vec!["codex".into(), "-c".into(), pin];
+    let claude_args = vec![
+        "claude".into(),
+        "--settings".into(),
+        ws.join(".claude/access-settings.json")
+            .display()
+            .to_string(),
+        "--mcp-config".into(),
+        cfile.display().to_string(),
+        "--permission-mode=auto".into(),
+    ];
+    assert_eq!(pinned(&codex_args, ws, "jira-write", "claude"), Err(DENIED));
+    assert_eq!(pinned(&claude_args, ws, "jira-write", "codex"), Err(DENIED));
+}

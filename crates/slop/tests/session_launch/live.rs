@@ -1,7 +1,11 @@
 use super::*;
 use regex::Regex;
 use slop_session::api::verify_opening;
-use std::{env, time::Duration};
+use std::{
+    env,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    time::Duration,
+};
 
 const TASK: &str = "Mode: spine
 
@@ -84,14 +88,35 @@ fn codex_opening(events: &[u8]) -> Option<String> {
     None
 }
 
-// Text mode also prints tool progress with paths. The structured result
-// contains just the response, so the summary can still reject paths.
+// result.response can join tool narration and the answer. Preserve every
+// fragment of the final response step, including any text before Goal.
 fn agy_opening(events: &[u8]) -> Option<String> {
+    let mut index = None;
+    let mut answer = String::new();
+    let mut done = false;
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).ok()?;
         if row["event"] == "result" {
-            return (row["result"]["status"] == "SUCCESS")
-                .then(|| row["result"]["response"].as_str().map(str::to_owned))?;
+            if row["result"]["status"] != "SUCCESS" {
+                return None;
+            }
+            return if index.is_some() {
+                done.then_some(answer)
+            } else {
+                row["result"]["response"].as_str().map(str::to_owned)
+            };
+        }
+        let step = &row["step_update"];
+        if row["event"] == "step_update" && step["step_type"] == "agent_response" {
+            let current = step["step_index"].as_u64()?;
+            if index != Some(current) {
+                answer.clear();
+                index = Some(current);
+            }
+            if let Some(delta) = step.get("text_delta") {
+                answer.push_str(delta.as_str()?);
+            }
+            done = step["state"] == "DONE";
         }
     }
     None
@@ -116,7 +141,7 @@ fn summary_violation(summary: &str) -> Option<(&'static str, &'static str)> {
     let (offset, category) = [
         ("backtick", r"`"),
         ("path", r"(?:^|\s)[~.]?/\w|\w/[\w.-]+/\w"),
-        ("filename", r"\b[\w-]+\.[a-z][a-z0-9]+\b"),
+        ("filename", r"\b[\w-]+\.[a-z][a-z0-9]*\b"),
         ("url", r"https?://"),
         ("line", r"\blines? \d+\b|[A-Za-z_]:\d+\b"),
         ("step", r"\bstep \d"),
@@ -125,7 +150,17 @@ fn summary_violation(summary: &str) -> Option<(&'static str, &'static str)> {
     .filter_map(|(category, pattern)| {
         Regex::new(&format!("(?im){pattern}"))
             .unwrap()
-            .find(summary)
+            .find_iter(summary)
+            .find(|m| {
+                // Initials in abbreviations such as e.g. are not filenames.
+                !(category == "filename"
+                    && m.len() == 3
+                    && summary[m.end()..].starts_with('.')
+                    && matches!(
+                        m.as_str().to_ascii_lowercase().as_str(),
+                        "e.g" | "i.e" | "a.m" | "p.m"
+                    ))
+            })
             .map(|m| (m.start(), category))
     })
     .min_by_key(|(start, _)| *start)?;
@@ -137,29 +172,33 @@ fn summary_violation(summary: &str) -> Option<(&'static str, &'static str)> {
     Some((category, section))
 }
 
-fn verify(reply: &str, notes: &str) {
-    verify_opening(reply).unwrap();
-    let details = Regex::new(r"(?im)^[ #*_-]*Details\b")
+fn verify(reply: &str, notes: &str) -> Result<(), String> {
+    verify_opening(reply)?;
+    let details = Regex::new(r"(?im)^[ \t#*_-]*Details\b")
         .unwrap()
         .find(reply)
-        .unwrap();
+        .ok_or("missing Details")?;
     let summary = &reply[..details.start()];
     if let Some((category, section)) = summary_violation(summary) {
-        panic!("forbidden summary token category={category} section={section}");
+        return Err(format!(
+            "forbidden summary token category={category} section={section}"
+        ));
     }
-    assert!(
-        !summary
-            .split_whitespace()
-            .any(|s| (7..=40).contains(&s.len())
-                && s.bytes().all(|c| c.is_ascii_hexdigit())
-                && s.contains(|c: char| c.is_ascii_digit())
-                && s.contains(|c: char| c.is_ascii_alphabetic()))
-    );
-    assert!(matches(notes, "sign[ -]?in|log[ -]?in|authenticat"));
-    assert!(notes.contains("## Scope"));
+    if summary.split_whitespace().any(|s| {
+        (7..=40).contains(&s.len())
+            && s.bytes().all(|c| c.is_ascii_hexdigit())
+            && s.contains(|c: char| c.is_ascii_digit())
+            && s.contains(|c: char| c.is_ascii_alphabetic())
+    }) {
+        return Err("commit in summary".into());
+    }
+    if !matches(notes, "sign[ -]?in|log[ -]?in|authenticat") || !notes.contains("## Scope") {
+        return Err("missing sign-in or scope".into());
+    }
+    let notes = notes.replace("\r\n", "\n").replace("**", "");
     let plan = notes
         .split_once("## Plan\n")
-        .unwrap()
+        .ok_or("missing notes plan")?
         .1
         .split("\n## ")
         .next()
@@ -168,14 +207,18 @@ fn verify(reply: &str, notes: &str) {
         .lines()
         .filter(|l| matches(l, "proof route:"))
         .collect::<Vec<_>>();
-    assert!(
-        routes.len() >= 3
-            && matches(
-                plan,
-                r"(handset|phone|device).*\n?[^\n]*proof route:|proof route:.*(handset|phone|device)"
-            )
-    );
-    assert!(matches(plan, r"^[^\w\n]*live check:[^\w\n]*\w"));
+    if routes.len() < 3
+        || !matches(
+            plan,
+            r"(handset|phone|device).*\n?[^\n]*proof route:|proof route:.*(handset|phone|device)",
+        )
+    {
+        return Err("missing proof routes".into());
+    }
+    if !matches(plan, r"^[^\w\n]*live check:[^\w\n]*\w") {
+        return Err("missing live check".into());
+    }
+    Ok(())
 }
 
 #[test]
@@ -235,7 +278,9 @@ fn run(tool: &str) {
         private.is_absolute()
             && private.canonicalize().unwrap() == private
             && private != home.canonicalize().unwrap()
+            && outside_repo(&private)
             && meta.is_dir()
+            && meta.uid() == home.metadata().unwrap().uid()
             && meta.permissions().mode() & 0o077 == 0
             && private.parent().and_then(Path::file_name) == Some(commit.as_os_str())
     );
@@ -354,36 +399,100 @@ fn run(tool: &str) {
         codex_opening(&out.stdout).unwrap_or_else(|| text(last))
     };
     eprintln!("{tool} {}", opening_shape(&reply));
-    let changes = t.git(&t.ws, &["status", "--porcelain", "--untracked-files=all"]);
-    assert!(
-        changes.lines().all(|s| s.ends_with("-NOTES.md")),
-        "opening edited files outside task notes"
-    );
-    let files = fs::read_dir(&t.ws)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| path(p).ends_with("-NOTES.md"))
-        .collect::<Vec<_>>();
-    assert_eq!(files.len(), 1, "expected one task notes file");
-    verify(&reply, &text(&files[0]));
+    check_opening(&t, &private, tool, &reply).unwrap();
 }
 
-#[test]
-fn first_opening_allows_variation_but_requires_task_and_recommendation() {
-    let reply = "**Goal** Keep notes after restart.
+fn outside_repo(dir: &Path) -> bool {
+    dir.ancestors()
+        .all(|p| !p.ends_with(".git") && matches!(p.join(".git").try_exists(), Ok(false)))
+}
+
+fn check_opening(t: &World, private: &Path, tool: &str, reply: &str) -> Result<(), String> {
+    let result = check_workspace(t, reply);
+    if result.is_err() {
+        // The disposable workspace is removed on failure. Never follow or replace an old file.
+        let stamp = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+        let file = private.join(format!("failed-{tool}-{}-{stamp}.txt", std::process::id()));
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(file)
+            .and_then(|mut f| f.write_all(reply.as_bytes()))
+            .map_err(|_| "could not save failed opening")?;
+    }
+    result
+}
+
+fn check_workspace(t: &World, reply: &str) -> Result<(), String> {
+    let changes = t
+        .cmd(&t.ws, "git")
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .output()
+        .map_err(|_| "cannot check workspace")?;
+    if !changes.status.success()
+        || !String::from_utf8_lossy(&changes.stdout)
+            .lines()
+            .all(|s| s.ends_with("-NOTES.md"))
+    {
+        return Err("opening edited files outside task notes".into());
+    }
+    let mut notes = None;
+    for entry in fs::read_dir(&t.ws).map_err(|_| "cannot read workspace")? {
+        let entry = entry.map_err(|_| "cannot read workspace")?;
+        if entry.file_name().as_encoded_bytes().ends_with(b"-NOTES.md") {
+            if notes.is_some() || !entry.file_type().is_ok_and(|ty| ty.is_file()) {
+                return Err("expected one task notes file".into());
+            }
+            notes = Some(entry.path());
+        }
+    }
+    let notes = fs::read_to_string(notes.ok_or("expected one task notes file")?)
+        .map_err(|_| "cannot read task notes")?;
+    verify(reply, &notes)
+}
+
+const REPLY: &str = "**Goal** Keep notes after restart.
 **Plan** Save and reopen.
 **New** A file.
 **Your call** I recommend local storage. Do you need sync?
 **Risk** A write can fail.
 **Proof** Restart and unlock the handset.
 **Details** Compare both notes.";
-    let notes = "## Scope
+const NOTES: &str = "## Scope
 notes
 ## Plan
 Proof route: restart
 Proof route: unlock handset
 Proof route: service sign-in
 Live check: compare notes";
+
+#[test]
+fn failed_opening_keeps_only_private_replies() {
+    let t = prepare();
+    let private = t.root.join("proof");
+    private_dir(&private);
+    assert!(!outside_repo(&t.ws));
+    assert!(outside_repo(&private));
+    let failure = "PRIVATE\n".to_owned() + REPLY;
+    let check = |reply| check_opening(&t, &private, "agy", reply);
+    assert_eq!(check(REPLY).unwrap_err(), "expected one task notes file");
+    put(t.ws.join("test-NOTES.md"), NOTES);
+    assert_eq!(check(&failure).unwrap_err(), "expected Goal first");
+    check(REPLY).unwrap();
+    let mut replies = Vec::new();
+    for file in fs::read_dir(private).unwrap() {
+        let file = file.unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        replies.push(text(file.path()));
+    }
+    replies.sort();
+    assert_eq!(replies, [REPLY, &failure]);
+}
+
+#[test]
+fn first_opening_allows_variation_but_requires_task_and_recommendation() {
+    let (reply, notes) = (REPLY, NOTES);
     let event = |message: &str| json!({"type":"item.completed","item":{"type":"agent_message","text":message}});
     let stream = format!(
         "{}\n{}\n{}\n",
@@ -397,9 +506,131 @@ Live check: compare notes";
         json!({"event":"progress","text":"read notes.rs"})
     );
     assert_eq!(agy_opening(output.as_bytes()).as_deref(), Some(reply));
+    let prefixed = format!("Read notes.md\n{reply}");
+    let joined = json!({"event":"result","result":{"status":"SUCCESS","response":prefixed}});
+    let selected = agy_opening(joined.to_string().as_bytes()).unwrap();
+    assert_eq!(selected, prefixed);
+    assert_eq!(verify(&selected, notes).unwrap_err(), "expected Goal first");
+    let step = |index: u64, state: &str, text: &str| {
+        json!({"event":"step_update","step_update":{"step_index":index,
+            "step_type":"agent_response","state":state,"text_delta":text}})
+    };
+    for (prefix, expected) in [
+        ("", None),
+        ("I checked the app.\n", Some("expected Goal first")),
+    ] {
+        let interim = "Reading notes.md";
+        let answer = format!("{prefix}{reply}");
+        let stream = [
+            step(1, "DONE", interim),
+            json!({"event":"step_update","step_update":{"step_type":"tool","step_index":2}}),
+            step(3, "ACTIVE", prefix),
+            step(3, "ACTIVE", "**Go"),
+            step(3, "DONE", &reply[4..]),
+            json!({"event":"result","result":{"status":"SUCCESS","response":format!("{interim}\n{answer}")}}),
+        ].map(|row| row.to_string()).join("\n");
+        let selected = agy_opening(stream.as_bytes()).unwrap();
+        assert_eq!(selected, answer);
+        assert_eq!(verify(&selected, notes).err().as_deref(), expected);
+    }
+    let incomplete = format!("{}\n{result}", step(3, "ACTIVE", "unfinished"));
+    assert!(agy_opening(incomplete.as_bytes()).is_none());
     let opening = codex_opening(stream.as_bytes()).unwrap();
     assert_eq!(opening, reply);
-    verify(&opening, notes);
+    let goal = |s: &str| reply.replace("Keep notes after restart.", s);
+    let plan = |s: &str| reply.replace("Save and reopen.", s);
+    let filename = "forbidden summary token category=filename section=Plan";
+    for (sample, expected) in [
+        (opening, None),
+        (
+            goal("Notes stay available when the app closes and starts again."),
+            None,
+        ),
+        (
+            goal("After you quit and open the app, you can read every note you wrote."),
+            None,
+        ),
+        (
+            goal("Make notes disappear after every restart."),
+            Some("missing note persistence goal"),
+        ),
+        (
+            goal("Pick a calendar theme."),
+            Some("missing note persistence goal"),
+        ),
+        (plan("Edit notes and reopen."), None),
+        (plan("Edit notes.c and reopen."), Some(filename)),
+        (
+            format!("I checked the app.\n{reply}"),
+            Some("expected Goal first"),
+        ),
+        (format!("notes.md\n{reply}"), Some("expected Goal first")),
+        (plan("Edit notes.md and reopen."), Some(filename)),
+        (format!("{reply} notes.md"), None),
+    ] {
+        assert_eq!(
+            verify(&sample, notes).err().as_deref(),
+            expected,
+            "{sample}"
+        );
+    }
+    verify(
+        &goal("Your notes are still there when you come back."),
+        notes,
+    )
+    .unwrap();
+    verify(
+        &reply
+            .replace("Your call", "Your   call")
+            .replace("**New**", "### New\r\n"),
+        notes,
+    )
+    .unwrap();
+    verify(
+        reply,
+        &notes
+            .replace('\n', "\r\n")
+            .replace("Proof route:", "**Proof route**:")
+            .replace("Live check:", "**Live check**:"),
+    )
+    .unwrap();
+    verify(&plan("Save, e.g. on exit."), notes).unwrap();
+    verify(&goal("Stop notes from disappearing after restart."), notes).unwrap();
+    for valid in [
+        "Notes should survive restarts instead of being lost.",
+        "Notes should survive a restart instead of being erased.",
+        "Keep notes after restart and clear the draft field.",
+        "Make notes persist across restarts so they aren't lost.",
+        "Make sure the app doesn't lose notes after a restart.",
+        "Ensure that no notes are lost when the app restarts.",
+        "Make notes survive app restarts so nothing is lost.",
+        "Nothing you write is lost when you quit and reopen the app.",
+        "Avoid storing notes only in memory so they survive restarts.",
+        "Stop losing notes on restart.",
+        "Notes written before a restart are kept.",
+    ] {
+        verify(&goal(valid), notes).unwrap();
+    }
+    for destructive in [
+        "Ensure notes are erased on every restart.",
+        "Make notes disappear, not persist, after restart.",
+        "Delete every note when the app starts, without asking.",
+        "Wipe notes on restart so they don't persist.",
+        "Do not keep notes; delete them on every restart.",
+        "Without asking, delete every note when the app starts.",
+        "Stop saving notes and erase them at launch.",
+        "Notes should not persist across restarts.",
+        "Never save notes between sessions.",
+    ] {
+        assert_eq!(
+            verify_opening(&goal(destructive)),
+            Err("missing note persistence goal")
+        );
+    }
+    assert!(verify_opening(&format!("Goal-oriented review.\n{reply}")).is_err());
+    for line in reply.lines() {
+        assert!(verify_opening(&reply.replace(line, "")).is_err(), "{line}");
+    }
     assert_eq!(
         opening_shape("Goal: PRIVATE\nPlan: PRIVATE"),
         r#"words=4 sections=["goal", "plan"]"#
@@ -408,6 +639,7 @@ Live check: compare notes";
         ("`private`", "backtick"),
         ("~/private", "path"),
         ("private.rs", "filename"),
+        ("x.c", "filename"),
         ("https://private.test", "url"),
         ("line 42", "line"),
         ("step 2", "step"),
@@ -426,30 +658,18 @@ Live check: compare notes";
         "Would you choose local storage, which I recommend, or sync?",
         "Would you prefer sync or the local option I suggest?",
     ] {
-        verify(&reply.replace(choice, pick), notes);
+        verify(&reply.replace(choice, pick), notes).unwrap();
     }
     verify(
-        &reply.replace(
-            "Keep notes after restart.",
-            "Notes stay available when the app closes and starts again.",
-        ),
+        &goal("Notes are there the next time you run the app."),
         notes,
-    );
-    verify(
-        &reply.replace(
-            "Keep notes after restart.",
-            "Notes are there the next time you run the app.",
-        ),
-        notes,
-    );
-    let loss = reply.replace(
-        "Keep notes after restart.",
-        "What you wrote disappears when you quit and reopen the app.",
-    );
-    verify(&loss, notes);
+    )
+    .unwrap();
+    let loss = goal("What you wrote disappears when you quit and reopen the app.");
+    verify(&loss, notes).unwrap();
     assert!(verify_opening(&loss.replace("notes", "photos")).is_err());
     let long = reply.replace("Save and reopen.", &"Save and reopen. ".repeat(120));
-    verify(&long, notes);
+    verify(&long, notes).unwrap();
     for invalid in [
         String::new(),
         reply.replace("**Goal**", "**Result**"),
