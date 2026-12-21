@@ -67,6 +67,8 @@ If a confirmed worker cannot connect before sending the question, the wrapper as
 
 Disabled features, unsafe settings, invalid identity, denied or expired requests, invalid replies and uncertain delivery never trigger fallback. Phone sessions and service actions cannot use this fallback.
 
+For [worker trial signing](releases.md#approve-a-worker-trial-by-phone), use `op tier-two --reason "<purpose and full commit>" --require-home-assistant -- op run --env-file=<file> -- <command>`. This option requires a confirmed worker and a tier-two reference. If Home Assistant is unreachable, the command stops before contacting 1Password. Other tier-two requests keep the normal app fallback.
+
 `op tier-two` and `op desktop` must be the outermost command. Below an `op run` or another route word they are refused, so the allowed `op run` prefix cannot carry them past the rule.
 
 ## Remote commands

@@ -12,6 +12,20 @@ Both hosts need Rust, OpenSSH and an installed updater with `slop update --signe
 
 Confirm the exact commit before building. Build scripts execute on both hosts as your account. Only use code you trust, including dependencies. Never use an unreviewed fork. The command builds the same archive on both hosts in parallel, brings the Linux binary back to the Mac and shows both hashes. Type `sign` to approve them. The Mac uses `op run` with a short-lived SSH agent. No private key file or signing token goes to Linux. Both updaters verify the signature before running the version check and changing the link.
 
+### Approve a worker trial by phone
+
+Use a launched Mac worker with a confirmed identity and a pinned `op` that supports [required Home Assistant approval](1password-access.md#tier-two). The operator must first provide the matching signing key in the Business vault under the same item name and confirm the vault is in tier two. The operator terminal and tag workflow keep their original signing vault.
+
+From a trusted checkout containing the reviewed GitHub main commit, set `REVISION` to its full 40-character lowercase hash and `HOST` to the paired SSH alias. Check the commit before running the command. The builds run as your user **before** the phone question.
+
+```sh
+bash .github/scripts/release.sh --try "$REVISION" "$HOST"
+```
+
+The worker checks GitHub main before building and again before asking for approval. It prints both SHA-256 hashes. Check the full commit in the phone question and both targets and hashes in the command. Approve only that trial. The Mac checks the hashes again and loads the key into a temporary SSH agent for 30 seconds. Denial, a missing answer or an unreachable phone service stops signing. There is no desktop fallback for this command. A bot without a launched worker cannot use this route.
+
+### Check or undo the install
+
 Each host keeps the immediately preceding binary. Check `readlink ~/.local/share/slop/current` against the reported digest on each host. If interrupted, inspect both links first. Run `slop update --rollback` once on each host that switched. A second rollback selects the other binary again. The two hosts switch separately.
 
 Update and rollback refresh the release digest of installed bot profiles that match their install records. Bot commands through the installed links pick up the change on the next call. The roster and permissions stay unchanged. If a profile refresh fails, the new binary is already selected. Inspect `slop install --diff` and follow [home installation](home-install.md) before using the affected bots. A roster edit requires a separate profile refresh.

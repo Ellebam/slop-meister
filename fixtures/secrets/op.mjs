@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
-const home = realpathSync(mkdtempSync(tmpdir() + '/slop-approval-'))
+// The macOS agent socket below HOME has a fixed path limit.
+const home = realpathSync(mkdtempSync((process.platform === 'darwin' ? '/tmp' : tmpdir()) + '/slop-approval-'))
 const cli = home + '/bin/op'
 const env = {
   HOME: home, PATH: home + '/bin:' + home + '/real:/usr/bin:/bin',
@@ -26,6 +27,11 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({ accepted: receipt }))
   } else {
     reads.push(req.headers.authorization === 'Bearer inert')
+    if (verdict === 'lost') return res.writeHead(404).end()
+    if (verdict === 'changed') {
+      writeFileSync(home+'/stage/slop-aarch64-apple-darwin','changed')
+      verdict = 'approved'
+    }
     res.end(JSON.stringify({ attributes: { decisions: { [questions.at(-1).id]: verdict } } }))
   }
 })
@@ -49,6 +55,12 @@ if test "$1" = item; then
   exit
 fi
 test "$1" = run
+if test -f "$HOME/disposable"; then
+  test "$SIGNING_KEY" = "op://Business/slop-release-signing/private key?ssh-format=openssh"
+  test "$OP_BIOMETRIC_UNLOCK_ENABLED" = false
+  SIGNING_KEY=$(cat "$HOME/disposable")
+  export SIGNING_KEY
+fi
 shift
 while test "$1" != --; do shift; done
 shift
@@ -56,7 +68,7 @@ exec "$@"
 `, 0o700)
   put('.config/slop/config.toml', '[features]\nonepassword=true\nhome_assistant=true\n')
   const dir = '.config/slopmeister/op/'
-  put(dir + 'tiers.json', '{"tier-one":[{"name":"First"}],"tier-two":[{"name":"Other"}]}')
+  put(dir + 'tiers.json', '{"tier-one":[{"name":"First"}],"tier-two":[{"name":"Other"},{"name":"Business"}]}')
   for (const tier of ['one','two']) put(dir + 'tier-' + tier + '.token', 'hidden-marker')
   const url = 'http://127.0.0.1:' + server.address().port
   put(dir + 'home-assistant.json', JSON.stringify({ask_url:url+'/ask',answer_url:url+'/answer',token:'inert'}))
@@ -71,6 +83,7 @@ const request = ['run','--env-file=one','--env-file','two','--','sh','-c',
   'test -z "$OP_SERVICE_ACCOUNT_TOKEN$OP_CONNECT_TOKEN" && test "$TMPDIR" = "child root" && ' +
   'test "$C" = updated && test "$A" = op://Other/Item/value && printf ok && exit 23']
 const outer = ['tier-two','--reason','Verify access','--','op']
+const strict = ['tier-two','--reason','Verify access','--require-home-assistant','--','op']
 const messages = new Map()
 async function exercise(args, code = 1, called = false, accepted = true) {
   questions = []
@@ -94,6 +107,62 @@ async function exercise(args, code = 1, called = false, accepted = true) {
   const key = JSON.stringify([env.SLOPMEISTER_SESSION_WORKSPACE,args])
   if (messages.has(key)) assert.equal(messages.get(key),question.message)
   messages.set(key,question.message)
+}
+
+// The updater tests start with signed files. Exercise the Mac approval boundary itself.
+async function trial() {
+  const revision = 'ab'.repeat(20)
+  const stage = home + '/stage'
+  const key = home + '/crates/slop-setup/src/update'
+  mkdirSync(key, {recursive:true})
+  mkdirSync(stage)
+  const targets = ['aarch64-apple-darwin', 'x86_64-unknown-linux-gnu']
+  for (const target of targets) writeFileSync(stage+'/slop-'+target, target)
+  const sign = process.cwd()+'/.github/scripts/sign.sh'
+  writeFileSync(home+'/bin/git', '#!/bin/sh\necho "'+revision+'\trefs/heads/main"\n',{mode:0o700})
+  await run('ssh-keygen',['-q','-t','ed25519','-N','','-f',home+'/disposable'],{env})
+  copyFileSync(home+'/disposable.pub',key+'/release.pub')
+  const attempt = async (sha, decision, accepted, status) => {
+    questions = []
+    verdict = decision
+    receipt = accepted
+    rmSync(home+'/call',{force:true})
+    const result = await run('/bin/bash',[sign,'trial',sha,stage],{env,cwd:home,timeout:15000}).catch(e=>e)
+    assert.ok(!(result.stdout+result.stderr).includes('PRIVATE KEY'))
+    assert.equal(result.code ?? 0,status)
+    assert.equal(existsSync(home+'/call'),status === 0 || decision === 'changed')
+    const asked = sha === revision && decision !== 'offline'
+    if (decision === 'offline') assert.match(result.stderr,/Home Assistant is required but unreachable/)
+    if (decision === 'changed') assert.ok(result.stdout.includes('FAILED'))
+    assert.equal(questions.length,asked ? 1 : 0)
+    for (const target of targets) {
+      assert.equal(existsSync(stage+'/slop-'+target+'.sig'),status === 0)
+      if (!asked) continue
+      const digest = createHash('sha256').update(target).digest('hex')
+      assert.ok(result.stdout.includes(digest))
+      assert.ok(questions[0].message.split('\n')[0].includes(revision))
+      assert.ok(questions[0].message.includes(target) && questions[0].message.includes(digest))
+    }
+  }
+  // Stock macOS Bash does not reliably exit on a failed [[ ... ]] under set -e.
+  for (const [mode,markers] of [['release',env],['trial',{HOME:home,PATH:env.PATH,ORCA_TERMINAL_HANDLE:'bot'}]]) {
+    rmSync(home+'/call',{force:true})
+    const refusal = await run('/bin/bash',[sign,mode,revision,stage],{env:markers,cwd:home,timeout:5000}).catch(e=>e)
+    assert.equal(refusal.code,1)
+    assert.equal(existsSync(home+'/call'),false)
+    assert.ok(!existsSync(stage+'/signing.env'))
+  }
+  await attempt('cd'.repeat(20),'approved',true,1)
+  await attempt(revision,'denied',true,1)
+  await attempt(revision,'approved','lost',1)
+  await attempt(revision,'lost',true,1)
+  await attempt(revision,'changed',true,1)
+  writeFileSync(stage+'/slop-'+targets[0],targets[0])
+  await attempt(revision,'approved',true,0)
+  for (const target of targets) rmSync(stage+'/slop-'+target+'.sig')
+  await new Promise(resolve => server.close(resolve))
+  await attempt(revision,'offline',true,1)
+  rmSync(home+'/disposable')
 }
 
 try {
@@ -134,11 +203,15 @@ try {
   await exercise([...outer,...request])
   await exercise([...outer,...request],1,false,false)
   await exercise([...outer,...request],1,false,'lost')
+  await exercise([...strict,...request],23,true)
+  await exercise([...strict,...request])
+  await exercise([...strict,...request],1,false,'lost')
   for (const key of ['OP_SESSION','OP_SESSION_demo','OP_BIOMETRIC_UNLOCK_ENABLED']) {
     writeFileSync(home+'/bad',key+'=inert\n')
     await exercise(['run','--env-file=bad','--','true'])
   }
-  await new Promise(resolve => server.close(resolve))
+  if (process.platform === 'darwin') await trial()
+  else await new Promise(resolve => server.close(resolve))
   writeFileSync(home+'/offline','')
   Object.assign(env,{OP_SERVICE_ACCOUNT_TOKEN:'inert', OP_SESSION:'inert', OP_SESSION_demo:'inert', OP_BIOMETRIC_UNLOCK_ENABLED:'false'})
   const offline = async (args, code, called) => {
@@ -153,11 +226,14 @@ try {
   await offline([...outer,...request],1,false)
   identity('confirmed')
   await offline(request,1,false)
+  await offline([...strict,...request],1,false)
+  await offline([...strict,'run','--env-file=one','--','true'],1,false)
   await offline([...outer,'run','--env-file=two','--','blocked'],1,false)
   await offline([...outer,...request],23,true)
   await offline([...outer,'metadata','--vault','First','--search','entry'],0,true)
   delete env.SLOPMEISTER_SESSION_WORKSPACE
   env.SLOPMEISTER_PHONE_SESSION = '1'
+  await offline([...strict,...request],1,false)
   await offline([...outer,...request],1,false)
   writeFileSync(home+'/.config/slop/config.toml','[features]\nonepassword=true\nhome_assistant=false\n')
   await offline([...outer,...request],78,false)
