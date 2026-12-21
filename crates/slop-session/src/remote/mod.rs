@@ -369,8 +369,8 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
     }
     let _guard =
         crate::node::guard(&options.plot, options.get("managed-by")).map_err(|e| (1, e))?;
-    let binary = options.flags.remove("remote-binary");
-    let binary = binary
+    let remote_binary = options.flags.remove("remote-binary");
+    let binary = remote_binary
         .as_ref()
         .map_or(".local/bin/slop", |paths| paths[0].as_str());
     let home = std::env::var_os("HOME").ok_or((1, "missing HOME".into()))?;
@@ -388,7 +388,23 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
         Operation::Launch
     };
     let frame = json!({"host":host,"options":options,"input":input,"manager":manager});
-    let result = exchange(&mut peer, op, frame, !options.has("preflight")).map_err(|e| (1, e))?;
+    let result = exchange(&mut peer, op, frame, !options.has("preflight")).map_err(|e| {
+        if e.starts_with(PARTIAL)
+            && let Some((body, phase)) = crate::clients::strip_retry_marker(&e)
+        {
+            let clean = body.split("; retry:").next().unwrap_or(body);
+            let retry = crate::clients::retry_command(
+                &options,
+                None,
+                phase,
+                Some(&host),
+                remote_binary.as_ref().map(|paths| paths[0].as_str()),
+                clean.contains("issue.json"),
+            );
+            return (1, format!("{clean}; retry: {retry}"));
+        }
+        (1, e)
+    })?;
     if !options.has("preflight") && !options.has("reload") {
         let path = result["workspace"]
             .as_str()
@@ -410,7 +426,20 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
                     .as_str()
                     .ok_or((1, "missing remote session".into()))?,
             )
-            .map_err(|e| (1, format!("worker launched, watch failed: {e}")))?;
+            .map_err(|e| {
+                let retry = crate::clients::retry_command(
+                    &options,
+                    None,
+                    crate::clients::RetryPhase::Confirm,
+                    Some(&host),
+                    remote_binary.as_ref().map(|paths| paths[0].as_str()),
+                    false,
+                );
+                (
+                    1,
+                    format!("worker launched, watch failed: {e}; retry: {retry}"),
+                )
+            })?;
         }
     }
     Ok((0, result))

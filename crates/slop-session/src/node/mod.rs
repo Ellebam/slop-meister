@@ -33,7 +33,15 @@ use slop_core::api::{
     release::Digest,
     state,
 };
-use std::{collections::BTreeMap, io, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+const ROSTER_WAIT: Duration = Duration::from_secs(5);
+const ROSTER_POLL: Duration = Duration::from_millis(50);
 pub(crate) use transfer::retired;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -233,6 +241,30 @@ fn lock(root: &std::path::Path) -> Result<Lock, String> {
     crate::launch::pin::ensure(root)?;
     Lock::acquire(&root.join("roster.lock")).map_err(|_| "owner roster busy or unsafe".into())
 }
+fn lock_shared_within(root: &std::path::Path, wait: Duration) -> Result<Lock, String> {
+    crate::launch::pin::ensure(root)?;
+    let path = root.join("roster.lock");
+    let deadline = Instant::now() + wait;
+    loop {
+        match Lock::acquire_shared(&path) {
+            Ok(guard) => return Ok(guard),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err("owner roster busy or unsafe".into());
+                }
+                let sleep = ROSTER_POLL.min(deadline.saturating_duration_since(now));
+                if !sleep.is_zero() {
+                    std::thread::sleep(sleep);
+                }
+            }
+            Err(_) => return Err("owner roster busy or unsafe".into()),
+        }
+    }
+}
+pub(crate) fn lock_shared() -> Result<Lock, String> {
+    lock_shared_within(&workspace::home()?.state(), ROSTER_WAIT)
+}
 fn read(root: &std::path::Path) -> Result<Roster, String> {
     let file = root.join("roster.json");
     match state::load(&file) {
@@ -248,8 +280,7 @@ fn write(root: &std::path::Path, r: &Roster) -> Result<(), String> {
 }
 
 pub(crate) fn guard(plot: &str, manager: Option<&str>) -> Result<Lock, String> {
-    let root = workspace::home()?.state();
-    let guard = lock(&root)?;
+    let guard = lock_shared()?;
     check(plot, manager)?;
     Ok(guard)
 }
