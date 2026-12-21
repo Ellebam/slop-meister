@@ -1,6 +1,6 @@
 {
   "name": "slop-meister-host-tests",
   "private": true,
-  "scripts": { "test": "cd .. && node --test --test-concurrency=4 host/ikarus/*.test.mjs" },
+  "scripts": { "test": "cd .. && node --test --test-concurrency=4 --test-timeout=360000 --test-force-exit host/ikarus/*.test.mjs" },
   "devDependencies": { "@playwright/test": "1.63.0" }
 }
