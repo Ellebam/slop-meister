@@ -237,6 +237,7 @@ fn opencode_session_isolation() {
 
 #[test]
 fn agy_binding_keeps_full_workspace_path() {
+    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let db = dir
         .path()
@@ -255,4 +256,53 @@ fn agy_binding_keeps_full_workspace_path() {
     let entries = crate::reader::agy_bindings(&db).unwrap();
     assert_eq!(entries[0].id, id);
     assert_eq!(entries[0].workspaces, ["/one/a b", "/two/a b"]);
+    let root = db.parent().unwrap();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        UPDATE conversation_summaries SET workspace_uris='[\"file:///live\"]'",
+        )
+        .unwrap();
+    let wal = db.with_extension("db-wal");
+    let shm = db.with_extension("db-shm");
+    assert!(wal.metadata().unwrap().len() > 32);
+    let check = || {
+        let rows = crate::reader::agy_bindings(&db).unwrap();
+        assert_eq!(rows[0].workspaces, ["/live"]);
+        assert_eq!(db.metadata().unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o755);
+    };
+    check();
+    assert!(wal.exists() && shm.exists());
+    drop(writer);
+    assert!(!wal.exists() && !shm.exists());
+    check();
+    assert!(!wal.exists() && !shm.exists());
+    // The shared SQLite opener must still refuse this store.
+    assert!(crate::reader::sqlite::database(&db).is_none());
+    let refused = || assert!(crate::reader::agy_bindings(&db).is_err());
+    for (path, mode) in [(root, 0o755), (db.as_path(), 0o644)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o020)).unwrap();
+        refused();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let journal = db.with_extension("db-journal");
+    fs::write(&journal, []).unwrap();
+    refused();
+    fs::remove_file(journal).unwrap();
+    for path in [&wal, &shm] {
+        std::os::unix::fs::symlink(&db, path).unwrap();
+        refused();
+        fs::remove_file(path).unwrap();
+    }
+    let file = fs::File::create(&wal).unwrap();
+    fs::set_permissions(&wal, fs::Permissions::from_mode(0o664)).unwrap();
+    refused();
+    fs::set_permissions(&wal, fs::Permissions::from_mode(0o644)).unwrap();
+    file.set_len(64 * 1024 * 1024).unwrap();
+    refused();
+    file.set_len(0).unwrap();
+    check();
 }

@@ -12,9 +12,20 @@ const MAX_CONVERSATIONS: usize = 50;
 const MAX_DEPTH: usize = 4;
 const MAX_PATH: usize = 4096;
 
+pub(super) fn sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+pub(super) struct Source {
+    file: [u64; 2],
+    pub shared_wal: bool,
+}
+
 // SQLite reopens paths itself. Keep writers outside the owner's trust boundary
 // out of the parent directory and never follow a journal or shared-memory link.
-pub(super) fn database(path: &Path) -> Option<(Connection, [u64; 2])> {
+pub(super) fn source(path: &Path) -> Option<Source> {
     let file = regular(path).ok()?;
     let meta = file.metadata().ok()?;
     let dir = path.parent()?.metadata().ok()?;
@@ -25,17 +36,24 @@ pub(super) fn database(path: &Path) -> Option<(Connection, [u64; 2])> {
     // read-only connection. Never change the process umask in a library.
     let mut version = [0; 2];
     file.read_exact_at(&mut version, 18).ok()?;
-    if version.contains(&2) && meta.mode() & 0o077 != 0 && dir.mode() & 0o077 != 0 {
-        return None;
-    }
+    let shared_wal = version.contains(&2) && meta.mode() & 0o077 != 0 && dir.mode() & 0o077 != 0;
     for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sibling = path.as_os_str().to_owned();
-        sibling.push(suffix);
-        match fs::symlink_metadata(&sibling) {
+        match fs::symlink_metadata(sidecar(path, suffix)) {
             Ok(m) if m.is_file() && m.uid() == meta.uid() && m.mode() & 0o022 == 0 => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             _ => return None,
         }
+    }
+    Some(Source {
+        file: [meta.dev(), meta.ino()],
+        shared_wal,
+    })
+}
+
+pub(super) fn database(path: &Path) -> Option<(Connection, [u64; 2])> {
+    let source = source(path)?;
+    if source.shared_wal {
+        return None;
     }
     let mut db = Connection::open_with_flags(
         path,
@@ -66,7 +84,7 @@ pub(super) fn database(path: &Path) -> Option<(Connection, [u64; 2])> {
     .ok()?;
     db.execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY; BEGIN")
         .ok()?;
-    Some((db, [meta.dev(), meta.ino()]))
+    Some((db, source.file))
 }
 
 #[derive(Default, Serialize, Deserialize)]

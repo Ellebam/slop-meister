@@ -15,6 +15,4 @@ time = { workspace = true, features = ["parsing"] }
 regex.workspace = true
 shlex = "=2.0.1"
 rusqlite = { workspace = true, features = ["hooks", "limits"] }
-
-[dev-dependencies]
 tempfile.workspace = true
