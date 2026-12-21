@@ -951,6 +951,26 @@ fn agy_drops_plot_service_actions() {
     );
     assert!(plain["result"].get("notice").is_none(), "{plain}");
 
+    // Malformed plot service_actions fails closed before workspace creation.
+    let overlay = t.home.join(".config/slop/overlay");
+    put(
+        overlay.join("plots/slopmeister/plot.toml"),
+        PLOT.replace("shipping = \"allow\"", "shipping = \"deny\"")
+            .replace(
+                "[target]\n",
+                "[target]\nservice_actions = [\"asc-read\", 1]\n",
+            ),
+    );
+    let malformed = t.launch(&["--tool", "agy", "--model", "fixture/model", "--preflight"]);
+    assert!(
+        malformed["ok"] == false
+            && malformed["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("service_actions")),
+        "{malformed}"
+    );
+    assert!(!t.ws.exists());
+
     setup_service_action_plot(&t);
     let op_calls = t.root.join("op-calls");
     let op_stub = format!(
@@ -1049,7 +1069,7 @@ fn agy_drops_plot_service_actions() {
         &["workspace", "check", "--verify-only", path(&t.ws)],
     );
 
-    // Redispatch preflight without --tool restores agy and keeps reporting dropped actions.
+    // Redispatch preflight and confirmed redispatch without --tool restore agy and report dropped actions.
     let redispatch = t.launch(&["--redispatch", "--preflight"]);
     assert_eq!(redispatch["ok"], true, "{redispatch}");
     assert_eq!(
@@ -1061,6 +1081,24 @@ fn agy_drops_plot_service_actions() {
             .as_str()
             .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
         "{redispatch}"
+    );
+    fs::remove_file(
+        t.home
+            .join(".gemini/antigravity-cli/conversation_summaries.db"),
+    )
+    .unwrap();
+    let redispatched = t.launch(&["--redispatch"]);
+    assert_eq!(redispatched["ok"], true, "{redispatched}");
+    assert_eq!(redispatched["result"]["confirmed"], true);
+    assert_eq!(
+        redispatched["result"]["service_actions_dropped"],
+        json!(["asc-read"])
+    );
+    assert!(
+        redispatched["result"]["notice"]
+            .as_str()
+            .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
+        "{redispatched}"
     );
 
     // Companion repository add succeeds with empty companion service_actions and no action configs.
