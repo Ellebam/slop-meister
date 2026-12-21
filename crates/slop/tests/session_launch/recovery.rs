@@ -2159,4 +2159,165 @@ fn removed_release_during_launch_rolls_back_only_created_workspace() {
         fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
         "existing-user-file\n"
     );
+
+    // 4. Fresh `--directory` launch hitting removed release before `Pin::record`:
+    // (a) rolls back the freshly created folder, prints "unused workspace was removed, repeat the
+    // launch" (no raw deletion commands), and repeating the exact launch succeeds;
+    // (b) control: when the folder at that path was replaced with a different inode before
+    // rollback, fails with "workspace replaced" and deletes nothing.
+    use std::time::{Duration, Instant};
+    let fresh_name = "slopmeister-dir-fresh-rb";
+    let mut f = World::new(fresh_name);
+    f.env.insert("TEST_TOOL", "codex".into());
+    f.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let fresh_ws = f.root.join("sessions").join(fresh_name);
+    f.ws = fresh_ws.clone();
+    f.env.insert("TEST_WS", path(&fresh_ws).to_owned());
+    let f_releases = f.home.join(".local/share/slop/releases");
+    let f_current = f.home.join(".local/share/slop/current");
+    let f_r1 = fs::read_link(&f_current)
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let f_r2 = release(
+        &f.home,
+        b"#!/bin/sh\n# fresh-dir-r2\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let f_state_dir = f.home.join(".local/state/slop");
+    private_dir(&f_state_dir);
+    let idx_lock = slop_core::api::lock::Lock::acquire(&f_state_dir.join("launch-index.lock"))
+        .expect("acquire launch-index.lock");
+    let mut child = Command::new(SLOP)
+        .current_dir(&f.home)
+        .env_clear()
+        .envs(&f.env)
+        .args([
+            "--json",
+            "launch",
+            "slopmeister",
+            fresh_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(f.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fresh_ws.join(".slopmeister-config/state.json").is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "fresh directory launch never wrote state.json"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    fs::remove_dir_all(f_releases.join(&f_r1)).unwrap();
+    fs::remove_file(&f_current).unwrap();
+    std::os::unix::fs::symlink(format!("releases/{f_r2}"), &f_current).unwrap();
+    drop(idx_lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let fresh_fail: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let fresh_err = fresh_fail["error"].as_str().unwrap();
+    assert!(
+        fresh_err.contains("selected release was removed during launch")
+            && fresh_err.contains("unused workspace was removed, repeat the launch")
+            && !fresh_err.contains("rm -rf")
+            && !fresh_err.contains("--force")
+            && !fresh_err.contains("branch -D"),
+        "{fresh_err}"
+    );
+    assert!(!fresh_ws.exists(), "fresh directory should be rolled back");
+    let fresh_repeat = f.reply(
+        &f.home,
+        &[
+            "launch",
+            "slopmeister",
+            fresh_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    assert_eq!(fresh_repeat["ok"], true, "{fresh_repeat}");
+    assert_eq!(
+        read(fresh_ws.join(".slopmeister-config/state.json"))["release"],
+        f_r2
+    );
+
+    // Control (b): folder replaced between creation and rollback -> "workspace replaced",
+    // nothing in the replacement folder is deleted.
+    let rep_name = "slopmeister-dir-replaced";
+    let rep_ws = f.root.join("sessions").join(rep_name);
+    let idx_lock = slop_core::api::lock::Lock::acquire(&f_state_dir.join("launch-index.lock"))
+        .expect("acquire launch-index.lock");
+    let mut child = Command::new(SLOP)
+        .current_dir(&f.home)
+        .env_clear()
+        .envs(&f.env)
+        .args([
+            "--json",
+            "launch",
+            "slopmeister",
+            rep_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(f.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rep_ws.join(".slopmeister-config/state.json").is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "replaced directory launch never wrote state.json"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let moved_aside = f.root.join("sessions/moved-aside-dir");
+    fs::rename(&rep_ws, &moved_aside).unwrap();
+    private_dir(&rep_ws);
+    put(rep_ws.join("sentinel.txt"), "do-not-delete\n");
+    fs::remove_dir_all(f_releases.join(&f_r2)).unwrap();
+    drop(idx_lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let rep_fail: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rep_err = rep_fail["error"].as_str().unwrap();
+    assert!(
+        rep_err.contains("selected release was removed during launch")
+            && rep_err.contains("workspace replaced"),
+        "{rep_err}"
+    );
+    assert_eq!(
+        fs::read_to_string(rep_ws.join("sentinel.txt")).unwrap(),
+        "do-not-delete\n"
+    );
 }

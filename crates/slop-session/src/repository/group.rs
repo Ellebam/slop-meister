@@ -13,7 +13,6 @@ use slop_core::api::{lock::Lock, state};
 use slop_spine::profile::Resolved;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -346,10 +345,6 @@ impl Delivery<'_> {
         )?;
         pin::ensure(&ws.join(STORAGE))?;
         super::checkout_worktree(&member.repo, path, &task, &member.roots)?;
-        let created_meta = path
-            .symlink_metadata()
-            .map_err(|_| "missing created companion")?;
-        let created_id = (created_meta.dev(), created_meta.ino());
         let dir = workspace::location(path)?;
         pin::ensure(&dir)?;
         pin::ensure(&path.join(".slopmeister-tmp"))?;
@@ -362,18 +357,7 @@ impl Delivery<'_> {
         )?;
         child["spine_digest"] = slop_spine::lock::pin(&dir, self.settings)?.into();
         state::save(&dir.join("state.json"), &child).map_err(|_| "cannot persist companion")?;
-        if let Err(err) = self.pin.record(path) {
-            return Err(
-                match workspace::rollback_worktree(&member.repo, path, &task, created_id) {
-                    Ok(()) => {
-                        format!("{err}; unused companion workspace was removed, repeat the launch")
-                    }
-                    Err(cleanup_err) => format!(
-                        "{err}; automatic cleanup failed ({cleanup_err}), inspect the workspace before retrying"
-                    ),
-                },
-            );
-        }
+        self.pin.record(path)?;
         workspace::verify(path)?;
         rows.push(record(path, &child)?);
         s["repositories"] = json!(rows);
