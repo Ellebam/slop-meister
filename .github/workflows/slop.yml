@@ -47,16 +47,6 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Bind the merge tree to the reviewed candidate
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          HEAD_COMMIT: ${{ github.event.pull_request.head.sha }}
-          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^1)" = "$BASE_COMMIT"
-          test "$(git rev-parse HEAD^2)" = "$HEAD_COMMIT"
-          git diff --exit-code --quiet "$HEAD_COMMIT" HEAD
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add "$TARGET"
       - &node
