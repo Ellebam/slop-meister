@@ -144,15 +144,44 @@ fn checkout_worktree(repo: &Path, ws: &Path, name: &str, roots: &[String]) -> Re
     registered(repo, ws, name)
 }
 
+pub(crate) fn sanitize(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            // Control characters drive the terminal, and these format characters reorder or hide text.
+            '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}' => c.escape_debug().to_string(),
+            _ if c.is_control() => c.escape_debug().to_string(),
+            _ => c.to_string(),
+        })
+        .collect()
+}
+
 pub fn registered(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     if git(repo, &common)? != git(ws, &common)?
-        || git(ws, &["symbolic-ref", "HEAD"])? != format!("refs/heads/{name}")
         || !git(repo, &["worktree", "list", "--porcelain", "-z"])?
             .split('\0')
             .any(|v| v == format!("worktree {}", ws.display()))
     {
         return Err("foreign workspace or branch".into());
+    }
+    let current = git(ws, &["branch", "--show-current"])?;
+    if current != name {
+        let safe_ws = crate::clients::quote(&sanitize(&ws.to_string_lossy()));
+        let safe_name = sanitize(name);
+        return Err(if current.is_empty() {
+            format!(
+                "workspace HEAD is detached; expected branch {safe_name}. Return to it with: git -C {safe_ws} switch {safe_name}"
+            )
+        } else {
+            let safe_current = sanitize(&current);
+            format!(
+                "workspace is on branch {safe_current}; expected branch {safe_name}. Return to it with: git -C {safe_ws} switch {safe_name}"
+            )
+        });
     }
     Ok(())
 }
