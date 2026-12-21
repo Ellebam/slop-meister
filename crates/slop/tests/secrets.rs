@@ -919,3 +919,399 @@ fn post_approval_record_removal_fails_immediately_without_waiting() {
         "post-approval removal must not wait 5s, took {elapsed:?}"
     );
 }
+
+#[test]
+fn agy_native_write_server_binds_pipe_and_refuses_wrong_records() {
+    use slop_core::api::{hex, release::Digest};
+    use slop_testkit::api::Sandbox;
+    use std::{os::unix::fs::PermissionsExt, path::Path};
+
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
+    let home = sandbox.home().canonicalize().unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = home.join(".slopmeister/sessions/demo-agy-write");
+    for dir in [
+        home.join(".config/slop"),
+        home.join(".config/slopmeister/op"),
+        home.join(".local/state/slop/launch"),
+        ws.join(".slopmeister-config"),
+        ws.join(".agents/service-actions/agy/jira-write"),
+        ws.join(".agents/plugins/slop-service-actions"),
+    ] {
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let slop = binary::slop(&sandbox).canonicalize().unwrap();
+
+    // Compile a minimal native driver so argv matches real `agy` flags cleanly (no `-c` or script path).
+    let driver_src = home.join("agy_driver.rs");
+    let driver_bin = home.join("agy_driver");
+    fs::write(
+        &driver_src,
+        r##"
+use std::{env, fs, io::{BufRead, BufReader, Write}, os::unix::fs::PermissionsExt, process::{Command, Stdio}, thread, time::Duration};
+fn main() {
+    let mode = env::var("TEST_MODE").unwrap();
+    let slop = env::var("TEST_SLOP").unwrap();
+    let rec_path = env::var("TEST_RECORD").unwrap();
+    let confirmed = env::var("TEST_CONFIRMED").unwrap();
+    let mut child = Command::new(&slop)
+        .args(["action", "jira-write", "--native"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    if mode == "fail_startup" {
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        println!("{{\"rc\":{},\"stderr\":{:?}}}", out.status.code().unwrap_or(-1), err.trim());
+        return;
+    }
+    let mut send = |msg: &str| -> String {
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        line.trim().to_owned()
+    };
+    let disc = send(r#"{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}"#);
+    let init = send(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#);
+    let listed = send(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#);
+    let bg = if mode == "delayed_confirm" {
+        Some(thread::spawn(move || {
+            thread::sleep(Duration::from_millis(250));
+            let tmp = format!("{rec_path}.tmp");
+            fs::write(&tmp, &confirmed).unwrap();
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).unwrap();
+            fs::rename(&tmp, &rec_path).unwrap();
+        }))
+    } else {
+        None
+    };
+    let call = send(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"run","arguments":{"reason":"Verify agy native wait","args":["--comment","DEMO-1","--body","hi","--if-updated","2026-01-01T00:00:00.000+0000"]}}}"#);
+    if let Some(t) = bg { t.join().unwrap(); }
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    println!("{{\"disc\":{disc},\"init\":{init},\"listed\":{listed},\"call\":{call},\"rc\":{},\"stderr\":{:?}}}", out.status.code().unwrap_or(-1), err.trim());
+}
+"##,
+    )
+    .unwrap();
+    let compiled = Command::new("rustc")
+        .args(["-O", "-o"])
+        .arg(&driver_bin)
+        .arg(&driver_src)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "rustc driver failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let driver_real = driver_bin.canonicalize().unwrap();
+
+    // Starter wrapper that execs the real driver binary (regression test for real process path binding).
+    let starter = home.join("agy_starter");
+    fs::write(
+        &starter,
+        format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", driver_real.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&starter, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let put = |path: std::path::PathBuf, text: &str, mode: u32| {
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    put(
+        home.join(".config/slop/config.toml"),
+        "[features]\nonepassword=true\nservice_actions=true\nhome_assistant=false\n",
+        0o600,
+    );
+    let write_rel = ".agents/service-actions/agy/jira-write/config.json";
+    let settings_rel = ".agents/agy-settings.json";
+    let plugin_rel = ".agents/plugins/slop-service-actions/plugin.json";
+    let mcp_rel = ".agents/plugins/slop-service-actions/mcp_config.json";
+    let settings_json = serde_json::json!({
+        "useG1Credits": false,
+        "toolPermission": "always-proceed",
+        "enableTerminalSandbox": false,
+        "trustedWorkspaces": [ws],
+    })
+    .to_string();
+    let plugin_json = serde_json::json!({"name": "slop-service-actions"}).to_string();
+    let mcp_json = serde_json::json!({
+        "mcpServers": {
+            "jira_write": {
+                "command": slop,
+                "args": ["action", "jira-write", "--native"]
+            }
+        }
+    })
+    .to_string();
+    let release = Digest::of(&slop).unwrap();
+
+    let stage_state = |cli_path: &Path, mcp_override: Option<&str>| {
+        let write_cfg = serde_json::json!({
+            "action": "jira-write",
+            "plot": "demo",
+            "account_id": "a".repeat(26),
+            "vault_id": "b".repeat(26),
+            "vault_name": "Demo",
+            "origin": "https://example.invalid",
+            "expected_user": "writer",
+            "pat_ref": "op://Demo/Jira/pat",
+            "token_file": "/unused",
+            "native": {
+                "tool": "agy",
+                "workspace": ws,
+                "why": "Write Jira updates after approval",
+                "cli": cli_path,
+            }
+        })
+        .to_string();
+        for (rel, body) in [
+            (write_rel, write_cfg.as_str()),
+            (settings_rel, settings_json.as_str()),
+            (plugin_rel, plugin_json.as_str()),
+            (mcp_rel, mcp_override.unwrap_or(mcp_json.as_str())),
+        ] {
+            let p = ws.join(rel);
+            if p.exists() {
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            put(p, body, 0o400);
+        }
+        let state = serde_json::json!({
+            "version": 3,
+            "worktree": ws,
+            "task": "demo-agy-write",
+            "plot": "demo",
+            "tool": "agy",
+            "run": "worker",
+            "release": release.as_str(),
+            "service_actions": ["jira-write"],
+            "files": {
+                write_rel: [hex::sha256(write_cfg.as_bytes()), 0o400],
+                settings_rel: [hex::sha256(settings_json.as_bytes()), 0o400],
+                plugin_rel: [hex::sha256(plugin_json.as_bytes()), 0o400],
+                mcp_rel: [hex::sha256(mcp_json.as_bytes()), 0o400],
+            }
+        });
+        put(
+            ws.join(".slopmeister-config/state.json"),
+            &state.to_string(),
+            0o600,
+        );
+    };
+    stage_state(&driver_real, None);
+
+    let record_path = home.join(".local/state/slop/launch").join(format!(
+        "{}.json",
+        hex::sha256(ws.as_os_str().as_encoded_bytes())
+    ));
+    let confirmed_json = serde_json::json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": ws,
+        "task": "demo-agy-write",
+        "tool": "agy",
+        "session_id": "00000000-0000-4000-8000-000000000002"
+    })
+    .to_string();
+
+    let settings_file = ws.join(settings_rel);
+    let settings_s = settings_file.to_str().unwrap();
+    let pinned_flags = [
+        "--no-server",
+        "--settings",
+        settings_s,
+        "--model",
+        "gemini-4-neon-high",
+        "-i",
+        "Mode: spine",
+    ];
+
+    let run_with = |program: &Path, mode: &str, flags: &[&str]| -> serde_json::Value {
+        let out = Command::new(program)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("SLOPMEISTER_SESSION_WORKSPACE", &ws)
+            .env("TEST_MODE", mode)
+            .env("TEST_SLOP", &slop)
+            .env("TEST_RECORD", &record_path)
+            .env("TEST_CONFIRMED", &confirmed_json)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "driver {mode} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    // 1. Delayed confirmation over POSIX pipe reaches HA check (proving identity, pinning, and HA gate).
+    let res = run_with(&driver_real, "delayed_confirm", &pinned_flags);
+    assert_eq!(res["rc"], 0, "{res}");
+    assert_eq!(res["disc"]["error"]["code"], -32601, "{res}");
+    assert_eq!(res["init"]["result"]["serverInfo"]["name"], "jira-write");
+    assert_eq!(res["listed"]["result"]["tools"][0]["name"], "run");
+    let call_text = res["call"]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        call_text.contains("home_assistant is disabled"),
+        "expected identity pass before HA check, got {call_text}"
+    );
+
+    // 2. Starter wrapper executing the real driver succeeds when cli binds to real path, refuses when cli binds to starter path.
+    let via_starter_ok = run_with(&starter, "immediate", &pinned_flags);
+    assert_eq!(via_starter_ok["rc"], 0, "{via_starter_ok}");
+    assert!(
+        via_starter_ok["call"]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("home_assistant is disabled"),
+        "{via_starter_ok}"
+    );
+    stage_state(&starter, None);
+    let via_starter_bad = run_with(&starter, "fail_startup", &pinned_flags);
+    assert_eq!(via_starter_bad["rc"], 1, "{via_starter_bad}");
+    assert!(
+        via_starter_bad["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("NATIVE_APPROVAL_REQUIRED"),
+        "{via_starter_bad}"
+    );
+    stage_state(&driver_real, None);
+
+    // 3. Wrong workspace record refuses at startup.
+    let other_ws = home.join(".slopmeister/sessions/other-agy");
+    fs::create_dir(&other_ws).unwrap();
+    put(
+        record_path.clone(),
+        &serde_json::json!({
+            "version": 1,
+            "state": "confirmed",
+            "workspace": other_ws,
+            "task": "other-agy",
+            "tool": "agy",
+            "session_id": "00000000-0000-4000-8000-000000000002"
+        })
+        .to_string(),
+        0o600,
+    );
+    let foreign = run_with(&driver_real, "fail_startup", &pinned_flags);
+    assert_eq!(foreign["rc"], 1, "{foreign}");
+    assert!(
+        foreign["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("record for another workspace"),
+        "{foreign}"
+    );
+
+    // 4. Wrong tool and unknown state refuse at startup.
+    for bad_record in [
+        serde_json::json!({
+            "version": 1,
+            "state": "confirmed",
+            "workspace": ws,
+            "task": "demo-agy-write",
+            "tool": "claude",
+            "session_id": "00000000-0000-4000-8000-000000000002"
+        }),
+        serde_json::json!({
+            "version": 1,
+            "state": "revoked",
+            "workspace": ws,
+            "task": "demo-agy-write",
+            "tool": "agy",
+            "session_id": "00000000-0000-4000-8000-000000000002"
+        }),
+    ] {
+        put(record_path.clone(), &bad_record.to_string(), 0o600);
+        let rejected = run_with(&driver_real, "fail_startup", &pinned_flags);
+        assert_eq!(rejected["rc"], 1, "{rejected}");
+        assert!(
+            rejected["stderr"]
+                .as_str()
+                .unwrap()
+                .contains("record invalid or for another session"),
+            "{rejected}"
+        );
+    }
+
+    // 5. Bad parent flags (missing --no-server, extra --add-dir) refuse at startup.
+    fs::remove_file(&record_path).unwrap();
+    for bad_flags in [
+        &["--settings", settings_s][..],
+        &["--no-server", "--settings", settings_s, "--add-dir", "/tmp"][..],
+    ] {
+        let bad = run_with(&driver_real, "fail_startup", bad_flags);
+        assert_eq!(bad["rc"], 1, "{bad}");
+        assert!(
+            bad["stderr"]
+                .as_str()
+                .unwrap()
+                .contains("NATIVE_APPROVAL_REQUIRED"),
+            "{bad}"
+        );
+    }
+
+    // 6. Tampered mcp_config.json refuses at startup.
+    stage_state(&driver_real, Some(&format!("{mcp_json} ")));
+    let tampered = run_with(&driver_real, "fail_startup", &pinned_flags);
+    assert_eq!(tampered["rc"], 1, "{tampered}");
+    assert!(
+        tampered["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("NATIVE_APPROVAL_REQUIRED"),
+        "{tampered}"
+    );
+    stage_state(&driver_real, None);
+
+    // 7. Pending record that never confirms and absent record both fail tools/call cleanly.
+    put(
+        record_path.clone(),
+        &serde_json::json!({
+            "version": 1,
+            "state": "pending",
+            "workspace": ws,
+            "task": "demo-agy-write",
+            "tool": "agy",
+            "session_id": "00000000-0000-4000-8000-000000000002"
+        })
+        .to_string(),
+        0o600,
+    );
+    let pending = run_with(&driver_real, "never_confirmed", &pinned_flags);
+    assert_eq!(pending["rc"], 0, "{pending}");
+    assert!(
+        pending["call"]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("record not confirmed"),
+        "{pending}"
+    );
+    fs::remove_file(&record_path).unwrap();
+    let absent = run_with(&driver_real, "never_confirmed", &pinned_flags);
+    assert_eq!(absent["rc"], 0, "{absent}");
+    assert!(
+        absent["call"]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("no record"),
+        "{absent}"
+    );
+}

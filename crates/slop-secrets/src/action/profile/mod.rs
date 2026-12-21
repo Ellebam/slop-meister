@@ -130,7 +130,7 @@ fn validate(data: &Value, action: &str) -> Result<()> {
         .map_err(|_| "CONFIG_INVALID: invalid server_ca")
 }
 
-fn state_file(ws: &Path) -> Result<PathBuf> {
+pub(super) fn state_file(ws: &Path) -> Result<PathBuf> {
     let dot = ws.join(".git");
     let root = match dot.symlink_metadata() {
         Ok(m) if m.is_dir() => dot.join("slopmeister-config"),
@@ -275,7 +275,7 @@ pub(crate) fn load_startup(action: &str) -> Result<(PathBuf, String, Value)> {
         .map_err(|_| "CONFIG_INVALID: session state.json is missing or invalid")?;
     let tool = state["tool"]
         .as_str()
-        .filter(|t| matches!(*t, "codex" | "claude"))
+        .filter(|t| matches!(*t, "codex" | "claude" | "agy"))
         .ok_or("CONFIG_INVALID: unsupported tool for worker action")?;
     let task = ws
         .file_name()
@@ -285,8 +285,40 @@ pub(crate) fn load_startup(action: &str) -> Result<(PathBuf, String, Value)> {
     Ok((ws, tool.to_owned(), data))
 }
 
+pub(super) fn action_config_rel(tool: &str, action: &str) -> Result<String> {
+    match tool {
+        "claude" | "codex" => Ok(format!(".{tool}/service-actions/{action}/config.json")),
+        "agy" => Ok(format!(".agents/service-actions/agy/{action}/config.json")),
+        _ => Err("CONFIG_INVALID: unsupported tool for worker action"),
+    }
+}
+
+pub(super) fn verified_file(ws: &Path, state: &Value, name: &str, mode: u32) -> Result<Vec<u8>> {
+    let path = ws.join(name);
+    let meta = path
+        .symlink_metadata()
+        .map_err(|_| "CONFIG_INVALID: worker action file is missing")?;
+    if path
+        .canonicalize()
+        .map_err(|_| "CONFIG_INVALID: worker action file is not canonical")?
+        != path
+        || meta.nlink() != 1
+        || meta.mode() & 0o7777 != mode
+        || !meta.is_file()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.len() > tier::LIMIT
+    {
+        return Err("CONFIG_INVALID: worker action file has unsafe permissions or metadata");
+    }
+    let bytes = fs::read(path).map_err(|_| "CONFIG_INVALID: worker action file is unreadable")?;
+    if state["files"][name] != serde_json::json!([hash(&bytes), mode]) {
+        return Err("CONFIG_INVALID: worker action file digest mismatch");
+    }
+    Ok(bytes)
+}
+
 fn worker_for(ws: &Path, task: &str, tool: &str, action: &str, reexec: bool) -> Result<Value> {
-    if !matches!(tool, "codex" | "claude") {
+    if !matches!(tool, "codex" | "claude" | "agy") {
         return Err("CONFIG_INVALID: unsupported tool for worker action");
     }
     let state: Value = state::load(&state_file(ws)?)
@@ -348,28 +380,8 @@ fn worker_with_state(
         }
         return Err("CONFIG_INVALID: launch release changed; relaunch with --redispatch --upgrade");
     }
-    let name = format!(".{tool}/service-actions/{action}/config.json");
-    let path = ws.join(&name);
-    let meta = path
-        .symlink_metadata()
-        .map_err(|_| "CONFIG_INVALID: worker action config.json is missing")?;
-    if path
-        .canonicalize()
-        .map_err(|_| "CONFIG_INVALID: worker action config.json is not canonical")?
-        != path
-        || meta.nlink() != 1
-        || meta.mode() & 0o7777 != 0o400
-        || !meta.is_file()
-        || meta.uid() != rustix::process::getuid().as_raw()
-        || meta.len() > tier::LIMIT
-    {
-        return Err("CONFIG_INVALID: worker action config.json has unsafe permissions or metadata");
-    }
-    let bytes =
-        fs::read(path).map_err(|_| "CONFIG_INVALID: worker action config.json is unreadable")?;
-    if state["files"][&name] != serde_json::json!([hash(&bytes), 0o400]) {
-        return Err("CONFIG_INVALID: worker action config.json digest mismatch");
-    }
+    let name = action_config_rel(tool, action)?;
+    let bytes = verified_file(ws, state, &name, 0o400)?;
     let data: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "CONFIG_INVALID: worker action config.json is invalid JSON")?;
     if data["plot"] != state["plot"] {

@@ -315,7 +315,32 @@ pub fn build(
         }
     }
     super::actions::apply(&mut files, &mut codex, s, binary, home, &source)?;
+    if s["tool"] == "agy" {
+        let (config, _) = crate::clients::policy::agy(&source, home, ws, s)?;
+        files.insert(
+            ".agents/agy-settings.json".into(),
+            (format!("{config}\n").into_bytes(), 0o400),
+        );
+    }
     add(&mut files, ".codex/config.toml", codex);
+    Ok(files)
+}
+
+pub(crate) fn agy_repin(
+    dist: &Path,
+    binary: &Path,
+    ws: &Path,
+    s: &Value,
+    home: &Path,
+) -> Result<Files, String> {
+    let source = rules(dist)?;
+    let mut files = Files::new();
+    super::actions::apply_agy(&mut files, s, binary, home, &source)?;
+    let (config, _) = crate::clients::policy::agy(&source, home, ws, s)?;
+    files.insert(
+        ".agents/agy-settings.json".into(),
+        (format!("{config}\n").into_bytes(), 0o400),
+    );
     Ok(files)
 }
 

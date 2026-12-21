@@ -230,7 +230,7 @@ pub(crate) fn binary(tool: &str, home: &Path) -> Option<std::path::PathBuf> {
 mod command;
 mod inbox;
 mod native;
-mod policy;
+pub(crate) mod policy;
 pub use inbox::bootstrap;
 mod trust;
 pub(crate) use command::script;
@@ -267,14 +267,18 @@ pub(crate) fn validate(
     if !matches!(tool, "opencode" | "agy") {
         return Ok(Policy::Native);
     }
-    if s["proof_owner"].is_object()
-        || s["service_actions"]
-            .as_array()
-            .is_none_or(|a| !a.is_empty())
-    {
-        return Err(format!(
-            "{tool} worker cannot use proof or native service actions"
-        ));
+    if s["proof_owner"].is_object() {
+        return Err(format!("{tool} worker cannot use proof sessions"));
+    }
+    let actions = s["service_actions"]
+        .as_array()
+        .filter(|a| a.iter().all(Value::is_string))
+        .ok_or_else(|| format!("{tool} worker has invalid service_actions"))?;
+    if tool == "opencode" && !actions.is_empty() {
+        return Err(
+            "opencode worker cannot use service actions yet (issue #286, docs/opencode.md: opencode uses a shared background server unless launched standalone)"
+                .into(),
+        );
     }
     if tool == "opencode" {
         provider::required(home)?;
@@ -354,38 +358,65 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn validate_keeps_agy_and_opencode_refusal_guards() {
+    fn validate_enforces_agy_and_opencode_service_action_and_proof_rules() {
         let missing = Path::new("/nonexistent");
         let check = |state: &serde_json::Value, expected: &str| {
             let err = match validate(missing, missing, state, None, missing, false) {
                 Ok(_) => panic!("expected refusal for {state}"),
                 Err(e) => e,
             };
-            assert_eq!(err, expected, "{state}");
+            assert!(
+                err.contains(expected),
+                "expected {expected:?} in {err:?} for {state}"
+            );
         };
         check(
             &json!({"tool":"agy","proof_owner":{"name":"owner"},"service_actions":[],"unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            "agy worker cannot use proof sessions",
         );
         check(
-            &json!({"tool":"agy","proof_owner":null,"service_actions":["asc-read"],"unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            &json!({"tool":"opencode","proof_owner":{"name":"owner"},"service_actions":[],"unattended":true}),
+            "opencode worker cannot use proof sessions",
         );
         check(
             &json!({"tool":"agy","proof_owner":null,"service_actions":null,"unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            "invalid service_actions",
         );
         check(
             &json!({"tool":"agy","proof_owner":null,"service_actions":"asc-read","unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            "invalid service_actions",
         );
         check(
-            &json!({"tool":"agy","proof_owner":null,"service_actions":[],"unattended":false}),
+            &json!({"tool":"agy","proof_owner":null,"service_actions":[1],"unattended":true}),
+            "invalid service_actions",
+        );
+        check(
+            &json!({"tool":"agy","proof_owner":null,"service_actions":["jira-read"],"unattended":false}),
             "agy worker cannot honor ask-first",
         );
         check(
-            &json!({"tool":"opencode","proof_owner":null,"service_actions":["asc-read"],"unattended":true}),
-            "opencode worker cannot use proof or native service actions",
+            &json!({"tool":"opencode","proof_owner":null,"service_actions":["jira-read"],"unattended":true}),
+            "issue #286",
+        );
+        check(
+            &json!({"tool":"opencode","proof_owner":null,"service_actions":["jira-write"],"unattended":true}),
+            "docs/opencode.md",
+        );
+        // agy with read and write service actions passes the action gate and proceeds to check_agy.
+        let agy_err = match validate(
+            missing,
+            missing,
+            &json!({"tool":"agy","proof_owner":null,"service_actions":["jira-read","jira-write"],"unattended":true}),
+            None,
+            missing,
+            false,
+        ) {
+            Ok(_) => panic!("expected missing home settings error"),
+            Err(e) => e,
+        };
+        assert!(
+            !agy_err.contains("service_actions") && !agy_err.contains("proof"),
+            "unexpected action refusal for agy: {agy_err}"
         );
     }
 }
