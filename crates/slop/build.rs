@@ -10,7 +10,7 @@ fn main() {
     println!("cargo::rerun-if-env-changed=SLOP_BUILD_COMMIT");
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=version.rs");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let root = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("../..")
         .canonicalize()
         .unwrap();

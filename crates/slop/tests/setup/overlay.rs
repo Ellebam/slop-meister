@@ -593,4 +593,9 @@ fn update_refreshes_manifestless_bot_skills_and_preserves_own_files() {
     assert_eq!(text(bot.join("skills/board/SKILL.md")), expected);
     assert_eq!(text(bot.join("NOTES.md")), "solo notes");
     assert_eq!(text(bot.join("skills/own/SKILL.md")), "solo own skill");
+
+    // Outside a checkout and without bots.toml, plain install --diff still refuses.
+    let empty = Setup::new();
+    empty.check(&["install", "--diff"], "no matching rendered files");
+    assert!(!empty.home.join(".local/share/slop/dist").exists());
 }

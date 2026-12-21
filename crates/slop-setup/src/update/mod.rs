@@ -311,10 +311,23 @@ fn shell_arg(path: &Path) -> String {
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'))
     {
-        text.into_owned()
-    } else {
-        format!("'{}'", text.replace('\'', "'\\''"))
+        return text.into_owned();
     }
+    if !text.chars().any(char::is_control) {
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+    let mut out = String::from("$'");
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            c if c.is_ascii_control() => out.push_str(&format!("\\x{:02x}", c as u8)),
+            c if c.is_control() => out.push_str(&c.escape_default().to_string()),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 fn short_reason(stderr: &[u8]) -> String {
@@ -625,4 +638,19 @@ fn local_compile_error_keeps_selected_binary() {
     );
     assert_eq!(release(&root, "current").unwrap(), Some(before));
     assert!(!root.join("previous").is_symlink());
+}
+
+#[test]
+fn shell_arg_escapes_control_characters() {
+    assert_eq!(
+        shell_arg(Path::new(".orca/bots/Example/skills")),
+        ".orca/bots/Example/skills"
+    );
+    assert_eq!(
+        shell_arg(Path::new(".orca/bots/Build | Manager/skills")),
+        "'.orca/bots/Build | Manager/skills'"
+    );
+    let escaped = shell_arg(Path::new(".orca/bots/Bad\x1b[31m'Name/skills"));
+    assert!(!escaped.chars().any(char::is_control), "{escaped:?}");
+    assert_eq!(escaped, "$'.orca/bots/Bad\\x1b[31m\\'Name/skills'");
 }

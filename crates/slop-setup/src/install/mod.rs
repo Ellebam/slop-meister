@@ -141,11 +141,15 @@ impl Distribution {
     }
 
     pub(crate) fn resolve(home: &Path, root: &Path, rollback: Option<&str>) -> io::Result<Self> {
+        let in_release_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().and_then(|dir| dir.canonicalize().ok()))
+            .is_some_and(|dir| root.canonicalize().ok().as_deref() == Some(dir.as_path()));
         if rollback.is_some()
             || workspace::public(root)
             || root.join("plots/home").is_dir()
-            || (!config::bots::path(&config::bots::overlay(home)?)?.try_exists()?
-                && root.join("dist").is_dir())
+            || (!in_release_dir
+                && !config::bots::path(&config::bots::overlay(home)?)?.try_exists()?)
         {
             return Self::staged(home, &root.join("dist"), rollback);
         }
