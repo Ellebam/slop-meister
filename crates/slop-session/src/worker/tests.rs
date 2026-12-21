@@ -681,6 +681,7 @@ fn single_store_read_for_ten_agy_workers() {
         let path_refs: Vec<&str> = workspaces.iter().map(String::as_str).collect();
         let mut agy_calls = 0usize;
         let mut occ_calls = 0usize;
+        let mut proc_calls = 0usize;
         let out = local_with(
             &path_refs,
             &mut |_| {
@@ -698,10 +699,15 @@ fn single_store_read_for_ten_agy_workers() {
                 occ_calls += 1;
                 Ok(String::new())
             },
+            &mut || {
+                proc_calls += 1;
+                Ok(BTreeMap::new())
+            },
         )
         .unwrap();
         assert_eq!(agy_calls, 1);
         assert_eq!(occ_calls, 1);
+        assert_eq!(proc_calls, 1);
         for (i, ws) in path_refs.iter().enumerate() {
             let row = &out[*ws];
             assert!(complete(row), "row {i} incomplete: {row}");
@@ -988,4 +994,381 @@ fn shared_reader_failures_mark_incomplete_and_suppress_watch() {
             "fail_lsof={fail_lsof}"
         );
     }
+}
+
+#[test]
+fn etime_and_comm_parsing_handles_macos_paths_and_rejects_bad_input() {
+    assert_eq!(command::parse_etime("05:07"), Some(307));
+    assert_eq!(command::parse_etime("1:02:03"), Some(3723));
+    assert_eq!(command::parse_etime("2-01:02:03"), Some(176_523));
+    assert_eq!(command::parse_etime("00:00"), Some(0));
+    for bad in [
+        "", "5", "65:00", "1:60:00", "1:00:60", "-1:00", "+1:00", "a:b",
+    ] {
+        assert_eq!(command::parse_etime(bad), None, "bad={bad}");
+    }
+    let raw = "\
+  100   1 S  01:00:00 /Applications/My App.app/Contents/MacOS/My Tool\n\
+  101 100 Z  00:10 /bin/sleep\n\
+  102 100 S  05:07 (long\x07control-name-that-exceeds-forty-characters-easily)\n\
+  bad row ignored\n";
+    let table = command::parse_table(raw);
+    assert_eq!(table.len(), 3);
+    assert_eq!(table[&100].name, "My Tool");
+    assert!(!table[&100].zombie);
+    assert_eq!(table[&100].age_seconds, 3600);
+    assert!(table[&101].zombie);
+    assert_eq!(table[&101].name, "sleep");
+    assert_eq!(table[&102].name.len(), 40);
+    assert!(!table[&102].name.chars().any(char::is_control));
+}
+
+#[test]
+fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
+    let ws = Path::new("/work/demo");
+    // 1. Idle codex with persistent helpers (even lazily spawned) -> None.
+    let codex_table = command::parse_table(
+        "\
+  200   1 Sl 02:00:00 codex
+  201 200 Sl 01:59:58 /opt/cua/bin/node_repl
+  202 200 Sl 01:59:58 MainThread
+  203 200 Sl 01:50:00 /opt/codex/bin/codex-code-mode-host
+  204 200 Sl 01:40:00 codex-code-mode
+",
+    );
+    let codex_occ = vec![json!({"pid":200,"command":"codex","cwd":"/work/demo"})];
+    assert_eq!(
+        command::running_in(ws, Some("codex"), &codex_occ, &codex_table, 999),
+        None
+    );
+
+    // 2. Idle claude with caffeinate + direct and shell-wrapped startup MCP servers + zombie -> None.
+    let claude_table = command::parse_table(
+        "\
+  300   1 Sl 01:00:00 claude
+  301 300 S  00:59:58 caffeinate
+  302 300 Sl 00:59:55 /usr/bin/node
+  303 302 S  00:59:55 mcp-worker
+  304 300 Z  00:05:00 bash
+  305 300 S  00:59:57 /bin/sh
+  306 305 Sl 00:59:57 /usr/bin/node
+",
+    );
+    let claude_occ = vec![json!({"pid":300,"command":"claude","cwd":"/work/demo"})];
+    assert_eq!(
+        command::running_in(ws, Some("claude"), &claude_occ, &claude_table, 999),
+        None
+    );
+
+    // 3. Running shell loop waiting on lock: keeps oldest shell age (36m) and non-shell child name (sleep).
+    let loop_table = command::parse_table(
+        "\
+  400   1 Sl 01:00:00 agy
+  401 400 S  36:00 /bin/bash
+  402 401 S  00:02 sleep
+",
+    );
+    let agy_occ = vec![json!({"pid":400,"command":"agy","cwd":"/work/demo"})];
+    assert_eq!(
+        command::running_in(ws, Some("agy"), &agy_occ, &loop_table, 999),
+        Some(json!({"name":"sleep","ageMinutes":36,"ageSeconds":2160}))
+    );
+
+    // 4. Nested agent (`claude -> bash -> claude`) picks root occupant; two independent roots return None; missing occupant returns None.
+    let nested_table = command::parse_table(
+        "\
+  500   1 Sl 00:30:00 claude
+  501 500 S  00:05:00 bash
+  502 501 Sl 00:04:59 claude
+",
+    );
+    let nested_occ = vec![
+        json!({"pid":500,"command":"claude","cwd":"/work/demo"}),
+        json!({"pid":502,"command":"claude","cwd":"/work/demo"}),
+    ];
+    assert_eq!(
+        command::running_in(ws, Some("claude"), &nested_occ, &nested_table, 999),
+        Some(json!({"name":"claude","ageMinutes":5,"ageSeconds":300}))
+    );
+    let two_roots = vec![
+        json!({"pid":500,"command":"claude","cwd":"/work/demo"}),
+        json!({"pid":600,"command":"claude","cwd":"/work/demo"}),
+    ];
+    assert_eq!(
+        command::running_in(ws, Some("claude"), &two_roots, &nested_table, 999),
+        None
+    );
+    assert_eq!(
+        command::running_in(ws, Some("claude"), &[], &nested_table, 999),
+        None
+    );
+}
+
+#[test]
+fn running_local_command_pauses_up_to_limit_without_clearing_escalations() {
+    let w = member();
+    // 1. Legacy 18-element stall record still deserializes cleanly with cmd_pause=0.
+    let legacy = json!([
+        0, 0, null, 0, 0, null, 0, 0, false, 0, MINUTE, null, null, null, false, 0, null,
+        {"head":"","runs":{}}
+    ]);
+    let mut p: Progress = serde_json::from_value(legacy).unwrap();
+    let mut r = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": null,
+        "runningCommand": {"name": "cargo", "ageMinutes": 15, "ageSeconds": 900}
+    });
+    // Under 20m command suppresses nudge past 15m.
+    assert_eq!(p.stall(&w, &r, 16 * MINUTE), None);
+    r["runningCommand"] = json!({"name": "cargo", "ageMinutes": 19, "ageSeconds": 1140});
+    assert_eq!(p.stall(&w, &r, 20 * MINUTE), None);
+    // At 20m (1200s), command reaches limit and nudge fires immediately.
+    r["runningCommand"] = json!({"name": "cargo", "ageMinutes": 20, "ageSeconds": 1200});
+    assert_eq!(p.stall(&w, &r, 21 * MINUTE), Some("nudge"));
+    p.sent("nudge", 21 * MINUTE);
+    // After escalation, observing a running command never clears notices or board.
+    r["runningCommand"] = json!({"name": "sleep", "ageMinutes": 35, "ageSeconds": 2100});
+    assert_eq!(p.stall(&w, &r, 36 * MINUTE), Some("escalate"));
+    p.board = Some(json!({"number": 42, "url": "https://example.invalid"}));
+    p.sent("escalate", 36 * MINUTE);
+    r["runningCommand"] = json!({"name": "cargo", "ageMinutes": 1, "ageSeconds": 60});
+    assert_eq!(p.stall(&w, &r, 38 * MINUTE), None);
+    r["runningCommand"] = Value::Null;
+    assert_eq!(p.stall(&w, &r, 55 * MINUTE), None);
+    assert_eq!(
+        p.board,
+        Some(json!({"number": 42, "url": "https://example.invalid"}))
+    );
+
+    // 2. Repeated short failing commands without real progress must still nudge within 35 minutes.
+    let mut p2 = Progress::default();
+    let short = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": null,
+        "runningCommand": {"name": "cargo", "ageMinutes": 1, "ageSeconds": 60}
+    });
+    assert_eq!(p2.stall(&w, &short, 16 * MINUTE), None);
+    assert_eq!(p2.stall(&w, &short, 35 * MINUTE), None);
+    assert_eq!(p2.stall(&w, &short, 36 * MINUTE), Some("nudge"));
+
+    // 3. Interactive wait ending while an old (>20m) command is running still resets restart normally.
+    let mut p3 = Progress::default();
+    let waiting = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": "interactive",
+        "runningCommand": {"name": "sleep", "ageMinutes": 25, "ageSeconds": 1500}
+    });
+    assert_eq!(p3.stall(&w, &waiting, 30 * MINUTE), None);
+    let resumed = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": null,
+        "runningCommand": {"name": "sleep", "ageMinutes": 26, "ageSeconds": 1560}
+    });
+    assert_eq!(p3.stall(&w, &resumed, 31 * MINUTE), None);
+    assert_eq!(p3.stall(&w, &resumed, 46 * MINUTE), Some("nudge"));
+}
+
+#[test]
+fn recovered_nudge_respects_notes_progress() {
+    let mut w = member();
+    let mut p = Progress::default();
+    let mut r = json!({"activityRead":true,"state":"working","wait":null});
+    assert_eq!(p.stall(&w, &r, 16 * MINUTE), Some("nudge"));
+    w.nudged = 16 * MINUTE;
+    p.sent("nudge", w.nudged);
+    // Worktree edit recovers the nudge.
+    r["workAt"] = (30 * MINUTE).into();
+    assert_eq!(p.stall(&w, &r, 31 * MINUTE), None);
+    // Subsequent notes update counts toward progress even while w.nudged stays non-zero.
+    r["notesAt"] = (42 * MINUTE).into();
+    assert_eq!(p.stall(&w, &r, 45 * MINUTE), None);
+    assert_eq!(p.stall(&w, &r, 57 * MINUTE), Some("nudge"));
+}
+
+#[test]
+fn escalation_question_names_worker_task_host_evidence_and_owners() {
+    let w = Member {
+        host: "worker-host".into(),
+        workspace: "/work/demo-245-watch-status".into(),
+        session: "00000000-0000-4000-8000-000000000001".into(),
+        nudged: 1_766_313_000_000,
+        since: 1_766_311_200_000,
+    };
+    let mut p = Progress::default();
+    let row = json!({
+        "activityRead": true,
+        "state": "working",
+        "tool": "agy",
+        "repo": "demo-repo",
+        "task": "demo-245-watch-status",
+        "wait": null,
+        "workAt": 1_766_311_200_000u64,
+        "notesAt": 1_766_311_800_000u64,
+        "runningCommand": {"name": "sleep", "ageMinutes": 36, "ageSeconds": 2160}
+    });
+    assert_eq!(p.stall(&w, &row, 1_766_313_900_000), Some("escalate"));
+    let q = watch::escalation_question("bot:Demo", &w, &row, &p, "0123456789abcdef");
+    let title = q["title"].as_str().unwrap();
+    let context = q["context"].as_str().unwrap();
+    let options = q["options"].as_array().unwrap();
+    assert!(
+        title.contains("demo-245-watch-status") && title.contains("worker-host"),
+        "{title}"
+    );
+    assert!(
+        context.contains("demo-245-watch-status (agy) on worker-host")
+            && context.contains("Task: demo-245-watch-status in demo-repo")
+            && context.contains("running local command sleep for 36m")
+            && context.contains("UTC")
+            && context.contains("0123456789abcdef"),
+        "{context}"
+    );
+    assert!(options.len() >= 3);
+    assert!(options.iter().all(|o| {
+        let s = o.as_str().unwrap();
+        s.contains("bot:Demo") || s.contains("Operator")
+    }));
+
+    // Escalation firing while a short (<20m) repeating command runs must not claim "over 20m limit".
+    let mut short_row = row;
+    short_row["runningCommand"] = json!({"name": "cargo", "ageMinutes": 1, "ageSeconds": 60});
+    let short_q = watch::escalation_question("bot:Demo", &w, &short_row, &p, "0123456789abcdef");
+    let short_ctx = short_q["context"].as_str().unwrap();
+    assert!(
+        short_ctx.contains("running local command cargo for 1m (20m pause budget exhausted)")
+            && !short_ctx.contains("over 20m limit"),
+        "{short_ctx}"
+    );
+}
+
+#[test]
+fn retry_agy_recovers_transient_failure_and_stops_after_three_attempts() {
+    let mut calls = 0usize;
+    let recovered = retry_agy(Path::new("/unused"), Duration::ZERO, &mut |_| {
+        calls += 1;
+        if calls == 1 {
+            Err("unavailable-meter")
+        } else {
+            Ok(vec![])
+        }
+    });
+    assert!(recovered.is_ok());
+    assert_eq!(calls, 2);
+
+    let mut fail_calls = 0usize;
+    let failed = retry_agy(Path::new("/unused"), Duration::ZERO, &mut |_| {
+        fail_calls += 1;
+        Err("unavailable-meter")
+    });
+    assert_eq!(failed.err(), Some("unavailable-meter"));
+    assert_eq!(fail_calls, 3);
+}
+
+#[test]
+fn legacy_pending_board_record_reconciles_with_old_question() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    if std::env::var_os("TEST_LEGACY_RECONCILE_CHILD").is_some() {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let bot = home.join(".orca/bots/demo");
+        let dir = bot.join(".slopmeister-tmp/worker-watch");
+        let ws = home.join("demo-legacy");
+        let worker = Member {
+            host: "local".into(),
+            workspace: ws.to_str().unwrap().into(),
+            session: String::new(),
+            nudged: 1,
+            since: 1,
+        };
+        let config =
+            json!({"owner":{"workspace":bot,"run":"bot:Demo","handle":"chat"},"workers":[worker]});
+        watch::save(&dir.join("roster.json"), &config).unwrap();
+        // Legacy pending record has no stored "question" field.
+        watch::save(
+            &dir.join("stalls.json"),
+            &json!({"workers":[{"host":"local","workspace":ws,"session":"",
+                "stall":[0,0,null,1,1,true,0,0,false,0,1,null,null,null,false,0,{"pending":true},{"head":"","runs":{}}]}]}),
+        )
+        .unwrap();
+        let key = json!([worker, 1u64]).to_string();
+        let expected_ref = crate::workspace::hash(key.as_bytes())[..16].to_owned();
+        let expected_q = crate::board::legacy_escalate_question(&expected_ref);
+        let board_dir = home.join("s/slopmeister/board");
+        std::fs::create_dir_all(&board_dir).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&board_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = UnixListener::bind(board_dir.join("agent.sock")).unwrap();
+        let q_clone = expected_q.clone();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&sock).read_line(&mut line).unwrap();
+                let req: Value = serde_json::from_str(&line).unwrap();
+                if req["op"] == "list" {
+                    let mut row = q_clone.clone();
+                    row["number"] = 77.into();
+                    row["state"] = "open".into();
+                    writeln!(sock, "{}", json!({"questions":[row]})).unwrap();
+                } else {
+                    assert_eq!(req["op"], "post");
+                    assert_eq!(req["question"], q_clone);
+                    writeln!(
+                        sock,
+                        "{}",
+                        json!({"number":77,"url":"https://example.invalid/77"})
+                    )
+                    .unwrap();
+                }
+            }
+        });
+        watch::sample(&dir, &config, std::slice::from_ref(&worker)).unwrap();
+        server.join().unwrap();
+        let due = watch::load(&dir.join("due.json")).unwrap().unwrap();
+        assert_eq!(due["workers"][0]["board"]["number"], 77);
+        return;
+    }
+    let tmp = tempfile::Builder::new()
+        .prefix("w")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let bot = home.join(".orca/bots/demo");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
+    std::fs::set_permissions(
+        bot.join(".slopmeister-tmp/worker-watch"),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    std::fs::write(bot.join("bot.json"), r#"{"id":"demo"}"#).unwrap();
+    let ws = home.join("demo-legacy");
+    std::fs::create_dir_all(&ws).unwrap();
+    let calls = home.join("calls");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "worker::tests::legacy_pending_board_record_reconciles_with_old_question",
+            "--nocapture",
+        ])
+        .current_dir(&bot)
+        .env_clear()
+        .env("HOME", &home)
+        .env("XDG_STATE_HOME", home.join("s"))
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("TEST_LEGACY_RECONCILE_CHILD", "1")
+        .env("ORCA_AGENT_SESSION_ID", "chat")
+        .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
+        .env("TEST_CALLS", &calls)
+        .env(
+            "PLOT_SESSION_ORCA",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
+        )
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
