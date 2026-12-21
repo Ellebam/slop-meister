@@ -428,7 +428,6 @@ impl Progress {
         if self.notices >= 2 {
             return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
         }
-        // Command progress counts as worker progress, also after the command ended.
         let step = if state == "working" {
             CPU_STEP
         } else {
@@ -475,10 +474,11 @@ impl Progress {
                         if grew {
                             self.cmd_pause = t;
                         }
-                        grew || next.total < prev.total && next.pids.is_empty()
+                        grew || t >= self.cmd_pause.saturating_add(COMMAND_LIMIT)
+                            || next.total < prev.total && next.pids.is_empty()
                     }
                 };
-                // Keep the old baseline so slow progress adds up across samples.
+                // Slow progress adds up across samples, but only within one COMMAND_LIMIT.
                 if progressed {
                     self.cmd_cpu = Some(next);
                 }
@@ -495,7 +495,13 @@ impl Progress {
                     0
                 }
             }
-            (None, _) => self.cmd_pause.saturating_add(STALL),
+            (None, _) => {
+                // The worker's clock goes on from the ended command's last progress.
+                self.restart = self.restart.max(self.cmd_pause);
+                self.cmd_pause = 0;
+                self.cmd_cpu = None;
+                0
+            }
         };
         let start = if self.latest == 0 {
             w.since

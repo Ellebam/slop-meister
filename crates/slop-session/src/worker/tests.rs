@@ -1512,6 +1512,43 @@ fn command_progress_outlives_the_command_and_counts_in_small_steps() {
     assert_eq!(p.stall(&w, &gap, 45 * MINUTE - 1), None);
     assert_eq!(p.stall(&w, &gap, 45 * MINUTE), Some("escalate"));
 
+    // A new quiet command after a gap gets its own 20 minutes, also without CPU data.
+    for cpu in [Some(0), None] {
+        let command = |minute: u64, age: u64, cpu: Option<u64>| {
+            let mut r = row("working", age, Some(0));
+            r["runningCommand"]["cpuMs"] = json!(cpu);
+            (r, minute * MINUTE)
+        };
+        let mut p = Progress::default();
+        for (r, t) in [
+            command(2, 0, cpu),
+            (gap.clone(), 12 * MINUTE),
+            command(16, 0, cpu),
+            command(34, 18, cpu),
+        ] {
+            assert_eq!(p.stall(&w, &r, t), None, "{cpu:?} at {t}");
+            p = roundtrip(&p, &w);
+        }
+        let (r, t) = command(36, 20, cpu);
+        assert_eq!(p.stall(&w, &r, t), Some("nudge"), "{cpu:?}");
+    }
+
+    // Use below the limit does not add up beyond 20 minutes and delay the second notice.
+    let mut p = Progress::default();
+    for minute in (0..20).step_by(2) {
+        let r = row("working", minute, Some(minute * 3 / 2));
+        assert_eq!(p.stall(&w, &r, (2 + minute) * MINUTE), None);
+    }
+    assert_eq!(
+        p.stall(&w, &row("working", 20, Some(30)), 22 * MINUTE),
+        Some("nudge")
+    );
+    p.sent("nudge", 22 * MINUTE);
+    assert_eq!(
+        p.stall(&w, &row("working", 35, Some(52)), 37 * MINUTE),
+        Some("escalate")
+    );
+
     // 2. A build watch at 15 ms per sample stays quiet, also with a value a remote host made up.
     let mut p = Progress::default();
     for minute in (2..90).step_by(2) {
