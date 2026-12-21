@@ -132,11 +132,13 @@ jobs:
       - name: Test with TMPDIR unset and short PATH
         run: |
           cargo=$(command -v cargo)
+          rustc=$(command -v rustc)
+          rustdoc=$(command -v rustdoc)
           node_dir=$(dirname "$(command -v node)")
           npm_dir=$(dirname "$(command -v npm)")
-          env -u TMPDIR PATH="/usr/bin:/bin" "$cargo" test --locked -p slop-transcripts -p slop-spine -p slop-session -p slop-serve -p slop-setup
-          env -u TMPDIR PATH="/usr/bin:/bin" "$cargo" test --locked -p slop --test session --test session_remote
-          env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" "$cargo" test --locked -p slop --test session_launch gates::
+          env -u TMPDIR PATH="/usr/bin:/bin" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop-transcripts -p slop-spine -p slop-session -p slop-serve -p slop-setup
+          env -u TMPDIR PATH="/usr/bin:/bin" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop --test session --test session_remote
+          env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop --test session_launch gates::
       - run: |
           cargo build --locked --release --target "$TARGET" -p slop
           cp "target/$TARGET/release/slop" "slop-$TARGET"
