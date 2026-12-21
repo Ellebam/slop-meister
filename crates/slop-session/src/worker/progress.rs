@@ -422,8 +422,6 @@ impl Progress {
             self.quiet = quiet;
             self.notices = 0;
             self.board = None;
-            self.cmd_pause = 0;
-            self.cmd_cpu = None;
         }
         if self.notices >= 2 {
             return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
@@ -433,77 +431,43 @@ impl Progress {
         } else {
             CPU_STEP_ENDED
         };
-        let mut unused = None;
-        let paused_until = match (
-            r["runningCommand"]["ageSeconds"].as_u64(),
-            r["runningCommand"]["cpuMs"].as_u64(),
-        ) {
-            (Some(secs), Some(cpu)) => {
-                let mut pids = BTreeMap::new();
-                if let Some(map) = r["runningCommand"]["cpuPids"].as_object() {
-                    for (k, val) in map.iter().take(64) {
-                        if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
-                            && pid > 0
-                        {
-                            pids.insert(pid, ms);
-                        }
+        // Progress of a command is its start after a gap and every full step of CPU time.
+        let command = &r["runningCommand"];
+        let paused_until = if let Some(secs) = command["ageSeconds"].as_u64() {
+            let mut next = CmdCpu {
+                total: command["cpuMs"].as_u64().unwrap_or(0),
+                pids: BTreeMap::new(),
+            };
+            if let Some(map) = command["cpuPids"].as_object() {
+                for (k, val) in map.iter().take(64) {
+                    if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
+                        && pid > 0
+                    {
+                        next.pids.insert(pid, ms);
                     }
                 }
-                let next = CmdCpu { total: cpu, pids };
-                let progressed = match self.cmd_cpu.as_ref() {
-                    None => {
-                        if self.cmd_pause == 0 {
-                            self.cmd_pause =
-                                if cpu < step && secs.saturating_mul(1000) >= COMMAND_LIMIT {
-                                    t.saturating_sub(COMMAND_LIMIT)
-                                } else {
-                                    t
-                                };
-                        }
-                        true
-                    }
-                    Some(prev) => {
-                        let used = if !next.pids.is_empty() && !prev.pids.is_empty() {
-                            next.pids.iter().fold(0u64, |sum, (pid, &c)| {
-                                let old = prev.pids.get(pid).copied().unwrap_or(0);
-                                sum.saturating_add(c.saturating_sub(old))
-                            })
-                        } else {
-                            next.total.saturating_sub(prev.total)
-                        };
-                        let grew = used >= step;
-                        if grew {
-                            self.cmd_pause = t;
-                        }
-                        grew || next.total < prev.total && next.pids.is_empty()
-                    }
-                };
-                // Keep the old baseline so slow progress adds up across samples.
-                if progressed {
-                    self.cmd_cpu = Some(next);
-                } else {
-                    unused = Some(next);
+            }
+            let grew = match &self.cmd_cpu {
+                None => {
+                    let first = self.cmd_pause == 0;
+                    let started = t.saturating_sub(secs.saturating_mul(1000));
+                    self.cmd_pause = self.cmd_pause.max(started);
+                    first && next.total >= step
                 }
-                self.cmd_pause.saturating_add(COMMAND_LIMIT)
+                Some(prev) if !next.pids.is_empty() && !prev.pids.is_empty() => next
+                    .pids
+                    .iter()
+                    .any(|(pid, ms)| ms / step > prev.pids.get(pid).unwrap_or(&0) / step),
+                Some(prev) => next.total / step > prev.total / step,
+            };
+            if grew {
+                self.cmd_pause = t;
             }
-            (Some(secs), None) => {
-                // Mixed-version remote host without cpuMs: keep bounded wall-clock fallback.
-                if secs.saturating_mul(1000) < COMMAND_LIMIT {
-                    if self.cmd_pause == 0 {
-                        self.cmd_pause = t;
-                    }
-                    self.cmd_pause.saturating_add(COMMAND_LIMIT)
-                } else {
-                    0
-                }
-            }
-            (None, _) => {
-                // The worker's clock goes on from the ended command's last progress.
-                self.restart = self.restart.max(self.cmd_pause);
-                self.cmd_pause = 0;
-                self.cmd_cpu = None;
-                0
-            }
+            self.cmd_cpu = Some(next);
+            self.cmd_pause.saturating_add(COMMAND_LIMIT)
+        } else {
+            self.cmd_cpu = None;
+            self.cmd_pause.saturating_add(STALL)
         };
         let start = if self.latest == 0 {
             w.since
@@ -528,10 +492,6 @@ impl Progress {
         };
         if deadline.max(paused_until) > t {
             return None;
-        }
-        // Count command progress anew, so earlier use cannot delay the next notice.
-        if unused.is_some() {
-            self.cmd_cpu = unused;
         }
         Some(action)
     }
