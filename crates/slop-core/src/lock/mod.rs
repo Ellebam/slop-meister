@@ -19,6 +19,30 @@ impl Lock {
         Self::acquire_mode(path, true)
     }
 
+    fn verify_identity(file: &File, path: &Path) -> io::Result<()> {
+        let actual = file.metadata()?;
+        let target = path.symlink_metadata()?;
+        if actual.nlink() != 1 || (actual.dev(), actual.ino()) != (target.dev(), target.ino()) {
+            return Err(io::Error::new(ErrorKind::InvalidData, "lock file changed"));
+        }
+        Ok(())
+    }
+
+    /// Non-locking safety check for an existing lock file (absent is safe).
+    pub fn check(path: &Path) -> io::Result<()> {
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(_) => (),
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
+            .open(path)?;
+        check_file(&file, 0o077)?;
+        Self::verify_identity(&file, path)
+    }
+
     fn acquire_mode(path: &Path, shared: bool) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
@@ -29,16 +53,13 @@ impl Lock {
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
             .open(path)?;
         check_file(&file, 0o077)?;
+        Self::verify_identity(&file, path)?;
         if shared {
             file.try_lock_shared()?;
         } else {
             file.try_lock()?;
         }
-        let actual = file.metadata()?;
-        let target = path.symlink_metadata()?;
-        if actual.nlink() != 1 || (actual.dev(), actual.ino()) != (target.dev(), target.ino()) {
-            return Err(io::Error::new(ErrorKind::InvalidData, "lock file changed"));
-        }
+        Self::verify_identity(&file, path)?;
         Ok(Self { file })
     }
 }
@@ -59,4 +80,41 @@ fn release_does_not_wait_for_an_inherited_descriptor_to_close() {
     drop(guard);
     drop(Lock::acquire(&path).unwrap());
     drop(inherited);
+}
+
+#[test]
+fn check_and_acquire_reject_fifo_and_contended_hardlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.lock");
+    Lock::check(&path).unwrap();
+
+    let guard = Lock::acquire(&path).unwrap();
+    Lock::check(&path).unwrap();
+    let hard = dir.path().join("hard.lock");
+    std::fs::hard_link(&path, &hard).unwrap();
+    assert_eq!(
+        Lock::check(&path).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    assert_eq!(
+        Lock::acquire(&path).err().unwrap().kind(),
+        ErrorKind::InvalidData
+    );
+    std::fs::remove_file(&hard).unwrap();
+    drop(guard);
+
+    let fifo = dir.path().join("fifo.lock");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        Lock::check(&fifo).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        Lock::acquire(&fifo).err().unwrap().kind(),
+        ErrorKind::PermissionDenied
+    );
 }

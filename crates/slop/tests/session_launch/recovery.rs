@@ -1585,3 +1585,880 @@ fn workspace_remove_explains_detached_nested_and_removes_readonly() {
         "symlink target permissions were mutated"
     );
 }
+
+#[test]
+fn upgrade_migrates_long_codex_gate_root() {
+    let name = "slopmeister-285-long-codex-name";
+    assert!(name.len() > 20);
+    let mut t = World::new(name);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex"]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let current_gate = slop_spine::receipt::gate_root(&t.home, name).unwrap();
+    let suffix = current_gate
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix(".slop-gate-.")
+        .unwrap();
+    let legacy_gate = t.home.join(format!(".slop-gate-~{suffix}"));
+    let current_str = current_gate.to_str().unwrap();
+    let legacy_str = legacy_gate.to_str().unwrap();
+
+    // Simulate a workspace created before #299 with the legacy tilde gate root in `.codex/config.toml`.
+    let codex_cfg = t.ws.join(".codex/config.toml");
+    let before = text(&codex_cfg);
+    assert!(before.contains(current_str), "{before}");
+    let legacy_cfg = before.replace(current_str, legacy_str);
+    assert!(legacy_cfg.contains(legacy_str) && !legacy_cfg.contains(current_str));
+    fs::write(&codex_cfg, &legacy_cfg).unwrap();
+    let state_path = t.config(&t.ws).join("state.json");
+    let mut state = read(&state_path);
+    state["files"][".codex/config.toml"][0] =
+        json!(slop_core::api::hex::sha256(legacy_cfg.as_bytes()));
+    slop_core::api::state::save(&state_path, &state).unwrap();
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+
+    // Upgrade to a newer release and verify `.codex/config.toml` replaces the tilde gate root.
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next = release(
+        &t.home,
+        b"#!/bin/sh\n# upgraded-285\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let upgraded = t.launch(&["--tool", "codex", "--redispatch", "--upgrade"]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
+    assert_eq!(read(&state_path)["release"], next);
+
+    let after = text(&codex_cfg);
+    let parsed: toml::Value = toml::from_str(&after).unwrap();
+    let roots: Vec<&str> = parsed["sandbox_workspace_write"]["writable_roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let gate_entries: Vec<&str> = roots
+        .iter()
+        .copied()
+        .filter(|r| r.contains(".slop-gate-"))
+        .collect();
+    assert_eq!(gate_entries, vec![current_str], "{after}");
+    assert!(!after.contains(legacy_str), "{after}");
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+}
+
+#[test]
+fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
+    let mut t = World::new("slopmeister-remove-slow");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let ws_a = t.ws.clone();
+    let launched_a = t.launch(&["--tool", "codex"]);
+    assert_eq!(launched_a["ok"], true, "{launched_a}");
+    // Mark Worker A inactive so `workspace remove` can proceed.
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Locate real `git` before wrapping it in `t.tools/git` to deterministically block `worktree remove`.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH");
+    let marker = t.root.join("removing.marker");
+    let fifo = t.root.join("release.fifo");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"worktree\" ] && [ \"$2\" = \"remove\" ] && [ -e \"{}\" ]; then\n  : > \"{}\"\n  read _ < \"{}\"\nfi\nexec \"{}\" \"$@\"\n",
+            path(&fifo),
+            path(&marker),
+            path(&fifo),
+            path(&real_git)
+        ),
+    );
+
+    // Start slow removal of Worker A on a background thread.
+    let env_remove = t.env.clone();
+    let home_remove = t.home.clone();
+    let ws_a_remove = ws_a.clone();
+    let remover = std::thread::spawn(move || {
+        let out = Command::new(SLOP)
+            .env_clear()
+            .envs(&env_remove)
+            .current_dir(&home_remove)
+            .args(["--json", "workspace", "remove", path(&ws_a_remove)])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("remove output: {out:?}"));
+        assert_eq!(v["ok"], true, "{v}");
+        v
+    });
+
+    // Wait until `workspace remove` is genuinely paused inside `git worktree remove`.
+    let wait_start = std::time::Instant::now();
+    while !marker.exists() {
+        assert!(
+            wait_start.elapsed() < std::time::Duration::from_secs(15),
+            "timed out waiting for slow git worktree remove to start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    // Launch Worker B while Worker A's removal is blocked mid-flight.
+    let ws_b = t.repo.join(".worktrees/slopmeister-during-remove");
+    t.ws = ws_b.clone();
+    t.env.insert("TEST_WS", path(&ws_b).into());
+    let launched_b = t.launch(&["--tool", "codex"]);
+    assert_eq!(launched_b["ok"], true, "{launched_b}");
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&ws_b)],
+    );
+
+    // Release the FIFO so Worker A's removal finishes cleanly.
+    fs::write(&fifo, "go\n").unwrap();
+    let removed = remover.join().unwrap();
+    assert_eq!(removed["result"]["removed"], true, "{removed}");
+    assert!(!ws_a.exists(), "Worker A directory remained");
+    fs::remove_file(&fifo).unwrap();
+    fs::remove_file(t.tools.join("git")).unwrap();
+
+    let state_dir = t.home.join(".local/state/slop");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 1);
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Short `launch-index.lock` collision: hold for 250ms and verify Worker C waits and succeeds.
+    let lock_path = state_dir.join("launch-index.lock");
+    let held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        drop(held);
+    });
+    let ws_c = t.repo.join(".worktrees/slopmeister-after-short-lock");
+    t.ws = ws_c.clone();
+    t.env.insert("TEST_WS", path(&ws_c).into());
+    let launched_c = t.launch(&["--tool", "codex"]);
+    releaser.join().unwrap();
+    assert_eq!(launched_c["ok"], true, "{launched_c}");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Recovery after a deletion whose final `pin::removed` failed: `workspace forget` retires the ref.
+    let ws_d = t.repo.join(".worktrees/slopmeister-forget-recover");
+    t.ws = ws_d.clone();
+    t.env.insert("TEST_WS", path(&ws_d).into());
+    let launched_d = t.launch(&["--tool", "codex"]);
+    assert_eq!(launched_d["ok"], true, "{launched_d}");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 3);
+    t.git(&t.repo, &["worktree", "remove", "--force", path(&ws_d)]);
+    assert!(!ws_d.exists());
+    // Orphaned launch ref remains until `workspace forget` retires it.
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 3);
+    let forgotten = t.ok(&t.home, &["workspace", "forget", path(&ws_d)]);
+    assert_eq!(forgotten["forgotten"], json!(ws_d), "{forgotten}");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+
+    // Unsafe symlink at launch-index.lock refuses preflight and fresh launch before creating a worktree.
+    fs::remove_file(&lock_path).unwrap();
+    let decoy = t.root.join("decoy-lock");
+    put(&decoy, "");
+    symlink(&decoy, &lock_path).unwrap();
+    let ws_e = t.repo.join(".worktrees/slopmeister-unsafe-lock");
+    t.ws = ws_e.clone();
+    t.env.insert("TEST_WS", path(&ws_e).into());
+    let preflight_err = t.launch(&["--tool", "codex", "--preflight"]);
+    assert_eq!(preflight_err["ok"], false, "{preflight_err}");
+    assert!(
+        preflight_err["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("launch index unsafe:")),
+        "{preflight_err}"
+    );
+    let fresh_err = t.launch(&["--tool", "codex"]);
+    assert_eq!(fresh_err["ok"], false, "{fresh_err}");
+    assert!(
+        fresh_err["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("launch index unsafe:")),
+        "{fresh_err}"
+    );
+    assert!(!ws_e.exists(), "unsafe lock created a worktree");
+}
+
+#[test]
+fn workspace_remove_retry_recovers_absent_companion_reference() {
+    let mut t = World::new("slopmeister-companion-remove");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let companion_repo = t.target("companion");
+    let launched = t.launch(&["--tool", "codex", "--repository", path(&companion_repo)]);
+    assert_eq!(launched["ok"], true, "{launched}");
+    let companion_ws = t.ws.join(".slopmeister-repos/companion");
+    assert!(companion_ws.is_dir());
+    let state_dir = t.home.join(".local/state/slop");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Inject a failure right after Git deletes the companion worktree so `pin::removed` fails
+    // with the companion directory gone and its launch reference still present.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH");
+    let lock_path = state_dir.join("launch-index.lock");
+    let decoy = t.root.join("decoy-companion-lock");
+    put(&decoy, "");
+    let armed = t.root.join("arm-companion-fail");
+    put(&armed, "1");
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\n\"{}\" \"$@\"\nrc=$?\nif [ \"$rc\" -eq 0 ] && [ \"$1\" = \"worktree\" ] && [ \"$2\" = \"remove\" ] && [ -f \"{}\" ]; then\n  rm -f \"{}\" \"{}\"\n  ln -s \"{}\" \"{}\"\nfi\nexit \"$rc\"\n",
+            path(&real_git),
+            path(&armed),
+            path(&armed),
+            path(&lock_path),
+            path(&decoy),
+            path(&lock_path),
+        ),
+    );
+
+    let first = t.error(
+        &t.home,
+        &["workspace", "remove", path(&t.ws)],
+        "launch index unsafe:",
+    );
+    assert_eq!(first["ok"], false, "{first}");
+    assert!(!companion_ws.exists(), "companion directory should be gone");
+    assert!(t.ws.is_dir(), "primary workspace should remain");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+
+    // Clear the injected lock fault and retry the exact same `workspace remove <primary>`.
+    fs::remove_file(&lock_path).unwrap();
+    fs::remove_file(t.tools.join("git")).unwrap();
+    let retried = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert_eq!(retried["removed"], true, "{retried}");
+    assert!(!t.ws.exists(), "primary directory should be removed");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 0);
+    let snap = read(state_dir.join("launch-index.json"));
+    assert_eq!(snap["refs"], json!({}));
+}
+
+#[test]
+fn removed_release_during_launch_rolls_back_only_created_workspace() {
+    let name = "slopmeister-removed-release";
+    let mut t = World::new(name);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let releases = t.home.join(".local/share/slop/releases");
+    let current_link = t.home.join(".local/share/slop/current");
+    let old_id = fs::read_link(&current_link)
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let old_dir = releases.join(&old_id);
+
+    // 1. Fresh worktree launch whose selected release disappears before `Pin::record`:
+    // launcher rolls back only the worktree and branch it created, prints no raw deletion
+    // commands, and repeating the exact launch succeeds on the replacement release.
+    let next_id = release(
+        &t.home,
+        b"#!/bin/sh\n# replacement-release\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH");
+    let armed = t.root.join("arm-remove-release");
+    put(&armed, "1");
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\n\"{}\" \"$@\"\nrc=$?\nif [ \"$rc\" -eq 0 ] && [ \"$1\" = \"worktree\" ] && [ \"$2\" = \"add\" ] && [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\n  ln -sfn \"releases/{}\" \"{}\"\nfi\nexit \"$rc\"\n",
+            path(&real_git),
+            path(&armed),
+            path(&armed),
+            path(&old_dir),
+            next_id,
+            path(&current_link),
+        ),
+    );
+
+    let failed = t.launch(&["--tool", "codex"]);
+    fs::remove_file(t.tools.join("git")).unwrap();
+    assert_eq!(failed["ok"], false, "{failed}");
+    let err = failed["error"].as_str().unwrap();
+    assert!(
+        err.contains("selected release was removed during launch")
+            && err.contains("unused workspace was removed, repeat the launch")
+            && !err.contains("rm -rf")
+            && !err.contains("--force")
+            && !err.contains("branch -D"),
+        "{err}"
+    );
+    assert!(!t.ws.exists(), "created worktree should be rolled back");
+    assert!(
+        !t.git(&t.repo, &["branch", "--list", name]).contains(name),
+        "created branch should be rolled back"
+    );
+    assert!(
+        !t.state.join("live").exists(),
+        "no terminal or session may start on a missing release"
+    );
+    let state_dir = t.home.join(".local/state/slop");
+    assert!(
+        !state_dir.join("launch-refs").exists()
+            || state_dir.join("launch-refs").read_dir().unwrap().count() == 0
+    );
+
+    let recovered = t.launch(&["--tool", "codex"]);
+    assert_eq!(recovered["ok"], true, "{recovered}");
+    assert_eq!(read(t.config(&t.ws).join("state.json"))["release"], next_id);
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+
+    // 2. Worktree with a pre-existing branch and local commit:
+    // (a) fresh launch on an existing branch fails without deleting the branch;
+    // (b) reused worktree (`--redispatch`) hitting removed release at `Pin::record` keeps the
+    // worktree, branch, and local commit intact and prints no deletion command.
+    let pre_branch = "slopmeister-preexisting-branch";
+    t.git(&t.repo, &["checkout", "-b", pre_branch]);
+    put(t.repo.join("preexisting.txt"), "keep-me\n");
+    t.git(&t.repo, &["add", "preexisting.txt"]);
+    t.git(&t.repo, &["commit", "-m", "local commit"]);
+    let pre_commit = t.git(&t.repo, &["rev-parse", "HEAD"]);
+    t.git(&t.repo, &["checkout", "main"]);
+    let pre_fail = t.reply(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            pre_branch,
+            "--tool",
+            "codex",
+        ],
+    );
+    assert_eq!(pre_fail["ok"], false, "{pre_fail}");
+    assert_eq!(t.git(&t.repo, &["rev-parse", pre_branch]), pre_commit);
+
+    put(t.ws.join("local.txt"), "local-work\n");
+    t.git(&t.ws, &["add", "local.txt"]);
+    t.git(&t.ws, &["commit", "-m", "worker local commit"]);
+    let local_commit = t.git(&t.ws, &["rev-parse", "HEAD"]);
+    let arm_reuse_wt = t.root.join("arm-reuse-wt");
+    put(&arm_reuse_wt, "1");
+    executable(
+        t.tools.join("lsof"),
+        format!(
+            "#!/bin/sh\nif [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\nfi\nexit 0\n",
+            path(&arm_reuse_wt),
+            path(&arm_reuse_wt),
+            path(&releases.join(&next_id)),
+        ),
+    );
+    let wt_reuse_fail = t.launch(&["--tool", "codex", "--redispatch"]);
+    assert_eq!(wt_reuse_fail["ok"], false, "{wt_reuse_fail}");
+    let wt_err = wt_reuse_fail["error"].as_str().unwrap();
+    assert!(
+        wt_err.contains("selected release was removed during launch")
+            && wt_err.contains("existing workspace was kept unchanged")
+            && !wt_err.contains("rm -rf")
+            && !wt_err.contains("--force")
+            && !wt_err.contains("branch -D"),
+        "{wt_err}"
+    );
+    assert!(t.ws.is_dir(), "reused worktree must stay intact");
+    assert_eq!(t.git(&t.repo, &["rev-parse", name]), local_commit);
+
+    // 3. Folder session with a pre-existing file:
+    // (a) fresh `--directory` refuses `workspace exists` and keeps the file;
+    // (b) reused `--directory --redispatch --upgrade` whose target release vanishes mid-upgrade
+    // keeps the file and succeeds when repeated on a replacement release;
+    // (c) reused `--directory --redispatch` hitting `Pin::record` on a removed release keeps the
+    // folder and file unchanged and prints no `rm -rf`.
+    let dir_name = "slopmeister-dir-keep";
+    let mut d = World::new(dir_name);
+    d.env.insert("TEST_TOOL", "codex".into());
+    d.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let dir_ws = d.root.join("sessions").join(dir_name);
+    d.ws = dir_ws.clone();
+    d.env.insert("TEST_WS", path(&dir_ws).to_owned());
+    put(dir_ws.join("keep.txt"), "existing-user-file\n");
+    let dir_exists = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+        ],
+    );
+    assert_eq!(dir_exists["ok"], false, "{dir_exists}");
+    assert!(
+        dir_exists["error"]
+            .as_str()
+            .unwrap()
+            .contains("workspace exists"),
+        "{dir_exists}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
+    );
+    fs::remove_dir_all(&dir_ws).unwrap();
+
+    let dir_ok = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    assert_eq!(dir_ok["ok"], true, "{dir_ok}");
+    put(dir_ws.join("keep.txt"), "existing-user-file\n");
+
+    let d_releases = d.home.join(".local/share/slop/releases");
+    let d_current = d.home.join(".local/share/slop/current");
+    fs::remove_file(&d_current).unwrap();
+    let third_id = release(
+        &d.home,
+        b"#!/bin/sh\n# third-release\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let fourth_id = release(
+        &d.home,
+        b"#!/bin/sh\n# fourth-release\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let arm_upgrade = d.root.join("arm-upgrade-remove");
+    put(&arm_upgrade, "1");
+    executable(
+        d.tools.join("lsof"),
+        format!(
+            "#!/bin/sh\nif [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\n  ln -sfn \"releases/{}\" \"{}\"\nfi\nif test -f \"$PLOT_SESSION_STATE_DIR/live\"; then\n  printf 'p%s\\nc%s\\nn%s\\n' \"$TEST_PID\" \"${{TEST_TOOL:-codex}}\" \"$TEST_WS\"\nfi\nexit 0\n",
+            path(&arm_upgrade),
+            path(&arm_upgrade),
+            path(&d_releases.join(&third_id)),
+            fourth_id,
+            path(&d_current),
+        ),
+    );
+    let upgrade_fail = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+            "--redispatch",
+            "--upgrade",
+        ],
+    );
+    assert_eq!(upgrade_fail["ok"], false, "{upgrade_fail}");
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
+    );
+    let upgrade_repeat = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+            "--redispatch",
+            "--upgrade",
+        ],
+    );
+    assert_eq!(upgrade_repeat["ok"], true, "{upgrade_repeat}");
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
+    );
+    assert_eq!(
+        read(dir_ws.join(".slopmeister-config/state.json"))["release"],
+        fourth_id
+    );
+
+    let arm_reuse_dir = d.root.join("arm-reuse-dir");
+    put(&arm_reuse_dir, "1");
+    executable(
+        d.tools.join("lsof"),
+        format!(
+            "#!/bin/sh\nif [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\nfi\nexit 0\n",
+            path(&arm_reuse_dir),
+            path(&arm_reuse_dir),
+            path(&d_releases.join(&fourth_id)),
+        ),
+    );
+    let dir_reuse_fail = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+            "--redispatch",
+        ],
+    );
+    assert_eq!(dir_reuse_fail["ok"], false, "{dir_reuse_fail}");
+    let dir_err = dir_reuse_fail["error"].as_str().unwrap();
+    assert!(
+        dir_err.contains("selected release was removed during launch")
+            && dir_err.contains("existing workspace was kept unchanged")
+            && !dir_err.contains("rm -rf")
+            && !dir_err.contains("--force")
+            && !dir_err.contains("branch -D"),
+        "{dir_err}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
+    );
+
+    // 4. Fresh `--directory` launch hitting removed release before `Pin::record`:
+    // (a) rolls back the freshly created folder, prints "unused workspace was removed, repeat the
+    // launch" (no raw deletion commands), and repeating the exact launch succeeds;
+    // (b) control: when the folder at that path was replaced with a different inode before
+    // rollback, fails with "workspace replaced" and deletes nothing.
+    use std::time::{Duration, Instant};
+    let fresh_name = "slopmeister-dir-fresh-rb";
+    let mut f = World::new(fresh_name);
+    f.env.insert("TEST_TOOL", "codex".into());
+    f.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let fresh_ws = f.root.join("sessions").join(fresh_name);
+    f.ws = fresh_ws.clone();
+    f.env.insert("TEST_WS", path(&fresh_ws).to_owned());
+    let f_releases = f.home.join(".local/share/slop/releases");
+    let f_current = f.home.join(".local/share/slop/current");
+    let f_r1 = fs::read_link(&f_current)
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let f_r2 = release(
+        &f.home,
+        b"#!/bin/sh\n# fresh-dir-r2\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let f_state_dir = f.home.join(".local/state/slop");
+    private_dir(&f_state_dir);
+    let idx_lock = slop_core::api::lock::Lock::acquire(&f_state_dir.join("launch-index.lock"))
+        .expect("acquire launch-index.lock");
+    let mut child = Command::new(SLOP)
+        .current_dir(&f.home)
+        .env_clear()
+        .envs(&f.env)
+        .args([
+            "--json",
+            "launch",
+            "slopmeister",
+            fresh_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(f.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fresh_ws.join(".slopmeister-config/state.json").is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "fresh directory launch never wrote state.json"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    fs::remove_dir_all(f_releases.join(&f_r1)).unwrap();
+    fs::remove_file(&f_current).unwrap();
+    std::os::unix::fs::symlink(format!("releases/{f_r2}"), &f_current).unwrap();
+    drop(idx_lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let fresh_fail: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let fresh_err = fresh_fail["error"].as_str().unwrap();
+    assert!(
+        fresh_err.contains("selected release was removed during launch")
+            && fresh_err.contains("unused workspace was removed, repeat the launch")
+            && !fresh_err.contains("rm -rf")
+            && !fresh_err.contains("--force")
+            && !fresh_err.contains("branch -D"),
+        "{fresh_err}"
+    );
+    assert!(!fresh_ws.exists(), "fresh directory should be rolled back");
+    let fresh_repeat = f.reply(
+        &f.home,
+        &[
+            "launch",
+            "slopmeister",
+            fresh_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    assert_eq!(fresh_repeat["ok"], true, "{fresh_repeat}");
+    assert_eq!(
+        read(fresh_ws.join(".slopmeister-config/state.json"))["release"],
+        f_r2
+    );
+
+    // Control (b): folder replaced between creation and rollback -> "workspace replaced",
+    // nothing in the replacement folder is deleted.
+    let rep_name = "slopmeister-dir-replaced";
+    let rep_ws = f.root.join("sessions").join(rep_name);
+    let idx_lock = slop_core::api::lock::Lock::acquire(&f_state_dir.join("launch-index.lock"))
+        .expect("acquire launch-index.lock");
+    let mut child = Command::new(SLOP)
+        .current_dir(&f.home)
+        .env_clear()
+        .envs(&f.env)
+        .args([
+            "--json",
+            "launch",
+            "slopmeister",
+            rep_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(f.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rep_ws.join(".slopmeister-config/state.json").is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "replaced directory launch never wrote state.json"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let moved_aside = f.root.join("sessions/moved-aside-dir");
+    fs::rename(&rep_ws, &moved_aside).unwrap();
+    private_dir(&rep_ws);
+    put(rep_ws.join("sentinel.txt"), "do-not-delete\n");
+    fs::remove_dir_all(f_releases.join(&f_r2)).unwrap();
+    drop(idx_lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let rep_fail: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rep_err = rep_fail["error"].as_str().unwrap();
+    assert!(
+        rep_err.contains("selected release was removed during launch")
+            && rep_err.contains("workspace replaced"),
+        "{rep_err}"
+    );
+    assert_eq!(
+        fs::read_to_string(rep_ws.join("sentinel.txt")).unwrap(),
+        "do-not-delete\n"
+    );
+}
+
+#[test]
+fn rollback_worktree_preserves_new_file_and_new_commit() {
+    use std::time::{Duration, Instant};
+
+    // Case 1: file added inside the new worktree during the index-lock wait must stay intact.
+    let name1 = "slopmeister-rb-new-file";
+    let mut t = World::new(name1);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let releases = t.home.join(".local/share/slop/releases");
+    let current = t.home.join(".local/share/slop/current");
+    let r1 = fs::read_link(&current)
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let r2 = release(
+        &t.home,
+        b"#!/bin/sh\n# rb-r2\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let state_dir = t.home.join(".local/state/slop");
+    private_dir(&state_dir);
+    let lock = slop_core::api::lock::Lock::acquire(&state_dir.join("launch-index.lock")).unwrap();
+    let mut child = Command::new(SLOP)
+        .current_dir(&t.home)
+        .env_clear()
+        .envs(&t.env)
+        .args([
+            "--json",
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name1,
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(t.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !t
+        .repo
+        .join(".git/worktrees")
+        .join(name1)
+        .join("slopmeister-config/state.json")
+        .is_file()
+    {
+        assert!(Instant::now() < deadline, "state.json not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    put(t.ws.join("user-added.txt"), "keep-me\n");
+    fs::remove_dir_all(releases.join(&r1)).unwrap();
+    fs::remove_file(&current).unwrap();
+    std::os::unix::fs::symlink(format!("releases/{r2}"), &current).unwrap();
+    drop(lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let reply1: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let err1 = reply1["error"].as_str().unwrap();
+    assert!(
+        err1.contains("automatic cleanup failed")
+            && err1.contains("inspect the workspace before retrying"),
+        "{err1}"
+    );
+    assert_eq!(
+        fs::read_to_string(t.ws.join("user-added.txt")).unwrap(),
+        "keep-me\n"
+    );
+
+    // Case 2: commit added on the new branch during the index-lock wait must stay reachable.
+    let name2 = "slopmeister-rb-new-commit";
+    let ws2 = t.repo.join(".worktrees").join(name2);
+    let lock = slop_core::api::lock::Lock::acquire(&state_dir.join("launch-index.lock")).unwrap();
+    let mut child = Command::new(SLOP)
+        .current_dir(&t.home)
+        .env_clear()
+        .envs(&t.env)
+        .args([
+            "--json",
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name2,
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(t.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !t
+        .repo
+        .join(".git/worktrees")
+        .join(name2)
+        .join("slopmeister-config/state.json")
+        .is_file()
+    {
+        assert!(Instant::now() < deadline, "state.json not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    put(ws2.join("committed.txt"), "keep-commit\n");
+    t.git(&ws2, &["add", "committed.txt"]);
+    t.git(&ws2, &["commit", "-m", "commit during wait"]);
+    let new_commit = t.git(&ws2, &["rev-parse", "HEAD"]);
+    fs::remove_dir_all(releases.join(&r2)).unwrap();
+    drop(lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let reply2: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let err2 = reply2["error"].as_str().unwrap();
+    assert!(
+        err2.contains("automatic cleanup failed")
+            && err2.contains("inspect the workspace before retrying"),
+        "{err2}"
+    );
+    assert_eq!(t.git(&t.repo, &["rev-parse", name2]), new_commit);
+}

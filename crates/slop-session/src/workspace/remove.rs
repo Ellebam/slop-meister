@@ -223,6 +223,44 @@ fn worktree_locked(root: &Path, ws: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn rollback_worktree(
+    repo: &Path,
+    ws: &Path,
+    branch: &str,
+    baseline: &str,
+    expected_id: (u64, u64),
+) -> Result<(), String> {
+    make_writable(ws, Some(expected_id))?;
+    git(
+        repo,
+        &["worktree", "remove", ws.to_str().ok_or("invalid path")?],
+    )?;
+    git(
+        repo,
+        &[
+            "update-ref",
+            "-d",
+            &format!("refs/heads/{branch}"),
+            baseline,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn rollback_directory(ws: &Path, expected_id: (u64, u64)) -> Result<(), String> {
+    make_writable(ws, Some(expected_id))?;
+    let meta = ws.symlink_metadata().map_err(|_| "missing workspace")?;
+    if meta.file_type().is_symlink()
+        || !meta.is_dir()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || (meta.dev(), meta.ino()) != expected_id
+    {
+        return Err("workspace replaced".into());
+    }
+    fs::remove_dir_all(ws).map_err(|_| "failed to remove directory session")?;
+    Ok(())
+}
+
 pub(crate) fn remove(
     ws: &Path,
     force: bool,
@@ -238,24 +276,26 @@ pub(super) fn execute(
 ) -> Result<Value, String> {
     let repo = scope(ws)?;
     let name = ws.file_name().unwrap().to_str().unwrap();
-    let paths = home()?;
-    pin::ensure(&paths.state())?;
-    let _index =
-        Lock::acquire(&paths.state().join("launch-index.lock")).map_err(|_| "launch index busy")?;
-    let locks = paths.state().join("launch-locks");
+    let state_dir = home()?.state();
+    pin::ensure(&state_dir)?;
+    let locks = state_dir.join("launch-locks");
     pin::ensure(&locks)?;
     let _guard = Lock::acquire(&locks.join(name)).map_err(|_| "workspace busy")?;
     let s = verify(ws)?;
     if s["directory"] != repo.is_none() || s.get("task").is_some_and(|v| v != name) {
         return Err("wrong session type or name".into());
     }
-    let rows = if let Some(repo) = repo {
-        repository::registered(repo, ws, name)?;
-        repository::members(ws, &s)?
-    } else {
-        vec![json!({"worktree":ws})]
-    };
     let stop = retiring.is_some_and(|(_, _, stop)| stop);
+    let (rows, absent_companions) = if let Some(repo) = repo {
+        repository::registered(repo, ws, name)?;
+        if stop {
+            (repository::members(ws, &s)?, vec![])
+        } else {
+            repository::removable_members(ws, &s)?
+        }
+    } else {
+        (vec![json!({"worktree":ws})], vec![])
+    };
     let slot = if retiring.is_some() && s["allocation"] == ".slot.env" {
         Some((s["plot"].as_str().ok_or("missing plot")?, None))
     } else {
@@ -298,6 +338,15 @@ pub(super) fn execute(
         }
         None
     };
+    if !stop {
+        let index = pin::lock_index(&state_dir)?;
+        for &(path, (dev, ino), _) in &checked_rows {
+            pin::check_removable(&index, path, dev, ino)?;
+        }
+    }
+    for companion in &absent_companions {
+        pin::retire_absent(companion)?;
+    }
     if let Some((worker, handle, _)) = retiring {
         super::retire::disconnect(ws, handle, worker)?;
         let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing home")?);
@@ -371,7 +420,23 @@ pub(super) fn execute(
         {
             return Err("workspace removal unconfirmed".into());
         }
-        pin::removed(path, dev, ino)?;
+        {
+            let retire = || -> Result<(), String> {
+                let index = pin::lock_index(&state_dir)?;
+                pin::removed(&index, path, dev, ino)
+            };
+            retire().map_err(|e| {
+                let q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
+                let hint = if path == ws {
+                    format!("slop workspace forget {q}")
+                } else {
+                    format!("slop workspace remove {q}")
+                };
+                format!(
+                    "{e}; directory was removed, retire the remaining launch reference with: {hint}"
+                )
+            })?;
+        }
     }
     if let Some(slot) = allocation {
         slot.release()?;
@@ -380,47 +445,55 @@ pub(super) fn execute(
 }
 
 pub(crate) fn forget(ws: &Path) -> Result<Value, String> {
-    let repo = scope(ws)?.ok_or("expected worktree path")?;
+    let repo = scope(ws)?;
     let arg = ws.to_str().ok_or("invalid worktree")?;
     if !ws
         .symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        || git(repo, &["worktree", "list", "--porcelain", "-z"])?
-            .split('\0')
-            .any(|v| v == format!("worktree {arg}"))
     {
         return Err("cannot forget live or registered workspace".into());
     }
-    let list = clients::orca(&["repo", "list"])?;
-    let mut ids = list["repos"]
-        .as_array()
-        .ok_or("missing Orca inventory")?
-        .iter()
-        .filter(|r| r["path"] == json!(repo));
-    if let Some(row) = ids.next() {
-        let id = row["id"]
-            .as_str()
-            .filter(|_| ids.next().is_none())
-            .ok_or("ambiguous Orca repository")?;
-        git(
-            repo,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "--detach",
-                "--no-checkout",
-                arg,
-                "HEAD",
-            ],
-        )?;
-        let selector = format!("id:{id}::{arg}");
-        let result = clients::orca(&["worktree", "show", "--worktree", &selector])
-            .and_then(|_| clients::orca(&["worktree", "rm", "--worktree", &selector, "--force"]));
-        if ws.exists() {
-            git(repo, &["worktree", "remove", arg])?;
+    if let Some(repo) = repo {
+        if git(repo, &["worktree", "list", "--porcelain", "-z"])?
+            .split('\0')
+            .any(|v| v == format!("worktree {arg}"))
+        {
+            return Err("cannot forget live or registered workspace".into());
         }
-        result?;
+        let list = clients::orca(&["repo", "list"])?;
+        let mut ids = list["repos"]
+            .as_array()
+            .ok_or("missing Orca inventory")?
+            .iter()
+            .filter(|r| r["path"] == json!(repo));
+        if let Some(row) = ids.next() {
+            let id = row["id"]
+                .as_str()
+                .filter(|_| ids.next().is_none())
+                .ok_or("ambiguous Orca repository")?;
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--detach",
+                    "--no-checkout",
+                    arg,
+                    "HEAD",
+                ],
+            )?;
+            let selector = format!("id:{id}::{arg}");
+            let result =
+                clients::orca(&["worktree", "show", "--worktree", &selector]).and_then(|_| {
+                    clients::orca(&["worktree", "rm", "--worktree", &selector, "--force"])
+                });
+            if ws.exists() {
+                git(repo, &["worktree", "remove", arg])?;
+            }
+            result?;
+        }
     }
+    pin::retire_absent(ws)?;
     Ok(json!({"forgotten":ws}))
 }

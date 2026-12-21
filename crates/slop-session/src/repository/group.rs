@@ -209,6 +209,75 @@ pub(crate) fn verified_members(
     Ok(rows.clone())
 }
 
+/// Like `members`, but also classifies recorded companions that are already absent on disk and
+/// unregistered in their repository's `git worktree list` so a retried `workspace remove` can
+/// retire their orphaned launch references without stranding the primary workspace.
+pub(crate) fn removable_members(
+    ws: &Path,
+    s: &Value,
+) -> Result<(Vec<Value>, Vec<PathBuf>), String> {
+    if s["directory"] == true || !s["session"].is_null() {
+        return Err("expected primary worktree".into());
+    }
+    let first = record(ws, s)?;
+    if s["repositories"].is_null() {
+        return Ok((vec![first], vec![]));
+    }
+    let rows = s["repositories"]
+        .as_array()
+        .ok_or("invalid repository inventory")?;
+    if rows.first() != Some(&first) {
+        return Err("primary repository changed".into());
+    }
+    let storage = ws.join(STORAGE);
+    let mut seen = BTreeSet::from([first["common"].to_string()]);
+    let mut live = vec![first.clone()];
+    let mut absent = Vec::new();
+    for row in &rows[1..] {
+        let path = Path::new(row["worktree"].as_str().ok_or("invalid member")?);
+        if path.parent() != Some(storage.as_path())
+            || !seen.insert(row["common"].to_string())
+            || ["plot", "commit", "shipping", "branch"]
+                .iter()
+                .any(|k| row[k] != first[k])
+        {
+            return Err("duplicate or foreign repository".into());
+        }
+        if path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            let repo = Path::new(row["repository"].as_str().ok_or("invalid member")?);
+            let name_ok = path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| !v.starts_with('.') && !v.chars().any(char::is_control));
+            if !name_ok
+                || storage.is_symlink()
+                || repo.join(".git").is_symlink()
+                || common(repo)? != repo.join(".git")
+                || row["common"] != json!(repo.join(".git"))
+                || git(repo, &["worktree", "list", "--porcelain", "-z"])?
+                    .split('\0')
+                    .any(|v| v == format!("worktree {}", path.display()))
+            {
+                return Err("companion changed".into());
+            }
+            absent.push(path.to_owned());
+            continue;
+        }
+        if path.canonicalize().ok().as_deref() != Some(path) {
+            return Err("duplicate or foreign repository".into());
+        }
+        let state = workspace::verify(path)?;
+        if state["session"] != json!(ws) || record(path, &state)? != *row {
+            return Err("companion changed".into());
+        }
+        live.push(row.clone());
+    }
+    Ok((live, absent))
+}
+
 pub(crate) fn bind(
     ws: &Path,
     dir: &Path,
