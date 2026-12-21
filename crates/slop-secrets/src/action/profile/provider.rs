@@ -280,7 +280,12 @@ fn execute_with_op(
         });
         let receive_err = s.spawn(move || {
             let mut buf = vec![];
-            let _ = err_pipe.take(STDERR_CLASSIFY_LIMIT).read_to_end(&mut buf);
+            let mut err_pipe = err_pipe;
+            let _ = err_pipe
+                .by_ref()
+                .take(STDERR_CLASSIFY_LIMIT)
+                .read_to_end(&mut buf);
+            let _ = std::io::copy(&mut err_pipe, &mut std::io::sink());
             buf
         });
         let status = loop {
@@ -316,6 +321,13 @@ fn execute_with_op(
             return Err(FAILED);
         }
         let result: Value = serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
+        if status != Some(0)
+            && result
+                .as_object()
+                .is_some_and(|o| o.len() == 1 && o.contains_key("error"))
+        {
+            return Err(FAILED);
+        }
         return write::checked(action, args, status, result);
     }
     let parsed = serde_json::from_slice::<Value>(&bytes);
@@ -619,4 +631,16 @@ esac
     );
     let ok = execute_with_op(&op_bin, &data, &args, &|| false).unwrap();
     assert_eq!(ok["result"], "JIRA_CONTEXT_PASS");
+
+    // Write actions still return ACTION_FAILED (not INVALID_RECEIPT) on envelope JSON errors.
+    let mut write_data = data.clone();
+    write_data["action"] = json!("jira-write");
+    let write_args = ["--create", "DEMO", "--fields", r#"{"summary":"x"}"#].map(String::from);
+    write_stub(
+        r#"cat >/dev/null; echo '{"error":"ACTION_FAILED: supervisor peer socket check failed"}'; exit 1"#,
+    );
+    assert_eq!(
+        execute_with_op(&op_bin, &write_data, &write_args, &|| false).unwrap_err(),
+        "ACTION_FAILED"
+    );
 }
