@@ -146,10 +146,12 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         goal,
         r"\b(clos|quit|exit|start|shut down|open|launch|run|session|restart|reopen|relaunch)",
     );
-    let loss = has(
-        goal,
-        r"\b(disappear|vanish|los[est]|gone|forget|forgot|wipe|eras|blank|empty|reset|clear|delet)",
-    );
+    if has(goal, r"(?m)^[ \t#*_-]*Goal\b") {
+        return Err("duplicate Goal");
+    }
+    let loss = Regex::new(
+        r"(?i)\b(disappear|vanish|los[est]|gone|forget|forgot|wipe|eras|blank|empty|reset|clear|delet|discard)",
+    ).unwrap().find(goal);
     let persists = has(
         goal,
         r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|(?:between|across) (runs|sessions|uses)|next (run|launch|session)|last beyond|outlive|durab|carry over)",
@@ -158,22 +160,32 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
             goal,
             r"\b(stay|remain|available|still|again|back|there|intact|read\b|see\b|list\b|find\b)",
         );
-    // A description of the current bug can name the notes later. A request
-    // to cause that loss is not evidence that the notes should survive.
     let notes = r"\bnotes?\b";
-    let prevents_loss = loss
-        && has(
-            goal,
-            r"\b(stop|prevent|avoid|never|no longer|not|without|don['’]t)\b",
-        );
-    let describes_loss = loss
-        && lifecycle
-        && !has(
-            goal,
-            r"\b(make|let|ensure|cause|should|must|want|clear|delete|erase|wipe|reset|discard|lose|forget)\b",
-        )
-        && (has(goal, notes) || has(goal, r"\bapp\b") && has(reply, notes));
-    if !(describes_loss || has(goal, notes) && (prevents_loss || persists && !loss)) {
+    let valid = if let Some(word) = loss {
+        // Only a cue before the loss can negate it. A later "without asking"
+        // does not turn a request to delete notes into a request to keep them.
+        let before = goal[..word.start()].trim();
+        if has(
+            before,
+            r"\b(stop|prevent|avoid|never|no longer|not|without|instead of|don['’]t)\b",
+        ) {
+            has(goal, notes)
+        } else if before.is_empty()
+            || has(
+                before,
+                r"\b(make|let|ensure|cause|should|must|want|please)\b",
+            )
+        {
+            false
+        } else {
+            // An opening can describe the current loss and name the notes later.
+            has(goal, notes) && (persists || lifecycle)
+                || lifecycle && has(goal, r"\bapp\b") && has(reply, notes)
+        }
+    } else {
+        persists && has(goal, notes)
+    };
+    if !valid {
         return Err("missing note persistence goal");
     }
     let choice = sections[3];

@@ -530,7 +530,25 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     }
     verify(&plan("Save, e.g. on exit."), notes).unwrap();
     verify(&goal("Stop notes from disappearing after restart."), notes).unwrap();
-    assert!(verify_opening(&goal("Ensure notes are erased on every restart.")).is_err());
+    for valid in [
+        "Notes should survive restarts instead of being lost.",
+        "Notes should survive a restart instead of being erased.",
+        "Keep notes after restart and clear the draft field.",
+    ] {
+        verify(&goal(valid), notes).unwrap();
+    }
+    for destructive in [
+        "Ensure notes are erased on every restart.",
+        "Make notes disappear, not persist, after restart.",
+        "Delete every note when the app starts, without asking.",
+        "Wipe notes on restart so they don't persist.",
+    ] {
+        assert_eq!(
+            verify_opening(&goal(destructive)),
+            Err("missing note persistence goal")
+        );
+    }
+    assert!(verify_opening(&format!("Goal-oriented review.\n{reply}")).is_err());
     for line in reply.lines() {
         assert!(verify_opening(&reply.replace(line, "")).is_err(), "{line}");
     }
