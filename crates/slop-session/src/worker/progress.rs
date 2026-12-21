@@ -151,7 +151,9 @@ impl Progress {
             "ci-stalled" => {}
             _ => {
                 self.notices = if review == "nudge" { 1 } else { 2 };
-                self.last_notice = t
+                self.last_notice = t;
+                // Count command progress anew, so earlier use cannot delay the next notice.
+                self.cmd_cpu = None
             }
         }
     }
@@ -474,11 +476,10 @@ impl Progress {
                         if grew {
                             self.cmd_pause = t;
                         }
-                        grew || t >= self.cmd_pause.saturating_add(COMMAND_LIMIT)
-                            || next.total < prev.total && next.pids.is_empty()
+                        grew || next.total < prev.total && next.pids.is_empty()
                     }
                 };
-                // Slow progress adds up across samples, but only within one COMMAND_LIMIT.
+                // Keep the old baseline so slow progress adds up across samples.
                 if progressed {
                     self.cmd_cpu = Some(next);
                 }

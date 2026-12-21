@@ -1533,7 +1533,7 @@ fn command_progress_outlives_the_command_and_counts_in_small_steps() {
         assert_eq!(p.stall(&w, &r, t), Some("nudge"), "{cpu:?}");
     }
 
-    // Use below the limit does not add up beyond 20 minutes and delay the second notice.
+    // Use below the limit before the first notice does not delay the second one.
     let mut p = Progress::default();
     for minute in (0..20).step_by(2) {
         let r = row("working", minute, Some(minute * 3 / 2));
@@ -1548,6 +1548,25 @@ fn command_progress_outlives_the_command_and_counts_in_small_steps() {
         p.stall(&w, &row("working", 35, Some(52)), 37 * MINUTE),
         Some("escalate")
     );
+
+    // After a notice, or first seen late, a watch at 15 ms per sample is progress again.
+    for (noticed, start) in [(true, 22), (false, 25)] {
+        let mut p = Progress::default();
+        if noticed {
+            assert_eq!(p.stall(&w, &row("working", 0, Some(30)), 2 * MINUTE), None);
+            let r = row("working", 20, Some(30));
+            assert_eq!(p.stall(&w, &r, 22 * MINUTE), Some("nudge"));
+            p.sent("nudge", 22 * MINUTE);
+        }
+        for minute in (start..start + 40).step_by(2) {
+            let mut r = row("working", minute, Some(40 + (minute - start) * 15 / 2));
+            if !noticed {
+                r["workAt"] = json!(start * MINUTE);
+            }
+            assert_eq!(p.stall(&w, &r, minute * MINUTE), None, "{noticed} {minute}");
+            p = roundtrip(&p, &w);
+        }
+    }
 
     // 2. A build watch at 15 ms per sample stays quiet, also with a value a remote host made up.
     let mut p = Progress::default();
