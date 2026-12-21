@@ -34,7 +34,7 @@ New workers use the selected binary. Running workers keep their pins. After inst
 
 ### Trust choices
 
-- For an attested PR merge, use the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform. The expected digest, merge SHA, PR and run identify the build.
+- For an attested `main` build, set `update.revision` to the exact `main` commit SHA and `update.run` to its Actions run ID in `~/.config/slop/config.toml`, omit `update.pr`, and run `slop update --to "$sha256"`. Candidates stay downloadable for 7 days. For an attested PR merge, add `update.pr` and follow the [CI drill](../CONTRIBUTING.md#hotfix-drill-before-switching-workstations) on either platform.
 - For a signed binary, keep `FILE.sig` beside `FILE` and run `slop update --signed FILE --revision COMMIT`. Supply the full lowercase commit SHA. Add `--trial` only for a local trial. OpenSSH verifies the bytes with the [embedded key](../crates/slop-setup/src/update/release.pub) in namespace `slop-<trial or release>-<target>-<commit>`. Check the chosen revision yourself. A valid older signature still works. Linux trials use the native GNU target and releases use musl.
 - For unsigned development in a trusted checkout, use `slop update --local . --allow-unsigned` outside worker terminals. Approve the desktop dialog on macOS or Linux with Zenity. Cancel to leave the binary unchanged. This runs local build scripts. A failed verification never falls back to this route.
 
@@ -143,7 +143,7 @@ Find 0.11.0 and earlier in [the previous release notes](https://github.com/Elleb
 
 ## Publishing
 
-The version comes from the workspace in [Cargo.toml](../Cargo.toml). Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux binary and verifies installation and digest refusals. Eligible pull requests produce a signed build attestation.
+The version comes from the workspace in [Cargo.toml](../Cargo.toml). Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux and macOS binaries, attests pushes to `main` and eligible pull requests, and verifies installation and digest, revision and ref refusals.
 
 Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history builds and attests both assets. After owner approval the isolated `release-signing` job uses the environment’s 1Password token to sign the same binaries. It uploads `signed-binaries` for seven days. CI never starts clients or connects to the workstations.
 
