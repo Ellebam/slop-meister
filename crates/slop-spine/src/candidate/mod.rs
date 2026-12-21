@@ -72,6 +72,9 @@ pub fn freeze(s: &Session) -> Result<Candidate> {
     Ok(c)
 }
 pub fn current(s: &Session) -> Result<Candidate> {
+    if s.launch.directory {
+        return Err("directory session has no Git repository".into());
+    }
     let c: Candidate = s.load("candidate.json")?;
     if c.owner != s.binding()
         || c.id != digest(format!("{}:{}:{}", c.owner, c.base, c.tree))
@@ -88,6 +91,9 @@ pub fn oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 pub fn verify(s: &Session, commit: &str) -> Result<Candidate> {
+    if s.launch.directory {
+        return Err("directory session has no Git repository".into());
+    }
     let c: Candidate = s.load("candidate.json")?;
     if !oid(commit)
         || !oid(&c.base)

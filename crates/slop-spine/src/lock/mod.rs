@@ -24,9 +24,11 @@ pub struct Launch {
     pub spine_digest: String,
     pub commit: String,
     pub shipping: String,
-    pub ship_target: Target,
+    #[serde(default)]
+    pub ship_target: Option<Target>,
     pub roots: Vec<String>,
-    pub baseline: String,
+    #[serde(default)]
+    pub baseline: Option<String>,
     #[serde(default)]
     pub directory: bool,
     #[serde(default)]
@@ -83,8 +85,16 @@ impl Session {
         if repo != path {
             return Err("noncanonical workspace".into());
         }
-        let git = crate::ship::git(&repo, &["rev-parse", "--absolute-git-dir"])?;
-        let dir = Path::new(&git).join("slopmeister-config");
+        let is_dir = repo
+            .join(".git")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let dir = if is_dir {
+            repo.join(".slopmeister-config")
+        } else {
+            let git = crate::ship::git(&repo, &["rev-parse", "--absolute-git-dir"])?;
+            Path::new(&git).join("slopmeister-config")
+        };
         let meta = dir
             .symlink_metadata()
             .map_err(|_| "missing session state")?;
@@ -97,8 +107,11 @@ impl Session {
         let guard = Lock::acquire(&dir.join(guard_name)).map_err(|_| "session busy or unsafe")?;
         let launch: Launch =
             state::load(&dir.join("state.json")).map_err(|_| "invalid session state")?;
+        if !is_dir && (launch.ship_target.is_none() || launch.baseline.is_none()) {
+            return Err("invalid session state".into());
+        }
         if launch.worktree != repo
-            || launch.directory
+            || launch.directory != is_dir
             || !crate::valid_id(&launch.task)
             || launch.run.is_empty()
         {
@@ -127,6 +140,9 @@ impl Session {
             .unwrap_or("workspace")
     }
     pub fn git(&self, args: &[&str]) -> Result<String> {
+        if self.launch.directory {
+            return Err("directory session has no Git repository".into());
+        }
         crate::ship::git(self.repo(), args)
     }
     pub fn load<T: serde::de::DeserializeOwned>(&self, file: &str) -> Result<T> {

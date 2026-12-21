@@ -130,7 +130,8 @@ pub fn workspace(s: &Session) -> Result<()> {
 /// Where to read what a push changes. The name keeps the settings of `origin` and reads its fetch
 /// address, so a clone that pushes elsewhere reads the saved address.
 pub fn source(s: &Session) -> Result<&str> {
-    let saved = &s.launch.ship_target.remote;
+    let target = s.launch.ship_target.as_ref();
+    let saved = &target.ok_or("shipping not allowed")?.remote;
     if s.git(&["remote", "get-url", "--all", "origin"])? == *saved {
         return Ok("origin");
     }
@@ -154,7 +155,9 @@ pub fn remote(s: &Session, name: &str) -> Result<Option<String>> {
     Ok(None)
 }
 pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
-    let saved = &s.launch.ship_target;
+    let Some(saved) = &s.launch.ship_target else {
+        return Err("shipping not allowed".into());
+    };
     if s.launch.shipping != "allow" || !matches!(s.launch.commit.as_str(), "allow" | "deny") {
         return Err("shipping not allowed".into());
     }
@@ -201,7 +204,10 @@ pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
         ])?;
     }
     let ancestor = s.git(&["merge-base", sha, &tip])?;
-    if !oid(&ancestor) || !oid(&s.launch.baseline) {
+    let Some(baseline) = s.launch.baseline.as_deref() else {
+        return Err("invalid launch baseline".into());
+    };
+    if !oid(&ancestor) || !oid(baseline) {
         return Err("invalid launch baseline".into());
     }
     if !s.launch.roots.is_empty() {
@@ -220,9 +226,9 @@ pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
         };
         if changed(&ancestor)?
             && (s
-                .git(&["merge-base", "--is-ancestor", &s.launch.baseline, &ancestor])
+                .git(&["merge-base", "--is-ancestor", baseline, &ancestor])
                 .is_ok()
-                || changed(&s.launch.baseline)?)
+                || changed(baseline)?)
         {
             return Err("delivered configuration changed, if upstream changed it sync the default branch of your fork".into());
         }
