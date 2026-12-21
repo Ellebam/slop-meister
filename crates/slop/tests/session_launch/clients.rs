@@ -956,3 +956,202 @@ fn remote_binary_is_only_a_path_for_the_sender() {
         "invalid --remote-binary",
     );
 }
+
+#[test]
+fn slot_up_skips_stray_worktree_file_and_waits_for_compose_services() {
+    let run_case = |suffix: &str, mode: &str| {
+        let name = format!("slopmeister-{suffix}");
+        let mut t = World::new(&name);
+        let slots = t.home.join("slots");
+        t.env.insert("SLOT_STATE_DIR", path(&slots).into());
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        put(
+            t.home
+                .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+            PLOT.replace(
+                "none = true",
+                &format!(
+                    "max = 2\ncompose = 'stack.yml'\n[slots.ports]\nDB_PORT = {}",
+                    port - 1
+                ),
+            ),
+        );
+        put(
+            t.repo.join("stack.yml"),
+            "services:\n  db: {}\n  init: {}\n",
+        );
+        t.git(&t.repo, &["add", "stack.yml"]);
+        t.git(&t.repo, &["commit", "-m", "Add compose fixture"]);
+
+        // Plant a stray regular file alongside an existing valid slot workspace.
+        let worktrees = t.repo.join(".worktrees");
+        fs::create_dir_all(worktrees.join("slopmeister-existing")).unwrap();
+        put(worktrees.join(".DS_Store"), "stray");
+        put(
+            worktrees.join("slopmeister-existing/.slot.env"),
+            "SLOT=2\nSLOT_NAME=slopmeister-existing\nSLOT_TARGET=slopmeister\n",
+        );
+
+        let log = t.home.join("docker.log");
+        let polls = t.home.join("ps.count");
+        t.env.insert("DOCKER_CASE", mode.into());
+        t.env.insert("DOCKER_LOG", path(&log).into());
+        t.env.insert("DOCKER_POLLS", path(&polls).into());
+        executable(
+            t.tools.join("docker"),
+            r#"#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$DOCKER_LOG"
+case " $* " in
+    *" --wait "*|*" --wait-timeout "*)
+        echo "unexpected --wait flag" >&2
+        exit 99
+        ;;
+esac
+case "$*" in
+    *"config --services"*)
+        printf 'db\ninit\n'
+        ;;
+    *" ps "*)
+        n=0
+        if test -f "$DOCKER_POLLS"; then
+            n=$(cat "$DOCKER_POLLS")
+        fi
+        n=$((n + 1))
+        printf '%s' "$n" > "$DOCKER_POLLS"
+        case "$DOCKER_CASE" in
+            ok-oneshot)
+                if [ "$n" -eq 1 ]; then
+                    printf '{"Service":"db","State":"running","Health":"starting"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                else
+                    printf '{"Service":"db","State":"running","Health":"healthy"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                fi
+                ;;
+            exit-one)
+                printf '{"Service":"db","State":"running","Health":"healthy"}\n{"Service":"init","State":"exited","ExitCode":1}\n'
+                ;;
+            unhealthy)
+                printf '{"Service":"db","State":"running","Health":"unhealthy"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                ;;
+        esac
+        ;;
+esac
+"#,
+        );
+        (t, name, log, polls)
+    };
+
+    // Case 1: stray file skipped in status + slot up, one-shot exit 0 with db starting -> healthy passes.
+    let (t, name, log, polls) = run_case("oneshot0", "ok-oneshot");
+    let status = t.ok(&t.home, &["slot", "status", path(&t.repo)]);
+    assert_eq!(
+        status.as_str().unwrap(),
+        "slopmeister slot 2: slopmeister-existing"
+    );
+    let up = [
+        "slot",
+        "up",
+        path(&t.repo),
+        "slopmeister",
+        &name,
+        "--tool",
+        "codex",
+        "--model",
+        "fixture-model",
+        "--confirm-timeout",
+        "3",
+    ];
+    let ok = t.ok(&t.home, &up);
+    assert_eq!(ok["confirmed"], true, "{ok}");
+    let calls = text(&log);
+    let up_calls: Vec<_> = calls.lines().filter(|l| l.contains(" up ")).collect();
+    assert_eq!(up_calls.len(), 1, "{calls}");
+    assert!(up_calls[0].ends_with(" up -d"), "{calls}");
+    assert!(calls.contains("config --services"), "{calls}");
+    assert!(calls.contains("ps --all --format json"), "{calls}");
+    assert!(text(&polls).parse::<usize>().unwrap() >= 2);
+
+    // Symlink in .worktrees pointing to a folder with a valid .slot.env is still refused.
+    let target = t.root.join("linked-slot");
+    fs::create_dir_all(&target).unwrap();
+    put(
+        target.join(".slot.env"),
+        "SLOT=1\nSLOT_NAME=slopmeister-linked\nSLOT_TARGET=slopmeister\n",
+    );
+    symlink(&target, t.repo.join(".worktrees/slopmeister-linked")).unwrap();
+    t.error(
+        &t.home,
+        &["slot", "status", path(&t.repo)],
+        "unsafe slot workspace",
+    );
+
+    // Case 2: one-shot service exiting 1 fails fast during slot preparation.
+    let (t, name, log, _) = run_case("oneshot1", "exit-one");
+    let started = std::time::Instant::now();
+    let reply = t.error(
+        &t.home,
+        &[
+            "slot",
+            "up",
+            path(&t.repo),
+            "slopmeister",
+            &name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+        ],
+        "Compose service init exited 1",
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "expected fast failure, took {:?}: {reply}",
+        started.elapsed()
+    );
+    assert!(!t.state.join("live").exists());
+    assert_eq!(
+        read(t.home.join("slots/slopmeister-slot1/prepared.json"))[0],
+        false
+    );
+    let calls = text(&log);
+    assert_eq!(calls.lines().filter(|l| l.contains(" up ")).count(), 1);
+
+    // Case 3: unhealthy service fails fast during slot preparation.
+    let (t, name, log, _) = run_case("unhealthy", "unhealthy");
+    let started = std::time::Instant::now();
+    let reply = t.error(
+        &t.home,
+        &[
+            "slot",
+            "up",
+            path(&t.repo),
+            "slopmeister",
+            &name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+        ],
+        "Compose service db unhealthy",
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "expected fast failure, took {:?}: {reply}",
+        started.elapsed()
+    );
+    assert!(!t.state.join("live").exists());
+    assert_eq!(
+        read(t.home.join("slots/slopmeister-slot1/prepared.json"))[0],
+        false
+    );
+    let calls = text(&log);
+    assert_eq!(calls.lines().filter(|l| l.contains(" up ")).count(), 1);
+}
