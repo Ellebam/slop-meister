@@ -8,7 +8,7 @@ fn codex_requires_the_delivered_server_and_rejects_policy_overrides() {
     fs::create_dir(&root).unwrap();
     let exe = env::current_exe().unwrap();
     let server = format!(
-        r#"{{ command = {:?}, args = ["action", "jira-write", "--native"] }}"#,
+        r#"{{ command = {:?}, args = ["action", "jira-write", "--native"], env_vars = ["SLOPMEISTER_SESSION_WORKSPACE", "CODEX_THREAD_ID"] }}"#,
         exe
     );
     let pin = format!("mcp_servers.jira_write={server}");
@@ -25,6 +25,7 @@ fn codex_requires_the_delivered_server_and_rejects_policy_overrides() {
         "-capproval_policy=never",
         "-cprojects .a=1",
         "-cmcp_servers.jira_write.command=1",
+        "-cmcp_servers.jira_write.env_vars=[\"HOME\"]",
     ] {
         args.push(opt.into());
         assert_eq!(check(&args), Err(DENIED));
