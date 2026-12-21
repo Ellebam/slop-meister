@@ -186,8 +186,7 @@ impl Node {
                 roster.hold(&t, &self.primary, &self.local)?;
                 write(&self.root, &roster)?;
                 {
-                    let _index = Lock::acquire(&self.root.join("launch-index.lock"))
-                        .map_err(|_| "launch index busy")?;
+                    let _index = crate::launch::pin::lock_index(&self.root)?;
                     transfer::reconciled(&self.root, &t)?;
                 }
                 if awaiting && !roster.plots.values().any(|p| p.to == self.local) {
