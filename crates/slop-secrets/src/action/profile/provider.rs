@@ -25,8 +25,15 @@ const OP: &str = if cfg!(target_os = "macos") {
 };
 const WINDOW: Duration = Duration::from_secs(300);
 const TOKEN: &str = "OP_SERVICE_ACCOUNT_TOKEN";
+const STDERR_CLASSIFY_LIMIT: u64 = 4096;
 
 const ALLOWED_READ_ERRORS: &[&str] = &[
+    "ACTION_FAILED: provider input framing failed",
+    "ACTION_FAILED: response contained secret material",
+    "ACTION_FAILED: supervisor argv mismatch",
+    "ACTION_FAILED: supervisor binary mismatch",
+    "ACTION_FAILED: supervisor peer socket check failed",
+    "ACTION_FAILED: supervisor process lookup failed",
     "ACTION_OUTPUT_LIMIT",
     "ACTION_TIMEOUT",
     "ARGUMENTS_NOT_SUPPORTED",
@@ -35,8 +42,8 @@ const ALLOWED_READ_ERRORS: &[&str] = &[
     "CONFIG_INVALID: backlog_jql is not configured in profile",
     "CONFIG_INVALID: client certificate mismatch",
     "CONFIG_INVALID: invalid 1Password reference",
-    "CONFIG_INVALID: invalid app_id",
     "CONFIG_INVALID: invalid account_id or vault_id",
+    "CONFIG_INVALID: invalid app_id",
     "CONFIG_INVALID: invalid origin URL",
     "CONFIG_INVALID: invalid server_ca",
     "CONFIG_INVALID: invalid vault_name or certificate_document",
@@ -44,6 +51,7 @@ const ALLOWED_READ_ERRORS: &[&str] = &[
     "CONFIG_INVALID: missing resolved credential",
     "CONFIG_INVALID: profile is not a JSON object",
     "CONFIG_INVALID: profile keys do not match action schema",
+    "CONFIG_INVALID: provider payload invalid",
     "CONFIG_INVALID: service token leaked into provider",
     "CONFIG_INVALID: supervisor action mismatch",
     "CONFIG_INVALID: token_file must be an absolute path",
@@ -63,7 +71,53 @@ fn allowed_read_error(code: &str) -> Option<&'static str> {
     ALLOWED_READ_ERRORS.iter().copied().find(|&c| c == code)
 }
 
-fn account(data: &Value) -> Result<Command> {
+// Classify 1Password CLI stderr into fixed cause classes without ever surfacing stderr bytes.
+fn classify_op_stderr(stderr: &[u8], fallback: &'static str) -> &'static str {
+    let text = String::from_utf8_lossy(&stderr[..stderr.len().min(STDERR_CLASSIFY_LIMIT as usize)])
+        .to_ascii_lowercase();
+    if text.contains("rate limit") || text.contains("too many requests") || text.contains("429") {
+        "ACTION_FAILED: 1Password CLI rate limited"
+    } else if text.contains("unauthorized")
+        || text.contains("401")
+        || text.contains("invalid token")
+        || text.contains("service account token")
+        || text.contains("authentication")
+        || text.contains("sign in")
+        || text.contains("signed in")
+    {
+        "ACTION_FAILED: 1Password authentication refused"
+    } else if text.contains("403")
+        || text.contains("forbidden")
+        || text.contains("permission denied")
+        || text.contains("not authorized")
+        || text.contains("access denied")
+        || text.contains("doesn't have permission")
+        || text.contains("read-only file system")
+    {
+        "ACTION_FAILED: 1Password access denied"
+    } else if text.contains("isn't a valid")
+        || text.contains("could not be found")
+        || text.contains("not found")
+        || text.contains("no item")
+        || text.contains("no vault")
+        || text.contains("does not exist")
+    {
+        "ACTION_FAILED: 1Password item or vault not found"
+    } else if text.contains("timed out")
+        || text.contains("timeout")
+        || text.contains("dial tcp")
+        || text.contains("no such host")
+        || text.contains("connection refused")
+        || text.contains("network")
+        || text.contains("tls")
+    {
+        "ACTION_FAILED: 1Password network failure"
+    } else {
+        fallback
+    }
+}
+
+fn account_with_op(op_bin: &Path, data: &Value) -> Result<Command> {
     let bytes = tier::private(Path::new(field(data, "token_file")?))?;
     let token = std::str::from_utf8(&bytes)
         .map_err(|_| "CONFIG_INVALID: token_file is not UTF-8")?
@@ -73,7 +127,7 @@ fn account(data: &Value) -> Result<Command> {
     if !SERVICE_TOKEN.is_match(token) || bytes.len() > 16384 {
         return Err("CONFIG_INVALID: invalid service account token format");
     }
-    let mut op = Command::new(OP);
+    let mut op = Command::new(op_bin);
     let home = tier::home()?;
     op.env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -91,10 +145,10 @@ fn account(data: &Value) -> Result<Command> {
     Ok(op)
 }
 
-fn verify(data: &Value, deadline: Instant) -> Result<Command> {
-    let mut command = account(data)?;
+fn verify_with_op(op_bin: &Path, data: &Value, deadline: Instant) -> Result<Command> {
+    let mut command = account_with_op(op_bin, data)?;
     let call = |argv: &[&str], err: &'static str| {
-        let mut op = Command::new(OP);
+        let mut op = Command::new(op_bin);
         op.env_clear()
             .envs(command.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
             .args(argv);
@@ -107,7 +161,7 @@ fn verify(data: &Value, deadline: Instant) -> Result<Command> {
         )
         .map_err(|_| err)?;
         if out.code != 0 {
-            return Err(err);
+            return Err(classify_op_stderr(&out.stderr, err));
         }
         Ok(out.stdout)
     };
@@ -138,6 +192,15 @@ fn verify(data: &Value, deadline: Instant) -> Result<Command> {
 }
 
 pub(crate) fn execute(data: &Value, args: &[String], cancel: &dyn Fn() -> bool) -> Result<Value> {
+    execute_with_op(Path::new(OP), data, args, cancel)
+}
+
+fn execute_with_op(
+    op_bin: &Path,
+    data: &Value,
+    args: &[String],
+    cancel: &dyn Fn() -> bool,
+) -> Result<Value> {
     let action = field(data, "action")?;
     let deadline = Instant::now() + WINDOW;
     if action.ends_with("-write") {
@@ -149,17 +212,17 @@ pub(crate) fn execute(data: &Value, args: &[String], cancel: &dyn Fn() -> bool) 
     if cancel() {
         return Err("CANCELLED");
     }
-    let mut op = verify(data, deadline)?;
+    let mut op = verify_with_op(op_bin, data, deadline)?;
     let mut cert = vec![];
     if let Some(doc) = data["certificate_document"].as_str() {
-        let mut fetch = Command::new(OP);
+        let mut fetch = Command::new(op_bin);
         fetch
             .env_clear()
             .envs(op.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
             .args(["document", "get", doc, "--vault", field(data, "vault_id")?]);
         let out =
             slop_core::api::process::run(&mut fetch, Duration::from_secs(30), tier::LIMIT as usize)
-                .map_err(|_| FAILED)?;
+                .map_err(|_| "ACTION_FAILED: client certificate fetch failed")?;
         if out.code != 0 || out.stdout.is_empty() {
             return Err("CERTIFICATE_INVALID");
         }
@@ -177,22 +240,32 @@ pub(crate) fn execute(data: &Value, args: &[String], cancel: &dyn Fn() -> bool) 
         }
     }
     let exe = env::current_exe().map_err(|_| BAD)?;
-    let (mut socket, input) = UnixStream::pair().map_err(|_| FAILED)?;
+    let (mut socket, input) =
+        UnixStream::pair().map_err(|_| "ACTION_FAILED: provider socket unavailable")?;
     let payload = serde_json::to_vec(&json!({"config":data,"args":args})).map_err(|_| BAD)?;
     if payload.len() > tier::LIMIT as usize || cancel() {
-        return Err(FAILED);
+        return Err("ACTION_FAILED: provider payload too large");
     }
     op.arg(exe)
         .args(["action", "--provider"])
         .stdin(Stdio::from(OwnedFd::from(input)))
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = op.spawn().map_err(|_| FAILED)?;
+    let mut child = op
+        .spawn()
+        .map_err(|_| "ACTION_FAILED: 1Password CLI could not start")?;
     drop(op);
     let pid = Pid::from_child(&child);
-    let out = child.stdout.take().ok_or(FAILED)?;
-    let (bytes, status) = std::thread::scope(|s| {
+    let out = child
+        .stdout
+        .take()
+        .ok_or("ACTION_FAILED: provider stdout unavailable")?;
+    let err_pipe = child
+        .stderr
+        .take()
+        .ok_or("ACTION_FAILED: provider stderr unavailable")?;
+    let (bytes, err_bytes, send_ok, status) = std::thread::scope(|s| {
         let send = s.spawn(move || -> std::io::Result<()> {
             socket.write_all(&(payload.len() as u32).to_be_bytes())?;
             socket.write_all(&payload)?;
@@ -205,6 +278,16 @@ pub(crate) fn execute(data: &Value, args: &[String], cancel: &dyn Fn() -> bool) 
                 .read_to_end(&mut buf)
                 .map(|_| buf)
         });
+        let receive_err = s.spawn(move || {
+            let mut buf = vec![];
+            let mut err_pipe = err_pipe;
+            let _ = err_pipe
+                .by_ref()
+                .take(STDERR_CLASSIFY_LIMIT)
+                .read_to_end(&mut buf);
+            let _ = std::io::copy(&mut err_pipe, &mut std::io::sink());
+            buf
+        });
         let status = loop {
             if cancel() || Instant::now() >= deadline {
                 let _ = kill_process_group(pid, Signal::KILL);
@@ -213,27 +296,43 @@ pub(crate) fn execute(data: &Value, args: &[String], cancel: &dyn Fn() -> bool) 
             }
             if send.is_finished()
                 && receive.is_finished()
-                && let Some(status) = child.try_wait().map_err(|_| FAILED)?
+                && receive_err.is_finished()
+                && let Some(status) = child
+                    .try_wait()
+                    .map_err(|_| "ACTION_FAILED: provider wait failed")?
             {
                 break status.code();
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        send.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
-        Ok((
-            receive.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?,
-            status,
-        ))
+        let send_ok = matches!(send.join(), Ok(Ok(())));
+        let stdout = receive
+            .join()
+            .map_err(|_| "ACTION_FAILED: provider output read failed")?
+            .map_err(|_| "ACTION_FAILED: provider output read failed")?;
+        let stderr = receive_err.join().unwrap_or_default();
+        Ok((stdout, stderr, send_ok, status))
     })?;
     if bytes.len() > transport::LIMIT {
         return Err("ACTION_OUTPUT_LIMIT");
     }
-    let result: Value = serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
     if action.ends_with("-write") {
-        write::checked(action, args, status, result)
-    } else if status == Some(0) && result["result"].is_string() {
-        read::checked(data, args, result)
-    } else if status != Some(0)
+        if !send_ok {
+            return Err(FAILED);
+        }
+        let result: Value = serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
+        if status != Some(0)
+            && result
+                .as_object()
+                .is_some_and(|o| o.len() == 1 && o.contains_key("error"))
+        {
+            return Err(FAILED);
+        }
+        return write::checked(action, args, status, result);
+    }
+    let parsed = serde_json::from_slice::<Value>(&bytes);
+    if let Ok(result) = &parsed
+        && status != Some(0)
         && let Some(obj) = result.as_object()
         && obj.len() == 1
         && let Some(code) = obj
@@ -241,9 +340,30 @@ pub(crate) fn execute(data: &Value, args: &[String], cancel: &dyn Fn() -> bool) 
             .and_then(Value::as_str)
             .and_then(allowed_read_error)
     {
-        Err(code)
+        return Err(code);
+    }
+    if !send_ok {
+        return Err(classify_op_stderr(
+            &err_bytes,
+            "ACTION_FAILED: 1Password CLI run failed before provider read input",
+        ));
+    }
+    let result = match parsed {
+        Ok(v) => v,
+        Err(_) if bytes.is_empty() => {
+            return Err(classify_op_stderr(
+                &err_bytes,
+                "ACTION_FAILED: 1Password CLI run failed before provider started",
+            ));
+        }
+        Err(_) => return Err("ACTION_FAILED: provider output was not valid JSON"),
+    };
+    if status == Some(0) && result["result"].is_string() {
+        read::checked(data, args, result)
+    } else if status == Some(0) {
+        Err("ACTION_FAILED: provider response missing result")
     } else {
-        Err(FAILED)
+        Err("ACTION_FAILED: provider exited with unrecognized error")
     }
 }
 
@@ -282,45 +402,64 @@ fn serve_read(caller: &str, data: &Value, args: &[String], cert: &[u8]) -> Resul
         return Err("ACTION_OUTPUT_LIMIT");
     }
     if encoded.contains(&token) || pass.is_some_and(|p| !p.is_empty() && encoded.contains(&p)) {
-        return Err(FAILED);
+        return Err("ACTION_FAILED: response contained secret material");
     }
     Ok((encoded, 0))
 }
 
-pub(crate) fn serve() -> Result<u8> {
+fn serve_envelope() -> Result<(String, Value, Vec<String>, Vec<u8>)> {
     if env::var_os(TOKEN).is_some() {
         return Err("CONFIG_INVALID: service token leaked into provider");
     }
     let caller = native::supervisor()?;
     let mut stream = std::io::stdin().lock();
     let mut size = [0; 4];
-    stream.read_exact(&mut size).map_err(|_| BAD)?;
+    stream
+        .read_exact(&mut size)
+        .map_err(|_| "ACTION_FAILED: provider input framing failed")?;
     let size = u32::from_be_bytes(size) as usize;
     if size > tier::LIMIT as usize {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: provider payload invalid");
     }
     let mut bytes = vec![0; size];
-    stream.read_exact(&mut bytes).map_err(|_| BAD)?;
-    let payload: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
-    let data = &payload["config"];
-    let action = field(data, "action")?;
+    stream
+        .read_exact(&mut bytes)
+        .map_err(|_| "ACTION_FAILED: provider input framing failed")?;
+    let payload: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "CONFIG_INVALID: provider payload invalid")?;
+    let data = payload["config"].clone();
+    let action = field(&data, "action")?;
     if caller != action {
         return Err("CONFIG_INVALID: supervisor action mismatch");
     }
-    validate(data, action)?;
-    let args: Vec<String> = serde_json::from_value(payload["args"].clone()).map_err(|_| BAD)?;
+    validate(&data, action)?;
+    let args: Vec<String> = serde_json::from_value(payload["args"].clone())
+        .map_err(|_| "CONFIG_INVALID: provider payload invalid")?;
     let mut cert = vec![];
     stream
         .take(tier::LIMIT + 1)
         .read_to_end(&mut cert)
-        .map_err(|_| BAD)?;
+        .map_err(|_| "ACTION_FAILED: provider input framing failed")?;
     if cert.len() as u64 > tier::LIMIT
         || cert.is_empty() == data["certificate_document"].is_string()
     {
         return Err("CONFIG_INVALID: client certificate mismatch");
     }
-    if !action.ends_with("-write") {
-        return match serve_read(&caller, data, &args, &cert) {
+    Ok((caller, data, args, cert))
+}
+
+pub(crate) fn serve() -> Result<u8> {
+    let (caller, data, args, cert) = match serve_envelope() {
+        Ok(env) => env,
+        Err(error) => {
+            if let Some(code) = allowed_read_error(error) {
+                println!("{}", json!({"error": code}));
+            }
+            return Ok(1);
+        }
+    };
+    if !caller.ends_with("-write") {
+        return match serve_read(&caller, &data, &args, &cert) {
             Ok((encoded, code)) => {
                 println!("{encoded}");
                 Ok(code)
@@ -336,7 +475,7 @@ pub(crate) fn serve() -> Result<u8> {
     let token = env::var("JIRA_PAT").map_err(|_| "CONFIG_INVALID: missing resolved credential")?;
     let pass = env::var("JIRA_CERT_PASSWORD").ok();
     let mut client = transport::Client {
-        origin: field(data, "origin")?,
+        origin: field(&data, "origin")?,
         token: &token,
         certificate: if cert.is_empty() {
             None
@@ -351,9 +490,9 @@ pub(crate) fn serve() -> Result<u8> {
         requests: 0,
         deadline: Instant::now() + WINDOW,
     };
-    write::validate(action, &args)?;
-    read::identify(data, |path| client.send("GET", path, None))?;
-    let result = write::apply(action, &args, |m, p, b| client.send(m, p, b))?;
+    write::validate(&caller, &args)?;
+    read::identify(&data, |path| client.send("GET", path, None))?;
+    let result = write::apply(&caller, &args, |m, p, b| client.send(m, p, b))?;
     let encoded = result.to_string();
     if encoded.len() >= transport::LIMIT
         || encoded.contains(&token)
@@ -367,19 +506,141 @@ pub(crate) fn serve() -> Result<u8> {
 
 #[test]
 fn read_error_allow_list_admits_known_codes_and_rejects_arbitrary_text() {
-    assert_eq!(
-        allowed_read_error("ACTION_OUTPUT_LIMIT"),
-        Some("ACTION_OUTPUT_LIMIT")
-    );
-    assert_eq!(
-        allowed_read_error("IDENTITY_MISMATCH"),
-        Some("IDENTITY_MISMATCH")
-    );
-    assert_eq!(allowed_read_error("RELATED_LIMIT"), Some("RELATED_LIMIT"));
-    assert_eq!(
-        allowed_read_error("SELECTOR_UNAVAILABLE"),
-        Some("SELECTOR_UNAVAILABLE")
-    );
+    for code in [
+        "ACTION_OUTPUT_LIMIT",
+        "IDENTITY_MISMATCH",
+        "RELATED_LIMIT",
+        "SELECTOR_UNAVAILABLE",
+        "ACTION_FAILED: supervisor peer socket check failed",
+        "ACTION_FAILED: supervisor process lookup failed",
+        "ACTION_FAILED: supervisor binary mismatch",
+        "ACTION_FAILED: supervisor argv mismatch",
+        "ACTION_FAILED: response contained secret material",
+    ] {
+        assert_eq!(allowed_read_error(code), Some(code));
+    }
     assert_eq!(allowed_read_error("leaked-secret-value"), None);
     assert_eq!(allowed_read_error(""), None);
+}
+
+#[test]
+fn op_stderr_classifier_returns_only_fixed_cause_classes() {
+    let fallback = "ACTION_FAILED: 1Password CLI run failed before provider started";
+    for (raw, expected) in [
+        (
+            b"HTTP 429 Too Many Requests token=ops_secret" as &[u8],
+            "ACTION_FAILED: 1Password CLI rate limited",
+        ),
+        (
+            b"[ERROR] 401 unauthorized service account token=ops_secret",
+            "ACTION_FAILED: 1Password authentication refused",
+        ),
+        (
+            b"[ERROR] 403 permission denied for vault ops_secret",
+            "ACTION_FAILED: 1Password access denied",
+        ),
+        (
+            b"[ERROR] \"Item\" isn't a valid item in vault Example",
+            "ACTION_FAILED: 1Password item or vault not found",
+        ),
+        (
+            b"dial tcp 1.2.3.4:443: i/o timeout",
+            "ACTION_FAILED: 1Password network failure",
+        ),
+        (b"unrecognized error ops_secret https://x/y", fallback),
+    ] {
+        let got = classify_op_stderr(raw, fallback);
+        assert_eq!(got, expected);
+        assert!(!got.contains("ops_secret"));
+    }
+}
+
+#[test]
+fn execute_classifies_provider_failures_and_passes_valid_reads() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let private = root.join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let token_file = private.join("token");
+    fs::write(&token_file, b"OP_SERVICE_ACCOUNT_TOKEN=ops_synthetic\n").unwrap();
+    fs::set_permissions(&token_file, fs::Permissions::from_mode(0o600)).unwrap();
+    let op_bin = root.join("op");
+    let data = json!({
+        "plot": "demo",
+        "action": "jira-read",
+        "account_id": "a".repeat(26),
+        "vault_id": "b".repeat(26),
+        "vault_name": "Example",
+        "token_file": token_file,
+        "origin": "https://demo.invalid",
+        "expected_user": "reader",
+        "pat_ref": "op://Example/Item/field",
+        "backlog_jql": "project = DEMO ORDER BY key ASC",
+    });
+    let args = ["--issue", "DEMO-1"].map(String::from);
+
+    let write_stub = |run_branch: &str| {
+        fs::write(
+            &op_bin,
+            format!(
+                r#"#!/bin/sh
+set -eu
+case "$1" in
+user) echo '{{"type":"SERVICE_ACCOUNT","state":"ACTIVE","id":"aaaaaaaaaaaaaaaaaaaaaaaaaa"}}';;
+vault) echo '[{{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Example"}}]' ;;
+run) {run_branch};;
+*) exit 7;;
+esac
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&op_bin, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+
+    for (branch, expected) in [
+        (
+            r#"echo '[ERROR] 429 rate limit exceeded ops_secret_leak' >&2; exit 1"#,
+            "ACTION_FAILED: 1Password CLI rate limited",
+        ),
+        (
+            r#"echo '[ERROR] 403 permission denied ops_secret_leak' >&2; exit 1"#,
+            "ACTION_FAILED: 1Password access denied",
+        ),
+        (
+            r#"echo '[ERROR] field "JIRA_PAT" does not exist ops_secret_leak' >&2; exit 1"#,
+            "ACTION_FAILED: 1Password item or vault not found",
+        ),
+        (
+            // Exit without reading stdin to simulate a pre-read provider error and BrokenPipe.
+            r#"echo '{"error":"ACTION_FAILED: supervisor peer socket check failed"}'; exit 1"#,
+            "ACTION_FAILED: supervisor peer socket check failed",
+        ),
+    ] {
+        write_stub(branch);
+        let err = execute_with_op(&op_bin, &data, &args, &|| false).unwrap_err();
+        assert_eq!(err, expected);
+        assert!(!err.contains("ops_secret_leak"));
+    }
+
+    // Valid provider output after draining framed stdin passes through checked read validation.
+    write_stub(
+        r#"cat >/dev/null; echo '{"result":"JIRA_CONTEXT_PASS","operation":"issue","data":{"key":"DEMO-1","fields":{}}}'"#,
+    );
+    let ok = execute_with_op(&op_bin, &data, &args, &|| false).unwrap();
+    assert_eq!(ok["result"], "JIRA_CONTEXT_PASS");
+
+    // Write actions still return ACTION_FAILED (not INVALID_RECEIPT) on envelope JSON errors.
+    let mut write_data = data.clone();
+    write_data["action"] = json!("jira-write");
+    let write_args = ["--create", "DEMO", "--fields", r#"{"summary":"x"}"#].map(String::from);
+    write_stub(
+        r#"cat >/dev/null; echo '{"error":"ACTION_FAILED: supervisor peer socket check failed"}'; exit 1"#,
+    );
+    assert_eq!(
+        execute_with_op(&op_bin, &write_data, &write_args, &|| false).unwrap_err(),
+        "ACTION_FAILED"
+    );
 }

@@ -1108,8 +1108,15 @@ case " $* " in
         ;;
 esac
 case "$*" in
-    *"config --services"*)
-        printf 'db\ninit\n'
+    *"config --format json"*)
+        case "$DOCKER_CASE" in
+            missing-replicated)
+                printf '{"services":{"db":{},"worker":{"deploy":{"replicas":1}},"opt_zero":{"deploy":{"replicas":0}}}}\n'
+                ;;
+            *)
+                printf '{"services":{"db":{},"init":{},"opt_deploy":{"deploy":{"replicas":0}},"opt_scale":{"scale":0}}}\n'
+                ;;
+        esac
         ;;
     *" ps "*)
         n=0
@@ -1121,16 +1128,19 @@ case "$*" in
         case "$DOCKER_CASE" in
             ok-oneshot)
                 if [ "$n" -eq 1 ]; then
-                    printf '{"Service":"db","State":"running","Health":"starting"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                    printf '{"Service":"db","State":"running","Health":"starting","Labels":"com.docker.compose.oneoff=False"}\n{"Service":"init","State":"exited","ExitCode":0,"Labels":"com.docker.compose.oneoff=False"}\n{"Service":"db","State":"exited","ExitCode":1,"Labels":"com.docker.compose.project=s1,com.docker.compose.oneoff=True"}\n'
                 else
-                    printf '{"Service":"db","State":"running","Health":"healthy"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                    printf '{"Service":"db","State":"running","Health":"healthy","Labels":"com.docker.compose.oneoff=False"}\n{"Service":"init","State":"exited","ExitCode":0,"Labels":"com.docker.compose.oneoff=False"}\n{"Service":"db","State":"exited","ExitCode":1,"Labels":"com.docker.compose.project=s1,com.docker.compose.oneoff=True"}\n'
                 fi
                 ;;
+            missing-replicated)
+                printf '{"Service":"db","State":"running","Health":"healthy","Labels":"com.docker.compose.oneoff=False"}\n'
+                ;;
             exit-one)
-                printf '{"Service":"db","State":"running","Health":"healthy"}\n{"Service":"init","State":"exited","ExitCode":1}\n'
+                printf '{"Service":"db","State":"running","Health":"healthy","Labels":"com.docker.compose.oneoff=False"}\n{"Service":"init","State":"exited","ExitCode":1,"Labels":"com.docker.compose.oneoff=False"}\n'
                 ;;
             unhealthy)
-                printf '{"Service":"db","State":"running","Health":"unhealthy"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                printf '{"Service":"db","State":"running","Health":"unhealthy","Labels":"com.docker.compose.oneoff=False"}\n{"Service":"init","State":"exited","ExitCode":0,"Labels":"com.docker.compose.oneoff=False"}\n'
                 ;;
         esac
         ;;
@@ -1141,7 +1151,7 @@ esac
     };
 
     // Case 1: stray file skipped in status + slot up, one-shot exit 0 with db starting -> healthy passes.
-    let (t, name, log, polls) = run_case("oneshot0", "ok-oneshot");
+    let (mut t, name, log, polls) = run_case("oneshot0", "ok-oneshot");
     let status = t.ok(&t.home, &["slot", "status", path(&t.repo)]);
     assert_eq!(
         status.as_str().unwrap(),
@@ -1166,9 +1176,29 @@ esac
     let up_calls: Vec<_> = calls.lines().filter(|l| l.contains(" up ")).collect();
     assert_eq!(up_calls.len(), 1, "{calls}");
     assert!(up_calls[0].ends_with(" up -d"), "{calls}");
-    assert!(calls.contains("config --services"), "{calls}");
+    assert!(calls.contains("config --format json"), "{calls}");
     assert!(calls.contains("ps --all --format json"), "{calls}");
     assert!(text(&polls).parse::<usize>().unwrap() >= 2);
+
+    // Redispatch preflight (outputs()) also accepts zero-replica services and ignores failed manual
+    // `docker compose run` one-off containers, while rejecting a missing replicated service.
+    let repo_arg = t.repo.to_string_lossy().into_owned();
+    let preflight = [
+        "launch",
+        &repo_arg,
+        "slopmeister",
+        &name,
+        "--redispatch",
+        "--preflight",
+    ];
+    let ready = t.ok(&t.home, &preflight);
+    assert_eq!(ready["preflight"], true, "{ready}");
+    t.env.insert("DOCKER_CASE", "missing-replicated".into());
+    t.error(
+        &t.home,
+        &preflight,
+        "Compose service worker missing or unhealthy",
+    );
 
     // Symlink in .worktrees pointing to a folder with a valid .slot.env is still refused.
     let target = t.root.join("linked-slot");

@@ -10,16 +10,28 @@ fn verify_before_switching() {
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     let gh = dir.path().join("gh");
-    fs::write(&gh, r#"#!/bin/sh
+    let calls = dir.path().join("gh-calls");
+    let write_gh = |expected_ref: &str| {
+        fs::write(
+            &gh,
+            format!(
+                r#"#!/bin/sh
 set -eu
+echo called >> "{calls}"
 [ "$1 $2" = "attestation verify" ]
 [ -s "$3" ]
 shift 3
 [ "$1" = "--bundle" ] && [ -f "$2" ] || exit 1
 shift 2
-[ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref refs/pull/42/merge --deny-self-hosted-runners" ]
-"#).unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+[ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners" ]
+"#,
+                calls = calls.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    write_gh("refs/pull/42/merge");
     let target = if cfg!(target_os = "macos") {
         "aarch64-apple-darwin"
     } else {
@@ -36,7 +48,7 @@ shift 2
         fs::write(dir.path().join("bundle.json"), "{}").unwrap();
         hash
     };
-    let run = |hash: &str, rev: &str| {
+    let run = |hash: &str, rev: &str, target_ref: &str| {
         Command::new("/bin/sh")
             .args([
                 "-c",
@@ -49,14 +61,26 @@ shift 2
             .arg("install")
             .arg(dir.path())
             .arg(&root)
-            .args([hash, rev, "42"])
+            .args([hash, rev, target_ref])
             .output()
             .unwrap()
     };
     let good = "a".repeat(40);
     let first = stage(b"first");
-    assert!(run(&first, &good).status.success());
-    assert!(run(&first, &good).status.success());
+    // Near-miss ref arguments must fail before invoking gh.
+    for bad_ref in ["0", "Main", "refs/heads/main", " main", "+5", ""] {
+        let out = run(&first, &good, bad_ref);
+        assert!(!out.status.success(), "must refuse {bad_ref:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("invalid digest, revision or ref"),
+            "unexpected error for {bad_ref:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(!calls.exists(), "invalid ref args must not invoke gh");
+
+    assert!(run(&first, &good, "42").status.success());
+    assert!(run(&first, &good, "42").status.success());
     for path in [root.join("releases"), root.join("current")] {
         assert_eq!(
             fs::metadata(path).unwrap().permissions().mode() & 0o777,
@@ -65,8 +89,9 @@ shift 2
     }
     let second = stage(b"second");
     for (out, reason) in [
-        (run(&first, &good), "digest mismatch"),
-        (run(&second, &"b".repeat(40)), "attestation refused"),
+        (run(&first, &good, "42"), "digest mismatch"),
+        (run(&second, &"b".repeat(40), "42"), "attestation refused"),
+        (run(&second, &good, "main"), "attestation refused"),
     ] {
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
@@ -74,7 +99,19 @@ shift 2
         assert!(!root.join("previous").is_symlink());
         assert_eq!(fs::read_dir(root.join("releases")).unwrap().count(), 1);
     }
-    assert!(run(&second, &good).status.success());
+
+    // Main-branch ref installs matching commit and refuses wrong commit or PR ref.
+    write_gh("refs/heads/main");
+    for (out, reason) in [
+        (run(&second, &"b".repeat(40), "main"), "attestation refused"),
+        (run(&second, &good, "42"), "attestation refused"),
+    ] {
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
+        assert_eq!(fs::read(root.join("current/slop")).unwrap(), b"first");
+        assert!(!root.join("previous").is_symlink());
+    }
+    assert!(run(&second, &good, "main").status.success());
     assert_eq!(fs::read(root.join("current/slop")).unwrap(), b"second");
     assert_eq!(fs::read(root.join("previous/slop")).unwrap(), b"first");
 }

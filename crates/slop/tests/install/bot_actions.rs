@@ -475,6 +475,127 @@ esac
 
 #[cfg(target_os = "linux")]
 #[test]
+fn bot_read_failures_name_cause_class_without_leaking_stderr() {
+    let s = setup("claude");
+    let h = s.home();
+    install(&s, &[]);
+    put(
+        h,
+        "transport",
+        br#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'curl OpenSSL/3 https'; exit 0; fi
+exit 8
+"#,
+    );
+    fs::set_permissions(h.join("transport"), fs::Permissions::from_mode(0o700)).unwrap();
+    let results = h.join("results");
+    fs::create_dir(&results).unwrap();
+
+    for (run_branch, expected) in [
+        (
+            r#"echo '[ERROR] 429 rate limit exceeded ops_secret_leak' >&2; exit 1"#,
+            "ACTION_FAILED: 1Password CLI rate limited",
+        ),
+        (
+            r#"echo '[ERROR] "JIRA_PAT" could not be found ops_secret_leak' >&2; exit 1"#,
+            "ACTION_FAILED: 1Password item or vault not found",
+        ),
+        (
+            // Wrapping stdin in a pipe simulates an op run that does not pass the raw Unix socket.
+            r#"shift 2; export JIRA_PAT=synthetic-pat; cat | "$@""#,
+            "ACTION_FAILED: supervisor peer socket check failed",
+        ),
+    ] {
+        put(
+            h,
+            "provider",
+            format!(
+                r#"#!/bin/sh
+set -eu
+case "$1" in
+user) echo '{{"type":"SERVICE_ACCOUNT","state":"ACTIVE","id":"aaaaaaaaaaaaaaaaaaaaaaaaaa"}}';;
+vault) echo '[{{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Example"}}]' ;;
+run) {run_branch};;
+*) exit 7;;
+esac
+"#
+            )
+            .as_bytes(),
+        );
+        fs::set_permissions(h.join("provider"), fs::Permissions::from_mode(0o700)).unwrap();
+        let out = s
+            .command("/usr/bin/bwrap")
+            .env("ORCA_AGENT_SESSION_ID", "chat")
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/bin",
+                "/bin",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--tmpfs",
+                "/usr/bin",
+                "--ro-bind",
+                "/usr/bin/sh",
+                "/usr/bin/sh",
+                "--ro-bind",
+                "/usr/bin/env",
+                "/usr/bin/env",
+                "--ro-bind",
+                "/usr/bin/cat",
+                "/usr/bin/cat",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--bind",
+            ])
+            .arg(&results)
+            .arg("/tmp")
+            .arg("--ro-bind")
+            .arg(h)
+            .arg(h)
+            .arg("--ro-bind")
+            .arg(h.join("provider"))
+            .arg("/usr/bin/op")
+            .arg("--ro-bind")
+            .arg(h.join("transport"))
+            .arg("/usr/bin/curl")
+            .arg("--ro-bind")
+            .arg(binary::slop(&s))
+            .args(["/slop", "--chdir"])
+            .arg(h.join(BOT))
+            .args([
+                "--",
+                "/slop",
+                "action",
+                "jira-read",
+                "--plot",
+                "second",
+                "--issue",
+                "DEMO-1",
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.trim(), expected, "{out:?}");
+        assert!(!err.contains("ops_secret_leak"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn worker_reads_survive_release_switch() {
     use slop_core::api::{hex, release::Digest};
     let s = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
@@ -957,4 +1078,62 @@ esac
         String::from_utf8_lossy(&bad_digest.stderr).contains("digest mismatch"),
         "{bad_digest:?}"
     );
+}
+
+#[test]
+fn provider_supervisor_checks_socket_and_caller() {
+    use std::{
+        os::{fd::OwnedFd, unix::net::UnixStream},
+        process::Stdio,
+    };
+
+    let s = setup("claude");
+    install(&s, &[]);
+    let bin = binary::slop(&s);
+
+    // Non-socket stdin fails the peer socket check in native::supervisor (both Linux and macOS).
+    let pipe = s
+        .command(&bin)
+        .current_dir(s.home().join(BOT))
+        .args(["action", "--provider"])
+        .stdin(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(!pipe.status.success(), "{pipe:?}");
+    let out: Value = serde_json::from_slice(&pipe.stdout).unwrap();
+    assert_eq!(
+        out["error"],
+        "ACTION_FAILED: supervisor peer socket check failed"
+    );
+
+    // Connected UnixStream exercises os::peer() and os::process(peer), then rejects non-slop caller.
+    let (_peer, input) = UnixStream::pair().unwrap();
+    let sock = s
+        .command(&bin)
+        .current_dir(s.home().join(BOT))
+        .args(["action", "--provider"])
+        .stdin(Stdio::from(OwnedFd::from(input)))
+        .output()
+        .unwrap();
+    assert!(!sock.status.success(), "{sock:?}");
+    let out: Value = serde_json::from_slice(&sock.stdout).unwrap();
+    assert_eq!(out["error"], "ACTION_FAILED: supervisor binary mismatch");
+
+    // Leaked service token in provider environment is refused without echoing the token.
+    let leaked = s
+        .command(&bin)
+        .current_dir(s.home().join(BOT))
+        .env("OP_SERVICE_ACCOUNT_TOKEN", "ops_secret_leak")
+        .args(["action", "--provider"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!leaked.status.success(), "{leaked:?}");
+    let text = String::from_utf8_lossy(&leaked.stdout);
+    let out: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        out["error"],
+        "CONFIG_INVALID: service token leaked into provider"
+    );
+    assert!(!text.contains("ops_secret_leak"));
 }

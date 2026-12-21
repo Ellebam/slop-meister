@@ -39,15 +39,19 @@ pub(super) fn supervisor_action(argv: &[String]) -> Result<String> {
 }
 
 pub(crate) fn supervisor() -> Result<String> {
-    let (binary, argv) = os::process(os::peer()?)?;
+    let peer = os::peer().map_err(|_| "ACTION_FAILED: supervisor peer socket check failed")?;
+    let (binary, argv) =
+        os::process(peer).map_err(|_| "ACTION_FAILED: supervisor process lookup failed")?;
     let current = env::current_exe()
         .and_then(|p| p.canonicalize())
-        .map_err(|_| DENIED)?;
-    let caller_bin = binary.canonicalize().map_err(|_| DENIED)?;
+        .map_err(|_| "ACTION_FAILED: supervisor binary mismatch")?;
+    let caller_bin = binary
+        .canonicalize()
+        .map_err(|_| "ACTION_FAILED: supervisor binary mismatch")?;
     if caller_bin != current {
-        return Err(DENIED);
+        return Err("ACTION_FAILED: supervisor binary mismatch");
     }
-    supervisor_action(&argv)
+    supervisor_action(&argv).map_err(|_| "ACTION_FAILED: supervisor argv mismatch")
 }
 
 fn parent() -> Result<i32> {
