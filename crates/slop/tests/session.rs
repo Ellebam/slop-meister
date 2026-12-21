@@ -297,121 +297,355 @@ fn launch_validates_before_allocation_including_slot_forwarding() {
 }
 
 #[test]
-fn merge_tree_prerequisite() {
+fn merge_step_guards() {
     let skill = include_str!("../../../assets/skills/merge/SKILL.md");
+    let base = include_str!("../../../assets/skills/merge/base.md");
+    let red_gate = include_str!("../../../assets/skills/merge/red-gate.md");
     let plot = include_str!("../../../assets/plots/slopmeister/project.md");
     assert!(plot.contains("`merge_method=squash`"));
-    let command = |heading: &str| {
-        skill
-            .split_once(heading)
-            .unwrap()
-            .1
-            .split("```")
-            .nth(1)
-            .unwrap()
-            .trim()
-    };
-    let merge = command("### 3. ");
-    let block = command("## Slopmeister merge-tree proof");
+    assert!(!plot.contains("merge-tree-proof"));
+    for (name, doc) in [
+        ("SKILL.md", skill),
+        ("base.md", base),
+        ("red-gate.md", red_gate),
+    ] {
+        for banned in [
+            "rm -rf",
+            "rm -f",
+            "mktemp",
+            "merge_scratch",
+            "git worktree",
+            "Slopmeister merge-tree",
+        ] {
+            assert!(!doc.contains(banned), "{name} still contains {banned}");
+        }
+        for (index, part) in doc.split("```").enumerate() {
+            if index % 2 == 1 {
+                assert!(
+                    !part
+                        .split_whitespace()
+                        .any(|word| word.trim_matches('\'') == "rm"),
+                    "{name} code block invokes rm"
+                );
+            }
+        }
+    }
+    let merge = skill
+        .split_once("### 3. ")
+        .unwrap()
+        .1
+        .split("```")
+        .nth(1)
+        .unwrap()
+        .trim();
     assert!(
-        !block
-            .split_whitespace()
-            .any(|word| word.trim_start_matches('\'') == "rm")
+        std::process::Command::new("jq")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "jq is required on PATH for merge_step_guards"
     );
     let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let setup = r#"
 set -eu
-git init -q -b main repo
-cd repo
-git config user.name Test
-git config user.email test@example.test
-git config "url.file://$PWD.insteadOf" "https://github.com/sample/repo.git"
-git commit -qm root --allow-empty
-git checkout -qb topic
-touch topic
-git add topic
-git commit -qm topic
-merge_head=$(git rev-parse HEAD)
-git checkout -q main
-touch base
-git add base
-git commit -qm base
-git update-ref refs/remotes/origin/main HEAD
-git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-expected=$(git merge-tree --write-tree HEAD "$merge_head")
-common=$(git rev-parse --path-format=absolute --git-common-dir)
 merge_repository=sample/repo
 merge_base=main
 merge_number=42
+merge_head=0123456789abcdef0123456789abcdef01234567
 merge_method=squash
+merge_body_file=
+sleep() {
+    echo "$*" >>"$HOME/sleeps"
+}
 gh() {
     case "$1 $2" in
-        "pr view") echo "OPEN ${base:-main} ${head:-$merge_head} false MERGEABLE" ;;
-        "pr merge") echo "$*" >>"$HOME/merges" ;;
+        "pr view")
+            shift 2
+            num=$1
+            shift
+            repo= fields= expr=
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --repo) repo=$2; shift 2 ;;
+                    --json) fields=$2; shift 2 ;;
+                    --jq) expr=$2; shift 2 ;;
+                    *) return 1 ;;
+                esac
+            done
+            [ "$num" = "$merge_number" ] && [ "$repo" = "github.com/$merge_repository" ] || return 1
+            [ -n "$fields" ] && [ -n "$expr" ] || return 1
+            echo "$fields" >>"$HOME/view_fields"
+            attempt=1
+            if [ -f "$HOME/attempt" ]; then
+                attempt=$(($(cat "$HOME/attempt") + 1))
+            fi
+            echo "$attempt" >"$HOME/attempt"
+            cur_mergeable=$mergeable
+            cur_merge_state=$merge_state
+            if [ "${recover_on_second:-0}" = 1 ] && [ "$attempt" -ge 2 ]; then
+                cur_mergeable=MERGEABLE
+                cur_merge_state=CLEAN
+            fi
+            raw=$(jq -n \
+                --arg state "$state" \
+                --arg base "$base" \
+                --arg head "$head" \
+                --argjson cross "$cross" \
+                --arg mergeable "$cur_mergeable" \
+                --arg mergeStateStatus "$cur_merge_state" \
+                --argjson rollup "$rollup" \
+                '{state:$state, baseRefName:$base, headRefOid:$head, isCrossRepository:$cross, mergeable:$mergeable, mergeStateStatus:$mergeStateStatus, statusCheckRollup:$rollup}')
+            if [ "${omit_rollup:-0}" = 1 ]; then
+                raw=$(printf '%s' "$raw" | jq 'del(.statusCheckRollup)')
+            fi
+            projected=$(printf '%s' "$raw" | jq --arg f "$fields" '($f | split(",")) as $k | with_entries(select(.key as $x | $k | index($x)))')
+            printf '%s' "$projected" | jq -er "$expr"
+            ;;
+        "pr merge")
+            printf '%s\n' "$@" >>"$HOME/merges"
+            ;;
         "api --hostname")
-            case "$6" in
-                .status) echo "$comparison" ;;
-                *) echo "${overlap:-$4}" ;;
-            esac ;;
+            [ "$3" = "github.com" ] || return 1
+            endpoint=$4
+            [ "$5" = "--jq" ] || return 1
+            expr=$6
+            case "$expr" in
+                .status)
+                    printf '{"status":%s}' "$(jq -Rn --arg s "$comparison" '$s')" | jq -er "$expr"
+                    ;;
+                *)
+                    if [ "${file_limit:-0}" = 1 ]; then
+                        printf '%s' '{"files":[]}' | jq -er '(.files = [range(300) | {filename: "f\(.)"}]) | '"$expr"
+                    else
+                        case "$endpoint" in
+                            *"$merge_base...$merge_head") files=$ours_files ;;
+                            *"$merge_head...$merge_base") files=$theirs_files ;;
+                            *) return 1 ;;
+                        esac
+                        printf '{"files":%s}' "$files" | jq -er "$expr"
+                    fi
+                    ;;
+            esac
+            ;;
         *) return 1 ;;
     esac
 }
-slop() {
-    [ "$PWD" != "$HOME/repo" ] && [ -f topic ] && [ -f base ] &&
-    [ "$(git rev-parse HEAD)" = "$merge_head" ] &&
-    [ "$(git write-tree)" = "$expected" ] &&
-    [ "$(git rev-parse --path-format=absolute --git-common-dir)" = "$common" ] || return 1
-    echo "$*" >>"$HOME/calls"
-    [ "$*" != "$fail" ]
-}
-refs=$(git for-each-ref)
-trees=$(git worktree list --porcelain)
-proof() {
+run_step() {
 "#;
     let cases = r#"
 }
-check() {
-    comparison=$1 merge_proof=$2 fail=$3
-    : >"$HOME/calls"
-    : >"$HOME/merges"
-    if proof; then result=pass; else result=fail; fi
-    [ "$result" = "$4" ]
-    if [ "$result" = pass ]; then
-        [ "$(cat "$HOME/merges")" = "pr merge 42 --repo github.com/sample/repo --squash --match-head-commit $merge_head" ]
-    else
-        [ ! -s "$HOME/merges" ]
-    fi
-    [ "$(cat "$HOME/calls")" = "$5" ]
-    [ "$(git for-each-ref)" = "$refs" ]
-    [ "$(git worktree list --porcelain)" = "$trees" ]
-    [ -z "$(ls -A "$TMPDIR")" ]
+pass_rollup='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SKIPPED"}]'
+status_pass_rollup='[{"__typename":"StatusContext","state":"SUCCESS"}]'
+fail_rollup='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]'
+pending_rollup='[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null}]'
+status_fail_rollup='[{"__typename":"StatusContext","state":"FAILURE"}]'
+status_expected_rollup='[{"__typename":"StatusContext","state":"EXPECTED"}]'
+skipped_rollup='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SKIPPED"}]'
+neutral_rollup='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"NEUTRAL"}]'
+unknown_type_rollup='[{"__typename":"OtherCheck","status":"COMPLETED","conclusion":"SUCCESS"}]'
+empty_rollup='[]'
+null_rollup='null'
+reset_defaults() {
+    merge_repository=sample/repo
+    merge_base=main
+    merge_number=42
+    merge_head=0123456789abcdef0123456789abcdef01234567
+    merge_proof=ci
+    merge_method=squash
+    merge_body_file=
+    state=OPEN
+    base=main
+    head=$merge_head
+    cross=false
+    mergeable=MERGEABLE
+    merge_state=CLEAN
+    rollup=$pass_rollup
+    omit_rollup=0
+    recover_on_second=0
+    comparison=ahead
+    ours_files='[{"filename":"a.rs"}]'
+    theirs_files='[{"filename":"b.rs"}]'
+    file_limit=0
 }
-both='quality
-render
-render --check'
-check ahead ci none pass ''
-(head=stale check ahead ci none fail '')
-(base=other check ahead ci none fail '')
-check ahead failed none fail ''
-check behind ci none fail ''
-[ ! -e .git/FETCH_HEAD ]
-check diverged bootstrap none fail ''
-check diverged ci none pass "$both"
-(overlap=shared check diverged ci none fail "$both")
-check diverged ci quality fail quality
-check diverged ci render fail 'quality
-render'
-check diverged ci 'render --check' fail "$both"
-git update-ref refs/remotes/origin/main "$merge_head"
-refs=$(git for-each-ref)
-check diverged ci none fail ''
+expect_pass() {
+    expected_merge=$1
+    expected_sleeps=$2
+    : >"$HOME/merges"
+    : >"$HOME/sleeps"
+    : >"$HOME/view_fields"
+    rm -f "$HOME/attempt"
+    run_step >"$HOME/out" 2>"$HOME/err"
+    [ "$(paste -sd '|' "$HOME/merges")" = "$expected_merge" ]
+    [ "$(wc -l <"$HOME/sleeps" | tr -d ' ')" = "$expected_sleeps" ]
+    grep -qx 'state,baseRefName,headRefOid,isCrossRepository,mergeable,mergeStateStatus,statusCheckRollup' "$HOME/view_fields"
+}
+expect_fail() {
+    expected_err=$1
+    expected_sleeps=$2
+    : >"$HOME/merges"
+    : >"$HOME/sleeps"
+    rm -f "$HOME/attempt"
+    if run_step >"$HOME/out" 2>"$HOME/err"; then
+        echo "unexpected pass for $expected_err" >&2
+        exit 1
+    fi
+    [ ! -s "$HOME/merges" ]
+    grep -F "MERGE REFUSED: $expected_err" "$HOME/err" >/dev/null || {
+        echo "expected '$expected_err', got: $(cat "$HOME/err")" >&2
+        exit 1
+    }
+    [ "$(wc -l <"$HOME/sleeps" | tr -d ' ')" = "$expected_sleeps" ]
+}
+
+# Happy paths
+reset_defaults
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 0
+
+reset_defaults
+merge_method=
+printf 'body\n' >"$HOME/my body.txt"
+merge_body_file="$HOME/my body.txt"
+comparison=identical
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--merge|--match-head-commit|$merge_head|--body-file|$HOME/my body.txt" 0
+
+reset_defaults
+merge_state=HAS_HOOKS
+rollup=$status_pass_rollup
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 0
+
+reset_defaults
+merge_proof=bootstrap
+rollup=$empty_rollup
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 0
+
+reset_defaults
+merge_proof=bootstrap
+comparison=identical
+rollup=$empty_rollup
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 0
+
+reset_defaults
+comparison=diverged
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 0
+
+reset_defaults
+mergeable=UNKNOWN
+merge_state=UNKNOWN
+recover_on_second=1
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 1
+
+# Identity, state, mergeability and check refusals
+reset_defaults; head=ffffffffffffffffffffffffffffffffffffffff
+expect_fail 'PR state, base, head or repository identity changed' 0
+
+reset_defaults; base=other
+expect_fail 'PR state, base, head or repository identity changed' 0
+
+reset_defaults; state=CLOSED
+expect_fail 'PR state, base, head or repository identity changed' 0
+
+reset_defaults; cross=true
+expect_fail 'PR state, base, head or repository identity changed' 0
+
+reset_defaults; mergeable=CONFLICTING; merge_state=DIRTY
+expect_fail 'PR is not MERGEABLE or merge state is not ready' 0
+
+reset_defaults; merge_state=BLOCKED
+expect_fail 'PR is not MERGEABLE or merge state is not ready' 0
+
+reset_defaults; merge_state=DRAFT
+expect_fail 'PR is not MERGEABLE or merge state is not ready' 0
+
+reset_defaults; merge_state=UNSTABLE
+expect_fail 'PR is not MERGEABLE or merge state is not ready' 0
+
+reset_defaults; mergeable=UNKNOWN; merge_state=UNKNOWN
+expect_fail 'mergeability remains UNKNOWN' 2
+
+reset_defaults; mergeable=UNKNOWN; merge_state=UNKNOWN; rollup=$fail_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; rollup=$fail_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; rollup=$pending_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; rollup=$status_fail_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; rollup=$status_expected_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; rollup=$unknown_type_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; rollup=$null_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; merge_proof=bootstrap; rollup=$null_rollup
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; merge_proof=bootstrap; omit_rollup=1
+expect_fail 'PR has failing, pending or unknown checks' 0
+
+reset_defaults; rollup=$empty_rollup
+expect_fail 'no PR checks reported for ci proof' 0
+
+reset_defaults; rollup=$skipped_rollup
+expect_fail 'all PR checks were skipped' 0
+
+reset_defaults; rollup=$neutral_rollup
+expect_fail 'all PR checks were skipped' 0
+
+reset_defaults; merge_proof=bootstrap; rollup=$skipped_rollup
+expect_fail 'all PR checks were skipped' 0
+
+reset_defaults; merge_proof=bootstrap; rollup=$pass_rollup
+expect_fail 'bootstrap proof requires zero checks reported' 0
+
+# Base comparison and overlap refusals
+reset_defaults; comparison=behind
+expect_fail 'checked head is behind the base' 0
+
+reset_defaults; merge_proof=bootstrap; rollup=$empty_rollup; comparison=diverged
+expect_fail 'diverged base needs fresh bootstrap proof' 0
+
+reset_defaults; comparison=diverged; theirs_files='[{"filename":"a.rs"}]'
+expect_fail 'both sides changed the files above, update the branch from the base' 0
+
+reset_defaults; comparison=diverged; file_limit=1
+expect_fail 'changed file lists are unavailable or too long, update the branch from the base' 0
+
+# Input validation refusals
+reset_defaults; merge_proof=other
+expect_fail 'proof route must be ci or bootstrap' 0
+
+reset_defaults; merge_method=rebase
+expect_fail 'merge method must be merge or squash' 0
+
+reset_defaults; merge_body_file="$HOME/missing-body.txt"
+expect_fail 'unreadable body' 0
+
+reset_defaults; merge_number='https://github.com/evil/repo/pull/1'
+expect_fail 'invalid merge_number' 0
+
+reset_defaults; merge_head=not-a-sha
+expect_fail 'invalid merge_head' 0
+
+reset_defaults; merge_repository='sample/repo/extra'
+expect_fail 'invalid merge_repository' 0
+
+reset_defaults; merge_base='main..other'
+expect_fail 'invalid merge_base' 0
+
+reset_defaults; merge_base='main%2fother'
+expect_fail 'invalid merge_base' 0
 "#;
     let out = sandbox
         .command("/bin/sh")
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_ALLOW_PROTOCOL", "file")
-        .args(["-c", &format!("{setup}{block} && {merge}{cases}")])
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .args(["-c", &format!("{setup}{merge}{cases}")])
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");

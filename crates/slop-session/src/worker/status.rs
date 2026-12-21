@@ -52,15 +52,7 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
                 r[key] = Value::Null
             }
         }
-        for key in [
-            "activityRead",
-            "removed",
-            "waitAt",
-            "response",
-            "owner",
-            "waiting",
-            "ci",
-        ] {
+        for key in ["removed", "waitAt", "response", "owner", "waiting", "ci"] {
             r.as_object_mut().unwrap().remove(key);
         }
     }

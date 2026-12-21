@@ -109,12 +109,8 @@ pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, Str
     Ok(found)
 }
 
-pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
-    let ws = ws.canonicalize().map_err(|_| "missing workspace")?;
-    if !ws.is_dir() {
-        return Err("not a workspace".into());
-    }
-    let rows = output(Process::new("lsof").args([
+pub(crate) fn occupants_rows() -> Result<String, String> {
+    output(Process::new("lsof").args([
         "-nP",
         "-d",
         "cwd",
@@ -122,8 +118,23 @@ pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
         "-u",
         &rustix::process::getuid().as_raw().to_string(),
         "-Fpcn",
-    ]))?;
-    collect_occupants(&ws, &rows)
+    ]))
+}
+
+pub(crate) fn occupants_in(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
+    let ws = ws.canonicalize().map_err(|_| "missing workspace")?;
+    if !ws.is_dir() {
+        return Err("not a workspace".into());
+    }
+    collect_occupants(&ws, rows)
+}
+
+pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
+    let ws = ws.canonicalize().map_err(|_| "missing workspace")?;
+    if !ws.is_dir() {
+        return Err("not a workspace".into());
+    }
+    collect_occupants(&ws, &occupants_rows()?)
 }
 
 mod check;
