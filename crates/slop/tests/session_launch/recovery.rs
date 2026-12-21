@@ -438,3 +438,347 @@ fn managed_pending_recovery_keeps_owner_pin_and_one_terminal() {
         );
     }
 }
+
+#[test]
+fn fresh_launch_retries_selector_not_found() {
+    let name = "slopmeister-race";
+    let mut t = World::new(name);
+    let (bot, _guard) = manager(&mut t);
+    t.env.insert("TEST_ORCA_SELECTOR_MISSES", "2".into());
+    let reply = t.ok(
+        &bot,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--set",
+            "security=normal",
+            "--managed-by",
+            "bot:sample",
+            "--confirm-timeout",
+            "5",
+        ],
+    );
+    assert_eq!(reply["confirmed"], true, "{reply}");
+    assert_eq!(reply["terminal"], "term_fixture", "{reply}");
+    let calls = text(t.state.join("calls"));
+    assert_eq!(calls.matches("terminal create").count(), 3, "{calls}");
+    assert_eq!(calls.matches("worktree list").count(), 2, "{calls}");
+    assert!(t.state.join("live").exists());
+    let roster = bot.join(".slopmeister-tmp/worker-watch/roster.json");
+    assert_eq!(read(&roster)["workers"][0]["workspace"], json!(t.ws));
+}
+
+#[test]
+fn post_write_start_failure_names_state_and_retry() {
+    // 1. Stdin managed launch failure names what exists and prints exact --redispatch retry without --set.
+    {
+        let name = "slopmeister-retry-stdin";
+        let mut t = World::new(name);
+        let (bot, _guard) = manager(&mut t);
+        t.env
+            .insert("TEST_ORCA_CREATE_FAIL", "unreadable_reply".into());
+        let failed = t.error(
+            &bot,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--set",
+                "security=normal",
+                "--managed-by",
+                "bot:sample",
+                "--confirm-timeout",
+                "3",
+            ],
+            "orca terminal create failed (unreadable_reply)",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        for expected in [
+            "exists:",
+            path(&t.ws),
+            "state.json",
+            "pending.json",
+            "no terminal observed in Orca",
+            "retry: slop launch",
+            "--redispatch",
+            "--tool codex",
+            "--managed-by bot:sample",
+            "< <kickoff-file>",
+        ] {
+            assert!(msg.contains(expected), "missing {expected:?} in {msg}");
+        }
+        assert!(!msg.contains("--set"), "pinned-only flag leaked: {msg}");
+        assert!(!t.state.join("live").exists());
+
+        // Execute the exact printed retry command (replacing `< <kickoff-file>` with stdin pipe).
+        let retry_str = msg.split_once("retry: ").unwrap().1;
+        let retry_args: Vec<&str> = retry_str
+            .strip_suffix(" < <kickoff-file>")
+            .unwrap()
+            .strip_prefix("slop ")
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        t.env.remove("TEST_ORCA_CREATE_FAIL");
+        let recovered = t.ok(&bot, &retry_args);
+        assert_eq!(recovered["confirmed"], true, "{recovered}");
+        assert!(t.state.join("live").exists());
+    }
+
+    // 2. Non-retryable execution_failed does not retry terminal create and preserves --note retry.
+    {
+        let name = "slopmeister-retry-note";
+        let mut t = World::new(name);
+        put(
+            t.home
+                .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+            PLOT.replace("tasks = \"github\"", "tasks = \"vault\""),
+        );
+        put(
+            t.root.join("vault/task.md"),
+            "Mode: freeform\n\nRun from note.\n",
+        );
+        t.env
+            .insert("TEST_ORCA_CREATE_FAIL", "execution_failed".into());
+        let failed = t.error(
+            &t.home,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--note",
+                "task.md",
+                "--confirm-timeout",
+                "3",
+            ],
+            "orca terminal create failed (execution_failed)",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        assert_eq!(
+            text(t.state.join("calls"))
+                .matches("terminal create")
+                .count(),
+            1,
+            "non-retryable error must not retry terminal create"
+        );
+        assert!(msg.contains("no terminal observed in Orca"), "{msg}");
+        assert!(msg.contains("--note task.md"), "{msg}");
+
+        let retry_str = msg.split_once("retry: ").unwrap().1;
+        let retry_args: Vec<&str> = retry_str
+            .strip_prefix("slop ")
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        t.env.remove("TEST_ORCA_CREATE_FAIL");
+        let recovered = t.ok(&t.home, &retry_args);
+        assert_eq!(recovered["confirmed"], true, "{recovered}");
+    }
+
+    // 3. Timeout (exit 124) where a terminal appears in Orca leaves `.orca` and `pending.json` unbound and asks to inspect Orca.
+    {
+        let name = "slopmeister-retry-timeout";
+        let mut t = World::new(name);
+        t.env
+            .insert("TEST_ORCA_CREATE_FAIL", "timeout_with_terminal".into());
+        let failed = t.error(
+            &t.home,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--confirm-timeout",
+                "3",
+            ],
+            "orca terminal create failed (timeout)",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        assert_eq!(
+            text(t.state.join("calls"))
+                .matches("terminal create")
+                .count(),
+            1
+        );
+        assert!(
+            msg.contains("terminal term_fixture observed in Orca (not bound)")
+                && msg.contains("inspect Orca terminals")
+                && !msg.contains("--confirm")
+                && !msg.contains("--redispatch"),
+            "{msg}"
+        );
+        assert!(
+            !t.state.join(format!("{name}.orca")).exists(),
+            "must not adopt unverified terminal into .orca"
+        );
+        assert!(
+            read(t.config(&t.ws).join("pending.json"))
+                .get("terminal")
+                .is_none(),
+            "must not bind unverified terminal into pending.json"
+        );
+    }
+
+    // 4. Post-confirmation watch::enroll failure must suggest --confirm, never --redispatch.
+    {
+        let name = "slopmeister-post-confirm";
+        let mut t = World::new(name);
+        let (bot, _guard) = manager(&mut t);
+        let control =
+            slop_core::api::lock::Lock::acquire(&bot.join(".slopmeister-tmp/worker-watch/control"))
+                .unwrap();
+        let failed = t.error(
+            &bot,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--managed-by",
+                "bot:sample",
+                "--confirm-timeout",
+                "3",
+            ],
+            "watch control busy or unsafe",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        assert!(
+            msg.contains("terminal term_fixture confirmed")
+                && msg.contains("--confirm")
+                && msg.contains("--managed-by bot:sample")
+                && !msg.contains("--redispatch"),
+            "{msg}"
+        );
+        drop(control);
+        let retry_str = msg.split_once("retry: ").unwrap().1;
+        let retry_args: Vec<&str> = retry_str
+            .strip_prefix("slop ")
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let confirmed = t.ok(&bot, &retry_args);
+        assert_eq!(confirmed["confirmed"], true, "{confirmed}");
+        assert_eq!(
+            text(t.state.join("calls"))
+                .matches("terminal create")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn wrong_input_refuses_before_workspace_creation() {
+    let name = "slopmeister-wrong";
+    let mut t = World::new(name);
+    // 1. Invalid --set value refuses before creating workspace or branch.
+    let bad_set = t.launch(&["--tool", "codex", "--set", "security="]);
+    assert_eq!(bad_set["ok"], false, "{bad_set}");
+    assert!(!t.ws.exists());
+    assert!(
+        t.git(&t.repo, &["branch", "--list", name]).is_empty(),
+        "branch must not be created on refusal"
+    );
+
+    // 2. Unreachable Orca refuses before creating workspace or branch.
+    let saved_orca = t
+        .env
+        .insert("PLOT_SESSION_ORCA", "/nonexistent-orca".into());
+    let no_orca = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert!(
+        no_orca["ok"] == false
+            && no_orca["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Orca")),
+        "{no_orca}"
+    );
+    assert!(!t.ws.exists());
+    assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
+    t.env.insert("PLOT_SESSION_ORCA", saved_orca.unwrap());
+
+    // 3. Malformed Orca repo list (missing `repos` array) refuses before creating workspace or branch.
+    let bad_orca = t.root.join("bad-repo-list-orca");
+    executable(&bad_orca, "#!/bin/sh\necho '{\"ok\":true,\"result\":{}}'\n");
+    let saved_orca = t.env.insert("PLOT_SESSION_ORCA", path(&bad_orca).into());
+    let malformed = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert!(
+        malformed["ok"] == false
+            && malformed["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("unreadable Orca repositories")),
+        "{malformed}"
+    );
+    assert!(!t.ws.exists());
+    assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
+    t.env.insert("PLOT_SESSION_ORCA", saved_orca.unwrap());
+
+    // 4. Conflicting live terminal record refuses before creating workspace or branch.
+    put(t.state.join(format!("{name}.orca")), "term_fixture\n");
+    put(t.state.join("live"), "");
+    let active = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert!(
+        active["ok"] == false
+            && active["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("workspace already active")),
+        "{active}"
+    );
+    assert!(!t.ws.exists());
+    assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
+}
+
+#[test]
+fn busy_owner_roster_retries_before_refusal() {
+    let name = "slopmeister-roster";
+    let t = World::new(name);
+    let state_dir = t.home.join(".local/state/slop");
+    private_dir(&state_dir);
+    let lock_path = state_dir.join("roster.lock");
+
+    // Transiently held exclusive roster lock is retried inside the launcher and succeeds.
+    let held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        drop(held);
+    });
+    let ok = t.launch(&["--tool", "codex", "--preflight"]);
+    releaser.join().unwrap();
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert!(!t.ws.exists());
+
+    // Persistently held exclusive roster lock refuses cleanly after retry window without creating anything.
+    let _held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
+    let refused = t.launch(&["--tool", "codex", "--preflight"]);
+    assert!(
+        refused["ok"] == false
+            && refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("owner roster busy or unsafe")),
+        "{refused}"
+    );
+    assert!(!t.ws.exists());
+}

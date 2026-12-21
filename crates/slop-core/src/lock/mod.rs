@@ -12,6 +12,14 @@ pub struct Lock {
 
 impl Lock {
     pub fn acquire(path: &Path) -> io::Result<Self> {
+        Self::acquire_mode(path, false)
+    }
+
+    pub fn acquire_shared(path: &Path) -> io::Result<Self> {
+        Self::acquire_mode(path, true)
+    }
+
+    fn acquire_mode(path: &Path, shared: bool) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -21,7 +29,11 @@ impl Lock {
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
             .open(path)?;
         check_file(&file, 0o077)?;
-        file.try_lock()?;
+        if shared {
+            file.try_lock_shared()?;
+        } else {
+            file.try_lock()?;
+        }
         let actual = file.metadata()?;
         let target = path.symlink_metadata()?;
         if actual.nlink() != 1 || (actual.dev(), actual.ino()) != (target.dev(), target.ino()) {
