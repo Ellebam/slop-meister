@@ -112,11 +112,13 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     let absolute = s.repo().to_str().ok_or("invalid path")?;
     let dir = dest.to_str().ok_or("invalid path")?;
     // Hard links would let a write in the copy damage the source, so borrow its objects instead.
-    // A shared clone of a shallow linked worktree loses the history boundary.
-    let mode = match s.git(&["rev-parse", "--is-shallow-repository"])?.as_str() {
-        "true" => "--no-local",
-        _ => "--shared",
-    };
+    // A source without all its history keeps the full transport. A shared clone loses a shallow
+    // worktree's boundary and hides objects a partial clone lacks, so a gate could pass falsely.
+    let incomplete = s.git(&["rev-parse", "--is-shallow-repository"])? == "true"
+        || s.git(&["config", "--list", "--name-only"])?
+            .lines()
+            .any(|key| key.ends_with(".promisor") || key == "extensions.partialclone");
+    let mode = if incomplete { "--no-local" } else { "--shared" };
     ship::git(
         s.repo(),
         &[

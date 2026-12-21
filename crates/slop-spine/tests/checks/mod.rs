@@ -340,6 +340,13 @@ stability='high'
         objects(&w.repo.join(".git/objects"), &mut after);
         assert!(before == after, "the gate changed a {source} source");
     }
+    // A partial clone lacks history, so no copy may reach the gate.
+    fs::remove_file(shallow).unwrap();
+    w.git(&["config", "remote.origin.promisor", "true"]);
+    let tree = w.git(&["rev-parse", "main^{tree}"]);
+    let object = format!(".git/objects/{}/{}", &tree[..2], &tree[2..]);
+    fs::remove_file(w.repo.join(object)).unwrap();
+    w.fails(&["spine", "gate"], "gate checkout");
     let ran = fs::read_to_string(w.home.join("damaged")).unwrap();
     assert_eq!(ran, "ran\nran\n");
 }
