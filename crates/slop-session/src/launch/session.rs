@@ -47,6 +47,7 @@ pub(super) fn run(
     } else {
         None
     };
+    let _owner = crate::node::lock_shared()?;
     let mut pin = Pin::select(None)?;
     let current_release = pin.release.clone();
     if probe.is_some_and(|digest| digest != &pin.release) {
@@ -218,7 +219,7 @@ pub(super) fn run(
     {
         return Err("manager mismatch".into());
     }
-    let _owner = crate::node::guard(&o.plot, Some(manager))?;
+    crate::node::check(&o.plot, Some(manager))?;
     let owner = if manager.is_empty()
         || remote_manager.is_some()
         || (saved_route.is_some() && !o.has("managed-by") && !o.has("confirm") && !o.has("abandon"))
@@ -386,6 +387,9 @@ pub(super) fn run(
     if o.has("abandon") {
         return super::recovery::abandon(o, &ws, &home, issue);
     }
+    if launching && !o.has("preflight") {
+        clients::preflight_start(o, &ws, &home, &policy, &pin, reuse, probe.is_some())?;
+    }
     let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
         Some(Claim::begin(
             repo.as_deref().ok_or("issue requires repository")?,
@@ -400,6 +404,7 @@ pub(super) fn run(
     } else {
         None
     };
+    let remote_mode = input.is_some() && probe.is_none();
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = true;
@@ -529,6 +534,20 @@ pub(super) fn run(
     } else {
         None
     };
+    let trust_err = |e: String| {
+        if probe.is_some() {
+            e
+        } else {
+            clients::format_post_write(
+                o,
+                &ws,
+                &e,
+                "no terminal started",
+                clients::RetryPhase::Redispatch,
+                remote_mode,
+            )
+        }
+    };
     let flags = clients::trust(
         profile.as_deref().unwrap_or(&login),
         o,
@@ -536,7 +555,8 @@ pub(super) fn run(
         &ws,
         &pin.binary,
         previous.as_deref(),
-    )?;
+    )
+    .map_err(&trust_err)?;
     // If an upgrade rotated `.codex/hooks.json` while another client is active, rotate any
     // existing Codex hook trust for this workspace too so a later `--repin --tool codex` works.
     if upgraded && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
@@ -558,7 +578,8 @@ pub(super) fn run(
                 &ws,
                 &pin.binary,
                 previous.as_deref(),
-            )?;
+            )
+            .map_err(&trust_err)?;
         }
     }
     let policy = if let Some(dir) = profile {
@@ -580,18 +601,41 @@ pub(super) fn run(
         &kickoff,
         claim.as_ref(),
         (&login, policy),
-        record.then_some(branches),
+        (
+            record.then_some(branches),
+            clients::StartMode {
+                remote: remote_mode,
+                probe: probe.is_some(),
+            },
+        ),
     )?;
     if probe.is_some() {
         clients::first_reply(&login, &evidence)?;
     }
+    let confirmed_terminal = result["terminal"]
+        .as_str()
+        .map(|h| format!("terminal {h} confirmed"))
+        .unwrap_or_else(|| "terminal confirmed".into());
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
             "Proof launched but registration failed ({e}). Check both live inboxes, then retry launch with --confirm."
         ))?;
     }
     if let Some(session) = o.get("resume") {
-        crate::account::delivered(&ws, session)?;
+        crate::account::delivered(&ws, session).map_err(|e| {
+            if probe.is_some() {
+                e
+            } else {
+                clients::format_post_write(
+                    o,
+                    &ws,
+                    &e,
+                    &confirmed_terminal,
+                    clients::RetryPhase::Confirm,
+                    remote_mode,
+                )
+            }
+        })?;
     }
     if let Some(owner) = owner {
         watch::enroll(
@@ -601,7 +645,21 @@ pub(super) fn run(
             result["orca_session"]
                 .as_str()
                 .ok_or("missing worker session")?,
-        )?;
+        )
+        .map_err(|e| {
+            if probe.is_some() {
+                e
+            } else {
+                clients::format_post_write(
+                    o,
+                    &ws,
+                    &e,
+                    &confirmed_terminal,
+                    clients::RetryPhase::Confirm,
+                    remote_mode,
+                )
+            }
+        })?;
     }
     if let Some(rec) = repin_record {
         result["repin"] = rec;

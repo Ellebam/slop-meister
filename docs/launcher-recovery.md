@@ -16,7 +16,7 @@ An ordinary `--redispatch` keeps the workspace's pinned tool, model, effort, sup
 
 A redispatch reuses the saved inbox. Only an explicit `run_not_found` allows creation of a replacement.
 
-Orca creation failures print a code, `timeout`, `unreadable_reply` or `execution_failed`. Only `selector_not_found` permits retries within 60 seconds, including call timeouts. Every failure then polls for a possibly created terminal.
+Orca creation failures print a code, `timeout`, `unavailable`, `unreadable_reply`, `truncated` or `execution_failed`. Only `selector_not_found` permits retries within 60 seconds, including call timeouts, poking `orca worktree list` for Git worktrees before retrying. Every failure then polls `orca terminal list` for a possibly created terminal. When any terminal is observed in the workspace, `.orca` and `pending.json` stay unbound and the message asks to inspect Orca before retrying. Start failures after the workspace exists name what exists and print the exact phase-correct retry command (`--redispatch` without pinned-only flags before a terminal is bound, `--confirm` once bound or confirmed). A busy owner roster (`roster.lock`) uses a shared launch guard and retries `WouldBlock` inside the launcher before refusing.
 
 `--redispatch` keeps the workspace, branch, files, notes, configuration and slot. Leave the saved task branch checked out. Before stopping the worker it checks identity, configuration, native settings, permissions and delivery exclusion, refreshes the service-action install and starts the native write tools. [Delivery hygiene](launcher.md#git-in-a-prepared-worktree) restores delivered copies over tracked configuration that Git wrote back. A mismatch or failed preflight leaves the worker running.
 
@@ -38,7 +38,7 @@ A workspace from before the removal of the Git guard refuses redispatch, and `gi
 
 ## Late confirmation
 
-When a worker pauses on a first-run prompt or slow startup and finishes late, confirm it locally without a second terminal via `slop launch <repo> <plot> <name> --confirm` (add `--directory` without `<repo>` for directory sessions, `--host` is refused). It verifies saved private kickoff, command and `prepared` launcher identity against the single live workspace process and native record, then marks the identity `confirmed`. Re-running `--confirm` succeeds idempotently. Use `--confirm-timeout <seconds>` or `SLOPMEISTER_LAUNCH_WAIT_SECONDS` (1 to 3600 per phase, flag wins) on a launch or `--confirm`. Late confirmation touches no issue tracker, so issue claims still settle on `--redispatch` or `claims reconcile`.
+When a worker pauses on a first-run prompt or slow startup and finishes late, confirm it without a second terminal via `slop launch <repo> <plot> <name> --confirm` (add `--directory` without `<repo>` for directory sessions, keep `--host` for remote sessions and `--managed-by` for managed sessions). It verifies saved private kickoff, command and `prepared` launcher identity against the single live workspace process and native record, then marks the identity `confirmed`. Re-running `--confirm` succeeds idempotently. Use `--confirm-timeout <seconds>` or `SLOPMEISTER_LAUNCH_WAIT_SECONDS` (1 to 3600 per phase, flag wins) on a launch or `--confirm`. Late confirmation touches no issue tracker, so issue claims still settle on `--redispatch` or `claims reconcile`.
 
 ## Reload rules
 
