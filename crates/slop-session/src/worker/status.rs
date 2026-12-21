@@ -57,6 +57,9 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
                 r[key] = Value::Null
             }
         }
+        if let Some(cmd) = r["runningCommand"].as_object_mut() {
+            cmd.remove("cpuPids");
+        }
         for key in [
             "removed", "waitAt", "response", "owner", "waiting", "ci", "task",
         ] {

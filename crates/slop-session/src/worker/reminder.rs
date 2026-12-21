@@ -63,6 +63,27 @@ pub(super) fn retain(dir: &Path, remaining: &[super::progress::Member]) -> Resul
 }
 
 pub(super) fn clear_ci(dir: &Path, cleared: &[super::progress::Member]) -> Result<(), String> {
+    clear_class(dir, cleared, 2)
+}
+
+pub(super) fn clear_stall(dir: &Path, cleared: &[super::progress::Member]) -> Result<(), String> {
+    clear_class(dir, cleared, 0)
+}
+
+pub(super) fn has_stall(dir: &Path, member: &super::progress::Member) -> Result<bool, String> {
+    let Some(pending) = load(&dir.join("due.json"))? else {
+        return Ok(false);
+    };
+    let workers = pending["workers"].as_array().ok_or("invalid notice")?;
+    Ok(workers.iter().any(|v| {
+        class(v) == 0
+            && v["host"] == member.host
+            && v["workspace"] == member.workspace
+            && v["orcaSessionId"] == member.session
+    }))
+}
+
+fn clear_class(dir: &Path, cleared: &[super::progress::Member], target: u8) -> Result<(), String> {
     if cleared.is_empty() {
         return Ok(());
     }
@@ -73,7 +94,7 @@ pub(super) fn clear_ci(dir: &Path, cleared: &[super::progress::Member]) -> Resul
     let workers = pending["workers"].as_array_mut().ok_or("invalid notice")?;
     let before = workers.len();
     workers.retain(|v| {
-        v["review"] != "ci-stalled"
+        class(v) != target
             || !cleared.iter().any(|w| {
                 v["host"] == w.host
                     && v["workspace"] == w.workspace

@@ -38,7 +38,8 @@ fn ci_run(id: u64, attempt: u64, state: RunState, queued_at: u64) -> CiRun {
 
 fn roundtrip(p: &Progress, w: &Member) -> Progress {
     let rec = p.record(w);
-    serde_json::from_value(rec["stall"].clone()).unwrap()
+    assert_eq!(rec["stall"].as_array().unwrap().len(), 19);
+    Progress::load_row(&rec).unwrap()
 }
 
 #[test]
@@ -1008,32 +1009,47 @@ fn etime_and_comm_parsing_handles_macos_paths_and_rejects_bad_input() {
         assert_eq!(command::parse_etime(bad), None, "bad={bad}");
     }
     let raw = "\
-  100   1 S  01:00:00 /Applications/My App.app/Contents/MacOS/My Tool\n\
-  101 100 Z  00:10 /bin/sleep\n\
-  102 100 S  05:07 (long\x07control-name-that-exceeds-forty-characters-easily)\n\
+  100   1 S  01:00:00 00:05:10 /Applications/My App.app/Contents/MacOS/My Tool\n\
+  101 100 Z  00:10 0:00.00 /bin/sleep\n\
+  102 100 S  05:07 125:03.42 (long\x07control-name-that-exceeds-forty-characters-easily)\n\
   bad row ignored\n";
     let table = command::parse_table(raw);
     assert_eq!(table.len(), 3);
     assert_eq!(table[&100].name, "My Tool");
     assert!(!table[&100].zombie);
     assert_eq!(table[&100].age_seconds, 3600);
+    assert_eq!(table[&100].cpu_ms, 310_000);
     assert!(table[&101].zombie);
     assert_eq!(table[&101].name, "sleep");
+    assert_eq!(table[&101].cpu_ms, 0);
     assert_eq!(table[&102].name.len(), 40);
+    assert_eq!(table[&102].cpu_ms, 7_503_420);
     assert!(!table[&102].name.chars().any(char::is_control));
+
+    assert_eq!(command::parse_cputime_ms("00:00:00"), Some(0));
+    assert_eq!(command::parse_cputime_ms("02:35:29"), Some(9_329_000));
+    assert_eq!(command::parse_cputime_ms("1-02:35:29"), Some(95_729_000));
+    assert_eq!(command::parse_cputime_ms("0:00.05"), Some(50));
+    assert_eq!(command::parse_cputime_ms("12:34.56"), Some(754_560));
+    assert_eq!(command::parse_cputime_ms("125:03.42"), Some(7_503_420));
+    for bad in ["", "5", "1:60:00", "0:60.00", "-1:00", "0:00.", "0:00.ab"] {
+        assert_eq!(command::parse_cputime_ms(bad), None, "bad={bad}");
+    }
 }
 
 #[test]
 fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     let ws = Path::new("/work/demo");
-    // 1. Idle codex with persistent helpers (even lazily spawned) -> None.
+    // 1. Idle codex with persistent helpers and startup shell under node_repl -> None.
     let codex_table = command::parse_table(
         "\
-  200   1 Sl 02:00:00 codex
-  201 200 Sl 01:59:58 /opt/cua/bin/node_repl
-  202 200 Sl 01:59:58 MainThread
-  203 200 Sl 01:50:00 /opt/codex/bin/codex-code-mode-host
-  204 200 Sl 01:40:00 codex-code-mode
+  200   1 Sl 02:00:00 00:01:00 codex
+  201 200 Sl 01:59:58 00:00:02 /opt/cua/bin/node_repl
+  205 201 S  01:59:55 00:00:00 /bin/sh
+  206 205 Sl 01:59:55 00:00:01 mcp-helper
+  202 200 Sl 01:59:58 00:00:01 MainThread
+  203 200 Sl 01:50:00 00:00:00 /opt/codex/bin/codex-code-mode-host
+  204 200 Sl 01:40:00 00:00:00 codex-code-mode
 ",
     );
     let codex_occ = vec![json!({"pid":200,"command":"codex","cwd":"/work/demo"})];
@@ -1045,13 +1061,13 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     // 2. Idle claude with caffeinate + direct and shell-wrapped startup MCP servers + zombie -> None.
     let claude_table = command::parse_table(
         "\
-  300   1 Sl 01:00:00 claude
-  301 300 S  00:59:58 caffeinate
-  302 300 Sl 00:59:55 /usr/bin/node
-  303 302 S  00:59:55 mcp-worker
-  304 300 Z  00:05:00 bash
-  305 300 S  00:59:57 /bin/sh
-  306 305 Sl 00:59:57 /usr/bin/node
+  300   1 Sl 01:00:00 00:01:00 claude
+  301 300 S  00:59:58 00:00:00 caffeinate
+  302 300 Sl 00:59:55 00:00:05 /usr/bin/node
+  303 302 S  00:59:55 00:00:01 mcp-worker
+  304 300 Z  00:05:00 00:00:00 bash
+  305 300 S  00:59:57 00:00:00 /bin/sh
+  306 305 Sl 00:59:57 00:00:01 /usr/bin/node
 ",
     );
     let claude_occ = vec![json!({"pid":300,"command":"claude","cwd":"/work/demo"})];
@@ -1060,26 +1076,52 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
         None
     );
 
-    // 3. Running shell loop waiting on lock: keeps oldest shell age (36m) and non-shell child name (sleep).
+    // 3. Running shell loop waiting on lock: keeps oldest shell age (36m), child name (sleep), and summed CPU time.
     let loop_table = command::parse_table(
         "\
-  400   1 Sl 01:00:00 agy
-  401 400 S  36:00 /bin/bash
-  402 401 S  00:02 sleep
+  400   1 Sl 01:00:00 00:01:00 agy
+  401 400 S  36:00 0:01.20 /bin/bash
+  402 401 S  00:02 0:00.05 sleep
 ",
     );
     let agy_occ = vec![json!({"pid":400,"command":"agy","cwd":"/work/demo"})];
     assert_eq!(
         command::running_in(ws, Some("agy"), &agy_occ, &loop_table, 999),
-        Some(json!({"name":"sleep","ageMinutes":36,"ageSeconds":2160}))
+        Some(json!({
+            "name": "sleep",
+            "ageMinutes": 36,
+            "ageSeconds": 2160,
+            "cpuMs": 1250,
+            "cpuPids": {"401": 1200, "402": 50}
+        }))
     );
 
-    // 4. Nested agent (`claude -> bash -> claude`) picks root occupant; two independent roots return None; missing occupant returns None.
+    // 4. Concurrent unrelated commands: oldest subtree pairs its own name with its own age, while cpuMs sums both trees.
+    let concurrent_table = command::parse_table(
+        "\
+  450   1 Sl 01:00:00 00:01:00 agy
+  451 450 S  25:00 00:00:01 /bin/bash
+  452 450 S  01:00 00:00:40 cargo
+",
+    );
+    let conc_occ = vec![json!({"pid":450,"command":"agy","cwd":"/work/demo"})];
+    assert_eq!(
+        command::running_in(ws, Some("agy"), &conc_occ, &concurrent_table, 999),
+        Some(json!({
+            "name": "bash",
+            "ageMinutes": 25,
+            "ageSeconds": 1500,
+            "cpuMs": 41_000,
+            "cpuPids": {"451": 1_000, "452": 40_000}
+        }))
+    );
+
+    // 5. Nested agent (`claude -> bash -> claude`) picks root occupant; two independent roots return None; missing occupant returns None.
     let nested_table = command::parse_table(
         "\
-  500   1 Sl 00:30:00 claude
-  501 500 S  00:05:00 bash
-  502 501 Sl 00:04:59 claude
+  500   1 Sl 00:30:00 00:01:00 claude
+  501 500 S  00:05:00 00:00:01 bash
+  502 501 Sl 00:04:59 00:00:09 claude
 ",
     );
     let nested_occ = vec![
@@ -1088,7 +1130,13 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     ];
     assert_eq!(
         command::running_in(ws, Some("claude"), &nested_occ, &nested_table, 999),
-        Some(json!({"name":"claude","ageMinutes":5,"ageSeconds":300}))
+        Some(json!({
+            "name": "claude",
+            "ageMinutes": 5,
+            "ageSeconds": 300,
+            "cpuMs": 10_000,
+            "cpuPids": {"501": 1_000, "502": 9_000}
+        }))
     );
     let two_roots = vec![
         json!({"pid":500,"command":"claude","cwd":"/work/demo"}),
@@ -1233,16 +1281,278 @@ fn escalation_question_names_worker_task_host_evidence_and_owners() {
         s.contains("bot:Demo") || s.contains("Operator")
     }));
 
-    // Escalation firing while a short (<20m) repeating command runs must not claim "over 20m limit".
+    // Escalation firing while a command runs names the command, age, and 20m CPU stall cause.
     let mut short_row = row;
-    short_row["runningCommand"] = json!({"name": "cargo", "ageMinutes": 1, "ageSeconds": 60});
+    short_row["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 1, "ageSeconds": 60, "cpuMs": 0});
     let short_q = watch::escalation_question("bot:Demo", &w, &short_row, &p, "0123456789abcdef");
     let short_ctx = short_q["context"].as_str().unwrap();
     assert!(
-        short_ctx.contains("running local command cargo for 1m (20m pause budget exhausted)")
+        short_ctx.contains("running local command cargo for 1m (no CPU progress for 20m)")
             && !short_ctx.contains("over 20m limit"),
         "{short_ctx}"
     );
+}
+
+#[test]
+fn waiting_by_plan_suppresses_working_and_done_but_not_orphan() {
+    let mut w = member();
+    w.nudged = 16 * MINUTE;
+    for (state, extra) in [
+        ("working", json!({"wait": null})),
+        (
+            "done",
+            json!({"wait": null, "response": "a", "responseAt": MINUTE}),
+        ),
+    ] {
+        let mut p = Progress::default();
+        let mut r = json!({"activityRead": true, "state": state, "waiting": true});
+        for (k, v) in extra.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        assert_eq!(p.stall(&w, &r, 16 * MINUTE), None, "state={state} 16m");
+        assert_eq!(p.stall(&w, &r, 40 * MINUTE), None, "state={state} 40m");
+        assert_eq!(p.stall(&w, &r, 2000 * MINUTE), None, "state={state} 2000m");
+    }
+    // A worker that lost its agent cannot resume when a wait ends, so `no-orca-agent` stays eligible.
+    let mut p_orphan = Progress::default();
+    let orphan = json!({"activityRead": true, "state": ORPHAN, "wait": "unknown", "waiting": true});
+    assert_eq!(p_orphan.stall(&w, &orphan, 31 * MINUTE), Some("escalate"));
+    let mut w_fresh = member();
+    w_fresh.nudged = 0;
+    let mut p_orphan_fresh = Progress::default();
+    assert_eq!(
+        p_orphan_fresh.stall(&w_fresh, &orphan, 16 * MINUTE),
+        Some("nudge")
+    );
+}
+
+#[test]
+fn done_turn_without_wait_wakes_manager_before_board_escalation() {
+    let mut w = member();
+    // Even if a prior nudge timestamp is still on the roster, a done turn wakes the manager first.
+    w.nudged = 2 * MINUTE;
+    let mut p = Progress::default();
+    let r = json!({
+        "activityRead": true,
+        "state": "done",
+        "wait": null,
+        "waiting": false,
+        "response": "report-1",
+        "responseAt": 5 * MINUTE
+    });
+    assert_eq!(p.stall(&w, &r, 24 * MINUTE), None);
+    assert_eq!(p.stall(&w, &r, 25 * MINUTE), Some("nudge"));
+    p.sent("nudge", 25 * MINUTE);
+    // An unconfirmed pending board receipt keeps its wake time and state for legacy reconciliation.
+    p.board = Some(json!({"pending": true}));
+    p.clear_stall(26 * MINUTE);
+    assert_eq!(p.board.as_ref().unwrap()["pending"], true);
+    assert_eq!(p.last_wake(), 25 * MINUTE);
+    assert!(p.has_stall_notice());
+
+    // Once no board post is pending, clear_stall resets the stall notice cleanly.
+    p.board = None;
+    p.clear_stall(26 * MINUTE);
+    assert!(!p.has_stall_notice());
+    assert_eq!(p.last_wake(), 0);
+    w.nudged = 0;
+    assert_eq!(p.stall(&w, &r, 45 * MINUTE), None);
+    assert_eq!(p.stall(&w, &r, 46 * MINUTE), Some("nudge"));
+    p.sent("nudge", 46 * MINUTE);
+    // Only if the manager does not act within 15 minutes does escalation fire.
+    assert_eq!(p.stall(&w, &r, 60 * MINUTE), None);
+    assert_eq!(p.stall(&w, &r, 61 * MINUTE), Some("escalate"));
+}
+
+#[test]
+fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
+    let w = member();
+    // 1. Long local command (e.g. gate > 20m) with growing CPU time never nudges or escalates.
+    let mut p = Progress::default();
+    let mut r = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": null,
+        "runningCommand": {"name": "cargo", "ageMinutes": 2, "ageSeconds": 120, "cpuMs": 5_000}
+    });
+    assert_eq!(p.stall(&w, &r, 2 * MINUTE), None);
+    r["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 16, "ageSeconds": 960, "cpuMs": 120_000});
+    assert_eq!(p.stall(&w, &r, 16 * MINUTE), None);
+    r["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 25, "ageSeconds": 1500, "cpuMs": 260_000});
+    assert_eq!(p.stall(&w, &r, 25 * MINUTE), None);
+    // Heavy child exits and a new test binary starts (cpuMs drops, then grows on next sample).
+    r["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 27, "ageSeconds": 1620, "cpuMs": 10_000});
+    assert_eq!(p.stall(&w, &r, 27 * MINUTE), None);
+    r["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 29, "ageSeconds": 1740, "cpuMs": 45_000});
+    assert_eq!(p.stall(&w, &r, 29 * MINUTE), None);
+    r["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 45, "ageSeconds": 2700, "cpuMs": 90_000});
+    assert_eq!(p.stall(&w, &r, 45 * MINUTE), None);
+
+    // 2. Round-trip preserves cmd_cpu; flat CPU for 20 minutes wakes the manager.
+    p = roundtrip(&p, &w);
+    r["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 64, "ageSeconds": 3840, "cpuMs": 90_000});
+    assert_eq!(p.stall(&w, &r, 64 * MINUTE), None);
+    r["runningCommand"] =
+        json!({"name": "cargo", "ageMinutes": 65, "ageSeconds": 3900, "cpuMs": 90_000});
+    assert_eq!(p.stall(&w, &r, 65 * MINUTE), Some("nudge"));
+
+    // 3. Hung command already at 25m with 0ms total CPU wakes immediately on first stall check.
+    let mut p_hung = Progress::default();
+    let hung = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": null,
+        "runningCommand": {"name": "sleep", "ageMinutes": 25, "ageSeconds": 1500, "cpuMs": 0}
+    });
+    assert_eq!(p_hung.stall(&w, &hung, 25 * MINUTE), Some("nudge"));
+
+    // 4. Child turnover with equal aggregate CPU still counts as progress via per-PID deltas.
+    let mut p_turn = Progress::default();
+    for (minute, child_pid) in [(2, 201), (16, 202), (30, 203), (44, 204)] {
+        let row = json!({
+            "activityRead": true,
+            "state": "working",
+            "wait": null,
+            "runningCommand": {
+                "name": "cargo",
+                "ageMinutes": minute,
+                "ageSeconds": minute * 60,
+                "cpuMs": 15_000,
+                "cpuPids": {"100": 10_000, child_pid.to_string(): 5_000}
+            }
+        });
+        assert_eq!(p_turn.stall(&w, &row, minute * MINUTE), None);
+        p_turn = roundtrip(&p_turn, &w);
+    }
+
+    // 5. Repeated 0-CPU child turnover (e.g. sleep loop) still stalls after 20 minutes.
+    let mut p_sleep_loop = Progress::default();
+    for (minute, child_pid) in [(2, 301), (16, 302), (21, 303)] {
+        let row = json!({
+            "activityRead": true,
+            "state": "working",
+            "wait": null,
+            "runningCommand": {
+                "name": "sleep",
+                "ageMinutes": minute,
+                "ageSeconds": minute * 60,
+                "cpuMs": 0,
+                "cpuPids": {"100": 0, child_pid.to_string(): 0}
+            }
+        });
+        assert_eq!(p_sleep_loop.stall(&w, &row, minute * MINUTE), None);
+    }
+    let stall_loop = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": null,
+        "runningCommand": {
+            "name": "sleep",
+            "ageMinutes": 22,
+            "ageSeconds": 22 * 60,
+            "cpuMs": 0,
+            "cpuPids": {"100": 0, "304": 0}
+        }
+    });
+    assert_eq!(
+        p_sleep_loop.stall(&w, &stall_loop, 22 * MINUTE),
+        Some("nudge")
+    );
+
+    // 6. 19-element legacy stalls.json record deserializes cleanly, and emitted `stall` stays 19 elements for rollback.
+    let legacy19 = json!([
+        0, 0, null, 0, 0, null, 0, 0, false, 0, MINUTE, null, null, null, false, 0, null,
+        {"head":"","runs":{}}, 0
+    ]);
+    let mut p_leg: Progress = serde_json::from_value(legacy19).unwrap();
+    assert_eq!(p_leg.stall(&w, &hung, 25 * MINUTE), Some("nudge"));
+    let rec = p_leg.record(&w);
+    assert_eq!(rec["stall"].as_array().unwrap().len(), 19);
+    assert!(rec["cmdCpu"].is_object());
+}
+
+#[test]
+fn orphan_row_keeps_launch_tool_and_inventory_transport_error_names_source() {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(mode) = std::env::var("TEST_ORPHAN_TOOL_CHILD") {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        if mode == "bad-orca" {
+            let err = inventory("local").unwrap_err();
+            assert!(
+                err.contains("orca worktree ps") && err.contains("local") && err.contains("Retry"),
+                "{err}"
+            );
+            return;
+        }
+        let ws = home.join("demo-orphan");
+        let selected = BTreeSet::from([ws.to_str().unwrap()]);
+        let (rows, _) = observe("local", Some(&selected)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["state"], ORPHAN);
+        assert_eq!(rows[0]["tool"], "codex");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let ws = home.join("demo-orphan");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("work"), "hi").unwrap();
+    let launch = home.join(".local/state/slop/launch");
+    std::fs::create_dir_all(&launch).unwrap();
+    std::fs::set_permissions(&launch, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sid = "00000000-0000-4000-8000-000000000088";
+    let id_file = launch.join(format!(
+        "{}.json",
+        crate::workspace::hash(ws.as_os_str().as_encoded_bytes())
+    ));
+    slop_core::api::state::save(
+        &id_file,
+        &json!({"version":1,"state":"confirmed","workspace":ws,"task":"demo-orphan","tool":"codex","session_id":sid}),
+    )
+    .unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake_lsof = bin.join("lsof");
+    std::fs::write(&fake_lsof, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&fake_lsof, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let bad_orca = home.join("bad-orca");
+    std::fs::write(&bad_orca, "#!/bin/sh\nprintf 'not-json\\n'\n").unwrap();
+    std::fs::set_permissions(&bad_orca, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let calls = home.join("calls");
+    for (mode, orca_path) in [
+        (
+            "orphan",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
+        ),
+        ("bad-orca", bad_orca.to_str().unwrap()),
+    ] {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "worker::tests::orphan_row_keeps_launch_tool_and_inventory_transport_error_names_source",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("HOME", &home)
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("TEST_ORPHAN_TOOL_CHILD", mode)
+            .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
+            .env("TEST_CALLS", &calls)
+            .env("PLOT_SESSION_ORCA", orca_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mode={mode}");
+    }
 }
 
 #[test]

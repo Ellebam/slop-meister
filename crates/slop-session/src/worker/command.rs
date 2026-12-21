@@ -15,6 +15,7 @@ pub(super) struct Proc {
     pub ppid: u32,
     pub zombie: bool,
     pub age_seconds: u64,
+    pub cpu_ms: u64,
     pub name: String,
 }
 
@@ -43,6 +44,48 @@ pub(super) fn parse_etime(raw: &str) -> Option<u64> {
         .checked_add(hours.checked_mul(3_600)?)?
         .checked_add(minutes.checked_mul(60)?)?
         .checked_add(seconds)
+}
+
+pub(super) fn parse_cputime_ms(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    let (days, rest) = match raw.split_once('-') {
+        Some((d, r)) => (digits(d)?, r),
+        None => (0, raw),
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    let (hours, minutes, sec_part) = match parts.as_slice() {
+        [m, s] => (0, digits(m)?, *s),
+        [h, m, s] => {
+            let mins = digits(m)?;
+            if mins >= 60 {
+                return None;
+            }
+            (digits(h)?, mins, *s)
+        }
+        _ => return None,
+    };
+    let (secs, frac_ms) = match sec_part.split_once('.') {
+        Some((s, frac)) => {
+            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let b = frac.as_bytes();
+            let d0 = u64::from(b[0] - b'0');
+            let d1 = b.get(1).map_or(0, |c| u64::from(c - b'0'));
+            let d2 = b.get(2).map_or(0, |c| u64::from(c - b'0'));
+            (digits(s)?, d0 * 100 + d1 * 10 + d2)
+        }
+        None => (digits(sec_part)?, 0),
+    };
+    if secs >= 60 {
+        return None;
+    }
+    days.checked_mul(86_400)?
+        .checked_add(hours.checked_mul(3_600)?)?
+        .checked_add(minutes.checked_mul(60)?)?
+        .checked_add(secs)?
+        .checked_mul(1_000)?
+        .checked_add(frac_ms)
 }
 
 pub(super) fn sanitize_comm(raw: &str) -> String {
@@ -83,10 +126,14 @@ pub(super) fn parse_table(raw: &str) -> BTreeMap<u32, Proc> {
         let Some((etime, rest)) = next_token(rest) else {
             continue;
         };
-        let (Ok(pid), Ok(ppid), Some(age_seconds)) = (
+        let Some((cputime, rest)) = next_token(rest) else {
+            continue;
+        };
+        let (Ok(pid), Ok(ppid), Some(age_seconds), Some(cpu_ms)) = (
             pid_s.parse::<u32>(),
             ppid_s.parse::<u32>(),
             parse_etime(etime),
+            parse_cputime_ms(cputime),
         ) else {
             continue;
         };
@@ -100,6 +147,7 @@ pub(super) fn parse_table(raw: &str) -> BTreeMap<u32, Proc> {
                 ppid,
                 zombie: stat.starts_with('Z'),
                 age_seconds,
+                cpu_ms,
                 name,
             },
         );
@@ -109,7 +157,7 @@ pub(super) fn parse_table(raw: &str) -> BTreeMap<u32, Proc> {
 
 pub(super) fn load_table() -> Result<BTreeMap<u32, Proc>, String> {
     let mut cmd = Command::new("ps");
-    cmd.args(["-axo", "pid=,ppid=,stat=,etime=,comm="]);
+    cmd.args(["-axo", "pid=,ppid=,stat=,etime=,time=,comm="]);
     let out = process::run(&mut cmd, Duration::from_secs(8), 4 << 20)
         .map_err(|_| "process inventory unavailable".to_owned())?;
     if out.code != 0 {
@@ -189,38 +237,20 @@ pub(super) fn running_in(
         }
     }
 
-    let mut visited = BTreeSet::from([*root_pid]);
-    let mut queue = VecDeque::new();
-    let mut shells: Vec<(u32, &Proc)> = Vec::new();
-    let mut commands: Vec<(u32, &Proc)> = Vec::new();
-
-    if let Some(direct) = children.get(root_pid) {
-        for &cid in direct {
-            if cid == self_pid || !visited.insert(cid) {
-                continue;
-            }
-            let Some(proc) = table.get(&cid) else {
-                continue;
-            };
-            if proc.zombie {
-                continue;
-            }
-            if is_idle_helper(agent_tool, &proc.name) {
-                queue.push_back((cid, false));
-            } else if agent_age.saturating_sub(proc.age_seconds) <= STARTUP_GRACE_SECONDS {
-                // Skip startup children (direct or shell-wrapped stdio MCP servers).
-                continue;
-            } else if is_shell(&proc.name) {
-                shells.push((cid, proc));
-                queue.push_back((cid, true));
-            } else {
-                commands.push((cid, proc));
-                queue.push_back((cid, false));
-            }
-        }
+    struct Subtree<'a> {
+        root_pid: u32,
+        max_age: u64,
+        shells: Vec<(u32, &'a Proc)>,
+        commands: Vec<(u32, &'a Proc)>,
     }
 
-    while let Some((parent, under_shell)) = queue.pop_front() {
+    let mut visited = BTreeSet::from([*root_pid]);
+    let mut queue: VecDeque<(u32, Option<usize>)> = VecDeque::from([(*root_pid, None)]);
+    let mut subtrees: Vec<Subtree<'_>> = Vec::new();
+    let mut total_cpu_ms: u64 = 0;
+    let mut cpu_entries: Vec<(u32, u64)> = Vec::new();
+
+    while let Some((parent, subtree)) = queue.pop_front() {
         let Some(kids) = children.get(&parent) else {
             continue;
         };
@@ -235,41 +265,67 @@ pub(super) fn running_in(
                 continue;
             }
             if is_idle_helper(agent_tool, &proc.name) {
-                queue.push_back((cid, under_shell));
-            } else if under_shell {
-                if is_shell(&proc.name) {
-                    shells.push((cid, proc));
-                } else {
-                    commands.push((cid, proc));
-                }
-                queue.push_back((cid, true));
-            } else if is_shell(&proc.name) {
-                shells.push((cid, proc));
-                queue.push_back((cid, true));
-            } else if agent_age.saturating_sub(proc.age_seconds) > STARTUP_GRACE_SECONDS {
-                commands.push((cid, proc));
-                queue.push_back((cid, false));
+                queue.push_back((cid, subtree));
+                continue;
             }
+            let idx = match subtree {
+                Some(idx) => {
+                    let entry = &mut subtrees[idx];
+                    entry.max_age = entry.max_age.max(proc.age_seconds);
+                    if is_shell(&proc.name) {
+                        entry.shells.push((cid, proc));
+                    } else {
+                        entry.commands.push((cid, proc));
+                    }
+                    idx
+                }
+                None => {
+                    if agent_age.saturating_sub(proc.age_seconds) <= STARTUP_GRACE_SECONDS {
+                        // Skip startup children (direct, shell-wrapped, or beneath an idle helper).
+                        continue;
+                    }
+                    let idx = subtrees.len();
+                    let mut entry = Subtree {
+                        root_pid: cid,
+                        max_age: proc.age_seconds,
+                        shells: Vec::new(),
+                        commands: Vec::new(),
+                    };
+                    if is_shell(&proc.name) {
+                        entry.shells.push((cid, proc));
+                    } else {
+                        entry.commands.push((cid, proc));
+                    }
+                    subtrees.push(entry);
+                    idx
+                }
+            };
+            total_cpu_ms = total_cpu_ms.saturating_add(proc.cpu_ms);
+            cpu_entries.push((cid, proc.cpu_ms));
+            queue.push_back((cid, Some(idx)));
         }
     }
 
-    if commands.is_empty() && shells.is_empty() {
-        return None;
-    }
-    let max_age = commands
+    let oldest = subtrees
         .iter()
-        .chain(shells.iter())
-        .map(|(_, p)| p.age_seconds)
-        .max()?;
+        .max_by_key(|s| (s.max_age, std::cmp::Reverse(s.root_pid)))?;
     fn pick<'a>(list: &[(u32, &'a Proc)]) -> Option<&'a str> {
         list.iter()
             .max_by_key(|(pid, p)| (p.age_seconds, std::cmp::Reverse(*pid)))
             .map(|(_, p)| p.name.as_str())
     }
-    let name = pick(&commands).or_else(|| pick(&shells))?;
+    let name = pick(&oldest.commands).or_else(|| pick(&oldest.shells))?;
+    cpu_entries.sort_by_key(|&(pid, cpu)| (std::cmp::Reverse(cpu), pid));
+    cpu_entries.truncate(64);
+    let mut cpu_pids = serde_json::Map::with_capacity(cpu_entries.len());
+    for (pid, cpu) in cpu_entries {
+        cpu_pids.insert(pid.to_string(), json!(cpu));
+    }
     Some(json!({
         "name": name,
-        "ageMinutes": max_age / 60,
-        "ageSeconds": max_age,
+        "ageMinutes": oldest.max_age / 60,
+        "ageSeconds": oldest.max_age,
+        "cpuMs": total_cpu_ms,
+        "cpuPids": cpu_pids,
     }))
 }
