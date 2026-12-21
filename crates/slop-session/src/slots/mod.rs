@@ -36,6 +36,10 @@ use toml::Value;
 
 const FILE: &str = ".slot.env";
 const PREPARED: &str = "prepared.json";
+const COMPOSE_FIX: &str = "Inspect the slot with docker compose ps --all.";
+// Matches slop_spine::ship::output's 90-second command budget (no fixed 60 s wait cap).
+const COMPOSE_WAIT_TIMEOUT: Duration = Duration::from_secs(90);
+const COMPOSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 fn max(t: &Value) -> i64 {
     t.get("max").and_then(Value::as_integer).unwrap_or(6)
 }
@@ -84,11 +88,16 @@ fn live(repo: &Path) -> Result<Vec<BTreeMap<String, String>>, String> {
     let mut rows = Vec::new();
     if dir.try_exists().map_err(|e| e.to_string())? {
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-            let ws = entry.map_err(|e| e.to_string())?.path();
-            let file = ws.join(FILE);
-            if ws.is_symlink() {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_symlink() {
                 return Err("unsafe slot workspace".into());
             }
+            if !kind.is_dir() {
+                continue;
+            }
+            let ws = entry.path();
+            let file = ws.join(FILE);
             if file.is_symlink() || file.try_exists().map_err(|e| e.to_string())? {
                 let row = read(&file)?;
                 if ws.file_name().unwrap() != row["SLOT_NAME"].as_str() {
@@ -417,6 +426,180 @@ fn check_compose(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ComposeStatus {
+    Ready,
+    Pending(String),
+    Failed(String),
+}
+
+fn sanitize_service(name: &str) -> &str {
+    if !name.is_empty()
+        && name.len() <= 80
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+    {
+        name
+    } else {
+        "unknown"
+    }
+}
+
+fn parse_compose_services(raw: &str) -> Result<Vec<String>, String> {
+    let services: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    if services.is_empty() {
+        return Err(format!("No Compose services. {COMPOSE_FIX}"));
+    }
+    Ok(services)
+}
+
+fn parse_compose_ps(raw: &str) -> Result<Vec<serde_json::Value>, String> {
+    let mut states = Vec::new();
+    for row in serde_json::Deserializer::from_str(raw).into_iter::<serde_json::Value>() {
+        match row.map_err(|_| COMPOSE_FIX.to_string())? {
+            serde_json::Value::Array(items) => states.extend(items),
+            item => states.push(item),
+        }
+    }
+    Ok(states)
+}
+
+fn classify_compose(services: &[String], states: &[serde_json::Value]) -> ComposeStatus {
+    let mut pending: Option<String> = None;
+    for name in services {
+        let id = sanitize_service(name);
+        let mut saw_any = false;
+        for v in states.iter().filter(|v| v["Service"] == name.as_str()) {
+            saw_any = true;
+            match v["State"].as_str() {
+                Some("running") => match &v["Health"] {
+                    serde_json::Value::Null => {}
+                    serde_json::Value::String(h) if h.is_empty() || h == "healthy" => {}
+                    serde_json::Value::String(h) if h == "starting" => {
+                        pending.get_or_insert_with(|| id.to_string());
+                    }
+                    _ => {
+                        return ComposeStatus::Failed(format!(
+                            "Compose service {id} unhealthy. {COMPOSE_FIX}"
+                        ));
+                    }
+                },
+                Some("exited") => match v["ExitCode"].as_i64() {
+                    Some(0) => {}
+                    Some(code) => {
+                        return ComposeStatus::Failed(format!(
+                            "Compose service {id} exited {code}. {COMPOSE_FIX}"
+                        ));
+                    }
+                    None => {
+                        return ComposeStatus::Failed(format!(
+                            "Compose service {id} exited without code 0. {COMPOSE_FIX}"
+                        ));
+                    }
+                },
+                Some("dead") => {
+                    return ComposeStatus::Failed(format!(
+                        "Compose service {id} dead. {COMPOSE_FIX}"
+                    ));
+                }
+                Some("created" | "restarting" | "paused" | "removing") => {
+                    pending.get_or_insert_with(|| id.to_string());
+                }
+                _ => {
+                    return ComposeStatus::Failed(format!(
+                        "Compose service {id} missing or unhealthy. {COMPOSE_FIX}"
+                    ));
+                }
+            }
+        }
+        if !saw_any {
+            pending.get_or_insert_with(|| id.to_string());
+        }
+    }
+    match pending {
+        Some(id) => ComposeStatus::Pending(id),
+        None => ComposeStatus::Ready,
+    }
+}
+
+fn compose_run(
+    env: &Path,
+    file: &Path,
+    project: &str,
+    tail: &[&str],
+    deadline: Instant,
+    call_cap: Duration,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let docker =
+        gate::program("docker").ok_or_else(|| "tool docker missing. Check PATH.".to_string())?;
+    let timeout = deadline
+        .saturating_duration_since(Instant::now())
+        .min(call_cap);
+    let timed_out = || format!("docker compose {} timed out. {COMPOSE_FIX}", tail[0]);
+    if timeout.is_zero() {
+        return Err(timed_out());
+    }
+    let mut cmd = Process::new(docker);
+    cmd.args(["compose", "--env-file"])
+        .arg(env)
+        .arg("-f")
+        .arg(file)
+        .args(["-p", project])
+        .args(tail);
+    let out = process::run(&mut cmd, timeout, max_bytes)
+        .map_err(|_| format!("docker compose {} failed. {COMPOSE_FIX}", tail[0]))?;
+    if out.code == 124 {
+        return Err(timed_out());
+    }
+    if out.code != 0 {
+        return Err(format!("docker compose {} failed. {COMPOSE_FIX}", tail[0]));
+    }
+    String::from_utf8(out.stdout).map_err(|_| COMPOSE_FIX.to_string())
+}
+
+fn wait_compose_with<F>(
+    services: &[String],
+    deadline: Instant,
+    interval: Duration,
+    mut fetch_ps: F,
+) -> Result<(), String>
+where
+    F: FnMut(Instant) -> Result<String, String>,
+{
+    if services.is_empty() {
+        return Err(format!("No Compose services. {COMPOSE_FIX}"));
+    }
+    loop {
+        let rows = fetch_ps(deadline)?;
+        let states = parse_compose_ps(&rows)?;
+        match classify_compose(services, &states) {
+            ComposeStatus::Ready => return Ok(()),
+            ComposeStatus::Failed(err) => return Err(err),
+            ComposeStatus::Pending(id) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(format!(
+                        "Compose service {id} not ready before timeout. {COMPOSE_FIX}"
+                    ));
+                }
+                std::thread::sleep(interval.min(remaining));
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "Compose service {id} not ready before timeout. {COMPOSE_FIX}"
+                    ));
+                }
+            }
+        }
+    }
+}
+
 impl Allocation {
     pub fn prepare(&self, workspace: &Path, t: &Value) -> Result<(), String> {
         if workspace.file_name().and_then(|v| v.to_str()) != Some(self.env["SLOT_NAME"].as_str()) {
@@ -433,22 +616,38 @@ impl Allocation {
             .map_err(|e| format!("cannot record pending slot setup: {e}"))?;
         if let Some(relative) = t.get("compose").and_then(Value::as_str) {
             let path = check_compose(workspace, relative)?;
-            slop_spine::ship::output(
-                Process::new("docker")
-                    .args(["compose", "--env-file"])
-                    .arg(self.data.join(FILE))
-                    .arg("-f")
-                    .arg(path)
-                    .args([
-                        "-p",
-                        &self.env["SLOT_PROJECT"],
-                        "up",
-                        "-d",
-                        "--wait",
-                        "--wait-timeout",
-                        "60",
-                    ]),
+            let env = self.data.join(FILE);
+            let project = &self.env["SLOT_PROJECT"];
+            let deadline = Instant::now() + COMPOSE_WAIT_TIMEOUT;
+            compose_run(
+                &env,
+                &path,
+                project,
+                &["up", "-d"],
+                deadline,
+                COMPOSE_WAIT_TIMEOUT,
+                1024 * 1024,
             )?;
+            let services = parse_compose_services(&compose_run(
+                &env,
+                &path,
+                project,
+                &["config", "--services"],
+                deadline,
+                Duration::from_secs(5),
+                65536,
+            )?)?;
+            wait_compose_with(&services, deadline, COMPOSE_POLL_INTERVAL, |limit| {
+                compose_run(
+                    &env,
+                    &path,
+                    project,
+                    &["ps", "--all", "--format", "json"],
+                    limit,
+                    Duration::from_secs(5),
+                    65536,
+                )
+            })?;
         }
         if let Some(args) = t.get("setup").and_then(Value::as_array) {
             let mut words = args.iter().map(|v| v.as_str().unwrap());
@@ -528,6 +727,167 @@ fn allocation_is_sorted_and_duplicate_writes_preserve_it() {
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
         "SLOT=2\nSLOT_NAME=demo-test\nSLOT_TARGET=demo\n"
+    );
+}
+
+#[test]
+fn live_skips_non_directories_and_rejects_symlinks() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    let worktrees = repo.join(".worktrees");
+    let valid = worktrees.join("demo-one");
+    fs::create_dir_all(&valid).unwrap();
+    let env = BTreeMap::from([
+        ("SLOT".into(), "1".into()),
+        ("SLOT_TARGET".into(), "demo".into()),
+        ("SLOT_NAME".into(), "demo-one".into()),
+    ]);
+    write(&valid.join(FILE), &env).unwrap();
+    fs::write(worktrees.join(".DS_Store"), "stray").unwrap();
+
+    assert_eq!(live(&repo).unwrap(), vec![env]);
+
+    let target = repo.join("external");
+    fs::create_dir_all(&target).unwrap();
+    let linked_env = BTreeMap::from([
+        ("SLOT".into(), "2".into()),
+        ("SLOT_TARGET".into(), "demo".into()),
+        ("SLOT_NAME".into(), "demo-link".into()),
+    ]);
+    write(&target.join(FILE), &linked_env).unwrap();
+    symlink(&target, worktrees.join("demo-link")).unwrap();
+
+    assert_eq!(live(&repo).unwrap_err(), "unsafe slot workspace");
+}
+
+#[test]
+fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
+    let services = parse_compose_services("db\ninit\n").unwrap();
+    assert_eq!(services, vec!["db", "init"]);
+    assert!(parse_compose_services(" \n ").is_err());
+
+    // Starting -> healthy while one-shot service has already exited 0.
+    let mut polls = 0;
+    wait_compose_with(
+        &services,
+        Instant::now() + Duration::from_secs(2),
+        Duration::from_millis(1),
+        |_| {
+            polls += 1;
+            if polls == 1 {
+                Ok(concat!(
+                    r#"{"Service":"db","State":"running","Health":"starting"}"#,
+                    "\n",
+                    r#"{"Service":"init","State":"exited","ExitCode":0}"#,
+                )
+                .into())
+            } else {
+                Ok(concat!(
+                    r#"{"Service":"db","State":"running","Health":"healthy"}"#,
+                    "\n",
+                    r#"{"Service":"init","State":"exited","ExitCode":0}"#,
+                )
+                .into())
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(polls, 2);
+
+    // One-shot exited 1 fails immediately even if db is still starting.
+    let mut exit1_polls = 0;
+    let err = wait_compose_with(
+        &services,
+        Instant::now() + Duration::from_secs(5),
+        Duration::from_millis(10),
+        |_| {
+            exit1_polls += 1;
+            Ok(r#"[{"Service":"db","State":"running","Health":"starting"},{"Service":"init","State":"exited","ExitCode":1}]"#.into())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(exit1_polls, 1);
+    assert!(err.contains("Compose service init exited 1."), "{err}");
+
+    // Exited without integer ExitCode fails immediately.
+    let err = wait_compose_with(
+        &services,
+        Instant::now() + Duration::from_secs(5),
+        Duration::from_millis(10),
+        |_| {
+            Ok(
+                r#"[{"Service":"db","State":"running","Health":"healthy"},{"Service":"init","State":"exited"}]"#
+                    .into(),
+            )
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("exited without code 0"), "{err}");
+
+    // Unhealthy service fails immediately.
+    let mut unhealthy_polls = 0;
+    let err = wait_compose_with(
+        &services,
+        Instant::now() + Duration::from_secs(5),
+        Duration::from_millis(10),
+        |_| {
+            unhealthy_polls += 1;
+            Ok(r#"[{"Service":"db","State":"running","Health":"unhealthy"},{"Service":"init","State":"exited","ExitCode":0}]"#.into())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(unhealthy_polls, 1);
+    assert!(err.contains("Compose service db unhealthy."), "{err}");
+
+    // Dead container fails immediately.
+    let err = wait_compose_with(
+        &services,
+        Instant::now() + Duration::from_secs(5),
+        Duration::from_millis(10),
+        |_| {
+            Ok(r#"[{"Service":"db","State":"dead"},{"Service":"init","State":"exited","ExitCode":0}]"#.into())
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("Compose service db dead."), "{err}");
+
+    // Multi-container service fails if any replica failed.
+    let err = wait_compose_with(
+        &[String::from("worker")],
+        Instant::now() + Duration::from_secs(5),
+        Duration::from_millis(10),
+        |_| {
+            Ok(r#"[{"Service":"worker","State":"running","Health":"healthy"},{"Service":"worker","State":"exited","ExitCode":2}]"#.into())
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("Compose service worker exited 2."), "{err}");
+
+    // Missing container times out cleanly with sanitized service name.
+    let err = wait_compose_with(
+        &[String::from("bad\x1bname")],
+        Instant::now() + Duration::from_millis(20),
+        Duration::from_millis(5),
+        |_| Ok("[]".into()),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("Compose service unknown not ready before timeout."),
+        "{err}"
+    );
+
+    // Persistently starting service times out cleanly.
+    let err = wait_compose_with(
+        &[String::from("db")],
+        Instant::now() + Duration::from_millis(20),
+        Duration::from_millis(5),
+        |_| Ok(r#"[{"Service":"db","State":"running","Health":"starting"}]"#.into()),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("Compose service db not ready before timeout."),
+        "{err}"
     );
 }
 mod down;
@@ -684,64 +1044,41 @@ pub(crate) fn outputs(
     }
     if let Some(relative) = t.get("compose").and_then(Value::as_str) {
         let file = ws.join(relative);
-        if slot.env.get("SLOT_COMPOSE").map(Path::new) != Some(&file)
-            || check_compose(ws, relative).is_err()
-        {
+        let canonical = check_compose(ws, relative).ok();
+        if slot.env.get("SLOT_COMPOSE").map(Path::new) != Some(&file) || canonical.is_none() {
             return Err(format!(
                 "Compose file {relative} mismatch. Restore the slot manifest."
             ));
         }
-        let fix = "Inspect the slot with docker compose ps --all.";
+        let canonical = canonical.unwrap();
         let env = slot.data.join(FILE);
-        let args = vec![
-            "compose",
-            "--env-file",
-            env.to_str().ok_or(fix)?,
-            "-f",
-            file.to_str().ok_or(fix)?,
-            "-p",
-            &slot.env["SLOT_PROJECT"],
-        ];
-        let run = |tail: &[&str]| {
-            let mut command = args.clone();
-            command.extend_from_slice(tail);
-            let out = probe(deadline, "docker", &command, fix)?;
-            if out.code != 0 {
-                return Err(format!("docker compose {} failed. {fix}", tail[0]));
-            }
-            String::from_utf8(out.stdout).map_err(|_| fix.to_string())
-        };
-        let services = run(&["config", "--services"])?;
-        let rows = run(&["ps", "--all", "--format", "json"])?;
-        let mut states = Vec::new();
-        for row in serde_json::Deserializer::from_str(&rows).into_iter::<serde_json::Value>() {
-            match row.map_err(|_| fix)? {
-                serde_json::Value::Array(items) => states.extend(items),
-                item => states.push(item),
-            }
-        }
-        if services.trim().is_empty() {
-            return Err(format!("No Compose services. {fix}"));
-        }
-        for name in services.lines() {
-            let mut matches = states.iter().filter(|v| v["Service"] == name).peekable();
-            if matches.peek().is_none()
-                || !matches.all(|v| {
-                    v["State"] == "running"
-                        && matches!(v["Health"].as_str(), Some("" | "healthy") | None)
-                        || v["State"] == "exited" && v["ExitCode"] == 0
-                })
-            {
-                let id = if name.len() <= 80
-                    && name
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
-                {
-                    name
-                } else {
-                    "unknown"
-                };
-                return Err(format!("Compose service {id} missing or unhealthy. {fix}"));
+        let project = &slot.env["SLOT_PROJECT"];
+        let services = parse_compose_services(&compose_run(
+            &env,
+            &canonical,
+            project,
+            &["config", "--services"],
+            deadline,
+            Duration::from_secs(2),
+            65536,
+        )?)?;
+        let rows = compose_run(
+            &env,
+            &canonical,
+            project,
+            &["ps", "--all", "--format", "json"],
+            deadline,
+            Duration::from_secs(2),
+            65536,
+        )?;
+        let states = parse_compose_ps(&rows)?;
+        match classify_compose(&services, &states) {
+            ComposeStatus::Ready => {}
+            ComposeStatus::Failed(err) => return Err(err),
+            ComposeStatus::Pending(id) => {
+                return Err(format!(
+                    "Compose service {id} missing or unhealthy. {COMPOSE_FIX}"
+                ));
             }
         }
     } else if slot.env.contains_key("SLOT_COMPOSE") {
