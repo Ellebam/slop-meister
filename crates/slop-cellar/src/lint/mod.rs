@@ -210,7 +210,7 @@ pub(crate) fn run(r: &Repo, args: &[&str]) -> Result<String> {
             } else {
                 None
             };
-            if found.is_none() {
+            if found.is_none() && !file.ends_with('/') {
                 let with_md = format!("{file}.md");
                 'search: for base in [note_dir, root.as_path()] {
                     for rel in [file, with_md.as_str()] {

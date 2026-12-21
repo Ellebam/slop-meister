@@ -281,6 +281,12 @@ fn notes_and_read_only_tools() {
     a.note("index.md", "[x](alias.md) [x](alias.md/)\n");
     a.expect(&["lint"], 1);
     fs::remove_file(a.root().join("alias.md")).unwrap();
+    // A trailing slash must stay unresolved even if a hidden `.md` file exists inside that folder.
+    fs::create_dir_all(a.root().join("section")).unwrap();
+    a.note("section/.md", "# Hidden\n");
+    a.note("index.md", "[x](section/)\n");
+    a.expect(&["lint"], 1);
+    fs::remove_dir_all(a.root().join("section")).unwrap();
     // A symlink target can use a file as a folder too.
     std::os::unix::fs::symlink("other.md/", a.root().join("slash.md")).unwrap();
     a.note("index.md", "[[other#Sample topic]]\n");

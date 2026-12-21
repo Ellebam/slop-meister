@@ -212,7 +212,9 @@ fn local(root: &Path, checkout: &Path) -> io::Result<String> {
     {
         return Err(io::Error::other("expected a local slop checkout root"));
     }
-    let mut cargo = std::process::Command::new("cargo");
+    let mut cargo = std::process::Command::new(
+        slop_spine::gate::program("cargo").unwrap_or_else(|| PathBuf::from("cargo")),
+    );
     cargo
         .current_dir(checkout)
         .env_remove("CARGO_TARGET_DIR")
