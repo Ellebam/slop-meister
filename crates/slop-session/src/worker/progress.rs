@@ -78,6 +78,7 @@ pub(super) struct Progress {
     pub board: Option<Value>,
     ci: CiState,
     cmd_pause: u64,
+    cmd_cpu: Option<u64>,
 }
 
 impl Progress {
@@ -90,10 +91,23 @@ impl Progress {
     pub fn last_work(&self) -> u64 {
         self.work
     }
+    pub fn has_stall_notice(&self) -> bool {
+        self.notices > 0
+    }
+    pub fn clear_stall(&mut self, t: u64) {
+        self.notices = 0;
+        self.last_notice = 0;
+        self.board = None;
+        self.cmd_pause = 0;
+        self.cmd_cpu = None;
+        self.restart = self.restart.max(t);
+        self.resumed = self.resumed.max(t);
+        self.quiet = self.quiet.max(t);
+    }
     pub fn record(&self, w: &Member) -> Value {
         json!({"host":w.host,"workspace":w.workspace,"session":w.session,
             "stall":[self.latest,self.work,self.response,self.notices,self.last_notice,self.eligible,self.restart,self.resumed,self.unread,self.quiet,
-            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board,self.ci,self.cmd_pause]})
+            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board,self.ci,self.cmd_pause,self.cmd_cpu]})
     }
     pub fn sent(&mut self, review: &str, t: u64) {
         match review {
@@ -347,8 +361,10 @@ impl Progress {
             .latest
             .max(self.work)
             .max(r["notesAt"].as_u64().unwrap_or(0));
+        let waiting = r["waiting"] == true;
         let done = state == "done" && r["waiting"] == false && r["responseAt"].is_u64();
-        let eligible = state == ORPHAN || ((state == "working" || done) && r["wait"].is_null());
+        let eligible =
+            !waiting && (state == ORPHAN || ((state == "working" || done) && r["wait"].is_null()));
         if eligible && self.eligible == Some(false) {
             self.restart = t;
             if !self.unread {
@@ -373,19 +389,66 @@ impl Progress {
             self.notices = 0;
             self.board = None;
             self.cmd_pause = 0;
+            self.cmd_cpu = None;
         }
         if self.notices >= 2 {
             return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
         }
+        let cmd_active = match (
+            r["runningCommand"]["ageSeconds"].as_u64(),
+            r["runningCommand"]["cpuMs"].as_u64(),
+        ) {
+            (Some(secs), Some(cpu)) => {
+                match self.cmd_cpu {
+                    None => {
+                        self.cmd_cpu = Some(cpu);
+                        if self.cmd_pause == 0 {
+                            self.cmd_pause =
+                                if cpu == 0 && secs.saturating_mul(1000) >= COMMAND_LIMIT {
+                                    t.saturating_sub(COMMAND_LIMIT)
+                                } else {
+                                    t
+                                };
+                        }
+                    }
+                    Some(prev) if cpu > prev => {
+                        self.cmd_cpu = Some(cpu);
+                        self.cmd_pause = t;
+                    }
+                    Some(prev) if cpu < prev => {
+                        // A heavy child exited; adopt the lower baseline without resetting cmd_pause.
+                        self.cmd_cpu = Some(cpu);
+                    }
+                    Some(_) => {}
+                }
+                t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+            }
+            (Some(secs), None) => {
+                // Mixed-version remote host without cpuMs: keep bounded wall-clock fallback.
+                if secs.saturating_mul(1000) < COMMAND_LIMIT {
+                    if self.cmd_pause == 0 {
+                        self.cmd_pause = t;
+                    }
+                    t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+                } else {
+                    false
+                }
+            }
+            (None, _) => {
+                self.cmd_pause = 0;
+                self.cmd_cpu = None;
+                false
+            }
+        };
         let start = if self.latest == 0 {
             w.since
         } else {
             self.latest
         };
-        let (deadline, action) = if self.notices == 1 || pending_nudge {
+        let (deadline, action) = if self.notices == 1 || (!done && pending_nudge) {
             (
                 self.last_notice
-                    .max(nudge)
+                    .max(if done { 0 } else { nudge })
                     .max(self.restart)
                     .saturating_add(STALL),
                 "escalate",
@@ -398,18 +461,8 @@ impl Progress {
                 "nudge",
             )
         };
-        if deadline > t {
+        if deadline > t || cmd_active {
             return None;
-        }
-        if let Some(secs) = r["runningCommand"]["ageSeconds"].as_u64()
-            && secs.saturating_mul(1000) < COMMAND_LIMIT
-        {
-            if self.cmd_pause == 0 {
-                self.cmd_pause = t;
-            }
-            if t < self.cmd_pause.saturating_add(COMMAND_LIMIT) {
-                return None;
-            }
         }
         Some(action)
     }

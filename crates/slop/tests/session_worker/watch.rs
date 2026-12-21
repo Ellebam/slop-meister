@@ -282,48 +282,192 @@ fn running_local_command_prevents_stall_wake_until_limit() {
         ),
         0o700,
     );
-    // 1. Running local command under 20 minutes: visible in status, suppresses stall wake.
+    // 1. Running local command with growing CPU time past 20 minutes: visible in status, suppresses stall wake.
     write_file(
         &ps_state,
         format!(
-            "  {pid} 1 Sl 01:00:00 agy\n  999001 {pid} S 10:00 /bin/bash\n  999002 999001 S 10:00 cargo\n"
+            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  999001 {pid} S 10:00 00:00:01 /bin/bash\n  999002 999001 S 10:00 00:00:30 cargo\n"
         ),
         0o600,
     );
     let status = timer.worker(&["status", "--environment", "local"]);
     assert_eq!(
         status["workers"][0]["runningCommand"],
-        json!({"name":"cargo","ageMinutes":10,"ageSeconds":600})
+        json!({"name":"cargo","ageMinutes":10,"ageSeconds":600,"cpuMs":31000})
     );
     assert_eq!(timer.arm(&ms(16)), json!({"watch":"armed","active":1}));
     let stalls = timer.folder.join("stalls.json");
     wait(|| stalls.exists());
     assert!(!timer.folder.join("due.json").exists());
 
-    // 2. Same command crosses 20-minute limit: watch reports worker with command name and age.
+    // Long gate past 20 minutes still burning CPU stays quiet (no nudge, no escalation).
+    let before_long = fs::read(&stalls).unwrap();
+    write_file(
+        &ps_state,
+        format!(
+            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  999001 {pid} S 25:00 00:00:02 /bin/bash\n  999002 999001 S 25:00 00:05:00 cargo\n"
+        ),
+        0o600,
+    );
+    let status_long = timer.worker(&["status", "--environment", "local"]);
+    assert_eq!(
+        status_long["workers"][0]["runningCommand"],
+        json!({"name":"cargo","ageMinutes":25,"ageSeconds":1500,"cpuMs":302000})
+    );
+    timer.arm(&ms(17));
+    wait(|| fs::read(&stalls).unwrap() != before_long);
+    assert!(!timer.folder.join("due.json").exists());
+
+    // 2. Hung command at 25 minutes with 0ms total CPU wakes and reports command name and age.
     let before = fs::read(&stalls).unwrap();
     write_file(
         &ps_state,
         format!(
-            "  {pid} 1 Sl 01:00:00 agy\n  999001 {pid} S 25:00 /bin/bash\n  999002 999001 S 25:00 sleep\n"
+            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  999001 {pid} S 25:00 00:00:00 /bin/bash\n  999002 999001 S 25:00 00:00:00 sleep\n"
         ),
         0o600,
     );
     let status2 = timer.worker(&["status", "--environment", "local"]);
     assert_eq!(
         status2["workers"][0]["runningCommand"],
-        json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500})
+        json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500,"cpuMs":0})
     );
-    // Re-arming nudges the timer to wake immediately from its 2s poll loop.
+    // Reset saved cmd_cpu by clearing the stall first, then re-arm with past nudge to observe immediate 0-CPU stall.
+    timer.stop();
+    fs::remove_file(&stalls).unwrap();
     timer.arm(&ms(17));
-    wait(|| fs::read(&stalls).unwrap() != before);
     let due = timer.due();
     assert_eq!(due["workers"][0]["review"], "escalate");
     assert_eq!(
         due["workers"][0]["runningCommand"],
-        json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500})
+        json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500,"cpuMs":0})
     );
+    let _ = before;
     timer.stop();
     let _ = sleeper.kill();
     let _ = sleeper.wait();
+}
+
+#[test]
+fn waiting_notes_and_manager_rearm_prevent_false_board_escalation() {
+    let w = World::new();
+    let mut timer = Timer::new(&w);
+    // 1. Working worker with recorded `Waiting on:` in notes neither nudges nor escalates.
+    fs::write(
+        timer.work.join("demo-NOTES.md"),
+        "Context recovery owner: host:local\n- Waiting on: rate-limit timer\n",
+    )
+    .unwrap();
+    assert_eq!(timer.arm(&ms(16)), json!({"watch":"armed","active":1}));
+    let stalls = timer.folder.join("stalls.json");
+    wait(|| stalls.exists());
+    assert!(!timer.folder.join("due.json").exists());
+    timer.stop();
+
+    // 2. Done worker without `Waiting on:` wakes manager (`nudge`), never board directly;
+    //    manager re-arming with `0` clears the stall notice and `due.json` without escalating.
+    let notes = timer.work.join("demo-NOTES.md");
+    fs::write(&notes, "Context recovery owner: host:local\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&notes)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(25 * 60))
+        .unwrap();
+    let done_at = ago(25).unix_timestamp_nanos() / 1_000_000;
+    timer.record["worktrees"][0]["agents"][0] = json!({
+        "agentType": "codex",
+        "orcaSessionId": SESSION,
+        "hasLivePty": true,
+        "state": "done",
+        "agentWait": null,
+        "stateStartedAt": done_at,
+        "lastAssistantMessage": "Ready for review."
+    });
+    fs::remove_file(&stalls).unwrap();
+    // Even with a past nudge timestamp, a done turn wakes the manager first (`nudge`).
+    assert_eq!(timer.arm(&ms(16)), json!({"watch":"armed","active":1}));
+    let due = timer.due();
+    assert_eq!(due["workers"][0]["review"], "nudge");
+    assert!(due["workers"][0].get("board").is_none());
+
+    // Manager checks worker live and re-arms with `0`: clears `due.json` and resets stall notices to 0.
+    assert_eq!(timer.arm("0"), json!({"watch":"armed","active":1}));
+    assert!(!timer.folder.join("due.json").exists());
+    let saved: Value = load(&stalls).unwrap();
+    assert_eq!(saved["workers"][0]["stall"][3], 0, "{saved}");
+    timer.stop();
+}
+
+#[test]
+fn running_timer_switches_only_to_verified_updated_release_and_keeps_state() {
+    let w = World::new();
+    let timer = Timer::new(&w);
+    let home = &w.home;
+    let data = home.join(".local/share/slop");
+    let nudge_stamp = ms(5);
+    assert_eq!(timer.arm(&nudge_stamp), json!({"watch":"armed","active":1}));
+    let stalls = timer.folder.join("stalls.json");
+    wait(|| stalls.exists());
+    let roster_before: Value = load(&timer.folder.join("roster.json")).unwrap();
+    let stalls_before: Value = load(&stalls).unwrap();
+
+    // 1. Point `current` at an unverified release (digest mismatch): timer must refuse to exec it.
+    let bad_id = "f".repeat(64);
+    let bad_dir = data.join("releases").join(&bad_id);
+    private_dir(&bad_dir);
+    let tampered_marker = home.join("timer-tampered");
+    write_file(
+        &bad_dir.join("slop"),
+        format!(
+            "#!/bin/sh\necho bad >> \"{}\"\nexec \"{}\" \"$@\"\n",
+            tampered_marker.display(),
+            SLOP
+        ),
+        0o755,
+    );
+    let swap = |target: &str| {
+        let tmp_link = data.join("current.next");
+        let _ = fs::remove_file(&tmp_link);
+        std::os::unix::fs::symlink(target, &tmp_link).unwrap();
+        fs::rename(&tmp_link, data.join("current")).unwrap();
+    };
+    swap(&format!("releases/{bad_id}"));
+    thread::sleep(Duration::from_millis(2500));
+    assert!(
+        !tampered_marker.exists(),
+        "timer executed an unverified release"
+    );
+
+    // 2. Install a verified release B (exact SHA-256 digest match) and switch `current` to it.
+    let upgraded_marker = home.join("timer-upgraded");
+    let wrapper = format!(
+        "#!/bin/sh\necho upgraded >> \"{}\"\nexec \"{}\" \"$@\"\n",
+        upgraded_marker.display(),
+        SLOP
+    );
+    let digest_b = slop_core::api::hex::sha256(wrapper.as_bytes());
+    let dir_b = data.join("releases").join(&digest_b);
+    private_dir(&dir_b);
+    write_file(&dir_b.join("slop"), &wrapper, 0o755);
+    swap(&format!("releases/{digest_b}"));
+
+    // Running timer switches to verified release B automatically and keeps roster and stall state.
+    wait(|| upgraded_marker.exists());
+    assert_eq!(
+        timer.worker(&["watch-ensure"]),
+        json!({"watch":"alive","active":1})
+    );
+    let roster_after: Value = load(&timer.folder.join("roster.json")).unwrap();
+    let stalls_after: Value = load(&stalls).unwrap();
+    assert_eq!(roster_after, roster_before);
+    assert_eq!(
+        roster_after["workers"][0]["nudged"],
+        nudge_stamp.parse::<u64>().unwrap()
+    );
+    assert_eq!(
+        stalls_after["workers"][0]["stall"][3],
+        stalls_before["workers"][0]["stall"][3]
+    );
+    timer.stop();
 }
