@@ -25,6 +25,32 @@ switch (key) {
     fs.unlinkSync(live)
     break
   case 'terminal create': {
+    const misses = Number(process.env.TEST_ORCA_SELECTOR_MISSES || 0)
+    if (misses > 0) {
+      const counter = base + '/selector-misses'
+      const seen = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8').trim() || 0) : 0
+      if (seen < misses) {
+        fs.writeFileSync(counter, String(seen + 1))
+        console.log(JSON.stringify({ok: false, error: {code: 'selector_not_found', message: 'selector_not_found'}}))
+        process.exit(1)
+      }
+    }
+    const fail = process.env.TEST_ORCA_CREATE_FAIL || ''
+    if (fail === 'timeout') {
+      process.exit(124)
+    }
+    if (fail === 'timeout_with_terminal') {
+      fs.writeFileSync(live, '')
+      process.exit(124)
+    }
+    if (fail === 'unreadable_reply') {
+      process.stdout.write('not-json')
+      process.exit(0)
+    }
+    if (fail) {
+      console.log(JSON.stringify({ok: false, error: {code: fail, message: fail}}))
+      process.exit(1)
+    }
     result = {terminal:{handle}}
     if (process.env.TEST_TOOL === 'codex') {
       const file = ws+'/.codex/hooks.json'

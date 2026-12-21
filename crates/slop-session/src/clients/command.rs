@@ -4,6 +4,44 @@ use serde_json::Value;
 use slop_spine::profile::Resolved;
 use std::{fs, path::Path};
 
+// Read-only preflight check for an existing pinned op directory before creating anything.
+pub(crate) fn check_op_path(
+    release: &slop_core::api::release::Digest,
+    binary: &Path,
+) -> Result<(), String> {
+    let dir = workspace::home()?
+        .state()
+        .join(format!("op-{}", release.as_str()));
+    if dir
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    workspace::private(&dir)?;
+    let link = dir.join("op");
+    if link
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && fs::read_dir(&dir)
+            .map_err(|_| "cannot inspect op path")?
+            .next()
+            .is_none()
+    {
+        return Ok(());
+    }
+    if fs::read_link(&link).ok().as_deref() != Some(binary)
+        || fs::read_dir(&dir)
+            .map_err(|_| "cannot inspect op path")?
+            .take(2)
+            .count()
+            != 1
+    {
+        return Err("unsafe pinned op directory".into());
+    }
+    Ok(())
+}
+
 // Keep only the op alias on this PATH entry. A release switch must not move it.
 fn op_path(release: &slop_core::api::release::Digest, binary: &Path) -> Result<String, String> {
     let dir = workspace::home()?
