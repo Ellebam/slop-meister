@@ -92,34 +92,52 @@ fn parse_fence(trimmed: &str) -> Option<(u8, usize, &str)> {
     (len >= 3).then(|| (ch, len, trimmed[len..].trim()))
 }
 
-fn fenced_blocks(text: &str) -> std::result::Result<(Vec<(bool, String)>, String), &'static str> {
+struct FencedBlock {
+    explicit_json: bool,
+    body: String,
+}
+
+struct OpenFence {
+    ch: u8,
+    len: usize,
+    block: Option<FencedBlock>,
+}
+
+fn fenced_blocks(text: &str) -> std::result::Result<(Vec<FencedBlock>, String), &'static str> {
     let mut blocks = Vec::new();
     let mut outside = String::new();
-    let mut current: Option<(u8, usize, Option<(bool, String)>)> = None;
+    let mut current: Option<OpenFence> = None;
     for line in text.lines() {
         let trimmed = line.trim();
-        if let Some((ch, len, slot)) = current.as_mut() {
-            if trimmed.len() >= *len && trimmed.bytes().all(|b| b == *ch) {
-                if let Some(entry) = slot.take() {
-                    blocks.push(entry);
+        if let Some(open) = current.as_mut() {
+            if trimmed.len() >= open.len && trimmed.bytes().all(|b| b == open.ch) {
+                if let Some(block) = open.block.take() {
+                    blocks.push(block);
                 }
                 current = None;
-            } else if let Some((_, buf)) = slot.as_mut() {
-                if !buf.is_empty() {
-                    buf.push('\n');
+            } else if let Some(block) = open.block.as_mut() {
+                if !block.body.is_empty() {
+                    block.body.push('\n');
                 }
-                buf.push_str(line);
+                block.body.push_str(line);
             }
         } else if let Some((ch, len, info)) = parse_fence(trimmed) {
             let explicit_json = info.eq_ignore_ascii_case("json");
             let keep = info.is_empty() || explicit_json;
-            current = Some((ch, len, keep.then(|| (explicit_json, String::new()))));
+            current = Some(OpenFence {
+                ch,
+                len,
+                block: keep.then(|| FencedBlock {
+                    explicit_json,
+                    body: String::new(),
+                }),
+            });
         } else {
             outside.push_str(line);
             outside.push('\n');
         }
     }
-    if matches!(current, Some((_, _, Some(_)))) {
+    if matches!(current, Some(OpenFence { block: Some(_), .. })) {
         return Err("malformed_json");
     }
     Ok((blocks, outside))
@@ -218,11 +236,11 @@ fn verdict(payload: &str) -> ParseResult<Value> {
     let mut parsed_objects = Vec::new();
     let mut saw_non_object = false;
     let mut saw_malformed_json_fence = false;
-    for (explicit_json, block) in &blocks {
-        match serde_json::from_str::<Value>(block.trim()) {
+    for block in &blocks {
+        match serde_json::from_str::<Value>(block.body.trim()) {
             Ok(value @ Value::Object(_)) => parsed_objects.push(value),
             Ok(_) => saw_non_object = true,
-            Err(_) if *explicit_json => saw_malformed_json_fence = true,
+            Err(_) if block.explicit_json => saw_malformed_json_fence = true,
             Err(_) => {}
         }
     }
