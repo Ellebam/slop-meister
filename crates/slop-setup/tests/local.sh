@@ -32,7 +32,8 @@ cp "$1" "$prior"
 chmod 755 "$prior"
 ln -s "releases/$original" "$data/current"
 ln -s ../share/slop/current/slop "$slop"
-test "$("$slop" --version)" = "slop 1.0.0"
+original_version=$("$slop" --version)
+[[ $original_version =~ ^slop\ 1\.0\.0\ \(([0-9a-f]{7}(-dirty)?|unknown)\)$ ]]
 refuse "no previous release" --rollback
 refuse "select one" --local "$checkout" --rollback
 refuse "unsigned builds require" --local "$scratch"
@@ -49,7 +50,7 @@ cp "$scratch/key.pub" crates/slop-setup/src/update/release.pub
 cargo build --locked -p slop --bin slop
 cp target/debug/slop "$scratch/verifier"
 source_file=crates/slop/src/main.rs
-sed 's/\.version(env!("CARGO_PKG_VERSION"))/.version("1.0.0-local")/' "$source_file" > "$scratch/source"
+sed 's/\.version(env!("SLOP_VERSION"))/.version("1.0.0-local")/' "$source_file" > "$scratch/source"
 mv "$scratch/source" "$source_file"
 start=$SECONDS
 cargo build --locked -p slop --bin slop
@@ -92,7 +93,7 @@ cp "$scratch/prior" "$prior"
 test "$(digest "$prior")" = "$original"
 start=$SECONDS
 "$slop" update --rollback
-test "$("$slop" --version)" = "slop 1.0.0"
+test "$("$slop" --version)" = "$original_version"
 rollback=$((SECONDS-start))
 links "$original" "$candidate"
 test "$(digest "$data/previous/slop")" = "$candidate"

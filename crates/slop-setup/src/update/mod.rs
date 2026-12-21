@@ -336,6 +336,122 @@ fn approve_unsigned(checkout: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+fn shell_arg(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if text
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'))
+    {
+        return text.into_owned();
+    }
+    if !text.chars().any(char::is_control) {
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+    let mut out = String::from("$'");
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            c if c.is_ascii_control() => out.push_str(&format!("\\x{:02x}", c as u8)),
+            c if c.is_control() && (c as u32) <= 0xFFFF => {
+                out.push_str(&format!("\\u{:04x}", c as u32))
+            }
+            c if c.is_control() => out.push_str(&format!("\\U{:08x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+fn short_reason(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("skills sync failed");
+    let out: String = line.chars().filter(|c| !c.is_control()).take(120).collect();
+    if out.is_empty() {
+        "skills sync failed".into()
+    } else {
+        out
+    }
+}
+
+fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String> {
+    let refresh = install::refresh_bot_releases(home).map_err(|e| {
+        io::Error::other(format!(
+            "release selected but bot refresh failed: {e}. Review slop install --diff"
+        ))
+    })?;
+    let mut failed = vec![];
+    if !refresh.sync.is_empty() {
+        let active =
+            release(root, "current")?.ok_or_else(|| io::Error::other("missing active release"))?;
+        let dir = root.join(&active);
+        let exe = dir.join("slop");
+        for skills in &refresh.sync {
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.current_dir(&dir)
+                .env("HOME", home)
+                .args(["install", "--"])
+                .arg(skills);
+            match process::run(&mut cmd, Duration::from_secs(60), 1024 * 1024) {
+                Ok(out) if out.code == 0 => {}
+                Ok(out) => failed.push((skills.clone(), short_reason(&out.stderr))),
+                Err(_) => failed.push((skills.clone(), "could not start new release".into())),
+            }
+        }
+    }
+    let mut notes = vec![];
+    if !failed.is_empty() {
+        let folders = failed
+            .iter()
+            .map(|(path, why)| {
+                let folder = path
+                    .parent()
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .escape_default()
+                    .to_string();
+                format!("{folder} ({why})")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let args = failed
+            .iter()
+            .map(|(path, _)| shell_arg(path))
+            .collect::<Vec<_>>()
+            .join(" ");
+        notes.push(format!(
+            "bot skills not refreshed for {folders}; run: slop install -- {args}"
+        ));
+    }
+    if !refresh.stale_roster.is_empty() {
+        let folders = refresh
+            .stale_roster
+            .iter()
+            .map(|path| {
+                path.parent()
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .escape_default()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        notes.push(format!(
+            "bot skills skipped for {folders} (roster changed); run: slop install --diff"
+        ));
+    }
+    if notes.is_empty() {
+        Ok(message)
+    } else {
+        Ok(format!("{message}; {}", notes.join("; ")))
+    }
+}
+
 pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let digest = args.get_one::<String>("to");
     let checkout = args.get_one::<String>("local");
@@ -387,14 +503,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let root = paths.data();
     install::parents(&root, true)?;
     let _guard = Lock::acquire(&root.join("update.lock"))?;
-    let finish = |message| {
-        install::refresh_bot_releases(&home).map_err(|e| {
-            io::Error::other(format!(
-                "release selected but bot refresh failed: {e}. Review slop install --diff"
-            ))
-        })?;
-        Ok(message)
-    };
+    let finish = |message| finish_update(&root, &home, message);
     if checkout.is_some() || signed.is_some() {
         let active = release(&root, "current")?
             .ok_or_else(|| io::Error::other("install a release before a local update"))?;
@@ -632,4 +741,19 @@ fn local_compile_error_keeps_selected_binary() {
     );
     assert_eq!(release(&root, "current").unwrap(), Some(before));
     assert!(!root.join("previous").is_symlink());
+}
+
+#[test]
+fn shell_arg_escapes_control_characters() {
+    assert_eq!(
+        shell_arg(Path::new(".orca/bots/Example/skills")),
+        ".orca/bots/Example/skills"
+    );
+    assert_eq!(
+        shell_arg(Path::new(".orca/bots/Build | Manager/skills")),
+        "'.orca/bots/Build | Manager/skills'"
+    );
+    let escaped = shell_arg(Path::new(".orca/bots/Bad\x1b[31m'\u{0085}Name/skills"));
+    assert!(!escaped.chars().any(char::is_control), "{escaped:?}");
+    assert_eq!(escaped, "$'.orca/bots/Bad\\x1b[31m\\'\\u0085Name/skills'");
 }
