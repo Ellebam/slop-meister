@@ -8,18 +8,6 @@ fn slot_release_checks_allocation_and_worker() {
     let ws = &t.ws;
     let slots = home.join("slots");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    put(
-        home.join(".config/slop/overlay/plots/slopmeister/plot.toml"),
-        PLOT.replace(
-            "none = true",
-            &format!("max = 2\n[slots.ports]\nSAMPLE_PORT = {}", port - 2),
-        ),
-    );
     let target = [path(&t.repo), "slopmeister", name, "--slot", "2"];
     let up = [
         &["slot", "up"][..],
@@ -34,8 +22,45 @@ fn slot_release_checks_allocation_and_worker() {
         ],
     ]
     .concat();
-    t.ok(home, &up);
     let data = slots.join("slopmeister-slot2");
+    let overlay = home.join(".config/slop/overlay/plots/slopmeister/plot.toml");
+    // A released ephemeral port can be taken before `slot up` binds it; retry only on that race.
+    let mut last = Value::Null;
+    let mut port = None;
+    for _ in 0..16 {
+        let candidate = loop {
+            let p = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            if p >= 1026 {
+                break p;
+            }
+        };
+        put(
+            &overlay,
+            PLOT.replace(
+                "none = true",
+                &format!("max = 2\n[slots.ports]\nSAMPLE_PORT = {}", candidate - 2),
+            ),
+        );
+        let reply = t.reply(home, &up);
+        if reply["ok"] == true {
+            port = Some(candidate);
+            break;
+        }
+        let unavailable = format!("port {candidate} unavailable");
+        assert!(
+            reply["error"]
+                .as_str()
+                .is_some_and(|e| e.contains(&unavailable)),
+            "{up:?} {reply}"
+        );
+        assert!(!ws.exists() && !data.exists());
+        last = reply;
+    }
+    let port = port.unwrap_or_else(|| panic!("slot up failed after 16 port attempts: {last}"));
     let file = ws.join(".slot.env");
     let allocation = text(&file);
     assert_eq!(allocation, text(data.join(".slot.env")));
@@ -532,10 +557,13 @@ fn slot_port_conflicts() {
 
 fn check_port_conflicts(ip: &str) {
     use std::net::TcpListener;
-    let (first, second, port) = (0..100)
+    let (mut first, second, mut port) = (0..100)
         .find_map(|_| {
             let first = TcpListener::bind((ip, 0)).unwrap();
             let port = first.local_addr().unwrap().port();
+            if port < 1025 {
+                return None;
+            }
             // A loopback-only bind can miss a connection on another interface.
             let second = TcpListener::bind(("0.0.0.0", port.checked_add(1)?)).ok()?;
             Some((first, second, port))
@@ -545,9 +573,11 @@ fn check_port_conflicts(ip: &str) {
     let mut t = World::new(name);
     let slots = t.home.join("slots");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
+    let overlay = t
+        .home
+        .join(".config/slop/overlay/plots/slopmeister/plot.toml");
     put(
-        t.home
-            .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+        &overlay,
         PLOT.replace(
             "none = true",
             &format!("max = 2\n[slots.ports]\nAPP_PORT = {}", port - 1),
@@ -569,11 +599,6 @@ fn check_port_conflicts(ip: &str) {
     let conflict = format!("port {port} unavailable");
     t.error(&t.home, &[&up[..], &["--slot", "1"]].concat(), &conflict);
     let busy = t.error(&t.home, &up, &conflict);
-    assert!(!t.ws.exists());
-    drop(second);
-    t.ok(&t.home, &up);
-    assert!(text(t.ws.join(".slot.env")).contains("SLOT=2\n"));
-    assert!(!slots.join("slopmeister-slot1").exists());
     assert!(
         busy["error"]
             .as_str()
@@ -581,6 +606,54 @@ fn check_port_conflicts(ip: &str) {
             .contains(&format!("port {} unavailable", port + 1)),
         "{busy}"
     );
+    assert!(!t.ws.exists());
+    drop(second);
+    // Slot 2's released port can be taken before `slot up` binds it; hold slot 1 and retry only on that race.
+    let mut last = Value::Null;
+    let mut allocated = false;
+    for attempt in 0..16 {
+        let reply = t.reply(&t.home, &up);
+        if reply["ok"] == true {
+            allocated = true;
+            break;
+        }
+        let first_busy = format!("port {port} unavailable");
+        let second_busy = format!("port {} unavailable", port + 1);
+        assert!(
+            reply["error"]
+                .as_str()
+                .is_some_and(|e| e.contains(&first_busy) && e.contains(&second_busy)),
+            "{up:?} {reply}"
+        );
+        assert!(!t.ws.exists() && !slots.join("slopmeister-slot1").exists());
+        last = reply;
+        if attempt + 1 < 16 {
+            let (next_first, next_port) = (0..100)
+                .find_map(|_| {
+                    let listener = TcpListener::bind((ip, 0)).ok()?;
+                    let candidate = listener.local_addr().ok()?.port();
+                    if candidate < 1025 || candidate.checked_add(1).is_none() {
+                        return None;
+                    }
+                    Some((listener, candidate))
+                })
+                .unwrap();
+            first = next_first;
+            port = next_port;
+            put(
+                &overlay,
+                PLOT.replace(
+                    "none = true",
+                    &format!("max = 2\n[slots.ports]\nAPP_PORT = {}", port - 1),
+                ),
+            );
+        }
+    }
+    assert!(allocated, "slot up failed after 16 port attempts: {last}");
+    let env = text(t.ws.join(".slot.env"));
+    assert!(env.contains("SLOT=2\n"), "{env}");
+    assert!(env.contains(&format!("APP_PORT={}\n", port + 1)), "{env}");
+    assert!(!slots.join("slopmeister-slot1").exists());
     drop(first);
 }
 
