@@ -1,0 +1,275 @@
+use serde_json::{Value, json};
+use slop_core::api::process;
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    path::Path,
+    process::Command,
+    time::Duration,
+};
+
+const STARTUP_GRACE_SECONDS: u64 = 10;
+const MAX_COMM_CHARS: usize = 40;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Proc {
+    pub ppid: u32,
+    pub zombie: bool,
+    pub age_seconds: u64,
+    pub name: String,
+}
+
+fn digits(s: &str) -> Option<u64> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse::<u64>().ok())
+        .flatten()
+}
+
+pub(super) fn parse_etime(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    let (days, rest) = match raw.split_once('-') {
+        Some((d, r)) => (digits(d)?, r),
+        None => (0, raw),
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    let (hours, minutes, seconds) = match parts.as_slice() {
+        [m, s] => (0, digits(m)?, digits(s)?),
+        [h, m, s] => (digits(h)?, digits(m)?, digits(s)?),
+        _ => return None,
+    };
+    if minutes >= 60 || seconds >= 60 {
+        return None;
+    }
+    days.checked_mul(86_400)?
+        .checked_add(hours.checked_mul(3_600)?)?
+        .checked_add(minutes.checked_mul(60)?)?
+        .checked_add(seconds)
+}
+
+pub(super) fn sanitize_comm(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches(['(', ')']).trim_end_matches('/');
+    let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    base.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_COMM_CHARS)
+        .collect()
+}
+
+fn next_token(input: &str) -> Option<(&str, &str)> {
+    let s = input.trim_start();
+    if s.is_empty() {
+        return None;
+    }
+    match s.find(char::is_whitespace) {
+        Some(idx) => Some((&s[..idx], &s[idx..])),
+        None => Some((s, "")),
+    }
+}
+
+pub(super) fn parse_table(raw: &str) -> BTreeMap<u32, Proc> {
+    let mut out = BTreeMap::new();
+    for line in raw.lines() {
+        let Some((pid_s, rest)) = next_token(line) else {
+            continue;
+        };
+        let Some((ppid_s, rest)) = next_token(rest) else {
+            continue;
+        };
+        let Some((stat, rest)) = next_token(rest) else {
+            continue;
+        };
+        let Some((etime, rest)) = next_token(rest) else {
+            continue;
+        };
+        let (Ok(pid), Ok(ppid), Some(age_seconds)) = (
+            pid_s.parse::<u32>(),
+            ppid_s.parse::<u32>(),
+            parse_etime(etime),
+        ) else {
+            continue;
+        };
+        let name = sanitize_comm(rest);
+        if name.is_empty() {
+            continue;
+        }
+        out.insert(
+            pid,
+            Proc {
+                ppid,
+                zombie: stat.starts_with('Z'),
+                age_seconds,
+                name,
+            },
+        );
+    }
+    out
+}
+
+pub(super) fn load_table() -> Result<BTreeMap<u32, Proc>, String> {
+    let mut cmd = Command::new("ps");
+    cmd.args(["-axo", "pid=,ppid=,stat=,etime=,comm="]);
+    let out = process::run(&mut cmd, Duration::from_secs(8), 4 << 20)
+        .map_err(|_| "process inventory unavailable".to_owned())?;
+    if out.code != 0 {
+        return Err(format!("ps failed ({})", out.code));
+    }
+    let text = String::from_utf8(out.stdout).map_err(|_| "invalid process list".to_owned())?;
+    Ok(parse_table(&text))
+}
+
+fn is_shell(name: &str) -> bool {
+    matches!(name, "sh" | "bash" | "zsh" | "dash" | "fish")
+}
+
+fn is_idle_helper(tool: &str, name: &str) -> bool {
+    name == "caffeinate"
+        || (tool == "codex"
+            && matches!(
+                name,
+                "node_repl" | "MainThread" | "codex-code-mode" | "codex-code-mode-host"
+            ))
+}
+
+fn has_ancestor_in(mut pid: u32, set: &BTreeSet<u32>, table: &BTreeMap<u32, Proc>) -> bool {
+    for _ in 0..64 {
+        let Some(proc) = table.get(&pid) else {
+            return false;
+        };
+        if proc.ppid == 0 || proc.ppid == pid {
+            return false;
+        }
+        if set.contains(&proc.ppid) {
+            return true;
+        }
+        pid = proc.ppid;
+    }
+    false
+}
+
+pub(super) fn running_in(
+    ws: &Path,
+    tool: Option<&str>,
+    occupants: &[Value],
+    table: &BTreeMap<u32, Proc>,
+    self_pid: u32,
+) -> Option<Value> {
+    let ws_str = ws.to_str()?;
+    let candidates: Vec<(u32, &str)> = occupants
+        .iter()
+        .filter_map(|p| {
+            let cmd = p["command"].as_str()?;
+            let cwd = p["cwd"].as_str()?;
+            if cwd != ws_str || tool.is_some_and(|t| t != cmd) {
+                return None;
+            }
+            let pid = u32::try_from(p["pid"].as_u64()?).ok()?;
+            Some((pid, cmd))
+        })
+        .collect();
+    let candidate_pids: BTreeSet<u32> = candidates.iter().map(|(pid, _)| *pid).collect();
+    let roots: Vec<(u32, &str)> = candidates
+        .into_iter()
+        .filter(|(pid, _)| !has_ancestor_in(*pid, &candidate_pids, table))
+        .collect();
+    let [(root_pid, agent_tool)] = roots.as_slice() else {
+        return None;
+    };
+    let agent = table.get(root_pid)?;
+    if agent.zombie {
+        return None;
+    }
+    let agent_age = agent.age_seconds;
+
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (&pid, proc) in table {
+        if pid != proc.ppid {
+            children.entry(proc.ppid).or_default().push(pid);
+        }
+    }
+
+    let mut visited = BTreeSet::from([*root_pid]);
+    let mut queue = VecDeque::new();
+    let mut shells: Vec<(u32, &Proc)> = Vec::new();
+    let mut commands: Vec<(u32, &Proc)> = Vec::new();
+
+    if let Some(direct) = children.get(root_pid) {
+        for &cid in direct {
+            if cid == self_pid || !visited.insert(cid) {
+                continue;
+            }
+            let Some(proc) = table.get(&cid) else {
+                continue;
+            };
+            if proc.zombie {
+                continue;
+            }
+            if is_idle_helper(agent_tool, &proc.name) {
+                queue.push_back((cid, false));
+            } else if agent_age.saturating_sub(proc.age_seconds) <= STARTUP_GRACE_SECONDS {
+                // Skip startup children (direct or shell-wrapped stdio MCP servers).
+                continue;
+            } else if is_shell(&proc.name) {
+                shells.push((cid, proc));
+                queue.push_back((cid, true));
+            } else {
+                commands.push((cid, proc));
+                queue.push_back((cid, false));
+            }
+        }
+    }
+
+    while let Some((parent, under_shell)) = queue.pop_front() {
+        let Some(kids) = children.get(&parent) else {
+            continue;
+        };
+        for &cid in kids {
+            if cid == self_pid || !visited.insert(cid) {
+                continue;
+            }
+            let Some(proc) = table.get(&cid) else {
+                continue;
+            };
+            if proc.zombie {
+                continue;
+            }
+            if is_idle_helper(agent_tool, &proc.name) {
+                queue.push_back((cid, under_shell));
+            } else if under_shell {
+                if is_shell(&proc.name) {
+                    shells.push((cid, proc));
+                } else {
+                    commands.push((cid, proc));
+                }
+                queue.push_back((cid, true));
+            } else if is_shell(&proc.name) {
+                shells.push((cid, proc));
+                queue.push_back((cid, true));
+            } else if agent_age.saturating_sub(proc.age_seconds) > STARTUP_GRACE_SECONDS {
+                commands.push((cid, proc));
+                queue.push_back((cid, false));
+            }
+        }
+    }
+
+    if commands.is_empty() && shells.is_empty() {
+        return None;
+    }
+    let max_age = commands
+        .iter()
+        .chain(shells.iter())
+        .map(|(_, p)| p.age_seconds)
+        .max()?;
+    fn pick<'a>(list: &[(u32, &'a Proc)]) -> Option<&'a str> {
+        list.iter()
+            .max_by_key(|(pid, p)| (p.age_seconds, std::cmp::Reverse(*pid)))
+            .map(|(_, p)| p.name.as_str())
+    }
+    let name = pick(&commands).or_else(|| pick(&shells))?;
+    Some(json!({
+        "name": name,
+        "ageMinutes": max_age / 60,
+        "ageSeconds": max_age,
+    }))
+}

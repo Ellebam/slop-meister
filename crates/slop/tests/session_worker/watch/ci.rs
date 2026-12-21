@@ -97,7 +97,7 @@ fn restart_once_then_alert_and_clear() {
     let index = |v: &Value| {
         v["workers"][0]["stall"]
             .as_array()
-            .and_then(|a| a.len().checked_sub(1))
+            .and_then(|a| a.iter().position(|e| e.get("runs").is_some()))
     };
     wait(|| {
         let v = load::<Value>(&stalls).unwrap_or_default();
