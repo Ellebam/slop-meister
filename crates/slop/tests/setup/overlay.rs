@@ -259,13 +259,22 @@ fn install_mixed_plots_outside_checkout() {
         mode(&bin, 0o755);
         symlink(release, paths.data().join(link)).unwrap();
     }
-    t.ok(&["update", "--rollback"]);
+    let report = t.ok(&["update", "--rollback"]);
+    assert!(
+        report.contains("restored previous release")
+            && report.contains(".orca/bots/Example")
+            && report.contains("slop install -- .orca/bots/Example/skills"),
+        "{report}"
+    );
     assert_eq!(
         text(t.home.join(profile)),
         original.replace(active.as_str(), &other)
     );
     t.run(probe(), "", "unverified");
-    t.ok(&["update", "--rollback"]);
+    assert_eq!(
+        t.ok(&["update", "--rollback"]).trim(),
+        "restored previous release"
+    );
     assert_eq!(text(t.home.join(profile)), original);
     t.run(probe(), "", "");
 
@@ -360,4 +369,260 @@ fn refresh_committed_overlay_and_restore() {
     symlink(t.root.join("linked"), &overlay).unwrap();
     refresh(&second, "linked overlay");
     t.check(&rollback, "linked overlay");
+}
+
+#[test]
+fn update_refreshes_bot_skills_and_preserves_local_files() {
+    let mut t = Setup::new();
+    let paths = Paths::new(&t.home).unwrap();
+    let overlay = paths.overlay();
+    let manifest = overlay.join("bots.toml");
+    put(t.home.join(".config/slop/host"), "sample");
+    let source = r#"version = 1
+global = "rules.md"
+shared = "common.md"
+[[bots]]
+name = "Example"
+host = "sample"
+role = "plot"
+plots = ["slopmeister"]
+skills = ["board"]
+tool = "codex"
+model = "default"
+job = "job.md"
+[[bots]]
+name = "Second"
+host = "sample"
+role = "manager"
+plots = []
+skills = ["board"]
+tool = "codex"
+model = "default"
+job = "job.md"
+[[bots]]
+name = "Third"
+host = "sample"
+role = "manager"
+plots = []
+skills = ["bloom"]
+tool = "codex"
+model = "default"
+job = "job.md"
+"#;
+    put(&manifest, source);
+    put(overlay.join("rules.md"), "Private {{TOOL}}");
+    put(overlay.join("common.md"), "Shared");
+    put(overlay.join("job.md"), "Private job");
+    mode(&overlay, 0o700);
+
+    // Stage an older release checkout so bot skill links start on outdated content.
+    let old_stage = t.root.join("old-stage");
+    fs::create_dir(&old_stage).unwrap();
+    mode(&old_stage, 0o700);
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    copy(assets.join("plots"), old_stage.join("plots"));
+    copy(assets.join("home"), old_stage.join("plots/home"));
+    fs::create_dir(old_stage.join("src")).unwrap();
+    copy(assets.join("skills"), old_stage.join("src/skills"));
+    put(
+        old_stage.join("dist/claude/skills/board/SKILL.md"),
+        "OLD RELEASE BOARD SKILL",
+    );
+    put(
+        old_stage.join("dist/claude/skills/bloom/SKILL.md"),
+        "OLD RELEASE BLOOM SKILL",
+    );
+    put(old_stage.join("dist/claude/CLAUDE.md"), "Old global");
+
+    let example = t.home.join(".orca/bots/Example");
+    let second = t.home.join(".orca/bots/Second");
+    put(
+        example.join("bot.json"),
+        r#"{"id":"ex-1","name":"Example","skillProjects":[]}"#,
+    );
+    put(
+        second.join("bot.json"),
+        r#"{"id":"ex-2","name":"Second","skillProjects":[]}"#,
+    );
+    put(example.join("NOTES.md"), "private bot notes");
+    put(example.join("memory/daily.md"), "private bot memory");
+    put(example.join("skills/own-skill/SKILL.md"), "bot own skill");
+    let custom_target = t.home.join("custom-skill");
+    put(custom_target.join("SKILL.md"), "custom linked skill");
+    symlink(&custom_target, example.join("skills/custom-link")).unwrap();
+
+    t.cwd = old_stage.clone();
+    t.ok(&["install"]);
+    assert_eq!(
+        text(example.join("skills/board/SKILL.md")),
+        "OLD RELEASE BOARD SKILL"
+    );
+    assert_eq!(
+        text(second.join("skills/board/SKILL.md")),
+        "OLD RELEASE BOARD SKILL"
+    );
+    t.cwd = t.home.clone();
+
+    let new_digest = Digest::of(&t.slop).unwrap();
+    let old_digest = slop_core::api::hex::sha256("old-release");
+    let new_rel = Path::new("releases").join(new_digest.as_str());
+    let old_rel = Path::new("releases").join(&old_digest);
+    let new_bin = paths.data().join(&new_rel).join("slop");
+    let old_bin = paths.data().join(&old_rel).join("slop");
+    fs::create_dir_all(new_bin.parent().unwrap()).unwrap();
+    fs::copy(&t.slop, &new_bin).unwrap();
+    mode(&new_bin, 0o755);
+    put(&old_bin, "old-release");
+    mode(&old_bin, 0o755);
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+
+    // Update from old release to the real binary refreshes delivered skills and keeps local files.
+    let report = t.ok(&["update", "--rollback"]);
+    assert_eq!(report.trim(), "restored previous release");
+    let expected_board = text(assets.join("skills/board/SKILL.md"));
+    for bot in [&example, &second] {
+        let link = fs::read_link(bot.join("skills/board")).unwrap();
+        assert!(
+            link.starts_with(paths.data().join("dist")),
+            "expected release dist target, got {link:?}"
+        );
+        assert_eq!(text(bot.join("skills/board/SKILL.md")), expected_board);
+        let profile: serde_json::Value =
+            serde_json::from_str(&text(bot.join(".slop/bot.json"))).unwrap();
+        assert_eq!(profile["release"], new_digest.as_str());
+    }
+    assert_eq!(text(example.join("NOTES.md")), "private bot notes");
+    assert_eq!(text(example.join("memory/daily.md")), "private bot memory");
+    assert_eq!(
+        text(example.join("skills/own-skill/SKILL.md")),
+        "bot own skill"
+    );
+    assert_eq!(
+        fs::read_link(example.join("skills/custom-link")).unwrap(),
+        custom_target
+    );
+
+    // An unreviewed bots.toml edit changing skills must not be applied by slop update.
+    let profile_before = text(example.join(".slop/bot.json"));
+    put(
+        &manifest,
+        source.replace(r#"skills = ["board"]"#, r#"skills = ["board", "bloom"]"#),
+    );
+    fs::remove_file(paths.data().join("current")).unwrap();
+    fs::remove_file(paths.data().join("previous")).unwrap();
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+    let skipped = t.ok(&["update", "--rollback"]);
+    assert!(
+        skipped.contains("restored previous release")
+            && skipped.contains(".orca/bots/Example")
+            && skipped.contains("roster changed")
+            && skipped.contains("slop install --diff"),
+        "{skipped}"
+    );
+    assert!(!example.join("skills/bloom").exists());
+    assert_eq!(text(example.join(".slop/bot.json")), profile_before);
+
+    // Partial failure & identity change: renaming Second's bot.json to another roster entry
+    // must be skipped (not given Third's bloom skill) while healthy Example refreshes cleanly.
+    put(&manifest, source);
+    t.cwd = old_stage.clone();
+    t.ok(&["install"]);
+    t.cwd = t.home.clone();
+    assert_eq!(
+        text(example.join("skills/board/SKILL.md")),
+        "OLD RELEASE BOARD SKILL"
+    );
+    put(
+        second.join("bot.json"),
+        r#"{"id":"ex-2","name":"Third","skillProjects":[]}"#,
+    );
+    fs::remove_file(paths.data().join("current")).unwrap();
+    fs::remove_file(paths.data().join("previous")).unwrap();
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+    let partial = t.ok(&["update", "--rollback"]);
+    assert!(
+        partial.contains("restored previous release")
+            && partial.contains(".orca/bots/Second")
+            && partial.contains("slop install --diff")
+            && !partial.contains(".orca/bots/Example"),
+        "{partial}"
+    );
+    assert_eq!(text(example.join("skills/board/SKILL.md")), expected_board);
+    assert_eq!(
+        text(second.join("skills/board/SKILL.md")),
+        "OLD RELEASE BOARD SKILL"
+    );
+    assert!(!second.join("skills/bloom").exists());
+
+    // Removing bots.toml must not expand a manifest-installed bot's skill set.
+    fs::remove_file(&manifest).unwrap();
+    fs::remove_file(paths.data().join("current")).unwrap();
+    fs::remove_file(paths.data().join("previous")).unwrap();
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+    let removed = t.ok(&["update", "--rollback"]);
+    assert!(
+        removed.contains("restored previous release")
+            && removed.contains(".orca/bots/Example")
+            && removed.contains("roster changed")
+            && removed.contains("slop install --diff"),
+        "{removed}"
+    );
+    assert!(!example.join("skills/bloom").exists());
+}
+
+#[test]
+fn update_refreshes_manifestless_bot_skills_and_preserves_own_files() {
+    let mut t = Setup::new();
+    let paths = Paths::new(&t.home).unwrap();
+    let old_stage = t.root.join("old-stage");
+    put(
+        old_stage.join("dist/claude/skills/board/SKILL.md"),
+        "OLD MANIFESTLESS BOARD",
+    );
+    put(old_stage.join("dist/claude/CLAUDE.md"), "Old global");
+    let bot = t.home.join(".orca/bots/Solo");
+    put(bot.join("bot.json"), "{}");
+    put(bot.join("NOTES.md"), "solo notes");
+    put(bot.join("skills/own/SKILL.md"), "solo own skill");
+
+    t.cwd = old_stage;
+    t.ok(&["install"]);
+    t.cwd = t.home.clone();
+    assert_eq!(
+        text(bot.join("skills/board/SKILL.md")),
+        "OLD MANIFESTLESS BOARD"
+    );
+
+    let new_digest = Digest::of(&t.slop).unwrap();
+    let old_digest = slop_core::api::hex::sha256("old-manifestless");
+    let new_rel = Path::new("releases").join(new_digest.as_str());
+    let old_rel = Path::new("releases").join(&old_digest);
+    let new_bin = paths.data().join(&new_rel).join("slop");
+    let old_bin = paths.data().join(&old_rel).join("slop");
+    fs::create_dir_all(new_bin.parent().unwrap()).unwrap();
+    fs::copy(&t.slop, &new_bin).unwrap();
+    mode(&new_bin, 0o755);
+    put(&old_bin, "old-manifestless");
+    mode(&old_bin, 0o755);
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+
+    assert_eq!(
+        t.ok(&["update", "--rollback"]).trim(),
+        "restored previous release"
+    );
+    let expected =
+        text(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/skills/board/SKILL.md"));
+    assert_eq!(text(bot.join("skills/board/SKILL.md")), expected);
+    assert_eq!(text(bot.join("NOTES.md")), "solo notes");
+    assert_eq!(text(bot.join("skills/own/SKILL.md")), "solo own skill");
+
+    // Outside a checkout and without bots.toml, plain install --diff still refuses.
+    let empty = Setup::new();
+    empty.check(&["install", "--diff"], "no matching rendered files");
+    assert!(!empty.home.join(".local/share/slop/dist").exists());
 }
