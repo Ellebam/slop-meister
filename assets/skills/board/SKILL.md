@@ -8,9 +8,11 @@ Decisions are open plan choices adding background processes, modules, trust boun
 
 After `ripe`, ask only permitted questions. Use the configured board first and give one chat summary. Unsupported decisions go to bot Needs you or otherwise chat. Managers post worker questions except action buttons and exact consent. Those require the acting worker's own post and `slop board pickup --once` in the same Run and environment. All gates stand.
 
+Write every question in everyday words. Say what the operator must decide and what each option changes. If a step failed, name the step, explain why it stopped and say what remains undone. State what is unknown. Put any necessary commands or error text after the explanation.
+
 ## What an answer means
 
-Act once on the exact options and note without reconfirming. Honor holds, conditions and refusals. Notices are numbers only. Confirm unsolicited or extra orders in chat. Never include credentials or secrets even in images. Use chat only for secrets. Client text including exact consent text is allowed. Secret or account security changes require a note starting with `plow:` per global rules. Post only to confirm insufficient hard-limit relays.
+Act once on the exact options and note without reconfirming. Honor holds, conditions and refusals. Notices are numbers only. Confirm unsolicited or extra orders in chat. Never include credentials or secrets even in images. Use chat only for secrets. Client text including exact consent text is allowed. Secret or account security changes require a note starting with `plow:` per global rules. For an account security change, explain the risk once and give the exact line to type or the manual step. A choice alone cannot lift a hard limit. Post only to confirm insufficient hard-limit relays.
 
 For acceptance or merge show repository, PR, reviewed head, base and outgoing text. Require `pickup --once` and verified `answer.source` phone or mac from configured remote devices. Match number, question and fresh target including both commits. Missing source, changed target or lost reply requires new question. Local and unverified answers are routine only. Verified acceptance or merge orders merge, subject to review, CI and native approvals.
 

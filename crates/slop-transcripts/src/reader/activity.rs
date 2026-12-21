@@ -307,11 +307,12 @@ impl Facts {
 #[test]
 fn same_cursor_and_no_text() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("activity.jsonl");
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("activity.jsonl");
     std::fs::write(&path,concat!(
         "{\"type\":\"assistant\",\"timestamp\":\"2026-01-01T10:00:00Z\",\"message\":{\"model\":\"m1\",\"content\":[{\"type\":\"tool_use\",\"name\":\"TodoWrite\",\"input\":{\"todos\":[{\"status\":\"completed\",\"content\":\"omit-me\"}]}}]}}\n",
         "{\"type\":\"event_msg\",\"timestamp\":\"2026-01-01T10:00:02Z\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"omit-me?\"}}\n")).unwrap();
-    let a = activity(&path, &[], 8192, dir.path()).unwrap();
+    let a = activity(&path, &[], 8192, &root).unwrap();
     assert_eq!(a.facts.turn, "asks");
     assert_eq!(a.facts.model, "m1");
     assert_eq!(a.facts.todo, Some((1, 1)));
@@ -322,7 +323,7 @@ fn same_cursor_and_no_text() {
     );
     assert!(!String::from_utf8_lossy(&a.batch.cursor).contains("omit-me"));
     assert!(
-        activity(&path, &a.batch.cursor, 8192, dir.path())
+        activity(&path, &a.batch.cursor, 8192, &root)
             .unwrap()
             .facts
             .events

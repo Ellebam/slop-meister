@@ -189,4 +189,4 @@ mod remove;
 pub(crate) use remove::{forget, remove};
 
 mod retire;
-pub(crate) use retire::retire;
+pub(crate) use retire::{calling, retire};

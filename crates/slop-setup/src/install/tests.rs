@@ -540,3 +540,31 @@ fn agy_merge_refuses_a_deny_the_guard_cannot_evaluate() {
     );
     assert!(super::settings::merge(home, path, source, None).is_ok());
 }
+
+#[test]
+fn agy_install_names_settings_file_on_malformed_deny_list_and_keeps_file_unchanged() {
+    let (_temp, home, dist) = workspace();
+    let target = home.join(".gemini/antigravity-cli/settings.json");
+    atomic(
+        &dist.join("agy/settings.json"),
+        br#"{"permissions":{"deny":["command(git push)"]}}"#,
+        None,
+    )
+    .unwrap();
+    for bad in [
+        br#"{"permissions":{"deny":[1]}}"#.as_slice(),
+        br#"{"permissions":{"deny":"command(git push)"}}"#.as_slice(),
+        b"{not json".as_slice(),
+    ] {
+        atomic(&target, bad, existing(&target).unwrap().as_deref()).unwrap();
+        let error = install(&home, &dist, false, None, None).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("~/.gemini/antigravity-cli/settings.json"),
+            "expected file name in error for {}: {error}",
+            String::from_utf8_lossy(bad)
+        );
+        assert_eq!(fs::read(&target).unwrap(), bad);
+    }
+}
