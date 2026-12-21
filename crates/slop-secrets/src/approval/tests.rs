@@ -442,6 +442,36 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
     .unwrap_err();
     writer.join().unwrap();
     assert!(err.contains("record not confirmed"), "{err}");
+
+    // 9. A probe that starts before the deadline and returns Ready after it is rejected.
+    let mut calls = 0u8;
+    let err = origin::wait_with(
+        || {
+            calls += 1;
+            if calls == 1 {
+                origin::Probe::Wait(origin::NOT_CONFIRMED)
+            } else {
+                std::thread::sleep(Duration::from_millis(60));
+                origin::Probe::Ready(
+                    serde_json::from_value(json!({
+                        "version": 1,
+                        "state": "confirmed",
+                        "workspace": ws,
+                        "task": "demo-check",
+                        "tool": "codex",
+                        "session_id": "00000000-0000-4000-8000-000000000001"
+                    }))
+                    .unwrap(),
+                )
+            }
+        },
+        Duration::from_millis(40),
+        Duration::from_millis(5),
+        || false,
+    )
+    .unwrap_err();
+    assert!(err.contains("record not confirmed"), "{err}");
+    assert_eq!(calls, 2);
 }
 
 #[test]

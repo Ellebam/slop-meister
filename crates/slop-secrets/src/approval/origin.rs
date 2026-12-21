@@ -130,16 +130,12 @@ pub(crate) fn read_wait(
     )
 }
 
-pub(crate) fn read_wait_for(
-    home: &Path,
-    ws: Option<&OsStr>,
-    codex_thread: Option<&OsStr>,
-    expect: (Option<&str>, Option<&str>),
-    window: (Duration, Duration),
+pub(crate) fn wait_with(
+    mut probe: impl FnMut() -> Probe,
+    timeout: Duration,
+    interval: Duration,
     cancel: impl Fn() -> bool,
 ) -> Result<Identity> {
-    let (expected_tool, expected_session) = expect;
-    let (timeout, interval) = window;
     let start = Instant::now();
     let mut last: Option<&'static str> = None;
     loop {
@@ -151,8 +147,15 @@ pub(crate) fn read_wait_for(
         {
             return Err(err);
         }
-        match probe_at(home, ws, codex_thread, expected_tool, expected_session) {
-            Probe::Ready(id) => return Ok(id),
+        match probe() {
+            Probe::Ready(id) => {
+                if let Some(err) = last
+                    && start.elapsed() >= timeout
+                {
+                    return Err(err);
+                }
+                return Ok(id);
+            }
             Probe::Reject(e) => return Err(e),
             Probe::Wait(e) => {
                 let left = timeout.saturating_sub(start.elapsed());
@@ -164,6 +167,24 @@ pub(crate) fn read_wait_for(
             }
         }
     }
+}
+
+pub(crate) fn read_wait_for(
+    home: &Path,
+    ws: Option<&OsStr>,
+    codex_thread: Option<&OsStr>,
+    expect: (Option<&str>, Option<&str>),
+    window: (Duration, Duration),
+    cancel: impl Fn() -> bool,
+) -> Result<Identity> {
+    let (expected_tool, expected_session) = expect;
+    let (timeout, interval) = window;
+    wait_with(
+        || probe_at(home, ws, codex_thread, expected_tool, expected_session),
+        timeout,
+        interval,
+        cancel,
+    )
 }
 
 /// Non-waiting check used for post-approval verification and immediate reads.

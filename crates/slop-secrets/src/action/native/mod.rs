@@ -145,8 +145,7 @@ fn parent_session(args: &[String], tool: &str) -> Result<Option<String>> {
     let mut ids = options(args, "--session-id", "");
     ids.extend(options(args, "--resume", ""));
     match ids.as_slice() {
-        [] => Ok(None),
-        [id] => Ok(Some((*id).to_owned())),
+        [id] if slop_core::api::validate::is_uuid_lower(id) => Ok(Some((*id).to_owned())),
         _ => Err(DENIED),
     }
 }

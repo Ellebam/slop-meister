@@ -589,17 +589,28 @@ print(json.dumps({"disc": disc, "init": init, "listed": listed, "call": call, "r
         );
     }
 
-    // 4. Wrong input: mismatched parent flags (missing Claude pins) refused at startup.
+    // 4. Wrong input: mismatched parent flags (missing Claude pins or missing --session-id) refused at startup.
     fs::remove_file(&record_path).unwrap();
-    let bad = run_driver("bad_flags", &[]);
-    assert_eq!(bad["rc"], 1, "{bad}");
-    assert!(
-        bad["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("NATIVE_APPROVAL_REQUIRED"),
-        "{bad}"
-    );
+    for bad_flags in [
+        &[][..],
+        &[
+            "--settings",
+            settings_s,
+            "--mcp-config",
+            mcp_s,
+            "--dangerously-skip-permissions",
+        ][..],
+    ] {
+        let bad = run_driver("bad_flags", bad_flags);
+        assert_eq!(bad["rc"], 1, "{bad}");
+        assert!(
+            bad["stderr"]
+                .as_str()
+                .unwrap()
+                .contains("NATIVE_APPROVAL_REQUIRED"),
+            "{bad}"
+        );
+    }
 
     // 4. Wrong input: pending record that never becomes confirmed fails tools/call cleanly.
     put(
