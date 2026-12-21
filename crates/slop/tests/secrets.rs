@@ -82,6 +82,53 @@ fn shell_cannot_write_or_select_a_service_without_a_launch() {
 }
 
 #[test]
+fn jira_read_help_prints_supported_options() {
+    for args in [
+        &["action", "jira-read", "--help"][..],
+        &["action", "jira-read", "-h"][..],
+        &["action", "jira-read", "--plot", "demo", "--help"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_slop"))
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for opt in [
+            "--backlog",
+            "--issue",
+            "--related",
+            "--issues",
+            "--find",
+            "--text",
+            "--summary",
+            "--project",
+            "--component",
+            "--label",
+            "--status-category",
+            "--assignee",
+            "--sprint",
+            "--epic",
+            "--parent",
+            "--board",
+            "--filter",
+            "--keys",
+            "--linked-to",
+            "--order",
+            "--projects",
+            "--boards",
+            "--sprints",
+            "--permissions",
+            "--start",
+            "--limit",
+        ] {
+            assert!(text.contains(opt), "{args:?} missing {opt}:\n{text}");
+        }
+    }
+}
+
+#[test]
 fn installed_bot_brokers_without_a_worker_mark() {
     use slop_testkit::api::Sandbox;
     use std::{
@@ -317,9 +364,28 @@ fn native_write_server_waits_for_confirmation_and_refuses_wrong_records() {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
     let slop = binary::slop(&sandbox).canonicalize().unwrap();
-    let python = std::path::Path::new("/usr/bin/python3")
-        .canonicalize()
-        .unwrap();
+    let python = if cfg!(target_os = "macos") {
+        // /usr/bin/python3 is an xcrun stub on macOS, so resolve the Mach-O binary proc_pidpath reports.
+        let out = Command::new("/usr/bin/python3")
+            .args([
+                "-c",
+                "import ctypes, os; b = ctypes.create_string_buffer(4096); \
+                 assert ctypes.CDLL('/usr/lib/libSystem.B.dylib').proc_pidpath(os.getpid(), b, 4096) > 0; \
+                 print(b.value.decode())",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "resolve macOS python3 path: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Path::new(String::from_utf8(out.stdout).unwrap().trim())
+            .canonicalize()
+            .unwrap()
+    } else {
+        Path::new("/usr/bin/python3").canonicalize().unwrap()
+    };
     let put = |path: std::path::PathBuf, text: &str, mode: u32| {
         fs::write(&path, text).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
