@@ -324,9 +324,9 @@ fn shared_umask_0002_repairs_keeper_config() {
     );
 }
 
-// Case 3 (#241): linked ~/.slopmeister/checkout must still confirm an agy launch.
+// Case 3 (#241/#288): linked ~/.slopmeister/checkout confirms an agy launch with a claim,
+// and an agy worker closes its own claim (including a pre-existing pending claim) with strict caller checks.
 #[test]
-#[should_panic(expected = "expected #241 fix")]
 fn linked_checkout_confirms_agy_launch() {
     let mut t = HostWorld::new("slopmeister-linked-agy");
     t.git(
@@ -363,16 +363,31 @@ fn linked_checkout_confirms_agy_launch() {
     t.env.remove("PLOT_SESSION_STATE_DIR");
     t.env.insert("TEST_TOOL", "agy".into());
     let export = "export PLOT_SESSION_STATE_DIR=\"$HOME/.slopmeister/checkout/tmp/plot-session\"\nmkdir -p \"$PLOT_SESSION_STATE_DIR\"\n";
+    let gh = concat!(
+        "cd \"$PLOT_SESSION_STATE_DIR\"\n",
+        "labels='[{\"name\":\"agent:claimed\"}]'\n",
+        "case \"$5 $6\" in\n",
+        "'GET repos/example/demo/issues/17')\n",
+        "  state=open; test -f closed && state=closed\n",
+        "  test -f claimed || labels='[]'\n",
+        "  printf '{\"number\":17,\"state\":\"%s\",\"labels\":%s}\\n' \"$state\" \"$labels\" ;;\n",
+        "'GET repos/example/demo/labels?per_page=100&page=1') echo \"$labels\" ;;\n",
+        "'POST repos/example/demo/issues/17/labels')\n",
+        "  echo claimed > claimed; echo \"$labels\" ;;\n",
+        "'PATCH repos/example/demo/issues/17')\n",
+        "  echo closed > closed; echo '{\"number\":17,\"state\":\"closed\",\"labels\":[]}' ;;\n",
+        "'DELETE repos/example/demo/issues/17/labels/agent%3Aclaimed')\n",
+        "  rm -f claimed; echo '[]' ;;\n",
+        "*) exit 12 ;;\n",
+        "esac\n",
+    );
     for (bin, body) in [
         ("orca", "exec node \"$TEST_ORCA\" \"$@\"\n"),
         (
             "lsof",
             "if test -f \"$PLOT_SESSION_STATE_DIR/live\"; then\nprintf 'p%s\\ncagy\\nn%s\\n' \"$TEST_PID\" \"$TEST_WS\"\nfi\nexit 0\n",
         ),
-        (
-            "gh",
-            "case \"$5 $6\" in\n'GET repos/example/demo/issues/17') echo '{\"number\":17,\"state\":\"open\",\"labels\":[]}' ;;\n'GET repos/example/demo/labels?per_page=100&page=1'|'POST repos/example/demo/issues/17/labels') echo '[{\"name\":\"agent:claimed\"}]' ;;\n*) exit 12 ;;\nesac\n",
-        ),
+        ("gh", gh),
         (
             "agy",
             "node -e 'const fs=require(\"node:fs\"),path=require(\"node:path\"),{pathToFileURL}=require(\"node:url\"),ws=process.cwd(),base=process.env.PLOT_SESSION_STATE_DIR,id=\"00000000-0000-4000-8000-000000000002\",text=fs.readFileSync(base+\"/\"+path.basename(ws)+\".md\",\"utf8\").trimEnd(),store=process.env.HOME+\"/.gemini/antigravity-cli\",db=new (require(\"node:sqlite\").DatabaseSync)(store+\"/conversation_summaries.db\");db.exec(\"create table if not exists conversation_summaries(conversation_id,workspace_uris,last_modified_time)\");db.prepare(\"insert into conversation_summaries values(?,?,CURRENT_TIMESTAMP)\").run(id,JSON.stringify([pathToFileURL(ws).href]));db.close();const logs=store+\"/brain/\"+id+\"/.system_generated/logs/\";fs.mkdirSync(logs,{recursive:true});const u={type:\"USER_INPUT\",created_at:new Date().toISOString(),content:\"<USER_REQUEST>\\n\"+text+\"\\n</USER_REQUEST>\"},m={type:\"PLANNER_RESPONSE\",model:\"fixture/model\"};for(const f of [\"transcript.jsonl\",\"transcript_full.jsonl\"]) fs.writeFileSync(logs+f,JSON.stringify(u)+\"\\n\"+JSON.stringify(m)+\"\\n\")'\n",
@@ -398,11 +413,101 @@ fn linked_checkout_confirms_agy_launch() {
         "3",
     ];
     let reply = t.reply(&t.home, &args);
-    if reply["ok"] == true && reply["result"]["confirmed"] == true {
-        return;
-    }
-    let err = reply["error"].as_str().unwrap_or_default();
-    xfail(241, err.contains("unsafe delivery evidence"), reply);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    let real_records = real.join("tmp/plot-session");
+    let expected_evidence = real_records.join("slopmeister-linked-agy.agy.jsonl");
+    assert_eq!(reply["result"]["evidence"], json!(expected_evidence));
+
+    let issue_path = t
+        .repo
+        .join(".git/worktrees/slopmeister-linked-agy/slopmeister-config/issue.json");
+    let receipt: Value = state::load(&issue_path).unwrap();
+    assert_eq!(receipt["phase"], "claimed", "{receipt}");
+    assert_eq!(receipt["delivery"]["tool"], "agy");
+    assert_eq!(receipt["delivery"]["evidence"], json!(expected_evidence));
+    assert!(real_records.join("claimed").exists());
+
+    // An unverified occupant (different PID) is refused with the same strict check as Codex.
+    let saved_pid = t.env.get("TEST_PID").unwrap().clone();
+    t.env.insert("TEST_PID", "1".into());
+    let wrong = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
+    assert_eq!(wrong["ok"], false, "{wrong}");
+    assert_eq!(wrong["error"], "unverified occupant", "{wrong}");
+    t.env.insert("TEST_PID", saved_pid.clone());
+
+    // A symlinked evidence file is still refused during claim close.
+    let backup = real_records.join("backup.jsonl");
+    fs::rename(&expected_evidence, &backup).unwrap();
+    symlink(&backup, &expected_evidence).unwrap();
+    let linked = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
+    assert_eq!(linked["ok"], false, "{linked}");
+    assert_eq!(linked["error"], "unsafe delivery evidence", "{linked}");
+    fs::remove_file(&expected_evidence).unwrap();
+    fs::rename(&backup, &expected_evidence).unwrap();
+
+    // The live owning agy worker closes its own claimed issue while running.
+    let closed = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
+    assert_eq!(closed["ok"], true, "{closed}");
+    assert_eq!(closed["result"]["phase"], "closed", "{closed}");
+    assert!(real_records.join("closed").exists());
+    assert!(!real_records.join("claimed").exists());
+
+    // A pre-existing pending agy claim without delivery still refuses unverified callers,
+    // and succeeds when the verified calling worker (bound terminal + ppid + confirmed identity) closes it.
+    let mut pending = receipt.clone();
+    pending["phase"] = "pending".into();
+    pending.as_object_mut().unwrap().remove("delivery");
+    pending.as_object_mut().unwrap().remove("claim_attempted");
+    state::save(&issue_path, &pending).unwrap();
+    fs::remove_file(real_records.join("closed")).unwrap();
+
+    // Without ORCA_TERMINAL_HANDLE, caller is unverified.
+    let unverified = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
+    assert_eq!(unverified["ok"], false, "{unverified}");
+    assert_eq!(unverified["error"], "unverified occupant", "{unverified}");
+
+    // With the bound terminal handle matching .orca and calling worker ppid, a linked evidence file is still refused.
+    let handle = fs::read_to_string(real_records.join("slopmeister-linked-agy.orca"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    t.env.insert("ORCA_TERMINAL_HANDLE", handle);
+    fs::rename(&expected_evidence, &backup).unwrap();
+    symlink(&backup, &expected_evidence).unwrap();
+    let pending_linked = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
+    assert_eq!(pending_linked["ok"], false, "{pending_linked}");
+    assert_eq!(
+        pending_linked["error"], "unsafe delivery evidence",
+        "{pending_linked}"
+    );
+    fs::remove_file(&expected_evidence).unwrap();
+    fs::rename(&backup, &expected_evidence).unwrap();
+
+    // With canonical evidence, close succeeds on an open issue.
+    let pending_closed = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
+    assert_eq!(pending_closed["ok"], true, "{pending_closed}");
+    assert_eq!(
+        pending_closed["result"]["phase"], "closed",
+        "{pending_closed}"
+    );
+    assert!(real_records.join("closed").exists());
+    let after: Value = state::load(&issue_path).unwrap();
+    assert_eq!(after["phase"], "closed");
+    assert_eq!(after["delivery"]["tool"], "agy");
+    assert_eq!(after["delivery"]["evidence"], json!(expected_evidence));
+
+    // Pending recovery also succeeds when the PR merge already closed the GitHub issue.
+    state::save(&issue_path, &pending).unwrap();
+    let pending_already_closed = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
+    assert_eq!(
+        pending_already_closed["ok"], true,
+        "{pending_already_closed}"
+    );
+    assert_eq!(
+        pending_already_closed["result"]["phase"], "closed",
+        "{pending_already_closed}"
+    );
 }
 
 // Case 4 (#254/#265): stray file in .worktrees is skipped by slot scan.

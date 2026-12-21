@@ -270,7 +270,7 @@ pub(super) fn submit(
 #[test]
 fn only_owner_can_take_answer_once() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("board");
+    let path = dir.path().canonicalize().unwrap().join("board");
     let db = Connection::open(&path).unwrap();
     db.execute_batch(include_str!("schema.sql")).unwrap();
     let config = json!({"store":path,"mode":"local","origin":"http://localhost"});

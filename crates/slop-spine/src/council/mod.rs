@@ -63,7 +63,13 @@ pub fn run(s: &Session, args: &clap::ArgMatches) -> Result<serde_json::Value> {
     std::thread::scope(|scope| {
         let jobs: Vec<_> = selected
             .iter()
-            .map(|choice| scope.spawn(|| runner::execute(cwd, choice, &prompt, None, &[])))
+            .map(|choice| {
+                scope.spawn(|| {
+                    runner::execute(cwd, choice, &prompt, None, &[])
+                        .map(|outcome| outcome.observation)
+                        .map_err(|failure| failure.message)
+                })
+            })
             .collect();
         let mut grades = serde_json::Map::new();
         for (c, job) in selected.iter().zip(jobs) {

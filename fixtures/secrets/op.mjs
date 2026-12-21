@@ -127,14 +127,14 @@ async function trial() {
     verdict = decision
     receipt = accepted
     rmSync(home+'/call',{force:true})
-    const result = await run('/bin/bash',[sign,'trial',sha,stage],{env,cwd:home,timeout:15000}).catch(e=>e)
+    const result = await run('/bin/bash',[sign,'trial',sha,stage],{env:{...env,TMPDIR:home},cwd:home,timeout:15000}).catch(e=>e)
     assert.ok(!(result.stdout+result.stderr).includes('PRIVATE KEY'))
     assert.equal(result.code ?? 0,status)
     assert.equal(existsSync(home+'/call'),status === 0 || decision === 'changed')
     const asked = sha === revision && decision !== 'offline'
     if (decision === 'offline') assert.match(result.stderr,/Home Assistant is required but unreachable/)
     if (decision === 'changed') assert.ok(result.stdout.includes('FAILED'))
-    assert.equal(questions.length,asked ? 1 : 0)
+    assert.equal(questions.length,asked ? 1 : 0,result.stderr)
     for (const target of targets) {
       assert.equal(existsSync(stage+'/slop-'+target+'.sig'),status === 0)
       if (!asked) continue
