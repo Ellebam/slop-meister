@@ -8,6 +8,16 @@ use crate::{api::Renderer, claims::Claim, clients, plots, repository, slots, wor
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state};
 use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+fn attach_dropped_actions(reply: &mut Value, dropped: &[String]) {
+    if !dropped.is_empty() {
+        reply["service_actions_dropped"] = json!(dropped);
+        reply["notice"] = json!(format!(
+            "plot service actions ({}) were dropped for this agy worker",
+            dropped.join(", ")
+        ));
+    }
+}
+
 pub(crate) fn execute(
     o: &Options,
     render: Renderer,
@@ -207,11 +217,24 @@ pub(super) fn run(
         readiness.context = format!("manager={manager} host={host} worker={} ", o.name);
     }
     let unattended = super::input::mode(o, prior.as_ref())?;
+    let (service_actions, dropped_actions) = match target.get("service_actions") {
+        Some(toml::Value::Array(items))
+            if o.tool() == "agy" && items.iter().all(|v| v.is_str()) =>
+        {
+            let dropped = items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            (json!([]), dropped)
+        }
+        Some(v) => (json!(v), Vec::new()),
+        None => (json!([]), Vec::new()),
+    };
     let mut state = json!({"version":3,"worktree":ws,"task":o.name,"plot":o.plot,"directory":directory,
         "run":if dispatcher.is_some(){"dispatcher"}else if proof.is_some(){"proof"}else{"worker"},"environment":"local","release":pin.release,
         "grants":grants,"commit":if directory{"-"}else{field("commit").ok_or("missing commit permission")?},
         "shipping":if directory||proof.is_some(){"deny"}else{field("shipping").unwrap_or("deny")},
-        "service_actions":target.get("service_actions").map(|v|json!(v)).unwrap_or(json!([])),
+        "service_actions":service_actions,
         "unattended":unattended,"native":o.native,
         "proof_owner":proof,"repository_add":!directory && proof.is_none(),"manager_run":manager,"tool":o.tool(),
         "weekly_update":o.has("weekly-update"),"weekly_housekeeping":o.has("weekly-housekeeping"),"allocation":null});
@@ -329,9 +352,9 @@ pub(super) fn run(
             false,
         )?;
     if o.has("preflight") {
-        return Ok(
-            json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
-        );
+        let mut reply = json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]});
+        attach_dropped_actions(&mut reply, &dropped_actions);
+        return Ok(reply);
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
     {
@@ -535,5 +558,6 @@ pub(super) fn run(
         )?;
     }
     result["readiness_ms"] = json!(readiness.ms());
+    attach_dropped_actions(&mut result, &dropped_actions);
     Ok(result)
 }

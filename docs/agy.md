@@ -8,7 +8,7 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 
 | Area | Supported on this branch | Real limit to know |
 |---|---|---|
-| **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu) and no `service_actions`. Agreement must be 24,000 bytes or smaller. |
+| **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu). Declared plot `service_actions` are dropped at launch and reported in preflight and launch output. Agreement must be 24,000 bytes or smaller. |
 | **Reviewer** | Yes, plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Full permission permits commands and builds. An explicit ask-first selection keeps plan mode and the sandbox. Claude Code or Codex owns the step-6 test guide. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
@@ -60,7 +60,7 @@ Launch accepts extra deny rules and requires every rendered deny. The saved `use
 1. **Workspace-only trust and grants:** `trustedWorkspaces` holds only the worktree (skipping the trust prompt without saving global trust). Granted roots (the vault, and Slopmeister's checkout for Slopmeister tasks) become `read_file`/`write_file` allow rules, never `--add-dir`, because `agy` loads rules and skills from every added folder.
 2. **Scoped denies:** `write_file` denies cover other tools' private memory folders, launcher state, and the worktree's `ci-rerun`/`deliver` skill folders. In repository plots where `commit` or `shipping` is not `allow`, the launcher passes Git and deliver denies in `--settings` and `SLOPMEISTER_AGY_DENY`. Directory sessions get no Git denies. Ordered commits or pushes in denied plots run in Claude Code, Codex, or via the manager.
 
-The launcher includes the selected service commands in the agreement and delivers the full instructions in the workspace. Use the listed read entries and native write tools. A write still needs an exact preview and Home Assistant approval.
+`agy` workers receive no service-action configs, MCP servers, or instructions. On a plot that declares `service_actions`, the launcher drops them for the `agy` worker, reports the dropped names in `--preflight` and launch output for the caller or manager to relay, and leaves Claude Code and Codex unchanged.
 
 ## Launching an `agy` worker
 
@@ -75,7 +75,7 @@ The terminal runs `agy --settings <rules> [--model <model>] -i "<kickoff>"`. See
 The launcher refuses before creating a worktree if:
 
 - The rendered agreement exceeds **24,000 bytes** (`agy` truncates rules files past that limit).
-- The combined agreement exceeds the launch limit. Selected [service actions](service-actions.md) count toward the limit.
+- The combined agreement exceeds the 36,000-byte launch limit.
 - The target repo or a companion contains `GEMINI.md`, `.agent`, `_agents`, or `_agent` (which `agy` would also load).
 - Extra tool arguments follow `--` (which could override `--settings`, `--add-dir`, or `--conversation`).
 - The `slopmeister-guard` hook is missing or does not refuse a session deny, because only the guard refuses a denied command in `agy`.
