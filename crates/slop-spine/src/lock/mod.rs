@@ -31,6 +31,8 @@ pub struct Launch {
     pub directory: bool,
     #[serde(default)]
     pub proof_runs: Vec<String>,
+    #[serde(default)]
+    pub repins: Vec<serde_json::Value>,
 }
 pub struct Session {
     pub(crate) companions: Vec<Self>,
@@ -39,6 +41,10 @@ pub struct Session {
     pub settings: Resolved,
     _lock: Lock,
 }
+pub fn digest_of(settings: &Resolved) -> Result<String> {
+    let bytes = toml::to_string(settings).map_err(|e| e.to_string())?;
+    Ok(digest(bytes))
+}
 pub fn pin(dir: &Path, settings: &Resolved) -> Result<String> {
     let bytes = toml::to_string(settings).map_err(|e| e.to_string())?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
@@ -46,6 +52,22 @@ pub fn pin(dir: &Path, settings: &Resolved) -> Result<String> {
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
     tmp.persist_noclobber(dir.join("spine.lock.toml"))
         .map_err(|e| e.to_string())?;
+    Ok(digest(bytes))
+}
+/// Atomically replace an existing regular `spine.lock.toml` during an explicit `--repin`.
+pub fn replace(dir: &Path, settings: &Resolved) -> Result<String> {
+    let target = dir.join("spine.lock.toml");
+    if !target
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.uid() == rustix::process::getuid().as_raw())
+    {
+        return Err("missing or unsafe pinned profile".into());
+    }
+    let bytes = toml::to_string(settings).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    tmp.write_all(bytes.as_bytes()).map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(&target).map_err(|e| e.to_string())?;
     Ok(digest(bytes))
 }
 impl Session {

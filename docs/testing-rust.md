@@ -10,7 +10,7 @@ Run `cargo test --locked -p slop --test session` to check kickoff input, rule di
 
 ## Prove a delivery
 
-Use `slop spine resolve --plot PLOT` before launch. The shipped coding plots provide standard gates. For a custom plot set `[plot.PLOT.gate]` in `~/.config/slop/spine.toml`. High stability requires `[plot.PLOT.mutation]` instead. Set `command` to the reviewed argument array and `timeout_s` to a positive integer. Retry the original launch with `--preflight`. Changes apply only to new pins. Inspect the active pin and registered Runs with `slop spine explain`.
+Use `slop spine resolve --plot PLOT` before launch. The shipped coding plots provide standard gates. For a custom plot set `[plot.PLOT.gate]` in `~/.config/slop/spine.toml`. High stability requires `[plot.PLOT.mutation]` instead. Set `command` to the reviewed argument array and `timeout_s` to a positive integer. Retry the original launch with `--preflight`. Changes apply to new pins, or to an existing workspace on an operator-ordered `--redispatch --repin`. Inspect the active pin, re-pin history and registered Runs with `slop spine explain`.
 
 The gate runs in a fresh copy under `$HOME/.slop-gate-<task>`. Codex gets write access to this private task folder outside the worktree. Task names over 20 bytes use a short digest. Use an absolute home path without symlinks. You must own the home directory and only you may write to it. The gate refuses unexpected entries in the task folder because tools can load packages or settings from a parent directory. Leave only the gate's `.run-*` directories and `failure-*.log` files there. The gate removes each run directory on exit. After a crash, check for leftover copies before removing only the abandoned run.
 
