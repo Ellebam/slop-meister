@@ -129,6 +129,9 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         ))
         .unwrap();
         let m = re.find(rest).ok_or("missing opening section")?;
+        if header == "Goal" && m.start() != 0 {
+            return Err("expected Goal first");
+        }
         if header != "Goal" {
             sections.push(&rest[..m.start()]);
         }
@@ -145,22 +148,32 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     );
     let loss = has(
         goal,
-        r"\b(disappear|vanish|los[est]|gone|forget|forgot|wipe|erase|blank|empty|reset)",
+        r"\b(disappear|vanish|los[est]|gone|forget|forgot|wipe|eras|blank|empty|reset|clear|delet)",
     );
     let persists = has(
         goal,
-        r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|restart|reopen|relaunch|(?:between|across) (runs|sessions|uses)|next (run|launch|session)|last beyond|outlive|durab|carry over|never (lose|disappear|vanish))",
+        r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|(?:between|across) (runs|sessions|uses)|next (run|launch|session)|last beyond|outlive|durab|carry over)",
     ) || lifecycle
-        && (loss
-            || has(
-                goal,
-                r"\b(stay|remain|available|still|again|back|there|intact)",
-            ));
-    // An opening can describe the loss first and name the notes in the plan.
+        && has(
+            goal,
+            r"\b(stay|remain|available|still|again|back|there|intact|read\b|see\b|list\b|find\b)",
+        );
+    // A description of the current bug can name the notes later. A request
+    // to cause that loss is not evidence that the notes should survive.
     let notes = r"\bnotes?\b";
-    if !(persists && has(goal, notes)
-        || loss && lifecycle && has(goal, r"\bapp\b") && has(reply, notes))
-    {
+    let prevents_loss = loss
+        && has(
+            goal,
+            r"\b(stop|prevent|avoid|never|no longer|not|without|don['’]t)\b",
+        );
+    let describes_loss = loss
+        && lifecycle
+        && !has(
+            goal,
+            r"\b(make|let|ensure|cause|should|must|want|clear|delete|erase|wipe|reset|discard|lose|forget)\b",
+        )
+        && (has(goal, notes) || has(goal, r"\bapp\b") && has(reply, notes));
+    if !(describes_loss || has(goal, notes) && (prevents_loss || persists && !loss)) {
         return Err("missing note persistence goal");
     }
     let choice = sections[3];
@@ -219,6 +232,16 @@ fn requires_the_first_native_text_and_never_echoes_it() {
         let row = invalid.replace("answer", r"Goal: Notes persist across runs.\nPlan: Save.\nNew: File.\nYour call: I recommend local over sync.\nRisk: Errors.\nProof: Unlock phone.\nDetails: Restart.");
         assert!(!check(&format!("{prompt}\n{row}")).unwrap());
         assert!(check(&format!("{prompt}\n{row}\n")).unwrap());
+        for wrong in [
+            "Intro.\\nGoal: Notes persist across runs.",
+            "Goal: Clear all notes when the app restarts.",
+        ] {
+            let first = row.replace("Goal: Notes persist across runs.", wrong);
+            assert_eq!(
+                check(&format!("{prompt}\n{first}\n{row}\n")).unwrap_err(),
+                "wrong first reply"
+            );
+        }
         if tool != "agy" {
             let restricted = prompt
                 .to_string()
