@@ -47,16 +47,26 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
     }
     let mut cmd = Process::new("ps");
     cmd.args(["-ww", "-p", &pid.to_string(), "-o", "stat=,lstart=,comm="]);
-    let out =
-        slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(90), 1024 * 1024)
-            .map_err(|_| "cannot run command")?;
+    const PS_OUTPUT_LIMIT: usize = 1024 * 1024;
+    let out = slop_core::api::process::run(
+        &mut cmd,
+        std::time::Duration::from_secs(90),
+        PS_OUTPUT_LIMIT,
+    )
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::FileTooLarge {
+            format!("cannot run ps: output exceeded {PS_OUTPUT_LIMIT} bytes")
+        } else {
+            format!("cannot run ps: {e}")
+        }
+    })?;
     if out.code != 0 {
         if out.code == 1 && absent(pid) {
             return Ok(None);
         }
         return Err(format!("ps failed ({})", out.code));
     }
-    let text = String::from_utf8(out.stdout).map_err(|_| "invalid command output")?;
+    let text = String::from_utf8(out.stdout).map_err(|_| "invalid command output from ps")?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return if absent(pid) {
@@ -109,12 +119,8 @@ pub(super) fn collect_occupants(ws: &Path, rows: &str) -> Result<Vec<Value>, Str
     Ok(found)
 }
 
-pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
-    let ws = ws.canonicalize().map_err(|_| "missing workspace")?;
-    if !ws.is_dir() {
-        return Err("not a workspace".into());
-    }
-    let rows = output(Process::new("lsof").args([
+pub(crate) fn occupants_rows() -> Result<String, String> {
+    output(Process::new("lsof").args([
         "-nP",
         "-d",
         "cwd",
@@ -122,8 +128,23 @@ pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
         "-u",
         &rustix::process::getuid().as_raw().to_string(),
         "-Fpcn",
-    ]))?;
-    collect_occupants(&ws, &rows)
+    ]))
+}
+
+pub(crate) fn occupants_in(ws: &Path, rows: &str) -> Result<Vec<Value>, String> {
+    let ws = ws.canonicalize().map_err(|_| "missing workspace")?;
+    if !ws.is_dir() {
+        return Err("not a workspace".into());
+    }
+    collect_occupants(&ws, rows)
+}
+
+pub(crate) fn occupants(ws: &Path) -> Result<Vec<Value>, String> {
+    let ws = ws.canonicalize().map_err(|_| "missing workspace")?;
+    if !ws.is_dir() {
+        return Err("not a workspace".into());
+    }
+    collect_occupants(&ws, &occupants_rows()?)
 }
 
 mod check;

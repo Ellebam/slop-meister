@@ -8,18 +8,6 @@ fn slot_release_checks_allocation_and_worker() {
     let ws = &t.ws;
     let slots = home.join("slots");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    put(
-        home.join(".config/slop/overlay/plots/slopmeister/plot.toml"),
-        PLOT.replace(
-            "none = true",
-            &format!("max = 2\n[slots.ports]\nSAMPLE_PORT = {}", port - 2),
-        ),
-    );
     let target = [path(&t.repo), "slopmeister", name, "--slot", "2"];
     let up = [
         &["slot", "up"][..],
@@ -34,8 +22,45 @@ fn slot_release_checks_allocation_and_worker() {
         ],
     ]
     .concat();
-    t.ok(home, &up);
     let data = slots.join("slopmeister-slot2");
+    let overlay = home.join(".config/slop/overlay/plots/slopmeister/plot.toml");
+    // A released ephemeral port can be taken before `slot up` binds it; retry only on that race.
+    let mut last = Value::Null;
+    let mut port = None;
+    for _ in 0..16 {
+        let candidate = loop {
+            let p = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            if p >= 1026 {
+                break p;
+            }
+        };
+        put(
+            &overlay,
+            PLOT.replace(
+                "none = true",
+                &format!("max = 2\n[slots.ports]\nSAMPLE_PORT = {}", candidate - 2),
+            ),
+        );
+        let reply = t.reply(home, &up);
+        if reply["ok"] == true {
+            port = Some(candidate);
+            break;
+        }
+        let unavailable = format!("port {candidate} unavailable");
+        assert!(
+            reply["error"]
+                .as_str()
+                .is_some_and(|e| e.contains(&unavailable)),
+            "{up:?} {reply}"
+        );
+        assert!(!ws.exists() && !data.exists());
+        last = reply;
+    }
+    let port = port.unwrap_or_else(|| panic!("slot up failed after 16 port attempts: {last}"));
     let file = ws.join(".slot.env");
     let allocation = text(&file);
     assert_eq!(allocation, text(data.join(".slot.env")));
@@ -532,10 +557,13 @@ fn slot_port_conflicts() {
 
 fn check_port_conflicts(ip: &str) {
     use std::net::TcpListener;
-    let (first, second, port) = (0..100)
+    let (mut first, second, mut port) = (0..100)
         .find_map(|_| {
             let first = TcpListener::bind((ip, 0)).unwrap();
             let port = first.local_addr().unwrap().port();
+            if port < 1025 {
+                return None;
+            }
             // A loopback-only bind can miss a connection on another interface.
             let second = TcpListener::bind(("0.0.0.0", port.checked_add(1)?)).ok()?;
             Some((first, second, port))
@@ -545,9 +573,11 @@ fn check_port_conflicts(ip: &str) {
     let mut t = World::new(name);
     let slots = t.home.join("slots");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
+    let overlay = t
+        .home
+        .join(".config/slop/overlay/plots/slopmeister/plot.toml");
     put(
-        t.home
-            .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+        &overlay,
         PLOT.replace(
             "none = true",
             &format!("max = 2\n[slots.ports]\nAPP_PORT = {}", port - 1),
@@ -569,11 +599,6 @@ fn check_port_conflicts(ip: &str) {
     let conflict = format!("port {port} unavailable");
     t.error(&t.home, &[&up[..], &["--slot", "1"]].concat(), &conflict);
     let busy = t.error(&t.home, &up, &conflict);
-    assert!(!t.ws.exists());
-    drop(second);
-    t.ok(&t.home, &up);
-    assert!(text(t.ws.join(".slot.env")).contains("SLOT=2\n"));
-    assert!(!slots.join("slopmeister-slot1").exists());
     assert!(
         busy["error"]
             .as_str()
@@ -581,6 +606,54 @@ fn check_port_conflicts(ip: &str) {
             .contains(&format!("port {} unavailable", port + 1)),
         "{busy}"
     );
+    assert!(!t.ws.exists());
+    drop(second);
+    // Slot 2's released port can be taken before `slot up` binds it; hold slot 1 and retry only on that race.
+    let mut last = Value::Null;
+    let mut allocated = false;
+    for attempt in 0..16 {
+        let reply = t.reply(&t.home, &up);
+        if reply["ok"] == true {
+            allocated = true;
+            break;
+        }
+        let first_busy = format!("port {port} unavailable");
+        let second_busy = format!("port {} unavailable", port + 1);
+        assert!(
+            reply["error"]
+                .as_str()
+                .is_some_and(|e| e.contains(&first_busy) && e.contains(&second_busy)),
+            "{up:?} {reply}"
+        );
+        assert!(!t.ws.exists() && !slots.join("slopmeister-slot1").exists());
+        last = reply;
+        if attempt + 1 < 16 {
+            let (next_first, next_port) = (0..100)
+                .find_map(|_| {
+                    let listener = TcpListener::bind((ip, 0)).ok()?;
+                    let candidate = listener.local_addr().ok()?.port();
+                    if candidate < 1025 || candidate.checked_add(1).is_none() {
+                        return None;
+                    }
+                    Some((listener, candidate))
+                })
+                .unwrap();
+            first = next_first;
+            port = next_port;
+            put(
+                &overlay,
+                PLOT.replace(
+                    "none = true",
+                    &format!("max = 2\n[slots.ports]\nAPP_PORT = {}", port - 1),
+                ),
+            );
+        }
+    }
+    assert!(allocated, "slot up failed after 16 port attempts: {last}");
+    let env = text(t.ws.join(".slot.env"));
+    assert!(env.contains("SLOT=2\n"), "{env}");
+    assert!(env.contains(&format!("APP_PORT={}\n", port + 1)), "{env}");
+    assert!(!slots.join("slopmeister-slot1").exists());
     drop(first);
 }
 
@@ -882,4 +955,203 @@ fn remote_binary_is_only_a_path_for_the_sender() {
         ],
         "invalid --remote-binary",
     );
+}
+
+#[test]
+fn slot_up_skips_stray_worktree_file_and_waits_for_compose_services() {
+    let run_case = |suffix: &str, mode: &str| {
+        let name = format!("slopmeister-{suffix}");
+        let mut t = World::new(&name);
+        let slots = t.home.join("slots");
+        t.env.insert("SLOT_STATE_DIR", path(&slots).into());
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        put(
+            t.home
+                .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+            PLOT.replace(
+                "none = true",
+                &format!(
+                    "max = 2\ncompose = 'stack.yml'\n[slots.ports]\nDB_PORT = {}",
+                    port - 1
+                ),
+            ),
+        );
+        put(
+            t.repo.join("stack.yml"),
+            "services:\n  db: {}\n  init: {}\n",
+        );
+        t.git(&t.repo, &["add", "stack.yml"]);
+        t.git(&t.repo, &["commit", "-m", "Add compose fixture"]);
+
+        // Plant a stray regular file alongside an existing valid slot workspace.
+        let worktrees = t.repo.join(".worktrees");
+        fs::create_dir_all(worktrees.join("slopmeister-existing")).unwrap();
+        put(worktrees.join(".DS_Store"), "stray");
+        put(
+            worktrees.join("slopmeister-existing/.slot.env"),
+            "SLOT=2\nSLOT_NAME=slopmeister-existing\nSLOT_TARGET=slopmeister\n",
+        );
+
+        let log = t.home.join("docker.log");
+        let polls = t.home.join("ps.count");
+        t.env.insert("DOCKER_CASE", mode.into());
+        t.env.insert("DOCKER_LOG", path(&log).into());
+        t.env.insert("DOCKER_POLLS", path(&polls).into());
+        executable(
+            t.tools.join("docker"),
+            r#"#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$DOCKER_LOG"
+case " $* " in
+    *" --wait "*|*" --wait-timeout "*)
+        echo "unexpected --wait flag" >&2
+        exit 99
+        ;;
+esac
+case "$*" in
+    *"config --services"*)
+        printf 'db\ninit\n'
+        ;;
+    *" ps "*)
+        n=0
+        if test -f "$DOCKER_POLLS"; then
+            n=$(cat "$DOCKER_POLLS")
+        fi
+        n=$((n + 1))
+        printf '%s' "$n" > "$DOCKER_POLLS"
+        case "$DOCKER_CASE" in
+            ok-oneshot)
+                if [ "$n" -eq 1 ]; then
+                    printf '{"Service":"db","State":"running","Health":"starting"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                else
+                    printf '{"Service":"db","State":"running","Health":"healthy"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                fi
+                ;;
+            exit-one)
+                printf '{"Service":"db","State":"running","Health":"healthy"}\n{"Service":"init","State":"exited","ExitCode":1}\n'
+                ;;
+            unhealthy)
+                printf '{"Service":"db","State":"running","Health":"unhealthy"}\n{"Service":"init","State":"exited","ExitCode":0}\n'
+                ;;
+        esac
+        ;;
+esac
+"#,
+        );
+        (t, name, log, polls)
+    };
+
+    // Case 1: stray file skipped in status + slot up, one-shot exit 0 with db starting -> healthy passes.
+    let (t, name, log, polls) = run_case("oneshot0", "ok-oneshot");
+    let status = t.ok(&t.home, &["slot", "status", path(&t.repo)]);
+    assert_eq!(
+        status.as_str().unwrap(),
+        "slopmeister slot 2: slopmeister-existing"
+    );
+    let up = [
+        "slot",
+        "up",
+        path(&t.repo),
+        "slopmeister",
+        &name,
+        "--tool",
+        "codex",
+        "--model",
+        "fixture-model",
+        "--confirm-timeout",
+        "3",
+    ];
+    let ok = t.ok(&t.home, &up);
+    assert_eq!(ok["confirmed"], true, "{ok}");
+    let calls = text(&log);
+    let up_calls: Vec<_> = calls.lines().filter(|l| l.contains(" up ")).collect();
+    assert_eq!(up_calls.len(), 1, "{calls}");
+    assert!(up_calls[0].ends_with(" up -d"), "{calls}");
+    assert!(calls.contains("config --services"), "{calls}");
+    assert!(calls.contains("ps --all --format json"), "{calls}");
+    assert!(text(&polls).parse::<usize>().unwrap() >= 2);
+
+    // Symlink in .worktrees pointing to a folder with a valid .slot.env is still refused.
+    let target = t.root.join("linked-slot");
+    fs::create_dir_all(&target).unwrap();
+    put(
+        target.join(".slot.env"),
+        "SLOT=1\nSLOT_NAME=slopmeister-linked\nSLOT_TARGET=slopmeister\n",
+    );
+    symlink(&target, t.repo.join(".worktrees/slopmeister-linked")).unwrap();
+    t.error(
+        &t.home,
+        &["slot", "status", path(&t.repo)],
+        "unsafe slot workspace",
+    );
+
+    // Case 2: one-shot service exiting 1 fails fast during slot preparation.
+    let (t, name, log, _) = run_case("oneshot1", "exit-one");
+    let started = std::time::Instant::now();
+    let reply = t.error(
+        &t.home,
+        &[
+            "slot",
+            "up",
+            path(&t.repo),
+            "slopmeister",
+            &name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+        ],
+        "Compose service init exited 1",
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "expected fast failure, took {:?}: {reply}",
+        started.elapsed()
+    );
+    assert!(!t.state.join("live").exists());
+    assert_eq!(
+        read(t.home.join("slots/slopmeister-slot1/prepared.json"))[0],
+        false
+    );
+    let calls = text(&log);
+    assert_eq!(calls.lines().filter(|l| l.contains(" up ")).count(), 1);
+
+    // Case 3: unhealthy service fails fast during slot preparation.
+    let (t, name, log, _) = run_case("unhealthy", "unhealthy");
+    let started = std::time::Instant::now();
+    let reply = t.error(
+        &t.home,
+        &[
+            "slot",
+            "up",
+            path(&t.repo),
+            "slopmeister",
+            &name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+        ],
+        "Compose service db unhealthy",
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "expected fast failure, took {:?}: {reply}",
+        started.elapsed()
+    );
+    assert!(!t.state.join("live").exists());
+    assert_eq!(
+        read(t.home.join("slots/slopmeister-slot1/prepared.json"))[0],
+        false
+    );
+    let calls = text(&log);
+    assert_eq!(calls.lines().filter(|l| l.contains(" up ")).count(), 1);
 }
