@@ -44,16 +44,16 @@ target/aarch64-apple-darwin/release/slop --version
 
 Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.0.0 (<commit>)`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
 
-The [Rust workflow](.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pull requests from this repository. Use the matching attested candidate in an isolated environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, merge commit and pull request number from the reviewed build. Confirm its parents and tree match the reviewed base, head and candidate before installing.
+The [Rust workflow](.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pushes to `main` and pull requests from this repository, retained for 7 days. Use the matching attested candidate in an isolated environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, commit and source (`main` or pull request number) from the reviewed build. For a pre-merge pull request candidate, manually confirm the test merge's parents and tree match the reviewed base, head and candidate before installing.
 
 ```sh
 cargo build --locked -p xtask
 root=$(mktemp -d)
-target/debug/xtask install "$artifact_dir" "$root" "$sha256" "$merge_sha" "$pr_number"
+target/debug/xtask install "$artifact_dir" "$root" "$sha256" "$commit_sha" main
 "$root/current/slop" --version
 ```
 
-Expect `slop 1.0.0 (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
+Replace `main` with `$pr_number` to verify a pull request candidate. Expect `slop 1.0.0 (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
 
 ### Fix a blocked worker
 
@@ -64,9 +64,9 @@ For rules or prompts loaded from files, edit the runtime input and check the nex
 Use two isolated accounts with a working previous release selected, Rust installed and `~/.local/bin/slop` first on PATH. Warm both checkouts. Linux also needs a signed-in GitHub CLI. Record the original `current` target under `~/.local/share/slop` on each host. Check that `slop launch --help` shows the old text. Use an authorized one-line fix to that help in `crates/slop/src/main.rs` so both hosts can prove the switch even though the version stays the same.
 
 1. Review the diff and record the full base and head commits. Start one timer immediately before pushing a `hotfix/` branch and open a pull request against `main` in this repository. Include queue time. Only Rust source files under one crate's `src/` qualify. Use a regular branch for other changes.
-2. Confirm the test merge has those parents in order and the same tree as the head. Stop if either commit changes. Linux CI runs the changed crate's tests, builds the static binary and checks its version. The dependency check and these steps must pass before signing. The signed candidate is available when `attest` succeeds. This creates no tag or public release.
+2. Manually confirm the test merge has those parents in order and the same tree as the head before installing, since CI no longer blocks on a merge-tree diff step. Stop if either commit changes. Linux CI runs the changed crate's tests, builds the static binary and checks its version. The dependency check and these steps must pass before signing. The signed candidate is available when `attest` succeeds. This creates no tag or public release.
 3. On Apple silicon, check out the same test merge in a clean trusted tree. Run `bash .github/scripts/hotfix.sh "$base"` with the full base commit. Confirm that the Mac attestation and Linux attestation both passed.
-4. On each host set the following fields in `~/.config/slop/config.toml` using the reviewed run. Use the merge commit, pull request number and Actions run ID. Replace the example values.
+4. On each host set the following fields in `~/.config/slop/config.toml` using the reviewed run. Use the commit SHA and Actions run ID, and include `pr` only for a pull request build (omit `pr` for a `main` build). Replace the example values.
 
    ```toml
    [update]

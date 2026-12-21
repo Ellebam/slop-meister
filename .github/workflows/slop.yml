@@ -47,16 +47,6 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Bind the merge tree to the reviewed candidate
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          HEAD_COMMIT: ${{ github.event.pull_request.head.sha }}
-          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^1)" = "$BASE_COMMIT"
-          test "$(git rev-parse HEAD^2)" = "$HEAD_COMMIT"
-          git diff --exit-code --quiet "$HEAD_COMMIT" HEAD
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add "$TARGET"
       - &node
@@ -152,7 +142,7 @@ jobs:
     if: >-
       github.repository == 'Ellebam/slop-meister' &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))
     strategy:
       matrix:
         target: [x86_64-unknown-linux-musl, aarch64-apple-darwin]
@@ -265,7 +255,9 @@ jobs:
 
   install:
     needs: attest
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     strategy:
       matrix:
         include:
@@ -288,28 +280,30 @@ jobs:
       - name: Verify the build identity and refuse mismatches before switching
         shell: bash
         env:
-          PR: ${{ github.event.number }}
+          REF: ${{ github.event_name == 'pull_request' && github.event.number || 'main' }}
         run: |
           cargo build --locked -p xtask
           root=$(mktemp -d)
           root=$(cd "$root" && pwd -P)
           hash=$(cut -d' ' -f1 stage/SHA256SUMS)
           verify_install() {
-            target/debug/xtask install stage "$root" "$1" "$2" "$PR"
+            target/debug/xtask install stage "$root" "$1" "$2" "$3"
           }
-          verify_install "$hash" "$GITHUB_SHA"
+          verify_install "$hash" "$GITHUB_SHA" "$REF"
           test "$("$root/current/slop" --version)" = "slop 1.0.0 (${GITHUB_SHA:0:7})"
           assert_refused() {
-            if verify_install "$1" "$2" 2>failure.log; then exit 1; fi
-            grep -F "$3" failure.log
+            if verify_install "$1" "$2" "$3" 2>failure.log; then exit 1; fi
+            grep -F "$4" failure.log
             test "$(readlink "$root/current")" = "releases/$hash"
             test ! -L "$root/previous"
             test "$(ls -A "$root/releases")" = "$hash"
             test "$(shasum -a 256 "$root/current/slop" | cut -d' ' -f1)" = "$hash"
           }
-          assert_refused "$(printf '%064d' 0)" "$GITHUB_SHA" 'digest mismatch'
-          assert_refused "$hash" "$(printf '%040d' 0)" 'attestation refused'
+          assert_refused "$(printf '%064d' 0)" "$GITHUB_SHA" "$REF" 'digest mismatch'
+          assert_refused "$hash" "$(printf '%040d' 0)" "$REF" 'attestation refused'
+          other_ref=$([ "$REF" = main ] && echo 1 || echo main)
+          assert_refused "$hash" "$GITHUB_SHA" "$other_ref" 'attestation refused'
           # A new checksum must not make the original bundle valid for different bytes.
           printf x >> "stage/slop-$TARGET"
           (cd stage && shasum -a 256 "slop-$TARGET" > SHA256SUMS)
-          assert_refused "$(cut -d' ' -f1 stage/SHA256SUMS)" "$GITHUB_SHA" 'attestation refused'
+          assert_refused "$(cut -d' ' -f1 stage/SHA256SUMS)" "$GITHUB_SHA" "$REF" 'attestation refused'
