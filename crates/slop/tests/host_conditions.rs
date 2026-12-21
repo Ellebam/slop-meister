@@ -405,18 +405,13 @@ fn linked_checkout_confirms_agy_launch() {
     xfail(241, err.contains("unsafe delivery evidence"), reply);
 }
 
-// Case 4 (#254): stray file in .worktrees must be skipped by slot scan (slots/mod.rs:92).
+// Case 4 (#254/#265): stray file in .worktrees is skipped by slot scan.
 #[test]
-#[should_panic(expected = "expected #254 fix")]
 fn stray_file_in_worktrees_does_not_break_slot_scan() {
     let t = HostWorld::new("slopmeister-stray");
     put(t.repo.join(".worktrees/stray.txt"), "stray\n");
     let reply = t.reply(&t.home, &["slot", "status", s(&t.repo)]);
-    if reply["ok"] == true {
-        return;
-    }
-    let err = reply["error"].as_str().unwrap_or_default();
-    xfail(254, err.contains("Not a directory (os error 20)"), reply);
+    assert_eq!(reply["ok"], true, "{reply}");
 }
 
 // Case 5: plot without a gate refuses shipping=allow with guidance and allows shipping=deny.
@@ -453,23 +448,16 @@ fn plot_without_gate_refuses_shipping_and_allows_non_shipping() {
     assert!(allowed["result"]["gate"].is_null(), "{allowed}");
 }
 
-// Case 6 (#255): no launcher error may ever be only bare "cannot run command" (ship/mod.rs:33).
-// Covers the bare-message invariant via empty PATH; the macOS plot-shape cause is not reproduced.
+// Case 6 (#255/#270): no launcher error is only bare "cannot run command"; names failing command.
 #[test]
-#[should_panic(expected = "expected #255 fix")]
 fn launch_failure_never_reports_bare_cannot_run_command() {
     let mut t = HostWorld::new("slopmeister-no-git");
     t.env.insert("PATH", String::new());
     let reply = t.preflight("slopmeister", "slopmeister-no-git");
     let err = reply["error"].as_str().unwrap_or_default();
-    if reply["ok"] == false && err != "cannot run command" && err.contains("git") {
-        return;
-    }
-    xfail(
-        255,
-        reply["ok"] == false && err == "cannot run command",
-        reply,
-    );
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_ne!(err, "cannot run command", "{reply}");
+    assert!(err.contains("git"), "{reply}");
 }
 
 // Case 7 (#237): detached HEAD and read-only files in workspace remove (repository/mod.rs:150, remove.rs:195).
@@ -498,7 +486,8 @@ fn workspace_remove_handles_detached_head_and_readonly_files() {
     t.git(&t.ws, &["checkout", "--quiet", "--detach", "HEAD"]);
     let detached = t.reply(&t.home, &["workspace", "remove", s(&t.ws)]);
     let d_err = detached["error"].as_str().unwrap_or_default();
-    let d_fixed = detached["ok"] == false && d_err.contains(name);
+    let d_fixed =
+        detached["ok"] == false && !d_err.contains("git failed (128)") && d_err.contains(name);
     let d_bug = detached["ok"] == false && d_err.contains("git failed (128)") && meta.exists();
 
     t.git(&t.ws, &["checkout", "--quiet", name]);
