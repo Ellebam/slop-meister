@@ -449,6 +449,19 @@ fn running_command(v: &Value) -> Value {
     if let Some(cpu_ms) = v["cpuMs"].as_u64() {
         out["cpuMs"] = cpu_ms.into();
     }
+    if let Some(map) = v["cpuPids"].as_object() {
+        let mut pids = serde_json::Map::new();
+        for (k, val) in map.iter().take(64) {
+            if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
+                && pid > 0
+            {
+                pids.insert(pid.to_string(), ms.into());
+            }
+        }
+        if !pids.is_empty() {
+            out["cpuPids"] = Value::Object(pids);
+        }
+    }
     out
 }
 

@@ -248,6 +248,7 @@ pub(super) fn running_in(
     let mut queue: VecDeque<(u32, Option<usize>)> = VecDeque::from([(*root_pid, None)]);
     let mut subtrees: Vec<Subtree<'_>> = Vec::new();
     let mut total_cpu_ms: u64 = 0;
+    let mut cpu_entries: Vec<(u32, u64)> = Vec::new();
 
     while let Some((parent, subtree)) = queue.pop_front() {
         let Some(kids) = children.get(&parent) else {
@@ -300,6 +301,7 @@ pub(super) fn running_in(
                 }
             };
             total_cpu_ms = total_cpu_ms.saturating_add(proc.cpu_ms);
+            cpu_entries.push((cid, proc.cpu_ms));
             queue.push_back((cid, Some(idx)));
         }
     }
@@ -313,10 +315,17 @@ pub(super) fn running_in(
             .map(|(_, p)| p.name.as_str())
     }
     let name = pick(&oldest.commands).or_else(|| pick(&oldest.shells))?;
+    cpu_entries.sort_by_key(|&(pid, cpu)| (std::cmp::Reverse(cpu), pid));
+    cpu_entries.truncate(64);
+    let mut cpu_pids = serde_json::Map::with_capacity(cpu_entries.len());
+    for (pid, cpu) in cpu_entries {
+        cpu_pids.insert(pid.to_string(), json!(cpu));
+    }
     Some(json!({
         "name": name,
         "ageMinutes": oldest.max_age / 60,
         "ageSeconds": oldest.max_age,
         "cpuMs": total_cpu_ms,
+        "cpuPids": cpu_pids,
     }))
 }

@@ -444,9 +444,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
     let t = now();
     for (slot, (w, (row, ci))) in items.iter().zip(&samples).enumerate() {
         let mut p: Progress = match saved.iter().find(|r| w.matches(r)) {
-            Some(r) => {
-                serde_json::from_value(r["stall"].clone()).map_err(|_| "invalid saved stall")?
-            }
+            Some(r) => Progress::load_row(r)?,
             None => Progress::default(),
         };
         if p.since != w.since {
@@ -458,8 +456,9 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         }
         if let Some(action) = p.stall(w, row, t) {
             let mut item = w.item(action);
-            if row["runningCommand"].is_object() {
-                item["runningCommand"] = row["runningCommand"].clone();
+            if let Some(mut cmd) = row["runningCommand"].as_object().cloned() {
+                cmd.remove("cpuPids");
+                item["runningCommand"] = Value::Object(cmd);
             }
             due.push((slot, item))
         }
@@ -607,7 +606,7 @@ fn clear_checked_stalls(directory: &Path, items: &[Member]) -> Result<(), String
         for item in items.iter().filter(|w| w.nudged == 0) {
             let has_due = reminder::has_stall(directory, item).unwrap_or(false);
             if let Some(row) = rows.iter_mut().find(|r| item.matches(r)) {
-                if let Ok(mut p) = serde_json::from_value::<Progress>(row["stall"].clone()) {
+                if let Ok(mut p) = Progress::load_row(row) {
                     if p.has_pending_board() {
                         continue;
                     }

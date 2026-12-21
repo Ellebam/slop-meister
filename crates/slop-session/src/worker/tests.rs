@@ -38,7 +38,8 @@ fn ci_run(id: u64, attempt: u64, state: RunState, queued_at: u64) -> CiRun {
 
 fn roundtrip(p: &Progress, w: &Member) -> Progress {
     let rec = p.record(w);
-    serde_json::from_value(rec["stall"].clone()).unwrap()
+    assert_eq!(rec["stall"].as_array().unwrap().len(), 19);
+    Progress::load_row(&rec).unwrap()
 }
 
 #[test]
@@ -1086,7 +1087,13 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     let agy_occ = vec![json!({"pid":400,"command":"agy","cwd":"/work/demo"})];
     assert_eq!(
         command::running_in(ws, Some("agy"), &agy_occ, &loop_table, 999),
-        Some(json!({"name":"sleep","ageMinutes":36,"ageSeconds":2160,"cpuMs":1250}))
+        Some(json!({
+            "name": "sleep",
+            "ageMinutes": 36,
+            "ageSeconds": 2160,
+            "cpuMs": 1250,
+            "cpuPids": {"401": 1200, "402": 50}
+        }))
     );
 
     // 4. Concurrent unrelated commands: oldest subtree pairs its own name with its own age, while cpuMs sums both trees.
@@ -1100,7 +1107,13 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     let conc_occ = vec![json!({"pid":450,"command":"agy","cwd":"/work/demo"})];
     assert_eq!(
         command::running_in(ws, Some("agy"), &conc_occ, &concurrent_table, 999),
-        Some(json!({"name":"bash","ageMinutes":25,"ageSeconds":1500,"cpuMs":41_000}))
+        Some(json!({
+            "name": "bash",
+            "ageMinutes": 25,
+            "ageSeconds": 1500,
+            "cpuMs": 41_000,
+            "cpuPids": {"451": 1_000, "452": 40_000}
+        }))
     );
 
     // 5. Nested agent (`claude -> bash -> claude`) picks root occupant; two independent roots return None; missing occupant returns None.
@@ -1117,7 +1130,13 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     ];
     assert_eq!(
         command::running_in(ws, Some("claude"), &nested_occ, &nested_table, 999),
-        Some(json!({"name":"claude","ageMinutes":5,"ageSeconds":300,"cpuMs":10_000}))
+        Some(json!({
+            "name": "claude",
+            "ageMinutes": 5,
+            "ageSeconds": 300,
+            "cpuMs": 10_000,
+            "cpuPids": {"501": 1_000, "502": 9_000}
+        }))
     );
     let two_roots = vec![
         json!({"pid":500,"command":"claude","cwd":"/work/demo"}),
@@ -1384,13 +1403,69 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
     });
     assert_eq!(p_hung.stall(&w, &hung, 25 * MINUTE), Some("nudge"));
 
-    // 4. 19-element legacy stalls.json record deserializes with cmd_cpu = None.
+    // 4. Child turnover with equal aggregate CPU still counts as progress via per-PID deltas.
+    let mut p_turn = Progress::default();
+    for (minute, child_pid) in [(2, 201), (16, 202), (30, 203), (44, 204)] {
+        let row = json!({
+            "activityRead": true,
+            "state": "working",
+            "wait": null,
+            "runningCommand": {
+                "name": "cargo",
+                "ageMinutes": minute,
+                "ageSeconds": minute * 60,
+                "cpuMs": 15_000,
+                "cpuPids": {"100": 10_000, child_pid.to_string(): 5_000}
+            }
+        });
+        assert_eq!(p_turn.stall(&w, &row, minute * MINUTE), None);
+        p_turn = roundtrip(&p_turn, &w);
+    }
+
+    // 5. Repeated 0-CPU child turnover (e.g. sleep loop) still stalls after 20 minutes.
+    let mut p_sleep_loop = Progress::default();
+    for (minute, child_pid) in [(2, 301), (16, 302), (21, 303)] {
+        let row = json!({
+            "activityRead": true,
+            "state": "working",
+            "wait": null,
+            "runningCommand": {
+                "name": "sleep",
+                "ageMinutes": minute,
+                "ageSeconds": minute * 60,
+                "cpuMs": 0,
+                "cpuPids": {"100": 0, child_pid.to_string(): 0}
+            }
+        });
+        assert_eq!(p_sleep_loop.stall(&w, &row, minute * MINUTE), None);
+    }
+    let stall_loop = json!({
+        "activityRead": true,
+        "state": "working",
+        "wait": null,
+        "runningCommand": {
+            "name": "sleep",
+            "ageMinutes": 22,
+            "ageSeconds": 22 * 60,
+            "cpuMs": 0,
+            "cpuPids": {"100": 0, "304": 0}
+        }
+    });
+    assert_eq!(
+        p_sleep_loop.stall(&w, &stall_loop, 22 * MINUTE),
+        Some("nudge")
+    );
+
+    // 6. 19-element legacy stalls.json record deserializes cleanly, and emitted `stall` stays 19 elements for rollback.
     let legacy19 = json!([
         0, 0, null, 0, 0, null, 0, 0, false, 0, MINUTE, null, null, null, false, 0, null,
         {"head":"","runs":{}}, 0
     ]);
     let mut p_leg: Progress = serde_json::from_value(legacy19).unwrap();
     assert_eq!(p_leg.stall(&w, &hung, 25 * MINUTE), Some("nudge"));
+    let rec = p_leg.record(&w);
+    assert_eq!(rec["stall"].as_array().unwrap().len(), 19);
+    assert!(rec["cmdCpu"].is_object());
 }
 
 #[test]
