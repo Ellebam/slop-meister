@@ -790,6 +790,13 @@ fn slow_reader_incomplete_watch_plans_no_action() {
         let config =
             json!({"owner":{"workspace":bot,"run":"bot:Demo","handle":"chat"},"workers":[worker]});
         watch::save(&dir.join("roster.json"), &config).unwrap();
+        // Seed an uncounted window well past 6 minutes so a reverted progress.rs would fire count-unknown.
+        watch::save(
+            &dir.join("stalls.json"),
+            &json!({"workers":[{"host":"local","workspace":ws,"session":worker.session,
+                "stall":[0,0,null,0,0,null,0,0,false,0,1,null,null,null,false,1,null,{"head":"","runs":{}}]}]}),
+        )
+        .unwrap();
         // Verify observe() directly marks the slow/failing reader row as incomplete.
         let (rows, _) = observe("local", None).unwrap();
         assert_eq!(rows.len(), 1);
@@ -858,6 +865,6 @@ fn slow_reader_incomplete_watch_plans_no_action() {
         .status()
         .unwrap();
     assert!(status.success());
-    let log = std::fs::read_to_string(calls).unwrap_or_default();
+    let log = std::fs::read_to_string(&calls).expect("fake orca calls log must exist");
     assert_eq!(log.matches("automations").count(), 0);
 }
