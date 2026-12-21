@@ -2321,3 +2321,144 @@ fn removed_release_during_launch_rolls_back_only_created_workspace() {
         "do-not-delete\n"
     );
 }
+
+#[test]
+fn rollback_worktree_preserves_new_file_and_new_commit() {
+    use std::time::{Duration, Instant};
+
+    // Case 1: file added inside the new worktree during the index-lock wait must stay intact.
+    let name1 = "slopmeister-rb-new-file";
+    let mut t = World::new(name1);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let releases = t.home.join(".local/share/slop/releases");
+    let current = t.home.join(".local/share/slop/current");
+    let r1 = fs::read_link(&current)
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let r2 = release(
+        &t.home,
+        b"#!/bin/sh\n# rb-r2\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let state_dir = t.home.join(".local/state/slop");
+    private_dir(&state_dir);
+    let lock = slop_core::api::lock::Lock::acquire(&state_dir.join("launch-index.lock")).unwrap();
+    let mut child = Command::new(SLOP)
+        .current_dir(&t.home)
+        .env_clear()
+        .envs(&t.env)
+        .args([
+            "--json",
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name1,
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(t.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !t
+        .repo
+        .join(".git/worktrees")
+        .join(name1)
+        .join("slopmeister-config/state.json")
+        .is_file()
+    {
+        assert!(Instant::now() < deadline, "state.json not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    put(t.ws.join("user-added.txt"), "keep-me\n");
+    fs::remove_dir_all(releases.join(&r1)).unwrap();
+    fs::remove_file(&current).unwrap();
+    std::os::unix::fs::symlink(format!("releases/{r2}"), &current).unwrap();
+    drop(lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let reply1: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let err1 = reply1["error"].as_str().unwrap();
+    assert!(
+        err1.contains("automatic cleanup failed")
+            && err1.contains("inspect the workspace before retrying"),
+        "{err1}"
+    );
+    assert_eq!(
+        fs::read_to_string(t.ws.join("user-added.txt")).unwrap(),
+        "keep-me\n"
+    );
+
+    // Case 2: commit added on the new branch during the index-lock wait must stay reachable.
+    let name2 = "slopmeister-rb-new-commit";
+    let ws2 = t.repo.join(".worktrees").join(name2);
+    let lock = slop_core::api::lock::Lock::acquire(&state_dir.join("launch-index.lock")).unwrap();
+    let mut child = Command::new(SLOP)
+        .current_dir(&t.home)
+        .env_clear()
+        .envs(&t.env)
+        .args([
+            "--json",
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name2,
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(t.kickoff.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !t
+        .repo
+        .join(".git/worktrees")
+        .join(name2)
+        .join("slopmeister-config/state.json")
+        .is_file()
+    {
+        assert!(Instant::now() < deadline, "state.json not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    put(ws2.join("committed.txt"), "keep-commit\n");
+    t.git(&ws2, &["add", "committed.txt"]);
+    t.git(&ws2, &["commit", "-m", "commit during wait"]);
+    let new_commit = t.git(&ws2, &["rev-parse", "HEAD"]);
+    fs::remove_dir_all(releases.join(&r2)).unwrap();
+    drop(lock);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let reply2: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let err2 = reply2["error"].as_str().unwrap();
+    assert!(
+        err2.contains("automatic cleanup failed")
+            && err2.contains("inspect the workspace before retrying"),
+        "{err2}"
+    );
+    assert_eq!(t.git(&t.repo, &["rev-parse", name2]), new_commit);
+}

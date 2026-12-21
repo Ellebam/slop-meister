@@ -227,19 +227,23 @@ pub(crate) fn rollback_worktree(
     repo: &Path,
     ws: &Path,
     branch: &str,
+    baseline: &str,
     expected_id: (u64, u64),
 ) -> Result<(), String> {
     make_writable(ws, Some(expected_id))?;
     git(
         repo,
+        &["worktree", "remove", ws.to_str().ok_or("invalid path")?],
+    )?;
+    git(
+        repo,
         &[
-            "worktree",
-            "remove",
-            "--force",
-            ws.to_str().ok_or("invalid path")?,
+            "update-ref",
+            "-d",
+            &format!("refs/heads/{branch}"),
+            baseline,
         ],
     )?;
-    git(repo, &["branch", "-D", branch])?;
     Ok(())
 }
 

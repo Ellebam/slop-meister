@@ -519,7 +519,8 @@ pub(super) fn run(
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
     if let Err(err) = pin.record(&ws) {
         if let Some((repo, id)) = created_worktree {
-            let mut cleanup = workspace::rollback_worktree(repo, &ws, &o.name, id);
+            let baseline = state["baseline"].as_str().ok_or("missing baseline")?;
+            let mut cleanup = workspace::rollback_worktree(repo, &ws, &o.name, baseline, id);
             if let Some(slot) = allocation
                 && let Err(slot_err) = slot.release()
                 && cleanup.is_ok()
