@@ -40,10 +40,29 @@ fn random_hex(n: usize) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn assert_private_dir(dir: &Path, uid: u32) {
+    let m = dir.symlink_metadata().unwrap();
+    assert!(
+        m.is_dir()
+            && m.uid() == uid
+            && m.mode() & 0o777 == 0o700
+            && dir.canonicalize().ok().as_deref() == Some(dir),
+        "unsafe browser dir: {dir:?}"
+    );
+}
+
 struct RemoveOwnedDir(PathBuf, u32);
 impl Drop for RemoveOwnedDir {
     fn drop(&mut self) {
-        if let Ok(m) = self.0.symlink_metadata()
+        let Some(parent) = self.0.parent() else {
+            return;
+        };
+        let parent_ok = parent
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && m.uid() == self.1 && m.mode() & 0o777 == 0o700)
+            && parent.canonicalize().ok().as_deref() == Some(parent);
+        if parent_ok
+            && let Ok(m) = self.0.symlink_metadata()
             && m.is_dir()
             && m.uid() == self.1
         {
@@ -205,7 +224,7 @@ fn short_path_finds_cargo_in_user_bin() {
     let sys = t.root.join("sys");
     private_dir(&sys);
     symlink(git, sys.join("git")).unwrap();
-    t.env.insert("PATH", format!("{}:/bin", s(&sys)));
+    t.env.insert("PATH", s(&sys).into());
 
     let missing = t.preflight("slopmeister", "slopmeister-short-path");
     let err = missing["error"].as_str().unwrap_or_default();
@@ -235,12 +254,12 @@ fn shared_umask_0002_repairs_keeper_config() {
         .canonicalize()
         .unwrap()
         .join(format!("sm-browser-{uid}"));
-    if base
-        .symlink_metadata()
-        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
-    {
-        fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
+    match fs::DirBuilder::new().mode(0o700).create(&base) {
+        Ok(()) => (),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+        Err(e) => panic!("create {base:?}: {e}"),
     }
+    assert_private_dir(&base, uid);
     let profile = format!("qa-host-{}", random_hex(6));
     let profile_dir = base.join(&profile);
     fs::DirBuilder::new()
@@ -255,16 +274,11 @@ fn shared_umask_0002_repairs_keeper_config() {
     for dir in [&keeper, &pw] {
         fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
     }
-    for dir in [&base, &profile_dir, &keeper, &pw] {
-        let m = dir.symlink_metadata().unwrap();
-        assert!(
-            m.is_dir() && m.uid() == uid && m.mode() & 0o777 == 0o700,
-            "{dir:?}"
-        );
+    for dir in [&profile_dir, &keeper, &pw] {
+        assert_private_dir(dir, uid);
     }
     let config = pw.join("cli.config.json");
-    fs::write(&config, "{}").unwrap();
-    fs::set_permissions(&config, fs::Permissions::from_mode(0o664)).unwrap();
+    put(&config, "{}");
 
     script(t.tools.join("tmutil"), "#!/bin/sh\nexit 0\n");
     let path = std::env::join_paths(
@@ -272,25 +286,33 @@ fn shared_umask_0002_repairs_keeper_config() {
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let args = [
-        "browser",
-        "start",
-        "--profile",
-        &profile,
-        "https://example.test/",
-    ];
-    let out = Command::new(SLOP)
-        .env_clear()
-        .current_dir(&t.repo)
-        .env("HOME", &t.home)
-        .env("XDG_DATA_HOME", t.root.join("xdg-data"))
-        .env("TMPDIR", t.root.join("tmp"))
-        .env("SLOPMEISTER_SESSION_WORKSPACE", &t.repo)
-        .env("PATH", path)
-        .args(args)
-        .output()
-        .unwrap();
-    let reply: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+    let start_browser = || -> Value {
+        let out = Command::new(SLOP)
+            .env_clear()
+            .current_dir(&t.repo)
+            .env("HOME", &t.home)
+            .env("XDG_DATA_HOME", t.root.join("xdg-data"))
+            .env("TMPDIR", t.root.join("tmp"))
+            .env("SLOPMEISTER_SESSION_WORKSPACE", &t.repo)
+            .env("PATH", &path)
+            .args([
+                "browser",
+                "start",
+                "--profile",
+                &profile,
+                "https://example.test/",
+            ])
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"))
+    };
+    let control = start_browser();
+    assert_eq!(
+        control["reason"], "BROWSER_PREREQUISITE: run task browser:install",
+        "0600 control failed before keeper check: {control}"
+    );
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o664)).unwrap();
+    let reply = start_browser();
     let mode = config.symlink_metadata().unwrap().mode() & 0o777;
     if reply["reason"] == "BROWSER_PREREQUISITE: run task browser:install" && mode == 0o600 {
         return;
@@ -472,21 +494,27 @@ fn workspace_remove_handles_detached_head_and_readonly_files() {
     assert_eq!(t.reply(&t.home, &args)["ok"], true);
     fs::remove_file(t.state.join("live")).unwrap();
 
+    let meta = t.repo.join(".git/worktrees").join(name);
     t.git(&t.ws, &["checkout", "--quiet", "--detach", "HEAD"]);
     let detached = t.reply(&t.home, &["workspace", "remove", s(&t.ws)]);
     let d_err = detached["error"].as_str().unwrap_or_default();
     let d_fixed = detached["ok"] == false && d_err.contains(name);
-    let d_bug = detached["ok"] == false && d_err.contains("git failed (128)");
+    let d_bug = detached["ok"] == false && d_err.contains("git failed (128)") && meta.exists();
 
     t.git(&t.ws, &["checkout", "--quiet", name]);
     let ro = t.ws.join(".claude/.cc-writes/ro");
-    write_file(&ro.join("delivered"), "x", 0o444);
+    let delivered = ro.join("delivered");
+    write_file(&delivered, "x", 0o444);
     fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
     let _restore = RestoreWritable(ro);
     let readonly = t.reply(&t.home, &["workspace", "remove", s(&t.ws)]);
     let r_err = readonly["error"].as_str().unwrap_or_default();
     let r_fixed = readonly["ok"] == true && !t.ws.exists();
-    let r_bug = readonly["ok"] == false && r_err.contains("git failed (255)") && t.ws.exists();
+    let r_bug = readonly["ok"] == false
+        && r_err.contains("git failed (255)")
+        && t.ws.exists()
+        && !meta.exists()
+        && delivered.exists();
 
     if d_fixed && r_fixed {
         return;
@@ -587,7 +615,8 @@ printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","
     }
     xfail(
         236,
-        titles == ["[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]"],
+        reply["result"]["reviewer_passed"] == true
+            && titles == ["[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]"],
         reply,
     );
 }
