@@ -8,7 +8,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         path: &["op", "tier-two"],
-        flags: &[("reason", 1)],
+        flags: &[("reason", 1), ("require-home-assistant", 0)],
     },
     Command {
         path: &["op", "desktop"],
@@ -46,6 +46,7 @@ use crate::{
 };
 use std::{io::Read, os::unix::fs::MetadataExt, path::PathBuf};
 const ROUTE: &str = "SLOPMEISTER_OP_ROUTE";
+const PHONE_ONLY: &str = "tier-two-home-assistant";
 const REASON: &str = "SECRET_ASK_REASON";
 const BAD_ROOT: &str = "private temporary root is unavailable";
 const DENIED: &str = "command is denied in this session";
@@ -147,7 +148,8 @@ pub(crate) fn approval_for(
     r: Request<'_>,
     selected: &str,
 ) -> Result<Option<String>> {
-    if env::var(ROUTE).as_deref() != Ok("tier-two") {
+    let route = env::var(ROUTE);
+    if !matches!(route.as_deref(), Ok("tier-two" | PHONE_ONLY)) {
         return Err("a tier-two secret needs Home Assistant approval");
     }
     match approval::request(r, || false)? {
@@ -156,6 +158,9 @@ pub(crate) fn approval_for(
             cmd.env(TOKEN, &token)
                 .env("OP_BIOMETRIC_UNLOCK_ENABLED", "false");
             Ok(Some(token))
+        }
+        approval::Outcome::Unreachable if route.as_deref() == Ok(PHONE_ONLY) => {
+            Err("Home Assistant is required but unreachable")
         }
         approval::Outcome::Unreachable => {
             eprintln!(
@@ -210,7 +215,8 @@ fn resolve(args: &[String], bot: bool) -> Result<u8> {
     } else {
         inputs::collect(files)?
     };
-    if !desktop && input.references.is_empty() {
+    let required = env::var(ROUTE).as_deref() == Ok(PHONE_ONLY);
+    if !desktop && !required && input.references.is_empty() {
         let mut cmd = normalized(&child[0]);
         cmd.args(&child[1..]).envs(input.values).env(INSIDE, "1");
         return exec(cmd);
@@ -241,6 +247,9 @@ fn resolve(args: &[String], bot: bool) -> Result<u8> {
                 .iter()
                 .map(|(_, r)| r[5..].split('/').next().unwrap()),
         )?;
+        if required && selected != "tier-two" {
+            return Err("a tier-two reference is required");
+        }
         cmd.envs(&input.values);
         if selected == "tier-two" {
             approval_for(
@@ -298,6 +307,21 @@ fn choose(name: &str, mut args: &[String]) -> Result<u8> {
         } else {
             None
         };
+    let route = if name == "tier-two"
+        && args
+            .first()
+            .is_some_and(|s| s == "--require-home-assistant")
+    {
+        args = &args[1..];
+        if env::var_os(WORKSPACE).is_none()
+            || !matches!(args, [_, op, run, ..] if op == "op" && run == "run")
+        {
+            return Err("Home Assistant only mode requires op run in a launched worker");
+        }
+        PHONE_ONLY
+    } else {
+        name
+    };
     if args.len() < 2 || args[0] != "--" {
         return Err("put -- and the command after it");
     }
@@ -319,7 +343,7 @@ fn choose(name: &str, mut args: &[String]) -> Result<u8> {
     }
     guard(&args[1..])?;
     let mut cmd = normalized(&args[1]);
-    cmd.args(&args[2..]).env(ROUTE, name);
+    cmd.args(&args[2..]).env(ROUTE, route);
     if let Some(r) = reason {
         cmd.env(REASON, r);
     }
