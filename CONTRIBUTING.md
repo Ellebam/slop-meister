@@ -42,7 +42,7 @@ cargo build --locked --release --target aarch64-apple-darwin -p slop
 target/aarch64-apple-darwin/release/slop --version
 ```
 
-Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.0.0`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
+Copy the binary into a disposable Tart guest. Run `slop --version` there and expect `slop 1.0.0 (<commit>)`. The local build has no workflow attestation. Use a CI artifact for the attestation check below.
 
 The [Rust workflow](.github/workflows/slop.yml) stages Apple silicon and Linux x86-64 candidates for pull requests from this repository. Use the matching attested candidate in an isolated environment. Keep the existing Python installation. Build the installer from a reviewed checkout. Use a current GitHub CLI with `gh attestation verify` and obtain the expected digest, merge commit and pull request number from the reviewed build. Confirm its parents and tree match the reviewed base, head and candidate before installing.
 
@@ -53,7 +53,7 @@ target/debug/xtask install "$artifact_dir" "$root" "$sha256" "$merge_sha" "$pr_n
 "$root/current/slop" --version
 ```
 
-Expect `slop 1.0.0`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
+Expect `slop 1.0.0 (<commit>)`. The installer checks the platform file against the supplied digest, checksum list and signed build provenance before switching `current` to `releases/<digest>`. A later successful switch retains the old target as `previous`. A digest or attestation refusal leaves both links unchanged. Keep this test directory private.
 
 ### Fix a blocked worker
 

@@ -57,10 +57,12 @@ if [[ $1 == --try ]]; then
         read -r answer
         [[ $answer == "${revision:0:12}" ]] || exit 1
     fi
+    [[ $revision =~ ^[0-9a-f]{40}$ ]] || exit 1
     git archive "$revision" > "$scratch/source.tar"
     mkdir "$scratch/src"
     tar -xf "$scratch/source.tar" -C "$scratch/src"
     # No signing access, shared build cache or checkout changes in either build.
+    remote_env="SLOP_BUILD_COMMIT=$revision"
     remote_build='set -eu
         umask 077
         dir=$(mktemp -d "$HOME/.slop-build.XXXXXXXX")
@@ -72,9 +74,9 @@ if [[ $1 == --try ]]; then
         CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p slop --target-dir target >&2
         test -f target/debug/slop && test ! -L target/debug/slop
         cat target/debug/slop'
-    "${pair[@]}" "$remote_build" < "$scratch/source.tar" > "$scratch/$linux" &
+    "${pair[@]}" "export $remote_env; $remote_build" < "$scratch/source.tar" > "$scratch/$linux" &
     build=$!
-    (cd "$scratch/src" && env -u SSH_AUTH_SOCK -u OP_SERVICE_ACCOUNT_TOKEN CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p slop --target-dir target) || { wait "$build" || true; exit 1; }
+    (cd "$scratch/src" && env -u SSH_AUTH_SOCK -u OP_SERVICE_ACCOUNT_TOKEN SLOP_BUILD_COMMIT="$revision" CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p slop --target-dir target) || { wait "$build" || true; exit 1; }
     wait "$build"
     [[ -f $scratch/src/target/debug/slop && ! -L $scratch/src/target/debug/slop ]] || exit 1
     cp "$scratch/src/target/debug/slop" "$scratch/$mac"
