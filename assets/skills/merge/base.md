@@ -10,10 +10,6 @@ After this refusal, the session that owns the branch merges the base into it wit
 
 Sides that changed different files need no refresh. Main CI on the merge commit proves their combination.
 
-## Slopmeister merge tree
-
-For Slopmeister only, check the diverged merge tree before merging. The detached checkout shares objects with the caller. Check that quality sees the same merge base via `origin/HEAD`. After interruption inspect the scratch path in `git worktree list` before cleanup. Use the trusted, pinned `slop` binary for both checks. Main CI remains the final proof.
-
 The head pin closes head races. The repository's account tier cannot make the base comparison and merge atomic. Do not bypass branch protection or force a merge.
 
 ## The main run after the merge
