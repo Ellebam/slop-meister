@@ -608,6 +608,9 @@ fn clear_checked_stalls(directory: &Path, items: &[Member]) -> Result<(), String
             let has_due = reminder::has_stall(directory, item).unwrap_or(false);
             if let Some(row) = rows.iter_mut().find(|r| item.matches(r)) {
                 if let Ok(mut p) = serde_json::from_value::<Progress>(row["stall"].clone()) {
+                    if p.has_pending_board() {
+                        continue;
+                    }
                     if p.has_stall_notice() || has_due {
                         p.clear_stall(t);
                         *row = p.record(item);
@@ -631,7 +634,9 @@ fn clear_checked_stalls(directory: &Path, items: &[Member]) -> Result<(), String
     if changed && let Some(ref data) = saved {
         let _ = save(&stalls_path, data);
     }
-    reminder::clear_stall(directory, &cleared)
+    // Reminder cleanup is best-effort so transient Orca failures never refuse a re-arm.
+    let _ = reminder::clear_stall(directory, &cleared);
+    Ok(())
 }
 
 fn own_release() -> Option<String> {

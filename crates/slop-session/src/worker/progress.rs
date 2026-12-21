@@ -94,12 +94,16 @@ impl Progress {
     pub fn has_stall_notice(&self) -> bool {
         self.notices > 0
     }
+    pub fn has_pending_board(&self) -> bool {
+        self.board.as_ref().is_some_and(|b| b["pending"] == true)
+    }
     pub fn clear_stall(&mut self, t: u64) {
+        if self.has_pending_board() {
+            return;
+        }
         self.notices = 0;
         self.last_notice = 0;
-        if self.board.as_ref().is_none_or(|b| b["pending"] != true) {
-            self.board = None;
-        }
+        self.board = None;
         self.cmd_pause = 0;
         self.cmd_cpu = None;
         self.restart = self.restart.max(t);
