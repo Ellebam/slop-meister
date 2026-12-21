@@ -70,6 +70,23 @@ fn cancellation_stops_before_provider_access() {
 }
 
 #[test]
+fn supervisor_action_accepts_optional_leading_json_flag() {
+    let ok = |a: &[&str]| supervisor_action(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert_eq!(
+        ok(&["slop", "action", "jira-read", "--backlog"]),
+        Ok("jira-read".into())
+    );
+    assert_eq!(
+        ok(&["slop", "--json", "action", "jira-read", "--backlog"]),
+        Ok("jira-read".into())
+    );
+    assert_eq!(ok(&["slop", "action", "op"]), Err(DENIED));
+    assert_eq!(ok(&["slop", "action", "--json", "jira-read"]), Err(DENIED));
+    assert_eq!(ok(&["slop", "--json", "jira-read"]), Err(DENIED));
+    assert_eq!(ok(&["slop", "action"]), Err(DENIED));
+}
+
+#[test]
 fn server_discover_returns_jsonrpc_method_not_found() {
     let id = json!("server-discover-probe-1");
     let reply = discover_error(&id);

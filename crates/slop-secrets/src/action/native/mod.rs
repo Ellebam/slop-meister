@@ -20,19 +20,34 @@ use std::{
 };
 pub(crate) const DENIED: &str = "NATIVE_APPROVAL_REQUIRED";
 
-pub(crate) fn supervisor() -> Result<String> {
-    let (binary, argv) = os::process(os::peer()?)?;
-    if binary != env::current_exe().map_err(|_| DENIED)?
-        || argv.len() < 3
-        || argv[1] != "action"
+pub(super) fn supervisor_action(argv: &[String]) -> Result<String> {
+    let offset = if argv.get(1).map(String::as_str) == Some("--json") {
+        2
+    } else {
+        1
+    };
+    if argv.len() < offset + 2
+        || argv[offset] != "action"
         || !matches!(
-            argv[2].as_str(),
+            argv[offset + 1].as_str(),
             "jira-read" | "confluence-read" | "asc-read" | "jira-write" | "confluence-write"
         )
     {
         return Err(DENIED);
     }
-    Ok(argv[2].clone())
+    Ok(argv[offset + 1].clone())
+}
+
+pub(crate) fn supervisor() -> Result<String> {
+    let (binary, argv) = os::process(os::peer()?)?;
+    let current = env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|_| DENIED)?;
+    let caller_bin = binary.canonicalize().map_err(|_| DENIED)?;
+    if caller_bin != current {
+        return Err(DENIED);
+    }
+    supervisor_action(&argv)
 }
 
 fn parent() -> Result<i32> {
