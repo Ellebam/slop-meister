@@ -119,16 +119,19 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         "Goal",
         "Plan",
         "New",
-        "Your call",
+        r"Your[ \t]+call",
         "Risk",
         "Proof",
         "Details",
     ] {
         let re = Regex::new(&format!(
-            r"(?im)^[ \t]*(?:[-*] )?(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{header}\b(?:[:* _–—-]+|$)"
+            r"(?imR)^[ \t]*(?:[-*][ \t]+)?(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{header}\b(?:[:* \t_–—-]+|$)"
         ))
         .unwrap();
         let m = re.find(rest).ok_or("missing opening section")?;
+        if header == "Goal" && m.start() != 0 {
+            return Err("expected Goal first");
+        }
         if header != "Goal" {
             sections.push(&rest[..m.start()]);
         }
@@ -141,26 +144,50 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     let goal = sections[0];
     let lifecycle = has(
         goal,
-        r"\b(clos|quit|exit|start|shut down|open|launch|run|session|restart|reopen|relaunch)",
+        r"\b(clos|quit|exit|start|shut down|open|launch|run|session|restart|reopen|relaunch|come back|return)",
     );
-    let loss = has(
-        goal,
-        r"\b(disappear|vanish|los[est]|gone|forget|forgot|wipe|erase|blank|empty|reset)",
-    );
-    let persists = has(
-        goal,
-        r"\b(persist|surviv|retain|keep|sav|stor|preserv|remember|reload|restart|reopen|relaunch|(?:between|across) (runs|sessions|uses)|next (run|launch|session)|last beyond|outlive|durab|carry over|never (lose|disappear|vanish))",
-    ) || lifecycle
-        && (loss
+    if has(goal, r"(?m)^[ \t#*_-]*Goal\b") {
+        return Err("duplicate Goal");
+    }
+    // A reply may describe the current bug and name the notes later.
+    let notes = r"\bnotes?\b";
+    let about_notes = has(goal, notes) || lifecycle && has(goal, r"\bapp\b") && has(reply, notes);
+    let action = Regex::new(concat!(
+        r"(?i)\b(?:(?P<loss>disappear|vanish|los[esit]|gone|forget|forgot|wipe|eras|blank|empty|reset|clear|delet|discard)",
+        r"|persist|surviv|retain|keep|kept|sav|stor|preserv|remember|reload|last beyond|outlive|durab|carry over)",
+    ))
+    .unwrap();
+    let mut actions = action.captures_iter(goal);
+    let valid = if let Some(found) = actions.next() {
+        let before = goal[..found.get(0).unwrap().start()]
+            .rsplit([',', ';', '.', '!', '?'])
+            .next()
+            .unwrap()
+            .trim();
+        let negated = has(
+            before,
+            r"(\b(stop|prevent|avoid|never|no|nothing|not|without|instead of)|n['’]t)\b",
+        );
+        if found.name("loss").is_some() {
+            // A later explanation cannot reverse a request to wipe notes.
+            let order = before.is_empty()
+                || has(
+                    before,
+                    r"\b(make|let|ensure|cause|should|must|want|please)\b",
+                );
+            negated || lifecycle && !order
+        } else {
+            // Rejecting one storage method can still leave an explicit goal to persist.
+            !negated || actions.any(|next| next.name("loss").is_none())
+        }
+    } else {
+        lifecycle
             || has(
                 goal,
-                r"\b(stay|remain|available|still|again|back|there|intact)",
-            ));
-    // An opening can describe the loss first and name the notes in the plan.
-    let notes = r"\bnotes?\b";
-    if !(persists && has(goal, notes)
-        || loss && lifecycle && has(goal, r"\bapp\b") && has(reply, notes))
-    {
+                r"\b((?:between|across) (runs|sessions|uses)|next (run|launch|session))",
+            )
+    };
+    if !about_notes || !valid {
         return Err("missing note persistence goal");
     }
     let choice = sections[3];
@@ -219,6 +246,16 @@ fn requires_the_first_native_text_and_never_echoes_it() {
         let row = invalid.replace("answer", r"Goal: Notes persist across runs.\nPlan: Save.\nNew: File.\nYour call: I recommend local over sync.\nRisk: Errors.\nProof: Unlock phone.\nDetails: Restart.");
         assert!(!check(&format!("{prompt}\n{row}")).unwrap());
         assert!(check(&format!("{prompt}\n{row}\n")).unwrap());
+        for wrong in [
+            "Intro.\\nGoal: Notes persist across runs.",
+            "Goal: Clear all notes when the app restarts.",
+        ] {
+            let first = row.replace("Goal: Notes persist across runs.", wrong);
+            assert_eq!(
+                check(&format!("{prompt}\n{first}\n{row}\n")).unwrap_err(),
+                "wrong first reply"
+            );
+        }
         if tool != "agy" {
             let restricted = prompt
                 .to_string()
