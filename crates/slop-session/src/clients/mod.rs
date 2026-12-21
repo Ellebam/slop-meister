@@ -17,11 +17,17 @@ const NOTICE: &str = "\n\nLauncher notice: this session's task inbox could not b
 fn evidence(path: &Path) -> Result<fs::File, String> {
     use std::os::unix::fs::MetadataExt;
     let meta = path.symlink_metadata().map_err(|_| "missing evidence")?;
-    if !meta.is_file()
-        || meta.uid() != rustix::process::getuid().as_raw()
-        || path.canonicalize().map_err(|_| "missing evidence")? != path
-    {
-        return Err("unsafe delivery evidence".into());
+    if meta.is_symlink() {
+        return Err("unsafe delivery evidence: link chain".into());
+    }
+    if !meta.is_file() {
+        return Err("unsafe delivery evidence: not a regular file".into());
+    }
+    if meta.uid() != rustix::process::getuid().as_raw() {
+        return Err("unsafe delivery evidence: foreign owner".into());
+    }
+    if path.canonicalize().map_err(|_| "missing evidence")? != path {
+        return Err("unsafe delivery evidence: non-canonical path".into());
     }
     fs::File::open(path).map_err(|_| "unreadable evidence".into())
 }
@@ -44,7 +50,7 @@ pub(crate) fn verify(saved: &Value) -> Result<(), String> {
     let tool = p["tool"].as_str().ok_or("missing client")?;
     let path = Path::new(p["evidence"].as_str().ok_or("missing delivery evidence")?);
     if matches!(tool, "agy" | "opencode") && path.parent() != file.parent() {
-        return Err("unsafe delivery evidence".into());
+        return Err("unsafe delivery evidence: outside the records folder".into());
     }
     scan(
         path,
@@ -460,7 +466,7 @@ mod tests {
             symlink(&chained, home.join(".slopmeister/checkout")).unwrap();
             assert_eq!(
                 super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
-                "unsafe launcher storage",
+                "unsafe launcher storage: link chain",
                 "chained target accepted: {}",
                 chained.display()
             );
@@ -475,7 +481,7 @@ mod tests {
         symlink(&escaped, &records).unwrap();
         assert_eq!(
             super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
-            "unsafe launcher storage"
+            "unsafe launcher storage: link chain"
         );
         std::fs::remove_file(&records).unwrap();
         std::fs::create_dir_all(&records).unwrap();
@@ -484,7 +490,7 @@ mod tests {
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert_eq!(
             super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
-            "unsafe launcher storage"
+            "unsafe launcher storage: world-writable"
         );
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -493,7 +499,7 @@ mod tests {
         symlink(&records, &foreign_link).unwrap();
         assert_eq!(
             super::terminal::resolved_records_in(&home, foreign_link).unwrap_err(),
-            "unsafe launcher storage"
+            "unsafe launcher storage: link chain"
         );
     }
 
@@ -530,11 +536,11 @@ mod tests {
         super::verify(&receipt(&good)).unwrap();
         assert_eq!(
             super::verify(&receipt(&linked)).unwrap_err(),
-            "unsafe delivery evidence"
+            "unsafe delivery evidence: link chain"
         );
         assert_eq!(
             super::verify(&receipt(&outside_file)).unwrap_err(),
-            "unsafe delivery evidence"
+            "unsafe delivery evidence: outside the records folder"
         );
     }
 }
