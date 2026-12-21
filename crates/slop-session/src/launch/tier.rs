@@ -55,13 +55,21 @@ fn redact(text: &str) -> String {
         .into_owned()
 }
 
+pub(crate) fn exists(home: &Path, name: &str) -> bool {
+    let dir = std::env::var_os("PLOT_SESSION_STATE_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".slopmeister/checkout/tmp/plot-session"));
+    dir.join(format!("{name}.tier")).is_file()
+}
+
 pub(crate) fn entry(
     o: &Options,
     worker: &Choice,
     branches: BTreeSet<String>,
     path: &Path,
 ) -> Value {
-    let earlier = if o.has("redispatch") {
+    let earlier = if o.has("redispatch") && !o.has("repin") {
         state::load::<Record>(path).ok()
     } else {
         None
