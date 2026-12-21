@@ -81,16 +81,22 @@ pub(super) fn redact_tail(text: &str) -> String {
     static AUTH_FLAG: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"--(?:user|auth)(?:=|\s)(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#).unwrap()
     });
+    static JSON_HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)("(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)"\s*:\s*)"(?:\\.|[^"\n])*""#,
+        )
+        .unwrap()
+    });
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"(?i)(\b(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\b["']?\s*[:=]\s*)[^\n\r]*"#,
+            r#"(?im)(^[ \t]*(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*)[^\n\r]*"#,
         )
         .unwrap()
     });
     static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r#"(?i)(\b(?:password|passwd|passphrase|secret|credential|api[\s_-]?key|"#,
-            r#"(?:access|auth|signing|private)[\s_-]*key|token)\b["']?\s*[:=]\s*)"#,
+            r#"(?:access|auth|signing|private)[\s_-]*key|token|authorization|cookie|set-cookie)\b["']?\s*[:=]\s*)"#,
             r#"(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#
         ))
         .unwrap()
@@ -101,13 +107,21 @@ pub(super) fn redact_tail(text: &str) -> String {
     let clean = TOKEN_PREFIX.replace_all(&clean, "[REDACTED]");
     let clean = BEARER.replace_all(&clean, "Bearer [REDACTED]");
     let clean = AUTH_FLAG.replace_all(&clean, "[REDACTED]");
+    let clean = JSON_HEADER.replace_all(&clean, "${1}\"[REDACTED]\"");
     let clean = HEADER.replace_all(&clean, "${1}[REDACTED]");
     let clean = ASSIGNMENT.replace_all(&clean, "${1}[REDACTED]");
     let start = clean.ceil_char_boundary(clean.len().saturating_sub(LOG_TAIL_BYTES));
-    clean[start..].to_owned()
+    let tail = if start > 0 {
+        clean[start..]
+            .find('\n')
+            .map_or(&clean[start..], |nl| &clean[start + nl + 1..])
+    } else {
+        &clean
+    };
+    tail.to_owned()
 }
 
-fn read_tail(file: &mut File) -> Option<String> {
+fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
     let len = file.metadata().ok()?.len();
     if len == 0 {
         return None;
@@ -116,8 +130,47 @@ fn read_tail(file: &mut File) -> Option<String> {
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new();
     file.take(LOG_READ_BYTES).read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let redacted = redact_tail(&text);
+    let raw = String::from_utf8_lossy(&bytes);
+    // Drop a partial first line when seeking mid-file so a clipped header cannot lose its label.
+    let aligned = if start > 0 {
+        raw.find('\n').map_or("", |nl| &raw[nl + 1..])
+    } else {
+        raw.as_ref()
+    };
+    if aligned.trim().is_empty() {
+        return None;
+    }
+    if jsonl {
+        // Keep only non-tool diagnostic summaries from NDJSON streams, never raw tool output.
+        let mut lines = Vec::new();
+        for line in aligned.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let kind = val["type"].as_str().or_else(|| val["event"].as_str());
+                if matches!(kind, Some("result" | "error" | "init" | "system")) {
+                    if let Some(resp) = val["result"]["response"]
+                        .as_str()
+                        .or_else(|| val["result"]["error"].as_str())
+                        .or_else(|| val["result"].as_str())
+                        .or_else(|| val["error"].as_str())
+                    {
+                        lines.push(redact_tail(resp));
+                    } else if let Some(k) = kind {
+                        lines.push(format!("event:{k}"));
+                    }
+                }
+            } else {
+                lines.push(redact_tail(trimmed));
+            }
+        }
+        let joined = lines.join("\n");
+        let redacted = redact_tail(&joined);
+        return (!redacted.trim().is_empty()).then_some(redacted);
+    }
+    let redacted = redact_tail(aligned);
     (!redacted.trim().is_empty()).then_some(redacted)
 }
 
@@ -353,7 +406,7 @@ pub fn execute(
         let stdout_tail = if redacted_response.is_some() {
             None
         } else {
-            read_tail(output)
+            read_tail(output, !codex)
         };
         Box::new(RunFailure {
             message: message.into(),
@@ -363,7 +416,7 @@ pub fn execute(
             exit_code,
             response: redacted_response,
             stdout_tail,
-            stderr_tail: read_tail(diagnostics),
+            stderr_tail: read_tail(diagnostics, false),
         })
     };
     let exit_code;
@@ -491,6 +544,7 @@ fn redact_tail_masks_multi_value_headers_and_keeps_ordinary_text() {
         "\x1b[31moutputTokens=42\x1b[0m https://example.invalid/run\n",
         "Cookie: a=1; session=secret-cookie-2\n",
         "Authorization: Basic dXNlcjpwYXNz extra\n",
+        "{\"authorization\":\"Basic json-secret\",\"outputTokens\":99,\"url\":\"https://example.invalid/ok\"}\n",
         "Bearer tok-123 and api_key: \"secret\\\"part2\" and private_key=pk-888 and ghp_secret999\n",
         "--user \"alice:space pass\" https://alice:pw99@example.invalid/path op://vault/item/pw\n",
         "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----\n"
@@ -498,11 +552,14 @@ fn redact_tail_masks_multi_value_headers_and_keeps_ordinary_text() {
     let clean = redact_tail(input);
     assert!(clean.contains("outputTokens=42"), "{clean}");
     assert!(clean.contains("https://example.invalid/run"), "{clean}");
+    assert!(clean.contains("\"outputTokens\":99"), "{clean}");
+    assert!(clean.contains("https://example.invalid/ok"), "{clean}");
     for leaked in [
         "\x1b",
         "secret-cookie-2",
         "dXNlcjpwYXNz",
         "extra",
+        "json-secret",
         "tok-123",
         "part2",
         "pk-888",
@@ -514,4 +571,13 @@ fn redact_tail_masks_multi_value_headers_and_keeps_ordinary_text() {
     ] {
         assert!(!clean.contains(leaked), "leaked {leaked} in {clean}");
     }
+
+    // Seeking mid-file drops the partial first line so a clipped header cannot leak its tail.
+    let mut big = tempfile::tempfile().unwrap();
+    let pad = "a".repeat((LOG_READ_BYTES as usize) + 128);
+    writeln!(big, "{pad}Authorization: Basic clipped-secret-xyz").unwrap();
+    writeln!(big, "safe trailing line").unwrap();
+    let tail = read_tail(&mut big, false).unwrap();
+    assert!(!tail.contains("clipped-secret-xyz"), "{tail}");
+    assert!(tail.contains("safe trailing line"), "{tail}");
 }

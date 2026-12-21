@@ -83,14 +83,23 @@ fn codex(stderr: impl Read, selection: &Choice) -> ParseResult<()> {
     Err(ParseError::new(MISSING, "missing_telemetry"))
 }
 
+fn parse_fence(trimmed: &str) -> Option<(u8, usize, &str)> {
+    let ch = *trimmed.as_bytes().first()?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let len = trimmed.bytes().take_while(|&b| b == ch).count();
+    (len >= 3).then(|| (ch, len, trimmed[len..].trim()))
+}
+
 fn fenced_blocks(text: &str) -> std::result::Result<(Vec<String>, String), &'static str> {
     let mut blocks = Vec::new();
     let mut outside = String::new();
-    let mut current: Option<(&str, Option<String>)> = None;
+    let mut current: Option<(u8, usize, Option<String>)> = None;
     for line in text.lines() {
         let trimmed = line.trim();
-        if let Some((marker, slot)) = current.as_mut() {
-            if trimmed == *marker {
+        if let Some((ch, len, slot)) = current.as_mut() {
+            if trimmed.len() >= *len && trimmed.bytes().all(|b| b == *ch) {
                 if let Some(buf) = slot.take() {
                     blocks.push(buf);
                 }
@@ -101,20 +110,15 @@ fn fenced_blocks(text: &str) -> std::result::Result<(Vec<String>, String), &'sta
                 }
                 buf.push_str(line);
             }
-        } else if let Some((marker, info)) = trimmed
-            .strip_prefix("```")
-            .map(|info| ("```", info))
-            .or_else(|| trimmed.strip_prefix("~~~").map(|info| ("~~~", info)))
-        {
-            let info = info.trim();
+        } else if let Some((ch, len, info)) = parse_fence(trimmed) {
             let keep = info.is_empty() || info.eq_ignore_ascii_case("json");
-            current = Some((marker, keep.then(String::new)));
+            current = Some((ch, len, keep.then(String::new)));
         } else {
             outside.push_str(line);
             outside.push('\n');
         }
     }
-    if matches!(current, Some((_, Some(_)))) {
+    if matches!(current, Some((_, _, Some(_)))) {
         return Err("malformed_json");
     }
     Ok((blocks, outside))
@@ -125,29 +129,58 @@ fn looks_like_json_object_start(slice: &str) -> bool {
     rest.starts_with('"') || rest.starts_with('}')
 }
 
+fn looks_like_json_array_start(slice: &str) -> bool {
+    let rest = slice.strip_prefix('[').unwrap_or("").trim_start();
+    matches!(
+        rest.as_bytes().first(),
+        Some(b'{' | b'[' | b'"' | b']' | b'-' | b'0'..=b'9')
+    ) || rest.starts_with("true")
+        || rest.starts_with("false")
+        || rest.starts_with("null")
+}
+
 fn single_json_object(text: &str) -> std::result::Result<Option<Value>, &'static str> {
     let bytes = text.as_bytes();
     let mut i = 0;
     let mut found = None;
+    let mut saw_array = false;
     while i < bytes.len() {
-        if bytes[i] != b'{' {
-            i += 1;
-            continue;
-        }
-        let slice = &text[i..];
-        let mut iter = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
-        match iter.next() {
-            Some(Ok(value @ Value::Object(_))) => {
-                if found.replace(value).is_some() {
-                    return Err("ambiguous_json");
+        match bytes[i] {
+            b'{' => {
+                let slice = &text[i..];
+                let mut iter = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
+                match iter.next() {
+                    Some(Ok(value @ Value::Object(_))) => {
+                        if found.replace(value).is_some() {
+                            return Err("ambiguous_json");
+                        }
+                        i += iter.byte_offset().max(1);
+                    }
+                    Some(Err(err)) if err.is_eof() || looks_like_json_object_start(slice) => {
+                        return Err("malformed_json");
+                    }
+                    _ => i += 1,
                 }
-                i += iter.byte_offset().max(1);
             }
-            Some(Err(err)) if err.is_eof() || looks_like_json_object_start(slice) => {
-                return Err("malformed_json");
+            b'[' => {
+                let slice = &text[i..];
+                let mut iter = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
+                match iter.next() {
+                    Some(Ok(Value::Array(_))) => {
+                        saw_array = true;
+                        i += iter.byte_offset().max(1);
+                    }
+                    Some(Err(err)) if err.is_eof() || looks_like_json_array_start(slice) => {
+                        return Err("malformed_json");
+                    }
+                    _ => i += 1,
+                }
             }
             _ => i += 1,
         }
+    }
+    if found.is_none() && saw_array {
+        return Err("non_object_verdict");
     }
     Ok(found)
 }
@@ -554,10 +587,16 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
             "{\"passed\":false,\"nested\":{\"passed\":true},\"reason\":\"cut",
             "malformed_json",
         ),
+        ("[{\"passed\":true}", "malformed_json"),
+        ("Summary: [{\"passed\":true}]", "non_object_verdict"),
         ("```json\n{\"passed\":true}", "malformed_json"),
         ("[1, 2, 3]", "non_object_verdict"),
         (
             "```json\n{\"passed\":false}\n```\n```json\n{\"passed\":true}\n```",
+            "ambiguous_json",
+        ),
+        (
+            "````json\n{\"passed\":false}\n````\n```json\n{\"passed\":true}\n```",
             "ambiguous_json",
         ),
         (

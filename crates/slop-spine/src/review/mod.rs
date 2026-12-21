@@ -264,7 +264,8 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         0,
         "worker",
         Some(outcome.duration.as_secs()),
-    )?;
+    )
+    .map_err(|e| post_failure("stage_record_error", e))?;
     let tests = observed.evidence.tests(required);
     let mut result = json!(observed);
     result["reviewer_passed"] = result["passed"].take();
