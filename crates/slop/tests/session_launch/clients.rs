@@ -1077,7 +1077,38 @@ fn agy_drops_plot_service_actions() {
     );
     assert!(!t.ws.exists());
 
-    // OpenCode keeps its refusal on the same plot.
+    // Directory sessions on a plot declaring service_actions also drop them and report the notice.
+    let dir_preflight = t.reply(
+        &t.home,
+        &[
+            "launch",
+            "slopmeister",
+            "slopmeister-agy-dir",
+            "--directory",
+            "--tool",
+            "agy",
+            "--model",
+            "fixture/model",
+            "--confirm-timeout",
+            "3",
+            "--preflight",
+        ],
+    );
+    assert_eq!(dir_preflight["ok"], true, "{dir_preflight}");
+    assert_eq!(dir_preflight["result"]["preflight"], true);
+    assert_eq!(
+        dir_preflight["result"]["service_actions_dropped"],
+        json!(["asc-read"])
+    );
+    assert!(
+        dir_preflight["result"]["notice"]
+            .as_str()
+            .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
+        "{dir_preflight}"
+    );
+
+    // OpenCode keeps its refusal on the same plot (stub opencode so CI reaches clients::validate).
+    executable(t.tools.join("opencode"), "#!/bin/sh\nexit 0\n");
     let opencode = t.launch(&[
         "--tool",
         "opencode",
