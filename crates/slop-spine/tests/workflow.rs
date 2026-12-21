@@ -208,7 +208,7 @@ echo '{{"passed":true,"score":8}}'"#
         state::save(&w.dir.join("state.json"), &launch).unwrap();
         fs::write(
             w.repo.join("demo-NOTES.md"),
-            "# Demo\n## Plan\nShip one change\n",
+            "# Demo\n## Plan\nShip one change\n### Scenario retry: Check retry\n",
         )
         .unwrap();
         fs::set_permissions(

@@ -318,7 +318,7 @@ fn merge_tree_prerequisite() {
             .split_whitespace()
             .any(|word| word.trim_start_matches('\'') == "rm")
     );
-    let sandbox = Sandbox::new(Path::new("/bin/false")).unwrap();
+    let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let setup = r#"
 set -eu
 git init -q -b main repo
@@ -390,14 +390,14 @@ both='quality
 render
 render --check'
 check ahead ci none pass ''
-head=stale check ahead ci none fail ''
-base=other check ahead ci none fail ''
+(head=stale check ahead ci none fail '')
+(base=other check ahead ci none fail '')
 check ahead failed none fail ''
 check behind ci none fail ''
 [ ! -e .git/FETCH_HEAD ]
 check diverged bootstrap none fail ''
 check diverged ci none pass "$both"
-overlap=shared check diverged ci none fail "$both"
+(overlap=shared check diverged ci none fail "$both")
 check diverged ci quality fail quality
 check diverged ci render fail 'quality
 render'

@@ -22,6 +22,7 @@ pub(crate) mod runner;
 use crate::{Result, arg, candidate, digest, lock::Session, read};
 use members::Group;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 fn plan(s: &Session) -> Result<String> {
@@ -42,7 +43,7 @@ fn plan(s: &Session) -> Result<String> {
 }
 fn snapshot(s: &Session, mode: &str) -> Result<candidate::Candidate> {
     candidate::current(s).or_else(|e| {
-        if mode == "end" && s.launch.commit == "deny" {
+        if mode == "diff" || (mode == "end" && s.launch.commit == "deny") {
             candidate::verify(s, &s.git(&["rev-parse", "HEAD"])?)
         } else {
             Err(e)
@@ -103,6 +104,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     };
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
     let original = s.git(&["rev-parse", "HEAD"])?;
+    let mut required = BTreeSet::new();
     let cwd = if mode == "plan" {
         prompt.push_str(&format!("\nPlan:\n{}", plan(s)?));
         s.repo()
@@ -113,7 +115,20 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         candidate::checkout(s, &c, scratch.path())?;
         if mode == "diff" {
             if let Some(path) = arg(args, "guide") {
-                prompt.push_str(&format!("\nGuide:\n{}", read(Path::new(path), false)?));
+                let guide = read(Path::new(path), false)?;
+                for line in guide.lines() {
+                    if let Some(heading) = line.trim().strip_prefix("### Scenario ") {
+                        let (id, _) = heading.split_once(':').ok_or("missing scenario title")?;
+                        let id = id.split_whitespace().collect::<Vec<_>>().join(" ");
+                        if id.is_empty() || !required.insert(id) {
+                            return Err("empty or duplicate scenario ID in guide".into());
+                        }
+                    }
+                }
+                if required.is_empty() && s.settings.profile.stability != "low" {
+                    return Err("diff guide needs at least one named scenario".into());
+                }
+                prompt.push_str(&format!("\nGuide:\n{guide}"));
             } else if s.settings.profile.stability != "low" {
                 return Err("diff requires guide".into());
             }
@@ -167,7 +182,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         0,
         "worker",
     )?;
-    let tests = observed.evidence.tests();
+    let tests = observed.evidence.tests(required);
     let mut result = json!(observed);
     result["reviewer_passed"] = result["passed"].take();
     result.as_object_mut().unwrap().remove("passed");

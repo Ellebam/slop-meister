@@ -32,7 +32,7 @@ fn drive(action: &str, lost: Option<Value>, code: i32, ops: &[&str]) -> Value {
                 "read" | "take" => {
                     let mut r = row();
                     r["state"] = "answered".into();
-                    r["answer"] = json!({"choice":1,"option":"Yes","note":""});
+                    r["answer"] = json!({"choice":1,"option":"Yes","note":"Hold delivery"});
                     r
                 }
                 "remove" | "withdraw" => json!({"removed":19}),
@@ -128,7 +128,10 @@ fn post_pickup_and_withdraw() {
         ("pickup --number 19", &["read", "remove"][..]),
         ("pickup --number 19 --once", &["take"][..]),
     ] {
-        assert_eq!(drive(action, None, 0, ops)["answer"]["option"], "Yes");
+        let reply = drive(action, None, 0, ops);
+        assert_eq!(reply["answer"]["option"], "Yes");
+        assert_eq!(reply["answer"]["note"], "Hold delivery");
+        assert!(reply.get("approved").is_none());
     }
     assert_eq!(
         drive("withdraw --number 19", None, 0, &["withdraw"])["removed"],
