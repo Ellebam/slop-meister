@@ -114,7 +114,52 @@ pub(crate) fn scan(
     Err("native delivery does not match the saved worker".into())
 }
 
-pub(crate) fn orca(args: &[&str]) -> Result<Value, String> {
+pub(crate) fn sanitize_text(text: &str, limit: usize) -> String {
+    text.chars()
+        .take(limit)
+        .map(|c| match c {
+            '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}' => c.escape_debug().to_string(),
+            _ if c.is_control() => c.escape_debug().to_string(),
+            _ => c.to_string(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OrcaError {
+    Unavailable,
+    Timeout,
+    UnreadableReply,
+    Truncated,
+    Failed { code: String },
+}
+
+impl OrcaError {
+    pub(crate) fn code(&self) -> &str {
+        match self {
+            Self::Unavailable => "unavailable",
+            Self::Timeout => "timeout",
+            Self::UnreadableReply => "unreadable_reply",
+            Self::Truncated => "truncated",
+            Self::Failed { code } => code,
+        }
+    }
+
+    pub(crate) fn legacy_message(&self) -> &'static str {
+        match self {
+            Self::Unavailable => "Orca unavailable",
+            Self::Timeout => "Orca timed out",
+            Self::UnreadableReply => "invalid Orca response",
+            Self::Truncated | Self::Failed { .. } => "Orca request failed or truncated",
+        }
+    }
+}
+
+pub(crate) fn orca_raw(args: &[&str], timeout: std::time::Duration) -> Result<Value, OrcaError> {
     let program = std::env::var_os("PLOT_SESSION_ORCA").unwrap_or_else(|| {
         if cfg!(target_os = "macos") {
             "/Applications/Orca.app/Contents/Resources/bin/orca".into()
@@ -127,22 +172,33 @@ pub(crate) fn orca(args: &[&str]) -> Result<Value, String> {
         .env_remove("ORCA_PAIRING_CODE")
         .args(args)
         .arg("--json");
-    let output = slop_core::api::process::run(
-        &mut cmd,
-        std::time::Duration::from_secs(30),
-        4 * 1024 * 1024,
-    )
-    .map_err(|_| "Orca unavailable")?;
+    let output = slop_core::api::process::run(&mut cmd, timeout, 4 * 1024 * 1024)
+        .map_err(|_| OrcaError::Unavailable)?;
+    if output.code == 124 {
+        return Err(OrcaError::Timeout);
+    }
     let mut body: Value =
-        serde_json::from_slice(&output.stdout).map_err(|_| "invalid Orca response")?;
-    if output.code != 0
-        || body["ok"] != true
-        || !body["result"].is_object()
-        || body["result"]["truncated"] == true
-    {
-        return Err("Orca request failed or truncated".into());
+        serde_json::from_slice(&output.stdout).map_err(|_| OrcaError::UnreadableReply)?;
+    if output.code != 0 || body["ok"] != true {
+        let code = body["error"]["code"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| sanitize_text(s, 64))
+            .unwrap_or_else(|| "execution_failed".into());
+        return Err(OrcaError::Failed { code });
+    }
+    if !body["result"].is_object() {
+        return Err(OrcaError::UnreadableReply);
+    }
+    if body["result"]["truncated"] == true {
+        return Err(OrcaError::Truncated);
     }
     Ok(body["result"].take())
+}
+
+pub(crate) fn orca(args: &[&str]) -> Result<Value, String> {
+    orca_raw(args, std::time::Duration::from_secs(30)).map_err(|e| e.legacy_message().into())
 }
 
 pub(crate) fn quote(text: &str) -> String {
@@ -185,7 +241,10 @@ mod reply;
 pub(crate) use reply::first_reply;
 pub use reply::verify_opening;
 mod terminal;
-pub(crate) use terminal::{known, proof_owner, register, start, stop, write};
+pub(crate) use terminal::{
+    RetryPhase, StartMode, format_post_write, known, preflight_start, proof_owner, register,
+    retry_command, retry_phase_marker, start, stop, strip_retry_marker, write,
+};
 pub(crate) mod provider;
 
 pub(crate) enum Policy {
