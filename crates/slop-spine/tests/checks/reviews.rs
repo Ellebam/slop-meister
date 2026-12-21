@@ -676,22 +676,61 @@ fn directory_session_runs_explain_plan_and_end_review() {
             .contains("Git repository"),
         "{diff_err}"
     );
-    let (code, freeze_err) = run(&["candidate", "freeze"]);
-    assert_eq!(code, Some(1), "{freeze_err}");
+    let (code, sec_err) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "security",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{sec_err}");
     assert!(
-        freeze_err["error"]
+        sec_err["error"]
             .as_str()
             .unwrap()
             .contains("Git repository"),
-        "{freeze_err}"
+        "{sec_err}"
     );
-    let (code, deliver_err) = run(&["deliver", "--check"]);
-    assert_eq!(code, Some(1), "{deliver_err}");
+    for git_cmd in [
+        &["candidate", "freeze"][..],
+        &["candidate", "status"][..],
+        &["spine", "gate"][..],
+        &["deliver", "--check"][..],
+    ] {
+        let (code, err) = run(git_cmd);
+        assert_eq!(code, Some(1), "{git_cmd:?}: {err}");
+        assert!(
+            err["error"].as_str().unwrap().contains("Git repository"),
+            "{git_cmd:?}: {err}"
+        );
+    }
+
+    // A reviewer that edits a file inside the directory session is rejected with subject_changed.
+    script(
+        &w.home.join("bin/agy"),
+        &format!(
+            r#"cat >/dev/null
+echo tampered >> demo-NOTES.md
+{AGY}"#
+        ),
+    );
+    let (code, tampered) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{tampered}");
     assert!(
-        deliver_err["error"]
+        tampered["error"]
             .as_str()
             .unwrap()
-            .contains("Git repository"),
-        "{deliver_err}"
+            .contains("cause=subject_changed"),
+        "{tampered}"
     );
 }

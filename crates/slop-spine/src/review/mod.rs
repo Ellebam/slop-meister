@@ -25,6 +25,40 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+fn directory_digest(root: &Path) -> Result<String> {
+    fn walk(base: &Path, dir: &Path, rows: &mut Vec<String>) -> Result<()> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            if dir == base && (name == ".slopmeister-config" || name == ".slopmeister-tmp") {
+                continue;
+            }
+            let path = entry.path();
+            let rel = path.strip_prefix(base).unwrap_or(&path);
+            let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+            if meta.is_symlink() {
+                let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                rows.push(format!("L\0{}\0{}", rel.display(), target.display()));
+            } else if meta.is_dir() {
+                rows.push(format!("D\0{}", rel.display()));
+                walk(base, &path, rows)?;
+            } else if meta.is_file() {
+                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                rows.push(format!("F\0{}\0{}", rel.display(), digest(bytes)));
+            } else {
+                rows.push(format!("O\0{}", rel.display()));
+            }
+        }
+        Ok(())
+    }
+    let mut rows = Vec::new();
+    walk(root, root, &mut rows)?;
+    Ok(digest(rows.join("\n")))
+}
 fn plan_section(text: &str) -> Result<Option<String>> {
     let mut parts = text.split("\n## Plan\n");
     parts.next();
@@ -170,8 +204,8 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     };
     let tool = &choice.tool;
     if s.launch.directory {
-        if mode == "diff" {
-            return Err("diff review requires a Git repository".into());
+        if !matches!(mode, "plan" | "end") {
+            return Err(format!("{mode} review requires a Git repository"));
         }
         if arg(args, "candidate").is_some() {
             return Err("directory session has no Git candidate".into());
@@ -258,7 +292,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
     let status = || -> Result<Vec<String>> {
         if s.launch.directory {
-            return Ok(Vec::new());
+            return Ok(vec![directory_digest(s.repo())?]);
         }
         std::iter::once(cwd)
             .chain(copies.iter().map(|d| d.path()))

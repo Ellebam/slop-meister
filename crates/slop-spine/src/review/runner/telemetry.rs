@@ -244,7 +244,9 @@ fn verdict(payload: &str) -> ParseResult<Value> {
             Err(_) => {}
         }
     }
-    if parsed_objects.len() > 1 {
+    if parsed_objects.len() > 1
+        || (!parsed_objects.is_empty() && (saw_non_object || saw_malformed_json_fence))
+    {
         return Err(ParseError::with_response(
             "invalid reviewer result",
             "ambiguous_json",
@@ -643,6 +645,18 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
         ),
         (
             "```\n{\"passed\":false}\n```\n```json\n{\"passed\":true}\n```",
+            "ambiguous_json",
+        ),
+        (
+            "```json\n[1, 2]\n```\n```json\n{\"passed\":true}\n```",
+            "ambiguous_json",
+        ),
+        (
+            "```json\n{\"passed\":false\n```\n```json\n{\"passed\":true}\n```",
+            "ambiguous_json",
+        ),
+        (
+            "```\n\"not an object\"\n```\n```json\n{\"passed\":true}\n```",
             "ambiguous_json",
         ),
         (
