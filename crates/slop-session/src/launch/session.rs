@@ -532,20 +532,59 @@ pub(super) fn run(
         if repin_record.is_some() {
             status.push("workspace re-pinned");
         }
-        if !o.has("reload") {
+        if !plan.companions.is_empty() {
+            status.push("requested companions were not attached");
+        }
+        if o.has("confirm") {
+            status.push("existing terminal left unchanged");
+        } else if !o.has("reload") {
             status.push("no terminal started");
         }
         let note = status.join(", ");
         if workspace::pinned(&pin.release).is_ok() {
-            if !o.has("reload") && probe.is_none() {
-                return Err(clients::format_post_write(
-                    o,
-                    &ws,
-                    &err,
-                    &note,
-                    clients::RetryPhase::Redispatch,
-                    remote_mode,
+            if dispatcher.is_some() {
+                if reuse {
+                    return Err(format!(
+                        "{err}; {note}; inspect the folder before repeating slop dispatch"
+                    ));
+                }
+                let ws_q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
+                return Err(format!(
+                    "{err}; {note}; remove the unused folder with slop workspace remove {ws_q} before repeating slop dispatch"
                 ));
+            }
+            if !o.has("reload") && probe.is_none() {
+                let phase = if o.has("confirm") {
+                    clients::RetryPhase::Confirm
+                } else {
+                    clients::RetryPhase::Redispatch
+                };
+                let mut msg = clients::format_post_write(o, &ws, &err, &note, phase, remote_mode);
+                if !plan.companions.is_empty() && !remote_mode {
+                    let ws_q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
+                    let cmds = plan
+                        .companions
+                        .iter()
+                        .map(|c| {
+                            let rq = clients::quote(&repository::sanitize(&c.repo.to_string_lossy()));
+                            if c.push != o.name {
+                                let pq = clients::quote(&repository::sanitize(&c.push));
+                                format!(
+                                    "slop workspace repository add --workspace {ws_q} --repo {rq} --push-branch {pq}"
+                                )
+                            } else {
+                                format!(
+                                    "slop workspace repository add --workspace {ws_q} --repo {rq}"
+                                )
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    msg.push_str(&format!(
+                        "; after redispatch attach companions with: {cmds}"
+                    ));
+                }
+                return Err(msg);
             }
             return Err(format!("{err}; {note}"));
         }

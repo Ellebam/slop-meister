@@ -391,6 +391,13 @@ pub(super) fn execute(
                 let q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
                 let hint = if path == ws {
                     format!("slop workspace forget {q}")
+                } else if allocation.is_some() {
+                    let rq =
+                        clients::quote(&repository::sanitize(&repo.unwrap().to_string_lossy()));
+                    let pq =
+                        clients::quote(&repository::sanitize(s["plot"].as_str().unwrap_or("")));
+                    let nq = clients::quote(&repository::sanitize(name));
+                    format!("slop slot down {rq} {pq} {nq}")
                 } else {
                     format!("slop workspace remove {q}")
                 };
