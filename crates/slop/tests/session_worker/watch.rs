@@ -396,6 +396,17 @@ fn waiting_notes_and_manager_rearm_prevent_false_board_escalation() {
     assert!(!timer.folder.join("due.json").exists());
     let saved: Value = load(&stalls).unwrap();
     assert_eq!(saved["workers"][0]["stall"][3], 0, "{saved}");
+
+    // Corrupt or newer-format stalls.json must not make re-arming refuse.
+    write_file(&stalls, "{not-valid-json", 0o600);
+    assert_eq!(timer.arm("0"), json!({"watch":"armed","active":1}));
+    save(
+        &stalls,
+        &json!({"workers":[{"host":"local","workspace":timer.work,"session":SESSION,
+            "stall":[0,0,null,1,1,true,0,0,false,0,1,null,null,null,false,0,null,{"head":"","runs":{}},0,null,"future-field"]}]}),
+    )
+    .unwrap();
+    assert_eq!(timer.arm("0"), json!({"watch":"armed","active":1}));
     timer.stop();
 }
 

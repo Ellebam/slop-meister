@@ -598,21 +598,24 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
 
 fn clear_checked_stalls(directory: &Path, items: &[Member]) -> Result<(), String> {
     let stalls_path = directory.join("stalls.json");
-    let mut saved = load(&stalls_path)?;
+    // Re-arming must never fail on an unreadable, corrupt, or newer-format stalls.json.
+    let mut saved = load(&stalls_path).ok().flatten();
     let mut cleared = Vec::new();
     let mut changed = false;
     let t = now();
     if let Some(rows) = saved.as_mut().and_then(|v| v["workers"].as_array_mut()) {
         for item in items.iter().filter(|w| w.nudged == 0) {
-            let has_due = reminder::has_stall(directory, item)?;
+            let has_due = reminder::has_stall(directory, item).unwrap_or(false);
             if let Some(row) = rows.iter_mut().find(|r| item.matches(r)) {
-                let mut p: Progress = serde_json::from_value(row["stall"].clone())
-                    .map_err(|_| "invalid saved stall")?;
-                if p.has_stall_notice() || has_due {
-                    p.clear_stall(t);
-                    *row = p.record(item);
+                if let Ok(mut p) = serde_json::from_value::<Progress>(row["stall"].clone()) {
+                    if p.has_stall_notice() || has_due {
+                        p.clear_stall(t);
+                        *row = p.record(item);
+                        cleared.push(item.clone());
+                        changed = true;
+                    }
+                } else if has_due {
                     cleared.push(item.clone());
-                    changed = true;
                 }
             } else if has_due {
                 cleared.push(item.clone());
@@ -620,13 +623,13 @@ fn clear_checked_stalls(directory: &Path, items: &[Member]) -> Result<(), String
         }
     } else {
         for item in items.iter().filter(|w| w.nudged == 0) {
-            if reminder::has_stall(directory, item)? {
+            if reminder::has_stall(directory, item).unwrap_or(false) {
                 cleared.push(item.clone());
             }
         }
     }
     if changed && let Some(ref data) = saved {
-        save(&stalls_path, data)?;
+        let _ = save(&stalls_path, data);
     }
     reminder::clear_stall(directory, &cleared)
 }

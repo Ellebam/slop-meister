@@ -97,7 +97,9 @@ impl Progress {
     pub fn clear_stall(&mut self, t: u64) {
         self.notices = 0;
         self.last_notice = 0;
-        self.board = None;
+        if self.board.as_ref().is_none_or(|b| b["pending"] != true) {
+            self.board = None;
+        }
         self.cmd_pause = 0;
         self.cmd_cpu = None;
         self.restart = self.restart.max(t);

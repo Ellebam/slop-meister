@@ -1316,7 +1316,10 @@ fn done_turn_without_wait_wakes_manager_before_board_escalation() {
     assert_eq!(p.stall(&w, &r, 25 * MINUTE), Some("nudge"));
     p.sent("nudge", 25 * MINUTE);
     // If manager checks it live and clears the stall (re-arming with nudged=0), no escalation fires.
+    p.board = Some(json!({"pending": true, "question": {"title": "in-flight"}}));
     p.clear_stall(26 * MINUTE);
+    // An unconfirmed pending board receipt stays preserved so reconciliation never posts a duplicate.
+    assert_eq!(p.board.as_ref().unwrap()["pending"], true);
     w.nudged = 0;
     assert_eq!(p.stall(&w, &r, 45 * MINUTE), None);
     assert_eq!(p.stall(&w, &r, 46 * MINUTE), Some("nudge"));
