@@ -8,7 +8,7 @@ fn codex_requires_the_delivered_server_and_rejects_policy_overrides() {
     fs::create_dir(&root).unwrap();
     let exe = env::current_exe().unwrap();
     let server = format!(
-        r#"{{ command = {:?}, args = ["action", "jira-write", "--native"] }}"#,
+        r#"{{ command = {:?}, args = ["action", "jira-write", "--native"], env_vars = ["SLOPMEISTER_SESSION_WORKSPACE", "CODEX_THREAD_ID"] }}"#,
         exe
     );
     let pin = format!("mcp_servers.jira_write={server}");
@@ -25,6 +25,7 @@ fn codex_requires_the_delivered_server_and_rejects_policy_overrides() {
         "-capproval_policy=never",
         "-cprojects .a=1",
         "-cmcp_servers.jira_write.command=1",
+        "-cmcp_servers.jira_write.env_vars=[\"HOME\"]",
     ] {
         args.push(opt.into());
         assert_eq!(check(&args), Err(DENIED));
@@ -66,6 +67,23 @@ fn cancellation_stops_before_provider_access() {
     let args = ["--update-page", "1", "--body", "demo", "--if-version", "2"].map(String::from);
     let data = json!({"action":"confluence-write"});
     assert_eq!(profile::execute(&data, &args, &|| true), Err("CANCELLED"));
+}
+
+#[test]
+fn supervisor_action_accepts_optional_leading_json_flag() {
+    let ok = |a: &[&str]| supervisor_action(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert_eq!(
+        ok(&["slop", "action", "jira-read", "--backlog"]),
+        Ok("jira-read".into())
+    );
+    assert_eq!(
+        ok(&["slop", "--json", "action", "jira-read", "--backlog"]),
+        Ok("jira-read".into())
+    );
+    assert_eq!(ok(&["slop", "action", "op"]), Err(DENIED));
+    assert_eq!(ok(&["slop", "action", "--json", "jira-read"]), Err(DENIED));
+    assert_eq!(ok(&["slop", "--json", "jira-read"]), Err(DENIED));
+    assert_eq!(ok(&["slop", "action"]), Err(DENIED));
 }
 
 #[test]

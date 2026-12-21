@@ -105,9 +105,8 @@ fn program_in(tool: &str, dirs: &[std::path::PathBuf]) -> Option<std::path::Path
         .find(|file| executable(file))
 }
 
-fn sanitize_dir(dir: &std::path::Path) -> String {
-    dir.to_string_lossy()
-        .chars()
+pub(crate) fn sanitize(text: &str) -> String {
+    text.chars()
         .map(|c| match c {
             // Control characters drive the terminal, and these format characters reorder or hide text.
             '\u{61c}'
@@ -119,6 +118,10 @@ fn sanitize_dir(dir: &std::path::Path) -> String {
             _ => c.to_string(),
         })
         .collect()
+}
+
+fn sanitize_dir(dir: &std::path::Path) -> String {
+    sanitize(&dir.to_string_lossy())
 }
 
 fn format_dirs(dirs: &[std::path::PathBuf]) -> String {
