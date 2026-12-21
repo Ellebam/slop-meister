@@ -26,24 +26,45 @@ pub(super) fn peer() -> Result<i32> {
     Ok(pid)
 }
 pub(super) fn process(pid: i32) -> Result<(PathBuf, Vec<String>)> {
+    const MAX_ARGMAX: i32 = 16 * 1024 * 1024;
     let mut path = [0u8; 4096];
-    let mut buf = vec![0u8; 65536];
+    let n = unsafe { proc_pidpath(pid, path.as_mut_ptr(), path.len() as u32) };
+    if n <= 0 || n as usize >= path.len() {
+        return Err(DENIED);
+    }
+    // Size the KERN_PROCARGS2 buffer from CTL_KERN / KERN_ARGMAX instead of a fixed 64 KiB cap.
+    let mut argmax: i32 = 0;
+    let mut argmax_len = std::mem::size_of::<i32>();
+    let mut argmax_mib = [1, 8];
+    if unsafe {
+        sysctl(
+            argmax_mib.as_mut_ptr(),
+            2,
+            std::ptr::from_mut(&mut argmax).cast::<u8>(),
+            &mut argmax_len,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || argmax_len != std::mem::size_of::<i32>()
+        || !(4..=MAX_ARGMAX).contains(&argmax)
+    {
+        return Err(DENIED);
+    }
+    let mut buf = vec![0u8; argmax as usize];
     let mut len = buf.len();
     let mut mib = [1, 49, pid];
-    // KERN_PROCARGS2 begins with argc and the executable, then NUL-separated argv.
-    let n = unsafe { proc_pidpath(pid, path.as_mut_ptr(), path.len() as u32) };
-    if n <= 0
-        || n as usize >= path.len()
-        || unsafe {
-            sysctl(
-                mib.as_mut_ptr(),
-                3,
-                buf.as_mut_ptr(),
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            )
-        } != 0
+    // KERN_PROCARGS2 begins with argc and the executable, then NUL-separated argv and env.
+    if unsafe {
+        sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
         || len < 4
         || len > buf.len()
     {
