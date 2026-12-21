@@ -142,8 +142,8 @@ fn process_lookup_handles_large_environment_beyond_64kib() {
         }
     }
 
-    let mut cmd = std::process::Command::new("/bin/sh");
-    cmd.args(["-c", "printf ready; read dummy"])
+    let mut cmd = std::process::Command::new("/bin/cat");
+    cmd.arg("-u")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped());
     let pad = "x".repeat(4096);
@@ -151,7 +151,8 @@ fn process_lookup_handles_large_environment_beyond_64kib() {
         cmd.env(format!("SLOP_LARGE_ENV_{i}"), &pad);
     }
     let mut child = KillOnDrop(cmd.spawn().unwrap());
-    let mut ready = [0u8; 5];
+    child.0.stdin.as_mut().unwrap().write_all(b"ok").unwrap();
+    let mut ready = [0u8; 2];
     child
         .0
         .stdout
@@ -159,11 +160,11 @@ fn process_lookup_handles_large_environment_beyond_64kib() {
         .unwrap()
         .read_exact(&mut ready)
         .unwrap();
-    assert_eq!(&ready, b"ready");
+    assert_eq!(&ready, b"ok");
     let (bin, argv) = os::process(child.0.id() as i32).unwrap();
     assert_eq!(
         bin.canonicalize().unwrap(),
-        Path::new("/bin/sh").canonicalize().unwrap()
+        Path::new("/bin/cat").canonicalize().unwrap()
     );
-    assert_eq!(argv, vec!["/bin/sh", "-c", "printf ready; read dummy"]);
+    assert_eq!(argv, vec!["/bin/cat", "-u"]);
 }
