@@ -215,9 +215,12 @@ if (process.env.IN_GATE) assert.equal(process.umask(),0o077);
 fs.writeFileSync(process.env.HOME+'/ran','yes');
 require('node:assert').equal(fs.readFileSync('.env.local','utf8').match(/^SAMPLE_PORT=(\d+)$/m)[1], process.env.EXPECTED_PORT);
 if (process.env.CASE === 'fail') {
-    console.log('discard me'+'x'.repeat(5000)+'\nsuite failed');
+    console.log('API_TOKEN=synthetic-sensitive-value\nnot ok 40 - document\n  error: lost heading');
+    console.log('ok\n'.repeat(5000)+'suite failed');
     console.error('API_TOKEN=synthetic-sensitive-value');
     console.error('\x1b[31mfailed: widget\u202e');
+    console.error('task: Failed to run task "docs:check": task: Failed to run task "docs:test": exit status 1');
+    console.error('task: [check] echo Failed to run task "echoed"\ntask: Failed to run task "check": exit status 201');
     process.exit(9);
 }
 "#,
@@ -266,13 +269,15 @@ if (process.env.CASE === 'fail') {
     assert!(
         msg.contains(frozen["base"].as_str().unwrap()) && msg.contains(&t.env["EXPECTED_NODE"])
     );
+    assert!(msg.contains("Failed tasks: docs:test, check."), "{msg}");
     assert!(!msg.contains("widget") && !msg.contains("synthetic-sensitive-value"));
     let log = Path::new(msg.rsplit_once("Log: ").unwrap().1);
     assert!(!log.starts_with(ws) && log.starts_with(&t.home));
     assert_eq!(log.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     let output = text(log);
     assert!(output.contains("suite failed") && output.contains("failed: widget"));
-    assert!(!output.contains("discard me") && !output.contains(['\x1b', '\u{202e}']));
+    assert!(output.contains("not ok 40 - document\n  error: lost heading"));
+    assert!(!output.contains(['\x1b', '\u{202e}']));
     assert!(!output.contains("synthetic-sensitive-value") && output.contains("[REDACTED]"));
     assert!(!text(&record).contains("widget"));
     t.env.remove("CASE");
