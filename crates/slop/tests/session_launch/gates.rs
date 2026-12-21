@@ -2,7 +2,8 @@ use super::*;
 
 #[test]
 fn gate_isolates_node() {
-    let name = "slopmeister-node";
+    // Over 20 bytes, so the gate folder takes the short digest form.
+    let name = "slopmeister-node-long-task";
     let mut t = World::new(name);
     t.kickoff = "Mode: spine\n\nCheck the package.";
     t.env.insert("TEST_TOOL", "codex".into());
@@ -70,6 +71,20 @@ fs.writeFileSync(path.join(os.homedir(), 'observed'), JSON.stringify([
         .insert("NODE_PATH", path(&ws.join("node_modules")).into());
     t.ok(ws, &["candidate", "freeze"]);
     t.ok(ws, &["spine", "gate"]);
+    // Some project path checks accept only these characters under the gate folder.
+    let root = slop_spine::receipt::gate_root(&t.home, name).unwrap();
+    let folder = root.file_name().unwrap().to_str().unwrap();
+    assert!(
+        folder.starts_with(".slop-gate-.") && folder.len() <= 28,
+        "{folder}"
+    );
+    assert!(
+        folder
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-')),
+        "{folder}"
+    );
+    assert!(root.is_dir());
     let observed = read(t.home.join("observed"));
     assert_eq!(observed[0], "missing", "{observed}");
     assert_eq!(observed[1], "missing", "{observed}");
@@ -77,10 +92,9 @@ fs.writeFileSync(path.join(os.homedir(), 'observed'), JSON.stringify([
     assert_eq!(observed[3], observed[5]);
     for i in [3, 4] {
         let dir = Path::new(observed[i].as_str().unwrap());
-        assert!(dir.starts_with(t.home.join(format!(".slop-gate-{name}"))));
+        assert!(dir.starts_with(&root));
         assert!(!dir.starts_with(ws) && !dir.exists());
     }
-    let root = t.home.join(format!(".slop-gate-{name}"));
     let planted = root.join("node_modules/example-dep/index.js");
     put(&planted, "module.exports=3");
     t.error(ws, &["spine", "gate"], "unexpected entry in gate directory");
