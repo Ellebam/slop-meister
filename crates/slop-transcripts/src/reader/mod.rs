@@ -21,6 +21,8 @@ pub use sqlite::{agy_tree, codex_thread, opencode_session};
 mod tests;
 
 const RECORD: usize = 1024 * 1024;
+/// `measure` answers unknown when it skips a row, so it accepts larger rows than other readers.
+const LARGE: usize = 16 * RECORD;
 const PASS: usize = 8 * RECORD;
 const TAIL: usize = RECORD / 2;
 
@@ -155,6 +157,7 @@ fn scan(
     mut activity: Option<&mut activity::Facts>,
     mut details: Option<&mut Details>,
 ) -> Result<(Cursor, bool), Unavailable> {
+    let record = if details.is_some() { LARGE } else { RECORD };
     let mut state = Cursor::load(&file, cursor)?;
     let len = file.metadata().map_err(|_| Unavailable)?.len();
     file.seek(SeekFrom::Start(state.offset))
@@ -168,7 +171,7 @@ fn scan(
         line.clear();
         let size = reader
             .by_ref()
-            .take((RECORD + 1) as u64)
+            .take((record + 1) as u64)
             .read_until(b'\n', &mut line)
             .map_err(|_| Unavailable)?;
         if size == 0 {
@@ -177,7 +180,7 @@ fn scan(
         *budget -= size;
         let complete = line.ends_with(b"\n");
         let body = line.strip_suffix(b"\n").unwrap_or(&line);
-        if state.skipping || body.len() > RECORD {
+        if state.skipping || body.len() > record {
             state.skipping = !complete;
             if let Some(d) = details.as_mut() {
                 d.incomplete = true;
