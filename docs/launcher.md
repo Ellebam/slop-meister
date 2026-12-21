@@ -34,6 +34,12 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 `--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
 
+## Preview roles
+
+Before launch, run `slop spine resolve --plot <plot> --tool <tool> --json` with the intended `--kind` and `--set` options to preview profile selections. Read `roles` for the selections and `sources` for their origin. This works outside a worktree. Inside a session worktree, `slop spine explain` shows its saved settings.
+
+For the effective launch roles, including `--model`, `--tier` and short-term model overrides, add `--preflight` to the exact `slop launch` or `slop slot up` command. Both show the resolved `worker`, `support` and, when enabled, `end_reviewer` under `roles`. The top-level `worker` field still matches `roles.worker`.
+
 ## Rust test candidate
 
 Use a disposable home for the [Rust launch and Git checks](launcher-native.md#rust-test-candidate).
