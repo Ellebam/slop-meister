@@ -69,10 +69,60 @@ fn matches(input: &str, pattern: &str) -> bool {
         .is_match(input)
 }
 
+struct Opening {
+    reply: Option<String>,
+    post_tool_words: Vec<usize>,
+}
+
+impl Opening {
+    fn stats(&self, chosen: &str) -> String {
+        format!(
+            "post_tool_messages={} post_tool_words={:?} chosen_words={}",
+            self.post_tool_words.len(),
+            self.post_tool_words,
+            chosen.split_whitespace().count(),
+        )
+    }
+}
+
+fn select_opening(post_tool: Vec<String>, fallback_last: bool) -> Opening {
+    let post_tool_words = post_tool
+        .iter()
+        .map(|m| m.split_whitespace().count())
+        .collect();
+    let reply = post_tool
+        .iter()
+        .find(|m| has_opening_structure(m))
+        .or_else(|| fallback_last.then(|| post_tool.last()).flatten())
+        .cloned();
+    Opening {
+        reply,
+        post_tool_words,
+    }
+}
+
+fn has_opening_structure(text: &str) -> bool {
+    let labels = Regex::new(
+        r"(?im)^[ \t]*(?:[-*][ \t]+)?(?:#{1,6}[ \t]*)?(?:\*\*|__)?(Goal|Plan|New|Your[ \t]+call|Risk|Proof|Details)\b",
+    )
+    .unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for cap in labels.captures_iter(text) {
+        let label = cap[1]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        seen.insert(label);
+    }
+    seen.len() >= 3
+}
+
 // Tool items clear earlier progress text so only post-tool openings count.
-// Keep the first post-tool opening intact even if a trailing status follows it.
-fn codex_opening(events: &[u8]) -> Option<String> {
-    let mut opening = None;
+// Pick the first post-tool message with multi-section opening structure so a
+// short heading line before it or a trailing status after it cannot replace it.
+fn codex_opening_with_stats(events: &[u8]) -> Opening {
+    let mut post_tool: Vec<String> = Vec::new();
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).expect("invalid Codex JSON event");
         let kind = row["item"]["type"].as_str();
@@ -81,56 +131,118 @@ fn codex_opening(events: &[u8]) -> Option<String> {
             Some("item.started" | "item.completed")
         ) && kind.is_some_and(|k| !matches!(k, "agent_message" | "reasoning"))
         {
-            opening = None;
+            post_tool.clear();
             continue;
         }
-        if opening.is_none()
-            && row["type"] == "item.completed"
+        if row["type"] == "item.completed"
             && kind == Some("agent_message")
             && let Some(message) = row["item"]["text"].as_str()
-            && matches(
-                message,
-                r"^[ #*_-]*(Goal|Plan|Your call|Risk|Proof|Details)\b",
-            )
         {
-            opening = Some(message.to_owned());
+            post_tool.push(message.to_owned());
         }
     }
-    opening
+    select_opening(post_tool, false)
 }
 
-// result.response can join tool narration and the answer. Preserve every
-// fragment of the final response step, including any text before Goal.
-fn agy_opening(events: &[u8]) -> Option<String> {
+fn codex_opening(events: &[u8]) -> Option<String> {
+    codex_opening_with_stats(events).reply
+}
+
+// result.response can join tool narration and the answer. Collect completed
+// agent_response steps after the last tool step and pick the first with
+// multi-section opening structure, preserving any text before Goal inside it.
+fn agy_opening_with_stats(events: &[u8]) -> Option<Opening> {
     let mut index = None;
     let mut answer = String::new();
     let mut done = false;
+    let mut saw_step = false;
+    let mut post_tool: Vec<String> = Vec::new();
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).ok()?;
         if row["event"] == "result" {
             if row["result"]["status"] != "SUCCESS" {
                 return None;
             }
-            return if index.is_some() {
-                done.then_some(answer)
+            return if saw_step {
+                done.then(|| select_opening(post_tool, true))
             } else {
-                row["result"]["response"].as_str().map(str::to_owned)
+                row["result"]["response"]
+                    .as_str()
+                    .map(|s| select_opening(vec![s.to_owned()], true))
             };
         }
         let step = &row["step_update"];
-        if row["event"] == "step_update" && step["step_type"] == "agent_response" {
-            let current = step["step_index"].as_u64()?;
-            if index != Some(current) {
+        if row["event"] == "step_update" {
+            if step["step_type"] == "agent_response" {
+                saw_step = true;
+                let current = step["step_index"].as_u64()?;
+                if index != Some(current) {
+                    answer.clear();
+                    index = Some(current);
+                    done = false;
+                }
+                if let Some(delta) = step.get("text_delta") {
+                    answer.push_str(delta.as_str()?);
+                }
+                if step["state"] == "DONE" {
+                    done = true;
+                    post_tool.push(answer.clone());
+                }
+            } else {
+                post_tool.clear();
+                index = None;
                 answer.clear();
-                index = Some(current);
+                done = false;
             }
-            if let Some(delta) = step.get("text_delta") {
-                answer.push_str(delta.as_str()?);
-            }
-            done = step["state"] == "DONE";
         }
     }
     None
+}
+
+fn agy_opening(events: &[u8]) -> Option<String> {
+    agy_opening_with_stats(events).and_then(|o| o.reply)
+}
+
+// Accept Claude's single JSON result object or a multi-event stream, applying
+// the same post-tool multi-section opening selection rule.
+fn claude_opening_with_stats(events: &[u8]) -> Option<Opening> {
+    if let Ok(row) = serde_json::from_slice::<Value>(events)
+        && let Some(text) = row["result"].as_str()
+    {
+        return Some(select_opening(vec![text.to_owned()], true));
+    }
+    let mut post_tool: Vec<String> = Vec::new();
+    let mut fallback = None;
+    for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let row: Value = serde_json::from_slice(line).ok()?;
+        if row["type"] == "assistant"
+            && let Some(blocks) = row["message"]["content"].as_array()
+        {
+            if blocks.iter().any(|b| b["type"] == "tool_use") {
+                post_tool.clear();
+                continue;
+            }
+            let text = blocks
+                .iter()
+                .filter(|b| b["type"] == "text")
+                .filter_map(|b| b["text"].as_str())
+                .collect::<String>();
+            if !text.is_empty() {
+                post_tool.push(text);
+            }
+        } else if let Some(text) = row["result"].as_str() {
+            fallback = Some(text.to_owned());
+        }
+    }
+    if !post_tool.is_empty() {
+        Some(select_opening(post_tool, true))
+    } else {
+        fallback.map(|text| select_opening(vec![text], true))
+    }
+}
+
+fn claude_opening(events: &[u8]) -> Option<String> {
+    claude_opening_with_stats(events).and_then(|o| o.reply)
 }
 
 // Only fixed labels and counts may leave the test home, even on failure.
@@ -401,16 +513,19 @@ fn run(tool: &str) {
             out.stderr.len()
         );
     }
-    let reply = if tool == "claude" {
-        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
-        result["result"].as_str().unwrap().to_owned()
+    let extracted = if tool == "claude" {
+        claude_opening_with_stats(&out.stdout).expect("missing claude result")
     } else if tool == "agy" {
-        agy_opening(&out.stdout).expect("missing successful agy result")
+        agy_opening_with_stats(&out.stdout).expect("missing successful agy result")
     } else {
-        codex_opening(&out.stdout).unwrap_or_else(|| text(last))
+        codex_opening_with_stats(&out.stdout)
     };
-    eprintln!("{tool} {}", opening_shape(&reply));
-    check_opening(&t, &private, tool, &reply).unwrap();
+    let reply = extracted.reply.clone().unwrap_or_else(|| text(last));
+    let stats = extracted.stats(&reply);
+    eprintln!("{tool} {} {stats}", opening_shape(&reply));
+    if let Err(err) = check_opening(&t, &private, tool, &reply) {
+        panic!("{tool} opening check failed: {err} ({stats})");
+    }
 }
 
 fn outside_repo(dir: &Path) -> bool {
@@ -546,20 +661,72 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     }
     let incomplete = format!("{}\n{result}", step(3, "ACTIVE", "unfinished"));
     assert!(agy_opening(incomplete.as_bytes()).is_none());
+    let agy_short_before_opening = [
+        step(1, "DONE", "Reading notes.md"),
+        json!({"event":"step_update","step_update":{"step_type":"tool","step_index":2}}),
+        step(3, "DONE", "Plan: writing the opening now."),
+        step(4, "DONE", reply),
+        step(5, "DONE", "Waiting for your choice."),
+        json!({"event":"result","result":{"status":"SUCCESS","response":reply}}),
+    ]
+    .map(|row| row.to_string())
+    .join("\n");
+    let agy_extracted = agy_opening_with_stats(agy_short_before_opening.as_bytes()).unwrap();
+    assert_eq!(agy_extracted.reply.as_deref(), Some(reply));
+    assert_eq!(
+        agy_extracted.stats(reply),
+        format!(
+            "post_tool_messages=3 post_tool_words=[5, {}, 4] chosen_words={}",
+            reply.split_whitespace().count(),
+            reply.split_whitespace().count()
+        )
+    );
+    let claude_single = json!({"type":"result","result":reply}).to_string();
+    assert_eq!(
+        claude_opening(claude_single.as_bytes()).as_deref(),
+        Some(reply)
+    );
+    let claude_msg = |text: &str| json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}});
+    let claude_stream = [
+        claude_msg("**Goal** Checking files."),
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}),
+        claude_msg("Plan: writing the opening now."),
+        claude_msg(reply),
+        claude_msg("Waiting for your choice."),
+    ]
+    .map(|row| row.to_string())
+    .join("\n");
+    let claude_extracted = claude_opening_with_stats(claude_stream.as_bytes()).unwrap();
+    assert_eq!(claude_extracted.reply.as_deref(), Some(reply));
+    assert_eq!(
+        claude_extracted.stats(reply),
+        format!(
+            "post_tool_messages=3 post_tool_words=[5, {}, 4] chosen_words={}",
+            reply.split_whitespace().count(),
+            reply.split_whitespace().count()
+        )
+    );
     let opening = codex_opening(stream.as_bytes()).unwrap();
     assert_eq!(opening, reply);
     let tool_call =
         json!({"type":"item.completed","item":{"type":"command_execution","command":"ls"}});
     let with_pretool = format!(
-        "{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\n{}\n{}\n",
         event("**Goal** Checking the repository before writing notes."),
         tool_call,
+        event("Plan: writing the opening now."),
         event(reply),
         event("Waiting for your choice.")
     );
+    let codex_extracted = codex_opening_with_stats(with_pretool.as_bytes());
+    assert_eq!(codex_extracted.reply.as_deref(), Some(reply));
     assert_eq!(
-        codex_opening(with_pretool.as_bytes()).as_deref(),
-        Some(reply)
+        codex_extracted.stats(reply),
+        format!(
+            "post_tool_messages=3 post_tool_words=[5, {}, 4] chosen_words={}",
+            reply.split_whitespace().count(),
+            reply.split_whitespace().count()
+        )
     );
     let pretool_only = format!(
         "{}\n{}\n{}\n",
