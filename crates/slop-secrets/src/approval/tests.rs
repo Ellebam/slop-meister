@@ -191,10 +191,10 @@ fn late_record(
     }
 }
 
-/// Cancels on the second check, so a result without a retry is the only other outcome.
-fn cancel_retry() -> impl Fn() -> bool {
-    let checked = std::cell::Cell::new(false);
-    move || checked.replace(true)
+/// Allows this many checks, then cancels, so an extra retry fails instead of hanging.
+fn cancel_after(checks: usize) -> impl Fn() -> bool {
+    let seen = std::cell::Cell::new(0);
+    move || seen.replace(seen.get() + 1) >= checks
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn origin_wait_accepts_delayed_confirmation_and_confirmed_has_no_delay() {
         late_record(&home, &ws, &record),
         Duration::MAX,
         Duration::from_millis(20),
-        || false,
+        cancel_after(2),
     )
     .unwrap();
     assert_eq!(id.workspace, ws);
@@ -227,7 +227,7 @@ fn origin_wait_accepts_delayed_confirmation_and_confirmed_has_no_delay() {
         None,
         Duration::from_secs(2),
         Duration::from_millis(20),
-        cancel_retry(),
+        cancel_after(1),
     )
     .unwrap();
     assert_eq!(second, id);
@@ -257,7 +257,7 @@ fn origin_wait_native_record_wins_over_legacy_pending_during_wait() {
         late_record(&home, &ws, &confirmed),
         Duration::MAX,
         Duration::from_millis(20),
-        || false,
+        cancel_after(2),
     )
     .unwrap();
     assert_eq!(id.task, "demo-legacy");
@@ -269,7 +269,6 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
 
     // 1. Missing record waits bounded time and reports "no record".
     let wait = Duration::from_millis(120);
-    let checks = std::cell::Cell::new(0);
     let start = Instant::now();
     let err = origin::read_wait(
         &home,
@@ -277,8 +276,8 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         None,
         wait,
         Duration::from_millis(20),
-        // The limit allows about 7 checks. Cancel instead of hanging without it.
-        || checks.replace(checks.get() + 1) > 100,
+        // The limit allows about 7 checks.
+        cancel_after(100),
     )
     .unwrap_err();
     assert!(err.contains("no record"), "{err}");
@@ -305,14 +304,14 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
     .unwrap_err();
     assert!(err.contains("record not confirmed"), "{err}");
 
-    // 3. Cancellation stops the wait.
+    // 3. Cancellation during the wait stops it.
     let err = origin::read_wait(
         &home,
         Some(ws.as_os_str()),
         None,
         Duration::from_secs(5),
         Duration::from_millis(20),
-        || true,
+        cancel_after(1),
     )
     .unwrap_err();
     assert_eq!(err, "cancelled");
@@ -335,7 +334,7 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         None,
         Duration::from_secs(5),
         Duration::from_millis(20),
-        cancel_retry(),
+        cancel_after(1),
     )
     .unwrap_err();
     assert!(err.contains("record for another workspace"), "{err}");
@@ -356,7 +355,7 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         Some(std::ffi::OsStr::new("00000000-0000-4000-8000-000000000099")),
         Duration::from_secs(5),
         Duration::from_millis(20),
-        cancel_retry(),
+        cancel_after(1),
     )
     .unwrap_err();
     assert!(
@@ -380,7 +379,7 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         None,
         Duration::from_secs(5),
         Duration::from_millis(20),
-        cancel_retry(),
+        cancel_after(1),
     )
     .unwrap_err();
     assert!(
@@ -400,7 +399,7 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
             None,
             expect,
             (Duration::from_secs(5), Duration::from_millis(20)),
-            cancel_retry(),
+            cancel_after(1),
         )
         .unwrap_err();
         assert!(
