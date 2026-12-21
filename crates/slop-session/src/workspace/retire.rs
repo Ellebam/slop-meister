@@ -42,7 +42,7 @@ fn report() -> Result<String, String> {
     Ok(text)
 }
 
-fn calling(ws: &Path, handle: &str) -> Result<Value, String> {
+pub(crate) fn calling(ws: &Path, handle: &str) -> Result<Value, String> {
     let state = verify(ws)?;
     let name = state["task"].as_str().ok_or("missing task")?;
     let root = PathBuf::from(env::var_os("HOME").ok_or("missing home")?);

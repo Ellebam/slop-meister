@@ -290,7 +290,8 @@ fn detects_restarting_jobs_without_reading_log_contents() {
 #[test]
 fn linked_vault_history() {
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path();
+    let home_dir = tmp.path().canonicalize().unwrap();
+    let home = home_dir.as_path();
     let root = home.join("drive/notes");
     let link = home.join("vault");
     let alias = home.join(".config/slopmeister/host");

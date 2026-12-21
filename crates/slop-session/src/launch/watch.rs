@@ -1,8 +1,9 @@
 #[test]
 fn joining_preserves_peer_and_nudge_and_refuses_owner_change() {
-    let bot = tempfile::tempdir().unwrap();
-    let dir = bot.path().join(".slopmeister-tmp/worker-watch");
-    let owner = json!({"workspace":bot.path(),"run":"bot:sample","handle":"chat"});
+    let temp = tempfile::tempdir().unwrap();
+    let bot = temp.path().canonicalize().unwrap();
+    let dir = bot.join(".slopmeister-tmp/worker-watch");
+    let owner = json!({"workspace":bot,"run":"bot:sample","handle":"chat"});
     let mut member = json!({"host":"local","workspace":"/worker","session":"12345678-0000-0000-0000-000000000001","since":4,"nudged":3});
     join(&dir, &owner, &member).unwrap();
     let first = member.clone();

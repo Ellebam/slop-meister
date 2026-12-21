@@ -241,6 +241,38 @@ pub(crate) fn execute(
     )
 }
 
+fn recover_pending_delivery(ws: &Path, saved: &Value, r: &mut Value) -> Result<(), String> {
+    let handle = std::env::var("ORCA_TERMINAL_HANDLE")
+        .map_err(|_| "unverified occupant: caller not bound")?;
+    let worker = crate::workspace::calling(ws, &handle)
+        .map_err(|_| "unverified occupant: caller not bound")?;
+    let identity = crate::meter::identity::Identity::read(ws)
+        .map_err(|_| "unverified occupant: caller not bound")?;
+    if identity.tool != "agy" || saved["tool"] != "agy" {
+        return Err("unverified occupant: not an agy session".into());
+    }
+    let kickoff = Path::new(
+        r["kickoff"]
+            .as_str()
+            .ok_or("unverified occupant: missing kickoff")?,
+    );
+    let evidence = kickoff
+        .parent()
+        .ok_or("unverified occupant: missing kickoff")?
+        .join(format!("{}.{}.jsonl", identity.task, identity.tool));
+    let mut candidate = r.clone();
+    candidate["delivery"] = json!({
+        "tool": identity.tool,
+        "session": identity.session_id,
+        "evidence": evidence,
+        "pid": worker["pid"],
+        "pid_start": worker["signature"],
+    });
+    crate::clients::verify(&candidate)?;
+    r["delivery"] = candidate["delivery"].take();
+    Ok(())
+}
+
 pub(crate) fn lifecycle(
     action: &str,
     ws: &Path,
@@ -300,11 +332,23 @@ pub(crate) fn lifecycle(
     ) {
         return Err("inactive claim".into());
     }
+    if action == "close"
+        && r["phase"] == "pending"
+        && r["delivery"].is_null()
+        && !processes.is_empty()
+    {
+        recover_pending_delivery(ws, &saved, &mut r)?;
+    }
     if processes
         .iter()
         .any(|p| p["pid"] != r["delivery"]["pid"] || p["signature"] != r["delivery"]["pid_start"])
     {
-        return Err("unverified occupant".into());
+        return Err(if r["delivery"].is_null() {
+            "unverified occupant: missing delivery"
+        } else {
+            "unverified occupant: occupant mismatch"
+        }
+        .into());
     }
     if action == "reconcile" {
         if processes.is_empty() {

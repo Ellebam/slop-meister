@@ -243,9 +243,24 @@ fn has_context(cellar: &Path) -> bool {
         })
 }
 
-// The agy guard refuses every command when it cannot read its settings or evaluate one rule.
+// The agy guard refuses every command when it cannot read its settings or evaluate one rule,
+// and slop install refuses symlinked or non-directory settings folders.
 fn agy_settings(home: &Path) -> Option<String> {
     use slop_policy::hooks::{AGY_SETTINGS, agy_home_denies};
+    for rel in [".gemini", ".gemini/antigravity-cli", ".gemini/config"] {
+        match home.join(rel).symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Some(format!(
+                    "agy-settings: problem, ~/{rel} is not a real directory, slop install refuses it"
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Some(format!("agy-settings: problem, cannot inspect ~/{rel}"));
+            }
+        }
+    }
     home.join(AGY_SETTINGS).symlink_metadata().ok()?;
     Some(match agy_home_denies(home) {
         Ok(_) => "agy-settings: ok".into(),
@@ -372,4 +387,52 @@ fn agy_settings_row_names_a_rule_the_guard_cannot_evaluate() {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(agy_settings(home.path()).unwrap().ends_with(row), "{rule}");
     }
+}
+
+#[test]
+fn agy_settings_row_reports_symlinked_settings_folders_that_install_refuses() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let target = home.join("private-agy");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::create_dir_all(home.join(".gemini")).unwrap();
+    let linked = home.join(".gemini/antigravity-cli");
+    symlink(&target, &linked).unwrap();
+
+    // Reported even when settings.json is absent.
+    let missing = agy_settings(&home).unwrap();
+    assert!(
+        missing.starts_with("agy-settings: problem,")
+            && missing.contains(".gemini/antigravity-cli"),
+        "{missing}"
+    );
+
+    // Still reported when settings.json inside the linked folder is valid for the guard.
+    let file = target.join("settings.json");
+    std::fs::write(&file, r#"{"permissions":{"deny":["command(gh api)"]}}"#).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let valid_inside_link = agy_settings(&home).unwrap();
+    assert!(
+        valid_inside_link.starts_with("agy-settings: problem,")
+            && valid_inside_link.contains(".gemini/antigravity-cli"),
+        "{valid_inside_link}"
+    );
+
+    // Replace antigravity-cli with a real directory and symlink .gemini/config instead.
+    std::fs::remove_file(&linked).unwrap();
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::copy(&file, linked.join("settings.json")).unwrap();
+    std::fs::set_permissions(
+        linked.join("settings.json"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    assert_eq!(agy_settings(&home).as_deref(), Some("agy-settings: ok"));
+    symlink(&target, home.join(".gemini/config")).unwrap();
+    let config_link = agy_settings(&home).unwrap();
+    assert!(
+        config_link.starts_with("agy-settings: problem,") && config_link.contains(".gemini/config"),
+        "{config_link}"
+    );
 }

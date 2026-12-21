@@ -367,3 +367,136 @@ fn requested_neon_keeps_the_pinned_end_review() {
     assert_eq!(w.slop(END), pinned);
     assert!(!w.dir.join("reviews.json").exists());
 }
+
+#[test]
+fn diff_failure_names_cause_log_and_stage() {
+    use std::os::unix::fs::MetadataExt;
+    let w = World::new("[profile.default]\nsupport.tool='agy'\nend_reviewer.enabled=false");
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    script(
+        &w.home.join("bin/agy"),
+        r#"cat >/dev/null
+echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Completed simulator checks with outputTokens=42 and Bearer topsecret-999 at https://example.invalid/run"}}'"#,
+    );
+    let out = w.cmd(binary()).arg("--json").args(DIFF).output().unwrap();
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{reply}");
+    let err = reply["error"].as_str().unwrap();
+    let log_path = w.dir.join("review-failure-diff.json");
+    assert!(err.contains("invalid reviewer result"), "{err}");
+    assert!(err.contains("cause=non_json_verdict"), "{err}");
+    assert!(
+        err.contains(&log_path.display().to_string()),
+        "{err} missing {}",
+        log_path.display()
+    );
+    let meta = fs::symlink_metadata(&log_path).unwrap();
+    assert_eq!(meta.mode() & 0o777, 0o600);
+    let log: Value = state::load(&log_path).unwrap();
+    assert_eq!(log["mode"], "diff");
+    assert_eq!(log["tool"], "agy");
+    assert_eq!(log["cause"], "non_json_verdict");
+    assert!(log["duration_s"].as_u64().is_some(), "{log}");
+    let response = log["response"].as_str().unwrap();
+    assert!(response.contains("Completed simulator checks"), "{log}");
+    assert!(response.contains("outputTokens=42"), "{log}");
+    assert!(response.contains("https://example.invalid/run"), "{log}");
+    assert!(!response.contains("topsecret-999"), "{log}");
+    assert!(response.contains("[REDACTED]"), "{log}");
+    let stages: Vec<Value> = state::load(&w.dir.join("stages.json")).unwrap();
+    let failed = stages
+        .iter()
+        .find(|s| s["name"] == "support_review_failed")
+        .expect("missing support_review_failed stage");
+    assert!(failed["duration_s"].as_u64().is_some(), "{failed}");
+    let check = w.slop(&["deliver", "--check"]);
+    assert_eq!(check["review"], "not recorded");
+
+    // A second failure overwrites the single per-mode log without creating extra files.
+    script(
+        &w.home.join("bin/agy"),
+        r#"cat >/dev/null
+echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"{\"passed\":true"}}'"#,
+    );
+    w.fails(DIFF, "cause=malformed_json");
+    let logs: Vec<_> = fs::read_dir(&w.dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("review-failure-")
+        })
+        .collect();
+    assert_eq!(logs.len(), 1);
+    let second_log: Value = state::load(&log_path).unwrap();
+    assert_eq!(second_log["cause"], "malformed_json");
+
+    // A symlink at the failure log path is refused without overwriting its target.
+    let target = w.home.join("sentinel");
+    fs::write(&target, "untouched").unwrap();
+    fs::remove_file(&log_path).unwrap();
+    std::os::unix::fs::symlink(&target, &log_path).unwrap();
+    w.fails(DIFF, "log unavailable");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+    fs::remove_file(&log_path).unwrap();
+
+    // Pre-spawn refusal does not record a failed stage or overwrite the log.
+    let stage_count = state::load::<Vec<Value>>(&w.dir.join("stages.json"))
+        .unwrap()
+        .len();
+    let settings = w.home.join(".gemini/antigravity-cli/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"useG1Credits":true}"#).unwrap();
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+    w.fails(DIFF, "paid credits");
+    assert_eq!(
+        state::load::<Vec<Value>>(&w.dir.join("stages.json"))
+            .unwrap()
+            .len(),
+        stage_count
+    );
+    fs::remove_file(&settings).unwrap();
+
+    // Post-spawn subject change still records a failed stage and overwrites the log.
+    script(
+        &w.home.join("bin/agy"),
+        r#"cat >/dev/null
+echo dirty >> change
+echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"{\"passed\":true,\"score\":8}"}}'"#,
+    );
+    w.fails(DIFF, "cause=subject_changed");
+    let subject_log: Value = state::load(&log_path).unwrap();
+    assert_eq!(subject_log["cause"], "subject_changed");
+    assert_eq!(
+        state::load::<Vec<Value>>(&w.dir.join("stages.json"))
+            .unwrap()
+            .len(),
+        stage_count + 1
+    );
+
+    // Prose-wrapped fenced JSON succeeds and records support_review with duration_s.
+    script(
+        &w.home.join("bin/agy"),
+        r#"cat >/dev/null
+echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finished checks.\n```JSON\n{\"passed\":true,\"score\":9,\"scenarios\":[{\"id\":\"retry\",\"status\":\"pass\"}]}\n```"}}'"#,
+    );
+    let ok = w.slop(DIFF);
+    assert_eq!(ok["reviewer_passed"], true);
+    assert_eq!(ok["tests"], "passed");
+    let timing = w.slop(&["spine", "timing"]);
+    let rows = timing.as_array().unwrap();
+    assert!(
+        rows.iter().any(|r| r["stage"] == "support_review_failed"),
+        "{timing}"
+    );
+    assert!(
+        rows.iter().any(|r| r["stage"] == "support_review"),
+        "{timing}"
+    );
+}

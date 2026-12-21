@@ -1,21 +1,19 @@
 #[test]
 fn refuses_a_second_release_for_same_workspace_inode() {
-    let root = tempfile::tempdir().unwrap();
-    let ws = root.path().join("worker");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("worker");
     fs::create_dir(&ws).unwrap();
     let first = Digest::try_from("a".repeat(64)).unwrap();
-    publish(root.path(), &ws, &first).unwrap();
-    publish(root.path(), &ws, &first).unwrap();
+    publish(&root, &ws, &first).unwrap();
+    publish(&root, &ws, &first).unwrap();
     let other = Digest::try_from("b".repeat(64)).unwrap();
     assert!(
-        publish(root.path(), &ws, &other)
+        publish(&root, &ws, &other)
             .unwrap_err()
             .contains("different release")
     );
-    assert_eq!(
-        root.path().join("launch-refs").read_dir().unwrap().count(),
-        1
-    );
+    assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 1);
 }
 
 use crate::workspace::{absent, hash, home, pinned, private};
@@ -388,44 +386,40 @@ fn release(root: &Path, ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
 
 #[test]
 fn legacy_references_allow_launch_without_claiming_complete_inventory() {
-    let root = tempfile::tempdir().unwrap();
-    let ws = root.path().join("worker");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("worker");
     fs::create_dir(&ws).unwrap();
     let digest = Digest::try_from("b".repeat(64)).unwrap();
-    publish(root.path(), &ws, &digest).unwrap();
-    let index = root.path().join("launch-index.json");
+    publish(&root, &ws, &digest).unwrap();
+    let index = root.join("launch-index.json");
     fs::remove_file(&index).unwrap();
-    publish(root.path(), &ws, &digest).unwrap();
-    let next = root.path().join("second");
+    publish(&root, &ws, &digest).unwrap();
+    let next = root.join("second");
     fs::create_dir(&next).unwrap();
-    publish(root.path(), &next, &digest).unwrap();
+    publish(&root, &next, &digest).unwrap();
     let m = next.metadata().unwrap();
     fs::remove_dir(&next).unwrap();
-    release(root.path(), &next, m.dev(), m.ino()).unwrap();
+    release(&root, &next, m.dev(), m.ino()).unwrap();
     assert!(!index.exists());
-    assert_eq!(
-        root.path().join("launch-refs").read_dir().unwrap().count(),
-        1
-    );
+    assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 1);
 }
 
 #[test]
 fn deletion_requires_absence_and_exact_reference() {
-    let root = tempfile::tempdir().unwrap();
-    let ws = root.path().join("worker");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("worker");
     fs::create_dir(&ws).unwrap();
     let m = ws.metadata().unwrap();
     let first = Digest::try_from("b".repeat(64)).unwrap();
-    publish(root.path(), &ws, &first).unwrap();
-    assert!(release(root.path(), &ws, m.dev(), m.ino()).is_err());
+    publish(&root, &ws, &first).unwrap();
+    assert!(release(&root, &ws, m.dev(), m.ino()).is_err());
     fs::remove_dir(&ws).unwrap();
-    assert!(release(root.path(), &ws, m.dev(), m.ino() + 1).is_err());
-    release(root.path(), &ws, m.dev(), m.ino()).unwrap();
-    assert_eq!(
-        root.path().join("launch-refs").read_dir().unwrap().count(),
-        0
-    );
-    let snap: Value = state::load(&root.path().join("launch-index.json")).unwrap();
+    assert!(release(&root, &ws, m.dev(), m.ino() + 1).is_err());
+    release(&root, &ws, m.dev(), m.ino()).unwrap();
+    assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 0);
+    let snap: Value = state::load(&root.join("launch-index.json")).unwrap();
     assert_eq!(snap["refs"], json!({}));
 }
 
