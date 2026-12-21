@@ -395,3 +395,183 @@ fn model_override_preserves_explicit_profile_effort() {
     assert_eq!(resolved.roles["worker"].tier, "light");
     assert_eq!(resolved.roles["worker"].effort, "medium");
 }
+
+#[test]
+fn repin_validation_native_restore_and_model_selection() {
+    use slop_spine::profile::{Choice, Model, Profile, Resolved, Role};
+    use std::collections::BTreeMap as Map;
+    use time::OffsetDateTime;
+
+    let make_opts = |flags: &[(&str, &[&str])], native: &[&str]| Options {
+        repo: None,
+        plot: "slopmeister".into(),
+        name: "slopmeister-test".into(),
+        slot: false,
+        flags: flags
+            .iter()
+            .map(|(k, v)| ((*k).into(), v.iter().map(|s| (*s).into()).collect()))
+            .collect(),
+        native: native.iter().map(|s| (*s).into()).collect(),
+    };
+
+    // --repin requires --redispatch and refuses --resume.
+    assert_eq!(
+        make_opts(&[("repin", &[])], &[]).validate().unwrap_err(),
+        "--repin requires --redispatch"
+    );
+    assert!(
+        make_opts(
+            &[
+                ("redispatch", &[]),
+                ("repin", &[]),
+                ("tool", &["claude"]),
+                ("resume", &["00000000-0000-4000-8000-000000000001"]),
+            ],
+            &[]
+        )
+        .validate()
+        .is_err()
+    );
+
+    // Without --repin, redispatch refuses --kind and --tier light; with --repin both pass validation.
+    assert_eq!(
+        make_opts(&[("redispatch", &[]), ("kind", &["routine"])], &[])
+            .validate()
+            .unwrap_err(),
+        "redispatch only supports --tier default <reason>"
+    );
+    assert_eq!(
+        make_opts(
+            &[("redispatch", &[]), ("tier", &["light", "small fix"])],
+            &[]
+        )
+        .validate()
+        .unwrap_err(),
+        "redispatch only supports --tier default <reason>"
+    );
+    make_opts(
+        &[("redispatch", &[]), ("repin", &[]), ("kind", &["routine"])],
+        &[],
+    )
+    .validate()
+    .unwrap();
+    make_opts(
+        &[
+            ("redispatch", &[]),
+            ("repin", &[]),
+            ("tier", &["light", "small fix"]),
+        ],
+        &[],
+    )
+    .validate()
+    .unwrap();
+
+    // OpenCode refuses --tier and --kind even with --repin.
+    assert!(
+        make_opts(
+            &[
+                ("redispatch", &[]),
+                ("repin", &[]),
+                ("tool", &["opencode"]),
+                ("tier", &["default", "why"]),
+            ],
+            &[]
+        )
+        .validate()
+        .is_err()
+    );
+
+    // Switching tools with --repin drops saved native options from the previous tool.
+    let prior = json!({"tool": "codex", "native": ["--no-alt-screen"]});
+    let switch = make_opts(
+        &[("redispatch", &[]), ("repin", &[]), ("tool", &["claude"])],
+        &[],
+    );
+    let restored = recovery::restore(&switch, Some(&prior)).unwrap();
+    assert_eq!(restored.tool(), "claude");
+    assert!(restored.native.is_empty());
+
+    // Keeping the same tool with --repin preserves saved native options when none are passed.
+    let same = make_opts(&[("redispatch", &[]), ("repin", &[])], &[]);
+    let restored = recovery::restore(&same, Some(&prior)).unwrap();
+    assert_eq!(restored.tool(), "codex");
+    assert_eq!(restored.native, vec!["--no-alt-screen"]);
+
+    // On --repin, models::Overrides::select treats the worker as a fresh selection (respects --tier light and overrides).
+    let overrides = models::parse(
+        "[light.codex]\nmodel='override-light'\neffort='medium'\nuntil=2099-01-01T00:00:00Z",
+        "codex",
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .unwrap();
+    let opts = make_opts(
+        &[
+            ("redispatch", &[]),
+            ("repin", &[]),
+            ("tool", &["codex"]),
+            ("tier", &["light", "small fix"]),
+        ],
+        &[],
+    );
+    let mut resolved = Resolved {
+        plot: "slopmeister".into(),
+        profile: Profile {
+            security: "normal".into(),
+            stability: "normal".into(),
+            performance: "normal".into(),
+            speed: "normal".into(),
+            handoff: "none".into(),
+            worker: Role {
+                tier: Some("light".into()),
+                ..Role::default()
+            },
+            support: Role::default(),
+            end_reviewer: Role::default(),
+            legacy_review: None,
+        },
+        end_review: "independent".into(),
+        levers: Map::new(),
+        sources: Map::new(),
+        tier: Map::from([
+            (
+                "default".into(),
+                Map::from([(
+                    "codex".into(),
+                    Model {
+                        model: "gpt-6.2-sol".into(),
+                        effort: "high".into(),
+                    },
+                )]),
+            ),
+            (
+                "light".into(),
+                Map::from([(
+                    "codex".into(),
+                    Model {
+                        model: "gpt-6.1-terra".into(),
+                        effort: "high".into(),
+                    },
+                )]),
+            ),
+        ]),
+        cheapest: Map::new(),
+        gate: None,
+        mutation: None,
+        benchmark: None,
+        proposal_dropped: false,
+        roles: Map::from([(
+            "worker".into(),
+            Choice {
+                tool: "codex".into(),
+                model: "gpt-6.1-terra".into(),
+                effort: "high".into(),
+                tier: "light".into(),
+            },
+        )]),
+    };
+    let recorded = overrides.select(&opts, &mut resolved, false).unwrap();
+    assert!(recorded);
+    assert_eq!(resolved.roles["worker"].tier, "light");
+    assert_eq!(resolved.roles["worker"].model, "override-light");
+    assert_eq!(resolved.roles["worker"].effort, "medium");
+}

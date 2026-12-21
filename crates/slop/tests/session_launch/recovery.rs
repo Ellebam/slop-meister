@@ -440,117 +440,692 @@ fn managed_pending_recovery_keeps_owner_pin_and_one_terminal() {
 }
 
 #[test]
-fn workspace_remove_explains_detached_nested_and_removes_readonly() {
-    struct RestoreMode(PathBuf, u32);
-    impl Drop for RestoreMode {
-        fn drop(&mut self) {
-            if self.0.symlink_metadata().is_ok() {
-                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
-            }
+fn repin_changes_tool_profile_and_gate() {
+    let name = "slopmeister-repin";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let second = t.target("companion");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&[
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--repository",
+        path(&second),
+        "--",
+        "--no-alt-screen",
+    ]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let companion = ws.join(".slopmeister-repos/companion");
+    let note = ws.join(format!("{name}-NOTES.md"));
+    put(&note, "keep these notes across tool switch\n");
+    put(ws.join("work.txt"), "branch work\n");
+    t.git(ws, &["add", "work.txt"]);
+    t.git(ws, &["commit", "-qm", "work"]);
+    let head = t.git(ws, &["rev-parse", "HEAD"]);
+    let old_digest = read(t.config(ws).join("state.json"))["spine_digest"].clone();
+
+    // Update host spine.toml to add a custom gate for slopmeister.
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+
+    // Preflight with --repin previews old and new without mutating state or stopping live worker.
+    let pre = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--preflight",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(pre["ok"], true, "{pre}");
+    assert_eq!(pre["result"]["repin"]["changed"], true);
+    assert_eq!(pre["result"]["repin"]["old"]["worker"]["tool"], "codex");
+    assert_eq!(pre["result"]["repin"]["new"]["worker"]["tool"], "claude");
+    assert_eq!(pre["result"]["repin"]["new"]["worker"]["effort"], "max");
+    assert_eq!(pre["result"]["repin"]["new"]["support"]["tool"], "codex");
+    assert_eq!(
+        pre["result"]["repin"]["new"]["end_reviewer"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        pre["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["spine_digest"],
+        old_digest
+    );
+    assert!(t.state.join("live").exists());
+
+    // Actual --redispatch --repin switches to Claude with new model, effort, support, end_reviewer and gate.
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let repinned = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(repinned["ok"], true, "{repinned}");
+    assert_eq!(repinned["result"]["tool"], "claude");
+    assert_eq!(
+        repinned["result"]["repin"]["old"]["worker"]["tool"],
+        "codex"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["worker"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["worker"]["effort"],
+        "max"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["support"]["tool"],
+        "codex"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["end_reviewer"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+
+    // Branch, notes, state.json, companion state, and slop spine explain reflect the re-pin.
+    assert_eq!(t.git(ws, &["branch", "--show-current"]), name);
+    assert_eq!(t.git(ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(text(&note), "keep these notes across tool switch\n");
+
+    let primary_state = read(t.config(ws).join("state.json"));
+    let new_digest = primary_state["spine_digest"].clone();
+    assert_ne!(new_digest, old_digest);
+    assert_eq!(primary_state["tool"], "claude");
+    assert!(primary_state.get("worker").is_none());
+    assert_eq!(primary_state["native"], json!([]));
+    assert_eq!(primary_state["repins"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        primary_state["repins"][0]["old"]["spine_digest"],
+        old_digest
+    );
+    assert_eq!(
+        primary_state["repins"][0]["new"]["spine_digest"],
+        new_digest
+    );
+
+    let comp_state = read(t.config(&companion).join("state.json"));
+    assert_eq!(comp_state["spine_digest"], new_digest);
+    assert_eq!(comp_state["tool"], "claude");
+    assert_eq!(comp_state["native"], json!([]));
+    assert!(comp_state.get("worker").is_none());
+    assert_eq!(comp_state["repins"].as_array().unwrap().len(), 1);
+
+    for member in [ws, &companion] {
+        t.ok(
+            &t.home,
+            &["workspace", "check", "--verify-only", path(member)],
+        );
+    }
+
+    let explained = t.ok(ws, &["spine", "explain"]);
+    assert_eq!(explained["roles"]["worker"]["tool"], "claude");
+    assert_eq!(explained["roles"]["worker"]["effort"], "max");
+    assert_eq!(explained["roles"]["support"]["tool"], "codex");
+    assert_eq!(explained["roles"]["end_reviewer"]["tool"], "claude");
+    assert_eq!(explained["gate"]["command"], json!(["/usr/bin/true"]));
+    assert_eq!(explained["repins"].as_array().unwrap().len(), 1);
+
+    // A later plain --redispatch (without --repin) keeps the newly pinned Claude profile.
+    let plain = t.launch(&["--redispatch"]);
+    assert_eq!(plain["ok"], true, "{plain}");
+    assert_eq!(plain["result"]["tool"], "claude");
+    assert!(plain["result"].get("repin").is_none());
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["repins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A no-op --repin does not append a duplicate history entry.
+    let noop = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(noop["ok"], true, "{noop}");
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["repins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn repin_refuses_without_flag_and_invalid_profile() {
+    let name = "slopmeister-refuse";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+
+    // Flag help explicitly states that --repin is operator-ordered.
+    let help = t
+        .cmd(&t.home, SLOP)
+        .args(["launch", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success(), "{help:?}");
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help_text.contains("--repin") && help_text.contains("Operator-ordered"),
+        "{help_text}"
+    );
+
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let note = ws.join(format!("{name}-NOTES.md"));
+    put(&note, "untouched notes\n");
+    let state_path = t.config(ws).join("state.json");
+    let lock_path = t.config(ws).join("spine.lock.toml");
+    let initial_state = text(&state_path);
+    let initial_lock = text(&lock_path);
+
+    // Without --repin, every profile or worker change is refused before anything changes.
+    for (args, expected) in [
+        (
+            &["--redispatch", "--tool", "claude"][..],
+            "pinned worker mismatch",
+        ),
+        (
+            &["--redispatch", "--model", "gpt-6.2-astra"][..],
+            "pinned worker mismatch",
+        ),
+        (
+            &["--redispatch", "--profile", "default"][..],
+            "cannot change the pinned spine profile",
+        ),
+        (
+            &["--redispatch", "--set", "support.tool=claude"][..],
+            "cannot change the pinned spine profile",
+        ),
+        (
+            &["--redispatch", "--kind", "routine"][..],
+            "redispatch only supports --tier default <reason>",
+        ),
+        (
+            &["--redispatch", "--tier", "light", "small"][..],
+            "redispatch only supports --tier default <reason>",
+        ),
+        (
+            &["--redispatch", "--", "-c", "model_reasoning_effort=\"low\""][..],
+            "pinned worker mismatch",
+        ),
+    ] {
+        let reply = t.launch(args);
+        assert!(
+            reply["ok"] == false
+                && reply["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains(expected)),
+            "{args:?} => {reply}"
+        );
+    }
+
+    // With --repin, invalid new profiles/tools/gates are refused before anything changes.
+    for (args, expected) in [
+        (
+            &["--redispatch", "--repin", "--profile", "nonexistent"][..],
+            "unknown profile",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "security=bogus"][..],
+            "invalid security level",
+        ),
+        (
+            &[
+                "--redispatch",
+                "--repin",
+                "--set",
+                "end_reviewer.effort=low",
+            ][..],
+            "strong model",
+        ),
+        (
+            &[
+                "--redispatch",
+                "--repin",
+                "--tool",
+                "codex",
+                "--set",
+                "worker.tool=claude",
+            ][..],
+            "profile and client disagree",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "stability=high"][..],
+            "Missing mutation gate",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "support.tool=bogus"][..],
+            "unavailable",
+        ),
+    ] {
+        let reply = t.launch(args);
+        assert!(
+            reply["ok"] == false
+                && reply["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains(expected)),
+            "{args:?} => {reply}"
+        );
+    }
+
+    // OpenCode refuses malformed model names and missing provider references before anything changes.
+    executable(t.tools.join("opencode"), "#!/bin/sh\nexit 0\n");
+    let bad_oc_model = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "no-provider-slash",
+    ]);
+    assert!(
+        bad_oc_model["ok"] == false
+            && bad_oc_model["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("OpenCode needs provider/model")),
+        "{bad_oc_model}"
+    );
+    let oc_cfg = t.home.join(".config/opencode/opencode.json");
+    put(&oc_cfg, r#"{"apiKey":"{env:MISSING_OPENCODE_KEY}"}"#);
+    let missing_oc_ref = t.launch(&["--redispatch", "--repin", "--tool", "opencode"]);
+    assert!(
+        missing_oc_ref["ok"] == false
+            && missing_oc_ref["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("missing or unsafe OpenCode reference file")),
+        "{missing_oc_ref}"
+    );
+    fs::remove_file(&oc_cfg).unwrap();
+
+    // Paused target tool in models.toml refuses before anything changes.
+    let models = t.home.join(".config/slopmeister/models.toml");
+    put(
+        &models,
+        "[pause.claude]\nreason='quota'\nuntil=2099-01-01T00:00:00Z\n",
+    );
+    let paused = t.launch(&["--redispatch", "--repin", "--tool", "claude"]);
+    assert!(
+        paused["ok"] == false
+            && paused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("claude is paused")),
+        "{paused}"
+    );
+    fs::remove_file(&models).unwrap();
+
+    // Foreign agy config refuses before anything changes.
+    executable(t.tools.join("agy"), "#!/bin/sh\nexit 0\n");
+    put(ws.join("GEMINI.md"), "foreign\n");
+    let foreign = t.launch(&["--redispatch", "--repin", "--tool", "agy"]);
+    assert!(
+        foreign["ok"] == false
+            && foreign["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("foreign agy")),
+        "{foreign}"
+    );
+    fs::remove_file(ws.join("GEMINI.md")).unwrap();
+
+    // Release mismatch refuses --repin without --upgrade, and succeeds with --upgrade.
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next_release = release(
+        &t.home,
+        b"#!/bin/sh\n# next-for-repin\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let mismatch = t.launch(&["--redispatch", "--repin", "--tool", "claude"]);
+    assert!(
+        mismatch["ok"] == false
+            && mismatch["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("--repin requires --upgrade")),
+        "{mismatch}"
+    );
+
+    // Every refusal left live worker, state.json, spine.lock.toml, and notes completely untouched.
+    assert!(t.state.join("live").exists());
+    assert_eq!(text(&state_path), initial_state);
+    assert_eq!(text(&lock_path), initial_lock);
+    assert_eq!(text(&note), "untouched notes\n");
+
+    // Weekly and proof role limits refuse disallowed tool/re-pin changes.
+    let mut weekly_state = read(&state_path);
+    weekly_state["weekly_update"] = json!(true);
+    put(&state_path, weekly_state.to_string());
+    let weekly_refused = t.launch(&["--redispatch", "--repin", "--upgrade", "--tool", "codex"]);
+    assert!(
+        weekly_refused["ok"] == false
+            && weekly_refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("weekly roles require Claude")),
+        "{weekly_refused}"
+    );
+
+    let mut proof_state = read(&state_path);
+    proof_state["weekly_update"] = json!(false);
+    proof_state["run"] = json!("proof");
+    put(&state_path, proof_state.to_string());
+    let proof_refused = t.launch(&["--redispatch", "--repin", "--upgrade", "--tool", "claude"]);
+    assert!(
+        proof_refused["ok"] == false
+            && proof_refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("cannot re-pin proof or dispatcher session")),
+        "{proof_refused}"
+    );
+
+    // Restore original state and verify --repin --upgrade succeeds across release bump.
+    put(&state_path, &initial_state);
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let upgraded = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--upgrade",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
+    assert_eq!(read(&state_path)["release"], next_release);
+    assert_eq!(read(&state_path)["tool"], "claude");
+}
+
+#[test]
+fn repin_picks_up_gate_set_later() {
+    let name = "nogate-worker";
+    let mut t = World::new(name);
+    t.ws = t.repo.join(".worktrees").join(name);
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let config = t.home.join(".config/slop");
+    put(
+        config.join("overlay/plots/nogate/plot.toml"),
+        PLOT.replace("shipping = \"allow\"", "shipping = \"deny\""),
+    );
+    for file in Path::new(ROOT)
+        .join("assets/plots/slopmeister")
+        .read_dir()
+        .unwrap()
+    {
+        let file = file.unwrap();
+        if file.file_name() != "plot.toml" {
+            put(
+                config.join("overlay/plots/nogate").join(file.file_name()),
+                text(file.path()),
+            );
         }
     }
 
-    let name = "slopmeister-remove-cases";
-    let t = World::new(name);
-    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
-    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
-    fs::remove_file(t.state.join("live")).unwrap();
+    let launch = |args: &[&str]| {
+        t.reply(
+            &t.home,
+            &[
+                &[
+                    "launch",
+                    path(&t.repo),
+                    "nogate",
+                    name,
+                    "--confirm-timeout",
+                    "3",
+                ][..],
+                args,
+            ]
+            .concat(),
+        )
+    };
 
-    let remove = ["workspace", "remove", path(&t.ws)];
-    let meta = t.repo.join(".git/worktrees").join(name);
-    assert!(meta.exists());
+    // Launch without a gate configured for `nogate`.
+    let first = launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(first["ok"], true, "{first}");
+    let ws = &t.ws;
+    assert!(t.ok(ws, &["spine", "explain"])["gate"].is_null());
 
-    // Case 1a: detached HEAD explains the expected branch and switch command without losing metadata.
-    t.git(&t.ws, &["checkout", "--quiet", "--detach", "HEAD"]);
-    let detached = t.error(&t.home, &remove, "detached");
-    let err = detached["error"].as_str().unwrap();
-    assert!(!err.contains("git failed (128)"), "{detached}");
-    assert!(
-        err.contains(name) && err.contains(&format!("switch {name}")),
-        "{detached}"
+    // Add a gate for `nogate` in host spine.toml later.
+    put(
+        config.join("spine.toml"),
+        "[plot.nogate.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
     );
-    assert!(t.ws.exists() && meta.exists());
 
-    // Case 1b: another checked-out branch also explains how to switch back.
-    t.git(&t.ws, &["checkout", "--quiet", "-b", "other-branch"]);
-    let wrong = t.error(&t.home, &remove, "other-branch");
-    let err = wrong["error"].as_str().unwrap();
-    assert!(
-        err.contains(name) && err.contains(&format!("switch {name}")),
-        "{wrong}"
+    // Plain --redispatch keeps the original gate-less pin.
+    let plain = launch(&["--redispatch"]);
+    assert_eq!(plain["ok"], true, "{plain}");
+    assert!(t.ok(ws, &["spine", "explain"])["gate"].is_null());
+
+    // --redispatch --repin picks up the gate set later and records old -> new.
+    let repinned = launch(&["--redispatch", "--repin"]);
+    assert_eq!(repinned["ok"], true, "{repinned}");
+    assert!(repinned["result"]["repin"]["old"]["gate"].is_null());
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
     );
-    assert!(t.ws.exists() && meta.exists());
-    t.git(&t.ws, &["checkout", "--quiet", name]);
+    let explained = t.ok(ws, &["spine", "explain"]);
+    assert_eq!(explained["gate"]["command"], json!(["/usr/bin/true"]));
+    assert_eq!(explained["repins"].as_array().unwrap().len(), 1);
+    assert!(explained["repins"][0]["old"]["gate"].is_null());
+    assert_eq!(
+        explained["repins"][0]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
 
-    // Case 2: nested checkout refusal names the nested path (even with --force) and leaves both intact.
-    let nested = t.ws.join("nested-sub");
-    fs::create_dir_all(&nested).unwrap();
-    t.git(&nested, &["init", "-q"]);
-    let force_remove = ["workspace", "remove", path(&t.ws), "--force"];
-    let nested_err = t.error(
+    // The newly picked-up gate actually runs via `slop spine gate`.
+    t.ok(ws, &["candidate", "freeze"]);
+    t.ok(ws, &["spine", "gate"]);
+
+    // Also prove a shipping-allowed workspace pinned without a gate refuses plain redispatch
+    // and picks up the configured gate with --repin.
+    let ship_name = "slopmeister-nogate";
+    let mut s = World::new(ship_name);
+    s.env.insert("TEST_TOOL", "codex".into());
+    s.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let created = s.launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(created["ok"], true, "{created}");
+    let dir = s.config(&s.ws);
+    let lock_path = dir.join("spine.lock.toml");
+    let state_path = dir.join("state.json");
+    let mut locked: toml::Table = toml::from_str(&text(&lock_path)).unwrap();
+    locked.remove("gate");
+    let stripped = toml::to_string(&locked).unwrap();
+    put(&lock_path, &stripped);
+    let mut st = read(&state_path);
+    st["spine_digest"] = json!(sha256(&stripped));
+    put(&state_path, st.to_string());
+
+    let plain_ship = s.launch(&["--redispatch"]);
+    assert!(
+        plain_ship["ok"] == false
+            && plain_ship["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Missing standard gate")),
+        "{plain_ship}"
+    );
+    put(
+        s.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+    let repin_ship = s.launch(&["--redispatch", "--repin"]);
+    assert_eq!(repin_ship["ok"], true, "{repin_ship}");
+    assert!(repin_ship["result"]["repin"]["old"]["gate"].is_null());
+    assert_eq!(
+        repin_ship["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+}
+
+#[test]
+fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
+    let name = "slopmeister-edge";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let second = t.target("companion");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&[
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--repository",
+        path(&second),
+    ]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let companion = ws.join(".slopmeister-repos/companion");
+
+    // 1. A busy companion spine.guard must refuse --repin BEFORE stopping the live worker.
+    let guard =
+        slop_core::api::lock::Lock::acquire(&t.config(&companion).join("spine.guard")).unwrap();
+    let busy = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert!(
+        busy["ok"] == false
+            && busy["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("workspace busy")),
+        "{busy}"
+    );
+    assert!(t.state.join("live").exists());
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "codex");
+    drop(guard);
+
+    // 2. Switch Codex -> Claude, upgrade under Claude, then switch back Claude -> Codex.
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let to_claude = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert_eq!(to_claude["ok"], true, "{to_claude}");
+
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next_release = release(
         &t.home,
-        &force_remove,
-        "nested checkout must be removed separately",
+        b"#!/bin/sh\n# upgraded-under-claude\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
     );
-    assert!(
-        nested_err["error"]
-            .as_str()
-            .unwrap()
-            .contains(path(&nested)),
-        "{nested_err}"
-    );
-    assert!(nested.join(".git").exists() && meta.exists());
-    fs::remove_dir_all(&nested).unwrap();
-
-    // Case 3: locked worktree refuses before mutating permissions and names worktree unlock.
-    t.git(&t.repo, &["worktree", "lock", path(&t.ws)]);
-    let locked = t.error(&t.home, &remove, "worktree unlock");
-    assert!(
-        locked["error"].as_str().unwrap().contains(path(&t.ws)),
-        "{locked}"
-    );
-    assert!(t.ws.exists() && meta.exists());
-    t.git(&t.repo, &["worktree", "unlock", path(&t.ws)]);
-
-    // Case 4: read-only unsaved user file is still protected before any chmod or deletion.
-    let unsaved_dir = t.ws.join("user-ro");
-    let unsaved_file = unsaved_dir.join("notes.txt");
-    put(&unsaved_file, "keep me");
-    fs::set_permissions(&unsaved_file, fs::Permissions::from_mode(0o444)).unwrap();
-    fs::set_permissions(&unsaved_dir, fs::Permissions::from_mode(0o555)).unwrap();
-    let restore_unsaved = RestoreMode(unsaved_dir.clone(), 0o700);
-    t.error(&t.home, &remove, "workspace contains unsaved work");
+    let upgraded_claude = t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(upgraded_claude["ok"], true, "{upgraded_claude}");
     assert_eq!(
-        unsaved_dir.symlink_metadata().unwrap().mode() & 0o777,
-        0o555
+        read(t.config(ws).join("state.json"))["release"],
+        next_release
     );
-    assert!(unsaved_file.exists() && meta.exists());
-    drop(restore_unsaved);
-    fs::remove_dir_all(&unsaved_dir).unwrap();
 
-    // Case 5: read-only delivered dir/file removes cleanly without leaving metadata-less directory,
-    // and never follows symlinks to outside read-only directories.
-    let outside = t.root.join("outside-ro");
-    fs::create_dir_all(&outside).unwrap();
-    fs::set_permissions(&outside, fs::Permissions::from_mode(0o555)).unwrap();
-    let _restore_outside = RestoreMode(outside.clone(), 0o700);
-    let ro = t.ws.join(".claude/.cc-writes/ro");
-    let delivered = ro.join("delivered");
-    put(&delivered, "x");
-    fs::set_permissions(&delivered, fs::Permissions::from_mode(0o444)).unwrap();
-    symlink(&outside, t.ws.join(".slopmeister-tmp/outside-link")).unwrap();
-    fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
-    let _restore_ro = RestoreMode(ro, 0o700);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let back_to_codex = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+    ]);
+    assert_eq!(back_to_codex["ok"], true, "{back_to_codex}");
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "codex");
 
-    let removed = t.ok(&t.home, &remove);
-    assert_eq!(removed["removed"], true, "{removed}");
-    assert!(!t.ws.exists(), "worktree directory remained");
-    assert!(!meta.exists(), "worktree git metadata remained");
-    assert_eq!(
-        outside.symlink_metadata().unwrap().mode() & 0o777,
-        0o555,
-        "symlink target permissions were mutated"
+    // 3. Switching to OpenCode when a stale .tier file exists must not reject confirmation.
+    let oc_bin = t.tools.join("opencode");
+    executable(
+        &oc_bin,
+        r#"#!/bin/sh
+if [ "$1" = "session" ] && [ "$2" = "list" ]; then
+    printf '[{"id":"00000000-0000-4000-8000-000000000002","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
+    exit 0
+fi
+if [ "$1" = "export" ] && [ "$2" = "00000000-0000-4000-8000-000000000002" ]; then
+    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","directory":"%s"},"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"Mode: freeform\\n\\nCheck it."}]},{"info":{"role":"assistant","providerID":"p","modelID":"m"}}]}\n' "$TEST_WS"
+    exit 0
+fi
+exit 0
+"#,
     );
+    put(
+        t.state.join(format!("{name}.tier")),
+        r#"{"tier":"light","kind":"routine","reason":"","model":"gpt-6.1-terra","branches":["slopmeister-edge"]}"#,
+    );
+    t.env.insert("TEST_TOOL", "opencode".into());
+    let to_oc = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "p/m",
+    ]);
+    assert_eq!(to_oc["ok"], true, "{to_oc}");
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "opencode");
+
+    // 4. Ordinary OpenCode --redispatch (without --repin) keeps working even if a companion has opencode.json.
+    put(companion.join("opencode.json"), "{}");
+    let plain_oc = t.launch(&["--redispatch"]);
+    assert_eq!(plain_oc["ok"], true, "{plain_oc}");
 }
 
 #[test]
@@ -895,4 +1470,118 @@ fn busy_owner_roster_retries_before_refusal() {
         "{refused}"
     );
     assert!(!t.ws.exists());
+}
+
+#[test]
+fn workspace_remove_explains_detached_nested_and_removes_readonly() {
+    struct RestoreMode(PathBuf, u32);
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            if self.0.symlink_metadata().is_ok() {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
+            }
+        }
+    }
+
+    let name = "slopmeister-remove-cases";
+    let t = World::new(name);
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    fs::remove_file(t.state.join("live")).unwrap();
+
+    let remove = ["workspace", "remove", path(&t.ws)];
+    let meta = t.repo.join(".git/worktrees").join(name);
+    assert!(meta.exists());
+
+    // Case 1a: detached HEAD explains the expected branch and switch command without losing metadata.
+    t.git(&t.ws, &["checkout", "--quiet", "--detach", "HEAD"]);
+    let detached = t.error(&t.home, &remove, "detached");
+    let err = detached["error"].as_str().unwrap();
+    assert!(!err.contains("git failed (128)"), "{detached}");
+    assert!(
+        err.contains(name) && err.contains(&format!("switch {name}")),
+        "{detached}"
+    );
+    assert!(t.ws.exists() && meta.exists());
+
+    // Case 1b: another checked-out branch also explains how to switch back.
+    t.git(&t.ws, &["checkout", "--quiet", "-b", "other-branch"]);
+    let wrong = t.error(&t.home, &remove, "other-branch");
+    let err = wrong["error"].as_str().unwrap();
+    assert!(
+        err.contains(name) && err.contains(&format!("switch {name}")),
+        "{wrong}"
+    );
+    assert!(t.ws.exists() && meta.exists());
+    t.git(&t.ws, &["checkout", "--quiet", name]);
+
+    // Case 2: nested checkout refusal names the nested path (even with --force) and leaves both intact.
+    let nested = t.ws.join("nested-sub");
+    fs::create_dir_all(&nested).unwrap();
+    t.git(&nested, &["init", "-q"]);
+    let force_remove = ["workspace", "remove", path(&t.ws), "--force"];
+    let nested_err = t.error(
+        &t.home,
+        &force_remove,
+        "nested checkout must be removed separately",
+    );
+    assert!(
+        nested_err["error"]
+            .as_str()
+            .unwrap()
+            .contains(path(&nested)),
+        "{nested_err}"
+    );
+    assert!(nested.join(".git").exists() && meta.exists());
+    fs::remove_dir_all(&nested).unwrap();
+
+    // Case 3: locked worktree refuses before mutating permissions and names worktree unlock.
+    t.git(&t.repo, &["worktree", "lock", path(&t.ws)]);
+    let locked = t.error(&t.home, &remove, "worktree unlock");
+    assert!(
+        locked["error"].as_str().unwrap().contains(path(&t.ws)),
+        "{locked}"
+    );
+    assert!(t.ws.exists() && meta.exists());
+    t.git(&t.repo, &["worktree", "unlock", path(&t.ws)]);
+
+    // Case 4: read-only unsaved user file is still protected before any chmod or deletion.
+    let unsaved_dir = t.ws.join("user-ro");
+    let unsaved_file = unsaved_dir.join("notes.txt");
+    put(&unsaved_file, "keep me");
+    fs::set_permissions(&unsaved_file, fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&unsaved_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let restore_unsaved = RestoreMode(unsaved_dir.clone(), 0o700);
+    t.error(&t.home, &remove, "workspace contains unsaved work");
+    assert_eq!(
+        unsaved_dir.symlink_metadata().unwrap().mode() & 0o777,
+        0o555
+    );
+    assert!(unsaved_file.exists() && meta.exists());
+    drop(restore_unsaved);
+    fs::remove_dir_all(&unsaved_dir).unwrap();
+
+    // Case 5: read-only delivered dir/file removes cleanly without leaving metadata-less directory,
+    // and never follows symlinks to outside read-only directories.
+    let outside = t.root.join("outside-ro");
+    fs::create_dir_all(&outside).unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o555)).unwrap();
+    let _restore_outside = RestoreMode(outside.clone(), 0o700);
+    let ro = t.ws.join(".claude/.cc-writes/ro");
+    let delivered = ro.join("delivered");
+    put(&delivered, "x");
+    fs::set_permissions(&delivered, fs::Permissions::from_mode(0o444)).unwrap();
+    symlink(&outside, t.ws.join(".slopmeister-tmp/outside-link")).unwrap();
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+    let _restore_ro = RestoreMode(ro, 0o700);
+
+    let removed = t.ok(&t.home, &remove);
+    assert_eq!(removed["removed"], true, "{removed}");
+    assert!(!t.ws.exists(), "worktree directory remained");
+    assert!(!meta.exists(), "worktree git metadata remained");
+    assert_eq!(
+        outside.symlink_metadata().unwrap().mode() & 0o777,
+        0o555,
+        "symlink target permissions were mutated"
+    );
 }

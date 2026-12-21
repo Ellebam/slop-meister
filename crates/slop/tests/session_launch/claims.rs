@@ -127,6 +127,103 @@ fn managed_claim_and_release_follow_confirmed_delivery() {
     }
 }
 
+#[test]
+fn repin_preserves_issue_claim_across_tool_switch() {
+    let name = "slopmeister-claim-repin";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let (bot, _guard) = manager(&mut t);
+    let gh = t.tools.join("gh");
+    fs::remove_file(&gh).unwrap();
+    executable(gh, GH);
+    t.git(
+        &t.repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/demo.git",
+        ],
+    );
+    let checkout = t.home.join(".slopmeister/checkout");
+    private_dir(checkout.parent().unwrap());
+    private_dir(&t.root.join("installed/tmp"));
+    symlink(t.root.join("installed"), &checkout).unwrap();
+    t.state = checkout.join("tmp/plot-session");
+    fs::rename(t.root.join("state"), &t.state).unwrap();
+    t.env
+        .insert("PLOT_SESSION_STATE_DIR", path(&t.state).into());
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+
+    let first = t.ok(
+        &bot,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--issue-id",
+            "17",
+            "--tool",
+            "codex",
+            "--model",
+            "gpt-6.2-sol",
+            "--managed-by",
+            "bot:sample",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    assert_eq!(first["confirmed"], true);
+    let note = t.ws.join(format!("{name}-NOTES.md"));
+    put(&note, "keep claimed notes\n");
+    let head = t.git(&t.ws, &["rev-parse", "HEAD"]);
+
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let repinned = t.ok(
+        &bot,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--redispatch",
+            "--repin",
+            "--tool",
+            "claude",
+            "--model",
+            "claude-opus-5-5",
+            "--managed-by",
+            "bot:sample",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    assert_eq!(repinned["confirmed"], true);
+    assert_eq!(repinned["tool"], "claude");
+    assert_eq!(t.git(&t.ws, &["branch", "--show-current"]), name);
+    assert_eq!(t.git(&t.ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(text(&note), "keep claimed notes\n");
+
+    let inspected = t.ok(&bot, &["claims", "inspect", "--workspace", path(&t.ws)]);
+    assert_eq!(inspected["receipt"]["phase"], "claimed");
+    assert_eq!(inspected["receipt"]["issue"], 17);
+    assert_eq!(inspected["receipt"]["delivery"]["tool"], "claude");
+    assert_eq!(
+        inspected["receipt"]["previous_deliveries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        inspected["receipt"]["previous_deliveries"][0]["delivery"]["tool"],
+        "codex"
+    );
+}
+
 fn cleanup(t: &World, bot: &Path, name: &str, head: &str, closed: bool) {
     let ws = &t.ws;
     let state = t.home.join(".local/state/slop");
