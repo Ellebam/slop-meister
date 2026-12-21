@@ -1,4 +1,7 @@
-use super::{Unavailable, sqlite};
+use super::{Unavailable, regular, sqlite};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 pub struct Binding {
@@ -24,7 +27,97 @@ fn workspace(uri: &str) -> Option<String> {
     String::from_utf8(bytes).ok().filter(|s| !s.contains('\0'))
 }
 
+// A checkpoint can replace pages without changing the file size. Compare the
+// database change counter and WAL salts as well as both files' identities.
+#[derive(PartialEq)]
+struct Revision {
+    file: [u64; 2],
+    size: u64,
+    times: [i64; 4],
+    header: [u8; 32],
+}
+
+fn input(path: &Path) -> io::Result<(File, Revision)> {
+    let file = regular(path)?;
+    let m = file.metadata()?;
+    let mut header = [0; 32];
+    if m.len() != 0 {
+        file.read_exact_at(&mut header, 0)?;
+    }
+    Ok((
+        file,
+        Revision {
+            file: [m.dev(), m.ino()],
+            size: m.len(),
+            times: [m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()],
+            header,
+        },
+    ))
+}
+
+fn snapshot(db: &Path, target: &Path) -> Option<()> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let journal = sqlite::sidecar(db, "-journal");
+    let wal = sqlite::sidecar(db, "-wal");
+    let log = || match input(&wal) {
+        Ok(pair) => Some(Some(pair)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(None),
+        _ => None,
+    };
+    if journal.try_exists().ok()? {
+        return None;
+    }
+    let (main, before) = input(db).ok()?;
+    let pending: Option<(File, Revision)> = log()?;
+    if before
+        .size
+        .checked_add(pending.as_ref().map_or(0, |(_, r)| r.size))?
+        > LIMIT
+    {
+        return None;
+    }
+    let copy = |file: File, size: u64, dest: &Path| {
+        let mut out = File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dest)
+            .ok()?;
+        (io::copy(&mut file.take(size), &mut out).ok()? == size).then_some(())
+    };
+    copy(main, before.size, target)?;
+    let previous = if let Some((file, rev)) = pending {
+        copy(file, rev.size, &sqlite::sidecar(target, "-wal"))?;
+        Some(rev)
+    } else {
+        None
+    };
+    // Let SQLite rebuild shared memory from committed frames in private.
+    (sqlite::source(db)?.shared_wal
+        && !journal.try_exists().ok()?
+        && log()?.map(|(_, r)| r) == previous
+        && input(db).ok()?.1 == before)
+        .then_some(())
+}
+
 pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, Unavailable> {
+    let scratch;
+    let copy;
+    let db = if sqlite::source(db).ok_or(Unavailable)?.shared_wal {
+        scratch = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .map_err(|_| Unavailable)?;
+        copy = scratch
+            .path()
+            .canonicalize()
+            .map_err(|_| Unavailable)?
+            .join("agy.db");
+        snapshot(db, &copy).ok_or(Unavailable)?;
+        &copy
+    } else {
+        db
+    };
     let (conn, _) = sqlite::database(db).ok_or(Unavailable)?;
     let mut query = conn
         .prepare(
@@ -67,4 +160,27 @@ pub fn agy_bindings(db: &Path) -> Result<Vec<Binding>, Unavailable> {
     // The bot reads the newest conversation. Sort only after enforcing the scan budget.
     result.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(result.into_iter().map(|(_, binding)| binding).collect())
+}
+
+#[test]
+fn snapshot_rejects_a_wal_created_during_the_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("store");
+    fs::create_dir(&root).unwrap();
+    let db = root.join("agy.db");
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    writer
+        .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(x)")
+        .unwrap();
+    drop(writer);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    let wal = sqlite::sidecar(&db, "-wal");
+    assert!(!wal.exists());
+    assert!(snapshot(&db, &root.join("stable.db")).is_some());
+
+    // Use the absent WAL as the destination so it appears exactly between
+    // the two source checks, without a timing race or a production hook.
+    assert!(snapshot(&db, &wal).is_none());
+    assert_eq!(fs::read(wal).unwrap(), fs::read(db).unwrap());
 }
