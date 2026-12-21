@@ -304,12 +304,18 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
     .unwrap_err();
     assert!(err.contains("record not confirmed"), "{err}");
 
-    // 3. Cancellation during the wait stops it.
-    let err = origin::read_wait(
-        &home,
-        Some(ws.as_os_str()),
-        None,
-        Duration::from_secs(5),
+    // 3. Cancellation during the wait stops it before the next probe finds a confirmed record.
+    let codex_ok = json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": ws,
+        "task": "demo-check",
+        "tool": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    let err = origin::wait_with(
+        late_record(&home, &ws, &codex_ok),
+        Duration::MAX,
         Duration::from_millis(20),
         cancel_after(1),
     )
@@ -340,14 +346,6 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
     assert!(err.contains("record for another workspace"), "{err}");
 
     // 5. CODEX_THREAD_ID mismatch fails immediately with invalid/another-session message.
-    let codex_ok = json!({
-        "version": 1,
-        "state": "confirmed",
-        "workspace": ws,
-        "task": "demo-check",
-        "tool": "codex",
-        "session_id": "00000000-0000-4000-8000-000000000001"
-    });
     write_launch_record(&home, "slop/launch", &ws, &codex_ok);
     let err = origin::read_wait(
         &home,
