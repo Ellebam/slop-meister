@@ -343,6 +343,9 @@ pub fn execute(
                 cmd.arg("--dangerously-bypass-approvals-and-sandbox");
             } else {
                 cmd.args(["--sandbox", "read-only"]);
+                if session.is_some_and(|s| s.launch.directory) {
+                    cmd.arg("--skip-git-repo-check");
+                }
             }
             cmd.args([
                 "--ephemeral",
