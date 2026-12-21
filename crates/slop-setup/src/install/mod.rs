@@ -141,10 +141,15 @@ impl Distribution {
     }
 
     pub(crate) fn resolve(home: &Path, root: &Path, rollback: Option<&str>) -> io::Result<Self> {
+        let in_release_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().and_then(|dir| dir.canonicalize().ok()))
+            .is_some_and(|dir| root.canonicalize().ok().as_deref() == Some(dir.as_path()));
         if rollback.is_some()
             || workspace::public(root)
             || root.join("plots/home").is_dir()
-            || !config::bots::path(&config::bots::overlay(home)?)?.try_exists()?
+            || (!in_release_dir
+                && !config::bots::path(&config::bots::overlay(home)?)?.try_exists()?)
         {
             return Self::staged(home, &root.join("dist"), rollback);
         }
@@ -238,19 +243,52 @@ fn begin(
     Ok((session, lock))
 }
 
+pub(crate) struct BotRefresh {
+    pub sync: Vec<PathBuf>,
+    pub stale_roster: Vec<PathBuf>,
+}
+
 // An update can renew a receipt, but must never regenerate grants from a changed roster.
-pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<()> {
+pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<BotRefresh> {
+    let mut out = BotRefresh {
+        sync: vec![],
+        stale_roster: vec![],
+    };
     let paths = Paths::new(home)?;
     if !paths.state().join("install.json").try_exists()? {
-        return Ok(());
+        return Ok(out);
     }
     let (mut session, _lock) = begin(home, false, &Approval::None)?;
     let active = crate::update::release(&paths.data(), "current")?
         .ok_or_else(|| io::Error::other("missing active release"))?;
     let digest = active.file_name().unwrap().to_string_lossy();
+    let manifest = config::bots::path(&config::bots::overlay(home)?)?;
+    let manifest_digest = if manifest.try_exists()? {
+        Some(slop_core::api::hex::sha256(read(&manifest, false)?))
+    } else {
+        None
+    };
+    let local_host = config::bots::local(home).ok();
     for bot in skills::bots(home)? {
+        let skills_dir = bot.join("skills");
+        let rel_skills = skills_dir
+            .strip_prefix(home)
+            .map(Path::to_path_buf)
+            .map_err(io::Error::other)?;
+        let has_links = session
+            .state
+            .links
+            .keys()
+            .any(|link| link.parent() == Some(skills_dir.as_path()));
         let path = bot.join(".slop/bot.json");
         let Some(expected) = session.state.files.get(&path) else {
+            if has_links {
+                if manifest_digest.is_some() {
+                    out.stale_roster.push(rel_skills);
+                } else {
+                    out.sync.push(rel_skills);
+                }
+            }
             continue;
         };
         let before = Snapshot::inspect(&path)?;
@@ -259,12 +297,35 @@ pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<()> {
             return Err(io::Error::other("edited bot profile"));
         }
         let mut profile: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let record: serde_json::Value =
+            serde_json::from_slice(&read(&bot.join("bot.json"), false)?)?;
+        let live_name = record
+            .get("name")
+            .and_then(|v| v.as_str())
+            .or_else(|| bot.file_name().and_then(|s| s.to_str()));
+        let manifest_matches = match (manifest_digest.as_deref(), profile["manifest"].as_str()) {
+            (Some(current), Some(saved)) => saved == current,
+            (None, None) => true,
+            _ => false,
+        };
+        let identity_matches = record["id"] == profile["id"]
+            && live_name.is_some_and(|n| profile["name"].as_str() == Some(n))
+            && local_host
+                .as_deref()
+                .is_some_and(|h| profile["host"].as_str() == Some(h));
+        let roster_matches = manifest_matches && identity_matches;
         if profile["release"] != digest.as_ref() {
             profile["release"] = serde_json::json!(digest);
             session.plan_file(path, before, serde_json::to_vec(&profile)?, false)?;
         }
+        if roster_matches {
+            out.sync.push(rel_skills);
+        } else {
+            out.stale_roster.push(rel_skills);
+        }
     }
-    session.finish(&[], Approval::None)
+    session.finish(&[], Approval::None)?;
+    Ok(out)
 }
 
 fn select(
@@ -305,23 +366,64 @@ fn select(
                     .any(|name| home.join(name) == bot.join("skills"))
         })
         .collect();
-    let mut files = vec![];
-    for &(source, target) in TARGETS {
-        let src = dist.join(source);
-        if src.try_exists()? {
-            files.push((src, home.join(target)))
-        }
-    }
-    let mut generated = roster.plan(home, source, &mut files)?;
-    if names.iter().any(|name| {
-        name.is_absolute()
-            || *name != Path::new(OP)
-                && !files.iter().any(|(_, p)| home.join(name) == *p)
-                && !link_bots
+    let skills_only = !names.is_empty()
+        && names.iter().all(|name| {
+            !name.is_absolute()
+                && link_bots
                     .iter()
                     .any(|bot| home.join(name) == bot.join("skills"))
-    }) {
-        return Err(io::Error::other("unknown managed install path"));
+        });
+    if skills_only && source.checkout.is_none() {
+        for bot in &link_bots {
+            let profile_path = bot.join(".slop/bot.json");
+            let Some(expected) = session.state.files.get(&profile_path) else {
+                continue;
+            };
+            let before = Snapshot::inspect(&profile_path)?;
+            let bytes = read(&profile_path, true)?;
+            if !session.state.owns(&profile_path, &before)
+                || Sha256::digest(&bytes).as_slice() != expected
+            {
+                return Err(io::Error::other("edited bot profile"));
+            }
+            let profile: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let Some(manifest) = source.manifest.as_ref() else {
+                return Err(io::Error::other("roster changed"));
+            };
+            let Some(spec) = roster.managed.get(*bot) else {
+                return Err(io::Error::other("roster changed"));
+            };
+            let record: serde_json::Value =
+                serde_json::from_slice(&read(&bot.join("bot.json"), false)?)?;
+            if profile["manifest"].as_str() != Some(manifest.digest.as_str())
+                || record["id"] != profile["id"]
+                || profile["name"].as_str() != Some(spec.name.get_ref().as_str())
+                || profile["host"].as_str() != Some(spec.host.as_str())
+            {
+                return Err(io::Error::other("roster or bot identity changed"));
+            }
+        }
+    }
+    let mut files = vec![];
+    let mut generated = BTreeMap::new();
+    if !skills_only {
+        for &(source, target) in TARGETS {
+            let src = dist.join(source);
+            if src.try_exists()? {
+                files.push((src, home.join(target)))
+            }
+        }
+        generated = roster.plan(home, source, &mut files)?;
+        if names.iter().any(|name| {
+            name.is_absolute()
+                || *name != Path::new(OP)
+                    && !files.iter().any(|(_, p)| home.join(name) == *p)
+                    && !link_bots
+                        .iter()
+                        .any(|bot| home.join(name) == bot.join("skills"))
+        }) {
+            return Err(io::Error::other("unknown managed install path"));
+        }
     }
     let skills = if !link_bots.is_empty() && selected.is_none() {
         let inventory = skills::inventory(home, dist)?;
