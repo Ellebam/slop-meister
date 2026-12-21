@@ -361,7 +361,7 @@ mod tests {
     fn validate_enforces_agy_and_opencode_service_action_and_proof_rules() {
         let missing = Path::new("/nonexistent");
         let check = |state: &serde_json::Value, expected: &str| {
-            let err = match validate(missing, missing, state, None, missing) {
+            let err = match validate(missing, missing, state, None, missing, false) {
                 Ok(_) => panic!("expected refusal for {state}"),
                 Err(e) => e,
             };
@@ -405,6 +405,7 @@ mod tests {
             &json!({"tool":"agy","proof_owner":null,"service_actions":["jira-read","jira-write"],"unattended":true}),
             None,
             missing,
+            false,
         ) {
             Ok(_) => panic!("expected missing home settings error"),
             Err(e) => e,
