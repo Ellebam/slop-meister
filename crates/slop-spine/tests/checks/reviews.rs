@@ -706,6 +706,35 @@ fn directory_session_runs_explain_plan_and_end_review() {
         );
     }
 
+    // A reviewer that only changes file permissions in a directory session is also rejected.
+    script(
+        &w.home.join("bin/agy"),
+        &format!(
+            r#"cat >/dev/null
+chmod 644 demo-NOTES.md
+{AGY}"#
+        ),
+    );
+    let (code, chmod_tampered) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{chmod_tampered}");
+    assert!(
+        chmod_tampered["error"]
+            .as_str()
+            .unwrap()
+            .contains("cause=subject_changed"),
+        "{chmod_tampered}"
+    );
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
+
     // A reviewer that edits a file inside the directory session is rejected with subject_changed.
     script(
         &w.home.join("bin/agy"),

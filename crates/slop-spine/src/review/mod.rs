@@ -26,7 +26,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 fn directory_digest(root: &Path) -> Result<String> {
-    fn walk(base: &Path, dir: &Path, rows: &mut Vec<String>) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    fn push_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
+        buf.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        buf.extend_from_slice(bytes);
+    }
+    fn walk(base: &Path, dir: &Path, buf: &mut Vec<u8>) -> Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(dir)
             .map_err(|e| e.to_string())?
             .collect::<std::io::Result<Vec<_>>>()
@@ -40,24 +45,34 @@ fn directory_digest(root: &Path) -> Result<String> {
             let path = entry.path();
             let rel = path.strip_prefix(base).unwrap_or(&path);
             let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+            let mode = meta.mode() & 0o7777;
             if meta.is_symlink() {
                 let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
-                rows.push(format!("L\0{}\0{}", rel.display(), target.display()));
+                buf.push(b'L');
+                push_bytes(buf, rel.as_os_str().as_encoded_bytes());
+                push_bytes(buf, target.as_os_str().as_encoded_bytes());
             } else if meta.is_dir() {
-                rows.push(format!("D\0{}", rel.display()));
-                walk(base, &path, rows)?;
+                buf.push(b'D');
+                buf.extend_from_slice(&mode.to_be_bytes());
+                push_bytes(buf, rel.as_os_str().as_encoded_bytes());
+                walk(base, &path, buf)?;
             } else if meta.is_file() {
                 let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-                rows.push(format!("F\0{}\0{}", rel.display(), digest(bytes)));
+                buf.push(b'F');
+                buf.extend_from_slice(&mode.to_be_bytes());
+                push_bytes(buf, rel.as_os_str().as_encoded_bytes());
+                push_bytes(buf, digest(bytes).as_bytes());
             } else {
-                rows.push(format!("O\0{}", rel.display()));
+                buf.push(b'O');
+                buf.extend_from_slice(&mode.to_be_bytes());
+                push_bytes(buf, rel.as_os_str().as_encoded_bytes());
             }
         }
         Ok(())
     }
-    let mut rows = Vec::new();
-    walk(root, root, &mut rows)?;
-    Ok(digest(rows.join("\n")))
+    let mut buf = Vec::new();
+    walk(root, root, &mut buf)?;
+    Ok(digest(buf))
 }
 fn plan_section(text: &str) -> Result<Option<String>> {
     let mut parts = text.split("\n## Plan\n");

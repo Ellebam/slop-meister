@@ -236,16 +236,27 @@ fn verdict(payload: &str) -> ParseResult<Value> {
     let mut parsed_objects = Vec::new();
     let mut saw_non_object = false;
     let mut saw_malformed_json_fence = false;
+    let mut saw_ambiguous = false;
     for block in &blocks {
-        match serde_json::from_str::<Value>(block.body.trim()) {
+        let trimmed = block.body.trim();
+        match serde_json::from_str::<Value>(trimmed) {
             Ok(value @ Value::Object(_)) => parsed_objects.push(value),
             Ok(_) => saw_non_object = true,
             Err(_) if block.explicit_json => saw_malformed_json_fence = true,
-            Err(_) => {}
+            Err(_) => match single_json_object(trimmed) {
+                Ok(Some(value)) => parsed_objects.push(value),
+                Err("ambiguous_json") => saw_ambiguous = true,
+                Err("non_object_verdict") => saw_non_object = true,
+                Ok(None) | Err(_) => {}
+            },
         }
     }
-    if parsed_objects.len() > 1
+    let outside_result = single_json_object(&outside);
+    if saw_ambiguous
+        || parsed_objects.len() > 1
         || (!parsed_objects.is_empty() && (saw_non_object || saw_malformed_json_fence))
+        || (matches!(outside_result, Ok(Some(_)) | Err("ambiguous_json"))
+            && (!parsed_objects.is_empty() || saw_non_object || saw_malformed_json_fence))
     {
         return Err(ParseError::with_response(
             "invalid reviewer result",
@@ -254,23 +265,15 @@ fn verdict(payload: &str) -> ParseResult<Value> {
         ));
     }
     if let Some(value) = parsed_objects.pop() {
-        match single_json_object(&outside) {
-            Ok(Some(_)) | Err("ambiguous_json") => {
-                return Err(ParseError::with_response(
-                    "invalid reviewer result",
-                    "ambiguous_json",
-                    payload.into(),
-                ));
-            }
-            Err(cause) => {
-                return Err(ParseError::with_response(
-                    "invalid reviewer result",
-                    cause,
-                    payload.into(),
-                ));
-            }
-            Ok(None) => return Ok(value),
-        }
+        return match outside_result {
+            Ok(None) => Ok(value),
+            Err(cause) => Err(ParseError::with_response(
+                "invalid reviewer result",
+                cause,
+                payload.into(),
+            )),
+            Ok(Some(_)) => unreachable!(),
+        };
     }
     if saw_non_object {
         return Err(ParseError::with_response(
@@ -286,7 +289,7 @@ fn verdict(payload: &str) -> ParseResult<Value> {
             payload.into(),
         ));
     }
-    match single_json_object(&outside) {
+    match outside_result {
         Ok(Some(value)) => Ok(value),
         Ok(None) => Err(ParseError::with_response(
             "invalid reviewer result",
@@ -657,6 +660,14 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
         ),
         (
             "```\n\"not an object\"\n```\n```json\n{\"passed\":true}\n```",
+            "ambiguous_json",
+        ),
+        (
+            "```\n{\"passed\":false}\n{\"passed\":false}\n```\n```json\n{\"passed\":true}\n```",
+            "ambiguous_json",
+        ),
+        (
+            "Raw {\"passed\":true} beside\n```json\n[1, 2]\n```",
             "ambiguous_json",
         ),
         (
