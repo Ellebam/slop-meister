@@ -82,6 +82,8 @@ job="job.md"
             let mut profile = json!({"plot":plot,"action":action,"account_id":"a".repeat(26),"vault_id":"b".repeat(26),"vault_name":"Example","token_file":h.join("private/token")});
             let fields = if action == "asc-read" {
                 json!({"app_id":"1","issuer_ref":"op://Example/App/issuer","key_ref":"op://Example/App/key","key_id_ref":"op://Example/App/id"})
+            } else if action == "jira-read" {
+                json!({"origin":format!("https://{plot}.invalid"),"expected_user":"reader","pat_ref":"op://Example/Item/field","backlog_jql":"project = DEMO ORDER BY key ASC"})
             } else {
                 json!({"origin":format!("https://{plot}.invalid"),"expected_user":"reader","pat_ref":"op://Example/Item/field"})
             };
@@ -148,11 +150,70 @@ fn shared_actions_keep_accounts_distinct() {
     );
     refused(
         cli(&s).env_remove("ORCA_AGENT_SESSION_ID").arg("jira-read"),
-        "unverified",
+        "unverified bot home: missing or invalid chat session id",
     );
     install(&s, &["--rollback", &path]);
     assert!(!h.join(&path).exists());
-    refused(cli(&s).arg("jira-read"), "unverified");
+    refused(
+        cli(&s).arg("jira-read"),
+        "unverified bot home: .slop/bot.json is missing or unsafe",
+    );
+}
+
+#[test]
+fn bot_home_refusal_names_unverified_part() {
+    let s = setup("claude");
+    let h = s.home();
+    install(&s, &[]);
+    let bot_dir = h.join(BOT);
+    let record = bot_dir.join("bot.json");
+    let orig_record = fs::read(&record).unwrap();
+    let profile = bot_dir.join(".slop/bot.json");
+    let orig_profile = fs::read(&profile).unwrap();
+
+    refused(
+        cli(&s).current_dir(bot_dir.join(".slop")).arg("jira-read"),
+        "unverified bot home: current directory is not a bot home",
+    );
+    refused(
+        cli(&s)
+            .env("ORCA_AGENT_SESSION_ID", "bad/id")
+            .arg("jira-read"),
+        "unverified bot home: missing or invalid chat session id",
+    );
+    for (body, reason) in [
+        (
+            r#"{"id":"wrong","name":"Sample","agent":"claude"}"#,
+            "bot id mismatch",
+        ),
+        (
+            r#"{"id":"registered","name":"Other","agent":"claude"}"#,
+            "bot name mismatch",
+        ),
+        (
+            r#"{"id":"registered","name":"Sample","agent":"bogus"}"#,
+            "unsupported bot agent",
+        ),
+    ] {
+        fs::write(&record, body).unwrap();
+        refused(
+            cli(&s).args(["jira-read", "--plot", "demo", "--backlog"]),
+            reason,
+        );
+    }
+    fs::write(&record, &orig_record).unwrap();
+    put(h, ".config/slop/host", b"other\n");
+    refused(
+        cli(&s).args(["jira-read", "--plot", "demo", "--backlog"]),
+        "bot host mismatch",
+    );
+    put(h, ".config/slop/host", b"test\n");
+    fs::write(&profile, [orig_profile.as_slice(), b" "].concat()).unwrap();
+    refused(
+        cli(&s).args(["jira-read", "--plot", "demo", "--backlog"]),
+        "install ledger digest mismatch",
+    );
+    fs::write(&profile, &orig_profile).unwrap();
 }
 
 #[test]
@@ -228,7 +289,10 @@ cat <&2 >/dev/null
 for url do :; done
 case "$url" in
 https://second.invalid/rest/api/2/myself) echo -n '{"name":"reader"}200';;
-https://second.invalid/rest/api/2/issue/DEMO-1*) echo -n '{"key":"DEMO-1","fields":{}}200';;
+https://second.invalid/rest/api/2/issue/DEMO-1*) echo -n '{"key":"DEMO-1","fields":{"issuelinks":[{"type":{"inward":"is blocked by","outward":"blocks"},"inwardIssue":{"key":"DEMO-2"}}]}}200';;
+https://second.invalid/rest/api/2/search*key%20in%20%28DEMO-2%29*) echo -n '{"issues":[{"key":"DEMO-2","fields":{}}]}200';;
+https://second.invalid/rest/api/2/search*maxResults=5*) echo -n '{"issues":[{"key":"DEMO-1","fields":{}}]}200';;
+https://demo.invalid/rest/api/2/myself) echo -n '{"name":"wrong-user"}200';;
 https://demo.invalid/rest/api/user/current) echo -n '{"username":"reader","type":"known"}200';;
 https://demo.invalid/rest/api/content/123*) echo -n '{"id":"123","version":{"number":1}}200';;
 *) exit 8;;
@@ -243,6 +307,22 @@ esac
     for (args, expected) in [
         (
             &["jira-read", "--plot", "second", "--issue", "DEMO-1"][..],
+            "JIRA_CONTEXT_PASS",
+        ),
+        (
+            &["jira-read", "--plot", "second", "--backlog", "--limit", "5"][..],
+            "JIRA_CONTEXT_PASS",
+        ),
+        (
+            &[
+                "jira-read",
+                "--plot",
+                "second",
+                "--issue",
+                "DEMO-1",
+                "--related",
+                "links",
+            ][..],
             "JIRA_CONTEXT_PASS",
         ),
         (
@@ -305,7 +385,7 @@ esac
             .args(args)
             .output()
             .unwrap();
-        assert!(out.status.success(), "{out:?}");
+        assert!(out.status.success(), "{args:?}: {out:?}");
         let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(receipt["result"], expected);
         let file = results.join(
@@ -318,5 +398,322 @@ esac
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         let data: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
         assert_eq!(data["result"], expected);
+        if args.contains(&"--related") {
+            assert_eq!(data["related"]["issues"][0]["key"], "DEMO-2");
+        }
     }
+    // Provider errors are surfaced instead of collapsed into bare ACTION_FAILED.
+    let mismatch = s
+        .command("/usr/bin/bwrap")
+        .env("ORCA_AGENT_SESSION_ID", "chat")
+        .args([
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--tmpfs",
+            "/usr/bin",
+            "--ro-bind",
+            "/usr/bin/sh",
+            "/usr/bin/sh",
+            "--ro-bind",
+            "/usr/bin/env",
+            "/usr/bin/env",
+            "--ro-bind",
+            "/usr/bin/cat",
+            "/usr/bin/cat",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--bind",
+        ])
+        .arg(&results)
+        .arg("/tmp")
+        .arg("--ro-bind")
+        .arg(h)
+        .arg(h)
+        .arg("--ro-bind")
+        .arg(h.join("provider"))
+        .arg("/usr/bin/op")
+        .arg("--ro-bind")
+        .arg(h.join("transport"))
+        .arg("/usr/bin/curl")
+        .arg("--ro-bind")
+        .arg(binary::slop(s))
+        .args(["/slop", "--chdir"])
+        .arg(h.join(BOT))
+        .args([
+            "--",
+            "/slop",
+            "action",
+            "jira-read",
+            "--plot",
+            "demo",
+            "--issue",
+            "DEMO-1",
+        ])
+        .output()
+        .unwrap();
+    assert!(!mismatch.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&mismatch.stderr).trim(),
+        "IDENTITY_MISMATCH"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn worker_reads_survive_release_switch() {
+    use slop_core::api::{hex, release::Digest};
+    let s = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
+    let h = s.home();
+    put(
+        h,
+        ".config/slop/config.toml",
+        b"[features]\nonepassword=true\nservice_actions=true\n",
+    );
+    put(
+        h,
+        "private/token",
+        b"OP_SERVICE_ACCOUNT_TOKEN=ops_synthetic\n",
+    );
+    fs::set_permissions(h.join("private"), fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Stage two distinct stripped release binaries: R1 (session pin) and R2 (post-update).
+    let base = binary::slop(&s);
+    let r1_digest = Digest::of(&base).unwrap();
+    let r1_dir = h
+        .join(".local/share/slop/releases")
+        .join(r1_digest.as_str());
+    fs::create_dir_all(&r1_dir).unwrap();
+    for rel in [
+        ".local",
+        ".local/share",
+        ".local/share/slop",
+        ".local/share/slop/releases",
+    ] {
+        fs::set_permissions(h.join(rel), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::set_permissions(&r1_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let r1_bin = r1_dir.join("slop");
+    fs::copy(&base, &r1_bin).unwrap();
+    fs::set_permissions(&r1_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut r2_bytes = fs::read(&base).unwrap();
+    r2_bytes.extend_from_slice(b"\n#release-2-pad\n");
+    let r2_tmp = h.join("r2.tmp");
+    fs::write(&r2_tmp, &r2_bytes).unwrap();
+    let r2_digest = Digest::of(&r2_tmp).unwrap();
+    assert_ne!(r1_digest, r2_digest);
+    let r2_dir = h
+        .join(".local/share/slop/releases")
+        .join(r2_digest.as_str());
+    fs::create_dir_all(&r2_dir).unwrap();
+    fs::set_permissions(&r2_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let r2_bin = r2_dir.join("slop");
+    fs::rename(&r2_tmp, &r2_bin).unwrap();
+    fs::set_permissions(&r2_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Prepare a confirmed worker session pinned to R1.
+    let ws = h.join("work/demo-worker");
+    let cfg_dir = ws.join(".slopmeister-config");
+    let action_rel = ".claude/service-actions/jira-read/config.json";
+    let action_path = ws.join(action_rel);
+    fs::create_dir_all(&cfg_dir).unwrap();
+    fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir_all(action_path.parent().unwrap()).unwrap();
+    let profile = json!({
+        "plot": "demo",
+        "action": "jira-read",
+        "account_id": "a".repeat(26),
+        "vault_id": "b".repeat(26),
+        "vault_name": "Example",
+        "token_file": h.join("private/token"),
+        "origin": "https://demo.invalid",
+        "expected_user": "reader",
+        "pat_ref": "op://Example/Item/field",
+        "backlog_jql": "project = DEMO ORDER BY key ASC"
+    });
+    let profile_bytes = serde_json::to_vec(&profile).unwrap();
+    fs::write(&action_path, &profile_bytes).unwrap();
+    fs::set_permissions(&action_path, fs::Permissions::from_mode(0o400)).unwrap();
+    let state = json!({
+        "plot": "demo",
+        "worktree": ws,
+        "task": "demo-worker",
+        "run": "worker",
+        "release": r1_digest.as_str(),
+        "service_actions": ["jira-read"],
+        "files": { action_rel: [hex::sha256(&profile_bytes), 0o400] }
+    });
+    let state_path = cfg_dir.join("state.json");
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    fs::set_permissions(&state_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let launch_dir = h.join(".local/state/slop/launch");
+    fs::create_dir_all(&launch_dir).unwrap();
+    fs::set_permissions(&launch_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let launch_file = launch_dir.join(format!(
+        "{}.json",
+        hex::sha256(ws.as_os_str().as_encoded_bytes())
+    ));
+    let identity = json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": ws,
+        "task": "demo-worker",
+        "tool": "claude",
+        "session_id": "01234567-89ab-cdef-0123-456789abcdef"
+    });
+    fs::write(&launch_file, serde_json::to_vec(&identity).unwrap()).unwrap();
+    fs::set_permissions(&launch_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+    put(
+        h,
+        "provider",
+        br#"#!/bin/sh
+set -eu
+case "$1" in
+user) echo '{"type":"SERVICE_ACCOUNT","state":"ACTIVE","id":"aaaaaaaaaaaaaaaaaaaaaaaaaa"}';;
+vault) echo '[{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Example"}]';;
+run) shift 2; export JIRA_PAT=synthetic-pat; exec "$@";;
+*) exit 7;;
+esac
+"#,
+    );
+    put(
+        h,
+        "transport",
+        br#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'curl OpenSSL/3 https'; exit 0; fi
+cat <&2 >/dev/null
+for url do :; done
+case "$url" in
+https://demo.invalid/rest/api/2/myself) echo -n '{"name":"reader"}200';;
+https://demo.invalid/rest/api/2/issue/DEMO-1*) echo -n '{"key":"DEMO-1","fields":{"issuelinks":[]}}200';;
+https://demo.invalid/rest/api/2/search*) echo -n '{"issues":[{"key":"DEMO-1","fields":{}}]}200';;
+*) exit 8;;
+esac
+"#,
+    );
+    for file in ["provider", "transport"] {
+        fs::set_permissions(h.join(file), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let results = h.join("results");
+    fs::create_dir(&results).unwrap();
+
+    let run_read = |bin: &Path, args: &[&str]| {
+        s.command("/usr/bin/bwrap")
+            .env("SLOPMEISTER_SESSION_WORKSPACE", &ws)
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/bin",
+                "/bin",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--tmpfs",
+                "/usr/bin",
+                "--ro-bind",
+                "/usr/bin/sh",
+                "/usr/bin/sh",
+                "--ro-bind",
+                "/usr/bin/env",
+                "/usr/bin/env",
+                "--ro-bind",
+                "/usr/bin/cat",
+                "/usr/bin/cat",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--bind",
+            ])
+            .arg(&results)
+            .arg("/tmp")
+            .arg("--ro-bind")
+            .arg(h)
+            .arg(h)
+            .arg("--ro-bind")
+            .arg(h.join("provider"))
+            .arg("/usr/bin/op")
+            .arg("--ro-bind")
+            .arg(h.join("transport"))
+            .arg("/usr/bin/curl")
+            .arg("--chdir")
+            .arg(&ws)
+            .arg("--")
+            .arg(bin)
+            .arg("action")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // 1. Read with launch-pinned R1 passes.
+    let first = run_read(&r1_bin, &["jira-read", "--issue", "DEMO-1"]);
+    assert!(first.status.success(), "{first:?}");
+    let r: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(r["result"], "JIRA_CONTEXT_PASS");
+
+    // 2. Repeated reads in the same session via updated R2 re-exec verified R1 and keep passing.
+    for args in [
+        &["jira-read", "--backlog", "--limit", "5"][..],
+        &["jira-read", "--issue", "DEMO-1", "--related", "links"][..],
+    ] {
+        let out = run_read(&r2_bin, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(r["result"], "JIRA_CONTEXT_PASS");
+    }
+
+    // 3. A group-writable release ancestor directory refuses re-exec.
+    fs::set_permissions(
+        h.join(".local/share/slop/releases"),
+        fs::Permissions::from_mode(0o770),
+    )
+    .unwrap();
+    let bad_ancestor = run_read(&r2_bin, &["jira-read", "--issue", "DEMO-1"]);
+    assert!(!bad_ancestor.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_ancestor.stderr)
+            .contains("CONFIG_INVALID: launch release changed"),
+        "{bad_ancestor:?}"
+    );
+    fs::set_permissions(
+        h.join(".local/share/slop/releases"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+
+    // 4. When the pinned release is missing, refuse with a clear message naming what is invalid.
+    fs::remove_file(&r1_bin).unwrap();
+    let missing = run_read(&r2_bin, &["jira-read", "--issue", "DEMO-1"]);
+    assert!(!missing.status.success());
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        err.contains("CONFIG_INVALID: launch release changed"),
+        "{err}"
+    );
 }
