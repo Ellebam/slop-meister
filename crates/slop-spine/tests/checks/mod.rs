@@ -86,6 +86,52 @@ fn protected_branches_changed_remote_and_config_refuse_push() {
 }
 
 #[test]
+fn split_origin_delivers_only_to_saved_push_address() {
+    let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    let fork = w.remote.to_str().unwrap();
+    let upstream = w.home.join("upstream.git");
+    let upstream = upstream.to_str().unwrap();
+    w.git(&["clone", "--bare", fork, upstream]);
+    let tip = |repo| w.git(&["ls-remote", repo, "refs/heads/feature"]);
+    w.git(&["remote", "set-url", "origin", upstream]);
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    let push = |args: &[&str]| w.git(&[&["remote", "set-url", "--push"], args].concat());
+    push(&["origin", upstream]);
+    w.fails(DELIVER, "origin differs");
+    push(&["origin", fork]);
+    push(&["--add", "origin", upstream]);
+    w.fails(DELIVER, "origin differs");
+    push(&["--delete", "origin", upstream]);
+    let body = w.home.join("body");
+    fs::write(&body, "Text").unwrap();
+    fs::set_permissions(&body, fs::Permissions::from_mode(0o600)).unwrap();
+    let body = body.to_str().unwrap();
+    w.fails(
+        &["deliver", "--title", "Test", "--body-file", body],
+        "use --push-only",
+    );
+    w.git(&["-C", fork, "branch", "feature", "main"]);
+    w.git(&["-C", fork, "symbolic-ref", "HEAD", "refs/heads/feature"]);
+    w.fails(DELIVER, "default branch");
+    w.git(&["-C", fork, "symbolic-ref", "HEAD", "refs/heads/main"]);
+    w.git(&["-C", fork, "branch", "-D", "feature"]);
+    let tree = "main^{tree}";
+    let ahead = w.git(&["-C", fork, "commit-tree", "-p", "main", "-m", "Ahead", tree]);
+    w.git(&["-C", fork, "update-ref", "refs/heads/main", &ahead]);
+    assert_eq!(w.slop(DELIVER)["pushed"], true);
+    assert!(tip(fork).starts_with(&w.git(&["rev-parse", "HEAD"])));
+    assert_eq!(w.slop(DELIVER)["pushed"], false);
+    // The fetch address is not saved, so changing it must not hide a changed rule file.
+    w.git(&["remote", "set-url", "origin", "."]);
+    fs::write(w.repo.join("AGENTS.md"), "changed").unwrap();
+    w.git(&["add", "AGENTS.md"]);
+    w.git(&["commit", "-m", "Change configuration"]);
+    w.fails(DELIVER, "sync the default branch");
+    assert_eq!(tip(upstream), "");
+}
+
+#[test]
 fn interrupted_and_foreign_session_state_fails_closed() {
     let w = World::new("");
     let lock = w.dir.join("spine.lock.toml");

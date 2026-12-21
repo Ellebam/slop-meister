@@ -21,6 +21,9 @@ pub struct Request {
 impl Request {
     pub fn new(s: &Session, branch: &str, base: &str, title: &str, body: &str) -> Result<Self> {
         let saved = &s.launch.ship_target;
+        if ship::source(s)? != "origin" {
+            return Err("origin fetches from another address, use --push-only".into());
+        }
         let repo = GITHUB
             .captures(&saved.remote)
             .ok_or("PR needs a saved GitHub origin")?[1]
