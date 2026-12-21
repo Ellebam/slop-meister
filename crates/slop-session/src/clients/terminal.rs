@@ -27,10 +27,13 @@ pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, 
     let uid = rustix::process::getuid().as_raw();
     let checkout = home.join(".slopmeister/checkout");
     let resolved = if let Ok(tail) = dir.strip_prefix(&checkout) {
+        if !checkout.is_absolute() {
+            return Err("unsafe launcher storage: not absolute".into());
+        }
         let parent = checkout
             .parent()
-            .ok_or("unsafe launcher storage: linked ancestor")?;
-        if !checkout.is_absolute() || parent.ancestors().any(Path::is_symlink) {
+            .ok_or("unsafe launcher storage: not absolute")?;
+        if parent.ancestors().any(Path::is_symlink) {
             return Err("unsafe launcher storage: linked ancestor".into());
         }
         let base = match checkout.symlink_metadata() {
@@ -107,7 +110,7 @@ pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, 
         .map_err(|_| "missing launcher storage")?
         != resolved
     {
-        return Err("unsafe launcher storage: linked ancestor".into());
+        return Err("unsafe launcher storage: non-canonical path".into());
     }
     Ok(resolved)
 }

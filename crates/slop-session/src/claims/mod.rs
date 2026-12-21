@@ -249,16 +249,16 @@ fn recover_pending_delivery(ws: &Path, saved: &Value, r: &mut Value) -> Result<(
     let identity = crate::meter::identity::Identity::read(ws)
         .map_err(|_| "unverified occupant: caller not bound")?;
     if identity.tool != "agy" || saved["tool"] != "agy" {
-        return Err("unverified occupant: caller not bound".into());
+        return Err("unverified occupant: not an agy session".into());
     }
     let kickoff = Path::new(
         r["kickoff"]
             .as_str()
-            .ok_or("unverified occupant: caller not bound")?,
+            .ok_or("unverified occupant: missing kickoff")?,
     );
     let evidence = kickoff
         .parent()
-        .ok_or("unverified occupant: caller not bound")?
+        .ok_or("unverified occupant: missing kickoff")?
         .join(format!("{}.{}.jsonl", identity.task, identity.tool));
     let mut candidate = r.clone();
     candidate["delivery"] = json!({
@@ -346,7 +346,7 @@ pub(crate) fn lifecycle(
         return Err(if r["delivery"].is_null() {
             "unverified occupant: missing delivery"
         } else {
-            "unverified occupant: caller not bound"
+            "unverified occupant: occupant mismatch"
         }
         .into());
     }

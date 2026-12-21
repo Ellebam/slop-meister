@@ -434,7 +434,7 @@ fn linked_checkout_confirms_agy_launch() {
     let wrong = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
     assert_eq!(wrong["ok"], false, "{wrong}");
     assert_eq!(
-        wrong["error"], "unverified occupant: caller not bound",
+        wrong["error"], "unverified occupant: occupant mismatch",
         "{wrong}"
     );
     t.env.insert("TEST_PID", saved_pid.clone());

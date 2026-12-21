@@ -27,7 +27,7 @@ fn evidence(path: &Path) -> Result<fs::File, String> {
         return Err("unsafe delivery evidence: foreign owner".into());
     }
     if path.canonicalize().map_err(|_| "missing evidence")? != path {
-        return Err("unsafe delivery evidence: linked ancestor".into());
+        return Err("unsafe delivery evidence: non-canonical path".into());
     }
     fs::File::open(path).map_err(|_| "unreadable evidence".into())
 }
