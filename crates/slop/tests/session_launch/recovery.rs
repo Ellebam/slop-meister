@@ -591,7 +591,7 @@ fn post_write_start_failure_names_state_and_retry() {
         assert_eq!(recovered["confirmed"], true, "{recovered}");
     }
 
-    // 3. Timeout (exit 124) where Orca actually created the terminal adopts it and suggests --confirm.
+    // 3. Timeout (exit 124) where a terminal appears in Orca leaves `.orca` and `pending.json` unbound and asks to inspect Orca.
     {
         let name = "slopmeister-retry-timeout";
         let mut t = World::new(name);
@@ -621,45 +621,21 @@ fn post_write_start_failure_names_state_and_retry() {
             1
         );
         assert!(
-            msg.contains("terminal term_fixture adopted in pending.json")
-                && msg.contains("--confirm")
+            msg.contains("terminal term_fixture observed in Orca (not bound)")
+                && msg.contains("inspect Orca terminals")
+                && !msg.contains("--confirm")
                 && !msg.contains("--redispatch"),
             "{msg}"
         );
-        assert_eq!(
-            text(t.state.join(format!("{name}.orca"))).trim(),
-            "term_fixture"
+        assert!(
+            !t.state.join(format!("{name}.orca")).exists(),
+            "must not adopt unverified terminal into .orca"
         );
-        assert_eq!(
-            read(t.config(&t.ws).join("pending.json"))["terminal"],
-            "term_fixture"
-        );
-        // Write the expected Codex transcript and confirm with the exact printed --confirm command.
-        let session = "00000000-0000-4000-8000-000000000001";
-        let items = [
-            json!({"type":"session_meta","payload":{"cwd":t.ws,"id":session}}),
-            json!({"type":"turn_context","payload":{"model":"fixture-model"}}),
-            json!({"type":"response_item","payload":{"role":"user","content":text(t.state.join(format!("{name}.md"))).trim_end()}}),
-        ];
-        put(
-            t.root
-                .join(format!("codex/sessions/rollout-{session}.jsonl")),
-            items.iter().map(|v| format!("{v}\n")).collect::<String>(),
-        );
-        let retry_str = msg.split_once("retry: ").unwrap().1;
-        let retry_args: Vec<&str> = retry_str
-            .strip_prefix("slop ")
-            .unwrap()
-            .split_whitespace()
-            .collect();
-        t.env.remove("TEST_ORCA_CREATE_FAIL");
-        let confirmed = t.ok(&t.home, &retry_args);
-        assert_eq!(confirmed["confirmed"], true, "{confirmed}");
-        assert_eq!(
-            text(t.state.join("calls"))
-                .matches("terminal create")
-                .count(),
-            1
+        assert!(
+            read(t.config(&t.ws).join("pending.json"))
+                .get("terminal")
+                .is_none(),
+            "must not bind unverified terminal into pending.json"
         );
     }
 
@@ -744,7 +720,23 @@ fn wrong_input_refuses_before_workspace_creation() {
     assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
     t.env.insert("PLOT_SESSION_ORCA", saved_orca.unwrap());
 
-    // 3. Conflicting live terminal record refuses before creating workspace or branch.
+    // 3. Malformed Orca repo list (missing `repos` array) refuses before creating workspace or branch.
+    let bad_orca = t.root.join("bad-repo-list-orca");
+    executable(&bad_orca, "#!/bin/sh\necho '{\"ok\":true,\"result\":{}}'\n");
+    let saved_orca = t.env.insert("PLOT_SESSION_ORCA", path(&bad_orca).into());
+    let malformed = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert!(
+        malformed["ok"] == false
+            && malformed["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("unreadable Orca repositories")),
+        "{malformed}"
+    );
+    assert!(!t.ws.exists());
+    assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
+    t.env.insert("PLOT_SESSION_ORCA", saved_orca.unwrap());
+
+    // 4. Conflicting live terminal record refuses before creating workspace or branch.
     put(t.state.join(format!("{name}.orca")), "term_fixture\n");
     put(t.state.join("live"), "");
     let active = t.launch(&["--tool", "codex", "--model", "fixture-model"]);

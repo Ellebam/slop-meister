@@ -187,7 +187,10 @@ pub(crate) fn retry_command(
         parts.push(safe_arg(binary));
     }
     if phase == RetryPhase::Redispatch {
-        if let Some(issue) = o.get("issue").filter(|_| issue_exists) {
+        if let Some(resume) = o.get("resume") {
+            parts.push("--resume".into());
+            parts.push(safe_arg(resume));
+        } else if let Some(issue) = o.get("issue").filter(|_| issue_exists) {
             parts.push("--issue".into());
             parts.push(safe_arg(issue));
         } else if let Some(note) = o.get("note") {
@@ -258,6 +261,14 @@ pub(crate) struct StartMode {
     pub(crate) probe: bool,
 }
 
+fn repo_list() -> Result<Value, String> {
+    let list = orca(&["repo", "list"])?;
+    list["repos"]
+        .as_array()
+        .ok_or("unreadable Orca repositories")?;
+    Ok(list)
+}
+
 pub(crate) fn preflight_start(
     o: &Options,
     ws: &Path,
@@ -276,7 +287,7 @@ pub(crate) fn preflight_start(
     if !reuse {
         super::inbox::saved(&records_dir.join(format!("{}.run", o.name)))?;
     }
-    orca(&["repo", "list"])?;
+    repo_list()?;
     let active = known(ws, home, &o.name)?;
     if !reuse && (active.is_some() || (ws.exists() && !workspace::occupants(ws)?.is_empty())) {
         return Err("workspace already active".into());
@@ -348,7 +359,7 @@ pub(crate) fn register(ws: &Path, directory: bool) -> Result<(), String> {
         ws.parent().unwrap().parent().unwrap()
     };
     let name = root.to_str().ok_or("invalid workspace path")?;
-    let list = orca(&["repo", "list"])?;
+    let list = repo_list()?;
     let found = list["repos"]
         .as_array()
         .ok_or("unreadable Orca repositories")?
@@ -462,19 +473,14 @@ fn create_terminal(
 }
 
 enum ObservedTerminal {
-    Adopted(String),
+    Observed(Vec<String>),
     NoneObserved,
-    Multiple,
     Unknown,
 }
 
-fn poll_created_terminal(
-    ws: &Path,
-    orca_file: &Path,
-    pending_file: &Path,
-    start: &mut Value,
-    err: &super::OrcaError,
-) -> ObservedTerminal {
+// Never bind an unverified terminal handle into `.orca` or `pending.json` after a failed create:
+// an unrelated terminal at the same workspace path could otherwise be closed by a later redispatch.
+fn poll_created_terminal(ws: &Path, err: &super::OrcaError) -> ObservedTerminal {
     let attempts =
         if matches!(err, super::OrcaError::Unavailable) || err.code() == "selector_not_found" {
             1
@@ -498,21 +504,11 @@ fn poll_created_terminal(
                     if row["worktreePath"] == json!(ws)
                         && let Some(id) = row["handle"].as_str().filter(|s| s.starts_with("term_"))
                     {
-                        handles.push(id.to_owned());
+                        handles.push(super::sanitize_text(id, 128));
                     }
                 }
-                if handles.len() == 1 {
-                    let handle = handles.remove(0);
-                    if write(orca_file, &handle, 0o600).is_ok() {
-                        start["terminal"] = json!(handle);
-                        if state::save(pending_file, start).is_ok() {
-                            return ObservedTerminal::Adopted(handle);
-                        }
-                    }
-                    return ObservedTerminal::Unknown;
-                }
-                if handles.len() > 1 {
-                    return ObservedTerminal::Multiple;
+                if !handles.is_empty() {
+                    return ObservedTerminal::Observed(handles);
                 }
             }
             Err(_) => return ObservedTerminal::Unknown,
@@ -634,26 +630,24 @@ pub(crate) fn start(
                 Ok(created) => created,
                 Err(err) => {
                     let cause = format!("orca terminal create failed ({})", err.code());
-                    return Err(
-                        match poll_created_terminal(ws, &file("orca"), &pending, &mut start, &err) {
-                            ObservedTerminal::Adopted(found) => wrap(
+                    return Err(match poll_created_terminal(ws, &err) {
+                        ObservedTerminal::Observed(handles) => {
+                            let list = handles.join(", ");
+                            wrap(
                                 cause,
-                                &format!("terminal {found} adopted in pending.json"),
-                                RetryPhase::Confirm,
-                            ),
-                            ObservedTerminal::NoneObserved => wrap(
-                                cause,
-                                "no terminal observed in Orca",
-                                RetryPhase::Redispatch,
-                            ),
-                            ObservedTerminal::Multiple => {
-                                wrap(cause, "multiple terminals in Orca", RetryPhase::Inspect)
-                            }
-                            ObservedTerminal::Unknown => {
-                                wrap(cause, "Orca terminal list unreadable", RetryPhase::Inspect)
-                            }
-                        },
-                    );
+                                &format!("terminal {list} observed in Orca (not bound)"),
+                                RetryPhase::Inspect,
+                            )
+                        }
+                        ObservedTerminal::NoneObserved => wrap(
+                            cause,
+                            "no terminal observed in Orca",
+                            RetryPhase::Redispatch,
+                        ),
+                        ObservedTerminal::Unknown => {
+                            wrap(cause, "Orca terminal list unreadable", RetryPhase::Inspect)
+                        }
+                    });
                 }
             };
         create_retries = retries;
@@ -802,5 +796,30 @@ mod tests {
             assert_eq!(got, non_retryable);
             assert_eq!(calls, 1, "must not retry {non_retryable:?}");
         }
+    }
+
+    #[test]
+    fn retry_command_preserves_claude_resume_without_stdin_placeholder() {
+        let mut flags = std::collections::BTreeMap::new();
+        flags.insert("redispatch".into(), vec![]);
+        flags.insert("tool".into(), vec!["claude".into()]);
+        flags.insert(
+            "resume".into(),
+            vec!["00000000-0000-4000-8000-000000000001".into()],
+        );
+        let opts = Options {
+            repo: Some("/tmp/repo".into()),
+            plot: "slopmeister".into(),
+            name: "slopmeister-resume".into(),
+            slot: false,
+            flags,
+            native: vec![],
+        };
+        let cmd = retry_command(&opts, None, RetryPhase::Redispatch, None, None, false);
+        assert_eq!(
+            cmd,
+            "slop launch /tmp/repo slopmeister slopmeister-resume --redispatch --tool claude --resume 00000000-0000-4000-8000-000000000001"
+        );
+        assert!(!cmd.contains("<kickoff-file>"));
     }
 }
