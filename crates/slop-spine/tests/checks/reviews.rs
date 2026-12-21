@@ -762,4 +762,41 @@ echo tampered >> demo-NOTES.md
             .contains("cause=subject_changed"),
         "{tampered}"
     );
+
+    // An unreadable file in the directory session reports the failing path in its I/O error.
+    if rustix::process::getuid().as_raw() != 0 {
+        let unreadable = folder.join("unreadable.txt");
+        fs::write(&unreadable, "blocked").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+        let (code, io_err) = run(&[
+            "review",
+            "run",
+            "--mode",
+            "end",
+            "--direction",
+            "codex-to-agy",
+            "--prompt-file",
+            prompt.to_str().unwrap(),
+        ]);
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::remove_file(&unreadable).unwrap();
+        assert_eq!(code, Some(1), "{io_err}");
+        assert!(
+            io_err["error"].as_str().unwrap().contains("unreadable.txt"),
+            "{io_err}"
+        );
+    }
+}
+
+#[test]
+fn git_session_refuses_missing_required_launch_fields() {
+    let w = World::new("");
+    let state_path = w.dir.join("state.json");
+    let original: Value = state::load(&state_path).unwrap();
+    for missing in ["baseline", "ship_target", "roots"] {
+        let mut edited = original.clone();
+        edited.as_object_mut().unwrap().remove(missing);
+        state::save(&state_path, &edited).unwrap();
+        w.fails(&["spine", "explain"], "invalid session state");
+    }
 }

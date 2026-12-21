@@ -26,7 +26,6 @@ pub struct Launch {
     pub shipping: String,
     #[serde(default)]
     pub ship_target: Option<Target>,
-    #[serde(default)]
     pub roots: Vec<String>,
     #[serde(default)]
     pub baseline: Option<String>,
@@ -108,6 +107,9 @@ impl Session {
         let guard = Lock::acquire(&dir.join(guard_name)).map_err(|_| "session busy or unsafe")?;
         let launch: Launch =
             state::load(&dir.join("state.json")).map_err(|_| "invalid session state")?;
+        if !is_dir && (launch.ship_target.is_none() || launch.baseline.is_none()) {
+            return Err("invalid session state".into());
+        }
         if launch.worktree != repo
             || launch.directory != is_dir
             || !crate::valid_id(&launch.task)

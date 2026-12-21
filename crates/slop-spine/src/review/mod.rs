@@ -33,9 +33,9 @@ fn directory_digest(root: &Path) -> Result<String> {
     }
     fn walk(base: &Path, dir: &Path, buf: &mut Vec<u8>) -> Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{}: {e}", dir.display()))?
             .collect::<std::io::Result<Vec<_>>>()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let name = entry.file_name();
@@ -44,10 +44,13 @@ fn directory_digest(root: &Path) -> Result<String> {
             }
             let path = entry.path();
             let rel = path.strip_prefix(base).unwrap_or(&path);
-            let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+            let meta = path
+                .symlink_metadata()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             let mode = meta.mode() & 0o7777;
             if meta.is_symlink() {
-                let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                let target =
+                    std::fs::read_link(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 buf.push(b'L');
                 push_bytes(buf, rel.as_os_str().as_encoded_bytes());
                 push_bytes(buf, target.as_os_str().as_encoded_bytes());
@@ -57,7 +60,7 @@ fn directory_digest(root: &Path) -> Result<String> {
                 push_bytes(buf, rel.as_os_str().as_encoded_bytes());
                 walk(base, &path, buf)?;
             } else if meta.is_file() {
-                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 buf.push(b'F');
                 buf.extend_from_slice(&mode.to_be_bytes());
                 push_bytes(buf, rel.as_os_str().as_encoded_bytes());
