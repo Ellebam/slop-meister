@@ -7,12 +7,11 @@ const state = JSON.parse(fs.readFileSync('run.json'))
 const attempt = state.attempt || 1
 const sha = state.merged ? 'b'.repeat(40) : state.sha
 const branch = state.merged ? 'main' : 'task'
-// The dropped job of run 50859167671, whose run was a failure.
-const recorded = {
-  dropped:{run:'failure',job:{id:11,name:'install (macos-15, aarch64-apple-darwin)',status:'completed',conclusion:'cancelled',
-    created_at:'2026-12-21T17:49:11Z',started_at:'2026-12-21T17:49:11Z',completed_at:'2026-12-21T18:04:12Z',
-    labels:['macos-15'],runner_id:0,runner_name:'',runner_group_id:0,steps:[]}}
-}[state.recorded]
+// The dropped job of run 50859167671. A job that waits when a newer push stops its build looks the same.
+const recorded = {dropped:'failure',stopped:'cancelled'}[state.recorded]
+const job = {id:11,name:'install (macos-15, aarch64-apple-darwin)',status:'completed',conclusion:'cancelled',
+  created_at:'2026-12-21T17:49:11Z',started_at:'2026-12-21T17:49:11Z',completed_at:'2026-12-21T18:04:12Z',
+  labels:['macos-15'],runner_id:0,runner_name:'',runner_group_id:0,steps:[]}
 const result = attempt === 1 ? 'failed' : 'succeeded'
 const status = attempt === 1 ? 'failed' : 'success'
 const conclusion = attempt === 1 ? 'failure' : 'success'
@@ -45,8 +44,8 @@ function github() {
   }
   if (endpoint.endsWith('/jobs')) {
     const n = endpoint.endsWith('/attempts/1/jobs') ? 1 : attempt
-    if (recorded) return {jobs:[n===(state.first || 1) ? {...recorded.job,run_attempt:n}
-      : {...recorded.job,id:12,conclusion:'success',runner_id:1000010742,run_attempt:n,started_at:'2026-12-21T18:39:22Z'}]}
+    if (recorded) return {jobs:[n===(state.first || 1) ? {...job,run_attempt:n}
+      : {...job,id:12,conclusion:'success',runner_id:1000010742,run_attempt:n,started_at:'2026-12-21T18:39:22Z'}]}
     return {jobs:[
       {id:10+n,name:'flaky',status:'completed',conclusion:n===1?'failure':'success',run_attempt:n},
       {id:20+n,name:'control',status:'completed',conclusion:'success',run_attempt:n,
@@ -55,7 +54,7 @@ function github() {
   assert.equal(endpoint,'repos/example/project/actions/runs/7')
   return {id:7,repository:repo,head_repository:{id:state.foreign?42:1},head_branch:branch,
     head_sha:sha,status:'completed',
-    conclusion:recorded && attempt===(state.first || 1) ? recorded.run : conclusion,run_attempt:attempt,event:'push'}
+    conclusion:recorded && attempt===(state.first || 1) ? recorded : conclusion,run_attempt:attempt,event:'push'}
 }
 
 function gitlab() {

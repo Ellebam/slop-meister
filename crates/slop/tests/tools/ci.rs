@@ -105,8 +105,12 @@ printf '{"v":1,"ok":true,"exit_code":0,"result":{"worktree":"%s","verified":true
             ("merged", false, true, 1),
             ("dropped", false, true, 1),
             ("dropped-again", false, false, 0),
+            ("stopped", false, false, 0),
         ] {
-            let recorded = case.split('-').next().filter(|name| *name == "dropped");
+            let recorded = case
+                .split('-')
+                .next()
+                .filter(|name| matches!(*name, "dropped" | "stopped"));
             if recorded.is_some() && provider != "gh" {
                 continue;
             }
