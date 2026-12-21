@@ -1549,6 +1549,18 @@ fn command_progress_outlives_the_command_and_counts_in_small_steps() {
         Some("escalate")
     );
 
+    // Use in the first minutes after a notice counts, and use before it does not.
+    let mut p = Progress::default();
+    assert_eq!(p.stall(&w, &row("working", 0, Some(0)), 2 * MINUTE), None);
+    let r = row("working", 20, Some(0));
+    assert_eq!(p.stall(&w, &r, 22 * MINUTE), Some("nudge"));
+    p.sent("nudge", 22 * MINUTE);
+    for minute in (24..44).step_by(2) {
+        let r = row("working", minute - 2, Some(150));
+        assert_eq!(p.stall(&w, &r, minute * MINUTE), None, "{minute}");
+        p = roundtrip(&p, &w);
+    }
+
     // After a notice, or first seen late, a watch at 15 ms per sample is progress again.
     for (noticed, start) in [(true, 22), (false, 25)] {
         let mut p = Progress::default();
@@ -1611,6 +1623,12 @@ fn notes_lines_are_read_anywhere_up_to_the_limit() {
             "{size}"
         );
         assert_eq!(!activity::values(&head, "Waiting on:").is_empty(), found);
+    }
+    // A line that would make a remote host's reply too large is no owner.
+    for kind in ["host:", "run:run_"] {
+        let line = |n: usize| format!("Context recovery owner: {kind}{}", "a".repeat(n));
+        assert!(activity::owner(&line(64)).is_some(), "{kind}");
+        assert_eq!(activity::owner(&line(65)), None, "{kind}");
     }
 }
 

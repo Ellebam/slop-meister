@@ -151,9 +151,7 @@ impl Progress {
             "ci-stalled" => {}
             _ => {
                 self.notices = if review == "nudge" { 1 } else { 2 };
-                self.last_notice = t;
-                // Count command progress anew, so earlier use cannot delay the next notice.
-                self.cmd_cpu = None
+                self.last_notice = t
             }
         }
     }
@@ -435,6 +433,7 @@ impl Progress {
         } else {
             CPU_STEP_ENDED
         };
+        let mut unused = None;
         let paused_until = match (
             r["runningCommand"]["ageSeconds"].as_u64(),
             r["runningCommand"]["cpuMs"].as_u64(),
@@ -482,6 +481,8 @@ impl Progress {
                 // Keep the old baseline so slow progress adds up across samples.
                 if progressed {
                     self.cmd_cpu = Some(next);
+                } else {
+                    unused = Some(next);
                 }
                 self.cmd_pause.saturating_add(COMMAND_LIMIT)
             }
@@ -527,6 +528,10 @@ impl Progress {
         };
         if deadline.max(paused_until) > t {
             return None;
+        }
+        // Count command progress anew, so earlier use cannot delay the next notice.
+        if unused.is_some() {
+            self.cmd_cpu = unused;
         }
         Some(action)
     }
