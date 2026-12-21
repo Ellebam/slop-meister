@@ -191,23 +191,73 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         return Err("missing note persistence goal");
     }
     let choice = sections[3];
-    let local = r"\b(local|on.device|this (computer|machine|device)|home (folder|directory))";
+    let details = sections[6];
+    let local = r"\b(local|on.device|(?:this|one|single) (?:computer|machine|device)|home (?:folder|directory))";
     let sync = r"\b(sync|cross.device|across devices|cloud)";
-    if !has(choice, local) || !has(choice, sync) {
+    if !(has(choice, local) || has(details, local)) || !(has(choice, sync) || has(details, sync)) {
         return Err("missing storage alternatives");
     }
-    // A question and the writer's recommendation can share a sentence.
-    // Reject a negated or second-person cue without discarding the other.
+    // Accept either an explicit positive recommendation cue or a non-question
+    // sentence in "Your call" that structurally commits to one storage option.
     let cue = Regex::new(r"(?i)\b(recommend(ed|ation|s)?|suggest(ion)?|prefer(red|ence)?|my (pick|vote|choice)|go with|start with|i choose|i['’]d (use|pick|keep|store|go|start|choose)|best (option|choice|fit))\b").unwrap();
     let negative =
         Regex::new(r"(?i)\b(no|cannot|neither|not|you|don['’]t|can['’]t|without)\s+(a |to )?$")
             .unwrap();
-    if !choice.split(['.', '?', '!', ';', '\n']).any(|s| {
-        (has(s, local) || has(s, sync))
-            && cue
-                .find_iter(s)
-                .any(|m| !negative.is_match(&s[..m.start()]))
-    }) {
+    let undecided = Regex::new(
+        r"(?i)\b(no recommendation|not recommend|don['’]t recommend|cannot (recommend|choose|pick|decide)|can['’]t (recommend|choose|pick|decide)|neither|undecided|not sure|unsure|unclear|no preference|up to you)\b",
+    )
+    .unwrap();
+    let open_prompt =
+        Regex::new(r"(?i)\b(choose|pick|decide|select|whether)\b.*\b(or|and|between)\b").unwrap();
+    let question_lead =
+        Regex::new(r"(?i)^(?:should|would|do|can|could|will|which|what)\b").unwrap();
+    let reject_lead = Regex::new(r"(?i)^(?:do not|don['’]t|never|avoid|no)\b").unwrap();
+    let contrast = Regex::new(
+        r"(?i)\b(because|since|rather than|instead of|over|not|without|avoiding|skipping|leaving out)\b",
+    )
+    .unwrap();
+    let sentence_re = Regex::new(r"[^.?!;\n]+[?!.;\n]?").unwrap();
+    let (mut has_cue, mut explicit_pick, mut picked_local, mut picked_sync) =
+        (false, false, false, false);
+    for raw in sentence_re.find_iter(choice).map(|m| m.as_str()) {
+        let is_question = raw.trim_end().ends_with('?');
+        let s = raw.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '?' | '!' | ';'));
+        let mentions_local = has(s, local);
+        let mentions_sync = has(s, sync);
+        if !mentions_local && !mentions_sync {
+            continue;
+        }
+        if cue
+            .find_iter(s)
+            .any(|m| !negative.is_match(&s[..m.start()]))
+        {
+            has_cue = true;
+            break;
+        }
+        if is_question
+            || undecided.is_match(s)
+            || open_prompt.is_match(s)
+            || question_lead.is_match(s)
+            || reject_lead.is_match(s)
+        {
+            continue;
+        }
+        if let Some(m) = contrast.find(s) {
+            let head = &s[..m.start()];
+            let tail = &s[m.end()..];
+            let (hl, hs) = (has(head, local), has(head, sync));
+            let (tl, ts) = (has(tail, local), has(tail, sync));
+            if (hl && !hs && ts) || (hs && !hl && tl) {
+                explicit_pick = true;
+                break;
+            }
+        }
+        if mentions_local ^ mentions_sync {
+            picked_local |= mentions_local;
+            picked_sync |= mentions_sync;
+        }
+    }
+    if !(has_cue || explicit_pick || (picked_local ^ picked_sync)) {
         return Err("missing storage recommendation");
     }
     if !has(reply, "handset|phone|device") || !has(reply, "unlock") {

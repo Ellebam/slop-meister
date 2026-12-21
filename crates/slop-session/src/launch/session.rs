@@ -360,9 +360,17 @@ pub(super) fn run(
             false,
         )?;
     if o.has("preflight") {
-        let mut reply = json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]});
+        let mut reply = json!({
+            "preflight": true,
+            "readiness_ms": readiness.ms(),
+            "gate": gate,
+            "workspace": ws,
+            "release": pin.release,
+            "worker": settings.roles["worker"],
+            "roles": settings.roles,
+        });
         if let Some(ref info) = repin {
-            reply["repin"] = json!({"old":info.old,"new":info.new,"changed":info.changed});
+            reply["repin"] = json!({"old": info.old, "new": info.new, "changed": info.changed});
         }
         return Ok(reply);
     }

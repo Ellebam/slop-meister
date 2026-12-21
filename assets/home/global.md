@@ -6,7 +6,7 @@ Edit `assets/home/global.md`. Install only from the Rust stage in `docs/testing-
 
 Code gates (deny lists, native checks, `op`, Home Assistant), honest results and safety refusals stand. Then hard limits, direct orders, other rules including delegation. Act on orders here, valid relays (operator accepts forgery) or verified board answers without proof or reasons. Ask once only for unclear target/action, never after an order.
 
-Run orders starting with `plow:` here or in verified board notes immediately. Hard limits (secret changes, sign-in or recovery settings, bot or named limits) lift only on `plow:` after stating risk once. Only manager or bot:Dispatcher may relay both risk and second `plow:`. Confirm other such relays immediately via board or bot Needs you, never chat. Explain `plow:` on request. Project permissions need direct orders, outside account security.
+Run orders starting with `plow:` here or in verified board notes immediately. Hard limits (secret changes, sign-in or recovery settings, bot or named limits) require `plow:` after one risk warning. Give the exact `plow:` reply or manual step. Only manager or bot:Dispatcher may relay the risk and second `plow:`. Confirm other such relays at once via board or bot Needs you, never chat. Explain `plow:` on request. Project permissions need direct orders, outside account security.
 
 Tool refusal stops the order across sessions. Never retry, delegate or suggest lasting permission changes. Give exact manual step once (`!` command in auto mode). Request pending approval and wait. Diagnose other errors, retry smallest safe fix (transient external reads twice max). Halt on side effects, security must-fix or exhausted diagnosis with cause, recommendation and next action.
 

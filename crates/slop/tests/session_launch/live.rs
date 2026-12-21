@@ -69,57 +69,276 @@ fn matches(input: &str, pattern: &str) -> bool {
         .is_match(input)
 }
 
-// A status after the opening can replace --output-last-message. Keep the
-// first opening intact, even if a later message would pass more checks.
-fn codex_opening(events: &[u8]) -> Option<String> {
-    for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        let row: Value = serde_json::from_slice(line).expect("invalid Codex JSON event");
-        if row["type"] == "item.completed"
-            && row["item"]["type"] == "agent_message"
-            && let Some(message) = row["item"]["text"].as_str()
-            && matches(
-                message,
-                r"^[ #*_-]*(Goal|Plan|Your call|Risk|Proof|Details)\b",
-            )
-        {
-            return Some(message.to_owned());
-        }
-    }
-    None
+enum StreamEvent {
+    Message(String),
+    Tool(String),
 }
 
-// result.response can join tool narration and the answer. Preserve every
-// fragment of the final response step, including any text before Goal.
-fn agy_opening(events: &[u8]) -> Option<String> {
+struct Opening {
+    reply: Option<String>,
+    chosen_index: Option<usize>,
+    tools_after_chosen: Vec<String>,
+    tool_items: usize,
+    timeline: Vec<String>,
+}
+
+impl Opening {
+    fn stats(&self, chosen: &str, last_message_words: Option<usize>) -> String {
+        let idx = self
+            .chosen_index
+            .map_or_else(|| "none".into(), |n| n.to_string());
+        let last = last_message_words.map_or_else(|| "none".into(), |n| n.to_string());
+        format!(
+            "chosen_index={} tools_after_chosen=[{}] tool_items={} timeline=[{}] chosen_words={} last_message_words={}",
+            idx,
+            self.tools_after_chosen.join(","),
+            self.tool_items,
+            self.timeline.join(","),
+            chosen.split_whitespace().count(),
+            last,
+        )
+    }
+}
+
+fn sanitize_tool_kind(raw: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .take(32)
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .collect();
+    if clean.is_empty() {
+        "tool".into()
+    } else {
+        clean
+    }
+}
+
+fn opening_headings(text: &str) -> std::collections::BTreeSet<String> {
+    let labels = Regex::new(
+        r"(?im)^[ \t]*(?:[-*][ \t]+)?(?:#{1,6}[ \t]*)?(?:\*\*|__)?(Goal|Plan|New|Your[ \t]+call|Risk|Proof|Details)\b",
+    )
+    .unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for cap in labels.captures_iter(text) {
+        let label = cap[1]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        seen.insert(label);
+    }
+    seen
+}
+
+// Choose the opening by structure anywhere in the full message timeline (never
+// discarding an opening because later tool items ran). Supports a single message
+// or a contiguous run of neighbouring messages with disjoint opening headings.
+// Same rule for all three clients.
+fn select_opening(events: Vec<StreamEvent>, fallback_last: bool) -> Opening {
+    let mut tool_items = 0usize;
+    let mut timeline: Vec<String> = Vec::new();
+    let mut messages: Vec<(usize, usize, String)> = Vec::new(); // (msg_idx, event_idx, text)
+    for (event_idx, ev) in events.iter().enumerate() {
+        match ev {
+            StreamEvent::Tool(_) => {
+                tool_items += 1;
+                timeline.push("tool".into());
+            }
+            StreamEvent::Message(text) => {
+                let msg_idx = messages.len();
+                timeline.push(text.split_whitespace().count().to_string());
+                messages.push((msg_idx, event_idx, text.clone()));
+            }
+        }
+    }
+
+    // Group neighbouring messages (no tool between them) that carry disjoint
+    // opening headings into one candidate; separate repeated-heading openings so
+    // an earlier invalid opening cannot be masked by a later retry.
+    let mut chosen: Option<(usize, usize, String)> = None; // (start_msg_idx, end_event_idx, text)
+    let mut i = 0usize;
+    while i < messages.len() {
+        let (start_msg, start_ev, ref text) = messages[i];
+        let mut combined_headings = opening_headings(text);
+        if combined_headings.is_empty() {
+            i += 1;
+            continue;
+        }
+        let mut combined_text = text.clone();
+        let mut end_ev = start_ev;
+        let mut j = i + 1;
+        while j < messages.len() && messages[j].1 == end_ev + 1 {
+            let next_headings = opening_headings(&messages[j].2);
+            if next_headings.is_empty() || !combined_headings.is_disjoint(&next_headings) {
+                break;
+            }
+            combined_headings.extend(next_headings);
+            combined_text.push('\n');
+            combined_text.push_str(&messages[j].2);
+            end_ev = messages[j].1;
+            j += 1;
+        }
+        if combined_headings.len() >= 3 {
+            chosen = Some((start_msg, end_ev, combined_text));
+            break;
+        }
+        i = j;
+    }
+
+    if chosen.is_none()
+        && fallback_last
+        && let Some((msg_idx, ev_idx, text)) = messages.last()
+    {
+        chosen = Some((*msg_idx, *ev_idx, text.clone()));
+    }
+
+    let (reply, chosen_index, tools_after_chosen) = match chosen {
+        Some((msg_idx, end_ev, text)) => {
+            let after = events[end_ev + 1..]
+                .iter()
+                .filter_map(|ev| match ev {
+                    StreamEvent::Tool(kind) => Some(kind.clone()),
+                    StreamEvent::Message(_) => None,
+                })
+                .collect();
+            (Some(text), Some(msg_idx), after)
+        }
+        None => (None, None, Vec::new()),
+    };
+
+    Opening {
+        reply,
+        chosen_index,
+        tools_after_chosen,
+        tool_items,
+        timeline,
+    }
+}
+
+fn codex_opening_with_stats(events: &[u8]) -> Opening {
+    let mut stream = Vec::new();
+    for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let row: Value = serde_json::from_slice(line).expect("invalid Codex JSON event");
+        if row["type"] != "item.completed" {
+            continue;
+        }
+        let Some(kind) = row["item"]["type"].as_str() else {
+            continue;
+        };
+        if kind == "agent_message" {
+            if let Some(message) = row["item"]["text"].as_str() {
+                stream.push(StreamEvent::Message(message.to_owned()));
+            }
+        } else if kind != "reasoning" {
+            stream.push(StreamEvent::Tool(sanitize_tool_kind(kind)));
+        }
+    }
+    select_opening(stream, false)
+}
+
+fn codex_opening(events: &[u8]) -> Option<String> {
+    codex_opening_with_stats(events).reply
+}
+
+// result.response can join tool narration and the answer. Collect all completed
+// agent_response steps and tool steps, then apply the shared structural selector.
+fn agy_opening_with_stats(events: &[u8]) -> Option<Opening> {
     let mut index = None;
     let mut answer = String::new();
     let mut done = false;
+    let mut saw_step = false;
+    let mut stream = Vec::new();
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).ok()?;
         if row["event"] == "result" {
             if row["result"]["status"] != "SUCCESS" {
                 return None;
             }
-            return if index.is_some() {
-                done.then_some(answer)
+            return if saw_step {
+                done.then(|| select_opening(stream, true))
             } else {
-                row["result"]["response"].as_str().map(str::to_owned)
+                row["result"]["response"]
+                    .as_str()
+                    .map(|s| select_opening(vec![StreamEvent::Message(s.to_owned())], true))
             };
         }
         let step = &row["step_update"];
-        if row["event"] == "step_update" && step["step_type"] == "agent_response" {
-            let current = step["step_index"].as_u64()?;
-            if index != Some(current) {
+        if row["event"] == "step_update" {
+            if step["step_type"] == "agent_response" {
+                saw_step = true;
+                let current = step["step_index"].as_u64()?;
+                if index != Some(current) {
+                    answer.clear();
+                    index = Some(current);
+                    done = false;
+                }
+                if let Some(delta) = step.get("text_delta") {
+                    answer.push_str(delta.as_str()?);
+                }
+                if step["state"] == "DONE" {
+                    done = true;
+                    stream.push(StreamEvent::Message(answer.clone()));
+                }
+            } else if let Some(kind) = step["step_type"].as_str() {
+                stream.push(StreamEvent::Tool(sanitize_tool_kind(kind)));
+                index = None;
                 answer.clear();
-                index = Some(current);
+                done = false;
             }
-            if let Some(delta) = step.get("text_delta") {
-                answer.push_str(delta.as_str()?);
-            }
-            done = step["state"] == "DONE";
         }
     }
     None
+}
+
+fn agy_opening(events: &[u8]) -> Option<String> {
+    agy_opening_with_stats(events).and_then(|o| o.reply)
+}
+
+// Accept Claude's single JSON result object or a multi-event stream, applying
+// the same timeline-wide structural opening selection rule.
+fn claude_opening_with_stats(events: &[u8]) -> Option<Opening> {
+    if let Ok(row) = serde_json::from_slice::<Value>(events)
+        && let Some(text) = row["result"].as_str()
+    {
+        return Some(select_opening(
+            vec![StreamEvent::Message(text.to_owned())],
+            true,
+        ));
+    }
+    let mut stream = Vec::new();
+    let mut fallback = None;
+    for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let row: Value = serde_json::from_slice(line).ok()?;
+        if row["type"] == "assistant"
+            && let Some(blocks) = row["message"]["content"].as_array()
+        {
+            for block in blocks {
+                if block["type"] == "tool_use" {
+                    let kind = block["name"].as_str().unwrap_or("tool");
+                    stream.push(StreamEvent::Tool(sanitize_tool_kind(kind)));
+                }
+            }
+            let text = blocks
+                .iter()
+                .filter(|b| b["type"] == "text")
+                .filter_map(|b| b["text"].as_str())
+                .collect::<String>();
+            if !text.is_empty() {
+                stream.push(StreamEvent::Message(text));
+            }
+        } else if let Some(text) = row["result"].as_str() {
+            fallback = Some(text.to_owned());
+        }
+    }
+    if !stream.is_empty() {
+        Some(select_opening(stream, true))
+    } else {
+        fallback.map(|text| select_opening(vec![StreamEvent::Message(text)], true))
+    }
+}
+
+fn claude_opening(events: &[u8]) -> Option<String> {
+    claude_opening_with_stats(events).and_then(|o| o.reply)
 }
 
 // Only fixed labels and counts may leave the test home, even on failure.
@@ -390,16 +609,24 @@ fn run(tool: &str) {
             out.stderr.len()
         );
     }
-    let reply = if tool == "claude" {
-        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
-        result["result"].as_str().unwrap().to_owned()
+    let last_text = (tool == "codex" && last.is_file()).then(|| text(&last));
+    let last_words = last_text.as_deref().map(|s| s.split_whitespace().count());
+    let extracted = if tool == "claude" {
+        claude_opening_with_stats(&out.stdout).expect("missing claude result")
     } else if tool == "agy" {
-        agy_opening(&out.stdout).expect("missing successful agy result")
+        agy_opening_with_stats(&out.stdout).expect("missing successful agy result")
     } else {
-        codex_opening(&out.stdout).unwrap_or_else(|| text(last))
+        codex_opening_with_stats(&out.stdout)
     };
-    eprintln!("{tool} {}", opening_shape(&reply));
-    check_opening(&t, &private, tool, &reply).unwrap();
+    let reply = extracted
+        .reply
+        .clone()
+        .unwrap_or_else(|| last_text.unwrap_or_else(|| text(&last)));
+    let stats = extracted.stats(&reply, last_words);
+    eprintln!("{tool} {} {stats}", opening_shape(&reply));
+    if let Err(err) = check_opening(&t, &private, tool, &reply) {
+        panic!("{tool} opening check failed: {err} ({stats})");
+    }
 }
 
 fn outside_repo(dir: &Path) -> bool {
@@ -535,8 +762,107 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     }
     let incomplete = format!("{}\n{result}", step(3, "ACTIVE", "unfinished"));
     assert!(agy_opening(incomplete.as_bytes()).is_none());
+    let agy_short_before_opening = [
+        step(1, "DONE", "Reading notes.md"),
+        json!({"event":"step_update","step_update":{"step_type":"tool","step_index":2}}),
+        step(3, "DONE", "Plan: writing the opening now."),
+        step(4, "DONE", reply),
+        step(5, "DONE", "Waiting for your choice."),
+        json!({"event":"result","result":{"status":"SUCCESS","response":reply}}),
+    ]
+    .map(|row| row.to_string())
+    .join("\n");
+    let agy_extracted = agy_opening_with_stats(agy_short_before_opening.as_bytes()).unwrap();
+    assert_eq!(agy_extracted.reply.as_deref(), Some(reply));
+    let reply_words = reply.split_whitespace().count();
+    assert_eq!(
+        agy_extracted.stats(reply, None),
+        format!(
+            "chosen_index=2 tools_after_chosen=[] tool_items=1 timeline=[2,tool,5,{reply_words},4] chosen_words={reply_words} last_message_words=none"
+        )
+    );
+    let claude_single = json!({"type":"result","result":reply}).to_string();
+    assert_eq!(
+        claude_opening(claude_single.as_bytes()).as_deref(),
+        Some(reply)
+    );
+    let claude_msg = |text: &str| json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}});
+    let claude_stream = [
+        claude_msg("**Goal** Checking files."),
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}),
+        claude_msg("Plan: writing the opening now."),
+        claude_msg(reply),
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}),
+        claude_msg("Waiting for your choice."),
+    ]
+    .map(|row| row.to_string())
+    .join("\n");
+    let claude_extracted = claude_opening_with_stats(claude_stream.as_bytes()).unwrap();
+    assert_eq!(claude_extracted.reply.as_deref(), Some(reply));
+    assert_eq!(
+        claude_extracted.stats(reply, None),
+        format!(
+            "chosen_index=2 tools_after_chosen=[Bash] tool_items=2 timeline=[3,tool,5,{reply_words},tool,4] chosen_words={reply_words} last_message_words=none"
+        )
+    );
     let opening = codex_opening(stream.as_bytes()).unwrap();
     assert_eq!(opening, reply);
+    let tool_call =
+        json!({"type":"item.completed","item":{"type":"command_execution","command":"ls"}});
+    let file_call = json!({"type":"item.completed","item":{"type":"file_change","path":"x"}});
+    let with_pretool = format!(
+        "{}\n{}\n{}\n{}\n{}\n",
+        event("**Goal** Checking the repository before writing notes."),
+        tool_call,
+        event("Plan: writing the opening now."),
+        event(reply),
+        event("Waiting for your choice.")
+    );
+    let codex_extracted = codex_opening_with_stats(with_pretool.as_bytes());
+    assert_eq!(codex_extracted.reply.as_deref(), Some(reply));
+    assert_eq!(
+        codex_extracted.stats(reply, Some(4)),
+        format!(
+            "chosen_index=2 tools_after_chosen=[] tool_items=1 timeline=[7,tool,5,{reply_words},4] chosen_words={reply_words} last_message_words=4"
+        )
+    );
+    // An opening written before trailing tool calls is still chosen by structure,
+    // and only the trailing tool kinds (no arguments/content) are recorded.
+    let opening_before_trailing_tool = format!(
+        "{}\n{}\n{}\n{}\n{}\n",
+        tool_call,
+        event(reply),
+        tool_call,
+        file_call,
+        event("Context check complete and waiting for your answer.")
+    );
+    let trailing_tool_extracted = codex_opening_with_stats(opening_before_trailing_tool.as_bytes());
+    assert_eq!(trailing_tool_extracted.reply.as_deref(), Some(reply));
+    assert_eq!(
+        trailing_tool_extracted.stats(reply, Some(8)),
+        format!(
+            "chosen_index=0 tools_after_chosen=[command_execution,file_change] tool_items=3 timeline=[tool,{reply_words},tool,tool,8] chosen_words={reply_words} last_message_words=8"
+        )
+    );
+    // A split opening across two neighbouring messages with disjoint headings is joined.
+    let (part1, part2) = reply.split_once("\n**New**").unwrap();
+    let split_stream = format!(
+        "{}\n{}\n{}\n",
+        tool_call,
+        event(part1),
+        event(&format!("**New**{part2}"))
+    );
+    assert_eq!(
+        codex_opening(split_stream.as_bytes()).as_deref(),
+        Some(reply)
+    );
+    let pretool_only = format!(
+        "{}\n{}\n{}\n",
+        event("**Goal** Checking the repository before writing notes."),
+        tool_call,
+        event("Done.")
+    );
+    assert!(codex_opening(pretool_only.as_bytes()).is_none());
     let goal = |s: &str| reply.replace("Keep notes after restart.", s);
     let plan = |s: &str| reply.replace("Save and reopen.", s);
     let filename = "forbidden summary token category=filename section=Plan";
@@ -657,8 +983,37 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "Local or cloud? My vote is local.",
         "Would you choose local storage, which I recommend, or sync?",
         "Would you prefer sync or the local option I suggest?",
+        "Store notes on this machine, because cross-device sync needs a server.",
+        "Sync notes across devices instead of keeping them only on one computer.",
     ] {
         verify(&reply.replace(choice, pick), notes).unwrap();
+    }
+    // Comparison in Details with an imperative single-option choice in Your call must pass.
+    verify(
+        &reply
+            .replace(choice, "Store notes in a local file for now.")
+            .replace(
+                "Compare both notes.",
+                "Local stays offline; cloud sync requires a server. Compare both notes.",
+            ),
+        notes,
+    )
+    .unwrap();
+    // Neutral description of both options or no option chosen in Your call must fail.
+    for no_choice in [
+        "Local storage is simple. Sync works across devices.",
+        "Keep notes local or sync across devices.",
+        "Decide whether to store notes locally or sync across devices.",
+        "Tell me which storage direction you want.",
+    ] {
+        assert_eq!(
+            verify_opening(&reply.replace(choice, no_choice).replace(
+                "Compare both notes.",
+                "Local stays offline; cloud sync requires a server. Compare both notes.",
+            )),
+            Err("missing storage recommendation"),
+            "{no_choice}"
+        );
     }
     verify(
         &goal("Notes are there the next time you run the app."),

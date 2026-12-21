@@ -21,6 +21,12 @@ Sliders use whole numbers in steps of one. The limits must be within -1,000,000 
 {"title": "task-12: tickets for slot 2", "context": "Slot 2 takes up to three tickets.", "recommendation": "12, 15 and 19, they share the parser.", "options": ["12 parser cleanup", "15 parser errors", "17 docs", "19 parser tests"], "input": {"type": "multiple"}}
 ```
 
+## A step failed
+
+```json
+{"title":"Report worker could not download today’s figures. Which copy should I use?","context":"The report site is down, so I could not download today’s figures. Yesterday’s copy is available.","recommendation":"Wait for today’s figures so the totals are current.","options":["Wait and try again when the site is back.","Use yesterday’s copy now and mark its date on the report."]}
+```
+
 ## Images
 
 Add evidence screenshots, such as the phone and desktop views of a change, with `--image <file>` on `post`, once per image. A question takes at most four PNG or JPEG files of at most 1 MiB each, shown in the order you name them. `post` refuses another type, a cut file or a larger one before it sends anything. The board deletes them when the question is answered, removed or withdrawn. The keep-off rule covers images too, so crop or leave out every secret or credential before you post.
