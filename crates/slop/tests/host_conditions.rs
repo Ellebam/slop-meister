@@ -433,7 +433,10 @@ fn linked_checkout_confirms_agy_launch() {
     t.env.insert("TEST_PID", "1".into());
     let wrong = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
     assert_eq!(wrong["ok"], false, "{wrong}");
-    assert_eq!(wrong["error"], "unverified occupant", "{wrong}");
+    assert_eq!(
+        wrong["error"], "unverified occupant: caller not bound",
+        "{wrong}"
+    );
     t.env.insert("TEST_PID", saved_pid.clone());
 
     // A symlinked evidence file is still refused during claim close.
@@ -442,7 +445,10 @@ fn linked_checkout_confirms_agy_launch() {
     symlink(&backup, &expected_evidence).unwrap();
     let linked = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
     assert_eq!(linked["ok"], false, "{linked}");
-    assert_eq!(linked["error"], "unsafe delivery evidence", "{linked}");
+    assert_eq!(
+        linked["error"], "unsafe delivery evidence: link chain",
+        "{linked}"
+    );
     fs::remove_file(&expected_evidence).unwrap();
     fs::rename(&backup, &expected_evidence).unwrap();
 
@@ -465,7 +471,10 @@ fn linked_checkout_confirms_agy_launch() {
     // Without ORCA_TERMINAL_HANDLE, caller is unverified.
     let unverified = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
     assert_eq!(unverified["ok"], false, "{unverified}");
-    assert_eq!(unverified["error"], "unverified occupant", "{unverified}");
+    assert_eq!(
+        unverified["error"], "unverified occupant: caller not bound",
+        "{unverified}"
+    );
 
     // With the bound terminal handle matching .orca and calling worker ppid, a linked evidence file is still refused.
     let handle = fs::read_to_string(real_records.join("slopmeister-linked-agy.orca"))
@@ -478,7 +487,7 @@ fn linked_checkout_confirms_agy_launch() {
     let pending_linked = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
     assert_eq!(pending_linked["ok"], false, "{pending_linked}");
     assert_eq!(
-        pending_linked["error"], "unsafe delivery evidence",
+        pending_linked["error"], "unsafe delivery evidence: link chain",
         "{pending_linked}"
     );
     fs::remove_file(&expected_evidence).unwrap();

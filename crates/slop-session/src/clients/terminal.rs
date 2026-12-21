@@ -27,16 +27,21 @@ pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, 
     let uid = rustix::process::getuid().as_raw();
     let checkout = home.join(".slopmeister/checkout");
     let resolved = if let Ok(tail) = dir.strip_prefix(&checkout) {
-        let parent = checkout.parent().ok_or("unsafe launcher storage")?;
+        let parent = checkout
+            .parent()
+            .ok_or("unsafe launcher storage: linked ancestor")?;
         if !checkout.is_absolute() || parent.ancestors().any(Path::is_symlink) {
-            return Err("unsafe launcher storage".into());
+            return Err("unsafe launcher storage: linked ancestor".into());
         }
         let base = match checkout.symlink_metadata() {
-            Ok(m) if m.is_symlink() && m.uid() == uid => {
+            Ok(m) if m.is_symlink() => {
+                if m.uid() != uid {
+                    return Err("unsafe launcher storage: foreign owner".into());
+                }
                 let target = parent.join(
                     checkout
                         .read_link()
-                        .map_err(|_| "unsafe launcher storage")?,
+                        .map_err(|_| "unsafe launcher storage: unreadable link")?,
                 );
                 // Check each component without trailing slashes or `.`, which make lstat follow links.
                 let mut walk = PathBuf::new();
@@ -47,7 +52,7 @@ pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, 
                         _ => {
                             walk.push(part);
                             if walk.is_symlink() {
-                                return Err("unsafe launcher storage".into());
+                                return Err("unsafe launcher storage: link chain".into());
                             }
                         }
                     }
@@ -59,14 +64,20 @@ pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, 
             Ok(m) if m.is_dir() => checkout
                 .canonicalize()
                 .map_err(|_| "missing launcher storage")?,
-            Ok(_) => return Err("unsafe launcher storage".into()),
+            Ok(_) => return Err("unsafe launcher storage: not a directory".into()),
             Err(_) => return Err("missing launcher storage".into()),
         };
         let meta = base
             .symlink_metadata()
             .map_err(|_| "missing launcher storage")?;
-        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o002 != 0 {
-            return Err("unsafe launcher storage".into());
+        if !meta.is_dir() {
+            return Err("unsafe launcher storage: not a directory".into());
+        }
+        if meta.uid() != uid {
+            return Err("unsafe launcher storage: foreign owner".into());
+        }
+        if meta.mode() & 0o002 != 0 {
+            return Err("unsafe launcher storage: world-writable".into());
         }
         if tail.as_os_str().is_empty() {
             base
@@ -79,15 +90,24 @@ pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, 
     let meta = resolved
         .symlink_metadata()
         .map_err(|_| "missing launcher storage")?;
-    if !meta.is_dir()
-        || meta.uid() != uid
-        || meta.mode() & 0o002 != 0
-        || resolved
-            .canonicalize()
-            .map_err(|_| "missing launcher storage")?
-            != resolved
+    if meta.is_symlink() {
+        return Err("unsafe launcher storage: link chain".into());
+    }
+    if !meta.is_dir() {
+        return Err("unsafe launcher storage: not a directory".into());
+    }
+    if meta.uid() != uid {
+        return Err("unsafe launcher storage: foreign owner".into());
+    }
+    if meta.mode() & 0o002 != 0 {
+        return Err("unsafe launcher storage: world-writable".into());
+    }
+    if resolved
+        .canonicalize()
+        .map_err(|_| "missing launcher storage")?
+        != resolved
     {
-        return Err("unsafe launcher storage".into());
+        return Err("unsafe launcher storage: linked ancestor".into());
     }
     Ok(resolved)
 }
