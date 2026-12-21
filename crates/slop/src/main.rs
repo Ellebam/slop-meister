@@ -134,7 +134,7 @@ fn add(
 
 fn cli() -> Command {
     let mut root = Command::new("slop")
-        .version(env!("CARGO_PKG_VERSION"))
+        .version(env!("SLOP_VERSION"))
         .subcommand_required(true)
         .arg(
             Arg::new("json")
