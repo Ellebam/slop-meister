@@ -707,6 +707,10 @@ esac
     executable(&gh, "#!/bin/sh\ntest \"$1 $2\" = 'auth status'\n");
     let pre = t.ok(&bot, &check);
     assert!(pre["readiness_ms"].is_number() && !ws.exists(), "{pre}");
+    put(
+        home.join("health"),
+        json!({"State":"running","Service":"db","Health":"healthy"}).to_string(),
+    );
     let missing = fail(&up, ".env.local");
     let error = missing["error"].as_str().unwrap();
     assert!(
