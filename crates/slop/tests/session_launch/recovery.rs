@@ -483,7 +483,7 @@ fn repin_changes_tool_profile_and_gate() {
         "--tool",
         "claude",
         "--model",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
         "--set",
         "support.tool=codex",
         "--set",
@@ -514,14 +514,14 @@ fn repin_changes_tool_profile_and_gate() {
 
     // Actual --redispatch --repin switches to Claude with new model, effort, support, end_reviewer and gate.
     t.env.insert("TEST_TOOL", "claude".into());
-    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-6".into());
     let repinned = t.launch(&[
         "--redispatch",
         "--repin",
         "--tool",
         "claude",
         "--model",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
         "--set",
         "support.tool=codex",
         "--set",
@@ -620,7 +620,7 @@ fn repin_changes_tool_profile_and_gate() {
         "--tool",
         "claude",
         "--model",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
         "--set",
         "support.tool=codex",
         "--set",
@@ -870,7 +870,7 @@ fn repin_refuses_without_flag_and_invalid_profile() {
     // Restore original state and verify --repin --upgrade succeeds across release bump.
     put(&state_path, &initial_state);
     t.env.insert("TEST_TOOL", "claude".into());
-    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-6".into());
     let upgraded = t.launch(&[
         "--redispatch",
         "--repin",
@@ -878,7 +878,7 @@ fn repin_refuses_without_flag_and_invalid_profile() {
         "--tool",
         "claude",
         "--model",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
     ]);
     assert_eq!(upgraded["ok"], true, "{upgraded}");
     assert_eq!(read(&state_path)["release"], next_release);
@@ -1038,7 +1038,7 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
         "--tool",
         "claude",
         "--model",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
     ]);
     assert!(
         busy["ok"] == false
@@ -1053,14 +1053,14 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
 
     // 2. Switch Codex -> Claude, upgrade under Claude, then switch back Claude -> Codex.
     t.env.insert("TEST_TOOL", "claude".into());
-    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-6".into());
     let to_claude = t.launch(&[
         "--redispatch",
         "--repin",
         "--tool",
         "claude",
         "--model",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
     ]);
     assert_eq!(to_claude["ok"], true, "{to_claude}");
 

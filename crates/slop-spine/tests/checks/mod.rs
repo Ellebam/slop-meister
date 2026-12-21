@@ -154,7 +154,7 @@ fn rejects_mismatched_metadata_but_reports_advice() {
     script(
         &tool,
         &claude(
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             json!({"passed":true,"model":"claude-fable-5-2","effort":"high"}),
         ),
     );
@@ -321,10 +321,10 @@ fn cli_telemetry_controls_the_verdict() {
     let end = ["review", "run", "--mode", "end", "--prompt", "Check"];
     let claude = w.home.join("bin/claude");
     let output = json!({"type":"result","subtype":"success","is_error":false,
-        "modelUsage":{"claude-opus-5-5":{"outputTokens":42},"helper":{"outputTokens":3}},
+        "modelUsage":{"claude-opus-5-6":{"outputTokens":42},"helper":{"outputTokens":3}},
         "result":"```json\n{\"passed\":true}\n```"});
     let settings = json!({"type":"control_response","response":{"request_id":"settings",
-        "subtype":"success","response":{"applied":{"model":"claude-opus-5-5","effort":"high"}}}});
+        "subtype":"success","response":{"applied":{"model":"claude-opus-5-6","effort":"high"}}}});
     script(
         &claude,
         &format!(
@@ -335,5 +335,5 @@ echo '"}}'
 printf '%s\n' '{output}'"#
         ),
     );
-    assert_eq!(w.slop(&end)["model"], "claude-opus-5-5");
+    assert_eq!(w.slop(&end)["model"], "claude-opus-5-6");
 }

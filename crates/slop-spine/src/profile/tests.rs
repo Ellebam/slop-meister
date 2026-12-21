@@ -21,7 +21,7 @@ fn validate_after_last_override() {
         ("support.tier='light'", "strong"),
         ("worker.tier='unknown'", "unknown"),
         (
-            "support.tool='agy'\nsupport.model='claude-opus-5-5'\nsupport.effort='high'",
+            "support.tool='agy'\nsupport.model='claude-opus-5-6'\nsupport.effort='high'",
             "strong",
         ),
     ] {
