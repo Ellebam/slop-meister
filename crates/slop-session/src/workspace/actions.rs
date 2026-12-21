@@ -44,6 +44,29 @@ fn action_config_binds_each_client_and_readonly_mode() {
         assert_eq!(value["native"]["tool"], tool);
         assert_eq!(value["action"], "jira-write");
     }
+    let parsed: toml::Table = config.parse().unwrap();
+    let codex_server = parsed["mcp_servers"]["jira_write"].as_table().unwrap();
+    assert_eq!(
+        codex_server["env_vars"],
+        toml::Value::Array(vec![
+            toml::Value::String("SLOPMEISTER_SESSION_WORKSPACE".into()),
+            toml::Value::String("CODEX_THREAD_ID".into()),
+        ])
+    );
+    assert!(codex_server.get("env").is_none());
+    let (claude_mcp, mode) = &files[".claude/service-actions/mcp.json"];
+    assert_eq!(*mode, 0o444);
+    assert_eq!(
+        serde_json::from_slice::<Value>(claude_mcp).unwrap(),
+        json!({
+            "mcpServers": {
+                "jira_write": {
+                    "command": "/pinned/slop",
+                    "args": ["action", "jira-write", "--native"]
+                }
+            }
+        })
+    );
     assert!(config.contains("/pinned/slop"));
 }
 
@@ -84,7 +107,10 @@ pub(super) fn apply(
             let name = action.replace('-', "_");
             let args = json!(["action", action, "--native"]);
             servers[&name] = json!({"command":binary,"args":args});
-            codex.push_str(&format!("\n[mcp_servers.{name}]\ncommand={}\nargs={args}\nrequired=true\ntool_timeout_sec=960\n",json!(binary)));
+            codex.push_str(&format!(
+                "\n[mcp_servers.{name}]\ncommand={}\nargs={args}\nenv_vars=[\"SLOPMEISTER_SESSION_WORKSPACE\",\"CODEX_THREAD_ID\"]\nrequired=true\ntool_timeout_sec=960\n",
+                json!(binary)
+            ));
         }
         for tool in ["claude", "codex"] {
             if write {
