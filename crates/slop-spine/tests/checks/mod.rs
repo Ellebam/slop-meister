@@ -310,6 +310,41 @@ grep -qx SLOT=2 .slot.env
 }
 
 #[test]
+fn damage_in_a_frozen_copy_leaves_the_source_unchanged() {
+    fn objects(dir: &Path, found: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                objects(&path, found);
+            } else {
+                found.insert(path.clone(), fs::read(path).unwrap());
+            }
+        }
+    }
+    let w = World::new(
+        r#"mutation={command=['sh','-ec','test "$(git log --format=%s origin/main..HEAD)" = "Make change"; test "$(cat extra)" = new; chmod -R u+w .git; find .git/objects -type f -exec sh -c "echo damaged > \"\$1\"" sh {} ";"; rm -r .git/objects; echo ran >> "$HOME/damaged"'],timeout_s=10}
+[profile.default]
+stability='high'
+"#,
+    );
+    fs::write(w.repo.join("extra"), "new\n").unwrap();
+    let shallow = w.repo.join(".git/shallow");
+    for source in ["full", "shallow"] {
+        if source == "shallow" {
+            fs::write(&shallow, w.git(&["rev-parse", "HEAD"]) + "\n").unwrap();
+        }
+        w.slop(&["candidate", "freeze"]);
+        let (mut before, mut after) = Default::default();
+        objects(&w.repo.join(".git/objects"), &mut before);
+        assert_eq!(w.slop(&["spine", "gate"])["code"], 0, "{source}");
+        objects(&w.repo.join(".git/objects"), &mut after);
+        assert!(before == after, "the gate changed a {source} source");
+    }
+    let ran = fs::read_to_string(w.home.join("damaged")).unwrap();
+    assert_eq!(ran, "ran\nran\n");
+}
+
+#[test]
 fn cli_telemetry_controls_the_verdict() {
     let w = World::new("");
     let codex = w.home.join("bin/codex");

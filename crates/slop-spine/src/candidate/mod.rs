@@ -105,12 +105,18 @@ pub fn verify(s: &Session, commit: &str) -> Result<Candidate> {
 pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     let absolute = s.repo().to_str().ok_or("invalid path")?;
     let dir = dest.to_str().ok_or("invalid path")?;
+    // Hard links would let a write in the copy damage the source, so borrow its objects instead.
+    // A shared clone of a shallow linked worktree loses the history boundary.
+    let mode = match s.git(&["rev-parse", "--is-shallow-repository"])?.as_str() {
+        "true" => "--no-local",
+        _ => "--shared",
+    };
     ship::git(
         s.repo(),
         &[
             "clone",
             "--quiet",
-            "--no-local",
+            mode,
             "--no-checkout",
             "--",
             absolute,
@@ -119,21 +125,16 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     )?;
     ship::git(dest, &["checkout", "--quiet", "--detach", &c.base])?;
     if s.git(&["rev-parse", "HEAD^{tree}"])? != c.tree {
-        let git = s.git(&[
+        let objects = s.git(&[
             "rev-parse",
             "--path-format=absolute",
             "--git-path",
             "objects",
         ])?;
-        let run = |args: &[&str]| {
-            ship::output(
-                ship::child(dest, "git")?
-                    .args(args)
-                    .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &git),
-            )
-        };
-        run(&["read-tree", "--reset", "-u", &c.tree])?;
-        run(&["repack", "-a", "-d"])?;
+        // A copy of a shallow source does not borrow objects yet, and lacks uncommitted ones.
+        std::fs::write(dest.join(".git/objects/info/alternates"), objects + "\n")
+            .map_err(|e| e.to_string())?;
+        ship::git(dest, &["read-tree", "--reset", "-u", &c.tree])?;
     }
     if let Some(allocation) = &s.launch.allocation {
         use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
