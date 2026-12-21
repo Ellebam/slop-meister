@@ -17,6 +17,26 @@ pub(crate) struct Identity {
     pub terminal: Option<String>,
 }
 
+#[derive(Default)]
+pub(crate) struct AgyStore(Option<Result<Vec<reader::Binding>, &'static str>>);
+
+impl AgyStore {
+    fn bindings(
+        &mut self,
+        db: &Path,
+        load: &mut impl FnMut(&Path) -> Result<Vec<reader::Binding>, &'static str>,
+    ) -> Result<&[reader::Binding], &'static str> {
+        self.0
+            .get_or_insert_with(|| load(db))
+            .as_deref()
+            .map_err(|e| *e)
+    }
+}
+
+pub(crate) fn load_agy(db: &Path) -> Result<Vec<reader::Binding>, &'static str> {
+    reader::agy_bindings(db).map_err(|_| "unavailable-meter")
+}
+
 pub(crate) fn path(ws: &Path) -> Result<PathBuf, String> {
     Ok(workspace::home()?.state().join("launch").join(format!(
         "{}.json",
@@ -45,6 +65,13 @@ impl Identity {
     }
     pub fn count(&self) -> Result<u64, &'static str> {
         count(&self.workspace, &self.tool, &self.session_id)
+    }
+    pub(crate) fn count_with(
+        &self,
+        store: &mut AgyStore,
+        load: &mut impl FnMut(&Path) -> Result<Vec<reader::Binding>, &'static str>,
+    ) -> Result<u64, &'static str> {
+        count_with(&self.workspace, &self.tool, &self.session_id, store, load)
     }
 
     pub(crate) fn checked_run(&self) -> Result<String, &'static str> {
@@ -107,11 +134,20 @@ pub(crate) fn home() -> Result<PathBuf, &'static str> {
         .ok_or("unavailable-meter")
 }
 pub(crate) fn count(ws: &Path, tool: &str, session: &str) -> Result<u64, &'static str> {
+    count_with(ws, tool, session, &mut AgyStore::default(), &mut load_agy)
+}
+
+pub(crate) fn count_with(
+    ws: &Path,
+    tool: &str,
+    session: &str,
+    store: &mut AgyStore,
+    load: &mut impl FnMut(&Path) -> Result<Vec<reader::Binding>, &'static str>,
+) -> Result<u64, &'static str> {
     let home = home()?;
     if tool == "agy" {
         let root = home.join(".gemini/antigravity-cli");
-        let records = reader::agy_bindings(&root.join("conversation_summaries.db"))
-            .map_err(|_| "unavailable-meter")?;
+        let records = store.bindings(&root.join("conversation_summaries.db"), load)?;
         if !records
             .iter()
             .any(|b| b.id == session && !b.child && b.workspaces.iter().any(|s| Path::new(s) == ws))

@@ -144,15 +144,25 @@ fn row(ws: &str, repo: &str, a: &Value, t: u64) -> Value {
 }
 
 pub(crate) fn local(paths: &[&str]) -> Result<Value, String> {
+    local_with(
+        paths,
+        &mut crate::meter::identity::load_agy,
+        &mut crate::workspace::occupants_rows,
+    )
+}
+
+fn local_with(
+    paths: &[&str],
+    load_agy: &mut impl FnMut(&Path) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str>,
+    load_occupants: &mut impl FnMut() -> Result<String, String>,
+) -> Result<Value, String> {
     if paths.is_empty() || paths.len() > LIMIT || !paths.iter().all(|s| valid(s)) {
         return Err("invalid activity paths".into());
     }
     let mut out = json!({});
-    let start = std::time::Instant::now();
+    let mut store = crate::meter::identity::AgyStore::default();
+    let mut occupants = None;
     for ws in paths {
-        if start.elapsed() > Duration::from_secs(8) {
-            break;
-        }
         out[*ws] = match activity::read(Path::new(ws), now()) {
             Ok(data) => data,
             Err(e)
@@ -163,7 +173,7 @@ pub(crate) fn local(paths: &[&str]) -> Result<Value, String> {
             }
             Err(_) => Value::Null,
         };
-        if let Ok(m) = measure("local", ws) {
+        if let Ok(m) = measure_local(ws, &mut store, &mut occupants, load_agy, load_occupants) {
             let client = m["tool"].as_str().unwrap();
             out[*ws]["meter"][client] = m["count"].clone();
             if client == "agy" {
@@ -237,7 +247,9 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
         }
         let path = r["workspace"].as_str().unwrap();
         let data = &proof[path];
-        let known = complete(data) && counts.get(path).is_none_or(|c| *c == 1);
+        let unique = counts.get(path).is_none_or(|c| *c == 1);
+        let known = complete(data) && unique;
+        let incomplete = unique && !complete(data);
         r["activityRead"] = known.into();
         r["release"] = data["release"]
             .as_str()
@@ -255,7 +267,9 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
             r["live"] = true.into()
         }
         let count = &data["meter"][r["tool"].as_str().unwrap()];
-        r["compactions"] = if r["live"] == true && count.is_u64() {
+        r["compactions"] = if incomplete {
+            "incomplete".into()
+        } else if r["live"] == true && count.is_u64() {
             count.clone()
         } else {
             "unknown".into()
@@ -316,6 +330,33 @@ pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<Value,
 #[cfg(test)]
 mod tests;
 
+fn measure_local(
+    path: &str,
+    store: &mut crate::meter::identity::AgyStore,
+    occupants: &mut Option<Result<String, String>>,
+    load_agy: &mut impl FnMut(&Path) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str>,
+    load_occupants: &mut impl FnMut() -> Result<String, String>,
+) -> Result<Value, String> {
+    let ws = Path::new(path);
+    let id = crate::meter::identity::Identity::read(ws)?;
+    let live = if id.tool == "agy" {
+        let rows = occupants
+            .get_or_insert_with(load_occupants)
+            .as_deref()
+            .map_err(String::clone)?;
+        crate::workspace::occupants_in(ws, rows)?
+            .iter()
+            .filter(|p| p["command"] == "agy" && p["cwd"] == path)
+            .count()
+            == 1
+    } else {
+        false
+    };
+    Ok(
+        json!({"tool":id.tool,"session":id.session_id,"count":id.count_with(store, load_agy).ok(),"live":live}),
+    )
+}
+
 pub(crate) fn measure(host: &str, path: &str) -> Result<Value, String> {
     if !valid(path) {
         return Err("invalid measurement path".into());
@@ -328,13 +369,11 @@ pub(crate) fn measure(host: &str, path: &str) -> Result<Value, String> {
             false,
         );
     }
-    let ws = Path::new(path);
-    let id = crate::meter::identity::Identity::read(ws)?;
-    let live = id.tool == "agy"
-        && crate::workspace::occupants(ws)?
-            .iter()
-            .filter(|p| p["command"] == "agy" && p["cwd"] == path)
-            .count()
-            == 1;
-    Ok(json!({"tool":id.tool,"session":id.session_id,"count":id.count().ok(),"live":live}))
+    measure_local(
+        path,
+        &mut crate::meter::identity::AgyStore::default(),
+        &mut None,
+        &mut crate::meter::identity::load_agy,
+        &mut crate::workspace::occupants_rows,
+    )
 }
