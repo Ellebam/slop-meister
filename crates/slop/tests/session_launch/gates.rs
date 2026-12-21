@@ -682,7 +682,7 @@ fn readiness_stops_before_worker_and_rechecks_owned_slot() {
         t.tools.join("docker"),
         r#"#!/bin/sh
 case "$*" in
-    *"config --services"*) echo db ;;
+    *"config --format json"*) printf '{"services":{"db":{}}}\n' ;;
     *" ps "*) cat "$HOME/health" ;;
 esac
 "#,

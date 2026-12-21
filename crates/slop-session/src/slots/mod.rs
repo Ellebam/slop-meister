@@ -446,17 +446,35 @@ fn sanitize_service(name: &str) -> &str {
     }
 }
 
-fn parse_compose_services(raw: &str) -> Result<Vec<String>, String> {
-    let services: Vec<String> = raw
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
-    if services.is_empty() {
+#[derive(Debug, PartialEq, Eq)]
+struct ComposeService {
+    name: String,
+    zero_replicas: bool,
+}
+
+fn parse_compose_services(raw: &str) -> Result<Vec<ComposeService>, String> {
+    let doc: serde_json::Value = serde_json::from_str(raw).map_err(|_| COMPOSE_FIX.to_string())?;
+    let Some(map) = doc.get("services").and_then(serde_json::Value::as_object) else {
+        return Err(format!("No Compose services. {COMPOSE_FIX}"));
+    };
+    if map.is_empty() {
         return Err(format!("No Compose services. {COMPOSE_FIX}"));
     }
-    Ok(services)
+    Ok(map
+        .iter()
+        .map(|(name, cfg)| {
+            let deploy_zero = cfg
+                .get("deploy")
+                .and_then(|d| d.get("replicas"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(0);
+            let scale_zero = cfg.get("scale").and_then(serde_json::Value::as_u64) == Some(0);
+            ComposeService {
+                name: name.clone(),
+                zero_replicas: deploy_zero || scale_zero,
+            }
+        })
+        .collect())
 }
 
 fn parse_compose_ps(raw: &str) -> Result<Vec<serde_json::Value>, String> {
@@ -470,12 +488,41 @@ fn parse_compose_ps(raw: &str) -> Result<Vec<serde_json::Value>, String> {
     Ok(states)
 }
 
-fn classify_compose(services: &[String], states: &[serde_json::Value]) -> ComposeStatus {
+fn is_oneoff(state: &serde_json::Value) -> bool {
+    match &state["Labels"] {
+        serde_json::Value::String(labels) => {
+            let mut saw_true = false;
+            for pair in labels.split(',') {
+                let trimmed = pair.trim();
+                // Fail closed: any explicit oneoff=False means this container belongs to `compose up`.
+                if trimmed.eq_ignore_ascii_case("com.docker.compose.oneoff=false") {
+                    return false;
+                }
+                if trimmed.eq_ignore_ascii_case("com.docker.compose.oneoff=true") {
+                    saw_true = true;
+                }
+            }
+            saw_true
+        }
+        serde_json::Value::Object(map) => map.get("com.docker.compose.oneoff").is_some_and(|v| {
+            v.as_bool() == Some(true) || v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true"))
+        }),
+        _ => false,
+    }
+}
+
+fn classify_compose(services: &[ComposeService], states: &[serde_json::Value]) -> ComposeStatus {
     let mut pending: Option<String> = None;
-    for name in services {
-        let id = sanitize_service(name);
+    for service in services {
+        if service.zero_replicas {
+            continue;
+        }
+        let id = sanitize_service(&service.name);
         let mut saw_any = false;
-        for v in states.iter().filter(|v| v["Service"] == name.as_str()) {
+        for v in states
+            .iter()
+            .filter(|v| v["Service"] == service.name.as_str() && !is_oneoff(v))
+        {
             saw_any = true;
             match v["State"].as_str() {
                 Some("running") => match &v["Health"] {
@@ -565,7 +612,7 @@ fn compose_run(
 }
 
 fn wait_compose_with<F>(
-    services: &[String],
+    services: &[ComposeService],
     deadline: Instant,
     interval: Duration,
     mut fetch_ps: F,
@@ -632,10 +679,10 @@ impl Allocation {
                 &env,
                 &path,
                 project,
-                &["config", "--services"],
+                &["config", "--format", "json"],
                 deadline,
                 Duration::from_secs(5),
-                65536,
+                1024 * 1024,
             )?)?;
             wait_compose_with(&services, deadline, COMPOSE_POLL_INTERVAL, |limit| {
                 compose_run(
@@ -763,11 +810,40 @@ fn live_skips_non_directories_and_rejects_symlinks() {
 
 #[test]
 fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
-    let services = parse_compose_services("db\ninit\n").unwrap();
-    assert_eq!(services, vec!["db", "init"]);
-    assert!(parse_compose_services(" \n ").is_err());
+    let service = |name: &str| ComposeService {
+        name: name.into(),
+        zero_replicas: false,
+    };
+    let services = parse_compose_services(
+        r#"{"services":{"db":{},"init":{},"opt_deploy":{"deploy":{"replicas":0}},"opt_scale":{"scale":0}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        services,
+        vec![
+            ComposeService {
+                name: "db".into(),
+                zero_replicas: false,
+            },
+            ComposeService {
+                name: "init".into(),
+                zero_replicas: false,
+            },
+            ComposeService {
+                name: "opt_deploy".into(),
+                zero_replicas: true,
+            },
+            ComposeService {
+                name: "opt_scale".into(),
+                zero_replicas: true,
+            },
+        ]
+    );
+    assert!(parse_compose_services(r#"{"services":{}}"#).is_err());
+    assert!(parse_compose_services("not json").is_err());
 
-    // Starting -> healthy while one-shot service has already exited 0.
+    // Starting -> healthy while one-shot service has already exited 0, zero-replica services have no
+    // containers, and a failed manual `docker compose run` one-off container is left behind.
     let mut polls = 0;
     wait_compose_with(
         &services,
@@ -777,16 +853,20 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
             polls += 1;
             if polls == 1 {
                 Ok(concat!(
-                    r#"{"Service":"db","State":"running","Health":"starting"}"#,
+                    r#"{"Service":"db","State":"running","Health":"starting","Labels":"com.docker.compose.oneoff=False"}"#,
                     "\n",
-                    r#"{"Service":"init","State":"exited","ExitCode":0}"#,
+                    r#"{"Service":"init","State":"exited","ExitCode":0,"Labels":"com.docker.compose.oneoff=False"}"#,
+                    "\n",
+                    r#"{"Service":"db","State":"exited","ExitCode":1,"Labels":"com.docker.compose.project=s1,com.docker.compose.oneoff=True"}"#,
                 )
                 .into())
             } else {
                 Ok(concat!(
-                    r#"{"Service":"db","State":"running","Health":"healthy"}"#,
+                    r#"{"Service":"db","State":"running","Health":"healthy","Labels":"com.docker.compose.oneoff=False"}"#,
                     "\n",
-                    r#"{"Service":"init","State":"exited","ExitCode":0}"#,
+                    r#"{"Service":"init","State":"exited","ExitCode":0,"Labels":"com.docker.compose.oneoff=False"}"#,
+                    "\n",
+                    r#"{"Service":"db","State":"exited","ExitCode":1,"Labels":"com.docker.compose.project=s1,com.docker.compose.oneoff=True"}"#,
                 )
                 .into())
             }
@@ -794,6 +874,45 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
     )
     .unwrap();
     assert_eq!(polls, 2);
+
+    // One-off `compose run` container alone does not satisfy a replicated service,
+    // whether Labels is a comma-separated string with other commas or a JSON object.
+    assert_eq!(
+        classify_compose(
+            &[service("db")],
+            &parse_compose_ps(
+                concat!(
+                    r#"[{"Service":"db","State":"exited","ExitCode":0,"Labels":"description=a, b,com.docker.compose.oneoff=True"},"#,
+                    r#"{"Service":"db","State":"exited","ExitCode":1,"Labels":{"com.docker.compose.oneoff":true}}]"#,
+                ),
+            )
+            .unwrap(),
+        ),
+        ComposeStatus::Pending("db".into())
+    );
+
+    // Replicated service with explicit replicas: 1 and no container stays pending, while zero-replica passes.
+    let mixed = parse_compose_services(
+        r#"{"services":{"required":{"deploy":{"replicas":1}},"disabled":{"deploy":{"replicas":0}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        classify_compose(&mixed, &[]),
+        ComposeStatus::Pending("required".into())
+    );
+
+    // Failed `up` replica with explicit oneoff=False is never hidden even if another label value contains `,com.docker.compose.oneoff=True`.
+    assert_eq!(
+        classify_compose(
+            &[service("worker")],
+            &parse_compose_ps(concat!(
+                r#"[{"Service":"worker","State":"running","Health":"healthy","Labels":"com.docker.compose.oneoff=False"},"#,
+                r#"{"Service":"worker","State":"exited","ExitCode":2,"Labels":"description=x,com.docker.compose.oneoff=True,com.docker.compose.oneoff=False"}]"#,
+            ))
+            .unwrap(),
+        ),
+        ComposeStatus::Failed(format!("Compose service worker exited 2. {COMPOSE_FIX}"))
+    );
 
     // One-shot exited 1 fails immediately even if db is still starting.
     let mut exit1_polls = 0;
@@ -803,7 +922,7 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
         Duration::from_millis(10),
         |_| {
             exit1_polls += 1;
-            Ok(r#"[{"Service":"db","State":"running","Health":"starting"},{"Service":"init","State":"exited","ExitCode":1}]"#.into())
+            Ok(r#"[{"Service":"db","State":"running","Health":"starting"},{"Service":"init","State":"exited","ExitCode":1,"Labels":"com.docker.compose.oneoff=False"}]"#.into())
         },
     )
     .unwrap_err();
@@ -854,7 +973,7 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
 
     // Multi-container service fails if any replica failed.
     let err = wait_compose_with(
-        &[String::from("worker")],
+        &[service("worker")],
         Instant::now() + Duration::from_secs(5),
         Duration::from_millis(10),
         |_| {
@@ -866,7 +985,7 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
 
     // Missing container times out cleanly with sanitized service name.
     let err = wait_compose_with(
-        &[String::from("bad\x1bname")],
+        &[service("bad\x1bname")],
         Instant::now() + Duration::from_millis(20),
         Duration::from_millis(5),
         |_| Ok("[]".into()),
@@ -879,7 +998,7 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
 
     // Persistently starting service times out cleanly.
     let err = wait_compose_with(
-        &[String::from("db")],
+        &[service("db")],
         Instant::now() + Duration::from_millis(20),
         Duration::from_millis(5),
         |_| Ok(r#"[{"Service":"db","State":"running","Health":"starting"}]"#.into()),
@@ -1057,10 +1176,10 @@ pub(crate) fn outputs(
             &env,
             &canonical,
             project,
-            &["config", "--services"],
+            &["config", "--format", "json"],
             deadline,
             Duration::from_secs(2),
-            65536,
+            1024 * 1024,
         )?)?;
         let rows = compose_run(
             &env,

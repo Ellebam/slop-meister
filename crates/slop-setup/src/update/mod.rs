@@ -77,15 +77,45 @@ fn platform() -> io::Result<&'static str> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceRef {
+    Main,
+    PullRequest(u64),
+}
+
+impl SourceRef {
+    fn from_config(cfg: &slop_core::config::Config) -> io::Result<Self> {
+        match cfg.get("update.pr") {
+            None => Ok(Self::Main),
+            Some(value) => value
+                .as_integer()
+                .and_then(|v| u64::try_from(v).ok())
+                .filter(|v| *v > 0)
+                .map(Self::PullRequest)
+                .ok_or_else(|| io::Error::other("invalid update.pr")),
+        }
+    }
+
+    fn git_ref(self) -> String {
+        match self {
+            Self::Main => "refs/heads/main".into(),
+            Self::PullRequest(pr) => format!("refs/pull/{pr}/merge"),
+        }
+    }
+}
+
 fn verify(
     root: &Path,
     artifacts: &Path,
     expected: &Digest,
     revision: &str,
-    pr: u64,
+    source: SourceRef,
     gh: &Path,
 ) -> io::Result<()> {
-    if revision.len() != 40 || !revision.bytes().all(|c| c.is_ascii_hexdigit()) || pr == 0 {
+    if revision.len() != 40
+        || !revision.bytes().all(|c| c.is_ascii_hexdigit())
+        || matches!(source, SourceRef::PullRequest(0))
+    {
         return Err(io::Error::other("invalid build identity"));
     }
     let name = format!("slop-{}", platform()?);
@@ -109,6 +139,7 @@ fn verify(
     {
         return Err(io::Error::other("digest mismatch"));
     }
+    let source_ref = source.git_ref();
     let mut command = std::process::Command::new(gh);
     command
         .args(["attestation", "verify"])
@@ -125,7 +156,7 @@ fn verify(
             "--source-digest",
             revision,
             "--source-ref",
-            &format!("refs/pull/{pr}/merge"),
+            &source_ref,
             "--deny-self-hosted-runners",
         ]);
     if process::run(&mut command, Duration::from_secs(60), 1024 * 1024)?.code != 0
@@ -398,7 +429,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
     let cfg = config::load(&config::home()?)?;
     let missing = || {
         io::Error::other(
-            "configure update.digest, update.revision, update.pr and update.run from the reviewed build",
+            "configure update.digest, update.revision and update.run (plus update.pr for pull request builds) from the reviewed build",
         )
     };
     let digest = digest
@@ -410,15 +441,13 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         .get("update.revision")
         .and_then(|v| v.as_str())
         .ok_or_else(missing)?;
-    let number = |key| {
-        cfg.get(key)
-            .and_then(|v| v.as_integer())
-            .and_then(|v| u64::try_from(v).ok())
-            .filter(|v| *v > 0)
-            .ok_or_else(missing)
-    };
-    let pr = number("update.pr")?;
-    let run = number("update.run")?;
+    let source = SourceRef::from_config(&cfg)?;
+    let run = cfg
+        .get("update.run")
+        .and_then(|v| v.as_integer())
+        .and_then(|v| u64::try_from(v).ok())
+        .filter(|v| *v > 0)
+        .ok_or_else(missing)?;
     let stage = tempfile::tempdir_in(&root)?;
     let mut command = std::process::Command::new("gh");
     command
@@ -441,7 +470,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> io::Result<String> {
         stage.path(),
         &expected,
         revision,
-        pr,
+        source,
         Path::new("gh"),
     )?;
     finish("verified and selected candidate".into())
@@ -454,18 +483,22 @@ fn refuses_mismatched_digest_and_attestation() {
     let name = format!("slop-{}", platform().unwrap());
     let artifact = dir.join(&name);
     let gh = dir.join("verify");
-    fs::write(
-        &gh,
-        r#"#!/bin/sh
+    let write_gh = |expected_ref: &str| {
+        fs::write(
+            &gh,
+            format!(
+                r#"#!/bin/sh
 set -eu
 [ "$1 $2" = "attestation verify" ]
 [ -s "$3" ] && [ "$4" = "--bundle" ] && [ -f "$5" ] || exit 1
 shift 5
-[ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref refs/pull/42/merge --deny-self-hosted-runners" ]
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+[ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners" ]
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    };
     fs::write(dir.join("bundle.json"), "{}").unwrap();
     let stage = |body: &str| {
         fs::write(&artifact, body).unwrap();
@@ -477,18 +510,85 @@ shift 5
         .unwrap();
         digest
     };
-    let apply = |id: &Digest| verify(&dir, &dir, id, &"a".repeat(40), 42, &gh);
+    let rev = "a".repeat(40);
+    write_gh("refs/pull/42/merge");
     let first = stage("first");
-    apply(&first).unwrap();
+    verify(&dir, &dir, &first, &rev, SourceRef::PullRequest(42), &gh).unwrap();
     let second = stage("second");
-    assert_eq!(apply(&first).unwrap_err().to_string(), "digest mismatch");
-    fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
     assert_eq!(
-        apply(&second).unwrap_err().to_string(),
+        verify(&dir, &dir, &first, &rev, SourceRef::PullRequest(42), &gh)
+            .unwrap_err()
+            .to_string(),
+        "digest mismatch"
+    );
+    // Cross-ref refusal: PR verifier must not accept a main source ref.
+    assert_eq!(
+        verify(&dir, &dir, &second, &rev, SourceRef::Main, &gh)
+            .unwrap_err()
+            .to_string(),
         "attestation refused"
     );
     assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"first");
     assert!(!dir.join("previous").is_symlink());
+
+    // Main-branch ref installs matching commit and refuses wrong commit or PR ref.
+    write_gh("refs/heads/main");
+    assert_eq!(
+        verify(&dir, &dir, &second, &"b".repeat(40), SourceRef::Main, &gh)
+            .unwrap_err()
+            .to_string(),
+        "attestation refused"
+    );
+    assert_eq!(
+        verify(&dir, &dir, &second, &rev, SourceRef::PullRequest(42), &gh)
+            .unwrap_err()
+            .to_string(),
+        "attestation refused"
+    );
+    assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"first");
+    assert!(!dir.join("previous").is_symlink());
+    verify(&dir, &dir, &second, &rev, SourceRef::Main, &gh).unwrap();
+    assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"second");
+    assert_eq!(fs::read(dir.join("previous/slop")).unwrap(), b"first");
+}
+
+#[test]
+fn selects_main_or_pr_ref_and_refuses_malformed_pr() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let dir = home.join(".config/slop");
+    fs::create_dir_all(&dir).unwrap();
+    let load_ref = |body: &str| {
+        let path = dir.join("config.toml");
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let cfg = config::load(&home).unwrap();
+        SourceRef::from_config(&cfg)
+    };
+    assert_eq!(
+        load_ref("[update]\nrevision = \"a\"\nrun = 1\n").unwrap(),
+        SourceRef::Main
+    );
+    assert_eq!(
+        load_ref("[update]\nrevision = \"a\"\nrun = 1\npr = 42\n").unwrap(),
+        SourceRef::PullRequest(42)
+    );
+    for bad in [
+        "pr = 0",
+        "pr = -1",
+        "pr = \"42\"",
+        "pr = \"\"",
+        "pr = 1.5",
+        "pr = true",
+    ] {
+        assert_eq!(
+            load_ref(&format!("[update]\nrevision = \"a\"\nrun = 1\n{bad}\n"))
+                .unwrap_err()
+                .to_string(),
+            "invalid update.pr",
+            "must refuse {bad}"
+        );
+    }
 }
 
 #[test]

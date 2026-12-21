@@ -460,9 +460,8 @@ fn launch_failure_never_reports_bare_cannot_run_command() {
     assert!(err.contains("git"), "{reply}");
 }
 
-// Case 7 (#237): detached HEAD and read-only files in workspace remove (repository/mod.rs:150, remove.rs:195).
+// Case 7 (#237): detached HEAD and read-only files in workspace remove.
 #[test]
-#[should_panic(expected = "expected #237 fix")]
 fn workspace_remove_handles_detached_head_and_readonly_files() {
     let name = "slopmeister-remove-host";
     let mut t = HostWorld::new(name);
@@ -486,9 +485,15 @@ fn workspace_remove_handles_detached_head_and_readonly_files() {
     t.git(&t.ws, &["checkout", "--quiet", "--detach", "HEAD"]);
     let detached = t.reply(&t.home, &["workspace", "remove", s(&t.ws)]);
     let d_err = detached["error"].as_str().unwrap_or_default();
-    let d_fixed =
-        detached["ok"] == false && !d_err.contains("git failed (128)") && d_err.contains(name);
-    let d_bug = detached["ok"] == false && d_err.contains("git failed (128)") && meta.exists();
+    assert_eq!(detached["ok"], false, "{detached}");
+    assert!(
+        !d_err.contains("git failed (128)")
+            && d_err.contains(name)
+            && d_err.contains(&format!("switch {name}"))
+            && meta.exists()
+            && t.ws.exists(),
+        "{detached}"
+    );
 
     t.git(&t.ws, &["checkout", "--quiet", name]);
     let ro = t.ws.join(".claude/.cc-writes/ro");
@@ -497,22 +502,8 @@ fn workspace_remove_handles_detached_head_and_readonly_files() {
     fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
     let _restore = RestoreWritable(ro);
     let readonly = t.reply(&t.home, &["workspace", "remove", s(&t.ws)]);
-    let r_err = readonly["error"].as_str().unwrap_or_default();
-    let r_fixed = readonly["ok"] == true && !t.ws.exists();
-    let r_bug = readonly["ok"] == false
-        && r_err.contains("git failed (255)")
-        && t.ws.exists()
-        && !meta.exists()
-        && delivered.exists();
-
-    if d_fixed && r_fixed {
-        return;
-    }
-    xfail(
-        237,
-        (d_fixed || d_bug) && (r_fixed || r_bug),
-        format!("detached={detached} readonly={readonly}"),
-    );
+    assert_eq!(readonly["ok"], true, "{readonly}");
+    assert!(!t.ws.exists() && !meta.exists(), "{readonly}");
 }
 
 // Case 8 (#236): review evidence must keep braces, URLs and commit hashes readable while masking secrets.

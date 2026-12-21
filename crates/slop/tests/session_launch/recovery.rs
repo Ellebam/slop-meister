@@ -1471,3 +1471,117 @@ fn busy_owner_roster_retries_before_refusal() {
     );
     assert!(!t.ws.exists());
 }
+
+#[test]
+fn workspace_remove_explains_detached_nested_and_removes_readonly() {
+    struct RestoreMode(PathBuf, u32);
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            if self.0.symlink_metadata().is_ok() {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
+            }
+        }
+    }
+
+    let name = "slopmeister-remove-cases";
+    let t = World::new(name);
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["result"]["confirmed"], true, "{reply}");
+    fs::remove_file(t.state.join("live")).unwrap();
+
+    let remove = ["workspace", "remove", path(&t.ws)];
+    let meta = t.repo.join(".git/worktrees").join(name);
+    assert!(meta.exists());
+
+    // Case 1a: detached HEAD explains the expected branch and switch command without losing metadata.
+    t.git(&t.ws, &["checkout", "--quiet", "--detach", "HEAD"]);
+    let detached = t.error(&t.home, &remove, "detached");
+    let err = detached["error"].as_str().unwrap();
+    assert!(!err.contains("git failed (128)"), "{detached}");
+    assert!(
+        err.contains(name) && err.contains(&format!("switch {name}")),
+        "{detached}"
+    );
+    assert!(t.ws.exists() && meta.exists());
+
+    // Case 1b: another checked-out branch also explains how to switch back.
+    t.git(&t.ws, &["checkout", "--quiet", "-b", "other-branch"]);
+    let wrong = t.error(&t.home, &remove, "other-branch");
+    let err = wrong["error"].as_str().unwrap();
+    assert!(
+        err.contains(name) && err.contains(&format!("switch {name}")),
+        "{wrong}"
+    );
+    assert!(t.ws.exists() && meta.exists());
+    t.git(&t.ws, &["checkout", "--quiet", name]);
+
+    // Case 2: nested checkout refusal names the nested path (even with --force) and leaves both intact.
+    let nested = t.ws.join("nested-sub");
+    fs::create_dir_all(&nested).unwrap();
+    t.git(&nested, &["init", "-q"]);
+    let force_remove = ["workspace", "remove", path(&t.ws), "--force"];
+    let nested_err = t.error(
+        &t.home,
+        &force_remove,
+        "nested checkout must be removed separately",
+    );
+    assert!(
+        nested_err["error"]
+            .as_str()
+            .unwrap()
+            .contains(path(&nested)),
+        "{nested_err}"
+    );
+    assert!(nested.join(".git").exists() && meta.exists());
+    fs::remove_dir_all(&nested).unwrap();
+
+    // Case 3: locked worktree refuses before mutating permissions and names worktree unlock.
+    t.git(&t.repo, &["worktree", "lock", path(&t.ws)]);
+    let locked = t.error(&t.home, &remove, "worktree unlock");
+    assert!(
+        locked["error"].as_str().unwrap().contains(path(&t.ws)),
+        "{locked}"
+    );
+    assert!(t.ws.exists() && meta.exists());
+    t.git(&t.repo, &["worktree", "unlock", path(&t.ws)]);
+
+    // Case 4: read-only unsaved user file is still protected before any chmod or deletion.
+    let unsaved_dir = t.ws.join("user-ro");
+    let unsaved_file = unsaved_dir.join("notes.txt");
+    put(&unsaved_file, "keep me");
+    fs::set_permissions(&unsaved_file, fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&unsaved_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let restore_unsaved = RestoreMode(unsaved_dir.clone(), 0o700);
+    t.error(&t.home, &remove, "workspace contains unsaved work");
+    assert_eq!(
+        unsaved_dir.symlink_metadata().unwrap().mode() & 0o777,
+        0o555
+    );
+    assert!(unsaved_file.exists() && meta.exists());
+    drop(restore_unsaved);
+    fs::remove_dir_all(&unsaved_dir).unwrap();
+
+    // Case 5: read-only delivered dir/file removes cleanly without leaving metadata-less directory,
+    // and never follows symlinks to outside read-only directories.
+    let outside = t.root.join("outside-ro");
+    fs::create_dir_all(&outside).unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o555)).unwrap();
+    let _restore_outside = RestoreMode(outside.clone(), 0o700);
+    let ro = t.ws.join(".claude/.cc-writes/ro");
+    let delivered = ro.join("delivered");
+    put(&delivered, "x");
+    fs::set_permissions(&delivered, fs::Permissions::from_mode(0o444)).unwrap();
+    symlink(&outside, t.ws.join(".slopmeister-tmp/outside-link")).unwrap();
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+    let _restore_ro = RestoreMode(ro, 0o700);
+
+    let removed = t.ok(&t.home, &remove);
+    assert_eq!(removed["removed"], true, "{removed}");
+    assert!(!t.ws.exists(), "worktree directory remained");
+    assert!(!meta.exists(), "worktree git metadata remained");
+    assert_eq!(
+        outside.symlink_metadata().unwrap().mode() & 0o777,
+        0o555,
+        "symlink target permissions were mutated"
+    );
+}

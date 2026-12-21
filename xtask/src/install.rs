@@ -45,17 +45,26 @@ fn owned_directory(path: &Path, uid: u32) -> Result<()> {
 }
 
 pub fn install(args: &[String]) -> Result<()> {
-    let [source, root, expected, revision, pr] = args else {
+    let [source, root, expected, revision, target_ref] = args else {
         return Err(
-            "usage: xtask install ARTIFACT_DIR PRIVATE_ROOT SHA256 MERGE_SHA PR_NUMBER".into(),
+            "usage: xtask install ARTIFACT_DIR PRIVATE_ROOT SHA256 REVISION PR_NUMBER|main".into(),
         );
     };
-    if !valid_hex(expected, 64)
-        || !valid_hex(revision, 40)
-        || pr.parse::<u64>()? == 0
-        || !pr.bytes().all(|b| b.is_ascii_digit())
-    {
-        return Err("invalid digest, revision or PR".into());
+    let source_ref = if target_ref == "main" {
+        "refs/heads/main".to_owned()
+    } else if !target_ref.is_empty() && target_ref.bytes().all(|b| b.is_ascii_digit()) {
+        let number = target_ref
+            .parse::<u64>()
+            .map_err(|_| "invalid digest, revision or ref")?;
+        if number == 0 {
+            return Err("invalid digest, revision or ref".into());
+        }
+        format!("refs/pull/{number}/merge")
+    } else {
+        return Err("invalid digest, revision or ref".into());
+    };
+    if !valid_hex(expected, 64) || !valid_hex(revision, 40) {
+        return Err("invalid digest, revision or ref".into());
     }
     let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "aarch64-apple-darwin",
@@ -102,7 +111,7 @@ pub fn install(args: &[String]) -> Result<()> {
             "--source-digest",
             revision,
             "--source-ref",
-            &format!("refs/pull/{pr}/merge"),
+            &source_ref,
             "--deny-self-hosted-runners",
         ])
         .status()?;
