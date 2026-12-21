@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-const STARTUP_GRACE_SECONDS: u64 = 15;
+const STARTUP_GRACE_SECONDS: u64 = 10;
 const MAX_COMM_CHARS: usize = 40;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,10 +207,13 @@ pub(super) fn running_in(
             }
             if is_idle_helper(agent_tool, &proc.name) {
                 queue.push_back((cid, false));
+            } else if agent_age.saturating_sub(proc.age_seconds) <= STARTUP_GRACE_SECONDS {
+                // Skip startup children (direct or shell-wrapped stdio MCP servers).
+                continue;
             } else if is_shell(&proc.name) {
                 shells.push((cid, proc));
                 queue.push_back((cid, true));
-            } else if agent_age.saturating_sub(proc.age_seconds) > STARTUP_GRACE_SECONDS {
+            } else {
                 commands.push((cid, proc));
                 queue.push_back((cid, false));
             }

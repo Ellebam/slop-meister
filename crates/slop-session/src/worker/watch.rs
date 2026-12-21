@@ -329,9 +329,13 @@ pub(super) fn escalation_question(
     let cmd_obs = match (
         row["runningCommand"]["name"].as_str(),
         row["runningCommand"]["ageMinutes"].as_u64(),
+        row["runningCommand"]["ageSeconds"].as_u64(),
     ) {
-        (Some(name), Some(mins)) => {
+        (Some(name), Some(mins), Some(secs)) if secs >= 20 * 60 => {
             format!("running local command {name} for {mins}m (over 20m limit)")
+        }
+        (Some(name), Some(mins), Some(_)) => {
+            format!("running local command {name} for {mins}m (20m pause budget exhausted)")
         }
         _ => "no running local command".into(),
     };

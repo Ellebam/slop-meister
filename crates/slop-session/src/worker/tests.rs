@@ -1042,7 +1042,7 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
         None
     );
 
-    // 2. Idle claude with caffeinate + long-lived stdio MCP server started at launch + zombie -> None.
+    // 2. Idle claude with caffeinate + direct and shell-wrapped startup MCP servers + zombie -> None.
     let claude_table = command::parse_table(
         "\
   300   1 Sl 01:00:00 claude
@@ -1050,6 +1050,8 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
   302 300 Sl 00:59:55 /usr/bin/node
   303 302 S  00:59:55 mcp-worker
   304 300 Z  00:05:00 bash
+  305 300 S  00:59:57 /bin/sh
+  306 305 Sl 00:59:57 /usr/bin/node
 ",
     );
     let claude_occ = vec![json!({"pid":300,"command":"claude","cwd":"/work/demo"})];
@@ -1230,6 +1232,40 @@ fn escalation_question_names_worker_task_host_evidence_and_owners() {
         let s = o.as_str().unwrap();
         s.contains("bot:Demo") || s.contains("Operator")
     }));
+
+    // Escalation firing while a short (<20m) repeating command runs must not claim "over 20m limit".
+    let mut short_row = row;
+    short_row["runningCommand"] = json!({"name": "cargo", "ageMinutes": 1, "ageSeconds": 60});
+    let short_q = watch::escalation_question("bot:Demo", &w, &short_row, &p, "0123456789abcdef");
+    let short_ctx = short_q["context"].as_str().unwrap();
+    assert!(
+        short_ctx.contains("running local command cargo for 1m (20m pause budget exhausted)")
+            && !short_ctx.contains("over 20m limit"),
+        "{short_ctx}"
+    );
+}
+
+#[test]
+fn retry_agy_recovers_transient_failure_and_stops_after_three_attempts() {
+    let mut calls = 0usize;
+    let recovered = retry_agy(Path::new("/unused"), Duration::ZERO, &mut |_| {
+        calls += 1;
+        if calls == 1 {
+            Err("unavailable-meter")
+        } else {
+            Ok(vec![])
+        }
+    });
+    assert!(recovered.is_ok());
+    assert_eq!(calls, 2);
+
+    let mut fail_calls = 0usize;
+    let failed = retry_agy(Path::new("/unused"), Duration::ZERO, &mut |_| {
+        fail_calls += 1;
+        Err("unavailable-meter")
+    });
+    assert_eq!(failed.err(), Some("unavailable-meter"));
+    assert_eq!(fail_calls, 3);
 }
 
 #[test]

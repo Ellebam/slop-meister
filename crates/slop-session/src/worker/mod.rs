@@ -181,16 +181,30 @@ fn row(ws: &str, repo: &str, a: &Value, t: u64) -> Value {
         "last":last,"responseAt":done,"response":(!last.is_empty()).then(||hex::sha256(last.as_bytes()))})
 }
 
-fn load_agy_retry(db: &Path) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str> {
+fn retry_agy(
+    db: &Path,
+    delay: Duration,
+    load: &mut impl FnMut(&Path) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str>,
+) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str> {
     let mut last = Err("unavailable-meter");
     for attempt in 0..3 {
-        last = crate::meter::identity::load_agy(db);
+        last = load(db);
         if last.is_ok() || attempt == 2 {
             break;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
     }
     last
+}
+
+fn load_agy_retry(db: &Path) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str> {
+    retry_agy(
+        db,
+        Duration::from_millis(25),
+        &mut crate::meter::identity::load_agy,
+    )
 }
 
 pub(crate) fn local(paths: &[&str]) -> Result<Value, String> {
