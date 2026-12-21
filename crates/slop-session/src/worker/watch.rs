@@ -271,6 +271,95 @@ fn member_row<'a>(w: &Member, rows: &'a [Value]) -> Option<&'a Value> {
     })
 }
 
+fn utc_minute(ms: u64) -> Option<String> {
+    if ms == 0 {
+        return None;
+    }
+    let secs = i64::try_from(ms / 1000).ok()?;
+    let dt = time::OffsetDateTime::from_unix_timestamp(secs).ok()?;
+    Some(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        dt.year(),
+        dt.month() as u8,
+        dt.day(),
+        dt.hour(),
+        dt.minute()
+    ))
+}
+
+pub(super) fn escalation_question(
+    run: &str,
+    member: &Member,
+    row: &Value,
+    progress: &Progress,
+    reference: &str,
+) -> Value {
+    let host = super::display_host(&member.host);
+    let raw_worker = Path::new(&member.workspace)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&member.workspace);
+    let worker: String = raw_worker
+        .chars()
+        .take(80)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let tool = row["tool"].as_str().unwrap_or("");
+    let worker_label = if tool.is_empty() {
+        worker.clone()
+    } else {
+        format!("{worker} ({tool})")
+    };
+    let task = row["task"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&worker);
+    let repo = row["repo"].as_str().unwrap_or("");
+    let task_label = if repo.is_empty() {
+        task.to_owned()
+    } else {
+        format!("{task} in {repo}")
+    };
+    let state = row["state"].as_str().unwrap_or("unknown");
+    let wait_obs = if row["wait"].is_null() {
+        "none"
+    } else {
+        row["wait"].as_str().unwrap_or("unknown")
+    };
+    let cmd_obs = match (
+        row["runningCommand"]["name"].as_str(),
+        row["runningCommand"]["ageMinutes"].as_u64(),
+    ) {
+        (Some(name), Some(mins)) => {
+            format!("running local command {name} for {mins}m (over 20m limit)")
+        }
+        _ => "no running local command".into(),
+    };
+    let last_progress =
+        utc_minute(progress.latest_progress()).unwrap_or_else(|| "none recorded".into());
+    let work_note = match utc_minute(progress.last_work()) {
+        Some(work) if work != last_progress => format!(" (worktree {work})"),
+        _ => String::new(),
+    };
+    let first_wake = utc_minute(progress.last_wake().max(member.nudged))
+        .unwrap_or_else(|| "none recorded".into());
+    json!({
+        "title": format!("Stalled worker {worker} on {host}"),
+        "context": format!(
+            "Worker: {worker_label} on {host}. Task: {task_label}. Observed: state {state}, wait {wait_obs}, {cmd_obs}. Last progress: {last_progress}{work_note}. First wake: {first_wake}; no new worktree progress since. Watch ref: {reference}."
+        ),
+        "recommendation": format!(
+            "Have {run} inspect {worker} notes and terminal before restarting or leaving it running."
+        ),
+        "options": [
+            format!("{run} inspects {worker} notes and terminal, then reports what blocks it"),
+            format!("{run} redispatches {worker} in place from its saved notes"),
+            format!("{run} keeps watching {worker} without interrupting it"),
+            format!("Operator checks {worker} directly; {run} stops watching it")
+        ]
+    })
+}
+
 pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
     let file = dir.join("stalls.json");
     let mut previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
@@ -364,7 +453,11 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             due.push((slot, item))
         }
         if let Some(action) = p.stall(w, row, t) {
-            due.push((slot, w.item(action)))
+            let mut item = w.item(action);
+            if row["runningCommand"].is_object() {
+                item["runningCommand"] = row["runningCommand"].clone();
+            }
+            due.push((slot, item))
         }
         if let Some((runs, target)) = ci {
             let decision = p.ci(w, target, runs, t);
@@ -411,12 +504,22 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
                 continue;
             }
             let recover = progress[i].board.is_some();
+            let question = if recover {
+                progress[i]
+                    .board
+                    .as_ref()
+                    .and_then(|b| b.get("question"))
+                    .cloned()
+                    .unwrap_or_else(|| crate::board::legacy_escalate_question(reference))
+            } else {
+                escalation_question(run, &items[i], samples[i].0, &progress[i], reference)
+            };
             if !board_failed {
                 if !recover {
-                    progress[i].board = Some(json!({"pending":true}));
+                    progress[i].board = Some(json!({"pending":true,"question":question}));
                     persist(&progress)?;
                 }
-                match crate::board::escalate(run, reference, recover) {
+                match crate::board::escalate(run, question, recover) {
                     Ok(receipt) => progress[i].board = Some(receipt),
                     Err(error) => {
                         // Never turn a failed reconciliation into permission to post again.

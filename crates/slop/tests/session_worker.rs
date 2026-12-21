@@ -174,7 +174,87 @@ fn worker_wait_and_activity() {
                 && w["compactions"] == "unknown")
     );
     record["truncated"] = true.into();
-    status(&record, 1);
+    let trunc = status(&record, 1);
+    let trunc_err = trunc["error"].as_str().unwrap_or("");
+    assert!(
+        trunc_err.contains("orca worktree ps") && trunc_err.contains("Retry"),
+        "{trunc}"
+    );
+}
+
+#[test]
+fn worker_status_own_host_alias() {
+    let world = World::new();
+    let cfg = world.home.join(".config/slop");
+    private_dir(&cfg);
+    write_file(&cfg.join("host"), "myhost\n", 0o600);
+    let ws = world.home.join("demo");
+    fs::create_dir(&ws).unwrap();
+    fs::write(
+        ws.join("demo-NOTES.md"),
+        "# private-canary\nContext recovery owner: host:local\n",
+    )
+    .unwrap();
+    fs::write(ws.join("work"), "hello").unwrap();
+    let agent = json!({"agentType":"codex","orcaSessionId":"demo","hasLivePty":true,"state":"working","agentWait":null});
+    let record = json!({"truncated":false,"worktrees":[{"path":ws,"agents":[agent]}]});
+    let local = result(
+        world
+            .slop(&["worker", "status", "--environment", "local"])
+            .env("TEST_WORKERS", record.to_string()),
+        0,
+    );
+    let alias = result(
+        world
+            .slop(&["worker", "status", "--environment", "myhost"])
+            .env("TEST_WORKERS", record.to_string()),
+        0,
+    );
+    assert_eq!(alias["workers"], local["workers"]);
+    assert_eq!(alias["hostScope"], local["hostScope"]);
+    assert_eq!(
+        alias["launchConfigurationMissing"],
+        local["launchConfigurationMissing"]
+    );
+    let calls = fs::read_to_string(world.home.join("calls")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| l.starts_with("worktree ps --environment local "))
+            .count(),
+        2,
+        "{calls}"
+    );
+    assert!(!calls.contains("--environment myhost"), "{calls}");
+    // Verify `# private-canary` never leaks via `worker activity` either.
+    let _ = result(
+        &mut world.slop(&["worker", "activity", ws.to_str().unwrap()]),
+        0,
+    );
+    // An unknown remote environment names the source and next action.
+    let fake_orca = world.home.join("fail-orca");
+    write_file(
+        &fake_orca,
+        r#"#!/bin/sh
+printf '{"id":"local","ok":false,"error":{"code":"invalid_argument","message":"Unknown Orca server in --environment otherhost"}}\n'
+exit 1
+"#,
+        0o700,
+    );
+    let err = result(
+        world
+            .slop(&["worker", "status", "--environment", "otherhost"])
+            .env("PLOT_SESSION_ORCA", &fake_orca),
+        1,
+    );
+    let msg = err["error"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("orca worktree ps")
+            && msg.contains("otherhost")
+            && msg.contains("--environment local")
+            && msg.contains("hosts.json"),
+        "{err}"
+    );
 }
 
 #[path = "session_worker/node.rs"]
