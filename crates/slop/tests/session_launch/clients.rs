@@ -233,6 +233,7 @@ fn agy_launches_with_service_actions_and_opencode_refuses_clearly() {
     fs::set_permissions(&profile_path, fs::Permissions::from_mode(0o600)).unwrap();
 
     // OpenCode stays refused before creating a worktree, naming issue #286 and docs/opencode.md.
+    executable(t.tools.join("opencode"), "#!/bin/sh\nexit 0\n");
     let oc_refused = t.launch(&["--tool", "opencode", "--model", "fixture/model"]);
     let oc_err = oc_refused["error"].as_str().unwrap_or_default();
     assert!(
