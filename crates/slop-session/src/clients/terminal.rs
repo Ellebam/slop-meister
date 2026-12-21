@@ -21,6 +21,70 @@ pub(super) fn records(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join(".slopmeister/checkout/tmp/plot-session"))
 }
 
+// Resolve the user-owned ~/.slopmeister/checkout symlink once without allowing link chains,
+// foreign or world-writable targets, or links inside the resolved directory.
+pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, String> {
+    let uid = rustix::process::getuid().as_raw();
+    let checkout = home.join(".slopmeister/checkout");
+    let resolved = if let Ok(tail) = dir.strip_prefix(&checkout) {
+        let parent = checkout.parent().ok_or("unsafe launcher storage")?;
+        if !checkout.is_absolute() || parent.ancestors().any(Path::is_symlink) {
+            return Err("unsafe launcher storage".into());
+        }
+        let base = match checkout.symlink_metadata() {
+            Ok(m) if m.is_symlink() && m.uid() == uid => {
+                let target = parent.join(
+                    checkout
+                        .read_link()
+                        .map_err(|_| "unsafe launcher storage")?,
+                );
+                if target.ancestors().any(Path::is_symlink) {
+                    return Err("unsafe launcher storage".into());
+                }
+                target
+                    .canonicalize()
+                    .map_err(|_| "missing launcher storage")?
+            }
+            Ok(m) if m.is_dir() => checkout
+                .canonicalize()
+                .map_err(|_| "missing launcher storage")?,
+            Ok(_) => return Err("unsafe launcher storage".into()),
+            Err(_) => return Err("missing launcher storage".into()),
+        };
+        let meta = base
+            .symlink_metadata()
+            .map_err(|_| "missing launcher storage")?;
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o002 != 0 {
+            return Err("unsafe launcher storage".into());
+        }
+        if tail.as_os_str().is_empty() {
+            base
+        } else {
+            base.join(tail)
+        }
+    } else {
+        dir
+    };
+    let meta = resolved
+        .symlink_metadata()
+        .map_err(|_| "missing launcher storage")?;
+    if !meta.is_dir()
+        || meta.uid() != uid
+        || meta.mode() & 0o002 != 0
+        || resolved
+            .canonicalize()
+            .map_err(|_| "missing launcher storage")?
+            != resolved
+    {
+        return Err("unsafe launcher storage".into());
+    }
+    Ok(resolved)
+}
+
+pub(super) fn resolved_records(home: &Path) -> Result<PathBuf, String> {
+    resolved_records_in(home, records(home))
+}
+
 pub(crate) fn known(ws: &Path, home: &Path, name: &str) -> Result<Option<String>, String> {
     let file = records(home).join(format!("{name}.orca"));
     let handle = if !file
