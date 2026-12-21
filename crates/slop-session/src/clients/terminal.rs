@@ -81,6 +81,220 @@ fn identity(ws: &Path) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+fn check_identity(ws: &Path) -> Result<(), String> {
+    let file = crate::meter::identity::path(ws)?;
+    if !file
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        crate::meter::identity::Identity::read(ws)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RetryPhase {
+    Redispatch,
+    Confirm,
+    Inspect,
+}
+
+const MARK_REDISPATCH: &str = " [retry:redispatch]";
+const MARK_CONFIRM: &str = " [retry:confirm]";
+const MARK_INSPECT: &str = " [retry:inspect]";
+
+pub(crate) fn retry_phase_marker(text: &str) -> Option<RetryPhase> {
+    if text.ends_with(MARK_REDISPATCH) {
+        Some(RetryPhase::Redispatch)
+    } else if text.ends_with(MARK_CONFIRM) {
+        Some(RetryPhase::Confirm)
+    } else if text.ends_with(MARK_INSPECT) {
+        Some(RetryPhase::Inspect)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn strip_retry_marker(text: &str) -> Option<(&str, RetryPhase)> {
+    for (marker, phase) in [
+        (MARK_REDISPATCH, RetryPhase::Redispatch),
+        (MARK_CONFIRM, RetryPhase::Confirm),
+        (MARK_INSPECT, RetryPhase::Inspect),
+    ] {
+        if let Some(prefix) = text.strip_suffix(marker) {
+            return Some((prefix, phase));
+        }
+    }
+    None
+}
+
+fn safe_arg(text: &str) -> String {
+    quote(&super::sanitize_text(text, 4096))
+}
+
+pub(crate) fn retry_command(
+    o: &Options,
+    ws: Option<&Path>,
+    phase: RetryPhase,
+    host: Option<&str>,
+    remote_binary: Option<&str>,
+    issue_exists: bool,
+) -> String {
+    if o.has("proof-for") && phase != RetryPhase::Confirm {
+        if let Some(ws) = ws {
+            return format!(
+                "slop workspace remove {} (then start a fresh proof launch)",
+                safe_arg(&ws.to_string_lossy())
+            );
+        }
+        return "remove the unused proof workspace before starting a fresh proof launch".into();
+    }
+    if phase == RetryPhase::Inspect {
+        return "inspect Orca terminals and the workspace before retrying".into();
+    }
+    let mut parts = vec!["slop".to_owned(), "launch".to_owned()];
+    if !o.has("directory")
+        && let Some(repo) = o.repo.as_deref()
+    {
+        parts.push(safe_arg(repo));
+    }
+    parts.push(safe_arg(&o.plot));
+    parts.push(safe_arg(&o.name));
+    if o.has("directory") {
+        parts.push("--directory".into());
+    }
+    match phase {
+        RetryPhase::Confirm => {
+            parts.push("--confirm".into());
+        }
+        RetryPhase::Redispatch => {
+            parts.push("--redispatch".into());
+            parts.push("--tool".into());
+            parts.push(safe_arg(o.tool()));
+        }
+        RetryPhase::Inspect => unreachable!(),
+    }
+    if let Some(manager) = o.get("managed-by") {
+        parts.push("--managed-by".into());
+        parts.push(safe_arg(manager));
+    }
+    if let Some(host) = host {
+        parts.push("--host".into());
+        parts.push(safe_arg(host));
+    }
+    if let Some(binary) = remote_binary {
+        parts.push("--remote-binary".into());
+        parts.push(safe_arg(binary));
+    }
+    if phase == RetryPhase::Redispatch {
+        if let Some(resume) = o.get("resume") {
+            parts.push("--resume".into());
+            parts.push(safe_arg(resume));
+        } else if let Some(issue) = o.get("issue").filter(|_| issue_exists) {
+            parts.push("--issue".into());
+            parts.push(safe_arg(issue));
+        } else if let Some(note) = o.get("note") {
+            parts.push("--note".into());
+            parts.push(safe_arg(note));
+        } else {
+            parts.push("<".into());
+            parts.push("<kickoff-file>".into());
+        }
+    }
+    parts.join(" ")
+}
+
+fn describe_existing(ws: &Path, terminal_note: &str) -> (String, bool) {
+    let mut items = Vec::new();
+    let mut issue_exists = false;
+    if ws.exists() {
+        items.push(format!(
+            "workspace {}",
+            super::sanitize_text(&ws.to_string_lossy(), 4096)
+        ));
+    }
+    if let Ok(dir) = workspace::location(ws) {
+        if dir.join("state.json").is_file() {
+            items.push("state.json".into());
+        }
+        if dir.join("pending.json").is_file() {
+            items.push("pending.json".into());
+        }
+        if dir.join("issue.json").is_file() {
+            items.push("issue.json".into());
+            issue_exists = true;
+        }
+    }
+    if ws.join(".slot.env").is_file() {
+        items.push(".slot.env".into());
+    }
+    if !terminal_note.is_empty() {
+        items.push(terminal_note.to_owned());
+    }
+    (items.join(", "), issue_exists)
+}
+
+pub(crate) fn format_post_write(
+    o: &Options,
+    ws: &Path,
+    cause: &str,
+    terminal_note: &str,
+    phase: RetryPhase,
+    remote: bool,
+) -> String {
+    let (exists, issue_exists) = describe_existing(ws, terminal_note);
+    if remote {
+        let marker = match phase {
+            RetryPhase::Redispatch => MARK_REDISPATCH,
+            RetryPhase::Confirm => MARK_CONFIRM,
+            RetryPhase::Inspect => MARK_INSPECT,
+        };
+        return format!("{cause}; exists: {exists}{marker}");
+    }
+    let retry = retry_command(o, Some(ws), phase, None, None, issue_exists);
+    format!("{cause}; exists: {exists}; retry: {retry}")
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StartMode {
+    pub(crate) remote: bool,
+    pub(crate) probe: bool,
+}
+
+fn repo_list() -> Result<Value, String> {
+    let list = orca(&["repo", "list"])?;
+    list["repos"]
+        .as_array()
+        .ok_or("unreadable Orca repositories")?;
+    Ok(list)
+}
+
+pub(crate) fn preflight_start(
+    o: &Options,
+    ws: &Path,
+    home: &Path,
+    policy: &super::Policy,
+    pin: &crate::launch::pin::Pin,
+    reuse: bool,
+    probe: bool,
+) -> Result<(), String> {
+    check_identity(ws)?;
+    if !probe {
+        super::confirm::root(home, o.tool(), policy)?;
+    }
+    super::command::check_op_path(&pin.release, &pin.binary)?;
+    let records_dir = records(home);
+    if !reuse {
+        super::inbox::saved(&records_dir.join(format!("{}.run", o.name)))?;
+    }
+    repo_list()?;
+    let active = known(ws, home, &o.name)?;
+    if !reuse && (active.is_some() || (ws.exists() && !workspace::occupants(ws)?.is_empty())) {
+        return Err("workspace already active".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn stop(ws: &Path, home: &Path, name: &str, caller: Option<&str>) -> Result<(), String> {
     let id = identity(ws)?;
     if id.exists() {
@@ -145,7 +359,7 @@ pub(crate) fn register(ws: &Path, directory: bool) -> Result<(), String> {
         ws.parent().unwrap().parent().unwrap()
     };
     let name = root.to_str().ok_or("invalid workspace path")?;
-    let list = orca(&["repo", "list"])?;
+    let list = repo_list()?;
     let found = list["repos"]
         .as_array()
         .ok_or("unreadable Orca repositories")?
@@ -171,6 +385,141 @@ pub(crate) fn register(ws: &Path, directory: bool) -> Result<(), String> {
     Ok(())
 }
 
+const CREATE_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn create_terminal_with<F>(
+    ws: &Path,
+    directory: bool,
+    title: &str,
+    command: &Path,
+    window: std::time::Duration,
+    sleep_step: std::time::Duration,
+    mut call: F,
+) -> Result<(String, u32), super::OrcaError>
+where
+    F: FnMut(&[&str], std::time::Duration) -> Result<Value, super::OrcaError>,
+{
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + window;
+    let selector = format!("path:{}", ws.display());
+    let quoted = quote(&command.to_string_lossy());
+    let mut retries = 0u32;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let timeout = remaining.min(Duration::from_secs(30));
+        match call(
+            &[
+                "terminal",
+                "create",
+                "--worktree",
+                &selector,
+                "--title",
+                title,
+                "--command",
+                &quoted,
+            ],
+            timeout,
+        ) {
+            Ok(created) => {
+                let handle = created["terminal"]["handle"]
+                    .as_str()
+                    .filter(|s| s.starts_with("term_"))
+                    .ok_or(super::OrcaError::UnreadableReply)?;
+                return Ok((handle.to_owned(), retries));
+            }
+            Err(super::OrcaError::Failed { code }) if code == "selector_not_found" => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left <= sleep_step {
+                    return Err(super::OrcaError::Failed { code });
+                }
+                retries = retries.saturating_add(1);
+                if !directory && let Some(repo) = ws.parent().and_then(Path::parent) {
+                    let _ = call(
+                        &[
+                            "worktree",
+                            "list",
+                            "--repo",
+                            &format!("path:{}", repo.display()),
+                        ],
+                        left.min(Duration::from_secs(5)),
+                    );
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left <= sleep_step {
+                    return Err(super::OrcaError::Failed { code });
+                }
+                std::thread::sleep(sleep_step);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn create_terminal(
+    ws: &Path,
+    directory: bool,
+    title: &str,
+    command: &Path,
+) -> Result<(String, u32), super::OrcaError> {
+    create_terminal_with(
+        ws,
+        directory,
+        title,
+        command,
+        CREATE_RETRY_WINDOW,
+        std::time::Duration::from_millis(250),
+        super::orca_raw,
+    )
+}
+
+enum ObservedTerminal {
+    Observed(Vec<String>),
+    NoneObserved,
+    Unknown,
+}
+
+// Never bind an unverified terminal handle into `.orca` or `pending.json` after a failed create:
+// an unrelated terminal at the same workspace path could otherwise be closed by a later redispatch.
+fn poll_created_terminal(ws: &Path, err: &super::OrcaError) -> ObservedTerminal {
+    let attempts =
+        if matches!(err, super::OrcaError::Unavailable) || err.code() == "selector_not_found" {
+            1
+        } else {
+            4
+        };
+    for attempt in 0..attempts {
+        match super::orca_raw(
+            &["terminal", "list", "--limit", "1000"],
+            std::time::Duration::from_secs(5),
+        ) {
+            Ok(list) => {
+                if list["truncated"] != false {
+                    return ObservedTerminal::Unknown;
+                }
+                let Some(rows) = list["terminals"].as_array() else {
+                    return ObservedTerminal::Unknown;
+                };
+                let mut handles = Vec::new();
+                for row in rows {
+                    if row["worktreePath"] == json!(ws)
+                        && let Some(id) = row["handle"].as_str().filter(|s| s.starts_with("term_"))
+                    {
+                        handles.push(super::sanitize_text(id, 128));
+                    }
+                }
+                if !handles.is_empty() {
+                    return ObservedTerminal::Observed(handles);
+                }
+            }
+            Err(_) => return ObservedTerminal::Unknown,
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    ObservedTerminal::NoneObserved
+}
+
 pub(crate) fn start(
     o: &Options,
     s: &Value,
@@ -178,23 +527,28 @@ pub(crate) fn start(
     kickoff: &str,
     claim: Option<&Claim>,
     (login, policy): (&Path, super::Policy),
-    branches: Option<std::collections::BTreeSet<String>>,
+    (branches, mode): (Option<std::collections::BTreeSet<String>>, StartMode),
 ) -> Result<(Value, Value), String> {
+    let StartMode { remote, probe } = mode;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let ws = Path::new(s["worktree"].as_str().ok_or("missing workspace")?);
+    let wrap = |cause: String, terminal_note: &str, phase: RetryPhase| {
+        if probe {
+            cause
+        } else {
+            format_post_write(o, ws, &cause, terminal_note, phase, remote)
+        }
+    };
     let dir = workspace::location(ws)?;
-    let path = identity(ws)?;
-    if !path
-        .symlink_metadata()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    {
-        crate::meter::identity::Identity::read(ws)?;
-    }
-    let root = super::confirm::root(login, o.tool(), &policy)?;
+    let path = identity(ws).map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
+    check_identity(ws).map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
+    let root = super::confirm::root(login, o.tool(), &policy)
+        .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
     let records = records(&home);
     let file = |ext: &str| records.join(format!("{}.{ext}", o.name));
     let pending = dir.join("pending.json");
     let mut start: Value;
+    let mut create_retries = 0u32;
     if o.has("confirm") {
         start = state::load(&pending).map_err(|_| "no pending launch")?;
         if start["workspace"] != json!(ws)
@@ -204,28 +558,57 @@ pub(crate) fn start(
             return Err("pending launch mismatch".into());
         }
     } else {
-        register(ws, s["directory"] == true)?;
-        if known(ws, &home, &o.name)?.is_some() || !workspace::occupants(ws)?.is_empty() {
-            return Err("workspace already active".into());
+        register(ws, s["directory"] == true)
+            .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
+        if known(ws, &home, &o.name)
+            .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?
+            .is_some()
+            || !workspace::occupants(ws)
+                .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?
+                .is_empty()
+        {
+            return Err(wrap(
+                "workspace already active".into(),
+                "terminal or process already active",
+                RetryPhase::Inspect,
+            ));
         }
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&records)
-            .map_err(|_| "cannot create launcher storage")?;
+            .map_err(|_| {
+                wrap(
+                    "cannot create launcher storage".into(),
+                    "no terminal started",
+                    RetryPhase::Redispatch,
+                )
+            })?;
         let session = o
             .get("resume")
             .map(str::to_owned)
             .unwrap_or_else(super::confirm::uuid);
-        let line = super::command::script(o, policy, &home, s, settings, &file("md"), &session)?;
+        let line = super::command::script(o, policy, &home, s, settings, &file("md"), &session)
+            .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
         if !o.has("redispatch") && file("run").symlink_metadata().is_ok() {
-            super::inbox::saved(&file("run"))?;
-            fs::remove_file(file("run")).map_err(|_| "cannot retire previous inbox")?;
+            super::inbox::saved(&file("run"))
+                .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
+            fs::remove_file(file("run")).map_err(|_| {
+                wrap(
+                    "cannot retire previous inbox".into(),
+                    "no terminal started",
+                    RetryPhase::Redispatch,
+                )
+            })?;
         }
-        write(&file("md"), &format!("{kickoff}\n"), 0o600)?;
-        write(&file("command"), &line, 0o700)?;
+        write(&file("md"), &format!("{kickoff}\n"), 0o600)
+            .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
+        write(&file("command"), &line, 0o700)
+            .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
         if let Some(claim) = claim {
-            claim.pending(ws, &o.plot, &file("md"))?;
+            claim
+                .pending(ws, &o.plot, &file("md"))
+                .map_err(|e| wrap(e, "no terminal started", RetryPhase::Redispatch))?;
         }
         start = json!({"workspace":ws,"task":o.name,"session":session,"tool":o.tool(),"kickoff_sha256":workspace::hash(kickoff.as_bytes()),"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()});
         if let Some(branches) = branches {
@@ -235,38 +618,78 @@ pub(crate) fn start(
             start["tier"] =
                 crate::launch::tier::entry(o, &settings.roles["worker"], branches, &file("tier"));
         }
-        state::save(&pending, &start).map_err(|_| "cannot save pending launch")?;
-        let created = orca(&[
-            "terminal",
-            "create",
-            "--worktree",
-            &format!("path:{}", ws.display()),
-            "--title",
-            &o.name,
-            "--command",
-            &quote(&file("command").to_string_lossy()),
-        ])
-        .map_err(|_| "uncertain_mutation")?;
-        let handle = created["terminal"]["handle"]
-            .as_str()
-            .filter(|s| s.starts_with("term_"))
-            .ok_or("uncertain_mutation")?;
-        write(&file("orca"), handle, 0o600)?;
+        state::save(&pending, &start).map_err(|_| {
+            wrap(
+                "cannot save pending launch".into(),
+                "no terminal started",
+                RetryPhase::Redispatch,
+            )
+        })?;
+        let (handle, retries) =
+            match create_terminal(ws, s["directory"] == true, &o.name, &file("command")) {
+                Ok(created) => created,
+                Err(err) => {
+                    let cause = format!("orca terminal create failed ({})", err.code());
+                    return Err(match poll_created_terminal(ws, &err) {
+                        ObservedTerminal::Observed(handles) => {
+                            let list = handles.join(", ");
+                            wrap(
+                                cause,
+                                &format!("terminal {list} observed in Orca (not bound)"),
+                                RetryPhase::Inspect,
+                            )
+                        }
+                        ObservedTerminal::NoneObserved => wrap(
+                            cause,
+                            "no terminal observed in Orca",
+                            RetryPhase::Redispatch,
+                        ),
+                        ObservedTerminal::Unknown => {
+                            wrap(cause, "Orca terminal list unreadable", RetryPhase::Inspect)
+                        }
+                    });
+                }
+            };
+        create_retries = retries;
+        write(&file("orca"), &handle, 0o600).map_err(|e| {
+            wrap(
+                e,
+                &format!("terminal {handle} created in Orca"),
+                RetryPhase::Inspect,
+            )
+        })?;
         start["terminal"] = json!(handle);
-        state::save(&pending, &start).map_err(|_| "cannot bind terminal")?;
+        state::save(&pending, &start).map_err(|_| {
+            wrap(
+                "cannot bind terminal".into(),
+                &format!("terminal {handle} created in Orca"),
+                RetryPhase::Inspect,
+            )
+        })?;
     }
-    let text = fs::read_to_string(file("md")).map_err(|_| "missing kickoff")?;
+    let bound = start["terminal"]
+        .as_str()
+        .map(|h| format!("terminal {h} bound in pending.json"))
+        .unwrap_or_else(|| "terminal bound".into());
+    let text = fs::read_to_string(file("md"))
+        .map_err(|_| wrap("missing kickoff".into(), &bound, RetryPhase::Confirm))?;
     let text = text.trim_end_matches('\n');
     if workspace::hash(text.as_bytes()) != start["kickoff_sha256"] {
-        return Err("kickoff changed".into());
+        return Err(wrap("kickoff changed".into(), &bound, RetryPhase::Confirm));
     }
     // A replacement may differ from the last delivered worker until confirmation succeeds.
     let replacement = start
         .get("worker")
         .map(|w| crate::launch::input::saved_worker(o, settings, w))
-        .transpose()?;
+        .transpose()
+        .map_err(|e| wrap(e, &bound, RetryPhase::Confirm))?;
     let worker = replacement.as_ref().unwrap_or(&settings.roles["worker"]);
-    let proof = super::confirm::wait(&root, ws, &start, text, &worker.model, o.wait()?)?;
+    let proof = super::confirm::wait(&root, ws, &start, text, &worker.model, o.wait()?)
+        .map_err(|e| wrap(e, &bound, RetryPhase::Confirm))?;
+    let confirmed_note = start["terminal"]
+        .as_str()
+        .map(|h| format!("terminal {h} confirmed"))
+        .unwrap_or_else(|| "terminal confirmed".into());
     let mut identity = json!({"version":1,"state":"confirmed","task":o.name,"workspace":ws,"tool":o.tool(),"session_id":proof["session"]});
     if o.user_wait()
         && s["unattended"] != true
@@ -275,21 +698,128 @@ pub(crate) fn start(
         identity["manager_run"] = s["manager_run"].clone();
         identity["terminal"] = start["terminal"].clone();
     }
-    state::save(&path, &identity).map_err(|_| "cannot publish confirmed identity")?;
+    state::save(&path, &identity).map_err(|_| {
+        wrap(
+            "cannot publish confirmed identity".into(),
+            &confirmed_note,
+            RetryPhase::Confirm,
+        )
+    })?;
     if let Some(entry) = start.get("tier") {
-        crate::launch::tier::save(&file("tier"), entry, worker)?;
+        crate::launch::tier::save(&file("tier"), entry, worker)
+            .map_err(|e| wrap(e, &confirmed_note, RetryPhase::Confirm))?;
         if replacement.is_some() {
             let mut delivered = s.clone();
             delivered["worker"] = json!(worker);
-            state::save(&dir.join("state.json"), &delivered)
-                .map_err(|_| "cannot persist delivered worker")?;
+            state::save(&dir.join("state.json"), &delivered).map_err(|_| {
+                wrap(
+                    "cannot persist delivered worker".into(),
+                    &confirmed_note,
+                    RetryPhase::Confirm,
+                )
+            })?;
         }
     }
     if let Some(claim) = claim {
-        claim.confirm(ws, &proof)?;
+        claim
+            .confirm(ws, &proof)
+            .map_err(|e| wrap(e, &confirmed_note, RetryPhase::Confirm))?;
     }
-    Ok((
-        json!({"workspace":ws,"task":o.name,"tool":o.tool(),"session":proof["session"],"orca_session":proof["orca_session"],"terminal":start["terminal"],"release":s["release"],"pid":proof["pid"],"evidence":proof["evidence"],"confirmed":true}),
-        proof,
-    ))
+    let mut output = json!({"workspace":ws,"task":o.name,"tool":o.tool(),"session":proof["session"],"orca_session":proof["orca_session"],"terminal":start["terminal"],"release":s["release"],"pid":proof["pid"],"evidence":proof["evidence"],"confirmed":true});
+    if create_retries > 0 {
+        output["terminal_create_retries"] = json!(create_retries);
+    }
+    Ok((output, proof))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selector_not_found_stops_at_deadline_and_never_retries_other_errors() {
+        let ws = Path::new("/tmp/repo/.worktrees/slopmeister-test");
+        let cmd = Path::new("/tmp/test.command");
+        let mut seen = Vec::new();
+        let err = create_terminal_with(
+            ws,
+            false,
+            "slopmeister-test",
+            cmd,
+            std::time::Duration::from_millis(60),
+            std::time::Duration::from_millis(15),
+            |args, _| {
+                seen.push(format!("{} {}", args[0], args[1]));
+                if args[0] == "worktree" {
+                    Ok(json!({"worktrees": []}))
+                } else {
+                    Err(super::super::OrcaError::Failed {
+                        code: "selector_not_found".into(),
+                    })
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "selector_not_found");
+        assert!(
+            seen.iter().filter(|s| *s == "terminal create").count() >= 2,
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter().filter(|s| *s == "worktree list").count() >= 1,
+            "{seen:?}"
+        );
+
+        // Non-selector_not_found errors must never retry.
+        for non_retryable in [
+            super::super::OrcaError::Timeout,
+            super::super::OrcaError::Unavailable,
+            super::super::OrcaError::UnreadableReply,
+            super::super::OrcaError::Failed {
+                code: "execution_failed".into(),
+            },
+        ] {
+            let mut calls = 0;
+            let got = create_terminal_with(
+                ws,
+                false,
+                "slopmeister-test",
+                cmd,
+                std::time::Duration::from_secs(5),
+                std::time::Duration::from_millis(10),
+                |_, _| {
+                    calls += 1;
+                    Err(non_retryable.clone())
+                },
+            )
+            .unwrap_err();
+            assert_eq!(got, non_retryable);
+            assert_eq!(calls, 1, "must not retry {non_retryable:?}");
+        }
+    }
+
+    #[test]
+    fn retry_command_preserves_claude_resume_without_stdin_placeholder() {
+        let mut flags = std::collections::BTreeMap::new();
+        flags.insert("redispatch".into(), vec![]);
+        flags.insert("tool".into(), vec!["claude".into()]);
+        flags.insert(
+            "resume".into(),
+            vec!["00000000-0000-4000-8000-000000000001".into()],
+        );
+        let opts = Options {
+            repo: Some("/tmp/repo".into()),
+            plot: "slopmeister".into(),
+            name: "slopmeister-resume".into(),
+            slot: false,
+            flags,
+            native: vec![],
+        };
+        let cmd = retry_command(&opts, None, RetryPhase::Redispatch, None, None, false);
+        assert_eq!(
+            cmd,
+            "slop launch /tmp/repo slopmeister slopmeister-resume --redispatch --tool claude --resume 00000000-0000-4000-8000-000000000001"
+        );
+        assert!(!cmd.contains("<kickoff-file>"));
+    }
 }

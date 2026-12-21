@@ -136,3 +136,59 @@ fn competing_local_commits_and_a_drained_successor_cannot_replay() {
     let mut restored = read(&dir).unwrap();
     assert!(restored.commit(&t, &hosts, &hosts).is_err());
 }
+
+#[test]
+fn shared_guard_coexists_blocks_exclusive_retries_and_rejects_unsafe() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().canonicalize().unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Two shared guards coexist, and exclusive drain lock stays blocked while either is held.
+    let first = lock_shared_within(&dir, Duration::from_millis(200)).unwrap();
+    let second = lock_shared_within(&dir, Duration::from_millis(200)).unwrap();
+    assert_eq!(
+        lock(&dir).err().as_deref(),
+        Some("owner roster busy or unsafe")
+    );
+    drop(first);
+    assert_eq!(
+        lock(&dir).err().as_deref(),
+        Some("owner roster busy or unsafe")
+    );
+    drop(second);
+
+    // Transient exclusive lock is retried and succeeds once released.
+    let held = lock(&dir).unwrap();
+    let dir_wait = dir.clone();
+    let waiter = std::thread::spawn(move || lock_shared_within(&dir_wait, Duration::from_secs(2)));
+    std::thread::sleep(Duration::from_millis(150));
+    drop(held);
+    let acquired = waiter.join().unwrap().unwrap();
+    drop(acquired);
+
+    // Persistent exclusive lock refuses once the retry deadline expires.
+    let held = lock(&dir).unwrap();
+    let start = Instant::now();
+    let refused = lock_shared_within(&dir, Duration::from_millis(120));
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("owner roster busy or unsafe")
+    );
+    assert!(start.elapsed() >= Duration::from_millis(100));
+    drop(held);
+
+    // Unsafe symlink lock refuses immediately without waiting out the retry window.
+    let path = dir.join("roster.lock");
+    std::fs::remove_file(&path).unwrap();
+    let target = dir.join("elsewhere");
+    std::fs::write(&target, b"").unwrap();
+    symlink(&target, &path).unwrap();
+    let start = Instant::now();
+    let unsafe_err = lock_shared_within(&dir, Duration::from_secs(5));
+    assert_eq!(
+        unsafe_err.err().as_deref(),
+        Some("owner roster busy or unsafe")
+    );
+    assert!(start.elapsed() < Duration::from_millis(500));
+}

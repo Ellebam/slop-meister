@@ -70,7 +70,7 @@ fn launch_preflight_and_installed_replay() {
     }
     let ws = home.join(".slop/sessions/slopmeister-test");
     let test = std::env::current_exe().unwrap();
-    let run = |mode: &str| {
+    let run = |mode: &str, orca: &str| {
         let mut child = Command::new(&test)
             .env_clear()
             .env("HOME", &home)
@@ -79,7 +79,7 @@ fn launch_preflight_and_installed_replay() {
                 "PLOT_DECLARATIONS",
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/plots"),
             )
-            .env("PLOT_SESSION_ORCA", "/nonexistent-fixture")
+            .env("PLOT_SESSION_ORCA", orca)
             .env("SESSION_CASE", mode)
             .args(["--exact", "launch::tests::inside_guest", "--nocapture"])
             .stdin(Stdio::piped())
@@ -109,16 +109,36 @@ fn launch_preflight_and_installed_replay() {
         "[pause.claude]\nreason='weekly limit'\nuntil=2099-01-01T12:00:00+01:00",
     )
     .unwrap();
-    run("paused");
+    run("paused", "/nonexistent-fixture");
     assert!(!ws.exists());
     fs::write(
         file,
         "[pause.codex]\nreason='quota'\nuntil=2099-01-01T00:00:00Z",
     )
     .unwrap();
-    run("preflight");
+    run("preflight", "/nonexistent-fixture");
     assert!(!ws.exists());
-    run("launch");
+    // Unreachable Orca must refuse before creating the workspace.
+    run("orca-down", "/nonexistent-fixture");
+    assert!(!ws.exists());
+    // A mock Orca that passes pre-write reachability and fails terminal create writes state and reports retry.
+    let mock_orca = bin.join("mock-orca");
+    fs::write(
+        &mock_orca,
+        r#"#!/bin/sh
+case "$1 $2" in
+  "repo list") echo '{"ok":true,"result":{"repos":[]}}' ;;
+  "repo add") echo '{"ok":true,"result":{}}' ;;
+  "terminal list") echo '{"ok":true,"result":{"truncated":false,"terminals":[]}}' ;;
+  "terminal create") echo '{"ok":false,"error":{"code":"execution_failed"}}'; exit 1 ;;
+  *) echo '{"ok":true,"result":{}}' ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&mock_orca, fs::Permissions::from_mode(0o700)).unwrap();
+    symlink("/usr/bin/true", bin.join("lsof")).unwrap();
+    run("launch", mock_orca.to_str().unwrap());
     let saved: Value = state::load(&ws.join(".slopmeister-config/state.json")).unwrap();
     assert_eq!(saved["release"], json!(digest));
     assert_eq!(saved["task"], "slopmeister-test");
@@ -126,11 +146,10 @@ fn launch_preflight_and_installed_replay() {
     assert_eq!(saved["commit"], "-");
     assert_eq!(saved["tool"], "claude");
     assert_eq!(fs::read(ws.join("slopmeister-test-NOTES.md")).unwrap(), b"");
-    run("verify");
-    symlink("/usr/bin/true", bin.join("lsof")).unwrap();
-    run("resume");
+    run("verify", mock_orca.to_str().unwrap());
+    run("resume", mock_orca.to_str().unwrap());
     fs::write(ws.join("AGENTS.md"), "drift").unwrap();
-    run("drift");
+    run("drift", mock_orca.to_str().unwrap());
 }
 
 #[test]
@@ -207,8 +226,16 @@ fn inside_guest() {
         let result = result.unwrap();
         assert_eq!(result["preflight"], true);
         assert_eq!(result["worker"]["tool"], "claude");
-    } else {
+    } else if mode == "orca-down" {
         assert!(result.unwrap_err().contains("Orca"));
+    } else {
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("orca terminal create failed (execution_failed)")
+                && err.contains("exists:")
+                && err.contains("--redispatch"),
+            "{err}"
+        );
     }
 }
 
