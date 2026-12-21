@@ -838,3 +838,97 @@ fn proof_permission_modes() {
         );
     }
 }
+
+#[test]
+fn local_cargo_readiness_and_gate_work_without_cargo_on_path() {
+    let name = "slopmeister-cargo-local";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck cargo path fallback.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.origin(&t.repo);
+
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on host PATH");
+    let sys = t.root.join("sys");
+    private_dir(&sys);
+    symlink(&git, sys.join("git")).unwrap();
+    let minimal_path = format!("{}:/bin", path(&sys));
+    let launch_path = std::env::join_paths(
+        std::env::split_paths(&t.env["PATH"]).filter(|d| !d.join("cargo").is_file()),
+    )
+    .unwrap()
+    .into_string()
+    .unwrap();
+
+    t.env.insert("PATH", minimal_path.clone());
+    let missing = t.launch(&["--tool", "codex", "--preflight"]);
+    assert_eq!(missing["ok"], false, "{missing}");
+    let error = missing["error"].as_str().unwrap();
+    let cargo_bin = t.home.join(".cargo/bin");
+    for expected in [
+        "Missing standard gate programs on this host: cargo",
+        "Searched:",
+        path(&sys),
+        "/bin",
+        path(&cargo_bin),
+    ] {
+        assert!(error.contains(expected), "missing {expected:?} in {error}");
+    }
+    assert!(!t.ws.exists());
+
+    // Non-executable cargo in ~/.cargo/bin must still fail readiness.
+    put(cargo_bin.join("cargo"), "#!/bin/sh\nexit 0\n");
+    let non_exec = t.launch(&["--tool", "codex", "--preflight"]);
+    assert_eq!(non_exec["ok"], false, "{non_exec}");
+    assert!(
+        non_exec["error"]
+            .as_str()
+            .unwrap()
+            .contains("Missing standard gate programs on this host: cargo"),
+        "{non_exec}"
+    );
+    assert!(!t.ws.exists());
+    fs::remove_file(cargo_bin.join("cargo")).unwrap();
+
+    // Symlinked executable cargo plus sibling Rust tools in ~/.cargo/bin pass preflight and gate.
+    executable(
+        cargo_bin.join("rustup"),
+        r#"#!/bin/sh
+set -eu
+for tool in rustc cargo-clippy rustfmt; do
+    command -v "$tool" >/dev/null
+done
+printf '%s\n%s\n%s\n%s\n' "$PATH" "$(command -v rustc)" "$(command -v cargo-clippy)" "$(command -v rustfmt)" > "$HOME/cargo-ran"
+"#,
+    );
+    symlink("rustup", cargo_bin.join("cargo")).unwrap();
+    for tool in ["rustc", "cargo-clippy", "rustfmt"] {
+        executable(cargo_bin.join(tool), "#!/bin/sh\nexit 0\n");
+    }
+
+    let preflight = t.launch(&["--tool", "codex", "--preflight"]);
+    assert_eq!(preflight["ok"], true, "{preflight}");
+    assert_eq!(preflight["result"]["preflight"], true, "{preflight}");
+    assert_eq!(preflight["result"]["gate"], "standard", "{preflight}");
+    assert!(!t.ws.exists());
+
+    // Launch workspace without cargo on PATH, then run spine gate under minimal PATH.
+    t.env.insert("PATH", launch_path);
+    let launched = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(launched["ok"], true, "{launched}");
+
+    t.env.insert("PATH", minimal_path);
+    t.ok(&t.ws, &["candidate", "freeze"]);
+    let gated = t.ok(&t.ws, &["spine", "gate"]);
+    assert_eq!(gated["code"], 0, "{gated}");
+    let observed = text(t.home.join("cargo-ran"));
+    for tool in ["rustc", "cargo-clippy", "rustfmt"] {
+        assert!(
+            observed.contains(path(&cargo_bin.join(tool))),
+            "expected {tool} under {} in:\n{observed}",
+            cargo_bin.display()
+        );
+    }
+}

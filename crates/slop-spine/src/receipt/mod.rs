@@ -191,6 +191,9 @@ fn run_gate(
     let run = |phase: &str, command: &[String]| {
         let (cmd, args) = command.split_first().ok_or("missing hook command")?;
         let mut child = crate::ship::child(&copy, cmd)?;
+        if let Some(path) = crate::gate::child_path() {
+            child.env("PATH", path);
+        }
         child
             .env("PWD", &copy)
             .env("TMPDIR", &scratch)
