@@ -148,20 +148,17 @@ impl Context {
         if run.generation != 1 {
             return Err("run already retried, treat the second failure as real");
         }
-        let failed: Vec<_> = run
-            .jobs
-            .iter()
-            .filter(|j| match self.provider {
-                Provider::Github => matches!(j.result.as_str(), "failure" | "timed_out"),
-                _ => j.result == "failed",
-            })
-            .collect();
         let failure = if self.provider == Provider::Github {
             "failure"
         } else {
             "failed"
         };
-        if !run.complete || run.result != failure || failed.is_empty() {
+        // A build stopped by a newer push is cancelled and its unstarted jobs look dropped.
+        if !run.complete || run.result != failure {
+            return Err("run has no completed initial failed jobs");
+        }
+        let failed: Vec<_> = run.jobs.iter().filter(|j| retryable(j)).collect();
+        if failed.is_empty() {
             return Err("run has no completed initial failed jobs");
         }
         match self.provider {
@@ -184,6 +181,11 @@ impl Context {
     }
 }
 
+fn retryable(job: &Job) -> bool {
+    // GitHub marks a job it dropped from the queue as cancelled without a runner.
+    matches!(job.result.as_str(), "failure" | "failed" | "timed_out")
+        || (job.result == "cancelled" && job.native["runner_id"] == 0)
+}
 fn passed(value: &str) -> bool {
     matches!(value, "success" | "succeeded")
 }
@@ -210,7 +212,7 @@ pub fn run(args: &clap::ArgMatches) -> Result<bool> {
     let requested: Vec<_> = first
         .jobs
         .iter()
-        .filter(|j| matches!(j.result.as_str(), "failure" | "failed" | "timed_out"))
+        .filter(|j| retryable(j))
         .map(|j| &j.name)
         .collect();
     println!("{}", json!({"requested_jobs":requested}));
