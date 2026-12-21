@@ -464,7 +464,10 @@ fn running_timer_switches_only_to_verified_updated_release_and_keeps_state() {
     swap(&format!("releases/{digest_b}"));
 
     // Running timer switches to verified release B automatically and keeps roster and stall state.
-    wait(|| upgraded_marker.exists());
+    wait(|| {
+        upgraded_marker.exists()
+            && fs::File::open(timer.folder.join("timer-chat")).is_ok_and(|f| f.try_lock().is_err())
+    });
     assert_eq!(
         timer.worker(&["watch-ensure"]),
         json!({"watch":"alive","active":1})
