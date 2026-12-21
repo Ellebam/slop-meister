@@ -657,8 +657,37 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "Local or cloud? My vote is local.",
         "Would you choose local storage, which I recommend, or sync?",
         "Would you prefer sync or the local option I suggest?",
+        "Store notes on this machine, because cross-device sync needs a server.",
+        "Sync notes across devices instead of keeping them only on one computer.",
     ] {
         verify(&reply.replace(choice, pick), notes).unwrap();
+    }
+    // Comparison in Details with an imperative single-option choice in Your call must pass.
+    verify(
+        &reply
+            .replace(choice, "Store notes in a local file for now.")
+            .replace(
+                "Compare both notes.",
+                "Local stays offline; cloud sync requires a server. Compare both notes.",
+            ),
+        notes,
+    )
+    .unwrap();
+    // Neutral description of both options or no option chosen in Your call must fail.
+    for no_choice in [
+        "Local storage is simple. Sync works across devices.",
+        "Keep notes local or sync across devices.",
+        "Decide whether to store notes locally or sync across devices.",
+        "Tell me which storage direction you want.",
+    ] {
+        assert_eq!(
+            verify_opening(&reply.replace(choice, no_choice).replace(
+                "Compare both notes.",
+                "Local stays offline; cloud sync requires a server. Compare both notes.",
+            )),
+            Err("missing storage recommendation"),
+            "{no_choice}"
+        );
     }
     verify(
         &goal("Notes are there the next time you run the app."),
