@@ -59,6 +59,7 @@ pub(super) fn run(
     };
     let _owner = crate::node::lock_shared()?;
     let mut pin = Pin::select(None)?;
+    let current_release = pin.release.clone();
     if probe.is_some_and(|digest| digest != &pin.release) {
         return Err("installed candidate changed".into());
     }
@@ -143,12 +144,37 @@ pub(super) fn run(
         None
     };
     let mut restored = super::recovery::restore(o, prior.as_ref())?;
+    if o.has("repin") {
+        let saved = prior.as_ref().ok_or("cannot re-pin without a workspace")?;
+        if saved.get("release").is_none() {
+            return Err("cannot re-pin a legacy workspace".into());
+        }
+        if !o.has("upgrade") && pin.release != current_release {
+            return Err(
+                "--repin requires --upgrade when workspace release differs from current".into(),
+            );
+        }
+        if matches!(saved["run"].as_str(), Some("proof" | "dispatcher"))
+            || saved["proof_owner"].is_object()
+        {
+            return Err("cannot re-pin proof or dispatcher session".into());
+        }
+        if (saved["weekly_update"] == true || saved["weekly_housekeeping"] == true)
+            && restored.tool() != "claude"
+        {
+            return Err("weekly roles require Claude".into());
+        }
+    }
     if launching && o.has("redispatch") {
         overrides = Some(super::models::load(&home, restored.tool())?);
     }
     let light_allowed = target.get("light_tier").and_then(|v| v.as_str()) == Some("on");
-    let (settings, record) =
+    let (settings, record, repin) =
         settings(&mut restored, &ws, prior.as_ref(), light_allowed, overrides)?;
+    let record = record
+        || (restored.has("repin")
+            && restored.tool() != "opencode"
+            && super::tier::exists(&home, &restored.name));
     let o = &restored;
     let mut plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
     if !o.has("push-branch")
@@ -295,6 +321,10 @@ pub(super) fn run(
                     .ok_or("cannot upgrade a legacy workspace")?;
                 continue;
             }
+            if field == "tool" && o.has("repin") {
+                saved[field] = state[field].take();
+                continue;
+            }
             if !saved[field].is_null() && saved[field] != state[field] {
                 return Err(format!("saved {field} mismatch"));
             }
@@ -309,7 +339,7 @@ pub(super) fn run(
     if let Some(session) = o.get("resume") {
         crate::account::check_resume(&ws, session)?;
     }
-    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws)?;
+    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws, o.has("repin"))?;
     let payload = if reuse {
         None
     } else {
@@ -354,6 +384,9 @@ pub(super) fn run(
         )?;
     if o.has("preflight") {
         let mut reply = json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]});
+        if let Some(ref info) = repin {
+            reply["repin"] = json!({"old":info.old,"new":info.new,"changed":info.changed});
+        }
         attach_dropped_actions(&mut reply, &dropped_actions);
         return Ok(reply);
     }
@@ -390,6 +423,11 @@ pub(super) fn run(
     } else {
         None
     };
+    let repin_guard = if repin.is_some() {
+        Some(super::recovery::lock_repin(&ws, &state)?)
+    } else {
+        None
+    };
     let remote_mode = input.is_some() && probe.is_none();
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
@@ -402,9 +440,11 @@ pub(super) fn run(
         plot: &plot,
     };
     let mut previous = None;
+    let mut upgraded = false;
+    let mut repin_record = None;
     if o.has("redispatch") {
         let upgrade = o.has("upgrade") && state["release"] != pin.release.as_str();
-        if upgrade && o.tool() == "codex" {
+        if upgrade {
             let old = slop_core::api::release::Digest::try_from(
                 state["release"]
                     .as_str()
@@ -425,6 +465,12 @@ pub(super) fn run(
             workspace::reload(&ws, &state, &delivery)?;
             state["files"] = workspace::verify(&ws)?["files"].take();
             state["release"] = json!(pin.release);
+            upgraded = true;
+        }
+        if let (Some(guard), Some(info)) = (repin_guard, repin.as_ref()) {
+            repin_record = Some(super::recovery::apply_repin(
+                guard, &mut state, &settings, info,
+            )?);
         }
     }
     let allocation = if o.slot && !reuse {
@@ -512,15 +558,7 @@ pub(super) fn run(
     } else {
         None
     };
-    let flags = clients::trust(
-        profile.as_deref().unwrap_or(&login),
-        o,
-        trust_root,
-        &ws,
-        &pin.binary,
-        previous.as_deref(),
-    )
-    .map_err(|e| {
+    let trust_err = |e: String| {
         if probe.is_some() {
             e
         } else {
@@ -533,7 +571,41 @@ pub(super) fn run(
                 remote_mode,
             )
         }
-    })?;
+    };
+    let flags = clients::trust(
+        profile.as_deref().unwrap_or(&login),
+        o,
+        trust_root,
+        &ws,
+        &pin.binary,
+        previous.as_deref(),
+    )
+    .map_err(&trust_err)?;
+    // If an upgrade rotated `.codex/hooks.json` while another client is active, rotate any
+    // existing Codex hook trust for this workspace too so a later `--repin --tool codex` works.
+    if upgraded && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
+        let codex_cfg = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| login.join(".codex"))
+            .join("config.toml");
+        if codex_cfg.is_file()
+            && fs::read_to_string(&codex_cfg).is_ok_and(|text| {
+                text.contains(ws.join(".codex/hooks.json").to_string_lossy().as_ref())
+            })
+        {
+            let mut codex_opts = o.clone();
+            codex_opts.flags.insert("tool".into(), vec!["codex".into()]);
+            clients::trust(
+                &login,
+                &codex_opts,
+                trust_root,
+                &ws,
+                &pin.binary,
+                previous.as_deref(),
+            )
+            .map_err(&trust_err)?;
+        }
+    }
     let policy = if let Some(dir) = profile {
         clients::Policy::Claude(dir)
     } else if flags.is_empty() {
@@ -612,6 +684,9 @@ pub(super) fn run(
                 )
             }
         })?;
+    }
+    if let Some(rec) = repin_record {
+        result["repin"] = rec;
     }
     result["readiness_ms"] = json!(readiness.ms());
     attach_dropped_actions(&mut result, &dropped_actions);

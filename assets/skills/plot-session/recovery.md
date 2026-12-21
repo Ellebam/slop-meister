@@ -13,6 +13,17 @@ Abandon needs a saved nonempty handoff inside the workspace. It uses the same ch
 
 For operator-requested removal of a retired or orphaned workspace, follow `docs/workspace-removal.md` in the invoking Slopmeister checkout. Use its `slop workspace remove <absolute-workspace>` command on the machine that owns the workspace.
 
+## Re-pin a workspace
+
+An ordinary `--redispatch` keeps the workspace's pinned tool, model, effort, support, end reviewer and gate. Add `--repin` only on the operator's explicit order to re-resolve and replace that pin on the same workspace, keeping its branch, notes, Run and claim. Automatic context redispatch, Hypergrowth stall restarts and no-Orca-agent recovery never add `--repin`.
+
+```
+slop launch <repo> <plot> <name> --redispatch --repin --preflight --tool <tool> [--model <model>] [--set <key=value>]
+slop launch <repo> <plot> <name> --redispatch --repin --tool <tool> [--model <model>] [--set <key=value>] < kickoff.md
+```
+
+Run `--preflight` first to inspect the old and new values before stopping the old worker. Invalid profiles, tools or gates refuse before anything changes. Re-pinning updates primary and companions together, appends the old and new values in saved `state.json` (shown by `slop spine explain`) and invalidates earlier receipts bound to the old digest. If the workspace pins an older release than current, add `--upgrade` with `--repin`.
+
 ## Another branch checked out
 
 A worktree keeps its session branch checked out. A forge's required branch name goes through `--push-branch`, never through a switched worktree. `repository add`, redispatch and resume refuse a primary on another branch. Move it back with no agent running in the worktree, each command through native approval and only after the one before it succeeds:

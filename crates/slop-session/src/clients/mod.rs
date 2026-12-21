@@ -261,6 +261,7 @@ pub(crate) fn validate(
     s: &Value,
     repo: Option<&Path>,
     ws: &Path,
+    repin: bool,
 ) -> Result<Policy, String> {
     let tool = s["tool"].as_str().ok_or("missing worker tool")?;
     if !matches!(tool, "opencode" | "agy") {
@@ -282,6 +283,26 @@ pub(crate) fn validate(
     }
     for path in repo.into_iter().chain(ws.exists().then_some(ws)) {
         foreign(tool, path)?;
+    }
+    if repin {
+        if let Some(members) = s["repositories"].as_array() {
+            for row in members.iter().skip(1) {
+                let member = Path::new(row["worktree"].as_str().ok_or("invalid member")?);
+                foreign(tool, member)?;
+                if tool == "agy"
+                    && member.join("AGENTS.md").is_file()
+                    && crate::workspace::read(&member.join("AGENTS.md"))?.len() > 36_000
+                {
+                    return Err("agreement exceeds agy instruction limit".into());
+                }
+            }
+        }
+        if tool == "agy"
+            && ws.join("AGENTS.md").is_file()
+            && crate::workspace::read(&ws.join("AGENTS.md"))?.len() > 36_000
+        {
+            return Err("agreement exceeds agy instruction limit".into());
+        }
     }
     let source = crate::workspace::payload::rules(dist)?;
     if tool == "agy" {
@@ -336,7 +357,7 @@ mod tests {
     fn validate_keeps_agy_and_opencode_refusal_guards() {
         let missing = Path::new("/nonexistent");
         let check = |state: &serde_json::Value, expected: &str| {
-            let err = match validate(missing, missing, state, None, missing) {
+            let err = match validate(missing, missing, state, None, missing, false) {
                 Ok(_) => panic!("expected refusal for {state}"),
                 Err(e) => e,
             };

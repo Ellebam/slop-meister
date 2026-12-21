@@ -148,9 +148,10 @@ impl Overrides {
             }
         }
         let worker = &settings.roles["worker"];
+        let preserve = o.has("redispatch") && !o.has("repin");
         let requested = o.has("tier") || o.has("kind");
-        let named = !requested
-            && (o.has("model") || o.has("redispatch") || settings.profile.worker.model.is_some());
+        let named =
+            !requested && (o.has("model") || preserve || settings.profile.worker.model.is_some());
         let wanted = &worker.model;
         let base = |term: &str| settings.tier.get(term)?.get(tool);
         let replacement = |term: &str| {
@@ -160,7 +161,7 @@ impl Overrides {
                 .map(|(_, _, m)| m)
         };
         let mut term = worker.tier.as_str();
-        if o.has("tier") && o.has("redispatch") {
+        if o.has("tier") && preserve {
             term = "default";
         } else if named && !pinned {
             term = self
@@ -187,7 +188,7 @@ impl Overrides {
         let fit = !foreign(settings, tool, wanted) && (!mapped || usable);
         let override_pair = replacement(term);
         // The profile already resolved new workers, including operator model and effort settings.
-        if !o.has("redispatch") && !o.has("model") && override_pair.is_none() && fit {
+        if !preserve && !o.has("model") && override_pair.is_none() && fit {
             return Ok(requested);
         }
         let pair = override_pair
