@@ -54,7 +54,7 @@ fn diff_rejects_bad_evidence() {
         reply["passed"] = true.into();
         script(
             &w.home.join("bin/claude"),
-            &claude("claude-opus-5-5", reply),
+            &claude("claude-opus-5-6", reply),
         );
         w.fails(DIFF, diagnostic);
     }
@@ -90,7 +90,7 @@ echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"pass"}}]}}'"#
 fn separate_reviews() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nend_reviewer.tool='agy'");
     for (tool, reply) in [
-        ("claude", claude("claude-opus-5-5", json!({"passed":true}))),
+        ("claude", claude("claude-opus-5-6", json!({"passed":true}))),
         ("agy", AGY.into()),
     ] {
         script(
@@ -201,7 +201,7 @@ fn end_review_checks_the_verified_commit() {
             r#"cat >/dev/null
 test "$(cat change)" = verified
 {}"#,
-            claude("claude-opus-5-5", json!({"passed":true}))
+            claude("claude-opus-5-6", json!({"passed":true}))
         ),
     );
     let result = w.slop(END);
@@ -499,4 +499,383 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finish
         rows.iter().any(|r| r["stage"] == "support_review"),
         "{timing}"
     );
+}
+
+#[test]
+fn directory_session_runs_explain_plan_and_end_review() {
+    let w = World::new("");
+    let folder = w.home.join("plain-session");
+    let cfg = folder.join(".slopmeister-config");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::set_permissions(&cfg, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(folder.join(".claude")).unwrap();
+    let access = folder.join(".claude/access-settings.json");
+    fs::write(
+        &access,
+        r#"{"permissions":{"deny":["Bash(test-denied *)"]}}"#,
+    )
+    .unwrap();
+    fs::set_permissions(&access, fs::Permissions::from_mode(0o600)).unwrap();
+    let notes = folder.join("demo-NOTES.md");
+    fs::write(&notes, "").unwrap();
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
+    let prompt = folder.join("prompt.md");
+    fs::write(&prompt, "Review this planning memo.").unwrap();
+    fs::set_permissions(&prompt, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Reuse the pinned profile and release from World in a non-Git directory session.
+    fs::copy(w.dir.join("spine.lock.toml"), cfg.join("spine.lock.toml")).unwrap();
+    fs::set_permissions(
+        cfg.join("spine.lock.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let repo_state: Value = state::load(&w.dir.join("state.json")).unwrap();
+    let dir_state = json!({
+        "version": 3,
+        "worktree": folder,
+        "task": "demo",
+        "plot": "code",
+        "directory": true,
+        "run": "worker",
+        "environment": "local",
+        "release": repo_state["release"],
+        "spine_digest": repo_state["spine_digest"],
+        "commit": "-",
+        "shipping": "deny",
+        "roots": ["AGENTS.md"],
+        "allocation": null
+    });
+    state::save(&cfg.join("state.json"), &dir_state).unwrap();
+
+    let run = |args: &[&str]| {
+        let out = w
+            .cmd(binary())
+            .current_dir(&folder)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), reply)
+    };
+
+    let (code, explain) = run(&["spine", "explain"]);
+    assert_eq!(code, Some(0), "{explain}");
+    assert_eq!(explain["result"]["plot"], "code");
+
+    let (code, plan) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "plan",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{plan}");
+    assert_eq!(plan["result"]["mode"], "plan");
+    assert_eq!(plan["result"]["reviewer_passed"], true);
+    assert!(plan["result"].get("head").is_none());
+
+    let (code, end) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{end}");
+    assert_eq!(end["result"]["mode"], "end");
+    assert_eq!(end["result"]["tool"], "agy");
+    assert_eq!(end["result"]["reviewer_passed"], true);
+    assert!(end["result"].get("head").is_none());
+
+    let (code, end_claude) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{end_claude}");
+    assert_eq!(end_claude["result"]["mode"], "end");
+    assert_eq!(end_claude["result"]["tool"], "claude");
+    assert_eq!(end_claude["result"]["reviewer_passed"], true);
+    assert!(end_claude["result"].get("head").is_none());
+
+    // A ## Plan section in directory notes is included as the plan subject, and unsafe notes mode is still refused.
+    fs::write(&notes, "# Demo\n\n## Plan\nDirectory plan body.\n").unwrap();
+    let (code, plan_with_section) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "plan",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{plan_with_section}");
+    assert_ne!(
+        plan_with_section["result"]["subject"],
+        plan["result"]["subject"]
+    );
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o664)).unwrap();
+    let (code, unsafe_notes) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "plan",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{unsafe_notes}");
+    assert!(
+        unsafe_notes["error"]
+            .as_str()
+            .unwrap()
+            .contains("unsafe file"),
+        "{unsafe_notes}"
+    );
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Git-dependent commands still refuse cleanly in a directory session.
+    let (code, cand_err) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--candidate",
+        "abc",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{cand_err}");
+    assert!(
+        cand_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("Git candidate"),
+        "{cand_err}"
+    );
+    let (code, diff_err) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "diff",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{diff_err}");
+    assert!(
+        diff_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("Git repository"),
+        "{diff_err}"
+    );
+    let (code, sec_err) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "security",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{sec_err}");
+    assert!(
+        sec_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("Git repository"),
+        "{sec_err}"
+    );
+    for git_cmd in [
+        &["candidate", "freeze"][..],
+        &["candidate", "status"][..],
+        &["spine", "gate"][..],
+        &["deliver", "--check"][..],
+    ] {
+        let (code, err) = run(git_cmd);
+        assert_eq!(code, Some(1), "{git_cmd:?}: {err}");
+        assert!(
+            err["error"].as_str().unwrap().contains("Git repository"),
+            "{git_cmd:?}: {err}"
+        );
+    }
+
+    // A reviewer that only changes file permissions in a directory session is also rejected.
+    script(
+        &w.home.join("bin/agy"),
+        &format!(
+            r#"cat >/dev/null
+chmod 644 demo-NOTES.md
+{AGY}"#
+        ),
+    );
+    let (code, chmod_tampered) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{chmod_tampered}");
+    assert!(
+        chmod_tampered["error"]
+            .as_str()
+            .unwrap()
+            .contains("cause=subject_changed"),
+        "{chmod_tampered}"
+    );
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // A reviewer that edits a file inside the directory session is rejected with subject_changed.
+    script(
+        &w.home.join("bin/agy"),
+        &format!(
+            r#"cat >/dev/null
+echo tampered >> demo-NOTES.md
+{AGY}"#
+        ),
+    );
+    let (code, tampered) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{tampered}");
+    assert!(
+        tampered["error"]
+            .as_str()
+            .unwrap()
+            .contains("cause=subject_changed"),
+        "{tampered}"
+    );
+
+    // An unreadable file in the directory session reports the failing path in its I/O error.
+    if rustix::process::getuid().as_raw() != 0 {
+        let unreadable = folder.join("unreadable.txt");
+        fs::write(&unreadable, "blocked").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+        let (code, io_err) = run(&[
+            "review",
+            "run",
+            "--mode",
+            "end",
+            "--direction",
+            "codex-to-agy",
+            "--prompt-file",
+            prompt.to_str().unwrap(),
+        ]);
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::remove_file(&unreadable).unwrap();
+        assert_eq!(code, Some(1), "{io_err}");
+        assert!(
+            io_err["error"].as_str().unwrap().contains("unreadable.txt"),
+            "{io_err}"
+        );
+    }
+}
+
+#[test]
+fn git_session_refuses_missing_required_launch_fields() {
+    let w = World::new("");
+    let state_path = w.dir.join("state.json");
+    let original: Value = state::load(&state_path).unwrap();
+    for missing in ["baseline", "ship_target", "roots"] {
+        let mut edited = original.clone();
+        edited.as_object_mut().unwrap().remove(missing);
+        state::save(&state_path, &edited).unwrap();
+        w.fails(&["spine", "explain"], "invalid session state");
+    }
+}
+
+#[test]
+fn directory_session_readonly_codex_skips_git_repo_check() {
+    let w = World::new("[profile.default]\nsupport.tool='codex'");
+    let folder = w.home.join("codex-dir-session");
+    let cfg = folder.join(".slopmeister-config");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::set_permissions(&cfg, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::copy(w.dir.join("spine.lock.toml"), cfg.join("spine.lock.toml")).unwrap();
+    fs::set_permissions(
+        cfg.join("spine.lock.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let prompt = folder.join("prompt.md");
+    fs::write(&prompt, "Review this memo.").unwrap();
+    fs::set_permissions(&prompt, fs::Permissions::from_mode(0o600)).unwrap();
+    let repo_state: Value = state::load(&w.dir.join("state.json")).unwrap();
+    let dir_state = json!({
+        "version": 3,
+        "worktree": folder,
+        "task": "demo",
+        "plot": "code",
+        "directory": true,
+        "run": "worker",
+        "environment": "local",
+        "release": repo_state["release"],
+        "spine_digest": repo_state["spine_digest"],
+        "commit": "-",
+        "shipping": "deny",
+        "roots": ["AGENTS.md"],
+        "allocation": null
+    });
+    state::save(&cfg.join("state.json"), &dir_state).unwrap();
+
+    let codex_bin = w.home.join("bin/codex");
+    let stub = fs::read_to_string(&codex_bin).unwrap();
+    script(
+        &codex_bin,
+        &format!("printf '%s' \"$*\" > \"$HOME/codex-args\"\n{stub}"),
+    );
+    let config = w.home.join(".config/slop/config.toml");
+    for (mode, expect_skip) in [("ask-first", true), ("full", false)] {
+        fs::write(&config, format!("permissions.codex.code.mode='{mode}'\n")).unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        let out = w
+            .cmd(binary())
+            .current_dir(&folder)
+            .arg("--json")
+            .args([
+                "review",
+                "run",
+                "--mode",
+                "plan",
+                "--prompt-file",
+                prompt.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let args = fs::read_to_string(w.home.join("codex-args")).unwrap();
+        assert_eq!(
+            args.contains("--skip-git-repo-check"),
+            expect_skip,
+            "{args}"
+        );
+        assert_eq!(args.contains("--sandbox read-only"), expect_skip, "{args}");
+        assert_eq!(
+            args.contains("--dangerously-bypass-approvals-and-sandbox"),
+            !expect_skip,
+            "{args}"
+        );
+    }
 }

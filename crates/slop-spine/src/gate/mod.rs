@@ -174,6 +174,9 @@ pub fn required(settings: &Resolved) -> Result<(&Hook, &'static str)> {
 }
 
 pub fn run(s: &crate::lock::Session) -> Result<serde_json::Value> {
+    if s.launch.directory {
+        return Err("directory session has no Git repository".into());
+    }
     let (hook, depth) = selected(&s.settings)?;
     // The gate owns this CLI process. Give Git, setup and tests the same private defaults.
     let previous = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));

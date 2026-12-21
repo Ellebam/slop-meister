@@ -92,33 +92,60 @@ fn parse_fence(trimmed: &str) -> Option<(u8, usize, &str)> {
     (len >= 3).then(|| (ch, len, trimmed[len..].trim()))
 }
 
-fn fenced_blocks(text: &str) -> std::result::Result<(Vec<String>, String), &'static str> {
+struct FencedBlock {
+    explicit_json: bool,
+    body: String,
+}
+
+struct OpenFence {
+    ch: u8,
+    len: usize,
+    block: Option<FencedBlock>,
+}
+
+fn fenced_blocks(text: &str) -> std::result::Result<(Vec<FencedBlock>, String), &'static str> {
     let mut blocks = Vec::new();
     let mut outside = String::new();
-    let mut current: Option<(u8, usize, Option<String>)> = None;
+    let mut current: Option<OpenFence> = None;
     for line in text.lines() {
         let trimmed = line.trim();
-        if let Some((ch, len, slot)) = current.as_mut() {
-            if trimmed.len() >= *len && trimmed.bytes().all(|b| b == *ch) {
-                if let Some(buf) = slot.take() {
-                    blocks.push(buf);
+        if let Some(open) = current.as_mut() {
+            if trimmed.len() >= open.len && trimmed.bytes().all(|b| b == open.ch) {
+                if let Some(block) = open.block.take()
+                    && (block.explicit_json || block.body.contains("\"passed\""))
+                {
+                    blocks.push(block);
                 }
                 current = None;
-            } else if let Some(buf) = slot.as_mut() {
-                if !buf.is_empty() {
-                    buf.push('\n');
+            } else if let Some(block) = open.block.as_mut() {
+                if !block.body.is_empty() {
+                    block.body.push('\n');
                 }
-                buf.push_str(line);
+                block.body.push_str(line);
             }
         } else if let Some((ch, len, info)) = parse_fence(trimmed) {
-            let keep = info.is_empty() || info.eq_ignore_ascii_case("json");
-            current = Some((ch, len, keep.then(String::new)));
+            let explicit_json = info.eq_ignore_ascii_case("json");
+            let keep = info.is_empty() || explicit_json;
+            current = Some(OpenFence {
+                ch,
+                len,
+                block: keep.then(|| FencedBlock {
+                    explicit_json,
+                    body: String::new(),
+                }),
+            });
         } else {
             outside.push_str(line);
             outside.push('\n');
         }
     }
-    if matches!(current, Some((_, _, Some(_)))) {
+    if matches!(
+        current,
+        Some(OpenFence {
+            block: Some(ref block),
+            ..
+        }) if block.explicit_json || block.body.contains("\"passed\"")
+    ) {
         return Err("malformed_json");
     }
     Ok((blocks, outside))
@@ -239,9 +266,20 @@ fn verdict(payload: &str) -> ParseResult<Value> {
             }
             Ok(None) => {}
         }
-        return serde_json::from_str(block.trim()).map_err(|_| {
-            ParseError::with_response("invalid reviewer result", "malformed_json", payload.into())
-        });
+        return match serde_json::from_str::<Value>(block.body.trim()) {
+            Ok(value @ Value::Object(_)) => Ok(value),
+            Ok(value) if block.explicit_json => Ok(value),
+            Err(_) if block.explicit_json => Err(ParseError::with_response(
+                "invalid reviewer result",
+                "malformed_json",
+                payload.into(),
+            )),
+            _ => Err(ParseError::with_response(
+                "invalid reviewer result",
+                "ambiguous_json",
+                payload.into(),
+            )),
+        };
     }
     match single_json_object(&outside) {
         Ok(Some(value)) => Ok(value),
@@ -508,12 +546,12 @@ fn codex_requires_the_startup_header_even_if_the_reply_claims_the_pin() {
 fn claude_requires_applied_settings_and_usage_for_the_selected_model() {
     let choice = Choice {
         tool: "claude".into(),
-        model: "claude-opus-5-5".into(),
+        model: "claude-opus-5-6".into(),
         effort: "high".into(),
         tier: "default".into(),
     };
-    let settings = r#"{"type":"control_response","response":{"request_id":"settings","subtype":"success","response":{"applied":{"model":"claude-opus-5-5","effort":"high"}}}}"#;
-    let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-5-5":{"outputTokens":42}},"structured_output":{"passed":true,"score":8}}"#;
+    let settings = r#"{"type":"control_response","response":{"request_id":"settings","subtype":"success","response":{"applied":{"model":"claude-opus-5-6","effort":"high"}}}}"#;
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-5-6":{"outputTokens":42}},"structured_output":{"passed":true,"score":8}}"#;
     let check = |config: &str, output: &str| {
         parse(
             format!("{config}\n{output}").as_bytes(),
@@ -571,6 +609,7 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
     };
     for wrapped in [
         "Ran checks:\n```sh\ncargo test\n```\nVerdict:\n```JSON\n{\"passed\":true,\"score\":9}\n```\nDone.",
+        "Notes:\n```\nlet pending = [];\n```\n{\"passed\":true,\"score\":8}",
         "Summary:\n~~~json\n{\"passed\":true,\"score\":8}\n~~~",
         "Checked fn f() { x(); } and verdict is {\"passed\":true,\"reason\":\"ok {brace}\"} thanks.",
     ] {
@@ -600,7 +639,11 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
             "ambiguous_json",
         ),
         (
-            "```\nnotes\n```\n```json\n{\"passed\":true}\n```",
+            "```\n{\"passed\":false\n```\n{\"passed\":true,\"score\":8}",
+            "ambiguous_json",
+        ),
+        (
+            "```\n[1, 2]\n{\"passed\":true,\"score\":8}\n```",
             "ambiguous_json",
         ),
         (

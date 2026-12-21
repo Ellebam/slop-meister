@@ -20,10 +20,68 @@ use crate::workspace::{hash, home, pinned, private};
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, release::Digest, state};
 use std::{
-    fs,
+    fs, io,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+
+const INDEX_WAIT: Duration = Duration::from_secs(15);
+const INDEX_POLL: Duration = Duration::from_millis(50);
+
+/// Proof token that the caller holds `launch-index.lock`.
+#[must_use = "the index lock is released when the guard is dropped"]
+pub(crate) struct IndexLock {
+    _guard: Lock,
+}
+
+fn check_index_lock(root: &Path) -> Result<(), String> {
+    Lock::check(&root.join("launch-index.lock")).map_err(|e| {
+        format!(
+            "launch index unsafe: {}",
+            crate::repository::sanitize(&e.to_string())
+        )
+    })
+}
+
+// Global lock order: roster.lock / update.lock -> launch-locks/<name> -> launch-index.lock.
+// `launch-index.lock` is a pure leaf lock held only for index reads and updates; callers must
+// never acquire another lock while holding `IndexLock`.
+pub(crate) fn lock_index_within(root: &Path, wait: Duration) -> Result<IndexLock, String> {
+    ensure(root)?;
+    let path = root.join("launch-index.lock");
+    let deadline = Instant::now() + wait;
+    loop {
+        match Lock::acquire(&path) {
+            Ok(guard) => return Ok(IndexLock { _guard: guard }),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let now = Instant::now();
+                if now >= deadline {
+                    let waited = if wait.is_zero() {
+                        String::new()
+                    } else {
+                        format!(" after {}s", wait.as_secs())
+                    };
+                    return Err(format!("launch index busy: launch-index.lock held{waited}"));
+                }
+                let sleep = INDEX_POLL.min(deadline.saturating_duration_since(now));
+                if !sleep.is_zero() {
+                    std::thread::sleep(sleep);
+                }
+            }
+            Err(e) => {
+                return Err(format!(
+                    "launch index unsafe: {}",
+                    crate::repository::sanitize(&e.to_string())
+                ));
+            }
+        }
+    }
+}
+
+pub(crate) fn lock_index(root: &Path) -> Result<IndexLock, String> {
+    lock_index_within(root, INDEX_WAIT)
+}
 
 pub fn ensure(dir: &Path) -> Result<(), String> {
     fs::DirBuilder::new()
@@ -37,15 +95,13 @@ pub fn ensure(dir: &Path) -> Result<(), String> {
 pub struct Pin {
     pub release: Digest,
     pub binary: PathBuf,
-    _guard: Lock,
 }
 
 impl Pin {
     pub fn select(prior: Option<&Value>) -> Result<Self, String> {
         let paths = home()?;
         ensure(&paths.state())?;
-        let guard = Lock::acquire(&paths.state().join("launch-index.lock"))
-            .map_err(|_| "launch index busy or unsafe")?;
+        check_index_lock(&paths.state())?;
         let release = if let Some(value) = prior {
             Digest::try_from(value.as_str().ok_or("invalid saved release")?.to_owned())?
         } else {
@@ -63,12 +119,26 @@ impl Pin {
         Ok(Self {
             binary: pinned(&release)?,
             release,
-            _guard: guard,
         })
     }
     pub fn record(&self, ws: &Path) -> Result<(), String> {
-        publish(&home()?.state(), ws, &self.release)
+        let root = home()?.state();
+        record_in(&root, ws, &self.release, || {
+            pinned(&self.release).map(|_| ())
+        })
     }
+}
+
+fn record_in<F>(root: &Path, ws: &Path, release: &Digest, check_release: F) -> Result<(), String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    let _guard = lock_index(root)?;
+    check_release().map_err(|_| {
+        "selected release was removed during launch; no session started and no launch reference was written"
+            .to_owned()
+    })?;
+    publish(root, ws, release)
 }
 
 fn publish(root: &Path, ws: &Path, digest: &Digest) -> Result<(), String> {
@@ -108,8 +178,13 @@ fn publish(root: &Path, ws: &Path, digest: &Digest) -> Result<(), String> {
         .map_err(|_| "cannot publish launch index".into())
 }
 
-// The caller holds launch-index.lock across all members. A mismatch makes GC fail closed.
-pub(crate) fn repin(ws: &Path, old: &Value, next: &Value) -> Result<(), String> {
+// The caller holds `IndexLock` across all members. A mismatch makes GC fail closed.
+pub(crate) fn repin(
+    _guard: &IndexLock,
+    ws: &Path,
+    old: &Value,
+    next: &Value,
+) -> Result<(), String> {
     let root = home()?.state();
     let m = ws.symlink_metadata().map_err(|_| "missing workspace")?;
     let key = reference(ws, m.dev(), m.ino());
@@ -159,18 +234,12 @@ fn reference(ws: &Path, dev: u64, ino: u64) -> String {
     format!("{key}.{dev}.{ino}.json")
 }
 
-pub(crate) fn removed(ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
-    release(&home()?.state(), ws, dev, ino)
-}
-
-// The caller still holds launch-index.lock. Any interrupted update leaves GC unable to delete.
-fn release(root: &Path, ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
-    if !ws
-        .symlink_metadata()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    {
-        return Err("workspace reappeared, preserve release".into());
-    }
+fn verify_entry(
+    root: &Path,
+    ws: &Path,
+    dev: u64,
+    ino: u64,
+) -> Result<(PathBuf, Option<Value>, String), String> {
     let dir = root.join("launch-refs");
     private(&dir)?;
     let key = reference(ws, dev, ino);
@@ -188,6 +257,84 @@ fn release(root: &Path, ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
     if r != json!({"version":1,"workspace":ws,"dev":dev,"ino":ino,"release":digest}) {
         return Err("launch reference changed".into());
     }
+    Ok((path, index, key))
+}
+
+pub(crate) fn check_removable(
+    _guard: &IndexLock,
+    ws: &Path,
+    dev: u64,
+    ino: u64,
+) -> Result<(), String> {
+    verify_entry(&home()?.state(), ws, dev, ino).map(|_| ())
+}
+
+pub(crate) fn removed(_guard: &IndexLock, ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
+    release(&home()?.state(), ws, dev, ino)
+}
+
+pub(crate) fn retire_absent(ws: &Path) -> Result<bool, String> {
+    let root = home()?.state();
+    let _guard = lock_index(&root)?;
+    retire_absent_in(&root, ws)
+}
+
+fn retire_absent_in(root: &Path, ws: &Path) -> Result<bool, String> {
+    if !ws
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        return Err("workspace exists, preserve release".into());
+    }
+    let dir = root.join("launch-refs");
+    if dir
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(false);
+    }
+    private(&dir)?;
+    let prefix = format!("{}.", hash(ws.as_os_str().as_encoded_bytes()));
+    let mut matched = None;
+    for entry in fs::read_dir(&dir).map_err(|_| "unreadable launch references")? {
+        let entry = entry.map_err(|_| "unreadable launch references")?;
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|n| n.starts_with(&prefix)) {
+            continue;
+        }
+        let record: Value =
+            state::load(&entry.path()).map_err(|_| "unreadable launch reference")?;
+        if record["version"] == 1
+            && record["workspace"] == json!(ws)
+            && let (Some(dev), Some(ino)) = (record["dev"].as_u64(), record["ino"].as_u64())
+            && matched.replace((dev, ino)).is_some()
+        {
+            return Err("ambiguous launch reference".into());
+        }
+    }
+    let Some((dev, ino)) = matched else {
+        if lookup(root)?.is_some_and(|index| {
+            index["refs"]
+                .as_object()
+                .is_some_and(|refs| refs.keys().any(|k| k.starts_with(&prefix)))
+        }) {
+            return Err("incomplete launch index entry remains for absent workspace".into());
+        }
+        return Ok(false);
+    };
+    release(root, ws, dev, ino)?;
+    Ok(true)
+}
+
+// The caller holds `IndexLock`. Any interrupted update leaves GC unable to delete.
+fn release(root: &Path, ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
+    if !ws
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err("workspace reappeared, preserve release".into());
+    }
+    let (path, index, key) = verify_entry(root, ws, dev, ino)?;
     let launch = root.join("launch");
     if launch
         .try_exists()
@@ -252,4 +399,135 @@ fn deletion_requires_absence_and_exact_reference() {
     assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 0);
     let snap: Value = state::load(&root.join("launch-index.json")).unwrap();
     assert_eq!(snap["refs"], json!({}));
+}
+
+#[test]
+fn lock_index_waits_for_holder_times_out_and_rejects_unsafe() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Transient holder releases within the wait window -> waiter succeeds.
+    let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
+    let wait_root = root.clone();
+    let waiter = std::thread::spawn(move || lock_index_within(&wait_root, Duration::from_secs(2)));
+    std::thread::sleep(Duration::from_millis(150));
+    drop(held);
+    let acquired = waiter.join().unwrap().unwrap();
+    drop(acquired);
+
+    // Persistent holder times out with "launch index busy:".
+    let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
+    let start = Instant::now();
+    let err = lock_index_within(&root, Duration::from_millis(120))
+        .err()
+        .unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(100));
+    assert!(err.starts_with("launch index busy:"), "{err}");
+    drop(held);
+
+    // Contended hard-linked lock file is classified immediately as unsafe, never busy.
+    let lock_path = root.join("launch-index.lock");
+    let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
+    let hard = root.join("launch-index.hardlink");
+    fs::hard_link(&lock_path, &hard).unwrap();
+    let start = Instant::now();
+    let hard_err = lock_index_within(&root, Duration::from_secs(5))
+        .err()
+        .unwrap();
+    assert!(hard_err.starts_with("launch index unsafe:"), "{hard_err}");
+    assert!(start.elapsed() < Duration::from_millis(500));
+    fs::remove_file(&hard).unwrap();
+    drop(held);
+
+    // Unsafe symlink fails immediately with "launch index unsafe".
+    fs::remove_file(&lock_path).unwrap();
+    let target = root.join("elsewhere");
+    fs::write(&target, b"").unwrap();
+    symlink(&target, &lock_path).unwrap();
+    let start = Instant::now();
+    let unsafe_err = lock_index_within(&root, Duration::from_secs(5))
+        .err()
+        .unwrap();
+    assert!(
+        unsafe_err.starts_with("launch index unsafe:"),
+        "{unsafe_err}"
+    );
+    assert!(start.elapsed() < Duration::from_millis(500));
+    fs::remove_file(&lock_path).unwrap();
+
+    // FIFO swapped at the lock path fails immediately without blocking.
+    let status = std::process::Command::new("mkfifo")
+        .arg(&lock_path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let start = Instant::now();
+    let fifo_err = lock_index_within(&root, Duration::from_secs(5))
+        .err()
+        .unwrap();
+    assert!(fifo_err.starts_with("launch index unsafe:"), "{fifo_err}");
+    assert!(start.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn record_refuses_when_selected_release_was_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = root.join("worker");
+    fs::create_dir(&ws).unwrap();
+    let digest = Digest::try_from("d".repeat(64)).unwrap();
+    let err = record_in(&root, &ws, &digest, || {
+        Err("pinned workspace binary digest mismatch".into())
+    })
+    .unwrap_err();
+    assert!(
+        err.contains("selected release was removed during launch")
+            && err.contains("no session started")
+            && !err.contains("rm -rf")
+            && !err.contains("--force")
+            && !err.contains("branch -D"),
+        "{err}"
+    );
+    assert!(!root.join("launch-refs").exists());
+    assert!(!root.join("launch-index.json").exists());
+}
+
+#[test]
+fn retire_absent_recovers_orphaned_reference_and_rejects_live_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = root.join("worker");
+    fs::create_dir(&ws).unwrap();
+    let digest = Digest::try_from("c".repeat(64)).unwrap();
+    publish(&root, &ws, &digest).unwrap();
+    assert!(
+        retire_absent_in(&root, &ws)
+            .unwrap_err()
+            .contains("workspace exists")
+    );
+    fs::remove_dir(&ws).unwrap();
+    assert!(retire_absent_in(&root, &ws).unwrap());
+    assert!(!retire_absent_in(&root, &ws).unwrap());
+    assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 0);
+    let snap: Value = state::load(&root.join("launch-index.json")).unwrap();
+    assert_eq!(snap["refs"], json!({}));
+
+    // Dangling launch-index.json entry without its launch-refs file must fail closed.
+    fs::create_dir(&ws).unwrap();
+    let meta = ws.metadata().unwrap();
+    let key = reference(&ws, meta.dev(), meta.ino());
+    publish(&root, &ws, &digest).unwrap();
+    fs::remove_dir(&ws).unwrap();
+    fs::remove_file(root.join("launch-refs").join(&key)).unwrap();
+    assert!(
+        retire_absent_in(&root, &ws)
+            .unwrap_err()
+            .contains("incomplete launch index entry")
+    );
 }
