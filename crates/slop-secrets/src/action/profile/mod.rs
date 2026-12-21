@@ -256,31 +256,65 @@ pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value
         validate(data, action)?;
         return Ok((data.clone(), args));
     }
-    Ok((worker(action, true)?, argv))
+    let id = origin::identity_wait(|| false)?;
+    Ok((
+        worker_for(&id.workspace, &id.task, &id.tool, action, true)?,
+        argv,
+    ))
 }
 
-pub(crate) fn load(action: &str) -> Result<Value> {
+pub(crate) fn load_for(id: &origin::Identity, action: &str) -> Result<Value> {
     enabled()?;
-    worker(action, false)
+    worker_for(&id.workspace, &id.task, &id.tool, action, false)
 }
 
-fn worker(action: &str, reexec: bool) -> Result<Value> {
-    let id = origin::identity()?;
-    if !matches!(id.tool.as_str(), "codex" | "claude") {
+pub(crate) fn load_startup(action: &str) -> Result<(PathBuf, String, Value)> {
+    enabled()?;
+    let ws = origin::workspace()?;
+    let state: Value = state::load(&state_file(&ws)?)
+        .map_err(|_| "CONFIG_INVALID: session state.json is missing or invalid")?;
+    let tool = state["tool"]
+        .as_str()
+        .filter(|t| matches!(*t, "codex" | "claude"))
+        .ok_or("CONFIG_INVALID: unsupported tool for worker action")?;
+    let task = ws
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(origin::WRONG_WORKSPACE)?;
+    let data = worker_with_state(&ws, task, tool, action, &state, false)?;
+    Ok((ws, tool.to_owned(), data))
+}
+
+fn worker_for(ws: &Path, task: &str, tool: &str, action: &str, reexec: bool) -> Result<Value> {
+    if !matches!(tool, "codex" | "claude") {
         return Err("CONFIG_INVALID: unsupported tool for worker action");
     }
-    let state: Value = state::load(&state_file(&id.workspace)?)
+    let state: Value = state::load(&state_file(ws)?)
         .map_err(|_| "CONFIG_INVALID: session state.json is missing or invalid")?;
+    worker_with_state(ws, task, tool, action, &state, reexec)
+}
+
+fn worker_with_state(
+    ws: &Path,
+    task: &str,
+    tool: &str,
+    action: &str,
+    state: &Value,
+    reexec: bool,
+) -> Result<Value> {
     let selected = state["service_actions"]
         .as_array()
         .ok_or("CONFIG_INVALID: session state missing service_actions")?;
     if state["worktree"]
-        != id
-            .workspace
+        != ws
             .to_str()
             .ok_or("CONFIG_INVALID: non-UTF-8 workspace path")?
-        || state["task"] != id.task
+    {
+        return Err(origin::WRONG_WORKSPACE);
+    }
+    if state["task"] != task
         || state["run"] != "worker"
+        || state.get("tool").is_some_and(|t| t != tool)
     {
         return Err("CONFIG_INVALID: session state does not match worker identity");
     }
@@ -314,8 +348,8 @@ fn worker(action: &str, reexec: bool) -> Result<Value> {
         }
         return Err("CONFIG_INVALID: launch release changed; relaunch with --redispatch --upgrade");
     }
-    let name = format!(".{}/service-actions/{action}/config.json", id.tool);
-    let path = id.workspace.join(&name);
+    let name = format!(".{tool}/service-actions/{action}/config.json");
+    let path = ws.join(&name);
     let meta = path
         .symlink_metadata()
         .map_err(|_| "CONFIG_INVALID: worker action config.json is missing")?;
