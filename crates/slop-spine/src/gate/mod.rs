@@ -211,17 +211,16 @@ fn runtime(tool: &str) -> String {
     format!("{tool} {}", version.as_deref().unwrap_or("unavailable"))
 }
 
-fn tail(bytes: &[u8]) -> String {
+fn redact(bytes: &[u8]) -> String {
     static CONTROLS: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n]]").unwrap()
     });
     static PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"(?i)password|passwd|passphrase|token|secret|credential|api[ _-]?key|authorization|cookie|bearer\s|private[ _-]?key|://|gh[pousr]_|github_pat_|glpat-|sk-[a-z0-9]{16}|[A-Z_]{3,}\s*=[^=]").unwrap()
     });
-    // Inspect whole lines before truncation so a long credential cannot lose its label.
     let decoded = String::from_utf8_lossy(bytes);
     let clean = CONTROLS.replace_all(&decoded, "");
-    let lines = clean
+    clean
         .lines()
         .map(|line| {
             if PRIVATE.is_match(line) {
@@ -231,8 +230,19 @@ fn tail(bytes: &[u8]) -> String {
             }
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    lines[lines.ceil_char_boundary(lines.len().saturating_sub(4096))..].to_owned()
+        .join("\n")
+}
+
+// Name only the innermost task of each line, because the rest is command output.
+fn failed_tasks(stderr: &str) -> Vec<&str> {
+    static FAILED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?m)^(?:task: Failed to run task "([^"\n]{1,100})":? ?)+"#).unwrap()
+    });
+    let mut names: Vec<_> = FAILED
+        .captures_iter(stderr)
+        .map(|c| c.extract::<1>().1[0])
+        .collect();
+    names.split_off(names.len().saturating_sub(4))
 }
 
 pub(crate) fn failure(
@@ -246,6 +256,13 @@ pub(crate) fn failure(
     if out.is_some_and(|o| o.code == 124) {
         message.push_str(" The gate may have timed out.");
     }
+    let streams = out.map(|o| [("stdout", redact(&o.stdout)), ("stderr", redact(&o.stderr))]);
+    if let Some([_, (_, stderr)]) = &streams {
+        let names = failed_tasks(stderr);
+        if !names.is_empty() {
+            message.push_str(&format!("\nFailed tasks: {}.", names.join(", ")));
+        }
+    }
     let save = || -> std::io::Result<_> {
         let root = crate::receipt::private_root(s).unwrap_or_else(|_| s.dir.clone());
         let mut file = tempfile::Builder::new()
@@ -253,11 +270,9 @@ pub(crate) fn failure(
             .suffix(".log")
             .tempfile_in(root)?;
         writeln!(file, "{message}\nTree {}", c.tree)?;
-        if let Some(out) = out {
-            for (name, bytes) in [("stdout", &out.stdout), ("stderr", &out.stderr)] {
-                if !bytes.is_empty() {
-                    writeln!(file, "{name}:\n{}", tail(bytes))?;
-                }
+        for (name, text) in streams.iter().flatten() {
+            if !text.is_empty() {
+                writeln!(file, "{name}:\n{text}")?;
             }
         }
         Ok(file.keep()?.1)

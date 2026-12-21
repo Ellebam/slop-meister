@@ -648,15 +648,16 @@ where
 }
 
 impl Allocation {
-    pub fn prepare(&self, workspace: &Path, t: &Value) -> Result<(), String> {
+    pub fn bind(&self, workspace: &Path, t: &Value) -> Result<(), String> {
         if workspace.file_name().and_then(|v| v.to_str()) != Some(self.env["SLOT_NAME"].as_str()) {
             return Err("slot owner mismatch".into());
         }
         write(&workspace.join(FILE), &self.env)?;
-        self.setup(workspace, t)
+        state::save(&self.data.join(PREPARED), &(false, setup_hash(t)))
+            .map_err(|e| format!("cannot record pending slot setup: {e}"))
     }
 
-    fn setup(&self, workspace: &Path, t: &Value) -> Result<(), String> {
+    pub fn setup(&self, workspace: &Path, t: &Value) -> Result<(), String> {
         let marker = self.data.join(PREPARED);
         let declaration = setup_hash(t);
         state::save(&marker, &(false, &declaration))

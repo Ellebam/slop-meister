@@ -7,11 +7,7 @@ use super::{
 use crate::{api::Renderer, claims::Claim, clients, plots, repository, slots, workspace};
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state};
-use std::{
-    fs,
-    os::unix::fs::{DirBuilderExt, MetadataExt},
-    path::PathBuf,
-};
+use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
 pub(crate) fn execute(
     o: &Options,
     render: Renderer,
@@ -475,15 +471,9 @@ pub(super) fn run(
     } else {
         None
     };
-    let mut created_worktree = None;
-    let mut created_directory = None;
     if !reuse {
         if let Some(repo) = &repo {
             repository::create(repo, &ws, &o.name, &roots)?;
-            let meta = ws
-                .symlink_metadata()
-                .map_err(|_| "missing created workspace")?;
-            created_worktree = Some((repo.as_path(), (meta.dev(), meta.ino())));
             if allocation.is_some() {
                 roots.push(".slot.env".into());
             }
@@ -493,10 +483,6 @@ pub(super) fn run(
                 .mode(0o700)
                 .create(&ws)
                 .map_err(|e| e.to_string())?;
-            let meta = ws
-                .symlink_metadata()
-                .map_err(|_| "missing created workspace")?;
-            created_directory = Some((meta.dev(), meta.ino()));
             fs::File::create_new(ws.join(format!("{}-NOTES.md", o.name)))
                 .map_err(|_| "cannot create session notes")?;
         }
@@ -517,32 +503,94 @@ pub(super) fn run(
         state["spine_digest"] = slop_spine::lock::pin(&dir, &settings)?.into();
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
+    if let Some(slot) = &allocation {
+        slot.bind(&ws, &plot["slots"]).map_err(|e| {
+            readiness.error(format!(
+                "slot preparation {e}. Inspect the allocated slot before recovery."
+            ))
+        })?;
+    }
     if let Err(err) = pin.record(&ws) {
-        if let Some((repo, id)) = created_worktree {
-            let baseline = state["baseline"].as_str().ok_or("missing baseline")?;
-            let mut cleanup = workspace::rollback_worktree(repo, &ws, &o.name, baseline, id);
-            if let Some(slot) = allocation
-                && let Err(slot_err) = slot.release()
-                && cleanup.is_ok()
-            {
-                cleanup = Err(slot_err);
+        let kept = if !reuse {
+            if allocation.is_some() {
+                "the workspace, branch and slot were kept"
+            } else if directory {
+                "the workspace was kept"
+            } else {
+                "the workspace and branch were kept"
             }
-            return Err(match cleanup {
-                Ok(()) => format!("{err}; unused workspace was removed, repeat the launch"),
-                Err(cleanup_err) => format!(
-                    "{err}; automatic cleanup failed ({cleanup_err}), inspect the workspace before retrying"
-                ),
-            });
+        } else {
+            "the existing workspace was kept"
+        };
+        let mut status = vec![kept, "nothing was deleted"];
+        if reuse && o.has("redispatch") {
+            status.push("previous worker stopped");
         }
-        if let Some(id) = created_directory {
-            return Err(match workspace::rollback_directory(&ws, id) {
-                Ok(()) => format!("{err}; unused workspace was removed, repeat the launch"),
-                Err(cleanup_err) => format!(
-                    "{err}; automatic cleanup failed ({cleanup_err}), inspect the workspace before retrying"
-                ),
-            });
+        if upgraded {
+            status.push("configuration upgraded");
         }
-        return Err(format!("{err}; existing workspace was kept unchanged"));
+        if repin_record.is_some() {
+            status.push("workspace re-pinned");
+        }
+        if !plan.companions.is_empty() {
+            status.push("requested companions were not attached");
+        }
+        if o.has("confirm") {
+            status.push("existing terminal left unchanged");
+        } else if !o.has("reload") {
+            status.push("no terminal started");
+        }
+        let note = status.join(", ");
+        if workspace::pinned(&pin.release).is_ok() {
+            if dispatcher.is_some() {
+                if reuse {
+                    return Err(format!(
+                        "{err}; {note}; inspect the folder before repeating slop dispatch"
+                    ));
+                }
+                let ws_q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
+                return Err(format!(
+                    "{err}; {note}; remove the unused folder with slop workspace remove {ws_q} before repeating slop dispatch"
+                ));
+            }
+            if !o.has("reload") && probe.is_none() {
+                let phase = if o.has("confirm") {
+                    clients::RetryPhase::Confirm
+                } else {
+                    clients::RetryPhase::Redispatch
+                };
+                let mut msg = clients::format_post_write(o, &ws, &err, &note, phase, remote_mode);
+                if !plan.companions.is_empty() && !remote_mode {
+                    let ws_q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
+                    let cmds = plan
+                        .companions
+                        .iter()
+                        .map(|c| {
+                            let rq = clients::quote(&repository::sanitize(&c.repo.to_string_lossy()));
+                            if c.push != o.name {
+                                let pq = clients::quote(&repository::sanitize(&c.push));
+                                format!(
+                                    "slop workspace repository add --workspace {ws_q} --repo {rq} --push-branch {pq}"
+                                )
+                            } else {
+                                format!(
+                                    "slop workspace repository add --workspace {ws_q} --repo {rq}"
+                                )
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    msg.push_str(&format!(
+                        "; after redispatch attach companions with: {cmds}"
+                    ));
+                }
+                return Err(msg);
+            }
+            return Err(format!("{err}; {note}"));
+        }
+        return Err(format!(
+            "{err}; {note}, and it cannot continue on this build"
+        ));
     }
     if o.has("reload") {
         return workspace::reload(&ws, &state, &delivery);
@@ -551,7 +599,7 @@ pub(super) fn run(
         delivery.attach(&ws, &mut state, companion)?;
     }
     if let Some(slot) = allocation {
-        slot.prepare(&ws, &plot["slots"]).map_err(|e| {
+        slot.setup(&ws, &plot["slots"]).map_err(|e| {
             readiness.error(format!(
                 "slot preparation {e}. Inspect the allocated slot before recovery."
             ))

@@ -223,44 +223,6 @@ fn worktree_locked(root: &Path, ws: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn rollback_worktree(
-    repo: &Path,
-    ws: &Path,
-    branch: &str,
-    baseline: &str,
-    expected_id: (u64, u64),
-) -> Result<(), String> {
-    make_writable(ws, Some(expected_id))?;
-    git(
-        repo,
-        &["worktree", "remove", ws.to_str().ok_or("invalid path")?],
-    )?;
-    git(
-        repo,
-        &[
-            "update-ref",
-            "-d",
-            &format!("refs/heads/{branch}"),
-            baseline,
-        ],
-    )?;
-    Ok(())
-}
-
-pub(crate) fn rollback_directory(ws: &Path, expected_id: (u64, u64)) -> Result<(), String> {
-    make_writable(ws, Some(expected_id))?;
-    let meta = ws.symlink_metadata().map_err(|_| "missing workspace")?;
-    if meta.file_type().is_symlink()
-        || !meta.is_dir()
-        || meta.uid() != rustix::process::getuid().as_raw()
-        || (meta.dev(), meta.ino()) != expected_id
-    {
-        return Err("workspace replaced".into());
-    }
-    fs::remove_dir_all(ws).map_err(|_| "failed to remove directory session")?;
-    Ok(())
-}
-
 pub(crate) fn remove(
     ws: &Path,
     force: bool,
@@ -425,17 +387,31 @@ pub(super) fn execute(
                 let index = pin::lock_index(&state_dir)?;
                 pin::removed(&index, path, dev, ino)
             };
-            retire().map_err(|e| {
+            if let Err(e) = retire() {
                 let q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
                 let hint = if path == ws {
                     format!("slop workspace forget {q}")
+                } else if allocation.is_some() {
+                    let rq =
+                        clients::quote(&repository::sanitize(&repo.unwrap().to_string_lossy()));
+                    let pq =
+                        clients::quote(&repository::sanitize(s["plot"].as_str().unwrap_or("")));
+                    let nq = clients::quote(&repository::sanitize(name));
+                    format!("slop slot down {rq} {pq} {nq}")
                 } else {
                     format!("slop workspace remove {q}")
                 };
-                format!(
+                let mut msg = format!(
                     "{e}; directory was removed, retire the remaining launch reference with: {hint}"
-                )
-            })?;
+                );
+                if path == ws
+                    && let Some(slot) = allocation
+                    && let Err(slot_err) = slot.release()
+                {
+                    msg.push_str(&format!("; slot release also failed: {slot_err}"));
+                }
+                return Err(msg);
+            }
         }
     }
     if let Some(slot) = allocation {
