@@ -69,23 +69,34 @@ fn matches(input: &str, pattern: &str) -> bool {
         .is_match(input)
 }
 
-// A status after the opening can replace --output-last-message. Keep the
-// first opening intact, even if a later message would pass more checks.
+// Tool items clear earlier progress text so only post-tool openings count.
+// Keep the first post-tool opening intact even if a trailing status follows it.
 fn codex_opening(events: &[u8]) -> Option<String> {
+    let mut opening = None;
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).expect("invalid Codex JSON event");
-        if row["type"] == "item.completed"
-            && row["item"]["type"] == "agent_message"
+        let kind = row["item"]["type"].as_str();
+        if matches!(
+            row["type"].as_str(),
+            Some("item.started" | "item.completed")
+        ) && kind.is_some_and(|k| !matches!(k, "agent_message" | "reasoning"))
+        {
+            opening = None;
+            continue;
+        }
+        if opening.is_none()
+            && row["type"] == "item.completed"
+            && kind == Some("agent_message")
             && let Some(message) = row["item"]["text"].as_str()
             && matches(
                 message,
                 r"^[ #*_-]*(Goal|Plan|Your call|Risk|Proof|Details)\b",
             )
         {
-            return Some(message.to_owned());
+            opening = Some(message.to_owned());
         }
     }
-    None
+    opening
 }
 
 // result.response can join tool narration and the answer. Preserve every
@@ -537,6 +548,26 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     assert!(agy_opening(incomplete.as_bytes()).is_none());
     let opening = codex_opening(stream.as_bytes()).unwrap();
     assert_eq!(opening, reply);
+    let tool_call =
+        json!({"type":"item.completed","item":{"type":"command_execution","command":"ls"}});
+    let with_pretool = format!(
+        "{}\n{}\n{}\n{}\n",
+        event("**Goal** Checking the repository before writing notes."),
+        tool_call,
+        event(reply),
+        event("Waiting for your choice.")
+    );
+    assert_eq!(
+        codex_opening(with_pretool.as_bytes()).as_deref(),
+        Some(reply)
+    );
+    let pretool_only = format!(
+        "{}\n{}\n{}\n",
+        event("**Goal** Checking the repository before writing notes."),
+        tool_call,
+        event("Done.")
+    );
+    assert!(codex_opening(pretool_only.as_bytes()).is_none());
     let goal = |s: &str| reply.replace("Keep notes after restart.", s);
     let plan = |s: &str| reply.replace("Save and reopen.", s);
     let filename = "forbidden summary token category=filename section=Plan";
