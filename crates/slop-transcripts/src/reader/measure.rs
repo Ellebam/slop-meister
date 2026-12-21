@@ -265,8 +265,8 @@ pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
     let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
     let mut details = Details::default();
     let mut cursor = vec![];
-    for _ in 0..64 {
-        let mut budget = super::PASS;
+    for _ in 0..4 {
+        let mut budget = 8 * super::LARGE;
         let (state, truncated) = super::scan(
             file.try_clone().map_err(|_| Unavailable)?,
             subagent,
@@ -279,7 +279,7 @@ pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
         if !truncated
             || details.incomplete
             || report.batch.cursor == cursor
-            || budget >= super::RECORD
+            || budget >= super::LARGE
         {
             return Ok((report, details));
         }

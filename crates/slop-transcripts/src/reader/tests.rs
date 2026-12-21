@@ -299,3 +299,25 @@ fn measured_startup_and_streamed_event_keep_no_prompt() {
     assert_eq!(details.events[0].output, Some(9));
     assert!(!String::from_utf8_lossy(&report.batch.cursor).contains("hidden"));
 }
+
+#[test]
+fn measure_counts_large_rows_up_to_its_own_limit() {
+    let user = r#"{"type":"user","message":{"content":""}}"#;
+    let compact = r#"{"type":"system","subtype":"compact_boundary","content":""}"#;
+    let pad = |row: &str, len: usize| {
+        let text = format!("\"content\":\"{}", "x".repeat(len - row.len()));
+        row.replace("\"content\":\"", &text) + "\n"
+    };
+    let max = 16 * 1024 * 1024;
+    for extra in [0, 1] {
+        let (_dir, path) = file(format!(
+            "{}{CLAUDE}{}",
+            pad(user, 2 * 1024 * 1024),
+            pad(compact, max + extra)
+        ));
+        let (report, _) = super::measure(&path).unwrap();
+        assert_eq!(report.batch.truncated, extra == 1);
+        assert_eq!((report.requests, report.compactions), (1, 1 - extra as u64));
+        assert!(read(&path, &[], usize::MAX).unwrap().truncated);
+    }
+}
