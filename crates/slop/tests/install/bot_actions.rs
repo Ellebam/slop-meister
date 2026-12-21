@@ -498,6 +498,14 @@ fn worker_reads_survive_release_switch() {
         .join(".local/share/slop/releases")
         .join(r1_digest.as_str());
     fs::create_dir_all(&r1_dir).unwrap();
+    for rel in [
+        ".local",
+        ".local/share",
+        ".local/share/slop",
+        ".local/share/slop/releases",
+    ] {
+        fs::set_permissions(h.join(rel), fs::Permissions::from_mode(0o700)).unwrap();
+    }
     fs::set_permissions(&r1_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let r1_bin = r1_dir.join("slop");
     fs::copy(&base, &r1_bin).unwrap();
@@ -680,7 +688,26 @@ esac
         assert_eq!(r["result"], "JIRA_CONTEXT_PASS");
     }
 
-    // 3. When the pinned release is missing, refuse with a clear message naming what is invalid.
+    // 3. A group-writable release ancestor directory refuses re-exec.
+    fs::set_permissions(
+        h.join(".local/share/slop/releases"),
+        fs::Permissions::from_mode(0o770),
+    )
+    .unwrap();
+    let bad_ancestor = run_read(&r2_bin, &["jira-read", "--issue", "DEMO-1"]);
+    assert!(!bad_ancestor.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_ancestor.stderr)
+            .contains("CONFIG_INVALID: launch release changed"),
+        "{bad_ancestor:?}"
+    );
+    fs::set_permissions(
+        h.join(".local/share/slop/releases"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+
+    // 4. When the pinned release is missing, refuse with a clear message naming what is invalid.
     fs::remove_file(&r1_bin).unwrap();
     let missing = run_read(&r2_bin, &["jira-read", "--issue", "DEMO-1"]);
     assert!(!missing.status.success());

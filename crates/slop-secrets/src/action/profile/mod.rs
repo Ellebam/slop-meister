@@ -9,8 +9,12 @@ use slop_core::api::{hex, paths::Paths, release::Digest, state};
 use std::{
     env,
     ffi::OsString,
-    fs,
-    os::unix::{fs::MetadataExt, process::CommandExt},
+    fs::{self, File, OpenOptions},
+    io::Read,
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::LazyLock,
@@ -163,27 +167,67 @@ fn enabled() -> Result<()> {
     Ok(())
 }
 
-fn pinned_release(expected: &str) -> Option<PathBuf> {
+fn pinned_release(expected: &str) -> Option<(PathBuf, File)> {
+    const MAX_BINARY: u64 = 128 * 1024 * 1024;
     let digest = Digest::try_from(expected.to_owned()).ok()?;
     let home = tier::home().ok()?;
     let path = Paths::new(&home).ok()?.release(&digest);
+    if path.canonicalize().ok().as_deref() != Some(path.as_path()) {
+        return None;
+    }
     let parent = path.parent()?;
     let uid = rustix::process::getuid().as_raw();
-    let dir = parent.symlink_metadata().ok()?;
-    let meta = path.symlink_metadata().ok()?;
-    if path.canonicalize().ok().as_deref() != Some(path.as_path())
-        || !dir.is_dir()
-        || dir.uid() != uid
-        || dir.mode() & 0o7777 != 0o700
-        || !meta.is_file()
+    // Verify every ancestor up to $HOME is owned by this user and not group/other writable.
+    let mut cursor = Some(parent);
+    let mut reached_home = false;
+    while let Some(dir) = cursor {
+        let meta = dir.symlink_metadata().ok()?;
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
+            return None;
+        }
+        if dir == parent && meta.mode() & 0o7777 != 0o700 {
+            return None;
+        }
+        if dir == home {
+            reached_home = true;
+            break;
+        }
+        cursor = dir.parent();
+    }
+    if !reached_home {
+        return None;
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(
+            (rustix::fs::OFlags::NOFOLLOW
+                | rustix::fs::OFlags::NONBLOCK
+                | rustix::fs::OFlags::NOCTTY)
+                .bits() as i32,
+        )
+        .open(&path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file()
         || meta.nlink() != 1
         || meta.uid() != uid
         || meta.mode() & 0o7777 != 0o755
-        || Digest::of(&path).ok().as_ref() != Some(&digest)
+        || meta.len() == 0
+        || meta.len() > MAX_BINARY
     {
         return None;
     }
-    Some(path)
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    (&mut file)
+        .take(MAX_BINARY + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_BINARY || hex::sha256(&bytes) != digest.as_str()
+    {
+        return None;
+    }
+    drop(bytes);
+    Some((path, file))
 }
 
 pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value, &'a [OsString])> {
@@ -250,9 +294,23 @@ fn worker(action: &str, reexec: bool) -> Result<Value> {
         // so transparently re-exec the verified binary recorded in state.json for read actions.
         if reexec
             && let Some(expected) = state["release"].as_str()
-            && let Some(pinned) = pinned_release(expected)
+            && let Some((pinned, file)) = pinned_release(expected)
         {
-            let _ = Command::new(&pinned).args(env::args_os().skip(1)).exec();
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::io::AsRawFd;
+                let fd_path = format!("/proc/self/fd/{}", file.as_raw_fd());
+                let _ = Command::new(fd_path)
+                    .arg0(&pinned)
+                    .args(env::args_os().skip(1))
+                    .exec();
+                drop(file);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                drop(file);
+                let _ = Command::new(&pinned).args(env::args_os().skip(1)).exec();
+            }
         }
         return Err("CONFIG_INVALID: launch release changed; relaunch with --redispatch --upgrade");
     }

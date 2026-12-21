@@ -47,6 +47,18 @@ fn run_jira(args: &[&str], fields: Value) -> (Value, Vec<String>) {
             }));
         }
         if p.starts_with("rest/api/2/search") {
+            if p.contains("key%20in%20%28DEMO-2%29") {
+                return Ok(json!({"issues": [{"key": "DEMO-2", "fields": {}}], "total": 1}));
+            }
+            if p.contains("key%20in%20%28DEMO-100%2CDEMO-101%2CDEMO-99%29") {
+                return Ok(json!({"issues": [{"key": "DEMO-99", "fields": {}}], "total": 1}));
+            }
+            if p.contains("key%20in%20%28DEMO-99%29") {
+                return Ok(json!({"issues": [{"key": "DEMO-99", "fields": {}}], "total": 1}));
+            }
+            if p.contains("key%20in%20%28DEMO-100%2CDEMO-101%2CDEMO-2%2CDEMO-3%2CDEMO-99%29") {
+                return Ok(json!({"issues": [{"key": "DEMO-2", "fields": {}}], "total": 1}));
+            }
             return Ok(json!({"issues": [{"key": "DEMO-3", "fields": {}}], "total": 1}));
         }
         if p.starts_with("rest/api/2/project") {
@@ -339,4 +351,79 @@ fn hostile_jira_responses_and_unresolved_selectors_are_bounded() {
     )
     .unwrap_err();
     assert_eq!(err, RELATED_LIMIT);
+
+    // Omitted issuelinks and omitted custom fields are recorded under not_searched.
+    let omitted = fetch(
+        &data,
+        &[
+            "--issue".into(),
+            "DEMO-1".into(),
+            "--related".into(),
+            "links,parent".into(),
+        ],
+        |p| match p {
+            "rest/api/2/myself" => Ok(json!({"name": "reader"})),
+            "rest/api/2/field" => Ok(fields_fixture()),
+            "rest/api/2/issue/DEMO-1" => Ok(json!({"key": "DEMO-1", "fields": {}})),
+            _ => panic!("unexpected {p}"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        omitted["related"]["not_searched"],
+        json!(["links", "epic", "parent link"])
+    );
+
+    // Oversized or mismatched neighbor batch and partial child pages return RESPONSE_INVALID.
+    let oversized_batch = (1..=51)
+        .map(|i| json!({"key": format!("DEMO-{i}"), "fields": {}}))
+        .collect::<Vec<_>>();
+    for batch_resp in [
+        json!({"issues": oversized_batch}),
+        json!({"issues": [{"key": "DEMO-999", "fields": {}}], "total": 1}),
+        json!({"issues": [{"key": "DEMO-2", "fields": {}}, {"key": "DEMO-2", "fields": {}}], "total": 2}),
+    ] {
+        let err = fetch(
+            &data,
+            &[
+                "--issue".into(),
+                "DEMO-1".into(),
+                "--related".into(),
+                "links".into(),
+            ],
+            |p| {
+                if p == "rest/api/2/myself" {
+                    Ok(json!({"name": "reader"}))
+                } else if p == "rest/api/2/issue/DEMO-1" {
+                    Ok(json!({
+                        "key": "DEMO-1",
+                        "fields": {"issuelinks": [{"inwardIssue": {"key": "DEMO-2"}}]}
+                    }))
+                } else {
+                    Ok(batch_resp.clone())
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, RESPONSE);
+    }
+
+    // Contradictory child search total (total: 2, 1 issue returned) -> RESPONSE_INVALID.
+    let err = fetch(
+        &data,
+        &[
+            "--issue".into(),
+            "DEMO-1".into(),
+            "--related".into(),
+            "children".into(),
+        ],
+        |p| match p {
+            "rest/api/2/myself" => Ok(json!({"name": "reader"})),
+            "rest/api/2/field" => Ok(json!([])),
+            "rest/api/2/issue/DEMO-1" => Ok(json!({"key": "DEMO-1", "fields": {}})),
+            _ => Ok(json!({"issues": [{"key": "DEMO-2"}], "total": 2})),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err, RESPONSE);
 }

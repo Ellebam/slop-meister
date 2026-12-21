@@ -463,26 +463,30 @@ fn fetch_related(
     let mut not_searched = Vec::new();
 
     if relations.contains(&"links") {
-        searched.push("links");
-        if let Some(links) = fields_obj.get("issuelinks").and_then(Value::as_array) {
-            for link in links {
-                let kind = link.get("type").and_then(Value::as_object);
-                for side in ["inward", "outward"] {
-                    let field_name = format!("{side}Issue");
-                    if let Some(other) = link.get(&field_name).and_then(Value::as_object) {
-                        let label = kind
-                            .and_then(|t| t.get(side))
-                            .and_then(Value::as_str)
-                            .map(|s| format!("{side}: {s}"))
-                            .unwrap_or_else(|| side.into());
-                        add_neighbor(
-                            &mut neighbors,
-                            other.get("key").and_then(Value::as_str),
-                            label,
-                        )?;
+        match fields_obj.get("issuelinks") {
+            Some(Value::Array(links)) => {
+                searched.push("links");
+                for link in links {
+                    let kind = link.get("type").and_then(Value::as_object);
+                    for side in ["inward", "outward"] {
+                        let field_name = format!("{side}Issue");
+                        if let Some(other) = link.get(&field_name).and_then(Value::as_object) {
+                            let label = kind
+                                .and_then(|t| t.get(side))
+                                .and_then(Value::as_str)
+                                .map(|s| format!("{side}: {s}"))
+                                .unwrap_or_else(|| side.into());
+                            add_neighbor(
+                                &mut neighbors,
+                                other.get("key").and_then(Value::as_str),
+                                label,
+                            )?;
+                        }
                     }
                 }
             }
+            None | Some(Value::Null) => not_searched.push("links"),
+            Some(_) => return Err(RESPONSE),
         }
     }
 
@@ -496,11 +500,11 @@ fn fetch_related(
             )?;
         }
         for (schema, label) in [(EPIC_SCHEMA, "epic"), (PARENT_LINK_SCHEMA, "parent link")] {
-            if let Some(cid) = resolved.get(schema) {
+            if let Some(cid) = resolved.get(schema)
+                && let Some(value) = fields_obj.get(&format!("customfield_{cid}"))
+            {
                 searched.push(label);
-                if let Some(value) = fields_obj.get(&format!("customfield_{cid}"))
-                    && !value.is_null()
-                {
+                if !value.is_null() {
                     let extracted = value.as_str().or_else(|| {
                         value
                             .get("data")
@@ -546,6 +550,13 @@ fn fetch_related(
         {
             return Err(RELATED_LIMIT);
         }
+        if page
+            .get("total")
+            .and_then(Value::as_u64)
+            .is_some_and(|t| t != items.len() as u64)
+        {
+            return Err(RESPONSE);
+        }
         for child in items {
             add_neighbor(
                 &mut neighbors,
@@ -567,8 +578,25 @@ fn fetch_related(
             "rest/api/2/search?jql={}&maxResults={MAX_KEYS}",
             encode(&format!("key in ({keys})"))
         ))?;
-        if !batch["issues"].is_array() {
+        let Some(list) = batch.get("issues").and_then(Value::as_array) else {
             return Err(RESPONSE);
+        };
+        if list.len() > MAX_KEYS
+            || batch
+                .get("total")
+                .and_then(Value::as_u64)
+                .is_some_and(|t| t != list.len() as u64)
+        {
+            return Err(RESPONSE);
+        }
+        let mut returned = BTreeSet::new();
+        for item in list {
+            let Some(k) = item.get("key").and_then(Value::as_str) else {
+                return Err(RESPONSE);
+            };
+            if !issue(k) || !neighbors.contains_key(k) || !returned.insert(k) {
+                return Err(RESPONSE);
+            }
         }
         batch["issues"].clone()
     };
