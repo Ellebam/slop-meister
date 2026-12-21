@@ -287,6 +287,101 @@ fn agy_launches_with_service_actions_and_opencode_refuses_clearly() {
 }
 
 #[test]
+fn repin_codex_to_agy_installs_service_actions_and_pinned_settings() {
+    let name = "slopmeister-repin-agy-actions";
+    let mut t = World::new(name);
+    let home = &t.home;
+    let overlay = home.join(".config/slop/overlay");
+    put(
+        overlay.join("plots/slopmeister/plot.toml"),
+        PLOT.replace(
+            "[target]",
+            "[target]\nservice_actions = [\"jira-read\", \"jira-write\"]",
+        )
+        .replace("shipping = \"allow\"", "shipping = \"deny\""),
+    );
+    let access_dir = home.join(".config/slopmeister/access/slopmeister");
+    private_dir(&access_dir);
+    let profile = json!({
+        "action": "jira-read",
+        "plot": "slopmeister",
+        "account_id": "a".repeat(26),
+        "vault_id": "b".repeat(26),
+        "vault_name": "Example",
+        "origin": "https://example.invalid",
+        "expected_user": "reader",
+        "pat_ref": "op://Example/Jira/pat",
+        "token_file": "/unused"
+    });
+    let profile_path = access_dir.join("jira-read.json");
+    put(&profile_path, profile.to_string());
+    fs::set_permissions(&profile_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Launch initial Codex worker: no agy settings or plugin files are emitted.
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(first["result"]["confirmed"], true, "{first}");
+    assert!(!t.ws.join(".agents/agy-settings.json").exists());
+    assert!(!t.ws.join(".agents/service-actions").exists());
+    assert!(!t.ws.join(".agents/plugins").exists());
+
+    // Prepare installed agy settings + guard hook, then switch Codex -> agy via --redispatch --repin.
+    t.env.insert("TEST_TOOL", "agy".into());
+    t.env.remove("TEST_MODEL");
+    t.env
+        .insert("SLOPMEISTER_PROMPT_ROUTE", "bot:foreign".into());
+    executable(
+        t.tools.join("agy"),
+        format!("#!/bin/sh\nexec node \"{ROOT}/fixtures/session/client.cjs\" \"$@\"\n"),
+    );
+    let paths = slop_core::api::paths::Paths::new(home).unwrap();
+    let digest = slop_core::api::release::Digest::try_from("0".repeat(64)).unwrap();
+    let dist = slop_setup::api::workspace_tree(&paths, &digest).unwrap();
+    for file in ["agy/settings.json", "codex/config.toml"] {
+        put(home.join("dist").join(file), text(dist.join(file)));
+    }
+    let installed_bin = paths.data().join("current/slop");
+    fs::set_permissions(&installed_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("../share/slop/current/slop", home.join(".local/bin/slop")).unwrap();
+    t.ok(home, &["install"]);
+
+    let switched = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "agy",
+        "--model",
+        "fixture/model",
+    ]);
+    assert_eq!(switched["result"]["confirmed"], true, "{switched}");
+    for rel in [
+        ".agents/agy-settings.json",
+        ".agents/service-actions/agy/jira-read/config.json",
+        ".agents/service-actions/agy/jira-write/config.json",
+        ".agents/plugins/slop-service-actions/plugin.json",
+        ".agents/plugins/slop-service-actions/mcp_config.json",
+    ] {
+        let p = t.ws.join(rel);
+        assert!(p.is_file(), "missing {rel} after --repin --tool agy");
+        assert_eq!(p.metadata().unwrap().permissions().mode() & 0o777, 0o400);
+    }
+    let write_cfg = read(t.ws.join(".agents/service-actions/agy/jira-write/config.json"));
+    assert_eq!(write_cfg["native"]["tool"], "agy");
+    assert_eq!(write_cfg["native"]["workspace"], json!(t.ws));
+    let cmd = text(t.state.join(format!("{name}.command")));
+    assert!(cmd.contains("--no-server"), "{cmd}");
+    assert!(
+        cmd.contains(&format!(
+            "--settings {}",
+            t.ws.join(".agents/agy-settings.json").display()
+        )),
+        "{cmd}"
+    );
+    t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
+}
+
+#[test]
 fn omitted_tool_preflights_claude() {
     let name = "slopmeister-default";
     let t = World::new(name);

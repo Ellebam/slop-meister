@@ -242,3 +242,21 @@ pub(super) fn apply(
     }
     Ok(())
 }
+
+pub(super) fn apply_agy(
+    files: &mut Files,
+    s: &Value,
+    binary: &Path,
+    home: &Path,
+    source_rules: &str,
+) -> Result<(), String> {
+    let mut all = Files::new();
+    let mut codex = String::new();
+    apply(&mut all, &mut codex, s, binary, home, source_rules)?;
+    for (name, entry) in all {
+        if name.starts_with(".agents/") {
+            files.insert(name, entry);
+        }
+    }
+    Ok(())
+}

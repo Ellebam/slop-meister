@@ -326,6 +326,24 @@ pub fn build(
     Ok(files)
 }
 
+pub(crate) fn agy_repin(
+    dist: &Path,
+    binary: &Path,
+    ws: &Path,
+    s: &Value,
+    home: &Path,
+) -> Result<Files, String> {
+    let source = rules(dist)?;
+    let mut files = Files::new();
+    super::actions::apply_agy(&mut files, s, binary, home, &source)?;
+    let (config, _) = crate::clients::policy::agy(&source, home, ws, s)?;
+    files.insert(
+        ".agents/agy-settings.json".into(),
+        (format!("{config}\n").into_bytes(), 0o400),
+    );
+    Ok(files)
+}
+
 pub fn write(ws: &Path, files: &Files) -> Result<(), String> {
     for root in super::ROOTS {
         if ws.join(root).symlink_metadata().is_ok() {

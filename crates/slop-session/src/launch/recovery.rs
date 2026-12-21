@@ -102,12 +102,64 @@ pub(super) fn lock_repin(ws: &Path, state: &Value) -> Result<RepinGuard, String>
     })
 }
 
+fn install_agy_repin(
+    path: &Path,
+    next: &mut Value,
+    delivery: &repository::Delivery<'_>,
+    added: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if next["tool"] != "agy" {
+        return Ok(());
+    }
+    let agy = workspace::payload::agy_repin(
+        delivery.dist,
+        &delivery.pin.binary,
+        path,
+        next,
+        delivery.home,
+    )?;
+    let entries = [
+        ".agents/agy-settings.json",
+        ".agents/service-actions",
+        ".agents/plugins",
+    ];
+    let missing: Vec<&str> = entries
+        .into_iter()
+        .filter(|entry| {
+            agy.keys()
+                .any(|k| k == entry || k.starts_with(&format!("{entry}/")))
+                && path.join(entry).symlink_metadata().is_err()
+        })
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let stage = tempfile::tempdir_in(path).map_err(|_| "cannot stage agy re-pin")?;
+    workspace::payload::write(stage.path(), &agy)?;
+    for entry in missing {
+        let dest = path.join(entry);
+        std::fs::rename(stage.path().join(entry), &dest)
+            .map_err(|_| "cannot publish agy re-pin")?;
+        added.push(dest);
+    }
+    let roots = next["roots"]
+        .as_array()
+        .ok_or("missing roots")?
+        .iter()
+        .filter(|v| **v != next["allocation"])
+        .map(|v| v.as_str().ok_or("invalid root"))
+        .collect::<Result<Vec<_>, _>>()?;
+    next["files"] = workspace::files(path, &roots)?;
+    Ok(())
+}
+
 /// Apply an explicit `--repin` to primary and companion workspaces while holding `RepinGuard`.
 pub(super) fn apply_repin(
     guard: RepinGuard,
     state: &mut Value,
     settings: &Resolved,
     repin: &Repin,
+    delivery: &repository::Delivery<'_>,
 ) -> Result<Value, String> {
     let mut backups = Vec::with_capacity(guard.paths.len());
     for (path, dir) in &guard.paths {
@@ -121,6 +173,7 @@ pub(super) fn apply_repin(
         "new": repin.new,
     });
     let mut applied = Vec::new();
+    let mut added: Vec<Vec<PathBuf>> = vec![Vec::new(); backups.len()];
     let update = (|| -> Result<(), String> {
         for (index, (path, dir, prior_state, _)) in backups.iter().enumerate() {
             let mut next = if index == 0 {
@@ -134,8 +187,9 @@ pub(super) fn apply_repin(
             if let Some(map) = next.as_object_mut() {
                 map.remove("worker");
             }
-            let digest = slop_spine::lock::replace(dir, settings)?;
             applied.push(index);
+            install_agy_repin(path, &mut next, delivery, &mut added[index])?;
+            let digest = slop_spine::lock::replace(dir, settings)?;
             next["spine_digest"] = json!(digest);
             if repin.changed {
                 append_repin(&mut next, &entry)?;
@@ -152,6 +206,13 @@ pub(super) fn apply_repin(
     if let Err(err) = update {
         for index in applied.into_iter().rev() {
             let (_, dir, prior_state, prior_lock) = &backups[index];
+            for path in added[index].iter().rev() {
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(path);
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
             let _ = restore_lock(dir, prior_lock);
             let _ = state::save(&dir.join("state.json"), prior_state);
         }
