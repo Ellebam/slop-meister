@@ -273,3 +273,153 @@ esac
     assert!(home.join(".slop/sessions/slopmeister-late").is_dir());
     assert!(home.join("orca-calls").exists(), "{uncertain}");
 }
+
+#[test]
+fn remote_launch_preflight_finds_cargo_without_cargo_on_path() {
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
+    let home = sandbox.home().canonicalize().unwrap();
+    let remote_home = home.join("remote");
+    let sender = home.join("sender");
+    private_dir(&remote_home);
+    private_dir(&sender);
+
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on host PATH");
+    let sys = home.join("sys");
+    private_dir(&sys);
+    symlink(&git, sys.join("git")).unwrap();
+    let remote_path = format!("{}:/bin", sys.display());
+
+    let route = "Host sample\n";
+    write_file(&sender.join(".ssh/slopmeister-remote.conf"), route, 0o600);
+    write_file(
+        &home.join("ssh"),
+        r#"#!/bin/sh
+set -eu
+test "$1" = -F
+shift 2
+while [ "$1" = -o ]; do shift 2; done
+test "$#" = 3 && test "$1" = -- && test "$2" = sample && test "$3" = ".local/bin/slop remote-stdio" || exit 255
+export HOME="$TEST_REMOTE_HOME"
+export PATH="$TEST_REMOTE_PATH"
+unset CARGO_HOME
+exec "$EXE" remote-stdio
+"#,
+        0o700,
+    );
+
+    let local = remote_home.join(".config/slop");
+    write_file(&local.join("host"), "sample", 0o600);
+    write_file(
+        &local.join("hosts.json"),
+        r#"{"agent_hosts":{"hosts":{"sample":{}}}}"#,
+        0o600,
+    );
+    write_file(&local.join("config.toml"), "[features]\norca=true\n", 0o600);
+    let digest = release(&remote_home, b"pinned", true);
+    write_file(
+        &remote_home.join(".local/bin/codex"),
+        "#!/bin/sh\nexit 0\n",
+        0o700,
+    );
+
+    let repo = remote_home.join("repo");
+    private_dir(&repo);
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.name", "Test"][..],
+        &["config", "user.email", "test@example.test"][..],
+        &["commit", "--allow-empty", "-q", "-m", "init"][..],
+    ] {
+        let status = Command::new(&git)
+            .current_dir(&repo)
+            .env_clear()
+            .env("HOME", &remote_home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    let run = || {
+        let exe = env!("CARGO_BIN_EXE_slop");
+        let mut child = Command::new(exe)
+            .env_clear()
+            .current_dir(&sender)
+            .env("HOME", &sender)
+            .env("EXE", exe)
+            .env("TEST_REMOTE_HOME", &remote_home)
+            .env("TEST_REMOTE_PATH", &remote_path)
+            .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+            .arg("--json")
+            .args([
+                "launch",
+                repo.to_str().unwrap(),
+                "slopmeister",
+                "slopmeister-remote-cargo",
+                "--tool",
+                "codex",
+                "--preflight",
+                "--host",
+                "sample",
+            ])
+            .stdout(Stdio::piped())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"Mode: spine\n\nCheck remote cargo preflight.\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let reply = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
+        (out.status.code().unwrap(), reply)
+    };
+
+    let ws = repo.join(".worktrees/slopmeister-remote-cargo");
+    let cargo_bin = remote_home.join(".cargo/bin");
+    let (code, missing) = run();
+    assert_eq!(code, 1, "{missing}");
+    let error = missing["error"].as_str().unwrap();
+    for expected in [
+        "remote launch refused: readiness (",
+        "Missing standard gate programs on this host: cargo",
+        "Searched:",
+        sys.to_str().unwrap(),
+        "/bin",
+        cargo_bin.to_str().unwrap(),
+    ] {
+        assert!(error.contains(expected), "missing {expected:?} in {error}");
+    }
+    assert!(!ws.exists());
+
+    // Non-executable cargo in remote ~/.cargo/bin must still refuse.
+    write_file(&cargo_bin.join("cargo"), "#!/bin/sh\nexit 0\n", 0o600);
+    let (code, non_exec) = run();
+    assert_eq!(code, 1, "{non_exec}");
+    assert!(
+        non_exec["error"]
+            .as_str()
+            .unwrap()
+            .contains("Missing standard gate programs on this host: cargo"),
+        "{non_exec}"
+    );
+    assert!(!ws.exists());
+    fs::remove_file(cargo_bin.join("cargo")).unwrap();
+
+    // Symlinked executable cargo in remote ~/.cargo/bin passes remote preflight.
+    write_file(&cargo_bin.join("rustup"), "#!/bin/sh\nexit 0\n", 0o700);
+    symlink("rustup", cargo_bin.join("cargo")).unwrap();
+    let (code, ready) = run();
+    assert_eq!(code, 0, "{ready}");
+    assert_eq!(ready["ok"], true, "{ready}");
+    assert_eq!(ready["result"]["preflight"], true, "{ready}");
+    assert_eq!(ready["result"]["gate"], "standard", "{ready}");
+    assert_eq!(ready["result"]["release"], digest, "{ready}");
+    assert!(!ws.exists());
+}
