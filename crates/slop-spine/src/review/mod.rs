@@ -57,6 +57,68 @@ fn subject(s: &Session, mode: &str) -> Result<String> {
         s.review_id(&snapshot(s, mode)?.id)
     }
 }
+fn stage_name(mode: &str, failed: bool) -> &'static str {
+    match (mode, failed) {
+        ("plan", false) => "plan_review",
+        ("plan", true) => "plan_review_failed",
+        ("diff", false) => "support_review",
+        ("diff", true) => "support_review_failed",
+        ("security", false) => "security_review",
+        ("security", true) => "security_review_failed",
+        (_, false) => "end_review",
+        (_, true) => "end_review_failed",
+    }
+}
+fn record_failure(
+    s: &Session,
+    mode: &str,
+    selected: &crate::profile::Choice,
+    failure: runner::RunFailure,
+) -> String {
+    if !failure.spawned {
+        return failure.message;
+    }
+    let duration_s = failure.duration.as_secs();
+    let stage_err =
+        crate::stage::mark_duration(s, stage_name(mode, true), 0, "worker", Some(duration_s)).err();
+    let file = format!("review-failure-{mode}.json");
+    let mut record = json!({
+        "mode": mode,
+        "tool": selected.tool,
+        "model": selected.model,
+        "effort": selected.effort,
+        "cause": failure.cause,
+        "error": failure.message,
+        "duration_s": duration_s,
+        "at": crate::now(),
+    });
+    if let Some(code) = failure.exit_code {
+        record["exit_code"] = json!(code);
+    }
+    if let Some(response) = failure.response {
+        record["response"] = json!(response);
+    }
+    if let Some(stdout_tail) = failure.stdout_tail {
+        record["stdout_tail"] = json!(stdout_tail);
+    }
+    if let Some(stderr_tail) = failure.stderr_tail {
+        record["stderr_tail"] = json!(stderr_tail);
+    }
+    let log_status = match s.save(&file, &record) {
+        Ok(()) => format!("log={}", s.dir.join(&file).display()),
+        Err(e) => format!("log unavailable: {e}"),
+    };
+    match stage_err {
+        Some(e) => format!(
+            "{} (cause={}, {log_status}, stage unavailable: {e})",
+            failure.message, failure.cause
+        ),
+        None => format!(
+            "{} (cause={}, {log_status})",
+            failure.message, failure.cause
+        ),
+    }
+}
 pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::Value> {
     if group.current != 0 {
         return Err("run the combined review in the primary workspace".into());
@@ -162,25 +224,42 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             .collect::<Result<Vec<_>>>()
     };
     let before = status()?;
-    let observed = runner::execute(cwd, &selected, &prompt, Some(s), &directories)?;
-    group.verify()?;
-    if before != status()?
-        || s.bindings(mode)? != members
-        || subject(s, mode)? != id
-        || s.git(&["rev-parse", "HEAD"])? != original
+    let outcome = match runner::execute(cwd, &selected, &prompt, Some(s), &directories) {
+        Ok(outcome) => outcome,
+        Err(failure) => return Err(record_failure(s, mode, &selected, *failure)),
+    };
+    let post_failure = |message: String| {
+        record_failure(
+            s,
+            mode,
+            &selected,
+            runner::RunFailure {
+                message,
+                cause: "subject_changed",
+                spawned: true,
+                duration: outcome.duration,
+                exit_code: Some(0),
+                response: None,
+                stdout_tail: None,
+                stderr_tail: None,
+            },
+        )
+    };
+    group.verify().map_err(post_failure)?;
+    if before != status().map_err(post_failure)?
+        || s.bindings(mode).map_err(post_failure)? != members
+        || subject(s, mode).map_err(post_failure)? != id
+        || s.git(&["rev-parse", "HEAD"]).map_err(post_failure)? != original
     {
-        return Err("review subject changed".into());
+        return Err(post_failure("review subject changed".into()));
     }
-    crate::stage::mark(
+    let observed = outcome.observation;
+    crate::stage::mark_duration(
         s,
-        match mode {
-            "plan" => "plan_review",
-            "diff" => "support_review",
-            "security" => "security_review",
-            _ => "end_review",
-        },
+        stage_name(mode, false),
         0,
         "worker",
+        Some(outcome.duration.as_secs()),
     )?;
     let tests = observed.evidence.tests(required);
     let mut result = json!(observed);

@@ -7,8 +7,19 @@ pub struct Stage {
     pub waiting_on: String,
     pub last_transition_at: i64,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_s: Option<u64>,
 }
 pub fn mark(s: &Session, name: &str, round: u32, waiting: &str) -> Result<()> {
+    mark_duration(s, name, round, waiting, None)
+}
+pub fn mark_duration(
+    s: &Session,
+    name: &str,
+    round: u32,
+    waiting: &str,
+    duration_s: Option<u64>,
+) -> Result<()> {
     let mut stages: Vec<Stage> = if s.dir.join("stages.json").exists() {
         s.load("stages.json")?
     } else {
@@ -20,6 +31,7 @@ pub fn mark(s: &Session, name: &str, round: u32, waiting: &str) -> Result<()> {
         waiting_on: waiting.into(),
         last_transition_at: crate::now(),
         source: "command".into(),
+        duration_s,
     });
     s.save("stages.json", &stages)
 }

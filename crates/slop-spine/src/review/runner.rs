@@ -1,11 +1,14 @@
-use crate::{Result, optional, profile::Choice};
+use crate::{optional, profile::Choice};
+use regex::Regex;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    io::{Read, Seek, Write},
+    fs::File,
+    io::{Read, Seek, SeekFrom, Write},
     os::unix::process::CommandExt,
     path::Path,
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
@@ -18,6 +21,105 @@ pub struct Observation {
     #[serde(flatten)]
     pub(super) evidence: super::evidence::Evidence,
 }
+
+pub struct RunOutcome {
+    pub observation: Observation,
+    pub duration: Duration,
+}
+
+#[derive(Debug)]
+pub struct RunFailure {
+    pub message: String,
+    pub cause: &'static str,
+    pub spawned: bool,
+    pub duration: Duration,
+    pub exit_code: Option<i32>,
+    pub response: Option<String>,
+    pub stdout_tail: Option<String>,
+    pub stderr_tail: Option<String>,
+}
+
+impl RunFailure {
+    fn pre_spawn(message: impl Into<String>) -> Box<Self> {
+        Box::new(Self {
+            message: message.into(),
+            cause: "pre_spawn",
+            spawned: false,
+            duration: Duration::ZERO,
+            exit_code: None,
+            response: None,
+            stdout_tail: None,
+            stderr_tail: None,
+        })
+    }
+}
+
+const LOG_TAIL_BYTES: usize = 4096;
+const LOG_READ_BYTES: u64 = 64 * 1024;
+
+pub(super) fn redact_tail(text: &str) -> String {
+    static CONTROLS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]").unwrap());
+    static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)-----BEGIN [^-]*PRIVATE KEY-----(?:.*?-----END [^-]*PRIVATE KEY-----|.*)")
+            .unwrap()
+    });
+    static CRED_URL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@[^\s"'<>]*|op://[^\s"'<>]+"#)
+            .unwrap()
+    });
+    static TOKEN_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|",
+            r"glpat-[A-Za-z0-9_-]+|xox[abprs]-[A-Za-z0-9-]+|AKIA[0-9A-Z]{16}|",
+            r"AIza[0-9A-Za-z_-]{20,}|notion_[A-Za-z0-9_-]+|secret_[A-Za-z0-9_-]+|",
+            r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)"
+        ))
+        .unwrap()
+    });
+    static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bbearer\s+\S+").unwrap());
+    static AUTH_FLAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"--(?:user|auth)(?:=|\s)\S+").unwrap());
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)(\b(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\b["']?\s*[:=]\s*)[^\n\r]*"#,
+        )
+        .unwrap()
+    });
+    static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r#"(?i)(\b(?:password|passwd|passphrase|secret|credential|api[\s_-]?key|"#,
+            r#"(?:access|auth|signing)[\s_-]*key|token)\b["']?\s*[:=]\s*)"#,
+            r#"(?:"[^"\n]*"|'[^'\n]*'|\S+)"#
+        ))
+        .unwrap()
+    });
+    let clean = CONTROLS.replace_all(text, "");
+    let clean = PRIVATE_KEY.replace_all(&clean, "[REDACTED]");
+    let clean = CRED_URL.replace_all(&clean, "[REDACTED]");
+    let clean = TOKEN_PREFIX.replace_all(&clean, "[REDACTED]");
+    let clean = BEARER.replace_all(&clean, "Bearer [REDACTED]");
+    let clean = AUTH_FLAG.replace_all(&clean, "[REDACTED]");
+    let clean = HEADER.replace_all(&clean, "${1}[REDACTED]");
+    let clean = ASSIGNMENT.replace_all(&clean, "${1}[REDACTED]");
+    let start = clean.ceil_char_boundary(clean.len().saturating_sub(LOG_TAIL_BYTES));
+    clean[start..].to_owned()
+}
+
+fn read_tail(file: &mut File) -> Option<String> {
+    let len = file.metadata().ok()?.len();
+    if len == 0 {
+        return None;
+    }
+    let start = len.saturating_sub(LOG_READ_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(LOG_READ_BYTES).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let redacted = redact_tail(&text);
+    (!redacted.trim().is_empty()).then_some(redacted)
+}
+
 mod telemetry;
 use telemetry::LIMIT;
 
@@ -47,16 +149,17 @@ pub fn execute(
     prompt: &str,
     session: Option<&crate::lock::Session>,
     directories: &[std::path::PathBuf],
-) -> Result<Observation> {
+) -> std::result::Result<RunOutcome, Box<RunFailure>> {
     let council = session.is_none();
     let full = session
         .map(|s| crate::resolve::full_permission(&selection.tool, &s.settings.plot))
-        .transpose()?
+        .transpose()
+        .map_err(RunFailure::pre_spawn)?
         .unwrap_or(false);
-    let mut cmd = crate::ship::child(cwd, &selection.tool)?;
+    let mut cmd = crate::ship::child(cwd, &selection.tool).map_err(RunFailure::pre_spawn)?;
     let model = &selection.model;
     let effort = &selection.effort;
-    let mut input = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let mut input = tempfile::tempfile().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
     let role = if full {
         "You may run tests and builds. Do not edit the reviewed files, publish or contact anyone."
     } else {
@@ -74,24 +177,28 @@ pub fn execute(
         }
         "agy" => writeln!(input, "{}", json!({"event":"user","message":message})),
         _ => writeln!(input, "{prompt}"),
-    }.map_err(|e| e.to_string())?;
-    input.rewind().map_err(|e| e.to_string())?;
+    }
+    .map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
+    input
+        .rewind()
+        .map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
     let schema_file;
     match selection.tool.as_str() {
         "claude" => {
             if let Some(s) = session {
                 // A frozen review checkout has no launcher files. Use the verified
                 // session denies without accepting settings from the reviewed tree.
-                crate::ship::workspace(s)?;
-                let text = crate::read(&s.repo().join(".claude/access-settings.json"), false)?;
+                crate::ship::workspace(s).map_err(RunFailure::pre_spawn)?;
+                let text = crate::read(&s.repo().join(".claude/access-settings.json"), false)
+                    .map_err(RunFailure::pre_spawn)?;
                 let access: serde_json::Value = serde_json::from_str(&text)
-                    .map_err(|_| "invalid Claude reviewer permissions")?;
+                    .map_err(|_| RunFailure::pre_spawn("invalid Claude reviewer permissions"))?;
                 let deny = access["permissions"]["deny"]
                     .as_array()
                     .filter(|a| {
                         !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
                     })
-                    .ok_or("missing Claude reviewer denies")?;
+                    .ok_or_else(|| RunFailure::pre_spawn("missing Claude reviewer denies"))?;
                 cmd.args([
                     "--setting-sources",
                     "",
@@ -132,13 +239,16 @@ pub fn execute(
             ])
         }
         "agy" => {
-            let path = Path::new(&std::env::var_os("HOME").ok_or("missing HOME")?)
-                .join(".gemini/antigravity-cli/settings.json");
-            if let Some(text) = optional(&path)? {
+            let path = Path::new(
+                &std::env::var_os("HOME").ok_or_else(|| RunFailure::pre_spawn("missing HOME"))?,
+            )
+            .join(".gemini/antigravity-cli/settings.json");
+            if let Some(text) = optional(&path).map_err(RunFailure::pre_spawn)? {
                 let settings: serde_json::Map<String, serde_json::Value> =
-                    serde_json::from_str(&text).map_err(|_| "invalid agy settings")?;
+                    serde_json::from_str(&text)
+                        .map_err(|_| RunFailure::pre_spawn("invalid agy settings"))?;
                 if settings.get("useG1Credits").is_some_and(|v| v != false) {
-                    return Err("agy paid credits enabled".into());
+                    return Err(RunFailure::pre_spawn("agy paid credits enabled"));
                 }
             }
             if full {
@@ -168,11 +278,12 @@ pub fn execute(
         }
         "codex" => {
             if cwd.as_os_str().as_encoded_bytes().contains(&b'\n') {
-                return Err("invalid review directory".into());
+                return Err(RunFailure::pre_spawn("invalid review directory"));
             }
-            schema_file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+            schema_file =
+                tempfile::NamedTempFile::new().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
             serde_json::to_writer(&schema_file, &schema())
-                .map_err(|_| "cannot write verdict schema")?;
+                .map_err(|_| RunFailure::pre_spawn("cannot write verdict schema"))?;
             cmd.arg("exec");
             if full {
                 cmd.arg("--dangerously-bypass-approvals-and-sandbox");
@@ -192,16 +303,17 @@ pub fn execute(
             .arg(schema_file.path())
             .arg("-")
         }
-        _ => return Err("unsupported reviewer".into()),
+        _ => return Err(RunFailure::pre_spawn("unsupported reviewer")),
     };
     for dir in directories {
         cmd.arg("--add-dir").arg(dir);
     }
-    let mut output = tempfile::tempfile().map_err(|e| e.to_string())?;
-    let mut diagnostics = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let mut output = tempfile::tempfile().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
+    let mut diagnostics = tempfile::tempfile().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
     let codex = selection.tool == "codex";
-    // Stream transcripts include tool results. Bound the raw data separately
-    // from the verdict and never print or persist the diagnostic stream.
+    // Stream transcripts and stderr include tool results. Bound the raw data
+    // separately from the verdict, never print raw streams, and persist only a
+    // bounded, redacted failure record per mode in the private session folder on error.
     const STREAM_LIMIT: u64 = 32 * LIMIT;
     let within_limits = || {
         output
@@ -214,26 +326,71 @@ pub fn execute(
     let mut child = cmd
         .process_group(0)
         .stdin(input)
-        .stdout(output.try_clone().map_err(|e| e.to_string())?)
-        .stderr(if codex {
-            std::process::Stdio::from(diagnostics.try_clone().map_err(|e| e.to_string())?)
-        } else {
-            std::process::Stdio::null()
-        })
+        .stdout(
+            output
+                .try_clone()
+                .map_err(|e| RunFailure::pre_spawn(e.to_string()))?,
+        )
+        .stderr(
+            diagnostics
+                .try_clone()
+                .map_err(|e| RunFailure::pre_spawn(e.to_string()))?,
+        )
         .spawn()
-        .map_err(|_| "reviewer unavailable")?;
+        .map_err(|_| RunFailure::pre_spawn("reviewer unavailable"))?;
     let group = Pid::from_child(&child);
     let start = Instant::now();
+    let fail = |message: &str,
+                cause: &'static str,
+                exit_code: Option<i32>,
+                response: Option<String>,
+                output: &mut File,
+                diagnostics: &mut File| {
+        let redacted_response = response
+            .map(|r| redact_tail(&r))
+            .filter(|r| !r.trim().is_empty());
+        let stdout_tail = if redacted_response.is_some() {
+            None
+        } else {
+            read_tail(output)
+        };
+        Box::new(RunFailure {
+            message: message.into(),
+            cause,
+            spawned: true,
+            duration: start.elapsed(),
+            exit_code,
+            response: redacted_response,
+            stdout_tail,
+            stderr_tail: read_tail(diagnostics),
+        })
+    };
+    let exit_code;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if test_kill_process_group(group).is_ok() {
                     let _ = kill_process_group(group, Signal::KILL);
-                    return Err("reviewer left running processes".into());
+                    return Err(fail(
+                        "reviewer left running processes",
+                        "leftover_processes",
+                        status.code(),
+                        None,
+                        &mut output,
+                        &mut diagnostics,
+                    ));
                 }
                 if !status.success() {
-                    return Err("reviewer command failed".into());
+                    return Err(fail(
+                        "reviewer command failed",
+                        "command_failed",
+                        status.code(),
+                        None,
+                        &mut output,
+                        &mut diagnostics,
+                    ));
                 }
+                exit_code = status.code();
                 break;
             }
             Ok(None) if start.elapsed() < Duration::from_secs(1800) && within_limits() => {
@@ -242,14 +399,116 @@ pub fn execute(
             _ => {
                 let _ = kill_process_group(group, Signal::KILL);
                 let _ = child.wait();
-                return Err("reviewer exceeded time or output limit".into());
+                return Err(fail(
+                    "reviewer exceeded time or output limit",
+                    "limit_exceeded",
+                    None,
+                    None,
+                    &mut output,
+                    &mut diagnostics,
+                ));
             }
         }
     }
     if !within_limits() {
-        return Err("reviewer output too large".into());
+        return Err(fail(
+            "reviewer output too large",
+            "limit_exceeded",
+            exit_code,
+            None,
+            &mut output,
+            &mut diagnostics,
+        ));
     }
-    output.rewind().map_err(|e| e.to_string())?;
-    diagnostics.rewind().map_err(|e| e.to_string())?;
-    telemetry::parse(output.take(STREAM_LIMIT), diagnostics, selection, council)
+    output.rewind().map_err(|e| {
+        fail(
+            &e.to_string(),
+            "read_error",
+            exit_code,
+            None,
+            &mut output,
+            &mut diagnostics,
+        )
+    })?;
+    diagnostics.rewind().map_err(|e| {
+        fail(
+            &e.to_string(),
+            "read_error",
+            exit_code,
+            None,
+            &mut output,
+            &mut diagnostics,
+        )
+    })?;
+    let parsed = {
+        let stdout_reader = output.try_clone().map_err(|e| {
+            fail(
+                &e.to_string(),
+                "read_error",
+                exit_code,
+                None,
+                &mut output,
+                &mut diagnostics,
+            )
+        })?;
+        let stderr_reader = diagnostics.try_clone().map_err(|e| {
+            fail(
+                &e.to_string(),
+                "read_error",
+                exit_code,
+                None,
+                &mut output,
+                &mut diagnostics,
+            )
+        })?;
+        telemetry::parse(
+            stdout_reader.take(STREAM_LIMIT),
+            stderr_reader,
+            selection,
+            council,
+        )
+    };
+    match parsed {
+        Ok(observation) => Ok(RunOutcome {
+            observation,
+            duration: start.elapsed(),
+        }),
+        Err(err) => Err(fail(
+            err.message,
+            err.cause,
+            exit_code,
+            err.response,
+            &mut output,
+            &mut diagnostics,
+        )),
+    }
+}
+
+#[test]
+fn redact_tail_masks_multi_value_headers_and_keeps_ordinary_text() {
+    let input = concat!(
+        "\x1b[31moutputTokens=42\x1b[0m https://example.invalid/run\n",
+        "Cookie: a=1; session=secret-cookie-2\n",
+        "Authorization: Basic dXNlcjpwYXNz extra\n",
+        "Bearer tok-123 and api_key: secret-key and ghp_secret999\n",
+        "https://alice:pw99@example.invalid/path op://vault/item/pw\n",
+        "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----\n"
+    );
+    let clean = redact_tail(input);
+    assert!(clean.contains("outputTokens=42"), "{clean}");
+    assert!(clean.contains("https://example.invalid/run"), "{clean}");
+    for leaked in [
+        "\x1b",
+        "secret-cookie-2",
+        "dXNlcjpwYXNz",
+        "extra",
+        "tok-123",
+        "secret-key",
+        "ghp_secret999",
+        "pw99",
+        "vault/item",
+        "abc123",
+    ] {
+        assert!(!clean.contains(leaked), "leaked {leaked} in {clean}");
+    }
 }
