@@ -322,7 +322,10 @@ fn shell_arg(path: &Path) -> String {
             '\\' => out.push_str("\\\\"),
             '\'' => out.push_str("\\'"),
             c if c.is_ascii_control() => out.push_str(&format!("\\x{:02x}", c as u8)),
-            c if c.is_control() => out.push_str(&c.escape_default().to_string()),
+            c if c.is_control() && (c as u32) <= 0xFFFF => {
+                out.push_str(&format!("\\u{:04x}", c as u32))
+            }
+            c if c.is_control() => out.push_str(&format!("\\U{:08x}", c as u32)),
             c => out.push(c),
         }
     }
@@ -650,7 +653,7 @@ fn shell_arg_escapes_control_characters() {
         shell_arg(Path::new(".orca/bots/Build | Manager/skills")),
         "'.orca/bots/Build | Manager/skills'"
     );
-    let escaped = shell_arg(Path::new(".orca/bots/Bad\x1b[31m'Name/skills"));
+    let escaped = shell_arg(Path::new(".orca/bots/Bad\x1b[31m'\u{0085}Name/skills"));
     assert!(!escaped.chars().any(char::is_control), "{escaped:?}");
-    assert_eq!(escaped, "$'.orca/bots/Bad\\x1b[31m\\'Name/skills'");
+    assert_eq!(escaped, "$'.orca/bots/Bad\\x1b[31m\\'\\u0085Name/skills'");
 }

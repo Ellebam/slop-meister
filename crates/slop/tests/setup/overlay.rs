@@ -399,6 +399,15 @@ skills = ["board"]
 tool = "codex"
 model = "default"
 job = "job.md"
+[[bots]]
+name = "Third"
+host = "sample"
+role = "manager"
+plots = []
+skills = ["bloom"]
+tool = "codex"
+model = "default"
+job = "job.md"
 "#;
     put(&manifest, source);
     put(overlay.join("rules.md"), "Private {{TOOL}}");
@@ -515,7 +524,8 @@ job = "job.md"
     assert!(!example.join("skills/bloom").exists());
     assert_eq!(text(example.join(".slop/bot.json")), profile_before);
 
-    // Partial failure: one failing bot must not block another bot from refreshing.
+    // Partial failure & identity change: renaming Second's bot.json to another roster entry
+    // must be skipped (not given Third's bloom skill) while healthy Example refreshes cleanly.
     put(&manifest, source);
     t.cwd = old_stage.clone();
     t.ok(&["install"]);
@@ -526,7 +536,7 @@ job = "job.md"
     );
     put(
         second.join("bot.json"),
-        r#"{"id":"ex-2","name":"Renamed","skillProjects":[]}"#,
+        r#"{"id":"ex-2","name":"Third","skillProjects":[]}"#,
     );
     fs::remove_file(paths.data().join("current")).unwrap();
     fs::remove_file(paths.data().join("previous")).unwrap();
@@ -536,7 +546,7 @@ job = "job.md"
     assert!(
         partial.contains("restored previous release")
             && partial.contains(".orca/bots/Second")
-            && partial.contains("slop install -- .orca/bots/Second/skills")
+            && partial.contains("slop install --diff")
             && !partial.contains(".orca/bots/Example"),
         "{partial}"
     );
@@ -545,6 +555,23 @@ job = "job.md"
         text(second.join("skills/board/SKILL.md")),
         "OLD RELEASE BOARD SKILL"
     );
+    assert!(!second.join("skills/bloom").exists());
+
+    // Removing bots.toml must not expand a manifest-installed bot's skill set.
+    fs::remove_file(&manifest).unwrap();
+    fs::remove_file(paths.data().join("current")).unwrap();
+    fs::remove_file(paths.data().join("previous")).unwrap();
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+    let removed = t.ok(&["update", "--rollback"]);
+    assert!(
+        removed.contains("restored previous release")
+            && removed.contains(".orca/bots/Example")
+            && removed.contains("roster changed")
+            && removed.contains("slop install --diff"),
+        "{removed}"
+    );
+    assert!(!example.join("skills/bloom").exists());
 }
 
 #[test]

@@ -34,7 +34,8 @@ fn main() {
     }
     if let Some(files) = git(&root, &["ls-files", "-z"]) {
         for rel in files.split('\0').filter(|s| !s.is_empty()) {
-            watch(&root.join(rel));
+            // Always emit tracked paths so restoring a removed file triggers a rerun.
+            println!("cargo::rerun-if-changed={}", root.join(rel).display());
         }
     }
 }

@@ -268,6 +268,7 @@ pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<BotRefresh> {
     } else {
         None
     };
+    let local_host = config::bots::local(home).ok();
     for bot in skills::bots(home)? {
         let skills_dir = bot.join("skills");
         let rel_skills = skills_dir
@@ -296,9 +297,23 @@ pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<BotRefresh> {
             return Err(io::Error::other("edited bot profile"));
         }
         let mut profile: serde_json::Value = serde_json::from_slice(&bytes)?;
-        let roster_matches = manifest_digest
-            .as_deref()
-            .is_none_or(|current| profile["manifest"] == current);
+        let record: serde_json::Value =
+            serde_json::from_slice(&read(&bot.join("bot.json"), false)?)?;
+        let live_name = record
+            .get("name")
+            .and_then(|v| v.as_str())
+            .or_else(|| bot.file_name().and_then(|s| s.to_str()));
+        let manifest_matches = match (manifest_digest.as_deref(), profile["manifest"].as_str()) {
+            (Some(current), Some(saved)) => saved == current,
+            (None, None) => true,
+            _ => false,
+        };
+        let identity_matches = record["id"] == profile["id"]
+            && live_name.is_some_and(|n| profile["name"].as_str() == Some(n))
+            && local_host
+                .as_deref()
+                .is_some_and(|h| profile["host"].as_str() == Some(h));
+        let roster_matches = manifest_matches && identity_matches;
         if profile["release"] != digest.as_ref() {
             profile["release"] = serde_json::json!(digest);
             session.plan_file(path, before, serde_json::to_vec(&profile)?, false)?;
@@ -358,6 +373,37 @@ fn select(
                     .iter()
                     .any(|bot| home.join(name) == bot.join("skills"))
         });
+    if skills_only && source.checkout.is_none() {
+        for bot in &link_bots {
+            let profile_path = bot.join(".slop/bot.json");
+            let Some(expected) = session.state.files.get(&profile_path) else {
+                continue;
+            };
+            let before = Snapshot::inspect(&profile_path)?;
+            let bytes = read(&profile_path, true)?;
+            if !session.state.owns(&profile_path, &before)
+                || Sha256::digest(&bytes).as_slice() != expected
+            {
+                return Err(io::Error::other("edited bot profile"));
+            }
+            let profile: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let Some(manifest) = source.manifest.as_ref() else {
+                return Err(io::Error::other("roster changed"));
+            };
+            let Some(spec) = roster.managed.get(*bot) else {
+                return Err(io::Error::other("roster changed"));
+            };
+            let record: serde_json::Value =
+                serde_json::from_slice(&read(&bot.join("bot.json"), false)?)?;
+            if profile["manifest"].as_str() != Some(manifest.digest.as_str())
+                || record["id"] != profile["id"]
+                || profile["name"].as_str() != Some(spec.name.get_ref().as_str())
+                || profile["host"].as_str() != Some(spec.host.as_str())
+            {
+                return Err(io::Error::other("roster or bot identity changed"));
+            }
+        }
+    }
     let mut files = vec![];
     let mut generated = BTreeMap::new();
     if !skills_only {
