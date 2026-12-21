@@ -1,5 +1,5 @@
 use crate::{optional, profile::Choice};
-use regex::Regex;
+use regex::{Captures, Regex};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use serde::Deserialize;
 use serde_json::json;
@@ -57,59 +57,76 @@ impl RunFailure {
 const LOG_TAIL_BYTES: usize = 4096;
 const LOG_READ_BYTES: u64 = 64 * 1024;
 
-pub(super) fn redact_tail(text: &str) -> String {
+// The one masking rule for review output and the failure log. It hides the private value
+// and keeps the text around it. Mask before any cut, a partial credential is still private.
+pub(super) fn redact(text: &str) -> String {
     static CONTROLS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]").unwrap());
-    static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?s)-----BEGIN [^-]*PRIVATE KEY-----(?:.*?-----END [^-]*PRIVATE KEY-----|.*)")
-            .unwrap()
+    const LABEL: &str = r"(?:password|passwd|passphrase|secret|credentials?|api[\s_-]?key|(?:access|auth|signing|private|secret)[\s_-]*key|token)";
+    const QUOTED: &str = r#"\\*(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*\S*)"#;
+    // A value can hold further labels, as in credentials: {"password": "x"}.
+    const NESTED: &str = r#"(?:[^\s"'`]*(?:LABEL|\w|["'`][\w -]+\\*["'`])\s*[:=]\s*)*"#;
+    // A digit, a sign or mixed letters make a word a value. "token budget" is normal text.
+    const WORD: &str = r"(?-i:\S*(?:\d|[a-z][A-Z]|[A-Z]{2}[a-z]|\w[!?@#$%^&*+=~]\w|\w[@#$%^&*+=~]|[@#$%^*+~]\w)\S*)";
+    // Applied in order. Group 1 is the label that stays readable.
+    static PRIVATE: LazyLock<[Regex; 8]> = LazyLock::new(|| {
+        [
+            concat!(
+                r"(?s)-----BEGIN [^-]*PRIVATE KEY[^-]*-----(?:.*?-----END [^-]*PRIVATE KEY[^-]*-----|.*)|",
+                r"[A-Za-z0-9+/=\\\s]*-----END [^-]*PRIVATE KEY[^-]*-----"
+            ),
+            // A letter after user: is a password even when the text ends before the @. A port is not.
+            concat!(
+                r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^/\s:@]*:\d*[A-Za-z]|[^/\s@]+@|hooks\.slack\.com/|",
+                r#"[^\s"'<>]*(?:/api/webhooks/|webhook\.office\.com/|/bot\d+:))[^\s"'<>]*|op://[^\s"'<>]+"#
+            ),
+            r#"(?i)([?&][\w.-]*(?:sig|signature|code|key|auth)=)[^\s&"'<>]+"#,
+            // An empty Bearer line must not keep its line end, the next header would lose its label.
+            r"(?i)(\bbearer)\s+NESTED(?:QUOTED|\S+)",
+            r"(?im)((?:^[ \t]*(?:authorization|x-api-key|x-auth-token)|\bcookie|passphrase)\s*[:=]\s*)[^\n]*",
+            // The values are a quoted text, a YAML block, a typed literal, a login scheme or one word.
+            concat!(
+                r"(?i)([\w-]*(?:LABEL|authorization|cookie|(?-i:_(?:KEY|PASS|PWD|PAT|AUTH)))\b",
+                r#"[\\"'`*]*\s*(?:=>|!?[:=]+)[\s*]*|--[\w-]*(?:LABEL|user|auth|key)(?:=|\s+))"#,
+                r#"NESTED(?:QUOTED|[|>][+-]?[ \t]*(?:\n[ \t]+[^\n]*)+|[&\w][^\n"=]{0,40}=\s*QUOTED|"#,
+                r#"(?:basic|digest|negotiate|token|aws4\S*)\s[^\n]*|bearer\s+\S+|"#,
+                r"[\w-]+\s+NESTED(?:QUOTED|WORD)|\S+)"
+            ),
+            r"(?i)\b(LABEL\s+(?:(?:is|was):?\s+)?)WORD",
+            concat!(
+                r"(?:\bsk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|\bnotion_|\bsecret_)",
+                r"[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)+"
+            ),
+        ]
+        .map(|rule| {
+            let rule = rule.replace("NESTED", NESTED).replace("LABEL", LABEL);
+            let rule = rule.replace("QUOTED", QUOTED).replace("WORD", WORD);
+            Regex::new(&rule).unwrap()
+        })
     });
-    static CRED_URL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@[^\s"'<>]*|op://[^\s"'<>]+"#)
-            .unwrap()
-    });
-    static TOKEN_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|",
-            r"glpat-[A-Za-z0-9_-]+|xox[abprs]-[A-Za-z0-9-]+|AKIA[0-9A-Z]{16}|",
-            r"AIza[0-9A-Za-z_-]{20,}|notion_[A-Za-z0-9_-]+|secret_[A-Za-z0-9_-]+|",
-            r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)"
-        ))
-        .unwrap()
-    });
-    static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bbearer\s+\S+").unwrap());
-    static AUTH_FLAG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"--(?:user|auth)(?:=|\s)(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#).unwrap()
-    });
-    static JSON_HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?i)("(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)"\s*:\s*)"(?:\\.|[^"\n])*""#,
-        )
-        .unwrap()
-    });
-    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?im)(^[ \t]*(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*)[^\n\r]*"#,
-        )
-        .unwrap()
-    });
-    static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r#"(?i)(\b(?:password|passwd|passphrase|secret|credential|api[\s_-]?key|"#,
-            r#"(?:access|auth|signing|private)[\s_-]*key|token|authorization|cookie|set-cookie)\b["']?\s*[:=]\s*)"#,
-            r#"(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#
-        ))
-        .unwrap()
-    });
-    let clean = CONTROLS.replace_all(text, "");
-    let clean = PRIVATE_KEY.replace_all(&clean, "[REDACTED]");
-    let clean = CRED_URL.replace_all(&clean, "[REDACTED]");
-    let clean = TOKEN_PREFIX.replace_all(&clean, "[REDACTED]");
-    let clean = BEARER.replace_all(&clean, "Bearer [REDACTED]");
-    let clean = AUTH_FLAG.replace_all(&clean, "[REDACTED]");
-    let clean = JSON_HEADER.replace_all(&clean, "${1}\"[REDACTED]\"");
-    let clean = HEADER.replace_all(&clean, "${1}[REDACTED]");
-    let clean = ASSIGNMENT.replace_all(&clean, "${1}[REDACTED]");
+    static RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/=_-]{32,}").unwrap());
+    let clean = CONTROLS.replace_all(text, "").into_owned();
+    let hide = |text: String, rule: &Regex| rule.replace_all(&text, "${1}[REDACTED]").into_owned();
+    let clean = PRIVATE.iter().fold(clean, hide);
+    // Commit hashes and long names use one letter case or no digit, so they stay.
+    let kinds = [
+        u8::is_ascii_digit,
+        u8::is_ascii_uppercase,
+        u8::is_ascii_lowercase,
+    ];
+    let mixed = |s: &str| s.len() >= 32 && kinds.iter().all(|k| s.as_bytes().iter().any(k));
+    RUN.replace_all(&clean, |run: &Captures| {
+        if run[0].split(['/', '_', '-']).any(mixed) {
+            "[REDACTED]".to_owned()
+        } else {
+            run[0].to_owned()
+        }
+    })
+    .into_owned()
+}
+
+fn redact_tail(text: &str) -> String {
+    let clean = redact(text);
     let start = clean.ceil_char_boundary(clean.len().saturating_sub(LOG_TAIL_BYTES));
     let tail = if start > 0 {
         clean[start..]
@@ -583,4 +600,108 @@ fn redact_tail_masks_multi_value_headers_and_keeps_ordinary_text() {
     let tail = read_tail(&mut big, false).unwrap();
     assert!(!tail.contains("clipped-secret-xyz"), "{tail}");
     assert!(tail.contains("safe trailing line"), "{tail}");
+}
+
+// Q stands only in the fake private values, so any Q in the output is a leak.
+#[cfg(test)]
+const FAKE: &[&str] = &[
+    "api key: QQ",
+    "https://user:QQ@example.invalid",
+    "https://QQ7@example.invalid/1",
+    "redis://:QQ@example.invalid/0",
+    "db://user:QQ/QQ@example.invalid/db",
+    "cut at https://user:QQ",
+    "cut at https://user:7QQ",
+    "op://QQ/QQ",
+    "-----BEGIN PRIVATE KEY-----\nQQ",
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----\nQQ\n-----END PGP PRIVATE KEY BLOCK-----",
+    "QQ7\nQQ/Q+==\n-----END PRIVATE KEY-----",
+    "ghp_QQ",
+    "log\\nghp_QQ",
+    "gh\u{200b}p_QQ",
+    "sk-QQ",
+    "AKIAQQ7",
+    "eyJabc.QQ",
+    "eyJabc.QQ.QQ.QQ.QQ",
+    "Cookie: a=QQ; session=QQ",
+    "curl -H 'Cookie: a=QQ; session=QQ'",
+    "set-cookie: a=QQ; Path=/",
+    "Authorization: Basic QQ QQ",
+    "curl -H 'Authorization: Basic QQ' x",
+    "Authorization: Digest username=\"a\", response=\"QQ\"",
+    "{\"authorization\":\"Basic QQ\",\"outputTokens\":99}",
+    "{\"authorization\":\"Basic QQ QQ",
+    "{\\\"password\\\":\\\"QQ one QQ\\\"}",
+    "\"accessToken\": \"QQ\"",
+    "Bearer QQ",
+    "api_key: \"QQ\\\"QQ\" and private_key=QQ",
+    "--user \"alice:QQ QQ\"",
+    "--password QQ",
+    "--api-key QQ",
+    "db --token='QQ a QQ'",
+    "password: \"QQ cut QQ",
+    "password:\nQQ",
+    "password QQ7",
+    "the token is QQ7",
+    "passphrase: QQ horse QQ",
+    "credentials = QQ",
+    "clientSecret: QQ",
+    "secret_key: QQ",
+    "SECRET_KEY = QQ",
+    "GITHUB_TOKEN=QQ",
+    "DB_PASSWORD=QQ",
+    "AWS_SECRET_ACCESS_KEY=QQ/QQ",
+    "STRIPE_KEY=sk_live_QQ",
+    "MYAPP_PASS=QQ",
+    "QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7/QQ+",
+    "password: |\n  QQ\n  QQ",
+    "'password' => 'QQ QQ'",
+    "let token: &'static str = \"QQ QQ\";",
+    "password: str = \"QQ\"",
+    "if password != \"QQ\"",
+    "**password:** QQ",
+    "**password**: QQ",
+    "`password`: `QQ QQ`",
+    "curl -H 'Authorization: ApiKey QQ7' x",
+    "signing key is QQ7",
+    "the password was: QQ7",
+    "https://example.invalid/f?X-Amz-Signature=QQ&a=1",
+    "https://example.invalid/f?a=1&code=QQ",
+    "https://hooks.slack.com/services/T0/B0/QQ",
+    "https://example.invalid/api/webhooks/1/QQ",
+    "https://example.invalid/bot12:QQ/send",
+    "0e7df8981234567890abcdef1234567890abcdef/QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7QaQ7",
+    "curl -H 'Authorization: Bearer QQ' x",
+    "credentials: {\"password\": \"QQ QQ\"}",
+    "db_password:\n  password: 'QQ QQ'",
+    "--token password: \"QQ QQ\"",
+    "secret: a token='QQ QQ'",
+    "password: ``QQ QQ``",
+    "Authorization: Bearer\nCookie: a=QQ; session=QQ",
+];
+
+#[test]
+fn redact_masks_every_fake_value_in_both_outputs_and_at_the_cut() {
+    let mut leaks = Vec::new();
+    for fake in FAKE {
+        let report = json!({"reason": fake, "findings": [{"title": fake}]});
+        let shown = serde_json::from_value::<super::evidence::Evidence>(report).unwrap();
+        if json!(shown).to_string().contains('Q') {
+            leaks.push(format!("review output: {fake}"));
+        }
+        // Move the cut over every byte of the value.
+        let cut = (0..fake.len() + 16).any(|n| {
+            let tail = ".".repeat(LOG_TAIL_BYTES.saturating_sub(n));
+            redact_tail(&format!("{fake} {tail}")).contains('Q')
+        });
+        if cut || redact_tail(fake).contains('Q') {
+            leaks.push(format!("failure log: {fake}"));
+        }
+    }
+    assert!(
+        leaks.is_empty(),
+        "{} leaks\n{}",
+        leaks.len(),
+        leaks.join("\n")
+    );
 }
