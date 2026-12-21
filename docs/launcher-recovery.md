@@ -10,6 +10,10 @@ Save a nonempty handoff in the workspace. `--abandon --handoff <absolute-notes>`
 
 Run `slop worker status --json` on the host. Each matched workspace shows its pinned SHA-256 in `release`. A missing or ambiguous match cannot identify a build. Compare it with `readlink ~/.local/share/slop/current`. A normal restart keeps the pin. To switch, repeat the launch command with `--redispatch --upgrade --preflight`, check the proposed `release`, then repeat without `--preflight`. Use the original kickoff source and native arguments. The restart updates the primary and companions together, including pinned hooks. It preserves frozen permissions and notes. If startup fails after the switch, check the saved digest before retrying. To revert, select the previous binary and restart with the same upgrade option.
 
+## Re-pin the worker profile
+
+An ordinary `--redispatch` keeps the workspace's pinned tool, model, effort, support, end reviewer and gate. On the operator's explicit order, add `--repin` with `--redispatch` to re-resolve and replace that pin from current `spine.toml` and launch flags while keeping the workspace, branch, notes, Run and claim. Run `--redispatch --repin --preflight` first to inspect the old and new values without stopping the worker. An invalid profile, unavailable tool, permission-mode mismatch or missing required gate refuses before anything changes. Re-pinning updates `spine.lock.toml` and `state.json` across the primary and companions while holding `spine.guard`, records the old and new values in `state.json` `repins` (shown by `slop spine explain`), and invalidates receipts bound to the old digest. When the workspace pins an older release than current, pass `--upgrade` with `--repin`. Automatic recovery paths never add `--repin`.
+
 A redispatch reuses the saved inbox. Only an explicit `run_not_found` allows creation of a replacement.
 
 Orca creation failures print a code, `timeout`, `unreadable_reply` or `execution_failed`. Only `selector_not_found` permits retries within 60 seconds, including call timeouts. Every failure then polls for a possibly created terminal.

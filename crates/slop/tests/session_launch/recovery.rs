@@ -438,3 +438,572 @@ fn managed_pending_recovery_keeps_owner_pin_and_one_terminal() {
         );
     }
 }
+
+#[test]
+fn repin_changes_tool_profile_and_gate() {
+    let name = "slopmeister-repin";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let second = t.target("companion");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&[
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--repository",
+        path(&second),
+        "--",
+        "--no-alt-screen",
+    ]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let companion = ws.join(".slopmeister-repos/companion");
+    let note = ws.join(format!("{name}-NOTES.md"));
+    put(&note, "keep these notes across tool switch\n");
+    put(ws.join("work.txt"), "branch work\n");
+    t.git(ws, &["add", "work.txt"]);
+    t.git(ws, &["commit", "-qm", "work"]);
+    let head = t.git(ws, &["rev-parse", "HEAD"]);
+    let old_digest = read(t.config(ws).join("state.json"))["spine_digest"].clone();
+
+    // Update host spine.toml to add a custom gate for slopmeister.
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+
+    // Preflight with --repin previews old and new without mutating state or stopping live worker.
+    let pre = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--preflight",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(pre["ok"], true, "{pre}");
+    assert_eq!(pre["result"]["repin"]["changed"], true);
+    assert_eq!(pre["result"]["repin"]["old"]["worker"]["tool"], "codex");
+    assert_eq!(pre["result"]["repin"]["new"]["worker"]["tool"], "claude");
+    assert_eq!(pre["result"]["repin"]["new"]["worker"]["effort"], "max");
+    assert_eq!(pre["result"]["repin"]["new"]["support"]["tool"], "codex");
+    assert_eq!(
+        pre["result"]["repin"]["new"]["end_reviewer"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        pre["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["spine_digest"],
+        old_digest
+    );
+    assert!(t.state.join("live").exists());
+
+    // Actual --redispatch --repin switches to Claude with new model, effort, support, end_reviewer and gate.
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let repinned = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(repinned["ok"], true, "{repinned}");
+    assert_eq!(repinned["result"]["tool"], "claude");
+    assert_eq!(
+        repinned["result"]["repin"]["old"]["worker"]["tool"],
+        "codex"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["worker"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["worker"]["effort"],
+        "max"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["support"]["tool"],
+        "codex"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["end_reviewer"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+
+    // Branch, notes, state.json, companion state, and slop spine explain reflect the re-pin.
+    assert_eq!(t.git(ws, &["branch", "--show-current"]), name);
+    assert_eq!(t.git(ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(text(&note), "keep these notes across tool switch\n");
+
+    let primary_state = read(t.config(ws).join("state.json"));
+    let new_digest = primary_state["spine_digest"].clone();
+    assert_ne!(new_digest, old_digest);
+    assert_eq!(primary_state["tool"], "claude");
+    assert!(primary_state.get("worker").is_none());
+    assert_eq!(primary_state["native"], json!([]));
+    assert_eq!(primary_state["repins"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        primary_state["repins"][0]["old"]["spine_digest"],
+        old_digest
+    );
+    assert_eq!(
+        primary_state["repins"][0]["new"]["spine_digest"],
+        new_digest
+    );
+
+    let comp_state = read(t.config(&companion).join("state.json"));
+    assert_eq!(comp_state["spine_digest"], new_digest);
+    assert_eq!(comp_state["tool"], "claude");
+    assert_eq!(comp_state["native"], json!([]));
+    assert!(comp_state.get("worker").is_none());
+    assert_eq!(comp_state["repins"].as_array().unwrap().len(), 1);
+
+    for member in [ws, &companion] {
+        t.ok(
+            &t.home,
+            &["workspace", "check", "--verify-only", path(member)],
+        );
+    }
+
+    let explained = t.ok(ws, &["spine", "explain"]);
+    assert_eq!(explained["roles"]["worker"]["tool"], "claude");
+    assert_eq!(explained["roles"]["worker"]["effort"], "max");
+    assert_eq!(explained["roles"]["support"]["tool"], "codex");
+    assert_eq!(explained["roles"]["end_reviewer"]["tool"], "claude");
+    assert_eq!(explained["gate"]["command"], json!(["/usr/bin/true"]));
+    assert_eq!(explained["repins"].as_array().unwrap().len(), 1);
+
+    // A later plain --redispatch (without --repin) keeps the newly pinned Claude profile.
+    let plain = t.launch(&["--redispatch"]);
+    assert_eq!(plain["ok"], true, "{plain}");
+    assert_eq!(plain["result"]["tool"], "claude");
+    assert!(plain["result"].get("repin").is_none());
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["repins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A no-op --repin does not append a duplicate history entry.
+    let noop = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(noop["ok"], true, "{noop}");
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["repins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn repin_refuses_without_flag_and_invalid_profile() {
+    let name = "slopmeister-refuse";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+
+    // Flag help explicitly states that --repin is operator-ordered.
+    let help = t
+        .cmd(&t.home, SLOP)
+        .args(["launch", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success(), "{help:?}");
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help_text.contains("--repin") && help_text.contains("Operator-ordered"),
+        "{help_text}"
+    );
+
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let note = ws.join(format!("{name}-NOTES.md"));
+    put(&note, "untouched notes\n");
+    let state_path = t.config(ws).join("state.json");
+    let lock_path = t.config(ws).join("spine.lock.toml");
+    let initial_state = text(&state_path);
+    let initial_lock = text(&lock_path);
+
+    // Without --repin, every profile or worker change is refused before anything changes.
+    for (args, expected) in [
+        (
+            &["--redispatch", "--tool", "claude"][..],
+            "pinned worker mismatch",
+        ),
+        (
+            &["--redispatch", "--model", "gpt-6.2-astra"][..],
+            "pinned worker mismatch",
+        ),
+        (
+            &["--redispatch", "--profile", "default"][..],
+            "cannot change the pinned spine profile",
+        ),
+        (
+            &["--redispatch", "--set", "support.tool=claude"][..],
+            "cannot change the pinned spine profile",
+        ),
+        (
+            &["--redispatch", "--kind", "routine"][..],
+            "redispatch only supports --tier default <reason>",
+        ),
+        (
+            &["--redispatch", "--tier", "light", "small"][..],
+            "redispatch only supports --tier default <reason>",
+        ),
+        (
+            &["--redispatch", "--", "-c", "model_reasoning_effort=\"low\""][..],
+            "pinned worker mismatch",
+        ),
+    ] {
+        let reply = t.launch(args);
+        assert!(
+            reply["ok"] == false
+                && reply["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains(expected)),
+            "{args:?} => {reply}"
+        );
+    }
+
+    // With --repin, invalid new profiles/tools/gates are refused before anything changes.
+    for (args, expected) in [
+        (
+            &["--redispatch", "--repin", "--profile", "nonexistent"][..],
+            "unknown profile",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "security=bogus"][..],
+            "invalid security level",
+        ),
+        (
+            &[
+                "--redispatch",
+                "--repin",
+                "--set",
+                "end_reviewer.effort=low",
+            ][..],
+            "strong model",
+        ),
+        (
+            &[
+                "--redispatch",
+                "--repin",
+                "--tool",
+                "codex",
+                "--set",
+                "worker.tool=claude",
+            ][..],
+            "profile and client disagree",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "stability=high"][..],
+            "Missing mutation gate",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "support.tool=bogus"][..],
+            "unavailable",
+        ),
+    ] {
+        let reply = t.launch(args);
+        assert!(
+            reply["ok"] == false
+                && reply["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains(expected)),
+            "{args:?} => {reply}"
+        );
+    }
+
+    // OpenCode refuses malformed model names and missing provider references before anything changes.
+    executable(t.tools.join("opencode"), "#!/bin/sh\nexit 0\n");
+    let bad_oc_model = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "no-provider-slash",
+    ]);
+    assert!(
+        bad_oc_model["ok"] == false
+            && bad_oc_model["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("OpenCode needs provider/model")),
+        "{bad_oc_model}"
+    );
+    let oc_cfg = t.home.join(".config/opencode/opencode.json");
+    put(&oc_cfg, r#"{"apiKey":"{env:MISSING_OPENCODE_KEY}"}"#);
+    let missing_oc_ref = t.launch(&["--redispatch", "--repin", "--tool", "opencode"]);
+    assert!(
+        missing_oc_ref["ok"] == false
+            && missing_oc_ref["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("missing or unsafe OpenCode reference file")),
+        "{missing_oc_ref}"
+    );
+    fs::remove_file(&oc_cfg).unwrap();
+
+    // Paused target tool in models.toml refuses before anything changes.
+    let models = t.home.join(".config/slopmeister/models.toml");
+    put(
+        &models,
+        "[pause.claude]\nreason='quota'\nuntil=2099-01-01T00:00:00Z\n",
+    );
+    let paused = t.launch(&["--redispatch", "--repin", "--tool", "claude"]);
+    assert!(
+        paused["ok"] == false
+            && paused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("claude is paused")),
+        "{paused}"
+    );
+    fs::remove_file(&models).unwrap();
+
+    // Foreign agy config refuses before anything changes.
+    executable(t.tools.join("agy"), "#!/bin/sh\nexit 0\n");
+    put(ws.join("GEMINI.md"), "foreign\n");
+    let foreign = t.launch(&["--redispatch", "--repin", "--tool", "agy"]);
+    assert!(
+        foreign["ok"] == false
+            && foreign["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("foreign agy")),
+        "{foreign}"
+    );
+    fs::remove_file(ws.join("GEMINI.md")).unwrap();
+
+    // Release mismatch refuses --repin without --upgrade, and succeeds with --upgrade.
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next_release = release(
+        &t.home,
+        b"#!/bin/sh\n# next-for-repin\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let mismatch = t.launch(&["--redispatch", "--repin", "--tool", "claude"]);
+    assert!(
+        mismatch["ok"] == false
+            && mismatch["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("--repin requires --upgrade")),
+        "{mismatch}"
+    );
+
+    // Every refusal left live worker, state.json, spine.lock.toml, and notes completely untouched.
+    assert!(t.state.join("live").exists());
+    assert_eq!(text(&state_path), initial_state);
+    assert_eq!(text(&lock_path), initial_lock);
+    assert_eq!(text(&note), "untouched notes\n");
+
+    // Weekly and proof role limits refuse disallowed tool/re-pin changes.
+    let mut weekly_state = read(&state_path);
+    weekly_state["weekly_update"] = json!(true);
+    put(&state_path, weekly_state.to_string());
+    let weekly_refused = t.launch(&["--redispatch", "--repin", "--upgrade", "--tool", "codex"]);
+    assert!(
+        weekly_refused["ok"] == false
+            && weekly_refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("weekly roles require Claude")),
+        "{weekly_refused}"
+    );
+
+    let mut proof_state = read(&state_path);
+    proof_state["weekly_update"] = json!(false);
+    proof_state["run"] = json!("proof");
+    put(&state_path, proof_state.to_string());
+    let proof_refused = t.launch(&["--redispatch", "--repin", "--upgrade", "--tool", "claude"]);
+    assert!(
+        proof_refused["ok"] == false
+            && proof_refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("cannot re-pin proof or dispatcher session")),
+        "{proof_refused}"
+    );
+
+    // Restore original state and verify --repin --upgrade succeeds across release bump.
+    put(&state_path, &initial_state);
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let upgraded = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--upgrade",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
+    assert_eq!(read(&state_path)["release"], next_release);
+    assert_eq!(read(&state_path)["tool"], "claude");
+}
+
+#[test]
+fn repin_picks_up_gate_set_later() {
+    let name = "nogate-worker";
+    let mut t = World::new(name);
+    t.ws = t.repo.join(".worktrees").join(name);
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let config = t.home.join(".config/slop");
+    put(
+        config.join("overlay/plots/nogate/plot.toml"),
+        PLOT.replace("shipping = \"allow\"", "shipping = \"deny\""),
+    );
+    for file in Path::new(ROOT)
+        .join("assets/plots/slopmeister")
+        .read_dir()
+        .unwrap()
+    {
+        let file = file.unwrap();
+        if file.file_name() != "plot.toml" {
+            put(
+                config.join("overlay/plots/nogate").join(file.file_name()),
+                text(file.path()),
+            );
+        }
+    }
+
+    let launch = |args: &[&str]| {
+        t.reply(
+            &t.home,
+            &[
+                &[
+                    "launch",
+                    path(&t.repo),
+                    "nogate",
+                    name,
+                    "--confirm-timeout",
+                    "3",
+                ][..],
+                args,
+            ]
+            .concat(),
+        )
+    };
+
+    // Launch without a gate configured for `nogate`.
+    let first = launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(first["ok"], true, "{first}");
+    let ws = &t.ws;
+    assert!(t.ok(ws, &["spine", "explain"])["gate"].is_null());
+
+    // Add a gate for `nogate` in host spine.toml later.
+    put(
+        config.join("spine.toml"),
+        "[plot.nogate.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+
+    // Plain --redispatch keeps the original gate-less pin.
+    let plain = launch(&["--redispatch"]);
+    assert_eq!(plain["ok"], true, "{plain}");
+    assert!(t.ok(ws, &["spine", "explain"])["gate"].is_null());
+
+    // --redispatch --repin picks up the gate set later and records old -> new.
+    let repinned = launch(&["--redispatch", "--repin"]);
+    assert_eq!(repinned["ok"], true, "{repinned}");
+    assert!(repinned["result"]["repin"]["old"]["gate"].is_null());
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+    let explained = t.ok(ws, &["spine", "explain"]);
+    assert_eq!(explained["gate"]["command"], json!(["/usr/bin/true"]));
+    assert_eq!(explained["repins"].as_array().unwrap().len(), 1);
+    assert!(explained["repins"][0]["old"]["gate"].is_null());
+    assert_eq!(
+        explained["repins"][0]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+
+    // The newly picked-up gate actually runs via `slop spine gate`.
+    t.ok(ws, &["candidate", "freeze"]);
+    t.ok(ws, &["spine", "gate"]);
+
+    // Also prove a shipping-allowed workspace pinned without a gate refuses plain redispatch
+    // and picks up the configured gate with --repin.
+    let ship_name = "slopmeister-nogate";
+    let mut s = World::new(ship_name);
+    s.env.insert("TEST_TOOL", "codex".into());
+    s.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let created = s.launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(created["ok"], true, "{created}");
+    let dir = s.config(&s.ws);
+    let lock_path = dir.join("spine.lock.toml");
+    let state_path = dir.join("state.json");
+    let mut locked: toml::Table = toml::from_str(&text(&lock_path)).unwrap();
+    locked.remove("gate");
+    let stripped = toml::to_string(&locked).unwrap();
+    put(&lock_path, &stripped);
+    let mut st = read(&state_path);
+    st["spine_digest"] = json!(sha256(&stripped));
+    put(&state_path, st.to_string());
+
+    let plain_ship = s.launch(&["--redispatch"]);
+    assert!(
+        plain_ship["ok"] == false
+            && plain_ship["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Missing standard gate")),
+        "{plain_ship}"
+    );
+    put(
+        s.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+    let repin_ship = s.launch(&["--redispatch", "--repin"]);
+    assert_eq!(repin_ship["ok"], true, "{repin_ship}");
+    assert!(repin_ship["result"]["repin"]["old"]["gate"].is_null());
+    assert_eq!(
+        repin_ship["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+}

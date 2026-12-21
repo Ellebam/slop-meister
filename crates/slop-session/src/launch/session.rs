@@ -48,6 +48,7 @@ pub(super) fn run(
         None
     };
     let mut pin = Pin::select(None)?;
+    let current_release = pin.release.clone();
     if probe.is_some_and(|digest| digest != &pin.release) {
         return Err("installed candidate changed".into());
     }
@@ -132,12 +133,34 @@ pub(super) fn run(
         None
     };
     let mut restored = super::recovery::restore(o, prior.as_ref())?;
+    if o.has("repin") {
+        let saved = prior.as_ref().ok_or("cannot re-pin without a workspace")?;
+        if saved.get("release").is_none() {
+            return Err("cannot re-pin a legacy workspace".into());
+        }
+        if !o.has("upgrade") && pin.release != current_release {
+            return Err(
+                "--repin requires --upgrade when workspace release differs from current".into(),
+            );
+        }
+        if matches!(saved["run"].as_str(), Some("proof" | "dispatcher"))
+            || saved["proof_owner"].is_object()
+        {
+            return Err("cannot re-pin proof or dispatcher session".into());
+        }
+        if (saved["weekly_update"] == true || saved["weekly_housekeeping"] == true)
+            && restored.tool() != "claude"
+        {
+            return Err("weekly roles require Claude".into());
+        }
+    }
     if launching && o.has("redispatch") {
         overrides = Some(super::models::load(&home, restored.tool())?);
     }
     let light_allowed = target.get("light_tier").and_then(|v| v.as_str()) == Some("on");
-    let (settings, record) =
+    let (settings, record, repin) =
         settings(&mut restored, &ws, prior.as_ref(), light_allowed, overrides)?;
+    let record = record || (restored.has("repin") && super::tier::exists(&home, &restored.name));
     let o = &restored;
     let mut plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
     if !o.has("push-branch")
@@ -271,6 +294,10 @@ pub(super) fn run(
                     .ok_or("cannot upgrade a legacy workspace")?;
                 continue;
             }
+            if field == "tool" && o.has("repin") {
+                saved[field] = state[field].take();
+                continue;
+            }
             if !saved[field].is_null() && saved[field] != state[field] {
                 return Err(format!("saved {field} mismatch"));
             }
@@ -329,9 +356,11 @@ pub(super) fn run(
             false,
         )?;
     if o.has("preflight") {
-        return Ok(
-            json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]}),
-        );
+        let mut reply = json!({"preflight":true,"readiness_ms":readiness.ms(),"gate":gate,"workspace":ws,"release":pin.release,"worker":settings.roles["worker"]});
+        if let Some(ref info) = repin {
+            reply["repin"] = json!({"old":info.old,"new":info.new,"changed":info.changed});
+        }
+        return Ok(reply);
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
     {
@@ -374,6 +403,7 @@ pub(super) fn run(
         plot: &plot,
     };
     let mut previous = None;
+    let mut repin_record = None;
     if o.has("redispatch") {
         let upgrade = o.has("upgrade") && state["release"] != pin.release.as_str();
         if upgrade && o.tool() == "codex" {
@@ -397,6 +427,11 @@ pub(super) fn run(
             workspace::reload(&ws, &state, &delivery)?;
             state["files"] = workspace::verify(&ws)?["files"].take();
             state["release"] = json!(pin.release);
+        }
+        if let Some(ref info) = repin {
+            repin_record = Some(super::recovery::apply_repin(
+                &ws, &mut state, &settings, info,
+            )?);
         }
     }
     let allocation = if o.slot && !reuse {
@@ -533,6 +568,9 @@ pub(super) fn run(
                 .as_str()
                 .ok_or("missing worker session")?,
         )?;
+    }
+    if let Some(rec) = repin_record {
+        result["repin"] = rec;
     }
     result["readiness_ms"] = json!(readiness.ms());
     Ok(result)

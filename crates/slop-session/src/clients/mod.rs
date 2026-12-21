@@ -224,6 +224,24 @@ pub(crate) fn validate(
     for path in repo.into_iter().chain(ws.exists().then_some(ws)) {
         foreign(tool, path)?;
     }
+    if let Some(members) = s["repositories"].as_array() {
+        for row in members.iter().skip(1) {
+            let member = Path::new(row["worktree"].as_str().ok_or("invalid member")?);
+            foreign(tool, member)?;
+            if tool == "agy"
+                && member.join("AGENTS.md").is_file()
+                && crate::workspace::read(&member.join("AGENTS.md"))?.len() > 36_000
+            {
+                return Err("agreement exceeds agy instruction limit".into());
+            }
+        }
+    }
+    if tool == "agy"
+        && ws.join("AGENTS.md").is_file()
+        && crate::workspace::read(&ws.join("AGENTS.md"))?.len() > 36_000
+    {
+        return Err("agreement exceeds agy instruction limit".into());
+    }
     let source = crate::workspace::payload::rules(dist)?;
     if tool == "agy" {
         policy::check_agy(&source, home)?;

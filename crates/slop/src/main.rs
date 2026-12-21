@@ -83,7 +83,13 @@ fn add(
         } else {
             ArgAction::Append
         };
-        command = command.arg(Arg::new(flag).long(flag).action(action).num_args(arity));
+        let mut arg = Arg::new(flag).long(flag).action(action).num_args(arity);
+        if (name == "launch" || slot) && flag == "repin" {
+            arg = arg.help(
+                "Operator-ordered re-pin of the workspace tool, model, effort, support, end reviewer and gate on --redispatch",
+            );
+        }
+        command = command.arg(arg);
     }
     *node = command;
 }
