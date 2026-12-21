@@ -6,7 +6,7 @@ description: "Retry initial failed CI jobs once on task branch or exact own merg
 
 For suspected transient failures run `slop ci rerun --run <run-id>` with numeric ID. Use saved configuration, identity, remote and existing authenticated gh, glab or az with azure-devops. Stop on missing client or access. No install or authentication changes without order.
 
-Refuse another repository or task branch. Retry initial failures once only. No dispatch, cancel, settings change or repeat of refused or uncertain writes. Report run link, requested and actual jobs and results. After 90 seconds use printed read-only status then repeat only with `--status`. Treat repeat failures as real. Read leading FAIL, annotations and summary before logs.
+Refuse another repository or task branch. Retry initial failures once only. On GitHub this includes a job dropped from the queue before it started. A build that a newer push stopped is refused, so check the newer build. No dispatch, cancel, settings change or repeat of refused or uncertain writes. Report run link, requested and actual jobs and results. After 90 seconds use printed read-only status then repeat only with `--status`. Treat repeat failures as real. Read leading FAIL, annotations and summary before logs.
 
 ## Flaky tests
 
