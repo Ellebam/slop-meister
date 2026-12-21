@@ -1096,6 +1096,12 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
         }))
     );
 
+    // Linux counters: brackets and spaces in the name, a reused PID and a short line.
+    let stat = "402 (a) b (c) S 401 402 402 0 -1 4194304 9 0 0 0 12 3 0 0 20 0 1 0 5";
+    assert_eq!(command::parse_stat_cpu_ms(stat, 401), Some(150));
+    assert_eq!(command::parse_stat_cpu_ms(stat, 400), None);
+    assert_eq!(command::parse_stat_cpu_ms("402 (a) S 401", 401), None);
+
     // 4. Concurrent unrelated commands: oldest subtree pairs its own name with its own age, while cpuMs sums both trees.
     let concurrent_table = command::parse_table(
         "\
@@ -1476,6 +1482,80 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
     let rec = p_leg.record(&w);
     assert_eq!(rec["stall"].as_array().unwrap().len(), 19);
     assert!(rec["cmdCpu"].is_object());
+}
+
+#[test]
+fn command_progress_outlives_the_command_and_counts_in_small_steps() {
+    let w = member();
+    let row = |state: &str, minute: u64, cpu: Option<u64>| {
+        let command = cpu.map(|ms| {
+            json!({"name": "test", "ageSeconds": minute * 60, "cpuMs": ms, "cpuPids": {"7": ms}})
+        });
+        json!({"activityRead": true, "state": state, "wait": null, "waiting": false,
+            "responseAt": MINUTE, "runningCommand": command})
+    };
+    // 1. Wake in one gap, a 14 minute test, then a check in the next gap: no board question.
+    let mut p = Progress::default();
+    assert_eq!(
+        p.stall(&w, &row("working", 0, None), 16 * MINUTE),
+        Some("nudge")
+    );
+    p.sent("nudge", 16 * MINUTE);
+    for age in (0..14).step_by(2) {
+        let r = row("working", age, Some(1_000 * age));
+        assert_eq!(p.stall(&w, &r, (18 + age) * MINUTE), None);
+        p = roundtrip(&p, &w);
+    }
+    let gap = row("working", 0, None);
+    assert_eq!(p.stall(&w, &gap, 32 * MINUTE), None);
+    // The worker stopped after its last command progress at minute 30.
+    assert_eq!(p.stall(&w, &gap, 45 * MINUTE - 1), None);
+    assert_eq!(p.stall(&w, &gap, 45 * MINUTE), Some("escalate"));
+
+    // 2. A build watch at 15 ms per sample stays quiet, also with a value a remote host made up.
+    let mut p = Progress::default();
+    for minute in (2..90).step_by(2) {
+        let r = row("working", minute, Some(160 + minute * 15 / 2));
+        assert_eq!(p.stall(&w, &r, minute * MINUTE), None, "minute {minute}");
+        p = roundtrip(&p, &w);
+    }
+    let mut r = row("working", 90, Some(u64::MAX));
+    r["runningCommand"]["cpuPids"] = json!({"7": u64::MAX, "8": u64::MAX});
+    assert_eq!(p.stall(&w, &r, 90 * MINUTE), None);
+
+    // 3. After the turn ended, a server that uses 300 ms in 20 minutes does not hide the worker.
+    let mut p = Progress::default();
+    assert_eq!(p.stall(&w, &row("done", 0, Some(100)), 2 * MINUTE), None);
+    assert_eq!(p.stall(&w, &row("done", 19, Some(385)), 21 * MINUTE), None);
+    assert_eq!(
+        p.stall(&w, &row("done", 20, Some(400)), 22 * MINUTE),
+        Some("nudge")
+    );
+    // Seen first at 25 minutes, the same server cannot have made progress in that time.
+    let mut p = Progress::default();
+    assert_eq!(
+        p.stall(&w, &row("done", 25, Some(400)), 25 * MINUTE),
+        Some("nudge")
+    );
+}
+
+#[test]
+fn notes_lines_are_read_anywhere_up_to_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("demo");
+    std::fs::create_dir(&ws).unwrap();
+    let lines = "- Waiting on: review\nContext recovery owner: bot:Demo\n";
+    for (size, found) in [(0, true), (28 << 10, true), (1 << 20, false)] {
+        let text = "- history line\n".repeat(size / 15 + usize::from(size > 0)) + lines;
+        std::fs::write(ws.join("demo-NOTES.md"), text).unwrap();
+        let head = activity::head(&ws).unwrap();
+        assert_eq!(
+            activity::owner(&head),
+            found.then_some("bot:Demo"),
+            "{size}"
+        );
+        assert_eq!(!activity::values(&head, "Waiting on:").is_empty(), found);
+    }
 }
 
 #[test]

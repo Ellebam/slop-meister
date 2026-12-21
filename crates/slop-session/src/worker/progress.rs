@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 const STALL: u64 = 15 * MINUTE;
 const COMMAND_LIMIT: u64 = 20 * MINUTE;
+// A build watch uses about 150 ms of CPU in 20 minutes, an idle dev server about 20 ms.
+const CPU_STEP: u64 = 50;
+// After the turn ended a small background server must not hide a stopped worker.
+const CPU_STEP_ENDED: u64 = 1000;
 const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
 const DAY: u64 = 1440 * MINUTE;
@@ -424,7 +428,13 @@ impl Progress {
         if self.notices >= 2 {
             return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
         }
-        let cmd_active = match (
+        // Command progress counts as worker progress, also after the command ended.
+        let step = if state == "working" {
+            CPU_STEP
+        } else {
+            CPU_STEP_ENDED
+        };
+        let paused_until = match (
             r["runningCommand"]["ageSeconds"].as_u64(),
             r["runningCommand"]["cpuMs"].as_u64(),
         ) {
@@ -440,33 +450,39 @@ impl Progress {
                     }
                 }
                 let next = CmdCpu { total: cpu, pids };
-                match self.cmd_cpu.as_ref() {
+                let progressed = match self.cmd_cpu.as_ref() {
                     None => {
                         if self.cmd_pause == 0 {
                             self.cmd_pause =
-                                if cpu == 0 && secs.saturating_mul(1000) >= COMMAND_LIMIT {
+                                if cpu < step && secs.saturating_mul(1000) >= COMMAND_LIMIT {
                                     t.saturating_sub(COMMAND_LIMIT)
                                 } else {
                                     t
                                 };
                         }
+                        true
                     }
                     Some(prev) => {
-                        let grew = if !next.pids.is_empty() && !prev.pids.is_empty() {
-                            next.pids.iter().any(|(pid, &c)| match prev.pids.get(pid) {
-                                Some(&old) => c > old,
-                                None => c > 0,
+                        let used = if !next.pids.is_empty() && !prev.pids.is_empty() {
+                            next.pids.iter().fold(0u64, |sum, (pid, &c)| {
+                                let old = prev.pids.get(pid).copied().unwrap_or(0);
+                                sum.saturating_add(c.saturating_sub(old))
                             })
                         } else {
-                            next.total > prev.total
+                            next.total.saturating_sub(prev.total)
                         };
+                        let grew = used >= step;
                         if grew {
                             self.cmd_pause = t;
                         }
+                        grew || next.total < prev.total && next.pids.is_empty()
                     }
+                };
+                // Keep the old baseline so slow progress adds up across samples.
+                if progressed {
+                    self.cmd_cpu = Some(next);
                 }
-                self.cmd_cpu = Some(next);
-                t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+                self.cmd_pause.saturating_add(COMMAND_LIMIT)
             }
             (Some(secs), None) => {
                 // Mixed-version remote host without cpuMs: keep bounded wall-clock fallback.
@@ -474,16 +490,12 @@ impl Progress {
                     if self.cmd_pause == 0 {
                         self.cmd_pause = t;
                     }
-                    t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+                    self.cmd_pause.saturating_add(COMMAND_LIMIT)
                 } else {
-                    false
+                    0
                 }
             }
-            (None, _) => {
-                self.cmd_pause = 0;
-                self.cmd_cpu = None;
-                false
-            }
+            (None, _) => self.cmd_pause.saturating_add(STALL),
         };
         let start = if self.latest == 0 {
             w.since
@@ -506,7 +518,7 @@ impl Progress {
                 "nudge",
             )
         };
-        if deadline > t || cmd_active {
+        if deadline.max(paused_until) > t {
             return None;
         }
         Some(action)

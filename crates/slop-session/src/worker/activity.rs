@@ -24,6 +24,7 @@ static OWNER: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 const MAX_FILES: usize = 50000;
+const MAX_NOTES: usize = 1 << 20;
 fn own(m: &fs::Metadata) -> bool {
     m.uid() == rustix::process::getuid().as_raw()
 }
@@ -40,8 +41,8 @@ pub(crate) fn head(ws: &Path) -> Option<String> {
         return None;
     }
     let mut bytes = vec![];
-    f.take(8193).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > 8192 {
+    f.take(MAX_NOTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > MAX_NOTES {
         bytes.truncate(bytes.iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1))
     }
     Some(String::from_utf8_lossy(&bytes).into_owned())

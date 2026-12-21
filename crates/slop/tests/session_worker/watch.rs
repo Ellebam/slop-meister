@@ -286,7 +286,7 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     write_file(
         &ps_state,
         format!(
-            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  999001 {pid} S 10:00 00:00:01 /bin/bash\n  999002 999001 S 10:00 00:00:30 cargo\n"
+            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  9990011 {pid} S 10:00 00:00:01 /bin/bash\n  9990012 9990011 S 10:00 00:00:30 cargo\n"
         ),
         0o600,
     );
@@ -305,7 +305,7 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     write_file(
         &ps_state,
         format!(
-            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  999001 {pid} S 25:00 00:00:02 /bin/bash\n  999002 999001 S 25:00 00:05:00 cargo\n"
+            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  9990011 {pid} S 25:00 00:00:02 /bin/bash\n  9990012 9990011 S 25:00 00:05:00 cargo\n"
         ),
         0o600,
     );
@@ -322,7 +322,7 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     write_file(
         &ps_state,
         format!(
-            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  999001 {pid} S 25:00 00:00:00 /bin/bash\n  999002 999001 S 25:00 00:00:00 sleep\n"
+            "  {pid} 1 Sl 01:00:00 00:01:00 agy\n  9990011 {pid} S 25:00 00:00:00 /bin/bash\n  9990012 9990011 S 25:00 00:00:00 sleep\n"
         ),
         0o600,
     );
