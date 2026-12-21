@@ -178,6 +178,25 @@ fn write_launch_record(
     file
 }
 
+/// Writes the record after each probe, so only a retry can see it.
+fn late_record(
+    home: &std::path::Path,
+    ws: &std::path::Path,
+    record: &serde_json::Value,
+) -> impl FnMut() -> origin::Probe {
+    move || {
+        let seen = origin::probe_at(home, Some(ws.as_os_str()), None, None, None);
+        write_launch_record(home, "slop/launch", ws, record);
+        seen
+    }
+}
+
+/// Cancels on the second check, so a result without a retry is the only other outcome.
+fn cancel_retry() -> impl Fn() -> bool {
+    let checked = std::cell::Cell::new(false);
+    move || checked.replace(true)
+}
+
 #[test]
 fn origin_wait_accepts_delayed_confirmation_and_confirmed_has_no_delay() {
     let (_dir, home, ws) = launch_fixture("demo-worker");
@@ -190,40 +209,28 @@ fn origin_wait_accepts_delayed_confirmation_and_confirmed_has_no_delay() {
         "session_id": "00000000-0000-4000-8000-000000000001"
     });
     // Missing native and legacy directories wait, then succeed when confirmed record appears.
-    let home_bg = home.clone();
-    let ws_bg = ws.clone();
-    let rec_bg = record.clone();
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(80));
-        write_launch_record(&home_bg, "slop/launch", &ws_bg, &rec_bg);
-    });
-    let id = origin::read_wait(
-        &home,
-        Some(ws.as_os_str()),
-        None,
-        Duration::from_secs(2),
+    let id = origin::wait_with(
+        late_record(&home, &ws, &record),
+        Duration::MAX,
         Duration::from_millis(20),
         || false,
     )
     .unwrap();
-    writer.join().unwrap();
     assert_eq!(id.workspace, ws);
     assert_eq!(id.task, "demo-worker");
     assert_eq!(id.tool, "claude");
 
-    // An already-confirmed record returns immediately with zero wait.
-    let start = Instant::now();
+    // An already-confirmed record returns without a retry.
     let second = origin::read_wait(
         &home,
         Some(ws.as_os_str()),
         None,
         Duration::from_secs(2),
-        Duration::from_millis(500),
-        || false,
+        Duration::from_millis(20),
+        cancel_retry(),
     )
     .unwrap();
     assert_eq!(second, id);
-    assert!(start.elapsed() < Duration::from_millis(100));
 }
 
 #[test]
@@ -246,22 +253,13 @@ fn origin_wait_native_record_wins_over_legacy_pending_during_wait() {
         "tool": "claude",
         "session_id": "00000000-0000-4000-8000-000000000002"
     });
-    let home_bg = home.clone();
-    let ws_bg = ws.clone();
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(60));
-        write_launch_record(&home_bg, "slop/launch", &ws_bg, &confirmed);
-    });
-    let id = origin::read_wait(
-        &home,
-        Some(ws.as_os_str()),
-        None,
-        Duration::from_secs(2),
+    let id = origin::wait_with(
+        late_record(&home, &ws, &confirmed),
+        Duration::MAX,
         Duration::from_millis(20),
         || false,
     )
     .unwrap();
-    writer.join().unwrap();
     assert_eq!(id.task, "demo-legacy");
 }
 
@@ -271,6 +269,7 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
 
     // 1. Missing record waits bounded time and reports "no record".
     let wait = Duration::from_millis(120);
+    let checks = std::cell::Cell::new(0);
     let start = Instant::now();
     let err = origin::read_wait(
         &home,
@@ -278,15 +277,12 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         None,
         wait,
         Duration::from_millis(20),
-        || false,
+        // The limit allows about 7 checks. Cancel instead of hanging without it.
+        || checks.replace(checks.get() + 1) > 100,
     )
     .unwrap_err();
-    let elapsed = start.elapsed();
     assert!(err.contains("no record"), "{err}");
-    assert!(
-        elapsed >= wait && elapsed < Duration::from_secs(1),
-        "{elapsed:?}"
-    );
+    assert!(start.elapsed() >= wait);
 
     // 2. Pending record never confirmed waits bounded time and reports "record not confirmed".
     let pending = json!({
@@ -309,8 +305,7 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
     .unwrap_err();
     assert!(err.contains("record not confirmed"), "{err}");
 
-    // 3. Cancellation stops the wait immediately.
-    let start = Instant::now();
+    // 3. Cancellation stops the wait.
     let err = origin::read_wait(
         &home,
         Some(ws.as_os_str()),
@@ -321,7 +316,6 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
     )
     .unwrap_err();
     assert_eq!(err, "cancelled");
-    assert!(start.elapsed() < Duration::from_millis(100));
 
     // 4. Record for another workspace fails immediately without waiting.
     let other = home.join("other-worker");
@@ -335,18 +329,16 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         "session_id": "00000000-0000-4000-8000-000000000001"
     });
     write_launch_record(&home, "slop/launch", &ws, &foreign);
-    let start = Instant::now();
     let err = origin::read_wait(
         &home,
         Some(ws.as_os_str()),
         None,
         Duration::from_secs(5),
         Duration::from_millis(20),
-        || false,
+        cancel_retry(),
     )
     .unwrap_err();
     assert!(err.contains("record for another workspace"), "{err}");
-    assert!(start.elapsed() < Duration::from_millis(100));
 
     // 5. CODEX_THREAD_ID mismatch fails immediately with invalid/another-session message.
     let codex_ok = json!({
@@ -358,21 +350,19 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         "session_id": "00000000-0000-4000-8000-000000000001"
     });
     write_launch_record(&home, "slop/launch", &ws, &codex_ok);
-    let start = Instant::now();
     let err = origin::read_wait(
         &home,
         Some(ws.as_os_str()),
         Some(std::ffi::OsStr::new("00000000-0000-4000-8000-000000000099")),
         Duration::from_secs(5),
         Duration::from_millis(20),
-        || false,
+        cancel_retry(),
     )
     .unwrap_err();
     assert!(
         err.contains("record invalid or for another session"),
         "{err}"
     );
-    assert!(start.elapsed() < Duration::from_millis(100));
 
     // 6. Unknown launch state is rejected immediately (never treated as pending).
     let unknown_state = json!({
@@ -384,21 +374,19 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         "session_id": "00000000-0000-4000-8000-000000000001"
     });
     write_launch_record(&home, "slop/launch", &ws, &unknown_state);
-    let start = Instant::now();
     let err = origin::read_wait(
         &home,
         Some(ws.as_os_str()),
         None,
         Duration::from_secs(5),
         Duration::from_millis(20),
-        || false,
+        cancel_retry(),
     )
     .unwrap_err();
     assert!(
         err.contains("record invalid or for another session"),
         "{err}"
     );
-    assert!(start.elapsed() < Duration::from_millis(100));
 
     // 7. Mismatched client tool or Claude session ID is rejected immediately.
     write_launch_record(&home, "slop/launch", &ws, &codex_ok);
@@ -406,52 +394,41 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         (Some("claude"), None),
         (Some("codex"), Some("00000000-0000-4000-8000-000000000099")),
     ] {
-        let start = Instant::now();
         let err = origin::read_wait_for(
             &home,
             Some(ws.as_os_str()),
             None,
             expect,
             (Duration::from_secs(5), Duration::from_millis(20)),
-            || false,
+            cancel_retry(),
         )
         .unwrap_err();
         assert!(
             err.contains("record invalid or for another session"),
             "{err}"
         );
-        assert!(start.elapsed() < Duration::from_millis(100));
     }
 
     // 8. Confirmation arriving after the wait deadline is not accepted.
-    let home_bg = home.clone();
-    let ws_bg = ws.clone();
     write_launch_record(&home, "slop/launch", &ws, &pending);
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(70));
-        write_launch_record(&home_bg, "slop/launch", &ws_bg, &codex_ok);
-    });
-    let err = origin::read_wait(
-        &home,
-        Some(ws.as_os_str()),
-        None,
+    let err = origin::wait_with(
+        late_record(&home, &ws, &codex_ok),
         Duration::from_millis(40),
         Duration::from_millis(60),
         || false,
     )
     .unwrap_err();
-    writer.join().unwrap();
     assert!(err.contains("record not confirmed"), "{err}");
 
     // 9. A probe that starts before the deadline and returns Ready after it is rejected.
-    let mut calls = 0u8;
+    let wait = Duration::from_millis(500);
+    let mut first = true;
     let err = origin::wait_with(
         || {
-            calls += 1;
-            if calls == 1 {
+            if std::mem::take(&mut first) {
                 origin::Probe::Wait(origin::NOT_CONFIRMED)
             } else {
-                std::thread::sleep(Duration::from_millis(60));
+                std::thread::sleep(wait);
                 origin::Probe::Ready(
                     serde_json::from_value(json!({
                         "version": 1,
@@ -465,13 +442,12 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
                 )
             }
         },
-        Duration::from_millis(40),
-        Duration::from_millis(5),
+        wait,
+        Duration::ZERO,
         || false,
     )
     .unwrap_err();
     assert!(err.contains("record not confirmed"), "{err}");
-    assert_eq!(calls, 2);
 }
 
 #[test]
