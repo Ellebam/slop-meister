@@ -83,13 +83,14 @@ fn codex(stderr: impl Read, selection: &Choice) -> ParseResult<()> {
     Err(ParseError::new(MISSING, "missing_telemetry"))
 }
 
-fn fenced_blocks(text: &str) -> std::result::Result<Vec<String>, &'static str> {
+fn fenced_blocks(text: &str) -> std::result::Result<(Vec<String>, String), &'static str> {
     let mut blocks = Vec::new();
-    let mut current: Option<Option<String>> = None;
+    let mut outside = String::new();
+    let mut current: Option<(&str, Option<String>)> = None;
     for line in text.lines() {
         let trimmed = line.trim();
-        if let Some(slot) = current.as_mut() {
-            if trimmed == "```" {
+        if let Some((marker, slot)) = current.as_mut() {
+            if trimmed == *marker {
                 if let Some(buf) = slot.take() {
                     blocks.push(buf);
                 }
@@ -100,16 +101,28 @@ fn fenced_blocks(text: &str) -> std::result::Result<Vec<String>, &'static str> {
                 }
                 buf.push_str(line);
             }
-        } else if let Some(info) = trimmed.strip_prefix("```") {
+        } else if let Some((marker, info)) = trimmed
+            .strip_prefix("```")
+            .map(|info| ("```", info))
+            .or_else(|| trimmed.strip_prefix("~~~").map(|info| ("~~~", info)))
+        {
             let info = info.trim();
             let keep = info.is_empty() || info.eq_ignore_ascii_case("json");
-            current = Some(keep.then(String::new));
+            current = Some((marker, keep.then(String::new)));
+        } else {
+            outside.push_str(line);
+            outside.push('\n');
         }
     }
-    if matches!(current, Some(Some(_))) {
+    if matches!(current, Some((_, Some(_)))) {
         return Err("malformed_json");
     }
-    Ok(blocks)
+    Ok((blocks, outside))
+}
+
+fn looks_like_json_object_start(slice: &str) -> bool {
+    let rest = slice.strip_prefix('{').unwrap_or("").trim_start();
+    rest.starts_with('"') || rest.starts_with('}')
 }
 
 fn single_json_object(text: &str) -> std::result::Result<Option<Value>, &'static str> {
@@ -121,13 +134,17 @@ fn single_json_object(text: &str) -> std::result::Result<Option<Value>, &'static
             i += 1;
             continue;
         }
-        let mut iter = serde_json::Deserializer::from_str(&text[i..]).into_iter::<Value>();
+        let slice = &text[i..];
+        let mut iter = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
         match iter.next() {
             Some(Ok(value @ Value::Object(_))) => {
                 if found.replace(value).is_some() {
                     return Err("ambiguous_json");
                 }
                 i += iter.byte_offset().max(1);
+            }
+            Some(Err(err)) if err.is_eof() || looks_like_json_object_start(slice) => {
+                return Err("malformed_json");
             }
             _ => i += 1,
         }
@@ -138,7 +155,11 @@ fn single_json_object(text: &str) -> std::result::Result<Option<Value>, &'static
 fn classify_unparsed(text: &str) -> &'static str {
     if text.trim().is_empty() {
         "empty_result"
-    } else if text.contains('{') || text.contains('[') || text.contains("```") {
+    } else if text.contains('{')
+        || text.contains('[')
+        || text.contains("```")
+        || text.contains("~~~")
+    {
         "malformed_json"
     } else {
         "non_json_verdict"
@@ -157,7 +178,7 @@ fn verdict(payload: &str) -> ParseResult<Value> {
     if let Ok(value) = serde_json::from_str::<Value>(text) {
         return Ok(value);
     }
-    let blocks = fenced_blocks(text).map_err(|cause| {
+    let (blocks, outside) = fenced_blocks(text).map_err(|cause| {
         ParseError::with_response("invalid reviewer result", cause, payload.into())
     })?;
     if blocks.len() > 1 {
@@ -168,11 +189,28 @@ fn verdict(payload: &str) -> ParseResult<Value> {
         ));
     }
     if let [block] = blocks.as_slice() {
+        match single_json_object(&outside) {
+            Ok(Some(_)) | Err("ambiguous_json") => {
+                return Err(ParseError::with_response(
+                    "invalid reviewer result",
+                    "ambiguous_json",
+                    payload.into(),
+                ));
+            }
+            Err(cause) => {
+                return Err(ParseError::with_response(
+                    "invalid reviewer result",
+                    cause,
+                    payload.into(),
+                ));
+            }
+            Ok(None) => {}
+        }
         return serde_json::from_str(block.trim()).map_err(|_| {
             ParseError::with_response("invalid reviewer result", "malformed_json", payload.into())
         });
     }
-    match single_json_object(text) {
+    match single_json_object(&outside) {
         Ok(Some(value)) => Ok(value),
         Ok(None) => Err(ParseError::with_response(
             "invalid reviewer result",
@@ -500,6 +538,7 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
     };
     for wrapped in [
         "Ran checks:\n```sh\ncargo test\n```\nVerdict:\n```JSON\n{\"passed\":true,\"score\":9}\n```\nDone.",
+        "Summary:\n~~~json\n{\"passed\":true,\"score\":8}\n~~~",
         "Checked fn f() { x(); } and verdict is {\"passed\":true,\"reason\":\"ok {brace}\"} thanks.",
     ] {
         assert!(run(wrapped).unwrap().passed, "{wrapped}");
@@ -511,6 +550,10 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
             "non_json_verdict",
         ),
         ("{\"passed\":true", "malformed_json"),
+        (
+            "{\"passed\":false,\"nested\":{\"passed\":true},\"reason\":\"cut",
+            "malformed_json",
+        ),
         ("```json\n{\"passed\":true}", "malformed_json"),
         ("[1, 2, 3]", "non_object_verdict"),
         (
@@ -519,6 +562,10 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
         ),
         (
             "```\nnotes\n```\n```json\n{\"passed\":true}\n```",
+            "ambiguous_json",
+        ),
+        (
+            "Raw {\"passed\":false} and\n```json\n{\"passed\":true}\n```",
             "ambiguous_json",
         ),
         (

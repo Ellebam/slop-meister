@@ -228,14 +228,14 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         Ok(outcome) => outcome,
         Err(failure) => return Err(record_failure(s, mode, &selected, *failure)),
     };
-    let post_failure = |message: String| {
+    let post_failure = |cause: &'static str, message: String| {
         record_failure(
             s,
             mode,
             &selected,
             runner::RunFailure {
                 message,
-                cause: "subject_changed",
+                cause,
                 spawned: true,
                 duration: outcome.duration,
                 exit_code: Some(0),
@@ -245,13 +245,17 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             },
         )
     };
-    group.verify().map_err(post_failure)?;
-    if before != status().map_err(post_failure)?
-        || s.bindings(mode).map_err(post_failure)? != members
-        || subject(s, mode).map_err(post_failure)? != id
-        || s.git(&["rev-parse", "HEAD"]).map_err(post_failure)? != original
+    let verify_err = |message: String| post_failure("post_verify_error", message);
+    group.verify().map_err(&verify_err)?;
+    if before != status().map_err(&verify_err)?
+        || s.bindings(mode).map_err(&verify_err)? != members
+        || subject(s, mode).map_err(&verify_err)? != id
+        || s.git(&["rev-parse", "HEAD"]).map_err(&verify_err)? != original
     {
-        return Err(post_failure("review subject changed".into()));
+        return Err(post_failure(
+            "subject_changed",
+            "review subject changed".into(),
+        ));
     }
     let observed = outcome.observation;
     crate::stage::mark_duration(

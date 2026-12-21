@@ -78,8 +78,9 @@ pub(super) fn redact_tail(text: &str) -> String {
         .unwrap()
     });
     static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bbearer\s+\S+").unwrap());
-    static AUTH_FLAG: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"--(?:user|auth)(?:=|\s)\S+").unwrap());
+    static AUTH_FLAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"--(?:user|auth)(?:=|\s)(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#).unwrap()
+    });
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?i)(\b(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\b["']?\s*[:=]\s*)[^\n\r]*"#,
@@ -89,8 +90,8 @@ pub(super) fn redact_tail(text: &str) -> String {
     static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r#"(?i)(\b(?:password|passwd|passphrase|secret|credential|api[\s_-]?key|"#,
-            r#"(?:access|auth|signing)[\s_-]*key|token)\b["']?\s*[:=]\s*)"#,
-            r#"(?:"[^"\n]*"|'[^'\n]*'|\S+)"#
+            r#"(?:access|auth|signing|private)[\s_-]*key|token)\b["']?\s*[:=]\s*)"#,
+            r#"(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#
         ))
         .unwrap()
     });
@@ -490,8 +491,8 @@ fn redact_tail_masks_multi_value_headers_and_keeps_ordinary_text() {
         "\x1b[31moutputTokens=42\x1b[0m https://example.invalid/run\n",
         "Cookie: a=1; session=secret-cookie-2\n",
         "Authorization: Basic dXNlcjpwYXNz extra\n",
-        "Bearer tok-123 and api_key: secret-key and ghp_secret999\n",
-        "https://alice:pw99@example.invalid/path op://vault/item/pw\n",
+        "Bearer tok-123 and api_key: \"secret\\\"part2\" and private_key=pk-888 and ghp_secret999\n",
+        "--user \"alice:space pass\" https://alice:pw99@example.invalid/path op://vault/item/pw\n",
         "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----\n"
     );
     let clean = redact_tail(input);
@@ -503,7 +504,9 @@ fn redact_tail_masks_multi_value_headers_and_keeps_ordinary_text() {
         "dXNlcjpwYXNz",
         "extra",
         "tok-123",
-        "secret-key",
+        "part2",
+        "pk-888",
+        "space pass",
         "ghp_secret999",
         "pw99",
         "vault/item",
