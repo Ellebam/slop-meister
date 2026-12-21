@@ -424,7 +424,10 @@ fn delivery(high: bool) {
     );
     assert_eq!(proof["proof_run"], "run_proof");
     let evidence = t.root.join("evidence");
-    put(&evidence, "Checked the frozen change");
+    put(
+        &evidence,
+        "### Scenario combined: Check both trees\nChecked the frozen change",
+    );
     let receipt = |t: &World, candidate: &str, verdict: &str, kind: &str, error: &str| {
         let args = [
             "spine",

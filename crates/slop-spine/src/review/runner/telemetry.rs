@@ -171,6 +171,26 @@ pub(super) fn parse(
             return Err(error.into());
         }
     }
+    // Validate before the bounded evidence projection drops non-text fields.
+    let scenarios = payload["scenarios"].as_array().into_iter().flatten();
+    let mut ids = std::collections::BTreeSet::new();
+    for id in scenarios.clone().filter_map(|row| row["id"].as_str()) {
+        let id = id.split_whitespace().collect::<Vec<_>>();
+        if id.is_empty() || !ids.insert(id) {
+            return Err("empty or duplicate scenario ID in review".into());
+        }
+    }
+    if std::iter::once(&payload)
+        .chain(scenarios)
+        .chain(payload["findings"].as_array().into_iter().flatten())
+        .any(|row| row.get("reason").is_some_and(|v| !v.is_string()))
+        || payload.get("reasons").is_some_and(|v| {
+            v.as_array()
+                .is_none_or(|rows| rows.iter().any(|r| !r.is_string()))
+        })
+    {
+        return Err("invalid review reason, expected text".into());
+    }
     let response: Observation =
         serde_json::from_value(payload).map_err(|_| "missing review verdict")?;
     if council && !matches!(response.score, Some(1..=10)) {
