@@ -1862,7 +1862,7 @@ fn workspace_remove_retry_recovers_absent_companion_reference() {
 }
 
 #[test]
-fn removed_release_during_launch_names_working_cleanup_and_recovers() {
+fn removed_release_during_launch_rolls_back_only_created_workspace() {
     let name = "slopmeister-removed-release";
     let mut t = World::new(name);
     t.env.insert("TEST_TOOL", "codex".into());
@@ -1878,9 +1878,9 @@ fn removed_release_during_launch_names_working_cleanup_and_recovers() {
         .to_owned();
     let old_dir = releases.join(&old_id);
 
-    // Install a second release, then wrap `git` so right after `worktree add` finishes (after
-    // `Pin::select` picked `old_id`, before `Pin::record`), `old_id` is removed and `current`
-    // moves to the replacement release.
+    // 1. Fresh worktree launch whose selected release disappears before `Pin::record`:
+    // launcher rolls back only the worktree and branch it created, prints no raw deletion
+    // commands, and repeating the exact launch succeeds on the replacement release.
     let next_id = release(
         &t.home,
         b"#!/bin/sh\n# replacement-release\nexec \"$TEST_SLOP\" \"$@\"\n",
@@ -1911,12 +1911,17 @@ fn removed_release_during_launch_names_working_cleanup_and_recovers() {
     let err = failed["error"].as_str().unwrap();
     assert!(
         err.contains("selected release was removed during launch")
-            && err.contains("no session started")
-            && err.contains("worktree remove --force")
-            && err.contains("branch -D"),
+            && err.contains("unused workspace was removed, repeat the launch")
+            && !err.contains("rm -rf")
+            && !err.contains("--force")
+            && !err.contains("branch -D"),
         "{err}"
     );
-    assert!(t.ws.is_dir(), "unused worktree exists on disk");
+    assert!(!t.ws.exists(), "created worktree should be rolled back");
+    assert!(
+        !t.git(&t.repo, &["branch", "--list", name]).contains(name),
+        "created branch should be rolled back"
+    );
     assert!(
         !t.state.join("live").exists(),
         "no terminal or session may start on a missing release"
@@ -1927,45 +1932,231 @@ fn removed_release_during_launch_names_working_cleanup_and_recovers() {
             || state_dir.join("launch-refs").read_dir().unwrap().count() == 0
     );
 
-    // Failing controls before running the named cleanup: repeat launch refuses `workspace exists`
-    // and `workspace remove` refuses because the pinned release is missing.
-    let repeat_before = t.launch(&["--tool", "codex"]);
-    assert_eq!(repeat_before["ok"], false, "{repeat_before}");
-    assert!(
-        repeat_before["error"]
-            .as_str()
-            .unwrap()
-            .contains("workspace exists"),
-        "{repeat_before}"
-    );
-    t.error(
-        &t.home,
-        &["workspace", "remove", path(&t.ws)],
-        "pinned workspace binary digest mismatch",
-    );
-
-    // Run the exact cleanup command printed in the error, then repeat the original launch.
-    let cleanup = err
-        .split("clean up with: ")
-        .nth(1)
-        .unwrap()
-        .split(", then repeat the launch")
-        .next()
-        .unwrap();
-    let status = Command::new("sh")
-        .env_clear()
-        .envs(&t.env)
-        .args(["-c", cleanup])
-        .status()
-        .unwrap();
-    assert!(status.success(), "cleanup command failed: {cleanup}");
-    assert!(!t.ws.exists());
-
     let recovered = t.launch(&["--tool", "codex"]);
     assert_eq!(recovered["ok"], true, "{recovered}");
     assert_eq!(read(t.config(&t.ws).join("state.json"))["release"], next_id);
     t.ok(
         &t.home,
         &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+
+    // 2. Worktree with a pre-existing branch and local commit:
+    // (a) fresh launch on an existing branch fails without deleting the branch;
+    // (b) reused worktree (`--redispatch`) hitting removed release at `Pin::record` keeps the
+    // worktree, branch, and local commit intact and prints no deletion command.
+    let pre_branch = "slopmeister-preexisting-branch";
+    t.git(&t.repo, &["checkout", "-b", pre_branch]);
+    put(t.repo.join("preexisting.txt"), "keep-me\n");
+    t.git(&t.repo, &["add", "preexisting.txt"]);
+    t.git(&t.repo, &["commit", "-m", "local commit"]);
+    let pre_commit = t.git(&t.repo, &["rev-parse", "HEAD"]);
+    t.git(&t.repo, &["checkout", "main"]);
+    let pre_fail = t.reply(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            pre_branch,
+            "--tool",
+            "codex",
+        ],
+    );
+    assert_eq!(pre_fail["ok"], false, "{pre_fail}");
+    assert_eq!(t.git(&t.repo, &["rev-parse", pre_branch]), pre_commit);
+
+    put(t.ws.join("local.txt"), "local-work\n");
+    t.git(&t.ws, &["add", "local.txt"]);
+    t.git(&t.ws, &["commit", "-m", "worker local commit"]);
+    let local_commit = t.git(&t.ws, &["rev-parse", "HEAD"]);
+    let arm_reuse_wt = t.root.join("arm-reuse-wt");
+    put(&arm_reuse_wt, "1");
+    executable(
+        t.tools.join("lsof"),
+        format!(
+            "#!/bin/sh\nif [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\nfi\nexit 0\n",
+            path(&arm_reuse_wt),
+            path(&arm_reuse_wt),
+            path(&releases.join(&next_id)),
+        ),
+    );
+    let wt_reuse_fail = t.launch(&["--tool", "codex", "--redispatch"]);
+    assert_eq!(wt_reuse_fail["ok"], false, "{wt_reuse_fail}");
+    let wt_err = wt_reuse_fail["error"].as_str().unwrap();
+    assert!(
+        wt_err.contains("selected release was removed during launch")
+            && wt_err.contains("existing workspace was kept unchanged")
+            && !wt_err.contains("rm -rf")
+            && !wt_err.contains("--force")
+            && !wt_err.contains("branch -D"),
+        "{wt_err}"
+    );
+    assert!(t.ws.is_dir(), "reused worktree must stay intact");
+    assert_eq!(t.git(&t.repo, &["rev-parse", name]), local_commit);
+
+    // 3. Folder session with a pre-existing file:
+    // (a) fresh `--directory` refuses `workspace exists` and keeps the file;
+    // (b) reused `--directory --redispatch --upgrade` whose target release vanishes mid-upgrade
+    // keeps the file and succeeds when repeated on a replacement release;
+    // (c) reused `--directory --redispatch` hitting `Pin::record` on a removed release keeps the
+    // folder and file unchanged and prints no `rm -rf`.
+    let dir_name = "slopmeister-dir-keep";
+    let mut d = World::new(dir_name);
+    d.env.insert("TEST_TOOL", "codex".into());
+    d.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let dir_ws = d.root.join("sessions").join(dir_name);
+    d.ws = dir_ws.clone();
+    d.env.insert("TEST_WS", path(&dir_ws).to_owned());
+    put(dir_ws.join("keep.txt"), "existing-user-file\n");
+    let dir_exists = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+        ],
+    );
+    assert_eq!(dir_exists["ok"], false, "{dir_exists}");
+    assert!(
+        dir_exists["error"]
+            .as_str()
+            .unwrap()
+            .contains("workspace exists"),
+        "{dir_exists}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
+    );
+    fs::remove_dir_all(&dir_ws).unwrap();
+
+    let dir_ok = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+        ],
+    );
+    assert_eq!(dir_ok["ok"], true, "{dir_ok}");
+    put(dir_ws.join("keep.txt"), "existing-user-file\n");
+
+    let d_releases = d.home.join(".local/share/slop/releases");
+    let d_current = d.home.join(".local/share/slop/current");
+    fs::remove_file(&d_current).unwrap();
+    let third_id = release(
+        &d.home,
+        b"#!/bin/sh\n# third-release\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let fourth_id = release(
+        &d.home,
+        b"#!/bin/sh\n# fourth-release\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let arm_upgrade = d.root.join("arm-upgrade-remove");
+    put(&arm_upgrade, "1");
+    executable(
+        d.tools.join("lsof"),
+        format!(
+            "#!/bin/sh\nif [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\n  ln -sfn \"releases/{}\" \"{}\"\nfi\nif test -f \"$PLOT_SESSION_STATE_DIR/live\"; then\n  printf 'p%s\\nc%s\\nn%s\\n' \"$TEST_PID\" \"${{TEST_TOOL:-codex}}\" \"$TEST_WS\"\nfi\nexit 0\n",
+            path(&arm_upgrade),
+            path(&arm_upgrade),
+            path(&d_releases.join(&third_id)),
+            fourth_id,
+            path(&d_current),
+        ),
+    );
+    let upgrade_fail = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+            "--redispatch",
+            "--upgrade",
+        ],
+    );
+    assert_eq!(upgrade_fail["ok"], false, "{upgrade_fail}");
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
+    );
+    let upgrade_repeat = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+            "--redispatch",
+            "--upgrade",
+        ],
+    );
+    assert_eq!(upgrade_repeat["ok"], true, "{upgrade_repeat}");
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
+    );
+    assert_eq!(
+        read(dir_ws.join(".slopmeister-config/state.json"))["release"],
+        fourth_id
+    );
+
+    let arm_reuse_dir = d.root.join("arm-reuse-dir");
+    put(&arm_reuse_dir, "1");
+    executable(
+        d.tools.join("lsof"),
+        format!(
+            "#!/bin/sh\nif [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\nfi\nexit 0\n",
+            path(&arm_reuse_dir),
+            path(&arm_reuse_dir),
+            path(&d_releases.join(&fourth_id)),
+        ),
+    );
+    let dir_reuse_fail = d.reply(
+        &d.home,
+        &[
+            "launch",
+            "slopmeister",
+            dir_name,
+            "--directory",
+            "--tool",
+            "codex",
+            "--confirm-timeout",
+            "3",
+            "--redispatch",
+        ],
+    );
+    assert_eq!(dir_reuse_fail["ok"], false, "{dir_reuse_fail}");
+    let dir_err = dir_reuse_fail["error"].as_str().unwrap();
+    assert!(
+        dir_err.contains("selected release was removed during launch")
+            && dir_err.contains("existing workspace was kept unchanged")
+            && !dir_err.contains("rm -rf")
+            && !dir_err.contains("--force")
+            && !dir_err.contains("branch -D"),
+        "{dir_err}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir_ws.join("keep.txt")).unwrap(),
+        "existing-user-file\n"
     );
 }

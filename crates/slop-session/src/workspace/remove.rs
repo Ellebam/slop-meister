@@ -223,6 +223,40 @@ fn worktree_locked(root: &Path, ws: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn rollback_worktree(
+    repo: &Path,
+    ws: &Path,
+    branch: &str,
+    expected_id: (u64, u64),
+) -> Result<(), String> {
+    make_writable(ws, Some(expected_id))?;
+    git(
+        repo,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            ws.to_str().ok_or("invalid path")?,
+        ],
+    )?;
+    git(repo, &["branch", "-D", branch])?;
+    Ok(())
+}
+
+pub(crate) fn rollback_directory(ws: &Path, expected_id: (u64, u64)) -> Result<(), String> {
+    make_writable(ws, Some(expected_id))?;
+    let meta = ws.symlink_metadata().map_err(|_| "missing workspace")?;
+    if meta.file_type().is_symlink()
+        || !meta.is_dir()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || (meta.dev(), meta.ino()) != expected_id
+    {
+        return Err("workspace replaced".into());
+    }
+    fs::remove_dir_all(ws).map_err(|_| "failed to remove directory session")?;
+    Ok(())
+}
+
 pub(crate) fn remove(
     ws: &Path,
     force: bool,
