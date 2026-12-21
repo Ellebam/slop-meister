@@ -5,13 +5,14 @@ use super::transport::{self, Result};
 use crate::{approval::origin, op, tier};
 use regex::Regex;
 use serde_json::Value;
-use slop_core::api::{hex, release::Digest, state};
+use slop_core::api::{hex, paths::Paths, release::Digest, state};
 use std::{
     env,
     ffi::OsString,
     fs,
-    os::unix::fs::MetadataExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
+    process::Command,
     sync::LazyLock,
 };
 
@@ -21,14 +22,14 @@ static ORIGIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^https://[A-Za-z0-9.-]+(?::([0-9]+))?(?:/[A-Za-z0-9_-]+)*/?$").unwrap()
 });
 
-pub(super) const BAD: &str = "CONFIG_INVALID";
+pub(super) const BAD: &str = "CONFIG_INVALID: invalid service action configuration";
 pub(super) const INVALID: &str = "ARGUMENTS_NOT_SUPPORTED";
 pub(super) const FAILED: &str = "ACTION_FAILED";
 pub(super) fn field<'a>(data: &'a Value, k: &str) -> Result<&'a str> {
     data[k]
         .as_str()
         .filter(|v| !v.is_empty() && v.len() <= 2048 && !v.contains(char::is_control))
-        .ok_or(BAD)
+        .ok_or("CONFIG_INVALID: missing or invalid profile field")
 }
 pub(super) fn number(s: &str) -> bool {
     !s.is_empty() && s.len() <= 20 && !s.starts_with('0') && s.bytes().all(|c| c.is_ascii_digit())
@@ -38,7 +39,9 @@ pub(super) fn issue(s: &str) -> bool {
 }
 
 fn validate(data: &Value, action: &str) -> Result<()> {
-    let keys = data.as_object().ok_or(BAD)?;
+    let keys = data
+        .as_object()
+        .ok_or("CONFIG_INVALID: profile is not a JSON object")?;
     let asc = action == "asc-read";
     let cert = keys.contains_key("certificate_document");
     let mut required = vec![
@@ -73,68 +76,86 @@ fn validate(data: &Value, action: &str) -> Result<()> {
         || keys.len() != required.len()
         || keys.keys().any(|k| !required.contains(&k.as_str()))
     {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: profile keys do not match action schema");
     }
     for k in ["account_id", "vault_id"] {
         let id = field(data, k)?;
         if id.len() != 26 || !id.bytes().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(BAD);
+            return Err("CONFIG_INVALID: invalid account_id or vault_id");
         }
     }
     if !Path::new(field(data, "token_file")?).is_absolute() {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: token_file must be an absolute path");
     }
     for key in ["vault_name", "certificate_document"] {
         if let Some(s) = data[key].as_str()
             && (s.starts_with('-') || s.contains('/'))
         {
-            return Err(BAD);
+            return Err("CONFIG_INVALID: invalid vault_name or certificate_document");
         }
     }
     for key in required.iter().filter(|s| s.ends_with("_ref")) {
-        let r = field(data, key)?.strip_prefix("op://").ok_or(BAD)?;
+        let r = field(data, key)?
+            .strip_prefix("op://")
+            .ok_or("CONFIG_INVALID: invalid 1Password reference")?;
         let parts = r.split('/').collect::<Vec<_>>();
         if parts.len() != 3
             || parts.iter().any(|s| s.is_empty() || s.contains(['?', '#']))
             || (data["vault_name"] != parts[0] && data["vault_id"] != parts[0])
             || (*key == "password_ref" && data["certificate_document"] != parts[1])
         {
-            return Err(BAD);
+            return Err("CONFIG_INVALID: invalid 1Password reference");
         }
     }
     if asc {
-        return number(field(data, "app_id")?).then_some(()).ok_or(BAD);
+        return number(field(data, "app_id")?)
+            .then_some(())
+            .ok_or("CONFIG_INVALID: invalid app_id");
     }
     let addr = field(data, "origin")?;
-    let groups = ORIGIN.captures(addr).ok_or(BAD)?;
+    let groups = ORIGIN
+        .captures(addr)
+        .ok_or("CONFIG_INVALID: invalid origin URL")?;
     if groups
         .get(1)
         .is_some_and(|s| s.as_str().parse::<u16>().unwrap_or(0) == 0)
     {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: invalid origin URL");
     }
     transport::check_ca(data["server_ca"].as_str().map(Path::new), cert)
+        .map_err(|_| "CONFIG_INVALID: invalid server_ca")
 }
+
 fn state_file(ws: &Path) -> Result<PathBuf> {
     let dot = ws.join(".git");
     let root = match dot.symlink_metadata() {
         Ok(m) if m.is_dir() => dot.join("slopmeister-config"),
         Ok(m) if m.is_file() && m.len() < 4096 => {
-            let git = fs::read_to_string(dot).map_err(|_| BAD)?;
-            let dir = Path::new(git.trim_end().strip_prefix("gitdir: ").ok_or(BAD)?);
+            let git = fs::read_to_string(dot)
+                .map_err(|_| "CONFIG_INVALID: session .git pointer unreadable")?;
+            let dir = Path::new(
+                git.trim_end()
+                    .strip_prefix("gitdir: ")
+                    .ok_or("CONFIG_INVALID: session .git pointer invalid")?,
+            );
             if !dir.is_absolute() {
-                return Err(BAD);
+                return Err("CONFIG_INVALID: session gitdir is not absolute");
             }
             dir.join("slopmeister-config")
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => ws.join(".slopmeister-config"),
-        _ => return Err(BAD),
+        _ => return Err("CONFIG_INVALID: session state path is unsafe"),
     };
-    if root.canonicalize().map_err(|_| BAD)? != root {
-        return Err(BAD);
+    if root
+        .canonicalize()
+        .map_err(|_| "CONFIG_INVALID: session state directory missing")?
+        != root
+    {
+        return Err("CONFIG_INVALID: session state directory is not canonical");
     }
     Ok(root.join("state.json"))
 }
+
 fn enabled() -> Result<()> {
     if !op::enabled("service_actions") || !op::enabled("onepassword") {
         return Err("service_actions or onepassword is disabled");
@@ -142,12 +163,37 @@ fn enabled() -> Result<()> {
     Ok(())
 }
 
+fn pinned_release(expected: &str) -> Option<PathBuf> {
+    let digest = Digest::try_from(expected.to_owned()).ok()?;
+    let home = tier::home().ok()?;
+    let path = Paths::new(&home).ok()?.release(&digest);
+    let parent = path.parent()?;
+    let uid = rustix::process::getuid().as_raw();
+    let dir = parent.symlink_metadata().ok()?;
+    let meta = path.symlink_metadata().ok()?;
+    if path.canonicalize().ok().as_deref() != Some(path.as_path())
+        || !dir.is_dir()
+        || dir.uid() != uid
+        || dir.mode() & 0o7777 != 0o700
+        || !meta.is_file()
+        || meta.nlink() != 1
+        || meta.uid() != uid
+        || meta.mode() & 0o7777 != 0o755
+        || Digest::of(&path).ok().as_ref() != Some(&digest)
+    {
+        return None;
+    }
+    Some(path)
+}
+
 pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value, &'a [OsString])> {
     enabled()?;
     if env::var_os(origin::WORKSPACE).is_none()
         && let Some(bot) = op::bot::installed()?
     {
-        let plots = bot["actions"][action].as_object().ok_or(BAD)?;
+        let plots = bot["actions"][action]
+            .as_object()
+            .ok_or("CONFIG_INVALID: action not configured for bot")?;
         let (plot, args) = match argv {
             [flag, name, rest @ ..] if flag == "--plot" => (name.to_str().ok_or(INVALID)?, rest),
             [flag] if flag == "--plot" => return Err(INVALID),
@@ -157,62 +203,90 @@ pub(crate) fn load_read<'a>(action: &str, argv: &'a [OsString]) -> Result<(Value
         if args.iter().any(|a| a == "--plot") {
             return Err(INVALID);
         }
-        let data = plots.get(plot).ok_or(BAD)?;
+        let data = plots
+            .get(plot)
+            .ok_or("CONFIG_INVALID: unknown plot for bot action")?;
         if data["plot"] != plot {
-            return Err(BAD);
+            return Err("CONFIG_INVALID: bot profile plot mismatch");
         }
         validate(data, action)?;
         return Ok((data.clone(), args));
     }
-    Ok((worker(action)?, argv))
+    Ok((worker(action, true)?, argv))
 }
 
 pub(crate) fn load(action: &str) -> Result<Value> {
     enabled()?;
-    worker(action)
+    worker(action, false)
 }
 
-fn worker(action: &str) -> Result<Value> {
+fn worker(action: &str, reexec: bool) -> Result<Value> {
     let id = origin::identity()?;
     if !matches!(id.tool.as_str(), "codex" | "claude") {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: unsupported tool for worker action");
     }
-    let state: Value = state::load(&state_file(&id.workspace)?).map_err(|_| BAD)?;
-    let selected = state["service_actions"].as_array().ok_or(BAD)?;
-    if state["worktree"] != id.workspace.to_str().ok_or(BAD)?
+    let state: Value = state::load(&state_file(&id.workspace)?)
+        .map_err(|_| "CONFIG_INVALID: session state.json is missing or invalid")?;
+    let selected = state["service_actions"]
+        .as_array()
+        .ok_or("CONFIG_INVALID: session state missing service_actions")?;
+    if state["worktree"]
+        != id
+            .workspace
+            .to_str()
+            .ok_or("CONFIG_INVALID: non-UTF-8 workspace path")?
         || state["task"] != id.task
         || state["run"] != "worker"
-        || !selected.iter().any(|a| a == action)
     {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: session state does not match worker identity");
     }
-    let exe = env::current_exe().map_err(|_| BAD)?;
-    if state["release"] != Digest::of(&exe).map_err(|_| BAD)?.as_str() {
-        return Err(BAD);
+    if !selected.iter().any(|a| a == action) {
+        return Err("CONFIG_INVALID: action not enabled for this session");
+    }
+    let exe = env::current_exe().map_err(|_| "CONFIG_INVALID: cannot locate current binary")?;
+    let current = Digest::of(&exe).map_err(|_| "CONFIG_INVALID: cannot hash current binary")?;
+    if state["release"] != current.as_str() {
+        // Keep the session release pin: after `slop update`, PATH resolves to the new release,
+        // so transparently re-exec the verified binary recorded in state.json for read actions.
+        if reexec
+            && let Some(expected) = state["release"].as_str()
+            && let Some(pinned) = pinned_release(expected)
+        {
+            let _ = Command::new(&pinned).args(env::args_os().skip(1)).exec();
+        }
+        return Err("CONFIG_INVALID: launch release changed; relaunch with --redispatch --upgrade");
     }
     let name = format!(".{}/service-actions/{action}/config.json", id.tool);
     let path = id.workspace.join(&name);
-    let meta = path.symlink_metadata().map_err(|_| BAD)?;
-    if path.canonicalize().map_err(|_| BAD)? != path
+    let meta = path
+        .symlink_metadata()
+        .map_err(|_| "CONFIG_INVALID: worker action config.json is missing")?;
+    if path
+        .canonicalize()
+        .map_err(|_| "CONFIG_INVALID: worker action config.json is not canonical")?
+        != path
         || meta.nlink() != 1
         || meta.mode() & 0o7777 != 0o400
         || !meta.is_file()
         || meta.uid() != rustix::process::getuid().as_raw()
         || meta.len() > tier::LIMIT
     {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: worker action config.json has unsafe permissions or metadata");
     }
-    let bytes = fs::read(path).map_err(|_| BAD)?;
+    let bytes =
+        fs::read(path).map_err(|_| "CONFIG_INVALID: worker action config.json is unreadable")?;
     if state["files"][&name] != serde_json::json!([hash(&bytes), 0o400]) {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: worker action config.json digest mismatch");
     }
-    let data: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+    let data: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "CONFIG_INVALID: worker action config.json is invalid JSON")?;
     if data["plot"] != state["plot"] {
-        return Err(BAD);
+        return Err("CONFIG_INVALID: worker action plot mismatch");
     }
     validate(&data, action)?;
     Ok(data)
 }
+
 pub(super) fn hash(bytes: &[u8]) -> String {
     hex::sha256(bytes)
 }
@@ -223,16 +297,24 @@ fn profiles_are_closed_and_scoped() {
         "vault_id":"b".repeat(26),"vault_name":"Example","origin":"https://example.invalid/app",
         "expected_user":"reader","pat_ref":"op://Example/Item/field","token_file":"/example"});
     assert!(validate(&data, "jira-read").is_ok());
-    for (key, value) in [
-        ("origin", "http://example.invalid"),
-        ("origin", "https://example.invalid/../bad"),
-        ("pat_ref", "op://Other/Item/field"),
-        ("password_ref", "op://Example/Item/password"),
+    for (key, value, detail) in [
+        ("origin", "http://example.invalid", "origin"),
+        ("origin", "https://example.invalid/../bad", "origin"),
+        ("pat_ref", "op://Other/Item/field", "1Password reference"),
+        ("password_ref", "op://Example/Item/password", "schema"),
     ] {
         let mut bad = data.clone();
         bad[key] = value.into();
-        assert_eq!(validate(&bad, "jira-read"), Err(BAD));
+        let err = validate(&bad, "jira-read").unwrap_err();
+        assert!(
+            err.starts_with("CONFIG_INVALID:") && err.contains(detail),
+            "{err}"
+        );
     }
     data["action"] = "jira-write".into();
-    assert_eq!(validate(&data, "jira-read"), Err(BAD));
+    let err = validate(&data, "jira-read").unwrap_err();
+    assert!(
+        err.starts_with("CONFIG_INVALID:") && err.contains("schema"),
+        "{err}"
+    );
 }
