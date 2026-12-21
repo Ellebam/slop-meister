@@ -239,13 +239,51 @@ fn verify_entry(
     ws: &Path,
     dev: u64,
     ino: u64,
-) -> Result<(PathBuf, Option<Value>, String), String> {
+) -> Result<Option<(PathBuf, Option<Value>, String)>, String> {
     let dir = root.join("launch-refs");
+    let prefix = format!("{}.", hash(ws.as_os_str().as_encoded_bytes()));
+    if dir
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        if !root
+            .join("launch-index.json")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Err("incomplete launch index".into());
+        }
+        return Ok(None);
+    }
     private(&dir)?;
     let key = reference(ws, dev, ino);
     let path = dir.join(&key);
     let index = lookup(root)?;
-    let r: Value = state::load(&path).map_err(|_| "missing exact launch reference")?;
+    let r: Value = match state::load(&path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
+            let has_ref = fs::read_dir(&dir)
+                .map_err(|_| "unreadable launch references")?
+                .any(|entry| {
+                    entry.is_err()
+                        || entry.ok().is_some_and(|e| {
+                            e.file_name()
+                                .to_str()
+                                .is_none_or(|n| n.starts_with(&prefix))
+                        })
+                });
+            let has_index = index.as_ref().is_some_and(|v| {
+                v["refs"]
+                    .as_object()
+                    .is_some_and(|refs| refs.keys().any(|k| k.starts_with(&prefix)))
+            });
+            if has_ref || has_index {
+                return Err("missing exact launch reference".into());
+            }
+            return Ok(None);
+        }
+        Err(_) => return Err("missing exact launch reference".into()),
+    };
     let digest = Digest::try_from(
         index
             .as_ref()
@@ -257,7 +295,7 @@ fn verify_entry(
     if r != json!({"version":1,"workspace":ws,"dev":dev,"ino":ino,"release":digest}) {
         return Err("launch reference changed".into());
     }
-    Ok((path, index, key))
+    Ok(Some((path, index, key)))
 }
 
 pub(crate) fn check_removable(
@@ -334,7 +372,7 @@ fn release(root: &Path, ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
     {
         return Err("workspace reappeared, preserve release".into());
     }
-    let (path, index, key) = verify_entry(root, ws, dev, ino)?;
+    let entry = verify_entry(root, ws, dev, ino)?;
     let launch = root.join("launch");
     if launch
         .try_exists()
@@ -353,6 +391,9 @@ fn release(root: &Path, ws: &Path, dev: u64, ino: u64) -> Result<(), String> {
             }
         }
     }
+    let Some((path, index, key)) = entry else {
+        return Ok(());
+    };
     fs::remove_file(path).map_err(|_| "cannot remove launch reference")?;
     let Some(mut index) = index else {
         return Ok(());

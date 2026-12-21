@@ -53,10 +53,10 @@ pub(crate) struct Plan {
     pub companions: Vec<Member>,
 }
 pub(crate) struct Member {
-    repo: PathBuf,
+    pub(crate) repo: PathBuf,
     path: PathBuf,
     roots: Vec<String>,
-    push: String,
+    pub(crate) push: String,
 }
 impl Plan {
     pub(crate) fn branches(&self) -> BTreeSet<String> {
