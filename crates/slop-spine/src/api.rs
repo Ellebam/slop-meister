@@ -75,7 +75,13 @@ pub fn run(
 fn session_command(command: &[&str], args: &ArgMatches) -> crate::Result<Value> {
     use crate::{arg, candidate, lock::Session};
     let repo = Path::new(arg(args, "cwd").unwrap_or("."));
-    let s = Session::local(repo)?;
+    let s = Session::local(repo).map_err(|error| {
+        if command == ["spine", "explain"] {
+            format!("{error}. Run slop spine explain in a session worktree. Before launch, use slop spine resolve --plot <plot> --tool <tool> --json.")
+        } else {
+            error
+        }
+    })?;
     match command {
         ["spine", "explain"] => {
             let mut info = json!(s.settings);

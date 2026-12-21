@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn explain_outside_session_suggests_resolve() {
+    let t = World::new("slopmeister-preview");
+    for dir in [&t.home, &t.repo] {
+        let explain = t.error(dir, &["spine", "explain"], "slop spine resolve --plot");
+        let gate = t.reply(dir, &["spine", "gate"]);
+        assert_eq!(gate["ok"], false);
+        let reason = gate["error"].as_str().unwrap();
+        assert!(!reason.contains("slop spine resolve"));
+        assert!(explain["error"].as_str().unwrap().starts_with(reason));
+    }
+}
+
+#[test]
 fn gate_isolates_node() {
     let name = "slopmeister-node";
     let mut t = World::new(name);
