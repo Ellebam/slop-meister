@@ -29,6 +29,7 @@ pub fn child(repo: &Path, tool: &str) -> Result<Command> {
     Ok(cmd)
 }
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+// Applied per stream (stdout/stderr) to ship::git so large tracked trees pass while memory stays bounded.
 const GIT_OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
 
 fn subcommand(cmd: &Command) -> Option<String> {
@@ -71,7 +72,11 @@ fn output_with_limit(cmd: &mut Command, limit: usize) -> Result<String> {
     })?;
     if out.code != 0 {
         let program = crate::gate::sanitize(&cmd.get_program().to_string_lossy());
-        let suffix = if out.code == 124 { ", timed out" } else { "" };
+        let suffix = if out.code == 124 {
+            ", may have timed out"
+        } else {
+            ""
+        };
         return Err(format!(
             "{program} failed ({}{suffix}): {}",
             out.code,
@@ -79,7 +84,7 @@ fn output_with_limit(cmd: &mut Command, limit: usize) -> Result<String> {
         ));
     }
     Ok(String::from_utf8(out.stdout)
-        .map_err(|_| "invalid command output")?
+        .map_err(|_| format!("invalid command output from {}", describe(cmd)))?
         .trim_end_matches('\n')
         .to_string())
 }
@@ -281,7 +286,20 @@ mod tests {
         let err = output_with_limit(&mut timed_out, OUTPUT_LIMIT).unwrap_err();
         assert_eq!(
             err,
-            format!("sh failed (124, timed out): sh in {}", root.display())
+            format!(
+                "sh failed (124, may have timed out): sh in {}",
+                root.display()
+            )
+        );
+
+        let mut non_utf8 = Command::new("sh");
+        non_utf8
+            .current_dir(&root)
+            .args(["-c", "printf '\\377\\376'"]);
+        let err = output_with_limit(&mut non_utf8, OUTPUT_LIMIT).unwrap_err();
+        assert_eq!(
+            err,
+            format!("invalid command output from sh in {}", root.display())
         );
 
         let mut tainted = Command::new("/nonexistent-slop-tool");

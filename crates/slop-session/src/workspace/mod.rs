@@ -66,7 +66,7 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
         }
         return Err(format!("ps failed ({})", out.code));
     }
-    let text = String::from_utf8(out.stdout).map_err(|_| "invalid command output")?;
+    let text = String::from_utf8(out.stdout).map_err(|_| "invalid command output from ps")?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return if absent(pid) {
