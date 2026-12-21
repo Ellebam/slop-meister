@@ -604,6 +604,10 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "Make sure the app doesn't lose notes after a restart.",
         "Ensure that no notes are lost when the app restarts.",
         "Make notes survive app restarts so nothing is lost.",
+        "Nothing you write is lost when you quit and reopen the app.",
+        "Avoid storing notes only in memory so they survive restarts.",
+        "Stop losing notes on restart.",
+        "Notes written before a restart are kept.",
     ] {
         verify(&goal(valid), notes).unwrap();
     }

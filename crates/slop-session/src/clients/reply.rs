@@ -149,15 +149,16 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     if has(goal, r"(?m)^[ \t#*_-]*Goal\b") {
         return Err("duplicate Goal");
     }
-    // Judge the first action and its own qualifier. A later explanation
-    // ("so they don't persist") must not reverse a request to wipe notes.
+    // A reply may describe the current bug and name the notes later.
+    let notes = r"\bnotes?\b";
+    let about_notes = has(goal, notes) || lifecycle && has(goal, r"\bapp\b") && has(reply, notes);
     let action = Regex::new(concat!(
-        r"(?i)\b(?:(?P<loss>disappear|vanish|los[est]|gone|forget|forgot|wipe|eras|blank|empty|reset|clear|delet|discard)",
-        r"|persist|surviv|retain|keep|sav|stor|preserv|remember|reload|last beyond|outlive|durab|carry over)",
+        r"(?i)\b(?:(?P<loss>disappear|vanish|los[esit]|gone|forget|forgot|wipe|eras|blank|empty|reset|clear|delet|discard)",
+        r"|persist|surviv|retain|keep|kept|sav|stor|preserv|remember|reload|last beyond|outlive|durab|carry over)",
     ))
     .unwrap();
-    let notes = r"\bnotes?\b";
-    let valid = if let Some(found) = action.captures(goal) {
+    let mut actions = action.captures_iter(goal);
+    let valid = if let Some(found) = actions.next() {
         let before = goal[..found.get(0).unwrap().start()]
             .rsplit([',', ';', '.', '!', '?'])
             .next()
@@ -167,32 +168,26 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
             before,
             r"(\b(stop|prevent|avoid|never|no|nothing|not|without|instead of)|n['’]t)\b",
         );
-        if found.name("loss").is_none() {
-            !negated && has(goal, notes)
-        } else if negated {
-            has(goal, notes)
-        } else {
-            // A description of the current bug can name the notes later.
-            lifecycle
-                && !before.is_empty()
-                && !has(
+        if found.name("loss").is_some() {
+            // A later explanation cannot reverse a request to wipe notes.
+            let order = before.is_empty()
+                || has(
                     before,
                     r"\b(make|let|ensure|cause|should|must|want|please)\b",
-                )
-                && (has(goal, notes) || has(goal, r"\bapp\b") && has(reply, notes))
+                );
+            negated || lifecycle && !order
+        } else {
+            // Rejecting one storage method can still leave an explicit goal to persist.
+            !negated || actions.any(|next| next.name("loss").is_none())
         }
     } else {
-        has(goal, notes)
-            && (has(
+        lifecycle
+            || has(
                 goal,
                 r"\b((?:between|across) (runs|sessions|uses)|next (run|launch|session))",
-            ) || lifecycle
-                && has(
-                    goal,
-                    r"\b(stay|remain|available|still|again|back|there|intact|read\b|see\b|list\b|find\b)",
-                ))
+            )
     };
-    if !valid {
+    if !about_notes || !valid {
         return Err("missing note persistence goal");
     }
     let choice = sections[3];
