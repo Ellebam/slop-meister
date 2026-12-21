@@ -222,6 +222,37 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
 }
 
 #[test]
+fn claude_count_uses_the_start_folder() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "claude", SESSION);
+    let log = w
+        .home
+        .join(format!(".claude/projects/demo/{SESSION}.jsonl"));
+    let other = w.home.join("other");
+    let compact = json!({"type":"system","subtype":"compact_boundary"});
+    let mut inspect = w.slop(&["redispatch", "inspect", "--workspace"]);
+    inspect.arg(&ws);
+    for (start, moved, count, reason) in [
+        (&ws, &other, json!(3), Value::Null),
+        (&other, &ws, Value::Null, json!("other-folder")),
+    ] {
+        let rows = [
+            json!({"type":"mode","sessionId":SESSION}),
+            json!({"type":"user","cwd":start,"sessionId":SESSION,"message":{"content":"x"}}),
+            compact.clone(),
+            compact.clone(),
+            compact.clone(),
+            json!({"type":"assistant","cwd":moved,"sessionId":SESSION,"message":{"model":"sample","id":"sample","usage":{"input_tokens":42,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}),
+        ];
+        write_file(&log, rows.map(|r| format!("{r}\n")).concat(), 0o600);
+        let out = result(&mut inspect, 1);
+        assert_eq!((&out["compactions"], &out["reason"]), (&count, &reason));
+    }
+}
+
+#[test]
 fn agy_recovery_reads_committed_bindings_in_a_readable_store() {
     let w = World::new();
     let ws = w.home.join("demo");

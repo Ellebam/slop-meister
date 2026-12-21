@@ -103,8 +103,23 @@ printf '{"v":1,"ok":true,"exit_code":0,"result":{"worktree":"%s","verified":true
             ("uncertain", false, false, 1),
             ("attempt", true, true, 0),
             ("merged", false, true, 1),
+            ("dropped", false, true, 1),
+            ("dropped-again", false, false, 0),
+            ("stopped", false, false, 0),
         ] {
-            let data = json!({"sha":sha,"foreign":case=="foreign","uncertain":case=="uncertain","merged":case=="merged","attempt":if case=="attempt"{2}else{1}});
+            let recorded = case
+                .split('-')
+                .next()
+                .filter(|name| matches!(*name, "dropped" | "stopped"));
+            if recorded.is_some() && provider != "gh" {
+                continue;
+            }
+            let attempt = if matches!(case, "attempt" | "dropped-again") {
+                2
+            } else {
+                1
+            };
+            let data = json!({"recorded":recorded,"first":attempt,"sha":sha,"foreign":case=="foreign","uncertain":case=="uncertain","merged":case=="merged","attempt":attempt});
             fs::write(repo.join("run.json"), data.to_string()).unwrap();
             fs::write(repo.join("writes"), "").unwrap();
             let out = invoke(if status { &["--status"] } else { &[] });
@@ -131,14 +146,21 @@ printf '{"v":1,"ok":true,"exit_code":0,"result":{"worktree":"%s","verified":true
                 if status {
                     assert_eq!(rows[0]["complete"], true);
                 } else {
-                    assert_eq!(rows[1]["requested_jobs"], json!(["flaky"]));
-                    assert_eq!(rows[2]["jobs"][0]["name"], "flaky");
+                    let job = if recorded.is_some() {
+                        "install (macos-15, aarch64-apple-darwin)"
+                    } else {
+                        "flaky"
+                    };
+                    assert_eq!(rows[1]["requested_jobs"], json!([job]));
+                    assert_eq!(rows[2]["jobs"][0]["name"], job);
                 }
                 let flakes: Vec<_> = rows
                     .iter()
                     .filter_map(|row| row["flaky"].as_str())
                     .collect();
-                if provider == "gh" {
+                if recorded.is_some() {
+                    assert!(flakes.is_empty());
+                } else if provider == "gh" {
                     assert_eq!(flakes, ["tests/a::one[2]", "tests/a::two"]);
                 } else {
                     assert_eq!(flakes, ["flaky"]);

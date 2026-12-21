@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push stops the older build of its pull request. Main and tag builds never share a group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   CARGO_BUILD_JOBS: 4
   RUST_TEST_THREADS: 4

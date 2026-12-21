@@ -179,7 +179,7 @@ printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","
         for (tool, reply) in [
             (
                 "claude",
-                claude("claude-opus-5-5", json!({"passed":true,"score":8})),
+                claude("claude-opus-5-6", json!({"passed":true,"score":8})),
             ),
             (
                 "codex",

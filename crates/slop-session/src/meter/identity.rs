@@ -186,8 +186,11 @@ pub(crate) fn count_with(
     }
     let (r, d) =
         reader::measure(&matched.ok_or("unknown-session")?).map_err(|_| "unavailable-meter")?;
-    if d.cwd.as_deref() != Some(ws) || d.session.as_deref() != Some(session) || d.role.is_some() {
+    if d.session.as_deref() != Some(session) || d.role.is_some() {
         return Err("unknown-session");
+    }
+    if d.cwd.as_deref() != Some(ws) {
+        return Err("other-folder");
     }
     if r.batch.truncated
         || d.model.is_none()
