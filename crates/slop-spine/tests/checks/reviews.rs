@@ -800,3 +800,82 @@ fn git_session_refuses_missing_required_launch_fields() {
         w.fails(&["spine", "explain"], "invalid session state");
     }
 }
+
+#[test]
+fn directory_session_readonly_codex_skips_git_repo_check() {
+    let w = World::new("[profile.default]\nsupport.tool='codex'");
+    let folder = w.home.join("codex-dir-session");
+    let cfg = folder.join(".slopmeister-config");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::set_permissions(&cfg, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::copy(w.dir.join("spine.lock.toml"), cfg.join("spine.lock.toml")).unwrap();
+    fs::set_permissions(
+        cfg.join("spine.lock.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let prompt = folder.join("prompt.md");
+    fs::write(&prompt, "Review this memo.").unwrap();
+    fs::set_permissions(&prompt, fs::Permissions::from_mode(0o600)).unwrap();
+    let repo_state: Value = state::load(&w.dir.join("state.json")).unwrap();
+    let dir_state = json!({
+        "version": 3,
+        "worktree": folder,
+        "task": "demo",
+        "plot": "code",
+        "directory": true,
+        "run": "worker",
+        "environment": "local",
+        "release": repo_state["release"],
+        "spine_digest": repo_state["spine_digest"],
+        "commit": "-",
+        "shipping": "deny",
+        "roots": ["AGENTS.md"],
+        "allocation": null
+    });
+    state::save(&cfg.join("state.json"), &dir_state).unwrap();
+
+    let codex_bin = w.home.join("bin/codex");
+    let stub = fs::read_to_string(&codex_bin).unwrap();
+    script(
+        &codex_bin,
+        &format!("printf '%s' \"$*\" > \"$HOME/codex-args\"\n{stub}"),
+    );
+    let config = w.home.join(".config/slop/config.toml");
+    for (mode, expect_skip) in [("ask-first", true), ("full", false)] {
+        fs::write(&config, format!("permissions.codex.code.mode='{mode}'\n")).unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        let out = w
+            .cmd(binary())
+            .current_dir(&folder)
+            .arg("--json")
+            .args([
+                "review",
+                "run",
+                "--mode",
+                "plan",
+                "--prompt-file",
+                prompt.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let args = fs::read_to_string(w.home.join("codex-args")).unwrap();
+        assert_eq!(
+            args.contains("--skip-git-repo-check"),
+            expect_skip,
+            "{args}"
+        );
+        assert_eq!(args.contains("--sandbox read-only"), expect_skip, "{args}");
+        assert_eq!(
+            args.contains("--dangerously-bypass-approvals-and-sandbox"),
+            !expect_skip,
+            "{args}"
+        );
+    }
+}

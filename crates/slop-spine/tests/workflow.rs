@@ -410,6 +410,9 @@ fn guided_reviewer_permission_modes() {
         w.slop(PLAN);
         let args = fs::read_to_string(w.home.join("args")).unwrap();
         assert!(args.contains(expected) && !args.contains("--permission-mode auto"));
+        if tool == "codex" {
+            assert!(!args.contains("--skip-git-repo-check"), "{args}");
+        }
         if tool == "claude" {
             assert_eq!(args.contains("--restricted"), !full);
             assert_eq!(args.contains("--tools Bash,Read,Grep,Glob"), full);
