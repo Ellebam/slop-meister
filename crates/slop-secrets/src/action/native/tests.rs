@@ -129,4 +129,168 @@ fn cross_tool_arguments_are_refused_by_pinning() {
     ];
     assert_eq!(pinned(&codex_args, ws, "jira-write", "claude"), Err(DENIED));
     assert_eq!(pinned(&claude_args, ws, "jira-write", "codex"), Err(DENIED));
+    assert_eq!(pinned(&codex_args, ws, "jira-write", "agy"), Err(DENIED));
+    assert_eq!(pinned(&claude_args, ws, "jira-write", "agy"), Err(DENIED));
+}
+
+#[test]
+fn agy_requires_no_server_pinned_settings_plugin_and_strict_flags() {
+    use slop_core::api::hex;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().canonicalize().unwrap();
+    let cfg_dir = ws.join(".slopmeister-config");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let exe = env::current_exe().unwrap().canonicalize().unwrap();
+    let settings_rel = ".agents/agy-settings.json";
+    let plugin_rel = ".agents/plugins/slop-service-actions/plugin.json";
+    let mcp_rel = ".agents/plugins/slop-service-actions/mcp_config.json";
+    let settings_bytes = json!({
+        "useG1Credits": false,
+        "toolPermission": "always-proceed",
+        "enableTerminalSandbox": false,
+        "trustedWorkspaces": [ws],
+    })
+    .to_string()
+    .into_bytes();
+    let plugin_bytes = json!({"name": "slop-service-actions"})
+        .to_string()
+        .into_bytes();
+    let mcp_bytes = json!({
+        "mcpServers": {
+            "jira_write": {
+                "command": exe,
+                "args": ["action", "jira-write", "--native"],
+            }
+        }
+    })
+    .to_string()
+    .into_bytes();
+    for (rel, bytes) in [
+        (settings_rel, &settings_bytes),
+        (plugin_rel, &plugin_bytes),
+        (mcp_rel, &mcp_bytes),
+    ] {
+        let path = ws.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    }
+    let state = json!({
+        "files": {
+            settings_rel: [hex::sha256(&settings_bytes), 0o400],
+            plugin_rel: [hex::sha256(&plugin_bytes), 0o400],
+            mcp_rel: [hex::sha256(&mcp_bytes), 0o400],
+        }
+    });
+    slop_core::api::state::save(&cfg_dir.join("state.json"), &state).unwrap();
+
+    let settings_path = ws.join(settings_rel).display().to_string();
+    let base = vec![
+        "agy".into(),
+        "--no-server".into(),
+        "--settings".into(),
+        settings_path.clone(),
+        "--model".into(),
+        "gemini-4-neon-high".into(),
+        "-i".into(),
+        "Mode: spine".into(),
+    ];
+    assert_eq!(pinned(&base, &ws, "jira-write", "agy"), Ok(()));
+    // = form is also accepted.
+    let eq_args = vec![
+        "agy".into(),
+        "--no-server".into(),
+        format!("--settings={settings_path}"),
+        "--model=gemini-4-neon-high".into(),
+        "--prompt-interactive=hello".into(),
+    ];
+    assert_eq!(pinned(&eq_args, &ws, "jira-write", "agy"), Ok(()));
+
+    // Missing --no-server or missing/wrong --settings refuses.
+    let missing_no_server = vec![
+        "agy".into(),
+        "--settings".into(),
+        settings_path.clone(),
+        "--model".into(),
+        "gemini-4-neon-high".into(),
+    ];
+    assert_eq!(
+        pinned(&missing_no_server, &ws, "jira-write", "agy"),
+        Err(DENIED)
+    );
+    let missing_settings = vec!["agy".into(), "--no-server".into()];
+    assert_eq!(
+        pinned(&missing_settings, &ws, "jira-write", "agy"),
+        Err(DENIED)
+    );
+    let wrong_settings = vec![
+        "agy".into(),
+        "--no-server".into(),
+        "--settings".into(),
+        r#"{"useG1Credits":false}"#.into(),
+    ];
+    assert_eq!(
+        pinned(&wrong_settings, &ws, "jira-write", "agy"),
+        Err(DENIED)
+    );
+
+    // Duplicate allowed flags and every extra/dangerous agy flag refuse.
+    for extra in [
+        vec!["--no-server"],
+        vec!["--settings", &settings_path],
+        vec!["--model", "other"],
+        vec!["-i", "second"],
+        vec!["--server"],
+        vec!["--remote-agent"],
+        vec!["--remote-control"],
+        vec!["--hub"],
+        vec!["--hub-port", "4400"],
+        vec!["--add-dir", "/tmp"],
+        vec!["--agent", "other"],
+        vec!["--project", "p"],
+        vec!["--new-project"],
+        vec!["--conversation", "abc"],
+        vec!["-r", "abc"],
+        vec!["--resume", "abc"],
+        vec!["-c"],
+        vec!["--continue"],
+        vec!["--dangerously-skip-permissions"],
+        vec!["--sandbox"],
+        vec!["--mode", "plan"],
+        vec!["-p", "hi"],
+        vec!["--print", "hi"],
+        vec!["--prompt", "hi"],
+        vec!["--"],
+        vec!["acp"],
+    ] {
+        let mut bad = base.clone();
+        bad.extend(extra.iter().map(|s| (*s).to_owned()));
+        assert_eq!(
+            pinned(&bad, &ws, "jira-write", "agy"),
+            Err(DENIED),
+            "expected refusal for {extra:?}"
+        );
+    }
+
+    // Mode change or tampered plugin/settings content refuses.
+    let mcp_path = ws.join(mcp_rel);
+    fs::set_permissions(&mcp_path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(pinned(&base, &ws, "jira-write", "agy"), Err(DENIED));
+    let mut tampered = mcp_bytes.clone();
+    tampered.push(b' ');
+    fs::write(&mcp_path, &tampered).unwrap();
+    fs::set_permissions(&mcp_path, fs::Permissions::from_mode(0o400)).unwrap();
+    assert_eq!(pinned(&base, &ws, "jira-write", "agy"), Err(DENIED));
+    fs::set_permissions(&mcp_path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&mcp_path, &mcp_bytes).unwrap();
+    fs::set_permissions(&mcp_path, fs::Permissions::from_mode(0o400)).unwrap();
+    assert_eq!(pinned(&base, &ws, "jira-write", "agy"), Ok(()));
+
+    // Cross-tool check: agy args refused for claude and codex.
+    assert_eq!(pinned(&base, &ws, "jira-write", "claude"), Err(DENIED));
+    assert_eq!(pinned(&base, &ws, "jira-write", "codex"), Err(DENIED));
 }

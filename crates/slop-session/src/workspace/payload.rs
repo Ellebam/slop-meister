@@ -315,6 +315,13 @@ pub fn build(
         }
     }
     super::actions::apply(&mut files, &mut codex, s, binary, home, &source)?;
+    if s["tool"] == "agy" {
+        let (config, _) = crate::clients::policy::agy(&source, home, ws, s)?;
+        files.insert(
+            ".agents/agy-settings.json".into(),
+            (format!("{config}\n").into_bytes(), 0o400),
+        );
+    }
     add(&mut files, ".codex/config.toml", codex);
     Ok(files)
 }

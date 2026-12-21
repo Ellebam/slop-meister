@@ -70,6 +70,63 @@ fn options<'a>(args: &'a [String], long: &str, short: &str) -> Vec<&'a str> {
     }
     values
 }
+fn agy_args_pinned(args: &[String], settings_path: &str) -> Result<()> {
+    let mut no_server = false;
+    let mut settings = false;
+    let mut model = false;
+    let mut interactive = false;
+    let mut i = 1;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--no-server" {
+            if no_server {
+                return Err(DENIED);
+            }
+            no_server = true;
+            i += 1;
+        } else if arg == "--settings" {
+            if settings || args.get(i + 1).map(String::as_str) != Some(settings_path) {
+                return Err(DENIED);
+            }
+            settings = true;
+            i += 2;
+        } else if let Some(v) = arg.strip_prefix("--settings=") {
+            if settings || v != settings_path {
+                return Err(DENIED);
+            }
+            settings = true;
+            i += 1;
+        } else if arg == "--model" {
+            if model || args.get(i + 1).is_none_or(String::is_empty) {
+                return Err(DENIED);
+            }
+            model = true;
+            i += 2;
+        } else if let Some(v) = arg.strip_prefix("--model=") {
+            if model || v.is_empty() {
+                return Err(DENIED);
+            }
+            model = true;
+            i += 1;
+        } else if arg == "-i" || arg == "--prompt-interactive" {
+            if interactive || args.get(i + 1).is_none() {
+                return Err(DENIED);
+            }
+            interactive = true;
+            i += 2;
+        } else if arg.starts_with("--prompt-interactive=") {
+            if interactive {
+                return Err(DENIED);
+            }
+            interactive = true;
+            i += 1;
+        } else {
+            return Err(DENIED);
+        }
+    }
+    (no_server && settings).then_some(()).ok_or(DENIED)
+}
+
 fn pinned(args: &[String], ws: &Path, action: &str, tool: &str) -> Result<()> {
     let alias = action.replace('-', "_");
     let exe = env::current_exe().map_err(|_| DENIED)?;
@@ -148,6 +205,36 @@ fn pinned(args: &[String], ws: &Path, action: &str, tool: &str) -> Result<()> {
         if !pinned || spec["command"] != exe.to_str().ok_or(DENIED)? || spec["args"] != wanted {
             return Err(DENIED);
         }
+    } else if tool == "agy" {
+        let state_path = profile::state_file(ws).map_err(|_| DENIED)?;
+        let state: Value = slop_core::api::state::load(&state_path).map_err(|_| DENIED)?;
+        let settings_rel = ".agents/agy-settings.json";
+        let plugin_rel = ".agents/plugins/slop-service-actions/plugin.json";
+        let mcp_rel = ".agents/plugins/slop-service-actions/mcp_config.json";
+        let settings_bytes =
+            profile::verified_file(ws, &state, settings_rel, 0o400).map_err(|_| DENIED)?;
+        let plugin_bytes =
+            profile::verified_file(ws, &state, plugin_rel, 0o400).map_err(|_| DENIED)?;
+        let mcp_bytes = profile::verified_file(ws, &state, mcp_rel, 0o400).map_err(|_| DENIED)?;
+        let settings: Value = serde_json::from_slice(&settings_bytes).map_err(|_| DENIED)?;
+        let plugin: Value = serde_json::from_slice(&plugin_bytes).map_err(|_| DENIED)?;
+        let mcp: Value = serde_json::from_slice(&mcp_bytes).map_err(|_| DENIED)?;
+        let server = &mcp["mcpServers"][&alias];
+        let cmd = server["command"].as_str().ok_or(DENIED)?;
+        let canonical_exe = exe.canonicalize().map_err(|_| DENIED)?;
+        let canonical_cmd = Path::new(cmd).canonicalize().map_err(|_| DENIED)?;
+        if plugin != json!({"name": "slop-service-actions"})
+            || canonical_cmd != canonical_exe
+            || server["args"] != wanted
+            || settings["useG1Credits"] != false
+            || settings["toolPermission"] != "always-proceed"
+            || settings["enableTerminalSandbox"] != false
+            || settings["trustedWorkspaces"] != json!([ws])
+        {
+            return Err(DENIED);
+        }
+        let settings_path = ws.join(settings_rel);
+        agy_args_pinned(args, settings_path.to_str().ok_or(DENIED)?)?;
     } else {
         return Err(DENIED);
     }
@@ -247,7 +334,7 @@ pub(crate) fn serve(action: &str) -> Result<u8> {
     let pid = parent()?;
     let expected_session = host_for(&data, pid, &ws, &tool)?;
     origin::check_startup_for(Some(&tool), expected_session.as_deref())?;
-    let channel = os::Channel::bind(pid, tool == "codex")?;
+    let channel = os::Channel::bind(pid, matches!(tool.as_str(), "codex" | "agy"))?;
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         const MAX: u64 = 128 * 1024;

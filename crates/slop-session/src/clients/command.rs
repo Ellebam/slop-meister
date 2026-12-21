@@ -208,10 +208,17 @@ pub(crate) fn script(
             let Policy::Agy(config, denies) = policy else {
                 return Err("missing agy policy".into());
             };
+            let settings = ws.join(".agents/agy-settings.json");
+            let arg = if settings.is_file() {
+                settings.to_string_lossy().into_owned()
+            } else {
+                config
+            };
             env.push(format!("SLOPMEISTER_AGY_DENY={denies}"));
             argv.extend([
+                "--no-server".into(),
                 "--settings".into(),
-                config,
+                arg,
                 "--model".into(),
                 choice.model.clone(),
             ]);
