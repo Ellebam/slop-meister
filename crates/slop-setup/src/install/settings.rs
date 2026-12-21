@@ -9,6 +9,10 @@ fn invalid() -> io::Error {
     io::Error::other("invalid client settings")
 }
 
+fn invalid_agy() -> io::Error {
+    io::Error::other(format!("invalid client settings in ~/{AGY}"))
+}
+
 fn object(bytes: &[u8]) -> io::Result<Value> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     if !value.is_object() {
@@ -118,11 +122,17 @@ fn agy(home: &Path, host: &mut Value, mut source: Value) -> io::Result<()> {
         .collect();
     append(rules, "deny", &json!(extra), false)?;
     for (name, value) in rules.as_object().ok_or_else(invalid)? {
-        append(section(host, "permissions")?, name, value, false)?;
+        append(
+            section(host, "permissions").map_err(|_| invalid_agy())?,
+            name,
+            value,
+            false,
+        )
+        .map_err(|_| invalid_agy())?;
     }
     // A deny the guard cannot evaluate makes it refuse every command, so name it instead of installing it.
     let denies: Vec<String> =
-        serde_json::from_value(host["permissions"]["deny"].clone()).map_err(|_| invalid())?;
+        serde_json::from_value(host["permissions"]["deny"].clone()).map_err(|_| invalid_agy())?;
     if let Some(rule) = slop_policy::hooks::agy_unusable(&denies) {
         return Err(io::Error::other(format!(
             "~/{AGY} has invalid deny rule #{rule}, check its command syntax"
@@ -206,7 +216,9 @@ pub(super) fn merge(
     if path == Path::new(RULES) {
         return codex(old.unwrap_or_default(), source);
     }
-    let original = object(old.unwrap_or(b"{}"))?;
+    let is_agy = path == Path::new(AGY);
+    let original =
+        object(old.unwrap_or(b"{}")).map_err(|e| if is_agy { invalid_agy() } else { e })?;
     let mut host = original.clone();
     let source = object(source)?;
     if path == Path::new(CLAUDE) {

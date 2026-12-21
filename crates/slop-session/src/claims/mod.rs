@@ -242,16 +242,23 @@ pub(crate) fn execute(
 }
 
 fn recover_pending_delivery(ws: &Path, saved: &Value, r: &mut Value) -> Result<(), String> {
-    let handle = std::env::var("ORCA_TERMINAL_HANDLE").map_err(|_| "unverified occupant")?;
-    let worker = crate::workspace::calling(ws, &handle).map_err(|_| "unverified occupant")?;
-    let identity = crate::meter::identity::Identity::read(ws).map_err(|_| "unverified occupant")?;
+    let handle = std::env::var("ORCA_TERMINAL_HANDLE")
+        .map_err(|_| "unverified occupant: caller not bound")?;
+    let worker = crate::workspace::calling(ws, &handle)
+        .map_err(|_| "unverified occupant: caller not bound")?;
+    let identity = crate::meter::identity::Identity::read(ws)
+        .map_err(|_| "unverified occupant: caller not bound")?;
     if identity.tool != "agy" || saved["tool"] != "agy" {
-        return Err("unverified occupant".into());
+        return Err("unverified occupant: not an agy session".into());
     }
-    let kickoff = Path::new(r["kickoff"].as_str().ok_or("unverified occupant")?);
+    let kickoff = Path::new(
+        r["kickoff"]
+            .as_str()
+            .ok_or("unverified occupant: missing kickoff")?,
+    );
     let evidence = kickoff
         .parent()
-        .ok_or("unverified occupant")?
+        .ok_or("unverified occupant: missing kickoff")?
         .join(format!("{}.{}.jsonl", identity.task, identity.tool));
     let mut candidate = r.clone();
     candidate["delivery"] = json!({
@@ -336,7 +343,12 @@ pub(crate) fn lifecycle(
         .iter()
         .any(|p| p["pid"] != r["delivery"]["pid"] || p["signature"] != r["delivery"]["pid_start"])
     {
-        return Err("unverified occupant".into());
+        return Err(if r["delivery"].is_null() {
+            "unverified occupant: missing delivery"
+        } else {
+            "unverified occupant: occupant mismatch"
+        }
+        .into());
     }
     if action == "reconcile" {
         if processes.is_empty() {
