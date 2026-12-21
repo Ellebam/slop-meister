@@ -1,12 +1,17 @@
 use super::{BTreeMap, MINUTE, Operation, Value, json, now, observe, stamp, valid};
 pub(super) fn status(host: &str) -> Result<Value, String> {
-    let config = if host == "local" {
+    let target = if super::is_local_host(host) {
+        "local"
+    } else {
+        host
+    };
+    let config = if target == "local" {
         crate::account::sessions()
     } else {
         crate::remote::request(
-            host,
+            target,
             Operation::WorkerStatus,
-            json!({"host":host,"account":true}),
+            json!({"host":target,"account":true}),
             false,
         )
     }
@@ -23,7 +28,7 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
             }
         }
     }
-    let (mut rows, scope) = observe(host, None)?;
+    let (mut rows, scope) = observe(target, None)?;
     let mut counts = BTreeMap::new();
     for row in &rows {
         *counts
@@ -52,7 +57,9 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
                 r[key] = Value::Null
             }
         }
-        for key in ["removed", "waitAt", "response", "owner", "waiting", "ci"] {
+        for key in [
+            "removed", "waitAt", "response", "owner", "waiting", "ci", "task",
+        ] {
             r.as_object_mut().unwrap().remove(key);
         }
     }
@@ -64,7 +71,12 @@ pub(super) fn replacement(
     session: &str,
     run: &str,
 ) -> Result<bool, String> {
-    let manager = if host == "local" {
+    let target = if super::is_local_host(host) {
+        "local"
+    } else {
+        host
+    };
+    let manager = if target == "local" {
         run.to_owned()
     } else {
         let alias = slop_core::api::hosts::own(&crate::workspace::home()?.config().join("host"))
@@ -72,11 +84,11 @@ pub(super) fn replacement(
         format!("{alias}:{run}")
     };
     let request =
-        json!({"host":host,"rejoin":{"workspace":path,"session":session,"manager":manager}});
-    let reply = if host == "local" {
+        json!({"host":target,"rejoin":{"workspace":path,"session":session,"manager":manager}});
+    let reply = if target == "local" {
         remote(&request)?
     } else {
-        crate::remote::request(host, Operation::WorkerStatus, request, false)?
+        crate::remote::request(target, Operation::WorkerStatus, request, false)?
     };
     Ok(reply == json!({"confirmed":session}))
 }
