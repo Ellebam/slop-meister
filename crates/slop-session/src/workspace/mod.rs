@@ -186,7 +186,7 @@ mod roles;
 pub(crate) mod tests;
 pub(crate) use reload::reload;
 mod remove;
-pub(crate) use remove::{forget, remove, rollback_directory, rollback_worktree};
+pub(crate) use remove::{forget, remove};
 
 mod retire;
 pub(crate) use retire::{calling, retire};
