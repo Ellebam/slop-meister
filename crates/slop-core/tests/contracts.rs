@@ -168,6 +168,41 @@ fn lock_is_exclusive_across_processes_and_released_on_drop() {
 }
 
 #[test]
+fn shared_lock_coexists_blocks_exclusive_and_rejects_links() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("roster.lock");
+    let first = Lock::acquire_shared(&path).unwrap();
+    let second = Lock::acquire_shared(&path).unwrap();
+    assert!(matches!(
+        Lock::acquire(&path),
+        Err(e) if e.kind() == ErrorKind::WouldBlock
+    ));
+    drop(first);
+    assert!(matches!(
+        Lock::acquire(&path),
+        Err(e) if e.kind() == ErrorKind::WouldBlock
+    ));
+    drop(second);
+    let exclusive = Lock::acquire(&path).unwrap();
+    assert!(matches!(
+        Lock::acquire_shared(&path),
+        Err(e) if e.kind() == ErrorKind::WouldBlock
+    ));
+    drop(exclusive);
+    let link = dir.path().join("link");
+    symlink(&path, &link).unwrap();
+    assert!(matches!(
+        Lock::acquire_shared(&link),
+        Err(e) if e.kind() != ErrorKind::WouldBlock
+    ));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o660)).unwrap();
+    assert!(matches!(
+        Lock::acquire_shared(&path),
+        Err(e) if e.kind() != ErrorKind::WouldBlock
+    ));
+}
+
+#[test]
 fn private_state_pins_a_digest_and_rejects_bad_or_redirected_state() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("state.json");

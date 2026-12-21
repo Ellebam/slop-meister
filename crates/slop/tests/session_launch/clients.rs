@@ -366,13 +366,23 @@ fn trust_and_identity_precede_terminal_creation() {
             }
         };
         let reply = t.launch(&["--tool", tool, "--model", "fixture-model"]);
-        assert!(
-            reply["error"]
-                .as_str()
-                .is_some_and(|s| s.contains(expected)),
-            "{reply}"
-        );
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains(expected), "{case}: {reply}");
         assert!(!t.state.join("live").exists());
+        if matches!(
+            case,
+            "identity" | "link" | "writable" | "shared-link" | "op"
+        ) {
+            assert!(
+                !t.ws.exists(),
+                "{case} should refuse before creating workspace"
+            );
+        } else {
+            assert!(
+                error.contains("exists:") && error.contains("--redispatch"),
+                "{case}: {reply}"
+            );
+        }
     }
 }
 
