@@ -967,6 +967,320 @@ fn remote_binary_is_only_a_path_for_the_sender() {
     );
 }
 
+fn setup_agy_home(t: &mut World) {
+    t.env.insert("TEST_TOOL", "agy".into());
+    executable(
+        t.tools.join("agy"),
+        format!("#!/bin/sh\nexec node \"{ROOT}/fixtures/session/client.cjs\" \"$@\"\n"),
+    );
+    let paths = slop_core::api::paths::Paths::new(&t.home).unwrap();
+    let digest = slop_core::api::release::Digest::try_from("0".repeat(64)).unwrap();
+    let dist = slop_setup::api::workspace_tree(&paths, &digest).unwrap();
+    for file in ["agy/settings.json", "codex/config.toml"] {
+        put(t.home.join("dist").join(file), text(dist.join(file)));
+    }
+    let installed_bin = paths.data().join("current/slop");
+    fs::set_permissions(&installed_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("../share/slop/current/slop", t.home.join(".local/bin/slop")).unwrap();
+    t.ok(&t.home, &["install"]);
+}
+
+fn setup_service_action_plot(t: &World) {
+    let overlay = t.home.join(".config/slop/overlay");
+    put(
+        overlay.join("plots/slopmeister/plot.toml"),
+        PLOT.replace("shipping = \"allow\"", "shipping = \"deny\"")
+            .replace("[target]\n", "[target]\nservice_actions = [\"asc-read\"]\n"),
+    );
+    put(
+        t.home.join("private/token"),
+        "OP_SERVICE_ACCOUNT_TOKEN=ops_synthetic\n",
+    );
+    fs::set_permissions(t.home.join("private"), fs::Permissions::from_mode(0o700)).unwrap();
+    let profile = json!({
+        "plot": "slopmeister",
+        "action": "asc-read",
+        "account_id": "a".repeat(26),
+        "vault_id": "b".repeat(26),
+        "vault_name": "Example",
+        "token_file": t.home.join("private/token"),
+        "app_id": "1",
+        "issuer_ref": "op://Example/App/issuer",
+        "key_ref": "op://Example/App/key",
+        "key_id_ref": "op://Example/App/id"
+    });
+    put(
+        t.home
+            .join(".config/slopmeister/access/slopmeister/asc-read.json"),
+        profile.to_string(),
+    );
+    put(
+        t.home.join(".config/slop/config.toml"),
+        "[features]\nonepassword = true\nservice_actions = true\n",
+    );
+}
+
+#[test]
+fn agy_drops_plot_service_actions() {
+    let mut t = World::new("slopmeister-agy-actions");
+    setup_agy_home(&mut t);
+
+    // Without plot service_actions, agy preflight omits service_actions_dropped and notice.
+    let plain = t.launch(&["--tool", "agy", "--model", "fixture/model", "--preflight"]);
+    assert_eq!(plain["ok"], true, "{plain}");
+    assert!(
+        plain["result"].get("service_actions_dropped").is_none(),
+        "{plain}"
+    );
+    assert!(plain["result"].get("notice").is_none(), "{plain}");
+
+    // Malformed plot service_actions fails closed before workspace creation.
+    let overlay = t.home.join(".config/slop/overlay");
+    put(
+        overlay.join("plots/slopmeister/plot.toml"),
+        PLOT.replace("shipping = \"allow\"", "shipping = \"deny\"")
+            .replace(
+                "[target]\n",
+                "[target]\nservice_actions = [\"asc-read\", 1]\n",
+            ),
+    );
+    let malformed = t.launch(&["--tool", "agy", "--model", "fixture/model", "--preflight"]);
+    assert!(
+        malformed["ok"] == false
+            && malformed["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("service_actions")),
+        "{malformed}"
+    );
+    assert!(!t.ws.exists());
+
+    setup_service_action_plot(&t);
+    let op_calls = t.root.join("op-calls");
+    let op_stub = format!(
+        "#!/bin/sh\necho called >> \"{}\"\nexit 99\n",
+        path(&op_calls)
+    );
+    executable(t.tools.join("op"), &op_stub);
+
+    let preflight = t.launch(&["--tool", "agy", "--model", "fixture/model", "--preflight"]);
+    assert_eq!(preflight["ok"], true, "{preflight}");
+    assert_eq!(preflight["result"]["preflight"], true);
+    assert_eq!(
+        preflight["result"]["service_actions_dropped"],
+        json!(["asc-read"])
+    );
+    assert!(
+        preflight["result"]["notice"]
+            .as_str()
+            .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
+        "{preflight}"
+    );
+    assert!(!t.ws.exists());
+
+    // Directory sessions on a plot declaring service_actions also drop them and report the notice.
+    let dir_preflight = t.reply(
+        &t.home,
+        &[
+            "launch",
+            "slopmeister",
+            "slopmeister-agy-dir",
+            "--directory",
+            "--tool",
+            "agy",
+            "--model",
+            "fixture/model",
+            "--confirm-timeout",
+            "3",
+            "--preflight",
+        ],
+    );
+    assert_eq!(dir_preflight["ok"], true, "{dir_preflight}");
+    assert_eq!(dir_preflight["result"]["preflight"], true);
+    assert_eq!(
+        dir_preflight["result"]["service_actions_dropped"],
+        json!(["asc-read"])
+    );
+    assert!(
+        dir_preflight["result"]["notice"]
+            .as_str()
+            .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
+        "{dir_preflight}"
+    );
+
+    // OpenCode keeps its refusal on the same plot (stub opencode so CI reaches clients::validate).
+    executable(t.tools.join("opencode"), "#!/bin/sh\nexit 0\n");
+    let opencode = t.launch(&[
+        "--tool",
+        "opencode",
+        "--model",
+        "fixture/model",
+        "--preflight",
+    ]);
+    assert!(
+        opencode["ok"] == false
+            && opencode["error"].as_str().is_some_and(
+                |e| e.contains("opencode worker cannot use proof or native service actions")
+            ),
+        "{opencode}"
+    );
+
+    // Proof owner still refuses for agy.
+    let proof_refused = t.launch(&[
+        "--tool",
+        "agy",
+        "--model",
+        "fixture/model",
+        "--proof-for",
+        "slopmeister-owner",
+        "--preflight",
+    ]);
+    assert!(
+        proof_refused["ok"] == false
+            && proof_refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("proof requires a new Claude or Codex session")),
+        "{proof_refused}"
+    );
+
+    // Ask-first still refuses for agy even when actions would be dropped.
+    put(
+        t.home.join(".config/slop/config.toml"),
+        "[features]\nonepassword = true\nservice_actions = true\n[permissions]\nmode = \"ask-first\"\n",
+    );
+    let ask_first = t.launch(&["--tool", "agy", "--model", "fixture/model", "--preflight"]);
+    assert!(
+        ask_first["ok"] == false
+            && ask_first["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("agy worker cannot honor ask-first")),
+        "{ask_first}"
+    );
+    put(
+        t.home.join(".config/slop/config.toml"),
+        "[features]\nonepassword = true\nservice_actions = true\n",
+    );
+
+    // Full agy launch succeeds without service actions, passes verify, redispatch, and repository add.
+    let launched = t.launch(&["--tool", "agy", "--model", "fixture/model"]);
+    assert_eq!(launched["ok"], true, "{launched}");
+    assert_eq!(launched["result"]["confirmed"], true);
+    assert_eq!(
+        launched["result"]["service_actions_dropped"],
+        json!(["asc-read"])
+    );
+    assert!(
+        launched["result"]["notice"]
+            .as_str()
+            .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
+        "{launched}"
+    );
+    let saved = read(t.config(&t.ws).join("state.json"));
+    assert_eq!(saved["service_actions"], json!([]));
+    assert!(!t.ws.join(".claude/service-actions").exists());
+    assert!(!t.ws.join(".codex/service-actions").exists());
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+
+    // Redispatch preflight and confirmed redispatch without --tool restore agy and report dropped actions.
+    let redispatch = t.launch(&["--redispatch", "--preflight"]);
+    assert_eq!(redispatch["ok"], true, "{redispatch}");
+    assert_eq!(
+        redispatch["result"]["service_actions_dropped"],
+        json!(["asc-read"])
+    );
+    assert!(
+        redispatch["result"]["notice"]
+            .as_str()
+            .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
+        "{redispatch}"
+    );
+    fs::remove_file(
+        t.home
+            .join(".gemini/antigravity-cli/conversation_summaries.db"),
+    )
+    .unwrap();
+    let redispatched = t.launch(&["--redispatch"]);
+    assert_eq!(redispatched["ok"], true, "{redispatched}");
+    assert_eq!(redispatched["result"]["confirmed"], true);
+    assert_eq!(
+        redispatched["result"]["service_actions_dropped"],
+        json!(["asc-read"])
+    );
+    assert!(
+        redispatched["result"]["notice"]
+            .as_str()
+            .is_some_and(|s| s.contains("asc-read") && s.contains("dropped")),
+        "{redispatched}"
+    );
+
+    // Companion repository add succeeds with empty companion service_actions and no action configs.
+    let companion = t.target("companion");
+    t.ok(
+        &t.home,
+        &[
+            "workspace",
+            "repository",
+            "add",
+            "--workspace",
+            path(&t.ws),
+            "--repo",
+            path(&companion),
+        ],
+    );
+    let comp_ws = t.ws.join(".slopmeister-repos/companion");
+    let comp_saved = read(t.config(&comp_ws).join("state.json"));
+    assert_eq!(comp_saved["service_actions"], json!([]));
+    assert!(!comp_ws.join(".claude/service-actions").exists());
+    assert!(!comp_ws.join(".codex/service-actions").exists());
+
+    // Real broker no-route proof: slop action fails closed with CONFIG_INVALID and zero op calls.
+    let action_out = t
+        .cmd(&t.ws, SLOP)
+        .env("SLOPMEISTER_SESSION_WORKSPACE", &t.ws)
+        .args(["action", "asc-read", "--builds"])
+        .output()
+        .unwrap();
+    assert!(!action_out.status.success(), "{action_out:?}");
+    let stderr = String::from_utf8_lossy(&action_out.stderr);
+    let stdout = String::from_utf8_lossy(&action_out.stdout);
+    assert!(
+        stderr.contains("CONFIG_INVALID") || stdout.contains("CONFIG_INVALID"),
+        "stdout={stdout} stderr={stderr}"
+    );
+    assert!(!op_calls.exists(), "op should never be called for agy");
+
+    // Claude and Codex on the same plot keep service_actions unchanged and emit no dropped notice.
+    for tool in ["claude", "codex"] {
+        let mut native = World::new(&format!("slopmeister-{tool}-actions"));
+        setup_service_action_plot(&native);
+        private_dir(&native.root.join("claude/projects"));
+        native.env.insert("TEST_TOOL", tool.into());
+        let reply = native.launch(&["--tool", tool, "--model", "fixture-model"]);
+        assert_eq!(reply["ok"], true, "{tool}: {reply}");
+        assert_eq!(reply["result"]["confirmed"], true, "{tool}: {reply}");
+        assert!(
+            reply["result"].get("service_actions_dropped").is_none(),
+            "{tool}: {reply}"
+        );
+        assert!(reply["result"].get("notice").is_none(), "{tool}: {reply}");
+        let state = read(native.config(&native.ws).join("state.json"));
+        assert_eq!(state["service_actions"], json!(["asc-read"]), "{tool}");
+        for dir in [".claude", ".codex"] {
+            let cfg = native
+                .ws
+                .join(format!("{dir}/service-actions/asc-read/config.json"));
+            assert!(cfg.is_file(), "{tool} missing {cfg:?}");
+            assert_eq!(
+                cfg.metadata().unwrap().permissions().mode() & 0o777,
+                0o400,
+                "{tool} mode for {cfg:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn slot_up_skips_stray_worktree_file_and_waits_for_compose_services() {
     let run_case = |suffix: &str, mode: &str| {
