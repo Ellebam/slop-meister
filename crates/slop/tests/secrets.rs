@@ -82,6 +82,53 @@ fn shell_cannot_write_or_select_a_service_without_a_launch() {
 }
 
 #[test]
+fn jira_read_help_prints_supported_options() {
+    for args in [
+        &["action", "jira-read", "--help"][..],
+        &["action", "jira-read", "-h"][..],
+        &["action", "jira-read", "--plot", "demo", "--help"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_slop"))
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for opt in [
+            "--backlog",
+            "--issue",
+            "--related",
+            "--issues",
+            "--find",
+            "--text",
+            "--summary",
+            "--project",
+            "--component",
+            "--label",
+            "--status-category",
+            "--assignee",
+            "--sprint",
+            "--epic",
+            "--parent",
+            "--board",
+            "--filter",
+            "--keys",
+            "--linked-to",
+            "--order",
+            "--projects",
+            "--boards",
+            "--sprints",
+            "--permissions",
+            "--start",
+            "--limit",
+        ] {
+            assert!(text.contains(opt), "{args:?} missing {opt}:\n{text}");
+        }
+    }
+}
+
+#[test]
 fn installed_bot_brokers_without_a_worker_mark() {
     use slop_testkit::api::Sandbox;
     use std::{

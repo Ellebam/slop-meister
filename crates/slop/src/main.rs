@@ -64,6 +64,44 @@ fn add(
     if let Some(help) = help {
         command = command.about(help);
     }
+    let after = match (parent_name.as_str(), name) {
+        ("action", "jira-read") => Some(
+            "Supported options (see docs/service-actions.md):\n  \
+             --backlog [--start N] [--limit N]\n  \
+             --issue KEY [--related [links,children,parent]]\n  \
+             --issues KEY,KEY,...\n  \
+             --find [--text T] [--summary T] [--project KEY] [--component NAME] [--label NAME]\n         \
+             [--status-category todo|in-progress|done] [--assignee me|none|USER]\n         \
+             [--sprint ID|open] [--epic KEY] [--parent KEY] [--board ID] [--filter ID]\n         \
+             [--keys KEY,...] [--linked-to KEY]\n         \
+             [--order updated|created|priority|rank|key] [--start N] [--limit N]\n  \
+             --projects [--start N] [--limit N]\n  \
+             --boards [--project KEY] [--name T] [--start N] [--limit N]\n  \
+             --sprints BOARD_ID [--state active|future|closed] [--start N] [--limit N]\n  \
+             --permissions PROJECT_KEY",
+        ),
+        ("action", "confluence-read") => Some(
+            "Supported options (see docs/service-actions.md):\n  \
+             --page PAGE_ID_OR_URL\n  \
+             --latest-edited\n  \
+             --search TEXT [--start N] [--limit N]\n  \
+             --title TEXT [--start N] [--limit N]\n  \
+             --spaces [--start N] [--limit N]\n  \
+             --pages-in-space SPACE [--start N] [--limit N]\n  \
+             --children PAGE_ID [--start N] [--limit N]\n  \
+             --permissions PAGE_ID",
+        ),
+        ("action", "asc-read") => Some(
+            "Supported options:\n  \
+             --builds [--limit N]\n  \
+             --feedback [--limit N]\n  \
+             --releases [--limit N]",
+        ),
+        _ => None,
+    };
+    if let Some(after) = after {
+        command = command.after_help(after);
+    }
     if name == "launch" || slot {
         command = command.about("Start or recover a session").arg(
             Arg::new("native")
@@ -155,9 +193,18 @@ fn main() -> ExitCode {
     {
         args.remove(1);
     }
+    let action_help = args.get(1).is_some_and(|a| a == "action")
+        && args.get(2).is_some_and(|a| a != "op")
+        && (matches!(args.get(3..), Some([h]) if h == "--help" || h == "-h")
+            || matches!(
+                args.get(3..),
+                Some([p, _, h]) if p == "--plot" && (h == "--help" || h == "-h")
+            ));
     if let Some("op" | "action") = args.get(1).and_then(|s| s.to_str())
         && args.len() > 2
         && args[2] != "--help"
+        && args[2] != "-h"
+        && !action_help
     {
         if args[1] == "action" && args[2] == "op" {
             eprintln!("ARGUMENTS_NOT_SUPPORTED");
