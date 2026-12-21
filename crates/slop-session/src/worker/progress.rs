@@ -55,7 +55,15 @@ pub(super) struct CiDecision {
     pub fast_tick: bool,
 }
 
-// Existing watchers store fields in declaration order. Append only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+struct CmdCpu {
+    total: u64,
+    pids: BTreeMap<u32, u64>,
+}
+
+// Existing watchers store 19 fields in declaration order. Keep `stall` at 19 elements for rollback
+// compatibility; persist extra watch state as sibling keys on the outer worker row in stalls.json.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Progress {
@@ -78,9 +86,22 @@ pub(super) struct Progress {
     pub board: Option<Value>,
     ci: CiState,
     cmd_pause: u64,
+    #[serde(skip)]
+    cmd_cpu: Option<CmdCpu>,
 }
 
 impl Progress {
+    pub fn load_row(row: &Value) -> Result<Self, String> {
+        let mut p: Self =
+            serde_json::from_value(row["stall"].clone()).map_err(|_| "invalid saved stall")?;
+        if let Some(raw) = row.get("cmdCpu")
+            && !raw.is_null()
+            && let Ok(cpu) = serde_json::from_value::<CmdCpu>(raw.clone())
+        {
+            p.cmd_cpu = Some(cpu);
+        }
+        Ok(p)
+    }
     pub fn last_wake(&self) -> u64 {
         self.last_notice
     }
@@ -90,10 +111,33 @@ impl Progress {
     pub fn last_work(&self) -> u64 {
         self.work
     }
+    pub fn has_stall_notice(&self) -> bool {
+        self.notices > 0
+    }
+    pub fn has_pending_board(&self) -> bool {
+        self.board.as_ref().is_some_and(|b| b["pending"] == true)
+    }
+    pub fn clear_stall(&mut self, t: u64) {
+        if self.has_pending_board() {
+            return;
+        }
+        self.notices = 0;
+        self.last_notice = 0;
+        self.board = None;
+        self.cmd_pause = 0;
+        self.cmd_cpu = None;
+        self.restart = self.restart.max(t);
+        self.resumed = self.resumed.max(t);
+        self.quiet = self.quiet.max(t);
+    }
     pub fn record(&self, w: &Member) -> Value {
-        json!({"host":w.host,"workspace":w.workspace,"session":w.session,
+        let mut out = json!({"host":w.host,"workspace":w.workspace,"session":w.session,
             "stall":[self.latest,self.work,self.response,self.notices,self.last_notice,self.eligible,self.restart,self.resumed,self.unread,self.quiet,
-            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board,self.ci,self.cmd_pause]})
+            self.since,self.removed,self.turn,self.offered,self.limited,self.uncounted,self.board,self.ci,self.cmd_pause]});
+        if let Some(ref cpu) = self.cmd_cpu {
+            out["cmdCpu"] = json!(cpu);
+        }
+        out
     }
     pub fn sent(&mut self, review: &str, t: u64) {
         match review {
@@ -347,8 +391,10 @@ impl Progress {
             .latest
             .max(self.work)
             .max(r["notesAt"].as_u64().unwrap_or(0));
+        let waiting = r["waiting"] == true;
         let done = state == "done" && r["waiting"] == false && r["responseAt"].is_u64();
-        let eligible = state == ORPHAN || ((state == "working" || done) && r["wait"].is_null());
+        let eligible =
+            state == ORPHAN || (!waiting && (state == "working" || done) && r["wait"].is_null());
         if eligible && self.eligible == Some(false) {
             self.restart = t;
             if !self.unread {
@@ -373,19 +419,81 @@ impl Progress {
             self.notices = 0;
             self.board = None;
             self.cmd_pause = 0;
+            self.cmd_cpu = None;
         }
         if self.notices >= 2 {
             return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
         }
+        let cmd_active = match (
+            r["runningCommand"]["ageSeconds"].as_u64(),
+            r["runningCommand"]["cpuMs"].as_u64(),
+        ) {
+            (Some(secs), Some(cpu)) => {
+                let mut pids = BTreeMap::new();
+                if let Some(map) = r["runningCommand"]["cpuPids"].as_object() {
+                    for (k, val) in map.iter().take(64) {
+                        if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
+                            && pid > 0
+                        {
+                            pids.insert(pid, ms);
+                        }
+                    }
+                }
+                let next = CmdCpu { total: cpu, pids };
+                match self.cmd_cpu.as_ref() {
+                    None => {
+                        if self.cmd_pause == 0 {
+                            self.cmd_pause =
+                                if cpu == 0 && secs.saturating_mul(1000) >= COMMAND_LIMIT {
+                                    t.saturating_sub(COMMAND_LIMIT)
+                                } else {
+                                    t
+                                };
+                        }
+                    }
+                    Some(prev) => {
+                        let grew = if !next.pids.is_empty() && !prev.pids.is_empty() {
+                            next.pids.iter().any(|(pid, &c)| match prev.pids.get(pid) {
+                                Some(&old) => c > old,
+                                None => c > 0,
+                            })
+                        } else {
+                            next.total > prev.total
+                        };
+                        if grew {
+                            self.cmd_pause = t;
+                        }
+                    }
+                }
+                self.cmd_cpu = Some(next);
+                t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+            }
+            (Some(secs), None) => {
+                // Mixed-version remote host without cpuMs: keep bounded wall-clock fallback.
+                if secs.saturating_mul(1000) < COMMAND_LIMIT {
+                    if self.cmd_pause == 0 {
+                        self.cmd_pause = t;
+                    }
+                    t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+                } else {
+                    false
+                }
+            }
+            (None, _) => {
+                self.cmd_pause = 0;
+                self.cmd_cpu = None;
+                false
+            }
+        };
         let start = if self.latest == 0 {
             w.since
         } else {
             self.latest
         };
-        let (deadline, action) = if self.notices == 1 || pending_nudge {
+        let (deadline, action) = if self.notices == 1 || (!done && pending_nudge) {
             (
                 self.last_notice
-                    .max(nudge)
+                    .max(if done { 0 } else { nudge })
                     .max(self.restart)
                     .saturating_add(STALL),
                 "escalate",
@@ -398,18 +506,8 @@ impl Progress {
                 "nudge",
             )
         };
-        if deadline > t {
+        if deadline > t || cmd_active {
             return None;
-        }
-        if let Some(secs) = r["runningCommand"]["ageSeconds"].as_u64()
-            && secs.saturating_mul(1000) < COMMAND_LIMIT
-        {
-            if self.cmd_pause == 0 {
-                self.cmd_pause = t;
-            }
-            if t < self.cmd_pause.saturating_add(COMMAND_LIMIT) {
-                return None;
-            }
         }
         Some(action)
     }
