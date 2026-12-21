@@ -54,7 +54,7 @@ fn diff_rejects_bad_evidence() {
         reply["passed"] = true.into();
         script(
             &w.home.join("bin/claude"),
-            &claude("claude-opus-5-5", reply),
+            &claude("claude-opus-5-6", reply),
         );
         w.fails(DIFF, diagnostic);
     }
@@ -90,7 +90,7 @@ echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"pass"}}]}}'"#
 fn separate_reviews() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nend_reviewer.tool='agy'");
     for (tool, reply) in [
-        ("claude", claude("claude-opus-5-5", json!({"passed":true}))),
+        ("claude", claude("claude-opus-5-6", json!({"passed":true}))),
         ("agy", AGY.into()),
     ] {
         script(
@@ -201,7 +201,7 @@ fn end_review_checks_the_verified_commit() {
             r#"cat >/dev/null
 test "$(cat change)" = verified
 {}"#,
-            claude("claude-opus-5-5", json!({"passed":true}))
+            claude("claude-opus-5-6", json!({"passed":true}))
         ),
     );
     let result = w.slop(END);

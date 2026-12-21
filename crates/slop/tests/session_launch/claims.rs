@@ -181,7 +181,7 @@ fn repin_preserves_issue_claim_across_tool_switch() {
     let head = t.git(&t.ws, &["rev-parse", "HEAD"]);
 
     t.env.insert("TEST_TOOL", "claude".into());
-    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-6".into());
     let repinned = t.ok(
         &bot,
         &[
@@ -194,7 +194,7 @@ fn repin_preserves_issue_claim_across_tool_switch() {
             "--tool",
             "claude",
             "--model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--managed-by",
             "bot:sample",
             "--confirm-timeout",

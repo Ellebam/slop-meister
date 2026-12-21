@@ -508,12 +508,12 @@ fn codex_requires_the_startup_header_even_if_the_reply_claims_the_pin() {
 fn claude_requires_applied_settings_and_usage_for_the_selected_model() {
     let choice = Choice {
         tool: "claude".into(),
-        model: "claude-opus-5-5".into(),
+        model: "claude-opus-5-6".into(),
         effort: "high".into(),
         tier: "default".into(),
     };
-    let settings = r#"{"type":"control_response","response":{"request_id":"settings","subtype":"success","response":{"applied":{"model":"claude-opus-5-5","effort":"high"}}}}"#;
-    let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-5-5":{"outputTokens":42}},"structured_output":{"passed":true,"score":8}}"#;
+    let settings = r#"{"type":"control_response","response":{"request_id":"settings","subtype":"success","response":{"applied":{"model":"claude-opus-5-6","effort":"high"}}}}"#;
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-5-6":{"outputTokens":42}},"structured_output":{"passed":true,"score":8}}"#;
     let check = |config: &str, output: &str| {
         parse(
             format!("{config}\n{output}").as_bytes(),
