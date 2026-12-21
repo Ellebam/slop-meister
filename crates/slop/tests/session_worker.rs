@@ -150,6 +150,7 @@ fn worker_wait_and_activity() {
         row["notesAt"].is_number() && row["workAt"].is_number(),
         "{row}"
     );
+    assert_eq!(row["activityRead"], true);
     assert_eq!(row["compactions"], "unknown");
     record["worktrees"][0]["agents"][0]
         .as_object_mut()
@@ -168,7 +169,9 @@ fn worker_wait_and_activity() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|w| w["workAt"].is_null())
+            .all(|w| w["workAt"].is_null()
+                && w["activityRead"] == false
+                && w["compactions"] == "unknown")
     );
     record["truncated"] = true.into();
     status(&record, 1);
@@ -336,4 +339,257 @@ fn identity(ws: &Path, tool: &str, session: &str) -> PathBuf {
     private_dir(file.parent().unwrap());
     save(&file,&json!({"workspace":ws,"task":"demo","version":1,"state":"confirmed","tool":tool,"session_id":session})).unwrap();
     file
+}
+
+#[test]
+fn slow_reader_ten_workers_and_incomplete_reads() {
+    let world = World::new();
+    let home = &world.home;
+    let release_digest = "a".repeat(64);
+    let root = home.join(".gemini/antigravity-cli");
+    fs::create_dir_all(&root).unwrap();
+    let db = root.join("conversation_summaries.db");
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE conversation_summaries(
+                conversation_id TEXT PRIMARY KEY,
+                parent_conversation_id TEXT,
+                workspace_uris TEXT,
+                last_modified_time TEXT
+            )",
+        )
+        .unwrap();
+    let checkpoint = r##"{"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","content":"# Resuming from a compaction"}"##;
+    let launch_dir = home.join(".local/state/slop/launch");
+    private_dir(&launch_dir);
+    let mut worktrees = Vec::new();
+    let mut workspaces = Vec::new();
+    let mut sessions = Vec::new();
+    for i in 0..10usize {
+        let name = format!("demo-{i}");
+        let ws = home.join(&name);
+        fs::create_dir_all(&ws).unwrap();
+        assert!(
+            world
+                .command("git")
+                .args(["init", "-q"])
+                .current_dir(&ws)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::write(ws.join("work"), format!("work-{i}\n")).unwrap();
+        assert!(
+            world
+                .command("git")
+                .args(["add", "work"])
+                .current_dir(&ws)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            world
+                .command("git")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "-q",
+                    "-m",
+                    "init",
+                ])
+                .current_dir(&ws)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let cfg = ws.join(".git/slopmeister-config");
+        private_dir(&cfg);
+        save(
+            &cfg.join("state.json"),
+            &json!({"version":3,"worktree":ws,"release":release_digest}),
+        )
+        .unwrap();
+        fs::write(
+            ws.join(format!("{name}-NOTES.md")),
+            "Context recovery owner: host:local\n",
+        )
+        .unwrap();
+        let sid = format!("00000000-0000-4000-8000-0000000000{i:02}");
+        let digest = sha256(ws.as_os_str().as_encoded_bytes());
+        save(
+            &launch_dir.join(format!("{digest}.json")),
+            &json!({"workspace":ws,"task":name,"version":1,"state":"confirmed","tool":"agy","session_id":sid}),
+        )
+        .unwrap();
+        let log_dir = root.join("brain").join(&sid).join(".system_generated/logs");
+        fs::create_dir_all(&log_dir).unwrap();
+        fs::write(
+            log_dir.join("transcript.jsonl"),
+            format!("{checkpoint}\n").repeat(i),
+        )
+        .unwrap();
+        writer
+            .execute(
+                "INSERT INTO conversation_summaries VALUES (?1,NULL,?2,?3)",
+                [
+                    sid.as_str(),
+                    &json!([format!("file://{}", ws.display())]).to_string(),
+                    &format!("2026-01-{:02}", i + 1),
+                ],
+            )
+            .unwrap();
+        worktrees.push(json!({
+            "path": ws,
+            "agents": [{
+                "agentType": "antigravity",
+                "orcaSessionId": format!("live-{i}"),
+                "hasLivePty": true,
+                "state": "working",
+                "agentWait": null
+            }]
+        }));
+        workspaces.push(ws);
+        sessions.push(sid);
+    }
+    let record = json!({"truncated":false,"worktrees":worktrees});
+
+    // Find the real git executable before putting our wrapper first on PATH.
+    let real_git = std::env::var_os("PATH")
+        .and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join("git"))
+                .find(|candidate| candidate.is_file())
+        })
+        .expect("git binary on PATH");
+    let bin = home.join("test-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let lsof_log = home.join("lsof-calls");
+    let seen_dir = home.join("git-seen");
+    fs::create_dir_all(&seen_dir).unwrap();
+    write_file(
+        &bin.join("lsof"),
+        "#!/bin/sh\necho call >> \"$TEST_LSOF_LOG\"\nif [ \"${TEST_FAIL_LSOF:-0}\" = 1 ]; then exit 1; fi\nexit 0\n",
+        0o700,
+    );
+    write_file(
+        &bin.join("git"),
+        "#!/bin/sh\nset -eu\nname=$(basename \"$PWD\")\nif [ \"${TEST_FAIL_WS:-}\" = \"$name\" ]; then exit 2; fi\nif [ \"${TEST_SLOW_GIT:-0}\" = 1 ] && [ ! -e \"$TEST_SEEN/$name\" ]; then : > \"$TEST_SEEN/$name\"; sleep 0.9; fi\nexec \"$TEST_REAL_GIT\" \"$@\"\n",
+        0o700,
+    );
+    let path_env = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+
+    // 1. Slow reader (>8s across 10 workers): all 10 rows come back with real values and lsof runs once.
+    let start = std::time::Instant::now();
+    let mut cmd = world.slop(&["worker", "status", "--environment", "local"]);
+    cmd.env("TEST_WORKERS", record.to_string())
+        .env("PATH", &path_env)
+        .env("TEST_REAL_GIT", &real_git)
+        .env("TEST_LSOF_LOG", &lsof_log)
+        .env("TEST_SEEN", &seen_dir)
+        .env("TEST_SLOW_GIT", "1");
+    let out = result(&mut cmd, 0);
+    assert!(
+        start.elapsed() >= std::time::Duration::from_secs(8),
+        "slow reader must exceed old 8s cutoff: {:?}",
+        start.elapsed()
+    );
+    let rows = out["workers"].as_array().unwrap();
+    assert_eq!(rows.len(), 10);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["activityRead"], true, "row {i}: {row}");
+        assert_eq!(row["compactions"], i, "row {i}: {row}");
+        assert_eq!(row["release"], release_digest, "row {i}: {row}");
+        assert!(
+            row["notesAt"].is_u64() && row["workAt"].is_u64(),
+            "row {i}: {row}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(&lsof_log).unwrap().lines().count(),
+        1,
+        "lsof must run once per call, not once per worker"
+    );
+
+    // 2. Wrong input: one worker's transcript cannot be read; it reports "unknown" while the other 9 stay complete.
+    let broken_log = root
+        .join("brain")
+        .join(&sessions[3])
+        .join(".system_generated/logs/transcript.jsonl");
+    fs::remove_file(&broken_log).unwrap();
+    let mut cmd = world.slop(&["worker", "status", "--environment", "local"]);
+    cmd.env("TEST_WORKERS", record.to_string())
+        .env("PATH", &path_env)
+        .env("TEST_REAL_GIT", &real_git)
+        .env("TEST_LSOF_LOG", &lsof_log)
+        .env("TEST_SEEN", &seen_dir);
+    let out = result(&mut cmd, 0);
+    let rows = out["workers"].as_array().unwrap();
+    assert_eq!(rows[3]["activityRead"], true);
+    assert_eq!(rows[3]["compactions"], "unknown");
+    assert_eq!(rows[3]["release"], release_digest);
+    for (i, row) in rows.iter().enumerate() {
+        if i != 3 {
+            assert_eq!(row["activityRead"], true, "row {i}: {row}");
+            assert_eq!(row["compactions"], i, "row {i}: {row}");
+        }
+    }
+
+    // 3. Incomplete read: one worker's workspace read fails; it shows distinct "incomplete" + activityRead=false, others stay complete.
+    let mut cmd = world.slop(&["worker", "status", "--environment", "local"]);
+    cmd.env("TEST_WORKERS", record.to_string())
+        .env("PATH", &path_env)
+        .env("TEST_REAL_GIT", &real_git)
+        .env("TEST_LSOF_LOG", &lsof_log)
+        .env("TEST_SEEN", &seen_dir)
+        .env("TEST_FAIL_WS", "demo-5");
+    let out = result(&mut cmd, 0);
+    let rows = out["workers"].as_array().unwrap();
+    assert_eq!(rows[5]["activityRead"], false, "{}", rows[5]);
+    assert_eq!(rows[5]["compactions"], "incomplete", "{}", rows[5]);
+    assert!(
+        rows[5]["release"].is_null() && rows[5]["notesAt"].is_null() && rows[5]["workAt"].is_null()
+    );
+    for (i, row) in rows.iter().enumerate() {
+        if i != 3 && i != 5 {
+            assert_eq!(row["activityRead"], true, "row {i}: {row}");
+            assert_eq!(row["compactions"], i, "row {i}: {row}");
+        }
+    }
+
+    // 4. Shared process-list failure: failed lsof marks affected agy rows incomplete, not unknown.
+    let mut cmd = world.slop(&["worker", "status", "--environment", "local"]);
+    cmd.env("TEST_WORKERS", record.to_string())
+        .env("PATH", &path_env)
+        .env("TEST_REAL_GIT", &real_git)
+        .env("TEST_LSOF_LOG", &lsof_log)
+        .env("TEST_SEEN", &seen_dir)
+        .env("TEST_FAIL_LSOF", "1");
+    let out = result(&mut cmd, 0);
+    for (i, row) in out["workers"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["activityRead"], false, "lsof-fail row {i}: {row}");
+        assert_eq!(row["compactions"], "incomplete", "lsof-fail row {i}: {row}");
+    }
+
+    // 5. Shared agy store failure: unreadable DB marks affected agy rows incomplete, not unknown.
+    drop(writer);
+    fs::remove_file(&db).unwrap();
+    let mut cmd = world.slop(&["worker", "status", "--environment", "local"]);
+    cmd.env("TEST_WORKERS", record.to_string())
+        .env("PATH", &path_env)
+        .env("TEST_REAL_GIT", &real_git)
+        .env("TEST_LSOF_LOG", &lsof_log)
+        .env("TEST_SEEN", &seen_dir);
+    let out = result(&mut cmd, 0);
+    for (i, row) in out["workers"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["activityRead"], false, "db-fail row {i}: {row}");
+        assert_eq!(row["compactions"], "incomplete", "db-fail row {i}: {row}");
+    }
 }
