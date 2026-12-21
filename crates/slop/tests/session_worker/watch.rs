@@ -319,7 +319,6 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     assert!(!timer.folder.join("due.json").exists());
 
     // 2. Hung command at 25 minutes with 0ms total CPU wakes and reports command name and age.
-    let before = fs::read(&stalls).unwrap();
     write_file(
         &ps_state,
         format!(
@@ -342,7 +341,6 @@ fn running_local_command_prevents_stall_wake_until_limit() {
         due["workers"][0]["runningCommand"],
         json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500,"cpuMs":0})
     );
-    let _ = before;
     timer.stop();
     let _ = sleeper.kill();
     let _ = sleeper.wait();
@@ -450,7 +448,12 @@ fn running_timer_switches_only_to_verified_updated_release_and_keeps_state() {
         "timer executed an unverified release"
     );
 
-    // 2. Install a verified release B (exact SHA-256 digest match) and switch `current` to it.
+    // 2. Install a verified release B (exact SHA-256 digest match) and switch `current` to it
+    //    while holding launch-index.lock to confirm timer upgrades never contend with launches.
+    let state_dir = home.join(".local/state/slop");
+    private_dir(&state_dir);
+    let _launch_lock = slop_core::api::lock::Lock::acquire(&state_dir.join("launch-index.lock"))
+        .expect("acquire launch-index.lock");
     let upgraded_marker = home.join("timer-upgraded");
     let wrapper = format!(
         "#!/bin/sh\necho upgraded >> \"{}\"\nexec \"{}\" \"$@\"\n",
@@ -468,6 +471,7 @@ fn running_timer_switches_only_to_verified_updated_release_and_keeps_state() {
         upgraded_marker.exists()
             && fs::File::open(timer.folder.join("timer-chat")).is_ok_and(|f| f.try_lock().is_err())
     });
+    drop(_launch_lock);
     assert_eq!(
         timer.worker(&["watch-ensure"]),
         json!({"watch":"alive","active":1})

@@ -1295,7 +1295,7 @@ fn escalation_question_names_worker_task_host_evidence_and_owners() {
 }
 
 #[test]
-fn waiting_by_plan_suppresses_nudge_and_escalation_in_all_states() {
+fn waiting_by_plan_suppresses_working_and_done_but_not_orphan() {
     let mut w = member();
     w.nudged = 16 * MINUTE;
     for (state, extra) in [
@@ -1304,7 +1304,6 @@ fn waiting_by_plan_suppresses_nudge_and_escalation_in_all_states() {
             "done",
             json!({"wait": null, "response": "a", "responseAt": MINUTE}),
         ),
-        (ORPHAN, json!({"wait": "unknown"})),
     ] {
         let mut p = Progress::default();
         let mut r = json!({"activityRead": true, "state": state, "waiting": true});
@@ -1315,6 +1314,17 @@ fn waiting_by_plan_suppresses_nudge_and_escalation_in_all_states() {
         assert_eq!(p.stall(&w, &r, 40 * MINUTE), None, "state={state} 40m");
         assert_eq!(p.stall(&w, &r, 2000 * MINUTE), None, "state={state} 2000m");
     }
+    // A worker that lost its agent cannot resume when a wait ends, so `no-orca-agent` stays eligible.
+    let mut p_orphan = Progress::default();
+    let orphan = json!({"activityRead": true, "state": ORPHAN, "wait": "unknown", "waiting": true});
+    assert_eq!(p_orphan.stall(&w, &orphan, 31 * MINUTE), Some("escalate"));
+    let mut w_fresh = member();
+    w_fresh.nudged = 0;
+    let mut p_orphan_fresh = Progress::default();
+    assert_eq!(
+        p_orphan_fresh.stall(&w_fresh, &orphan, 16 * MINUTE),
+        Some("nudge")
+    );
 }
 
 #[test]

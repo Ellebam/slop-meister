@@ -663,11 +663,8 @@ fn upgraded_binary(own: &str) -> Option<PathBuf> {
     if target != Path::new("releases").join(id) || id == own {
         return None;
     }
-    let pin = Pin::select(None).ok()?;
-    if pin.release.as_str() == own {
-        return None;
-    }
-    Some(pin.binary)
+    let release = slop_core::api::release::Digest::try_from(id.to_owned()).ok()?;
+    crate::workspace::pinned(&release).ok()
 }
 
 pub(super) fn timer() -> Result<Value, String> {

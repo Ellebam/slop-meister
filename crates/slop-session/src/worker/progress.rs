@@ -394,7 +394,7 @@ impl Progress {
         let waiting = r["waiting"] == true;
         let done = state == "done" && r["waiting"] == false && r["responseAt"].is_u64();
         let eligible =
-            !waiting && (state == ORPHAN || ((state == "working" || done) && r["wait"].is_null()));
+            state == ORPHAN || (!waiting && (state == "working" || done) && r["wait"].is_null());
         if eligible && self.eligible == Some(false) {
             self.restart = t;
             if !self.unread {
