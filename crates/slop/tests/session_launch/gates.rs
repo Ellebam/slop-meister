@@ -1042,6 +1042,7 @@ fn large_repo_preflight_without_default_repo() {
     assert!(!t.repo.join(".worktrees/custom-large").exists());
 
     // Install agy guard settings and prove --tool agy passes both ls-tree and clients::foreign ls-files.
+    executable(t.tools.join("agy"), "#!/bin/sh\nexit 0\n");
     let paths = slop_core::api::paths::Paths::new(&t.home).unwrap();
     let digest = slop_core::api::release::Digest::try_from("0".repeat(64)).unwrap();
     let dist = slop_setup::api::workspace_tree(&paths, &digest).unwrap();
