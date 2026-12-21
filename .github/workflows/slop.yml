@@ -128,7 +128,7 @@ jobs:
       - *checkout
       - *node
       - name: Test the workspace
-        run: *tests
+        run: cargo test --locked --workspace --no-fail-fast -- --nocapture
       - name: Test with TMPDIR unset and short PATH
         run: |
           cargo=$(command -v cargo)

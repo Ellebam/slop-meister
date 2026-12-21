@@ -89,6 +89,9 @@ fn resolve_candidate(
     known: &HashSet<&Path>,
     canon_cache: &mut HashMap<OsString, Option<PathBuf>>,
 ) -> Option<PathBuf> {
+    if rel.ends_with('/') {
+        return None;
+    }
     let candidate = base.join(rel);
     // `root` is canonical and `known` holds only real non-symlink files walked from `root`.
     // Only a path with no empty, `.` or `..` segments matches `known` iff canonicalize() would.
@@ -102,8 +105,21 @@ fn resolve_candidate(
     canon_cache
         .entry(key)
         .or_insert_with(|| {
-            // macOS realpath accepts a file used as a folder, such as `note.md/`.
-            // The kernel lookup refuses it there with ENOTDIR, as Linux does.
+            // macOS stat/realpath can accept a trailing slash on a file or symlink target.
+            let mut cur = candidate.clone();
+            for _ in 0..40 {
+                let Ok(target) = std::fs::read_link(&cur) else {
+                    break;
+                };
+                if target.as_os_str().as_encoded_bytes().ends_with(b"/") {
+                    return None;
+                }
+                cur = if target.is_absolute() {
+                    target
+                } else {
+                    cur.parent()?.join(target)
+                };
+            }
             if !candidate.metadata().is_ok_and(|m| m.is_file()) {
                 return None;
             }
