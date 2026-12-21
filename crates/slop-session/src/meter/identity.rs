@@ -128,20 +128,21 @@ pub(crate) fn count(ws: &Path, tool: &str, session: &str) -> Result<u64, &'stati
             .map(|(r, _)| r.compactions)
             .ok_or("unknown-figures");
     }
+    let suffix = format!("-{session}");
+    let matches_session = |path: &Path| {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        stem == session || (tool == "codex" && stem.ends_with(&suffix))
+    };
     let mut matched = None;
     for (client, folder) in usage::ROOTS {
         let root = home.join(folder);
         if client != tool || !root.try_exists().map_err(|_| "unavailable-meter")? {
             continue;
         }
-        for path in usage::paths(&root, client).map_err(|_| "unavailable-meter")? {
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            if !(stem == session || (tool == "codex" && stem.ends_with(&format!("-{session}")))) {
-                continue;
-            }
+        for path in usage::paths(&root, client, matches_session).map_err(|_| "unavailable-meter")? {
             if matched.replace(path).is_some() {
                 return Err("unknown-session");
             }

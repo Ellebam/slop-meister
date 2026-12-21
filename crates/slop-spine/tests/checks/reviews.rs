@@ -3,6 +3,90 @@ use super::*;
 const END: &[&str] = &["review", "run", "--mode", "end", "--prompt", "Final check"];
 
 #[test]
+fn diff_guide_notes() {
+    let w = World::new("");
+    fs::write(
+        w.repo.join("demo-NOTES.md"),
+        "### Scenario retry: Repeat gate\ntest -f change",
+    )
+    .unwrap();
+    w.slop(&["candidate", "freeze"]);
+    w.slop(&["spine", "gate"]);
+    script(
+        &w.home.join("bin/codex"),
+        &format!(
+            r#"{CODEX}
+while test "$1" != --output-schema; do shift; done
+cp "$2" "$HOME/schema"
+cat >/dev/null
+echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"could_not_run","reason":"read-only"}}],"guide_findings":[{{"scenario":"retry","problem":"Stale scratch path","raw":"discard"}}]}}'"#
+        ),
+    );
+    let review = w.slop(DIFF);
+    let schema: Value = serde_json::from_slice(&fs::read(w.home.join("schema")).unwrap()).unwrap();
+    assert!(schema["properties"]["guide_findings"].is_object());
+    assert_eq!(review["guide_findings"][0]["problem"], "Stale scratch path");
+    assert!(!review.to_string().contains("discard"));
+    assert_eq!(review["tests"], "not run");
+    assert_eq!(review["scenarios"][0]["reason"], "read-only");
+    let check = w.slop(&["deliver", "--check"]);
+    assert_eq!(check["workspaces"][0]["tests"]["gate"], "passed");
+    assert_eq!(check["ready"], true);
+}
+
+#[test]
+fn diff_rejects_bad_evidence() {
+    let w = World::new("[profile.default.support]\ntool='claude'");
+    w.slop(&["candidate", "freeze"]);
+    for (mut reply, diagnostic) in [
+        (
+            json!({"scenarios":[{"id":"retry","status":"pass"},{"id":" retry ","status":"pass"}]}),
+            "duplicate scenario",
+        ),
+        (json!({"reason":{"text":"hidden"}}), "reason"),
+        (json!({"reasons":["one", false]}), "reason"),
+        (
+            json!({"scenarios":[{"id":"retry","status":"pass","reason":null}]}),
+            "reason",
+        ),
+        (json!({"findings":[{"reason":42}]}), "reason"),
+    ] {
+        reply["passed"] = true.into();
+        script(
+            &w.home.join("bin/claude"),
+            &claude("claude-opus-5-5", reply),
+        );
+        w.fails(DIFF, diagnostic);
+    }
+}
+
+#[test]
+fn diff_requires_named_scenarios() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    for guide in [
+        "No checks",
+        "### Scenario retry: One\n### Scenario  retry : Two",
+    ] {
+        fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
+        w.fails(DIFF, "scenario");
+    }
+    fs::write(
+        w.repo.join("demo-NOTES.md"),
+        "### Scenario retry: One\n### Scenario offline: Two",
+    )
+    .unwrap();
+    script(
+        &w.home.join("bin/codex"),
+        &format!(
+            r#"{CODEX}
+echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"pass"}}]}}'"#
+        ),
+    );
+    assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+}
+
+#[test]
 fn separate_reviews() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nend_reviewer.tool='agy'");
     for (tool, reply) in [
@@ -107,6 +191,9 @@ fn end_review_checks_the_verified_commit() {
     w.git(&["commit", "-am", "Commit frozen work"]);
     let head = w.git(&["rev-parse", "HEAD"]);
     w.slop(&["candidate", "verify-commit", "--commit", &head]);
+    let diff = w.slop(DIFF);
+    assert_eq!(diff["subject"], candidate["id"]);
+    assert_eq!(diff["head"], head);
     w.slop(DELIVER);
     script(
         &w.home.join("bin/claude"),
@@ -120,6 +207,10 @@ test "$(cat change)" = verified
     let result = w.slop(END);
     assert_eq!(result["head"], head);
     assert_eq!(result["subject"], candidate["id"]);
+    fs::write(w.repo.join("change"), "different").unwrap();
+    w.fails(DIFF, "does not match frozen candidate");
+    w.git(&["commit", "-am", "Change after freeze"]);
+    w.fails(DIFF, "does not match frozen candidate");
 }
 
 #[test]

@@ -82,6 +82,11 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     let context = json!({"type":"turn_context","payload":{"model":"sample"}});
     let usage = json!({"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":1000,"last_token_usage":{"input_tokens":42,"output_tokens":1,"total_tokens":43}}}});
     for count in [0, 2, 3, 4] {
+        if count == 3 {
+            for n in 0..5000 {
+                fs::write(log.with_file_name(format!("rollout-{n}.jsonl")), "").unwrap();
+            }
+        }
         let compact = "{\"type\":\"compacted\"}\n".repeat(count);
         write_file(
             &log,
@@ -141,6 +146,35 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     let state = prepare(&w, &ws);
     let run = |dry| sweep(&status, dry, false);
     assert_eq!(run(true)["action"], "would-redispatch");
+    let reported = || {
+        let mut cmd = w.slop(&["worker", "status", "--environment", "local"]);
+        cmd.env("TEST_WORKERS", status.to_string());
+        result(&mut cmd, 0)["workers"][0]["compactions"].clone()
+    };
+    assert_eq!(reported(), 4);
+    let usage = result(&mut w.slop(&["meter", "usage"]), 0);
+    assert_eq!(usage["coverage"]["source_roots"]["codex"], "unreadable");
+
+    let refused = |reason: &str| {
+        assert_eq!(decision("inspect", &status, 1)["reason"], reason);
+        assert_eq!(decision("verify", &status, 1)["action"], "unknown-figures");
+        assert_eq!(reported(), "unknown");
+        assert_eq!(run(true)["action"], reason);
+        assert!(!marker.exists());
+    };
+    let other = w
+        .home
+        .join(".orca/runtime/.codex/sessions")
+        .join(log.file_name().unwrap());
+    let valid = fs::read(&log).unwrap();
+    write_file(&other, &valid, 0o600);
+    refused("unknown-session");
+    fs::remove_file(&other).unwrap();
+    fs::write(&log, format!("{meta}\n{context}\n")).unwrap();
+    refused("unknown-figures");
+    fs::write(&log, valid).unwrap();
+    symlink(&log, &other).unwrap();
+    assert_eq!(reported(), 4);
     let handle = w.home.join("installed/tmp/plot-session/demo.orca");
     fs::write(&handle, "term_other").unwrap();
     assert_eq!(run(false)["action"], "unconfirmed-run");
@@ -175,7 +209,16 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
     assert_eq!(run(false)["action"], "redispatched");
     assert_eq!(run(false)["reason"], "already-handled");
     assert_eq!(fs::read_to_string(launches).unwrap(), "launch\n");
-    check_timer(&w, &ws, &state, status);
+    check_timer(&w, &ws, &state, status.clone());
+    // Unrelated entries still spend the walk budget even when none are collected.
+    for n in 5000..20_000 {
+        fs::write(log.with_file_name(n.to_string()), "").unwrap();
+    }
+    assert_eq!(
+        decision("inspect", &status, 1)["reason"],
+        "unavailable-meter"
+    );
+    assert_eq!(decision("verify", &status, 1)["action"], "unknown-figures");
 }
 
 fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {

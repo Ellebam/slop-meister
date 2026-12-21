@@ -32,11 +32,12 @@ fn schema() -> serde_json::Value {
             "required":fields,"additionalProperties":false}})
     };
     json!({"type":"object","additionalProperties":false,
-    "required":["passed","score","reason","findings","scenarios"],
+    "required":["passed","score","reason","findings","scenarios","guide_findings"],
     "properties":{
         "passed":{"type":"boolean"},"score":{"type":"integer"},"reason":{"type":"string"},
         "findings":rows(&["severity","file","line","title","failure","suggested_action"]),
-        "scenarios":rows(&["id","status","reason"])
+        "scenarios":rows(&["id","status","reason"]),
+        "guide_findings":rows(&["scenario","problem"])
     }})
 }
 
@@ -62,7 +63,7 @@ pub fn execute(
         "Review read-only."
     };
     let prompt = format!(
-        "{role} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action) and scenarios (id, status, reason). Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
+        "{role} Report only JSON with passed (boolean), score (1 to 10), a short reason, findings (severity, file, line, title, failure, suggested_action), scenarios (unique id, status, reason) and guide_findings (scenario, problem). Put scratch guide wording and path notes in guide_findings, separate from product findings. Use pass only for tests you ran successfully, fail for failures including setup errors, and could_not_run for unrun tests. Do not reproduce secrets, logs or private inputs.\n{prompt}"
     );
     let message = json!({"role":"user","content":prompt});
     match selection.tool.as_str() {
