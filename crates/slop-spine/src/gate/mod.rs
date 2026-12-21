@@ -22,17 +22,104 @@ fn selected(settings: &Resolved) -> Result<(&Hook, &'static str)> {
     Ok((hook, depth))
 }
 
-pub fn program(tool: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .filter(|dir| dir.is_absolute())
+fn cargo_bin_from(
+    cargo_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    if let Some(value) = cargo_home.filter(|v| !v.is_empty()) {
+        let dir = std::path::PathBuf::from(value);
+        return dir.is_absolute().then(|| dir.join("bin"));
+    }
+    let dir = std::path::PathBuf::from(home.filter(|v| !v.is_empty())?);
+    dir.is_absolute().then(|| dir.join(".cargo/bin"))
+}
+
+fn search_dirs_from(
+    path: Option<&std::ffi::OsStr>,
+    cargo_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    let push = |dirs: &mut Vec<std::path::PathBuf>, dir: std::path::PathBuf| {
+        if dir.is_absolute() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    if let Some(path) = path {
+        for dir in std::env::split_paths(path) {
+            push(&mut dirs, dir);
+        }
+    }
+    if let Some(dir) = cargo_bin_from(cargo_home, home) {
+        push(&mut dirs, dir);
+    }
+    dirs
+}
+
+fn search_dirs() -> Vec<std::path::PathBuf> {
+    search_dirs_from(
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("CARGO_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+fn child_path_from(
+    path: Option<&std::ffi::OsStr>,
+    cargo_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<std::ffi::OsString> {
+    let extra = cargo_bin_from(cargo_home, home)?;
+    let present = path.is_some_and(|p| std::env::split_paths(p).any(|d| d == extra));
+    if present {
+        return None;
+    }
+    std::env::join_paths(search_dirs_from(path, cargo_home, home)).ok()
+}
+
+pub(crate) fn child_path() -> Option<std::ffi::OsString> {
+    child_path_from(
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("CARGO_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+fn executable(file: &std::path::Path) -> bool {
+    file.is_absolute()
+        && file.is_file()
+        && rustix::fs::access(file, rustix::fs::Access::EXEC_OK).is_ok()
+}
+
+fn program_in(tool: &str, dirs: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    if tool.is_empty() {
+        return None;
+    }
+    let path = std::path::Path::new(tool);
+    if path.is_absolute() {
+        return executable(path).then(|| path.to_path_buf());
+    }
+    if tool.contains('/') {
+        return None;
+    }
+    dirs.iter()
         .map(|dir| dir.join(tool))
-        .chain([std::path::PathBuf::from(tool)])
-        .find(|file| {
-            file.is_absolute()
-                && file.is_file()
-                && rustix::fs::access(file, rustix::fs::Access::EXEC_OK).is_ok()
-        })
+        .find(|file| executable(file))
+}
+
+fn format_dirs(dirs: &[std::path::PathBuf]) -> String {
+    if dirs.is_empty() {
+        "none".into()
+    } else {
+        dirs.iter()
+            .map(|dir| dir.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+pub fn program(tool: &str) -> Option<std::path::PathBuf> {
+    program_in(tool, &search_dirs())
 }
 
 pub fn service_login(id: &str, output: &process::Output) -> bool {
@@ -48,20 +135,22 @@ pub fn service_login(id: &str, output: &process::Output) -> bool {
 // the candidate and can only be checked after checkout.
 pub fn required(settings: &Resolved) -> Result<(&Hook, &'static str)> {
     let (hook, depth) = selected(settings)?;
+    let dirs = search_dirs();
     let mut missing = vec![];
     for argv in hook.setup.iter().chain([&hook.command]) {
         let tool = argv.first().ok_or("missing gate program")?;
         if tool.contains('/') && !std::path::Path::new(tool).is_absolute() {
             continue;
         }
-        if program(tool).is_none() {
+        if program_in(tool, &dirs).is_none() {
             missing.push(tool.as_str());
         }
     }
     if !missing.is_empty() {
         return Err(format!(
-            "Missing {depth} gate programs on this host: {}. Check PATH and repeat launch with --preflight.",
-            missing.join(", ")
+            "Missing {depth} gate programs on this host: {}. Searched: {}. Check PATH and repeat launch with --preflight.",
+            missing.join(", "),
+            format_dirs(&dirs),
         ));
     }
     Ok((hook, depth))
@@ -156,5 +245,141 @@ pub(crate) fn failure(
     match save() {
         Ok(path) => format!("{message}\nLog: {}", path.display()),
         Err(e) => format!("{message}\nCannot save private gate log: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        ffi::OsStr,
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::PathBuf,
+    };
+
+    #[test]
+    fn search_dirs_adds_cargo_bin_and_filters_relative_and_duplicates() {
+        let dirs = search_dirs_from(
+            Some(OsStr::new("/usr/bin:rel::/bin:/usr/bin")),
+            None,
+            Some(OsStr::new("/u/me")),
+        );
+        assert_eq!(
+            dirs,
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
+                PathBuf::from("/u/me/.cargo/bin"),
+            ]
+        );
+        assert_eq!(format_dirs(&dirs), "/usr/bin, /bin, /u/me/.cargo/bin");
+
+        let dedup = search_dirs_from(
+            Some(OsStr::new("/usr/bin:/u/me/.cargo/bin")),
+            None,
+            Some(OsStr::new("/u/me")),
+        );
+        assert_eq!(
+            dedup,
+            vec![PathBuf::from("/usr/bin"), PathBuf::from("/u/me/.cargo/bin"),]
+        );
+
+        let custom = search_dirs_from(
+            Some(OsStr::new("/usr/bin")),
+            Some(OsStr::new("/custom/cargo")),
+            Some(OsStr::new("/u/me")),
+        );
+        assert_eq!(
+            custom,
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/custom/cargo/bin")
+            ]
+        );
+
+        let relative_cargo = search_dirs_from(
+            Some(OsStr::new("/usr/bin")),
+            Some(OsStr::new("relative")),
+            Some(OsStr::new("/u/me")),
+        );
+        assert_eq!(relative_cargo, vec![PathBuf::from("/usr/bin")]);
+
+        let empty_cargo = search_dirs_from(
+            Some(OsStr::new("/usr/bin")),
+            Some(OsStr::new("")),
+            Some(OsStr::new("/u/me")),
+        );
+        assert_eq!(
+            empty_cargo,
+            vec![PathBuf::from("/usr/bin"), PathBuf::from("/u/me/.cargo/bin")]
+        );
+
+        let empty = search_dirs_from(Some(OsStr::new("")), None, None);
+        assert!(empty.is_empty());
+        assert_eq!(format_dirs(&empty), "none");
+    }
+
+    #[test]
+    fn child_path_appends_cargo_bin_only_when_missing() {
+        assert_eq!(
+            child_path_from(
+                Some(OsStr::new("/usr/bin:/bin")),
+                None,
+                Some(OsStr::new("/u/me"))
+            ),
+            Some(std::ffi::OsString::from("/usr/bin:/bin:/u/me/.cargo/bin"))
+        );
+        assert_eq!(
+            child_path_from(
+                Some(OsStr::new("/usr/bin:/u/me/.cargo/bin/:/bin")),
+                None,
+                Some(OsStr::new("/u/me")),
+            ),
+            None
+        );
+        assert_eq!(
+            child_path_from(
+                Some(OsStr::new("/usr/bin")),
+                Some(OsStr::new("/opt/cargo")),
+                Some(OsStr::new("/u/me")),
+            ),
+            Some(std::ffi::OsString::from("/usr/bin:/opt/cargo/bin"))
+        );
+        assert_eq!(
+            child_path_from(
+                Some(OsStr::new("/usr/bin")),
+                Some(OsStr::new("rel")),
+                Some(OsStr::new("/u/me")),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn program_in_finds_executable_symlink_and_rejects_invalid_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let cargo_bin = dir.path().join(".cargo/bin");
+        fs::create_dir_all(&cargo_bin).unwrap();
+        let rustup = cargo_bin.join("rustup");
+        fs::write(&rustup, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&rustup, fs::Permissions::from_mode(0o700)).unwrap();
+        let cargo = cargo_bin.join("cargo");
+        symlink("rustup", &cargo).unwrap();
+
+        let plain = cargo_bin.join("plain");
+        fs::write(&plain, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&plain, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink("missing-target", cargo_bin.join("broken")).unwrap();
+        fs::create_dir(cargo_bin.join("subdir")).unwrap();
+
+        let dirs = vec![cargo_bin.clone()];
+        assert_eq!(program_in("cargo", &dirs), Some(cargo.clone()));
+        assert_eq!(program_in("plain", &dirs), None);
+        assert_eq!(program_in("broken", &dirs), None);
+        assert_eq!(program_in("subdir", &dirs), None);
+        assert_eq!(program_in("sub/cargo", &dirs), None);
+        assert_eq!(program_in("", &dirs), None);
+        assert_eq!(program_in(cargo.to_str().unwrap(), &[]), Some(cargo));
     }
 }
