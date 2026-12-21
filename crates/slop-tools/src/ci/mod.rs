@@ -162,7 +162,7 @@ impl Context {
         } else {
             "failed"
         };
-        // A build stopped by a newer push is cancelled and its unstarted jobs look dropped.
+        // A build stopped by a newer push is cancelled but can still hold failed jobs.
         if !run.complete || run.result != failure {
             return Err("run has no completed initial failed jobs");
         }
