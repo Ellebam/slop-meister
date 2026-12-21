@@ -69,12 +69,10 @@ fn child_path_from(
     cargo_home: Option<&std::ffi::OsStr>,
     home: Option<&std::ffi::OsStr>,
 ) -> Option<std::ffi::OsString> {
-    let extra = cargo_bin_from(cargo_home, home)?;
-    let present = path.is_some_and(|p| std::env::split_paths(p).any(|d| d == extra));
-    if present {
-        return None;
-    }
-    std::env::join_paths(search_dirs_from(path, cargo_home, home)).ok()
+    let dirs = search_dirs_from(path, cargo_home, home);
+    (!dirs.is_empty())
+        .then(|| std::env::join_paths(dirs).ok())
+        .flatten()
 }
 
 pub(crate) fn child_path() -> Option<std::ffi::OsString> {
@@ -107,12 +105,28 @@ fn program_in(tool: &str, dirs: &[std::path::PathBuf]) -> Option<std::path::Path
         .find(|file| executable(file))
 }
 
+fn sanitize_dir(dir: &std::path::Path) -> String {
+    dir.to_string_lossy()
+        .chars()
+        .map(|c| match c {
+            // Control characters drive the terminal, and these format characters reorder or hide text.
+            '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}' => c.escape_debug().to_string(),
+            _ if c.is_control() => c.escape_debug().to_string(),
+            _ => c.to_string(),
+        })
+        .collect()
+}
+
 fn format_dirs(dirs: &[std::path::PathBuf]) -> String {
     if dirs.is_empty() {
         "none".into()
     } else {
         dirs.iter()
-            .map(|dir| dir.display().to_string())
+            .map(|dir| sanitize_dir(dir))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -318,25 +332,29 @@ mod tests {
         let empty = search_dirs_from(Some(OsStr::new("")), None, None);
         assert!(empty.is_empty());
         assert_eq!(format_dirs(&empty), "none");
+
+        let tainted = format_dirs(&[PathBuf::from("/tmp/a\x1bb/\u{202e}c")]);
+        assert!(!tainted.contains('\x1b') && !tainted.contains('\u{202e}'));
+        assert!(tainted.contains("\\u{1b}") && tainted.contains("\\u{202e}"));
     }
 
     #[test]
-    fn child_path_appends_cargo_bin_only_when_missing() {
+    fn child_path_filters_relative_entries_and_appends_cargo_bin() {
         assert_eq!(
             child_path_from(
-                Some(OsStr::new("/usr/bin:/bin")),
+                Some(OsStr::new("rel:/usr/bin::/bin")),
                 None,
-                Some(OsStr::new("/u/me"))
+                Some(OsStr::new("/u/me")),
             ),
             Some(std::ffi::OsString::from("/usr/bin:/bin:/u/me/.cargo/bin"))
         );
         assert_eq!(
             child_path_from(
-                Some(OsStr::new("/usr/bin:/u/me/.cargo/bin/:/bin")),
+                Some(OsStr::new("rel:/usr/bin:/u/me/.cargo/bin/:/bin")),
                 None,
                 Some(OsStr::new("/u/me")),
             ),
-            None
+            Some(std::ffi::OsString::from("/usr/bin:/u/me/.cargo/bin/:/bin"))
         );
         assert_eq!(
             child_path_from(
@@ -352,8 +370,9 @@ mod tests {
                 Some(OsStr::new("rel")),
                 Some(OsStr::new("/u/me")),
             ),
-            None
+            Some(std::ffi::OsString::from("/usr/bin"))
         );
+        assert_eq!(child_path_from(Some(OsStr::new("rel")), None, None), None);
     }
 
     #[test]
