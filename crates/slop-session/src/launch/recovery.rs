@@ -73,29 +73,47 @@ fn restore_lock(dir: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Apply an explicit `--repin` to primary and companion workspaces while holding `spine.guard`.
-pub(super) fn apply_repin(
-    ws: &Path,
-    state: &mut Value,
-    settings: &Resolved,
-    repin: &Repin,
-) -> Result<Value, String> {
-    let paths: Vec<PathBuf> = if state["directory"] == true {
+pub(super) struct RepinGuard {
+    paths: Vec<(PathBuf, PathBuf)>,
+    _guards: Vec<Lock>,
+}
+
+/// Acquire `spine.guard` on primary and all companions before stopping the old worker.
+pub(super) fn lock_repin(ws: &Path, state: &Value) -> Result<RepinGuard, String> {
+    let members: Vec<PathBuf> = if state["directory"] == true {
         vec![ws.to_path_buf()]
     } else {
         repository::paths(ws, state)?
     };
-    let mut guards = Vec::with_capacity(paths.len());
-    let mut backups = Vec::with_capacity(paths.len());
-    for path in &paths {
-        let dir = workspace::location(path)?;
+    let mut guards = Vec::with_capacity(members.len());
+    let mut paths = Vec::with_capacity(members.len());
+    for path in members {
+        let dir = workspace::location(&path)?;
         guards.push(
             Lock::acquire(&dir.join("spine.guard"))
                 .map_err(|_| "workspace busy, retry re-pin after review or delivery")?,
         );
+        workspace::verify(&path)?;
+        paths.push((path, dir));
+    }
+    Ok(RepinGuard {
+        paths,
+        _guards: guards,
+    })
+}
+
+/// Apply an explicit `--repin` to primary and companion workspaces while holding `RepinGuard`.
+pub(super) fn apply_repin(
+    guard: RepinGuard,
+    state: &mut Value,
+    settings: &Resolved,
+    repin: &Repin,
+) -> Result<Value, String> {
+    let mut backups = Vec::with_capacity(guard.paths.len());
+    for (path, dir) in &guard.paths {
         let prior_state = workspace::verify(path)?;
         let prior_lock = workspace::read(&dir.join("spine.lock.toml"))?;
-        backups.push((path.clone(), dir, prior_state, prior_lock));
+        backups.push((path.clone(), dir.clone(), prior_state, prior_lock));
     }
     let entry = json!({
         "at": timestamp_utc(),

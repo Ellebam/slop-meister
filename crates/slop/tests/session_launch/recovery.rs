@@ -1007,3 +1007,123 @@ fn repin_picks_up_gate_set_later() {
         json!(["/usr/bin/true"])
     );
 }
+
+#[test]
+fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
+    let name = "slopmeister-edge";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let second = t.target("companion");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&[
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--repository",
+        path(&second),
+    ]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let companion = ws.join(".slopmeister-repos/companion");
+
+    // 1. A busy companion spine.guard must refuse --repin BEFORE stopping the live worker.
+    let guard =
+        slop_core::api::lock::Lock::acquire(&t.config(&companion).join("spine.guard")).unwrap();
+    let busy = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert!(
+        busy["ok"] == false
+            && busy["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("workspace busy")),
+        "{busy}"
+    );
+    assert!(t.state.join("live").exists());
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "codex");
+    drop(guard);
+
+    // 2. Switch Codex -> Claude, upgrade under Claude, then switch back Claude -> Codex.
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let to_claude = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert_eq!(to_claude["ok"], true, "{to_claude}");
+
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next_release = release(
+        &t.home,
+        b"#!/bin/sh\n# upgraded-under-claude\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let upgraded_claude = t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(upgraded_claude["ok"], true, "{upgraded_claude}");
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["release"],
+        next_release
+    );
+
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let back_to_codex = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+    ]);
+    assert_eq!(back_to_codex["ok"], true, "{back_to_codex}");
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "codex");
+
+    // 3. Switching to OpenCode when a stale .tier file exists must not reject confirmation.
+    let oc_bin = t.tools.join("opencode");
+    executable(
+        &oc_bin,
+        r#"#!/bin/sh
+if [ "$1" = "session" ] && [ "$2" = "list" ]; then
+    printf '[{"id":"ses_1","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
+    exit 0
+fi
+if [ "$1" = "export" ] && [ "$2" = "ses_1" ]; then
+    printf '{"info":{"id":"ses_1","directory":"%s"},"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"Mode: freeform\\n\\nCheck it."}]},{"info":{"role":"assistant","providerID":"p","modelID":"m"}}]}\n' "$TEST_WS"
+    exit 0
+fi
+exit 0
+"#,
+    );
+    put(
+        t.state.join(format!("{name}.tier")),
+        r#"{"tier":"light","kind":"routine","reason":"","model":"gpt-6.1-terra","branches":["slopmeister-edge"]}"#,
+    );
+    t.env.insert("TEST_TOOL", "opencode".into());
+    let to_oc = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "p/m",
+    ]);
+    assert_eq!(to_oc["ok"], true, "{to_oc}");
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "opencode");
+
+    // 4. Ordinary OpenCode --redispatch (without --repin) keeps working even if a companion has opencode.json.
+    put(companion.join("opencode.json"), "{}");
+    let plain_oc = t.launch(&["--redispatch"]);
+    assert_eq!(plain_oc["ok"], true, "{plain_oc}");
+}

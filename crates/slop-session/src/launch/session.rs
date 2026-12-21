@@ -160,7 +160,10 @@ pub(super) fn run(
     let light_allowed = target.get("light_tier").and_then(|v| v.as_str()) == Some("on");
     let (settings, record, repin) =
         settings(&mut restored, &ws, prior.as_ref(), light_allowed, overrides)?;
-    let record = record || (restored.has("repin") && super::tier::exists(&home, &restored.name));
+    let record = record
+        || (restored.has("repin")
+            && restored.tool() != "opencode"
+            && super::tier::exists(&home, &restored.name));
     let o = &restored;
     let mut plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
     if !o.has("push-branch")
@@ -312,7 +315,7 @@ pub(super) fn run(
     if let Some(session) = o.get("resume") {
         crate::account::check_resume(&ws, session)?;
     }
-    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws)?;
+    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws, o.has("repin"))?;
     let payload = if reuse {
         None
     } else {
@@ -392,6 +395,11 @@ pub(super) fn run(
     } else {
         None
     };
+    let repin_guard = if repin.is_some() {
+        Some(super::recovery::lock_repin(&ws, &state)?)
+    } else {
+        None
+    };
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = true;
@@ -403,10 +411,11 @@ pub(super) fn run(
         plot: &plot,
     };
     let mut previous = None;
+    let mut upgraded = false;
     let mut repin_record = None;
     if o.has("redispatch") {
         let upgrade = o.has("upgrade") && state["release"] != pin.release.as_str();
-        if upgrade && o.tool() == "codex" {
+        if upgrade {
             let old = slop_core::api::release::Digest::try_from(
                 state["release"]
                     .as_str()
@@ -427,10 +436,11 @@ pub(super) fn run(
             workspace::reload(&ws, &state, &delivery)?;
             state["files"] = workspace::verify(&ws)?["files"].take();
             state["release"] = json!(pin.release);
+            upgraded = true;
         }
-        if let Some(ref info) = repin {
+        if let (Some(guard), Some(info)) = (repin_guard, repin.as_ref()) {
             repin_record = Some(super::recovery::apply_repin(
-                &ws, &mut state, &settings, info,
+                guard, &mut state, &settings, info,
             )?);
         }
     }
@@ -527,6 +537,30 @@ pub(super) fn run(
         &pin.binary,
         previous.as_deref(),
     )?;
+    // If an upgrade rotated `.codex/hooks.json` while another client is active, rotate any
+    // existing Codex hook trust for this workspace too so a later `--repin --tool codex` works.
+    if upgraded && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
+        let codex_cfg = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| login.join(".codex"))
+            .join("config.toml");
+        if codex_cfg.is_file()
+            && fs::read_to_string(&codex_cfg).is_ok_and(|text| {
+                text.contains(ws.join(".codex/hooks.json").to_string_lossy().as_ref())
+            })
+        {
+            let mut codex_opts = o.clone();
+            codex_opts.flags.insert("tool".into(), vec!["codex".into()]);
+            clients::trust(
+                &login,
+                &codex_opts,
+                trust_root,
+                &ws,
+                &pin.binary,
+                previous.as_deref(),
+            )?;
+        }
+    }
     let policy = if let Some(dir) = profile {
         clients::Policy::Claude(dir)
     } else if flags.is_empty() {
