@@ -1585,3 +1585,194 @@ fn workspace_remove_explains_detached_nested_and_removes_readonly() {
         "symlink target permissions were mutated"
     );
 }
+
+#[test]
+fn upgrade_migrates_long_codex_gate_root() {
+    let name = "slopmeister-285-long-codex-name";
+    assert!(name.len() > 20);
+    let mut t = World::new(name);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex"]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let current_gate = slop_spine::receipt::gate_root(&t.home, name).unwrap();
+    let suffix = current_gate
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix(".slop-gate-.")
+        .unwrap();
+    let legacy_gate = t.home.join(format!(".slop-gate-~{suffix}"));
+    let current_str = current_gate.to_str().unwrap();
+    let legacy_str = legacy_gate.to_str().unwrap();
+
+    // Simulate a workspace created before #299 with the legacy tilde gate root in `.codex/config.toml`.
+    let codex_cfg = t.ws.join(".codex/config.toml");
+    let before = text(&codex_cfg);
+    assert!(before.contains(current_str), "{before}");
+    let legacy_cfg = before.replace(current_str, legacy_str);
+    assert!(legacy_cfg.contains(legacy_str) && !legacy_cfg.contains(current_str));
+    fs::write(&codex_cfg, &legacy_cfg).unwrap();
+    let state_path = t.config(&t.ws).join("state.json");
+    let mut state = read(&state_path);
+    state["files"][".codex/config.toml"][0] =
+        json!(slop_core::api::hex::sha256(legacy_cfg.as_bytes()));
+    slop_core::api::state::save(&state_path, &state).unwrap();
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+
+    // Upgrade to a newer release and verify `.codex/config.toml` replaces the tilde gate root.
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next = release(
+        &t.home,
+        b"#!/bin/sh\n# upgraded-285\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let upgraded = t.launch(&["--tool", "codex", "--redispatch", "--upgrade"]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
+    assert_eq!(read(&state_path)["release"], next);
+
+    let after = text(&codex_cfg);
+    let parsed: toml::Value = toml::from_str(&after).unwrap();
+    let roots: Vec<&str> = parsed["sandbox_workspace_write"]["writable_roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let gate_entries: Vec<&str> = roots
+        .iter()
+        .copied()
+        .filter(|r| r.contains(".slop-gate-"))
+        .collect();
+    assert_eq!(gate_entries, vec![current_str], "{after}");
+    assert!(!after.contains(legacy_str), "{after}");
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+}
+
+#[test]
+fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
+    let mut t = World::new("slopmeister-remove-slow");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let ws_a = t.ws.clone();
+    let launched_a = t.launch(&["--tool", "codex"]);
+    assert_eq!(launched_a["ok"], true, "{launched_a}");
+    // Mark Worker A inactive so `workspace remove` can proceed.
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Locate real `git` before wrapping it in `t.tools/git` to deterministically block `worktree remove`.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH");
+    let marker = t.root.join("removing.marker");
+    let fifo = t.root.join("release.fifo");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"worktree\" ] && [ \"$2\" = \"remove\" ] && [ -e \"{}\" ]; then\n  : > \"{}\"\n  read _ < \"{}\"\nfi\nexec \"{}\" \"$@\"\n",
+            path(&fifo),
+            path(&marker),
+            path(&fifo),
+            path(&real_git)
+        ),
+    );
+
+    // Start slow removal of Worker A on a background thread.
+    let env_remove = t.env.clone();
+    let home_remove = t.home.clone();
+    let ws_a_remove = ws_a.clone();
+    let remover = std::thread::spawn(move || {
+        let out = Command::new(SLOP)
+            .env_clear()
+            .envs(&env_remove)
+            .current_dir(&home_remove)
+            .args(["--json", "workspace", "remove", path(&ws_a_remove)])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("remove output: {out:?}"));
+        assert_eq!(v["ok"], true, "{v}");
+        v
+    });
+
+    // Wait until `workspace remove` is genuinely paused inside `git worktree remove`.
+    let wait_start = std::time::Instant::now();
+    while !marker.exists() {
+        assert!(
+            wait_start.elapsed() < std::time::Duration::from_secs(15),
+            "timed out waiting for slow git worktree remove to start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    // Launch Worker B while Worker A's removal is blocked mid-flight.
+    let ws_b = t.repo.join(".worktrees/slopmeister-during-remove");
+    t.ws = ws_b.clone();
+    t.env.insert("TEST_WS", path(&ws_b).into());
+    let launched_b = t.launch(&["--tool", "codex"]);
+    assert_eq!(launched_b["ok"], true, "{launched_b}");
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&ws_b)],
+    );
+
+    // Release the FIFO so Worker A's removal finishes cleanly.
+    fs::write(&fifo, "go\n").unwrap();
+    let removed = remover.join().unwrap();
+    assert_eq!(removed["result"]["removed"], true, "{removed}");
+    assert!(!ws_a.exists(), "Worker A directory remained");
+    fs::remove_file(&fifo).unwrap();
+    fs::remove_file(t.tools.join("git")).unwrap();
+
+    let state_dir = t.home.join(".local/state/slop");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 1);
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Short `launch-index.lock` collision: hold for 250ms and verify Worker C waits and succeeds.
+    let lock_path = state_dir.join("launch-index.lock");
+    let mut held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
+    held.set_holder("short-index-op");
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        drop(held);
+    });
+    let ws_c = t.repo.join(".worktrees/slopmeister-after-short-lock");
+    t.ws = ws_c.clone();
+    t.env.insert("TEST_WS", path(&ws_c).into());
+    let launched_c = t.launch(&["--tool", "codex"]);
+    releaser.join().unwrap();
+    assert_eq!(launched_c["ok"], true, "{launched_c}");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Recovery after a deletion whose final `pin::removed` failed: `workspace forget` retires the ref.
+    let ws_d = t.repo.join(".worktrees/slopmeister-forget-recover");
+    t.ws = ws_d.clone();
+    t.env.insert("TEST_WS", path(&ws_d).into());
+    let launched_d = t.launch(&["--tool", "codex"]);
+    assert_eq!(launched_d["ok"], true, "{launched_d}");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 3);
+    t.git(&t.repo, &["worktree", "remove", "--force", path(&ws_d)]);
+    assert!(!ws_d.exists());
+    // Orphaned launch ref remains until `workspace forget` retires it.
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 3);
+    let forgotten = t.ok(&t.home, &["workspace", "forget", path(&ws_d)]);
+    assert_eq!(forgotten["forgotten"], json!(ws_d), "{forgotten}");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+}

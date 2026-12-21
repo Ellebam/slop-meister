@@ -273,8 +273,7 @@ pub(super) fn run(node: &Node, op: &str, m: &ArgMatches) -> Result<Value, String
     if !committed {
         let _guard = lock(&node.root)?;
         let mut roster = read(&node.root)?;
-        let _index =
-            Lock::acquire(&node.root.join("launch-index.lock")).map_err(|_| "launch index busy")?;
+        let _index = crate::launch::pin::lock_index(&node.root, "node-transfer")?;
         reconciled(&node.root, &t)?;
         for p in earlier {
             if roster.plots.get(&p.plot) != Some(p) || roster.active.get(&p.plot) != Some(&0) {

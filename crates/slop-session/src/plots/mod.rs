@@ -54,8 +54,8 @@ pub(crate) fn inspection_root(render: crate::api::Renderer) -> Result<PathBuf, S
 
     // Only the installed renderer may resolve a linked overlay and merge shipped plots.
     let paths = crate::workspace::home()?;
-    let pin = crate::launch::pin::Pin::select(None).map_err(|e| {
-        if e == "launch index busy or unsafe" {
+    let pin = crate::launch::pin::Pin::try_select(None).map_err(|e| {
+        if e.starts_with("launch index busy") {
             format!("{e}, retry after launch if busy")
         } else {
             format!("cannot inspect installed plots: {e}")

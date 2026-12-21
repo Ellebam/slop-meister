@@ -19,7 +19,7 @@ struct Change {
 }
 
 impl Change {
-    fn apply(&mut self, release: &Value) -> Result<(), String> {
+    fn apply(&mut self, release: &Value, index: Option<&pin::IndexLock>) -> Result<(), String> {
         if verify(&self.ws)? != self.before {
             return Err("workspace changed during reload".into());
         }
@@ -45,7 +45,12 @@ impl Change {
         }
         after["files"] = files(&self.ws, &roots)?;
         if &after["release"] != release {
-            pin::repin(&self.ws, &after["release"], release)?;
+            pin::repin(
+                index.ok_or("missing launch index lock")?,
+                &self.ws,
+                &after["release"],
+                release,
+            )?;
             self.repinned = Some(release.clone());
             after["release"] = release.clone();
         }
@@ -54,7 +59,7 @@ impl Change {
         verify(&self.ws)?;
         Ok(())
     }
-    fn restore(&mut self) -> Result<(), String> {
+    fn restore(&mut self, index: Option<&pin::IndexLock>) -> Result<(), String> {
         for key in self.applied.drain(..).rev() {
             let path = self.ws.join(key);
             if path.exists() {
@@ -67,7 +72,12 @@ impl Change {
             }
         }
         if let Some(next) = &self.repinned {
-            pin::repin(&self.ws, next, &self.before["release"])?;
+            pin::repin(
+                index.ok_or("missing launch index lock")?,
+                &self.ws,
+                next,
+                &self.before["release"],
+            )?;
         }
         state::save(&location(&self.ws)?.join("state.json"), &self.before)
             .map_err(|_| "cannot restore workspace state".into())
@@ -104,12 +114,27 @@ pub(crate) fn reload(
                 payload::agreements(delivery.dist, &before, delivery.plot, delivery.home)?,
             )
         } else {
-            // Keep frozen rules and permissions. Only substitute the verified binary path.
+            // Keep frozen rules and permissions. Substitute the verified binary path
+            // and replace any legacy tilde-named long-task gate root in `.codex/config.toml`.
             let old = format!(
                 "/releases/{}/slop",
                 s["release"].as_str().ok_or("missing release")?
             );
             let next = format!("/releases/{}/slop", delivery.pin.release.as_str());
+            let gate_swap = before["task"]
+                .as_str()
+                .filter(|task| task.len() > 20)
+                .map(|task| -> Result<(String, String), String> {
+                    let current = slop_spine::receipt::gate_root(delivery.home, task)?;
+                    let suffix = current
+                        .file_name()
+                        .and_then(|v| v.to_str())
+                        .and_then(|v| v.strip_prefix(".slop-gate-."))
+                        .ok_or("unexpected gate root")?;
+                    let legacy = delivery.home.join(format!(".slop-gate-~{suffix}"));
+                    Ok((json!(legacy).to_string(), json!(current).to_string()))
+                })
+                .transpose()?;
             let mut keys = Vec::new();
             let mut new = payload::Files::new();
             for key in [
@@ -126,9 +151,15 @@ pub(crate) fn reload(
                 };
                 let text = String::from_utf8(super::read(&path.join(key))?)
                     .map_err(|_| "invalid configuration")?;
-                if text.contains(&old) {
+                let mut updated = text.replace(&old, &next);
+                if key == ".codex/config.toml"
+                    && let Some((legacy_gate, current_gate)) = &gate_swap
+                {
+                    updated = updated.replace(legacy_gate, current_gate);
+                }
+                if updated != text {
                     let mode = entry[1].as_u64().ok_or("missing file mode")? as u32;
-                    new.insert(key.into(), (text.replace(&old, &next).into_bytes(), mode));
+                    new.insert(key.into(), (updated.into_bytes(), mode));
                     keys.push(key);
                 }
             }
@@ -155,11 +186,18 @@ pub(crate) fn reload(
             repinned: None,
         });
     }
+    let index = if release != s["release"] {
+        let guard = pin::lock_index(&super::home()?.state(), "upgrade")?;
+        super::pinned(&delivery.pin.release)?;
+        Some(guard)
+    } else {
+        None
+    };
     for i in 0..changes.len() {
-        if let Err(e) = changes[i].apply(&release) {
+        if let Err(e) = changes[i].apply(&release, index.as_ref()) {
             let mut retained = Vec::new();
             for mut change in changes.into_iter().take(i + 1).rev() {
-                if !change.applied.is_empty() && change.restore().is_err() {
+                if !change.applied.is_empty() && change.restore(index.as_ref()).is_err() {
                     retained.push(change.backup.keep());
                 }
             }

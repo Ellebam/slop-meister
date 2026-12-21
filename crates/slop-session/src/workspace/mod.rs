@@ -28,7 +28,7 @@ pub(crate) fn hash(bytes: &[u8]) -> String {
     slop_core::api::hex::sha256(bytes)
 }
 
-fn absent(pid: u32) -> bool {
+pub(crate) fn absent(pid: u32) -> bool {
     i32::try_from(pid)
         .ok()
         .filter(|&raw| raw > 0)
