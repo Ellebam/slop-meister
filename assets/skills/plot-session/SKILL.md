@@ -27,7 +27,7 @@ For remote workers, add `--host <dedicated-ssh-alias>` before `--`, including on
 
 ## Launch
 
-To check roles before launch, even outside a worktree, use `slop spine resolve --plot <plot> --tool <tool> [--kind <kind>] [--set <key=value>] --json`. Pass the same overrides as the launch and read `roles` and `sources`. Add `--preflight` to the launch or slot command to preview its roles. Use `slop spine explain` in a running session for its saved settings.
+To preview profile roles before launch, even outside a worktree, use `slop spine resolve --plot <plot> --tool <tool> [--kind <kind>] [--set <key=value>] --json` and read `roles` and `sources`. To preview effective roles including `--model`, `--tier` and short-term model overrides, add `--preflight` to the exact launch or slot command. Inside a session worktree, use `slop spine explain` for its saved settings.
 
 For fresh repository workers, follow [Choose the worker command](dispatcher.md#choose-the-worker-command) before launching. The plain launcher refuses an unslotted spine launch for a resource-declaring plot and prints the slot retry with the same name and options.
 

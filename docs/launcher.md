@@ -36,9 +36,9 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 ## Preview roles
 
-Before launch, run `slop spine resolve --plot <plot> --tool <tool> --json` with the intended `--kind` and `--set` options. Read `roles` for the selections and `sources` for their origin. This works outside a worktree. Inside a session, `slop spine explain` shows its saved settings.
+Before launch, run `slop spine resolve --plot <plot> --tool <tool> --json` with the intended `--kind` and `--set` options to preview profile selections. Read `roles` for the selections and `sources` for their origin. This works outside a worktree. Inside a session worktree, `slop spine explain` shows its saved settings.
 
-Both `slop launch --preflight` and `slop slot up --preflight` show the resolved `worker`, `support` and, when enabled, `end_reviewer` under `roles`. The top-level `worker` field still matches `roles.worker`.
+For the effective launch roles, including `--model`, `--tier` and short-term model overrides, add `--preflight` to the exact `slop launch` or `slop slot up` command. Both show the resolved `worker`, `support` and, when enabled, `end_reviewer` under `roles`. The top-level `worker` field still matches `roles.worker`.
 
 ## Rust test candidate
 

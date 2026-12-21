@@ -94,7 +94,7 @@ Without `--full`, newer Orca omits each Run's coordinator and `legacy` fields. O
 
 For worker-to-manager mail, use the delivered `slop mail send` helper instead of separate `run-current`, `orchestration send` and `orchestration check --wait` commands. It defaults `--to` to `manager_run` in saved `state.json`, caches your own Run by terminal handle, reads long bodies from stdin or `--body-file`, sends once, and blocks inline on Orca's consuming `check --wait` up to 30 seconds (`--wait-ms`, default 25000). It prints projected JSON with `sent` (`true`, `false` or `"unknown"`), `message_id`, `send_request_id`, `check_request_id`, `received` and `timed_out`. When `sent` is `"unknown"`, inspect `send_request_id` with `request-show` and never resend. When `sent` is `true` and `check_error` appears (including a malformed envelope), never resend and recover the consumed batch with `check_request_id` and `--retry-request`. On `timed_out: true`, end your turn so Orca's idle inbox notice delivers any later reply.
 
-Use `--type handoff` for a block or result the manager must act on and `--type question` for a decision. For your saved manager bot, `slop mail send` turns an omitted type or `--type status` into a handoff so the manager wakes up. Other bots record status without waking up.
+Use `--type handoff` for any block, result or recovery request a bot must act on and `--type question` for a decision. For your saved manager bot, `slop mail send` turns an omitted type or `--type status` into a handoff so the manager wakes up. Other bots record status without waking up, so pass `--type handoff` when another bot must act.
 
 ```
 slop mail send --type handoff --subject 'Push gate: <repo> <head>' --body-file - --wait-ms 25000
