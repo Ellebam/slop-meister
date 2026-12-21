@@ -72,20 +72,31 @@ fn matches(input: &str, pattern: &str) -> bool {
 struct Opening {
     reply: Option<String>,
     post_tool_words: Vec<usize>,
+    tool_items: usize,
+    timeline: Vec<String>,
 }
 
 impl Opening {
-    fn stats(&self, chosen: &str) -> String {
+    fn stats(&self, chosen: &str, last_message_words: Option<usize>) -> String {
+        let last = last_message_words.map_or_else(|| "none".into(), |n| n.to_string());
         format!(
-            "post_tool_messages={} post_tool_words={:?} chosen_words={}",
+            "tool_items={} timeline=[{}] post_tool_messages={} post_tool_words={:?} chosen_words={} last_message_words={}",
+            self.tool_items,
+            self.timeline.join(","),
             self.post_tool_words.len(),
             self.post_tool_words,
             chosen.split_whitespace().count(),
+            last,
         )
     }
 }
 
-fn select_opening(post_tool: Vec<String>, fallback_last: bool) -> Opening {
+fn select_opening(
+    post_tool: Vec<String>,
+    tool_items: usize,
+    timeline: Vec<String>,
+    fallback_last: bool,
+) -> Opening {
     let post_tool_words = post_tool
         .iter()
         .map(|m| m.split_whitespace().count())
@@ -98,6 +109,8 @@ fn select_opening(post_tool: Vec<String>, fallback_last: bool) -> Opening {
     Opening {
         reply,
         post_tool_words,
+        tool_items,
+        timeline,
     }
 }
 
@@ -123,6 +136,8 @@ fn has_opening_structure(text: &str) -> bool {
 // short heading line before it or a trailing status after it cannot replace it.
 fn codex_opening_with_stats(events: &[u8]) -> Opening {
     let mut post_tool: Vec<String> = Vec::new();
+    let mut tool_items = 0usize;
+    let mut timeline: Vec<String> = Vec::new();
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).expect("invalid Codex JSON event");
         let kind = row["item"]["type"].as_str();
@@ -132,16 +147,21 @@ fn codex_opening_with_stats(events: &[u8]) -> Opening {
         ) && kind.is_some_and(|k| !matches!(k, "agent_message" | "reasoning"))
         {
             post_tool.clear();
+            if row["type"] == "item.completed" {
+                tool_items += 1;
+                timeline.push("tool".into());
+            }
             continue;
         }
         if row["type"] == "item.completed"
             && kind == Some("agent_message")
             && let Some(message) = row["item"]["text"].as_str()
         {
+            timeline.push(message.split_whitespace().count().to_string());
             post_tool.push(message.to_owned());
         }
     }
-    select_opening(post_tool, false)
+    select_opening(post_tool, tool_items, timeline, false)
 }
 
 fn codex_opening(events: &[u8]) -> Option<String> {
@@ -157,6 +177,8 @@ fn agy_opening_with_stats(events: &[u8]) -> Option<Opening> {
     let mut done = false;
     let mut saw_step = false;
     let mut post_tool: Vec<String> = Vec::new();
+    let mut tool_items = 0usize;
+    let mut timeline: Vec<String> = Vec::new();
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).ok()?;
         if row["event"] == "result" {
@@ -164,11 +186,12 @@ fn agy_opening_with_stats(events: &[u8]) -> Option<Opening> {
                 return None;
             }
             return if saw_step {
-                done.then(|| select_opening(post_tool, true))
+                done.then(|| select_opening(post_tool, tool_items, timeline, true))
             } else {
-                row["result"]["response"]
-                    .as_str()
-                    .map(|s| select_opening(vec![s.to_owned()], true))
+                row["result"]["response"].as_str().map(|s| {
+                    let words = s.split_whitespace().count().to_string();
+                    select_opening(vec![s.to_owned()], 0, vec![words], true)
+                })
             };
         }
         let step = &row["step_update"];
@@ -186,10 +209,13 @@ fn agy_opening_with_stats(events: &[u8]) -> Option<Opening> {
                 }
                 if step["state"] == "DONE" {
                     done = true;
+                    timeline.push(answer.split_whitespace().count().to_string());
                     post_tool.push(answer.clone());
                 }
             } else {
                 post_tool.clear();
+                tool_items += 1;
+                timeline.push("tool".into());
                 index = None;
                 answer.clear();
                 done = false;
@@ -209,9 +235,12 @@ fn claude_opening_with_stats(events: &[u8]) -> Option<Opening> {
     if let Ok(row) = serde_json::from_slice::<Value>(events)
         && let Some(text) = row["result"].as_str()
     {
-        return Some(select_opening(vec![text.to_owned()], true));
+        let words = text.split_whitespace().count().to_string();
+        return Some(select_opening(vec![text.to_owned()], 0, vec![words], true));
     }
     let mut post_tool: Vec<String> = Vec::new();
+    let mut tool_items = 0usize;
+    let mut timeline: Vec<String> = Vec::new();
     let mut fallback = None;
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).ok()?;
@@ -220,6 +249,8 @@ fn claude_opening_with_stats(events: &[u8]) -> Option<Opening> {
         {
             if blocks.iter().any(|b| b["type"] == "tool_use") {
                 post_tool.clear();
+                tool_items += 1;
+                timeline.push("tool".into());
                 continue;
             }
             let text = blocks
@@ -228,6 +259,7 @@ fn claude_opening_with_stats(events: &[u8]) -> Option<Opening> {
                 .filter_map(|b| b["text"].as_str())
                 .collect::<String>();
             if !text.is_empty() {
+                timeline.push(text.split_whitespace().count().to_string());
                 post_tool.push(text);
             }
         } else if let Some(text) = row["result"].as_str() {
@@ -235,9 +267,12 @@ fn claude_opening_with_stats(events: &[u8]) -> Option<Opening> {
         }
     }
     if !post_tool.is_empty() {
-        Some(select_opening(post_tool, true))
+        Some(select_opening(post_tool, tool_items, timeline, true))
     } else {
-        fallback.map(|text| select_opening(vec![text], true))
+        fallback.map(|text| {
+            let words = text.split_whitespace().count().to_string();
+            select_opening(vec![text], tool_items, vec![words], true)
+        })
     }
 }
 
@@ -513,6 +548,8 @@ fn run(tool: &str) {
             out.stderr.len()
         );
     }
+    let last_text = (tool == "codex" && last.is_file()).then(|| text(&last));
+    let last_words = last_text.as_deref().map(|s| s.split_whitespace().count());
     let extracted = if tool == "claude" {
         claude_opening_with_stats(&out.stdout).expect("missing claude result")
     } else if tool == "agy" {
@@ -520,8 +557,11 @@ fn run(tool: &str) {
     } else {
         codex_opening_with_stats(&out.stdout)
     };
-    let reply = extracted.reply.clone().unwrap_or_else(|| text(last));
-    let stats = extracted.stats(&reply);
+    let reply = extracted
+        .reply
+        .clone()
+        .unwrap_or_else(|| last_text.unwrap_or_else(|| text(&last)));
+    let stats = extracted.stats(&reply, last_words);
     eprintln!("{tool} {} {stats}", opening_shape(&reply));
     if let Err(err) = check_opening(&t, &private, tool, &reply) {
         panic!("{tool} opening check failed: {err} ({stats})");
@@ -673,12 +713,11 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     .join("\n");
     let agy_extracted = agy_opening_with_stats(agy_short_before_opening.as_bytes()).unwrap();
     assert_eq!(agy_extracted.reply.as_deref(), Some(reply));
+    let reply_words = reply.split_whitespace().count();
     assert_eq!(
-        agy_extracted.stats(reply),
+        agy_extracted.stats(reply, None),
         format!(
-            "post_tool_messages=3 post_tool_words=[5, {}, 4] chosen_words={}",
-            reply.split_whitespace().count(),
-            reply.split_whitespace().count()
+            "tool_items=1 timeline=[2,tool,5,{reply_words},4] post_tool_messages=3 post_tool_words=[5, {reply_words}, 4] chosen_words={reply_words} last_message_words=none"
         )
     );
     let claude_single = json!({"type":"result","result":reply}).to_string();
@@ -699,11 +738,9 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     let claude_extracted = claude_opening_with_stats(claude_stream.as_bytes()).unwrap();
     assert_eq!(claude_extracted.reply.as_deref(), Some(reply));
     assert_eq!(
-        claude_extracted.stats(reply),
+        claude_extracted.stats(reply, None),
         format!(
-            "post_tool_messages=3 post_tool_words=[5, {}, 4] chosen_words={}",
-            reply.split_whitespace().count(),
-            reply.split_whitespace().count()
+            "tool_items=1 timeline=[3,tool,5,{reply_words},4] post_tool_messages=3 post_tool_words=[5, {reply_words}, 4] chosen_words={reply_words} last_message_words=none"
         )
     );
     let opening = codex_opening(stream.as_bytes()).unwrap();
@@ -721,11 +758,28 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     let codex_extracted = codex_opening_with_stats(with_pretool.as_bytes());
     assert_eq!(codex_extracted.reply.as_deref(), Some(reply));
     assert_eq!(
-        codex_extracted.stats(reply),
+        codex_extracted.stats(reply, Some(4)),
         format!(
-            "post_tool_messages=3 post_tool_words=[5, {}, 4] chosen_words={}",
-            reply.split_whitespace().count(),
-            reply.split_whitespace().count()
+            "tool_items=1 timeline=[7,tool,5,{reply_words},4] post_tool_messages=3 post_tool_words=[5, {reply_words}, 4] chosen_words={reply_words} last_message_words=4"
+        )
+    );
+    // Verify timeline separates a full opening written before a trailing tool item from a short final message.
+    let opening_before_trailing_tool = format!(
+        "{}\n{}\n{}\n{}\n",
+        tool_call,
+        event(reply),
+        tool_call,
+        event("Context check complete and waiting for your answer.")
+    );
+    let trailing_tool_extracted = codex_opening_with_stats(opening_before_trailing_tool.as_bytes());
+    assert!(trailing_tool_extracted.reply.is_none());
+    assert_eq!(
+        trailing_tool_extracted.stats(
+            "Context check complete and waiting for your answer.",
+            Some(8)
+        ),
+        format!(
+            "tool_items=2 timeline=[tool,{reply_words},tool,8] post_tool_messages=1 post_tool_words=[8] chosen_words=8 last_message_words=8"
         )
     );
     let pretool_only = format!(
