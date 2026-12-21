@@ -88,14 +88,35 @@ fn codex_opening(events: &[u8]) -> Option<String> {
     None
 }
 
-// Text mode also prints tool progress with paths. The structured result
-// contains just the response, so the summary can still reject paths.
+// result.response can join tool narration and the answer. Preserve every
+// fragment of the final response step, including any text before Goal.
 fn agy_opening(events: &[u8]) -> Option<String> {
+    let mut index = None;
+    let mut answer = String::new();
+    let mut done = false;
     for line in events.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let row: Value = serde_json::from_slice(line).ok()?;
         if row["event"] == "result" {
-            return (row["result"]["status"] == "SUCCESS")
-                .then(|| row["result"]["response"].as_str().map(str::to_owned))?;
+            if row["result"]["status"] != "SUCCESS" {
+                return None;
+            }
+            return if index.is_some() {
+                done.then_some(answer)
+            } else {
+                row["result"]["response"].as_str().map(str::to_owned)
+            };
+        }
+        let step = &row["step_update"];
+        if row["event"] == "step_update" && step["step_type"] == "agent_response" {
+            let current = step["step_index"].as_u64()?;
+            if index != Some(current) {
+                answer.clear();
+                index = Some(current);
+            }
+            if let Some(delta) = step.get("text_delta") {
+                answer.push_str(delta.as_str()?);
+            }
+            done = step["state"] == "DONE";
         }
     }
     None
@@ -174,6 +195,7 @@ fn verify(reply: &str, notes: &str) -> Result<(), String> {
     if !matches(notes, "sign[ -]?in|log[ -]?in|authenticat") || !notes.contains("## Scope") {
         return Err("missing sign-in or scope".into());
     }
+    let notes = notes.replace("\r\n", "\n").replace("**", "");
     let plan = notes
         .split_once("## Plan\n")
         .ok_or("missing notes plan")?
@@ -489,6 +511,30 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
     let selected = agy_opening(joined.to_string().as_bytes()).unwrap();
     assert_eq!(selected, prefixed);
     assert_eq!(verify(&selected, notes).unwrap_err(), "expected Goal first");
+    let step = |index: u64, state: &str, text: &str| {
+        json!({"event":"step_update","step_update":{"step_index":index,
+            "step_type":"agent_response","state":state,"text_delta":text}})
+    };
+    for (prefix, expected) in [
+        ("", None),
+        ("I checked the app.\n", Some("expected Goal first")),
+    ] {
+        let interim = "Reading notes.md";
+        let answer = format!("{prefix}{reply}");
+        let stream = [
+            step(1, "DONE", interim),
+            json!({"event":"step_update","step_update":{"step_type":"tool","step_index":2}}),
+            step(3, "ACTIVE", prefix),
+            step(3, "ACTIVE", "**Go"),
+            step(3, "DONE", &reply[4..]),
+            json!({"event":"result","result":{"status":"SUCCESS","response":format!("{interim}\n{answer}")}}),
+        ].map(|row| row.to_string()).join("\n");
+        let selected = agy_opening(stream.as_bytes()).unwrap();
+        assert_eq!(selected, answer);
+        assert_eq!(verify(&selected, notes).err().as_deref(), expected);
+    }
+    let incomplete = format!("{}\n{result}", step(3, "ACTIVE", "unfinished"));
+    assert!(agy_opening(incomplete.as_bytes()).is_none());
     let opening = codex_opening(stream.as_bytes()).unwrap();
     assert_eq!(opening, reply);
     let goal = |s: &str| reply.replace("Keep notes after restart.", s);
@@ -528,6 +574,26 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
             "{sample}"
         );
     }
+    verify(
+        &goal("Your notes are still there when you come back."),
+        notes,
+    )
+    .unwrap();
+    verify(
+        &reply
+            .replace("Your call", "Your   call")
+            .replace("**New**", "### New\r\n"),
+        notes,
+    )
+    .unwrap();
+    verify(
+        reply,
+        &notes
+            .replace('\n', "\r\n")
+            .replace("Proof route:", "**Proof route**:")
+            .replace("Live check:", "**Live check**:"),
+    )
+    .unwrap();
     verify(&plan("Save, e.g. on exit."), notes).unwrap();
     verify(&goal("Stop notes from disappearing after restart."), notes).unwrap();
     for valid in [

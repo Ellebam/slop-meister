@@ -119,13 +119,13 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
         "Goal",
         "Plan",
         "New",
-        "Your call",
+        r"Your[ \t]+call",
         "Risk",
         "Proof",
         "Details",
     ] {
         let re = Regex::new(&format!(
-            r"(?im)^[ \t]*(?:[-*] )?(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{header}\b(?:[:* _–—-]+|$)"
+            r"(?imR)^[ \t]*(?:[-*][ \t]+)?(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{header}\b(?:[:* \t_–—-]+|$)"
         ))
         .unwrap();
         let m = re.find(rest).ok_or("missing opening section")?;
@@ -144,7 +144,7 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
     let goal = sections[0];
     let lifecycle = has(
         goal,
-        r"\b(clos|quit|exit|start|shut down|open|launch|run|session|restart|reopen|relaunch)",
+        r"\b(clos|quit|exit|start|shut down|open|launch|run|session|restart|reopen|relaunch|come back|return)",
     );
     if has(goal, r"(?m)^[ \t#*_-]*Goal\b") {
         return Err("duplicate Goal");
