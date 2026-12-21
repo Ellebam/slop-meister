@@ -132,8 +132,11 @@ pub(super) fn arm(m: &ArgMatches) -> Result<Value, String> {
     workers(&roster)?;
     if !same || items.is_empty() {
         reminder::cancel(&directory)?
-    } else if old != roster {
-        reminder::retain(&directory, &items)?
+    } else {
+        if old != roster {
+            reminder::retain(&directory, &items)?
+        }
+        clear_checked_stalls(&directory, &items)?;
     }
     save(&config, &roster)?;
     drop(lock);
@@ -329,13 +332,9 @@ pub(super) fn escalation_question(
     let cmd_obs = match (
         row["runningCommand"]["name"].as_str(),
         row["runningCommand"]["ageMinutes"].as_u64(),
-        row["runningCommand"]["ageSeconds"].as_u64(),
     ) {
-        (Some(name), Some(mins), Some(secs)) if secs >= 20 * 60 => {
-            format!("running local command {name} for {mins}m (over 20m limit)")
-        }
-        (Some(name), Some(mins), Some(_)) => {
-            format!("running local command {name} for {mins}m (20m pause budget exhausted)")
+        (Some(name), Some(mins)) => {
+            format!("running local command {name} for {mins}m (no CPU progress for 20m)")
         }
         _ => "no running local command".into(),
     };
@@ -366,10 +365,6 @@ pub(super) fn escalation_question(
 
 pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
     let file = dir.join("stalls.json");
-    let mut previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
-    let saved = previous["workers"]
-        .as_array()
-        .ok_or("invalid saved stalls")?;
     let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
     for w in items {
         groups
@@ -435,6 +430,11 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         save(&dir.join("roster.json"), &roster)?;
         return Ok(false);
     }
+    let mut previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
+    let saved = previous["workers"]
+        .as_array()
+        .ok_or("invalid saved stalls")?
+        .clone();
     let mut progress = Vec::new();
     let mut due = vec![];
     let mut ci_actions = Vec::new();
@@ -444,9 +444,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
     let t = now();
     for (slot, (w, (row, ci))) in items.iter().zip(&samples).enumerate() {
         let mut p: Progress = match saved.iter().find(|r| w.matches(r)) {
-            Some(r) => {
-                serde_json::from_value(r["stall"].clone()).map_err(|_| "invalid saved stall")?
-            }
+            Some(r) => Progress::load_row(r)?,
             None => Progress::default(),
         };
         if p.since != w.since {
@@ -458,8 +456,9 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         }
         if let Some(action) = p.stall(w, row, t) {
             let mut item = w.item(action);
-            if row["runningCommand"].is_object() {
-                item["runningCommand"] = row["runningCommand"].clone();
+            if let Some(mut cmd) = row["runningCommand"].as_object().cloned() {
+                cmd.remove("cpuPids");
+                item["runningCommand"] = Value::Object(cmd);
             }
             due.push((slot, item))
         }
@@ -596,6 +595,78 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
     Ok(fast_tick)
 }
 
+fn clear_checked_stalls(directory: &Path, items: &[Member]) -> Result<(), String> {
+    let stalls_path = directory.join("stalls.json");
+    // Re-arming must never fail on an unreadable, corrupt, or newer-format stalls.json.
+    let mut saved = load(&stalls_path).ok().flatten();
+    let mut cleared = Vec::new();
+    let mut changed = false;
+    let t = now();
+    if let Some(rows) = saved.as_mut().and_then(|v| v["workers"].as_array_mut()) {
+        for item in items.iter().filter(|w| w.nudged == 0) {
+            let has_due = reminder::has_stall(directory, item).unwrap_or(false);
+            if let Some(row) = rows.iter_mut().find(|r| item.matches(r)) {
+                if let Ok(mut p) = Progress::load_row(row) {
+                    if p.has_pending_board() {
+                        continue;
+                    }
+                    if p.has_stall_notice() || has_due {
+                        p.clear_stall(t);
+                        *row = p.record(item);
+                        cleared.push(item.clone());
+                        changed = true;
+                    }
+                } else if has_due {
+                    cleared.push(item.clone());
+                }
+            } else if has_due {
+                cleared.push(item.clone());
+            }
+        }
+    } else {
+        for item in items.iter().filter(|w| w.nudged == 0) {
+            if reminder::has_stall(directory, item).unwrap_or(false) {
+                cleared.push(item.clone());
+            }
+        }
+    }
+    if changed && let Some(ref data) = saved {
+        let _ = save(&stalls_path, data);
+    }
+    // Reminder cleanup is best-effort so transient Orca failures never refuse a re-arm.
+    let _ = reminder::clear_stall(directory, &cleared);
+    Ok(())
+}
+
+fn own_release() -> Option<String> {
+    let exe = env::current_exe().ok()?.canonicalize().ok()?;
+    let releases = crate::workspace::home()
+        .ok()?
+        .data()
+        .join("releases")
+        .canonicalize()
+        .ok()?;
+    let rel = exe.strip_prefix(releases).ok()?;
+    let mut parts = rel.components();
+    let id = parts.next()?.as_os_str().to_str()?;
+    let bin = parts.next()?.as_os_str().to_str()?;
+    if parts.next().is_none() && bin == "slop" && slop_core::api::hex::is_lower_hex(id, 64) {
+        Some(id.to_owned())
+    } else {
+        None
+    }
+}
+
+fn upgraded_binary(own: &str) -> Option<PathBuf> {
+    let target = fs::read_link(crate::workspace::home().ok()?.data().join("current")).ok()?;
+    let id = target.file_name().and_then(|v| v.to_str())?;
+    if target != Path::new("releases").join(id) || id == own {
+        return None;
+    }
+    let release = slop_core::api::release::Digest::try_from(id.to_owned()).ok()?;
+    crate::workspace::pinned(&release).ok()
+}
+
 pub(super) fn timer() -> Result<Value, String> {
     let directory = dir()?;
     private(&directory)?;
@@ -609,15 +680,25 @@ pub(super) fn timer() -> Result<Value, String> {
         return Err("different watch owner".into());
     }
     let _lease = Lock::acquire(&file).map_err(|_| "timer already running")?;
+    let own = own_release();
+    let maybe_upgrade = || {
+        if let Some(id) = own.as_deref()
+            && let Some(binary) = upgraded_binary(id)
+        {
+            let _ = Command::new(&binary).args(["worker", "timer"]).exec();
+        }
+    };
     while let Some(config) = load(&path)? {
         let items = workers(&config)?;
         if items.is_empty() || config["owner"] != *bot {
             break;
         }
+        maybe_upgrade();
         let fast = sample(&directory, &config, &items).unwrap_or(false);
         let ticks = if fast { 1 } else { 60 };
         for _ in 0..ticks {
             std::thread::sleep(Duration::from_secs(2));
+            maybe_upgrade();
             if load(&path)?.as_ref() != Some(&config) {
                 break;
             }

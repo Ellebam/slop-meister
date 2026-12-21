@@ -107,7 +107,13 @@ pub(crate) fn inventory(host: &str) -> Result<Value, String> {
         ],
         "",
         Duration::from_secs(15),
-    )?;
+    )
+    .map_err(|e| {
+        format!(
+            "orca worktree ps failed for environment {host}: {}. Retry and check that Orca is running.",
+            e.trim_end_matches('.')
+        )
+    })?;
     if code != 0 || reply["ok"] != true {
         let msg = text(&reply["error"]["message"]);
         let unknown =
@@ -243,6 +249,9 @@ fn local_with(
         let mut tool = None;
         if let Ok(id) = crate::meter::identity::Identity::read(Path::new(ws)) {
             tool = Some(id.tool.clone());
+            if out[*ws].is_object() && out[*ws]["retired"] != true {
+                out[*ws]["tool"] = id.tool.clone().into();
+            }
             match measure_id(
                 ws,
                 &id,
@@ -341,6 +350,12 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
         } else if complete(&proof[p]) {
             let mut r = row(p, "", &Value::Null, t);
             r["state"] = ORPHAN.into();
+            if let Some(saved_tool) = proof[p]["tool"]
+                .as_str()
+                .filter(|s| matches!(*s, "claude" | "codex" | "agy" | "opencode"))
+            {
+                r["tool"] = saved_tool.into();
+            }
             rows.push(r)
         }
     }
@@ -430,7 +445,24 @@ fn running_command(v: &Value) -> Value {
     if clean.is_empty() {
         return Value::Null;
     }
-    json!({"name":clean,"ageMinutes":secs/60,"ageSeconds":secs})
+    let mut out = json!({"name":clean,"ageMinutes":secs/60,"ageSeconds":secs});
+    if let Some(cpu_ms) = v["cpuMs"].as_u64() {
+        out["cpuMs"] = cpu_ms.into();
+    }
+    if let Some(map) = v["cpuPids"].as_object() {
+        let mut pids = serde_json::Map::new();
+        for (k, val) in map.iter().take(64) {
+            if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
+                && pid > 0
+            {
+                pids.insert(pid.to_string(), ms.into());
+            }
+        }
+        if !pids.is_empty() {
+            out["cpuPids"] = Value::Object(pids);
+        }
+    }
+    out
 }
 
 pub(crate) mod status;
