@@ -173,11 +173,26 @@ fn local_with(
             }
             Err(_) => Value::Null,
         };
-        if let Ok(m) = measure_local(ws, &mut store, &mut occupants, load_agy, load_occupants) {
-            let client = m["tool"].as_str().unwrap();
-            out[*ws]["meter"][client] = m["count"].clone();
-            if client == "agy" {
-                out[*ws]["agy"] = m
+        if let Ok(id) = crate::meter::identity::Identity::read(Path::new(ws)) {
+            match measure_id(
+                ws,
+                &id,
+                &mut store,
+                &mut occupants,
+                load_agy,
+                load_occupants,
+            ) {
+                Ok((m, incomplete)) => {
+                    if incomplete {
+                        out[*ws]["incomplete"] = true.into();
+                    }
+                    let client = m["tool"].as_str().unwrap();
+                    out[*ws]["meter"][client] = m["count"].clone();
+                    if client == "agy" {
+                        out[*ws]["agy"] = m
+                    }
+                }
+                Err(_) => out[*ws]["incomplete"] = true.into(),
             }
         }
     }
@@ -300,9 +315,10 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
     Ok((rows, summary))
 }
 fn complete(v: &Value) -> bool {
-    v["removed"]
-        .as_str()
-        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    v["incomplete"] != true
+        && v["removed"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         && ["notesAt", "workAt"]
             .iter()
             .all(|k| v.get(k).is_some_and(|v| v.is_null() || v.is_u64()))
@@ -330,15 +346,15 @@ pub(crate) fn run(command: &str, args: &[&str], m: &ArgMatches) -> Result<Value,
 #[cfg(test)]
 mod tests;
 
-fn measure_local(
+fn measure_id(
     path: &str,
+    id: &crate::meter::identity::Identity,
     store: &mut crate::meter::identity::AgyStore,
     occupants: &mut Option<Result<String, String>>,
     load_agy: &mut impl FnMut(&Path) -> Result<Vec<slop_transcripts::reader::Binding>, &'static str>,
     load_occupants: &mut impl FnMut() -> Result<String, String>,
-) -> Result<Value, String> {
+) -> Result<(Value, bool), String> {
     let ws = Path::new(path);
-    let id = crate::meter::identity::Identity::read(ws)?;
     let live = if id.tool == "agy" {
         let rows = occupants
             .get_or_insert_with(load_occupants)
@@ -352,9 +368,12 @@ fn measure_local(
     } else {
         false
     };
-    Ok(
-        json!({"tool":id.tool,"session":id.session_id,"count":id.count_with(store, load_agy).ok(),"live":live}),
-    )
+    let count = id.count_with(store, load_agy);
+    let incomplete = id.tool == "agy" && count == Err("unavailable-meter");
+    Ok((
+        json!({"tool":id.tool,"session":id.session_id,"count":count.ok(),"live":live}),
+        incomplete,
+    ))
 }
 
 pub(crate) fn measure(host: &str, path: &str) -> Result<Value, String> {
@@ -369,11 +388,14 @@ pub(crate) fn measure(host: &str, path: &str) -> Result<Value, String> {
             false,
         );
     }
-    measure_local(
+    let id = crate::meter::identity::Identity::read(Path::new(path))?;
+    measure_id(
         path,
+        &id,
         &mut crate::meter::identity::AgyStore::default(),
         &mut None,
         &mut crate::meter::identity::load_agy,
         &mut crate::workspace::occupants_rows,
     )
+    .map(|(v, _)| v)
 }

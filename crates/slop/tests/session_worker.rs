@@ -476,7 +476,7 @@ fn slow_reader_ten_workers_and_incomplete_reads() {
     fs::create_dir_all(&seen_dir).unwrap();
     write_file(
         &bin.join("lsof"),
-        "#!/bin/sh\necho call >> \"$TEST_LSOF_LOG\"\nexit 0\n",
+        "#!/bin/sh\necho call >> \"$TEST_LSOF_LOG\"\nif [ \"${TEST_FAIL_LSOF:-0}\" = 1 ]; then exit 1; fi\nexit 0\n",
         0o700,
     );
     write_file(
@@ -563,5 +563,33 @@ fn slow_reader_ten_workers_and_incomplete_reads() {
             assert_eq!(row["compactions"], i, "row {i}: {row}");
         }
     }
+
+    // 4. Shared process-list failure: failed lsof marks affected agy rows incomplete, not unknown.
+    let mut cmd = world.slop(&["worker", "status", "--environment", "local"]);
+    cmd.env("TEST_WORKERS", record.to_string())
+        .env("PATH", &path_env)
+        .env("TEST_REAL_GIT", &real_git)
+        .env("TEST_LSOF_LOG", &lsof_log)
+        .env("TEST_SEEN", &seen_dir)
+        .env("TEST_FAIL_LSOF", "1");
+    let out = result(&mut cmd, 0);
+    for (i, row) in out["workers"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["activityRead"], false, "lsof-fail row {i}: {row}");
+        assert_eq!(row["compactions"], "incomplete", "lsof-fail row {i}: {row}");
+    }
+
+    // 5. Shared agy store failure: unreadable DB marks affected agy rows incomplete, not unknown.
     drop(writer);
+    fs::remove_file(&db).unwrap();
+    let mut cmd = world.slop(&["worker", "status", "--environment", "local"]);
+    cmd.env("TEST_WORKERS", record.to_string())
+        .env("PATH", &path_env)
+        .env("TEST_REAL_GIT", &real_git)
+        .env("TEST_LSOF_LOG", &lsof_log)
+        .env("TEST_SEEN", &seen_dir);
+    let out = result(&mut cmd, 0);
+    for (i, row) in out["workers"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["activityRead"], false, "db-fail row {i}: {row}");
+        assert_eq!(row["compactions"], "incomplete", "db-fail row {i}: {row}");
+    }
 }
