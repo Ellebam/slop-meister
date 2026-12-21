@@ -25,21 +25,31 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-fn plan(s: &Session) -> Result<String> {
-    let text = read(&s.repo().join(format!("{}-NOTES.md", s.launch.task)), false)?;
+fn plan_section(text: &str) -> Result<Option<String>> {
     let mut parts = text.split("\n## Plan\n");
     parts.next();
-    let body = parts
-        .next()
-        .ok_or("missing plan")?
-        .split("\n## ")
-        .next()
-        .unwrap_or("")
-        .trim();
+    let Some(section) = parts.next() else {
+        return Ok(None);
+    };
+    let body = section.split("\n## ").next().unwrap_or("").trim();
     if body.is_empty() || parts.next().is_some() {
         return Err("empty or ambiguous plan".into());
     }
-    Ok(body.into())
+    Ok(Some(body.into()))
+}
+fn plan(s: &Session) -> Result<String> {
+    let text = read(&s.repo().join(format!("{}-NOTES.md", s.launch.task)), false)?;
+    plan_section(&text)?.ok_or_else(|| "missing plan".into())
+}
+fn directory_plan(s: &Session) -> Result<Option<String>> {
+    let path = s.repo().join(format!("{}-NOTES.md", s.launch.task));
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => {
+            let text = read(&path, false)?;
+            plan_section(&text)
+        }
+    }
 }
 fn snapshot(s: &Session, mode: &str) -> Result<candidate::Candidate> {
     candidate::current(s).or_else(|e| {
@@ -50,7 +60,15 @@ fn snapshot(s: &Session, mode: &str) -> Result<candidate::Candidate> {
         }
     })
 }
-fn subject(s: &Session, mode: &str) -> Result<String> {
+fn subject(s: &Session, mode: &str, prompt: &str) -> Result<String> {
+    if s.launch.directory {
+        if mode == "plan"
+            && let Some(body) = directory_plan(s)?
+        {
+            return Ok(digest(body));
+        }
+        return Ok(digest(prompt));
+    }
     if mode == "plan" {
         Ok(digest(plan(s)?))
     } else {
@@ -151,29 +169,50 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         _ => return Err("direction differs from pinned review route".into()),
     };
     let tool = &choice.tool;
-    let id = subject(s, mode)?;
+    if s.launch.directory {
+        if mode == "diff" {
+            return Err("diff review requires a Git repository".into());
+        }
+        if arg(args, "candidate").is_some() {
+            return Err("directory session has no Git candidate".into());
+        }
+    }
+    let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
+    let base_prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
+        (Some(path), None) => read(Path::new(path), false)?,
+        (None, Some(text)) => text.to_string(),
+        _ => return Err("supply one review prompt".into()),
+    };
+    let id = subject(s, mode, &base_prompt)?;
     if let Some(requested) = arg(args, "candidate")
         && requested != id
         && (mode == "plan" || requested != snapshot(s, mode)?.id)
     {
         return Err("candidate differs".into());
     }
-    let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
-    let mut prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
-        (Some(path), None) => read(Path::new(path), false)?,
-        (None, Some(text)) => text.to_string(),
-        _ => return Err("supply one review prompt".into()),
-    };
+    let mut prompt = base_prompt.clone();
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let original = s.git(&["rev-parse", "HEAD"])?;
+    let original = if s.launch.directory {
+        None
+    } else {
+        Some(s.git(&["rev-parse", "HEAD"])?)
+    };
     let mut required = BTreeSet::new();
-    let cwd = if mode == "plan" {
+    let cwd = if s.launch.directory {
+        if mode == "plan"
+            && let Some(body) = directory_plan(s)?
+        {
+            prompt.push_str(&format!("\nPlan:\n{body}"));
+        }
+        s.repo()
+    } else if mode == "plan" {
         prompt.push_str(&format!("\nPlan:\n{}", plan(s)?));
         s.repo()
     } else {
         let mut c = snapshot(s, mode)?;
         // A verified commit has the frozen tree but a new base for the clean checkout.
-        c.base.clone_from(&original);
+        c.base
+            .clone_from(original.as_ref().ok_or("missing Git HEAD")?);
         candidate::checkout(s, &c, scratch.path())?;
         if mode == "diff" {
             if let Some(path) = arg(args, "guide") {
@@ -217,11 +256,14 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     }
     let members = s.bindings(mode)?;
     let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
-    let status = || {
+    let status = || -> Result<Vec<String>> {
+        if s.launch.directory {
+            return Ok(Vec::new());
+        }
         std::iter::once(cwd)
             .chain(copies.iter().map(|d| d.path()))
             .map(|path| crate::ship::git(path, &["status", "--porcelain"]))
-            .collect::<Result<Vec<_>>>()
+            .collect()
     };
     let before = status()?;
     let outcome = match runner::execute(cwd, &selected, &prompt, Some(s), &directories) {
@@ -247,10 +289,14 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     };
     let verify_err = |message: String| post_failure("post_verify_error", message);
     group.verify().map_err(&verify_err)?;
+    let head_changed = match &original {
+        Some(orig) => s.git(&["rev-parse", "HEAD"]).map_err(&verify_err)? != *orig,
+        None => false,
+    };
     if before != status().map_err(&verify_err)?
         || s.bindings(mode).map_err(&verify_err)? != members
-        || subject(s, mode).map_err(&verify_err)? != id
-        || s.git(&["rev-parse", "HEAD"]).map_err(&verify_err)? != original
+        || subject(s, mode, &base_prompt).map_err(&verify_err)? != id
+        || head_changed
     {
         return Err(post_failure(
             "subject_changed",
@@ -273,7 +319,9 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     result["tests"] = json!(tests);
     result["subject"] = json!(id);
     result["members"] = json!(members);
-    result["head"] = json!(original);
+    if let Some(orig) = original {
+        result["head"] = json!(orig);
+    }
     result["mode"] = json!(mode);
     result["tool"] = json!(tool);
     Ok(result)

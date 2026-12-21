@@ -92,27 +92,28 @@ fn parse_fence(trimmed: &str) -> Option<(u8, usize, &str)> {
     (len >= 3).then(|| (ch, len, trimmed[len..].trim()))
 }
 
-fn fenced_blocks(text: &str) -> std::result::Result<(Vec<String>, String), &'static str> {
+fn fenced_blocks(text: &str) -> std::result::Result<(Vec<(bool, String)>, String), &'static str> {
     let mut blocks = Vec::new();
     let mut outside = String::new();
-    let mut current: Option<(u8, usize, Option<String>)> = None;
+    let mut current: Option<(u8, usize, Option<(bool, String)>)> = None;
     for line in text.lines() {
         let trimmed = line.trim();
         if let Some((ch, len, slot)) = current.as_mut() {
             if trimmed.len() >= *len && trimmed.bytes().all(|b| b == *ch) {
-                if let Some(buf) = slot.take() {
-                    blocks.push(buf);
+                if let Some(entry) = slot.take() {
+                    blocks.push(entry);
                 }
                 current = None;
-            } else if let Some(buf) = slot.as_mut() {
+            } else if let Some((_, buf)) = slot.as_mut() {
                 if !buf.is_empty() {
                     buf.push('\n');
                 }
                 buf.push_str(line);
             }
         } else if let Some((ch, len, info)) = parse_fence(trimmed) {
-            let keep = info.is_empty() || info.eq_ignore_ascii_case("json");
-            current = Some((ch, len, keep.then(String::new)));
+            let explicit_json = info.eq_ignore_ascii_case("json");
+            let keep = info.is_empty() || explicit_json;
+            current = Some((ch, len, keep.then(|| (explicit_json, String::new()))));
         } else {
             outside.push_str(line);
             outside.push('\n');
@@ -214,14 +215,25 @@ fn verdict(payload: &str) -> ParseResult<Value> {
     let (blocks, outside) = fenced_blocks(text).map_err(|cause| {
         ParseError::with_response("invalid reviewer result", cause, payload.into())
     })?;
-    if blocks.len() > 1 {
+    let mut parsed_objects = Vec::new();
+    let mut saw_non_object = false;
+    let mut saw_malformed_json_fence = false;
+    for (explicit_json, block) in &blocks {
+        match serde_json::from_str::<Value>(block.trim()) {
+            Ok(value @ Value::Object(_)) => parsed_objects.push(value),
+            Ok(_) => saw_non_object = true,
+            Err(_) if *explicit_json => saw_malformed_json_fence = true,
+            Err(_) => {}
+        }
+    }
+    if parsed_objects.len() > 1 {
         return Err(ParseError::with_response(
             "invalid reviewer result",
             "ambiguous_json",
             payload.into(),
         ));
     }
-    if let [block] = blocks.as_slice() {
+    if let Some(value) = parsed_objects.pop() {
         match single_json_object(&outside) {
             Ok(Some(_)) | Err("ambiguous_json") => {
                 return Err(ParseError::with_response(
@@ -237,11 +249,22 @@ fn verdict(payload: &str) -> ParseResult<Value> {
                     payload.into(),
                 ));
             }
-            Ok(None) => {}
+            Ok(None) => return Ok(value),
         }
-        return serde_json::from_str(block.trim()).map_err(|_| {
-            ParseError::with_response("invalid reviewer result", "malformed_json", payload.into())
-        });
+    }
+    if saw_non_object {
+        return Err(ParseError::with_response(
+            "invalid reviewer result",
+            "non_object_verdict",
+            payload.into(),
+        ));
+    }
+    if saw_malformed_json_fence {
+        return Err(ParseError::with_response(
+            "invalid reviewer result",
+            "malformed_json",
+            payload.into(),
+        ));
     }
     match single_json_object(&outside) {
         Ok(Some(value)) => Ok(value),
@@ -571,6 +594,7 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
     };
     for wrapped in [
         "Ran checks:\n```sh\ncargo test\n```\nVerdict:\n```JSON\n{\"passed\":true,\"score\":9}\n```\nDone.",
+        "Notes:\n```\nquoted code or notes\n```\n```json\n{\"passed\":true,\"score\":8}\n```",
         "Summary:\n~~~json\n{\"passed\":true,\"score\":8}\n~~~",
         "Checked fn f() { x(); } and verdict is {\"passed\":true,\"reason\":\"ok {brace}\"} thanks.",
     ] {
@@ -600,7 +624,7 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
             "ambiguous_json",
         ),
         (
-            "```\nnotes\n```\n```json\n{\"passed\":true}\n```",
+            "```\n{\"passed\":false}\n```\n```json\n{\"passed\":true}\n```",
             "ambiguous_json",
         ),
         (

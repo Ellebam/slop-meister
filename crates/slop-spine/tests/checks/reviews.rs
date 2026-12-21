@@ -500,3 +500,198 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finish
         "{timing}"
     );
 }
+
+#[test]
+fn directory_session_runs_explain_plan_and_end_review() {
+    let w = World::new("");
+    let folder = w.home.join("plain-session");
+    let cfg = folder.join(".slopmeister-config");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::set_permissions(&cfg, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(folder.join(".claude")).unwrap();
+    let access = folder.join(".claude/access-settings.json");
+    fs::write(
+        &access,
+        r#"{"permissions":{"deny":["Bash(test-denied *)"]}}"#,
+    )
+    .unwrap();
+    fs::set_permissions(&access, fs::Permissions::from_mode(0o600)).unwrap();
+    let notes = folder.join("demo-NOTES.md");
+    fs::write(&notes, "").unwrap();
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
+    let prompt = folder.join("prompt.md");
+    fs::write(&prompt, "Review this planning memo.").unwrap();
+    fs::set_permissions(&prompt, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Reuse the pinned profile and release from World in a non-Git directory session.
+    fs::copy(w.dir.join("spine.lock.toml"), cfg.join("spine.lock.toml")).unwrap();
+    fs::set_permissions(
+        cfg.join("spine.lock.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let repo_state: Value = state::load(&w.dir.join("state.json")).unwrap();
+    let dir_state = json!({
+        "version": 3,
+        "worktree": folder,
+        "task": "demo",
+        "plot": "code",
+        "directory": true,
+        "run": "worker",
+        "environment": "local",
+        "release": repo_state["release"],
+        "spine_digest": repo_state["spine_digest"],
+        "commit": "-",
+        "shipping": "deny",
+        "roots": ["AGENTS.md"],
+        "allocation": null
+    });
+    state::save(&cfg.join("state.json"), &dir_state).unwrap();
+
+    let run = |args: &[&str]| {
+        let out = w
+            .cmd(binary())
+            .current_dir(&folder)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), reply)
+    };
+
+    let (code, explain) = run(&["spine", "explain"]);
+    assert_eq!(code, Some(0), "{explain}");
+    assert_eq!(explain["result"]["plot"], "code");
+
+    let (code, plan) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "plan",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{plan}");
+    assert_eq!(plan["result"]["mode"], "plan");
+    assert_eq!(plan["result"]["reviewer_passed"], true);
+    assert!(plan["result"].get("head").is_none());
+
+    let (code, end) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--direction",
+        "codex-to-agy",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{end}");
+    assert_eq!(end["result"]["mode"], "end");
+    assert_eq!(end["result"]["tool"], "agy");
+    assert_eq!(end["result"]["reviewer_passed"], true);
+    assert!(end["result"].get("head").is_none());
+
+    let (code, end_claude) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{end_claude}");
+    assert_eq!(end_claude["result"]["mode"], "end");
+    assert_eq!(end_claude["result"]["tool"], "claude");
+    assert_eq!(end_claude["result"]["reviewer_passed"], true);
+    assert!(end_claude["result"].get("head").is_none());
+
+    // A ## Plan section in directory notes is included as the plan subject, and unsafe notes mode is still refused.
+    fs::write(&notes, "# Demo\n\n## Plan\nDirectory plan body.\n").unwrap();
+    let (code, plan_with_section) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "plan",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{plan_with_section}");
+    assert_ne!(
+        plan_with_section["result"]["subject"],
+        plan["result"]["subject"]
+    );
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o664)).unwrap();
+    let (code, unsafe_notes) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "plan",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{unsafe_notes}");
+    assert!(
+        unsafe_notes["error"]
+            .as_str()
+            .unwrap()
+            .contains("unsafe file"),
+        "{unsafe_notes}"
+    );
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Git-dependent commands still refuse cleanly in a directory session.
+    let (code, cand_err) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "end",
+        "--candidate",
+        "abc",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{cand_err}");
+    assert!(
+        cand_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("Git candidate"),
+        "{cand_err}"
+    );
+    let (code, diff_err) = run(&[
+        "review",
+        "run",
+        "--mode",
+        "diff",
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{diff_err}");
+    assert!(
+        diff_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("Git repository"),
+        "{diff_err}"
+    );
+    let (code, freeze_err) = run(&["candidate", "freeze"]);
+    assert_eq!(code, Some(1), "{freeze_err}");
+    assert!(
+        freeze_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("Git repository"),
+        "{freeze_err}"
+    );
+    let (code, deliver_err) = run(&["deliver", "--check"]);
+    assert_eq!(code, Some(1), "{deliver_err}");
+    assert!(
+        deliver_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("Git repository"),
+        "{deliver_err}"
+    );
+}
