@@ -104,6 +104,35 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
 }
 
 #[test]
+fn long_task_gate_root_has_plain_characters() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let ws = home.join("work");
+    let dist = distribution(&ws);
+    let task = "slopmeister-long-task-name";
+    let state = json!({"plot":"slopmeister","worktree":ws,"task":task,"directory":false,"commit":"allow","shipping":"allow","grants":[],"service_actions":[]});
+    let plot: toml::Table = include_str!("../../../../assets/plots/slopmeister/plot.toml")
+        .parse()
+        .unwrap();
+    let files = build(&dist, &ws.join("slop"), &ws, &state, &plot, &home).unwrap();
+    write(&ws, &files).unwrap();
+    let config: toml::Table = fs::read_to_string(ws.join(".codex/config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let roots = config["sandbox_workspace_write"]["writable_roots"]
+        .as_array()
+        .unwrap();
+    let gate = slop_spine::receipt::gate_root(&home, task).unwrap();
+    assert_eq!(roots[1].as_str(), gate.to_str());
+    // Codex gets write access to the same folder the gate creates, and it holds no "~".
+    let name = gate.file_name().unwrap().to_str().unwrap();
+    assert!(
+        name.starts_with(".slop-gate-.") && !name.contains('~'),
+        "{name}"
+    );
+}
+#[test]
 fn housekeeping_and_deny_shipping_match_rust_guards() {
     let temp = tempfile::tempdir().unwrap();
     let ws = temp.path().canonicalize().unwrap();

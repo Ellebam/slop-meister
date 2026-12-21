@@ -184,7 +184,8 @@ pub(super) fn find(
         .ok_or("invalid task name")?;
     // A native client may use a signed-in profile outside the private installation.
     let launcher = std::env::var_os("HOME").ok_or("missing HOME")?;
-    let path = terminal::records(Path::new(&launcher)).join(format!("{name}.{tool}.jsonl"));
+    let path =
+        terminal::resolved_records(Path::new(&launcher))?.join(format!("{name}.{tool}.jsonl"));
     let user =
         json!({"sessionId":id,"cwd":ws,"type":"user","message":{"role":"user","content":text}});
     let response = json!({"sessionId":id,"cwd":ws,"type":"assistant","message":{"model":actual}});

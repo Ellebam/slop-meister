@@ -330,14 +330,6 @@ pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Valu
         .remove(s["plot"].as_str().ok_or("missing plot")?)
         .ok_or("unknown plot")?;
     let target = &plot["target"];
-    let expected_actions = if s["tool"] == "agy" {
-        json!([])
-    } else {
-        target
-            .get("service_actions")
-            .map(|v| json!(v))
-            .unwrap_or(json!([]))
-    };
     if target["repository"]["commit"].as_str() != s["commit"].as_str()
         || (s["proof_owner"].is_null()
             && target["repository"]
@@ -345,7 +337,11 @@ pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Valu
                 .and_then(|v| v.as_str())
                 .unwrap_or("deny")
                 != s["shipping"])
-        || expected_actions != s["service_actions"]
+        || target
+            .get("service_actions")
+            .map(|v| json!(v))
+            .unwrap_or(json!([]))
+            != s["service_actions"]
     {
         return Err("plot permissions changed".into());
     }

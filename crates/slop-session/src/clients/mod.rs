@@ -15,7 +15,12 @@ use std::{
 const NOTICE: &str = "\n\nLauncher notice: this session's task inbox could not be set up. Set it up through the plot-session skill's communicate.md, then report the failure with task status.";
 
 fn evidence(path: &Path) -> Result<fs::File, String> {
-    if path.canonicalize().map_err(|_| "missing evidence")? != path || !path.is_file() {
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.symlink_metadata().map_err(|_| "missing evidence")?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || path.canonicalize().map_err(|_| "missing evidence")? != path
+    {
         return Err("unsafe delivery evidence".into());
     }
     fs::File::open(path).map_err(|_| "unreadable evidence".into())
@@ -36,10 +41,14 @@ pub(crate) fn verify(saved: &Value) -> Result<(), String> {
     {
         return Err("saved kickoff changed".into());
     }
+    let tool = p["tool"].as_str().ok_or("missing client")?;
     let path = Path::new(p["evidence"].as_str().ok_or("missing delivery evidence")?);
+    if matches!(tool, "agy" | "opencode") && path.parent() != file.parent() {
+        return Err("unsafe delivery evidence".into());
+    }
     scan(
         path,
-        p["tool"].as_str().ok_or("missing client")?,
+        tool,
         p["session"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -230,7 +239,7 @@ pub(crate) fn binary(tool: &str, home: &Path) -> Option<std::path::PathBuf> {
 mod command;
 mod inbox;
 mod native;
-mod policy;
+pub(crate) mod policy;
 pub use inbox::bootstrap;
 mod trust;
 pub(crate) use command::script;
@@ -267,14 +276,18 @@ pub(crate) fn validate(
     if !matches!(tool, "opencode" | "agy") {
         return Ok(Policy::Native);
     }
-    if s["proof_owner"].is_object()
-        || s["service_actions"]
-            .as_array()
-            .is_none_or(|a| !a.is_empty())
-    {
-        return Err(format!(
-            "{tool} worker cannot use proof or native service actions"
-        ));
+    if s["proof_owner"].is_object() {
+        return Err(format!("{tool} worker cannot use proof sessions"));
+    }
+    let actions = s["service_actions"]
+        .as_array()
+        .filter(|a| a.iter().all(Value::is_string))
+        .ok_or_else(|| format!("{tool} worker has invalid service_actions"))?;
+    if tool == "opencode" && !actions.is_empty() {
+        return Err(
+            "opencode worker cannot use service actions yet (issue #286, docs/opencode.md: opencode uses a shared background server unless launched standalone)"
+                .into(),
+        );
     }
     if tool == "opencode" {
         provider::required(home)?;
@@ -354,38 +367,174 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn validate_keeps_agy_and_opencode_refusal_guards() {
+    fn validate_enforces_agy_and_opencode_service_action_and_proof_rules() {
         let missing = Path::new("/nonexistent");
         let check = |state: &serde_json::Value, expected: &str| {
             let err = match validate(missing, missing, state, None, missing, false) {
                 Ok(_) => panic!("expected refusal for {state}"),
                 Err(e) => e,
             };
-            assert_eq!(err, expected, "{state}");
+            assert!(
+                err.contains(expected),
+                "expected {expected:?} in {err:?} for {state}"
+            );
         };
         check(
             &json!({"tool":"agy","proof_owner":{"name":"owner"},"service_actions":[],"unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            "agy worker cannot use proof sessions",
         );
         check(
-            &json!({"tool":"agy","proof_owner":null,"service_actions":["asc-read"],"unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            &json!({"tool":"opencode","proof_owner":{"name":"owner"},"service_actions":[],"unattended":true}),
+            "opencode worker cannot use proof sessions",
         );
         check(
             &json!({"tool":"agy","proof_owner":null,"service_actions":null,"unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            "invalid service_actions",
         );
         check(
             &json!({"tool":"agy","proof_owner":null,"service_actions":"asc-read","unattended":true}),
-            "agy worker cannot use proof or native service actions",
+            "invalid service_actions",
         );
         check(
-            &json!({"tool":"agy","proof_owner":null,"service_actions":[],"unattended":false}),
+            &json!({"tool":"agy","proof_owner":null,"service_actions":[1],"unattended":true}),
+            "invalid service_actions",
+        );
+        check(
+            &json!({"tool":"agy","proof_owner":null,"service_actions":["jira-read"],"unattended":false}),
             "agy worker cannot honor ask-first",
         );
         check(
-            &json!({"tool":"opencode","proof_owner":null,"service_actions":["asc-read"],"unattended":true}),
-            "opencode worker cannot use proof or native service actions",
+            &json!({"tool":"opencode","proof_owner":null,"service_actions":["jira-read"],"unattended":true}),
+            "issue #286",
+        );
+        check(
+            &json!({"tool":"opencode","proof_owner":null,"service_actions":["jira-write"],"unattended":true}),
+            "docs/opencode.md",
+        );
+        // agy with read and write service actions passes the action gate and proceeds to check_agy.
+        let agy_err = match validate(
+            missing,
+            missing,
+            &json!({"tool":"agy","proof_owner":null,"service_actions":["jira-read","jira-write"],"unattended":true}),
+            None,
+            missing,
+            false,
+        ) {
+            Ok(_) => panic!("expected missing home settings error"),
+            Err(e) => e,
+        };
+        assert!(
+            !agy_err.contains("service_actions") && !agy_err.contains("proof"),
+            "unexpected action refusal for agy: {agy_err}"
+        );
+    }
+
+    #[test]
+    fn resolved_records_allows_single_owned_checkout_link_and_refuses_unsafe_links() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let home = root.join("home");
+        let real = root.join("real-checkout");
+        let records = real.join("tmp/plot-session");
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::create_dir_all(home.join(".slopmeister")).unwrap();
+        symlink(&real, home.join(".slopmeister/checkout")).unwrap();
+
+        let default_dir = home.join(".slopmeister/checkout/tmp/plot-session");
+        assert_eq!(
+            super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap(),
+            records
+        );
+
+        // Chained links (including trailing slash, dot, and parent-dir variants) must be refused.
+        let mid = root.join("mid");
+        symlink(&real, &mid).unwrap();
+        for chained in [
+            mid.clone(),
+            std::path::PathBuf::from(format!("{}/", mid.display())),
+            mid.join("."),
+            mid.join("../real-checkout"),
+        ] {
+            std::fs::remove_file(home.join(".slopmeister/checkout")).unwrap();
+            symlink(&chained, home.join(".slopmeister/checkout")).unwrap();
+            assert_eq!(
+                super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
+                "unsafe launcher storage",
+                "chained target accepted: {}",
+                chained.display()
+            );
+        }
+        std::fs::remove_file(home.join(".slopmeister/checkout")).unwrap();
+        symlink(&real, home.join(".slopmeister/checkout")).unwrap();
+
+        // Symlinked plot-session inside checkout must be refused.
+        let escaped = root.join("escaped");
+        std::fs::create_dir_all(&escaped).unwrap();
+        std::fs::remove_dir(&records).unwrap();
+        symlink(&escaped, &records).unwrap();
+        assert_eq!(
+            super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
+            "unsafe launcher storage"
+        );
+        std::fs::remove_file(&records).unwrap();
+        std::fs::create_dir_all(&records).unwrap();
+
+        // World-writable target must be refused.
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(
+            super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
+            "unsafe launcher storage"
+        );
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Arbitrary symlinked state dir outside checkout must be refused.
+        let foreign_link = root.join("state-link");
+        symlink(&records, &foreign_link).unwrap();
+        assert_eq!(
+            super::terminal::resolved_records_in(&home, foreign_link).unwrap_err(),
+            "unsafe launcher storage"
+        );
+    }
+
+    #[test]
+    fn verify_refuses_linked_or_outside_records_evidence_for_agy() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let records = root.join("records");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let ws = root.join("ws");
+        let kickoff = records.join("demo.md");
+        std::fs::write(&kickoff, "Mode: spine\n").unwrap();
+        let line =
+            json!({"type":"user","cwd":ws,"sessionId":"s1","message":{"content":"Mode: spine"}});
+        let good = records.join("demo.agy.jsonl");
+        std::fs::write(&good, format!("{line}\n")).unwrap();
+        let outside_file = outside.join("demo.agy.jsonl");
+        std::fs::write(&outside_file, format!("{line}\n")).unwrap();
+        let linked = records.join("linked.agy.jsonl");
+        symlink(&good, &linked).unwrap();
+
+        let receipt = |evidence: &Path| {
+            json!({
+                "workspace": ws,
+                "kickoff": kickoff,
+                "kickoff_sha256": crate::workspace::hash(b"Mode: spine"),
+                "delivery": {"tool": "agy", "session": "s1", "evidence": evidence},
+            })
+        };
+        super::verify(&receipt(&good)).unwrap();
+        assert_eq!(
+            super::verify(&receipt(&linked)).unwrap_err(),
+            "unsafe delivery evidence"
+        );
+        assert_eq!(
+            super::verify(&receipt(&outside_file)).unwrap_err(),
+            "unsafe delivery evidence"
         );
     }
 }

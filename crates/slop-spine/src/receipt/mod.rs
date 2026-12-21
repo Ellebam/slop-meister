@@ -80,8 +80,10 @@ pub fn gate_root(home: &Path, task: &str) -> Result<PathBuf> {
         return Err("invalid gate task".into());
     }
     // Bound the parent path for tools that create Unix sockets under TMPDIR.
+    // Task names never contain a dot, so the digest form cannot match a short name.
+    // Keep to [A-Za-z0-9_.-], because some project checks refuse other path characters.
     let name = if task.len() > 20 {
-        format!("~{}", &digest(task)[..16])
+        format!(".{}", &digest(task)[..16])
     } else {
         task.into()
     };
@@ -380,4 +382,25 @@ pub fn accept(s: &Session, args: &clap::ArgMatches) -> Result<serde_json::Value>
 pub(crate) fn proof_guard(s: &Session) -> Result<slop_core::api::lock::Lock> {
     slop_core::api::lock::Lock::acquire(&s.dir.join("proof.guard"))
         .map_err(|_| "proof handoff busy or unsafe, check the session and retry".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gate_root;
+    use std::path::Path;
+
+    #[test]
+    fn gate_root_keeps_short_names_and_digests_long_names() {
+        let home = Path::new("/home/u");
+        let short = "a".repeat(20);
+        assert_eq!(
+            gate_root(home, &short).unwrap(),
+            home.join(format!(".slop-gate-{short}"))
+        );
+        let long = gate_root(home, &"a".repeat(21)).unwrap();
+        let name = long.file_name().unwrap().to_str().unwrap();
+        let digest = name.strip_prefix(".slop-gate-.").unwrap();
+        assert!(digest.len() == 16 && digest.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert!(gate_root(home, "a.b").is_err());
+    }
 }
