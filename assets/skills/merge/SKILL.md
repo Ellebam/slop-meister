@@ -43,7 +43,7 @@ Accept `ahead`, `identical` or `diverged` for a green, mergeable head. A diverge
 
 Set `merge_repository` to the saved GitHub `owner/repo`, `merge_number` to the PR number, `merge_base` to its confirmed default branch and `merge_head` to the saved `headRefOid`. Set `merge_proof=ci` only after step 2 proves green CI on that head. Set `merge_proof=bootstrap` only after its explicit authority and local proof pass. Set `merge_method=squash` only where the plot declares squash merges, otherwise leave it unset for a merge commit. Set `merge_body_file` only for required squash bodies. Pass these as shell variables or environment values. Never evaluate PR text as shell code.
 
-When the plot supplies a merge-tree prerequisite, run its literal block immediately before the block below in the same native tool action, joined with `&&`. A failed prerequisite stops the action. Run this whole block as one native tool action. Do not split its comparison from its pinned merge. The fresh snapshot must still be open, on the saved base and head, from the same repository and mergeable. Only UNKNOWN gets three reads, two seconds apart. Every guard refusal exits nonzero with a named reason and makes no merge call. A failed merge stops without retry.
+Run this whole block as one native tool action. Do not split its checks and base comparison from its pinned merge. The fresh snapshot must still be open, on the saved base and head, from the same repository, mergeable and ready, with passing checks for `ci` or zero checks for `bootstrap`. Only UNKNOWN mergeability with otherwise valid identity and checks gets three reads, two seconds apart. Every guard refusal exits nonzero with a named reason and makes no merge call. A failed merge stops without retry.
 
 ```
 (
@@ -53,8 +53,18 @@ When the plot supplies a merge-tree prerequisite, run its literal block immediat
     : "${merge_base:?MERGE REFUSED: set merge_base}"
     : "${merge_head:?MERGE REFUSED: set merge_head}"
     : "${merge_proof:?MERGE REFUSED: set merge_proof}"
+    case "$merge_repository" in
+        ''|/*|*/|*/*/*|*[!A-Za-z0-9._/-]*|*..*|-*|*/-*) merge_refuse 'invalid merge_repository' ;;
+        */*) ;;
+        *) merge_refuse 'invalid merge_repository' ;;
+    esac
+    case "$merge_number" in ''|0|*[!0-9]*) merge_refuse 'invalid merge_number' ;; esac
+    case "$merge_base" in ''|-*|/*|*/|*//*|*..*|*[[:space:]?#%\\]*) merge_refuse 'invalid merge_base' ;; esac
+    case "$merge_head" in ''|*[!0-9a-f]*) merge_refuse 'invalid merge_head' ;; esac
+    [ "${#merge_head}" -eq 40 ] || merge_refuse 'invalid merge_head'
     case "$merge_proof" in
-        ci|bootstrap) ;;
+        ci) merge_checks=pass ;;
+        bootstrap) merge_checks=none ;;
         *) merge_refuse 'proof route must be ci or bootstrap' ;;
     esac
     case "${merge_method:=merge}" in
@@ -62,17 +72,22 @@ When the plot supplies a merge-tree prerequisite, run its literal block immediat
         *) merge_refuse 'merge method must be merge or squash' ;;
     esac
     [ ! -d "${merge_body_file:-}" ] && [ -r "${merge_body_file:-/dev/null}" ] || merge_refuse 'unreadable body'
+    merge_jq='[.state, .baseRefName, .headRefOid, (.isCrossRepository | tostring), .mergeable, .mergeStateStatus, (if (.statusCheckRollup | type) != "array" then "bad" elif (.statusCheckRollup | length) == 0 then "none" else ([.statusCheckRollup[] | if .__typename == "CheckRun" then (if .status == "COMPLETED" and .conclusion == "SUCCESS" then "pass" elif .status == "COMPLETED" and (.conclusion == "SKIPPED" or .conclusion == "NEUTRAL") then "skipping" else "bad" end) elif .__typename == "StatusContext" then (if .state == "SUCCESS" then "pass" else "bad" end) else "bad" end] | if any(. == "bad") then "bad" elif any(. == "pass") then "pass" else "skipped" end) end)] | join(" ")'
     for merge_attempt in 1 2 3; do
         merge_identity=$(gh pr view "$merge_number" --repo "github.com/$merge_repository" \
-            --json state,baseRefName,headRefOid,isCrossRepository,mergeable \
-            --jq '[.state, .baseRefName, .headRefOid, (.isCrossRepository | tostring), .mergeable] | join(" ")') \
+            --json state,baseRefName,headRefOid,isCrossRepository,mergeable,mergeStateStatus,statusCheckRollup \
+            --jq "$merge_jq") \
             || merge_refuse 'PR snapshot read failed'
         case "$merge_identity" in
-            "OPEN $merge_base $merge_head false MERGEABLE") break ;;
-            "OPEN $merge_base $merge_head false UNKNOWN")
+            "OPEN $merge_base $merge_head false MERGEABLE CLEAN $merge_checks"|"OPEN $merge_base $merge_head false MERGEABLE HAS_HOOKS $merge_checks") break ;;
+            "OPEN $merge_base $merge_head false UNKNOWN UNKNOWN $merge_checks"|"OPEN $merge_base $merge_head false MERGEABLE UNKNOWN $merge_checks"|"OPEN $merge_base $merge_head false UNKNOWN CLEAN $merge_checks"|"OPEN $merge_base $merge_head false UNKNOWN HAS_HOOKS $merge_checks")
                 [ "$merge_attempt" -lt 3 ] || merge_refuse 'mergeability remains UNKNOWN'
                 sleep 2 || merge_refuse 'mergeability wait failed' ;;
-            "OPEN $merge_base $merge_head false "*) merge_refuse 'PR is not MERGEABLE' ;;
+            "OPEN $merge_base $merge_head false "*" "*" bad") merge_refuse 'PR has failing, pending or unknown checks' ;;
+            "OPEN $merge_base $merge_head false "*" "*" skipped") merge_refuse 'all PR checks were skipped' ;;
+            "OPEN $merge_base $merge_head false "*" "*" $merge_checks") merge_refuse 'PR is not MERGEABLE or merge state is not ready' ;;
+            "OPEN $merge_base $merge_head false "*" "*" none") merge_refuse 'no PR checks reported for ci proof' ;;
+            "OPEN $merge_base $merge_head false "*" "*" pass") merge_refuse 'bootstrap proof requires zero checks reported' ;;
             *) merge_refuse 'PR state, base, head or repository identity changed' ;;
         esac
     done
@@ -89,15 +104,17 @@ When the plot supplies a merge-tree prerequisite, run its literal block immediat
         merge_names='if (.files | length) < 300 then [.files[] | .filename, .previous_filename // empty] | unique[] else error("file list reached the limit") end'
         merge_ours=$(gh api --hostname github.com \
             "repos/$merge_repository/compare/$merge_base...$merge_head" --jq "$merge_names") \
-            && merge_theirs=$(gh api --hostname github.com \
-                "repos/$merge_repository/compare/$merge_head...$merge_base" --jq "$merge_names") \
+            || merge_refuse 'changed file lists are unavailable or too long, update the branch from the base'
+        merge_theirs=$(gh api --hostname github.com \
+            "repos/$merge_repository/compare/$merge_head...$merge_base" --jq "$merge_names") \
             || merge_refuse 'changed file lists are unavailable or too long, update the branch from the base'
         merge_overlap=$(printf '%s\n%s\n' "$merge_ours" "$merge_theirs" | awk 'BEGIN { while ((getline name) > 0) if (seen[name]++ == 1) print name }') \
             || merge_refuse 'overlap check failed'
         [ -z "$merge_overlap" ] || { printf '%s\n' "$merge_overlap"; merge_refuse 'both sides changed the files above, update the branch from the base'; }
     fi
-    gh pr merge "$merge_number" --repo "github.com/$merge_repository" \
-        "--$merge_method" --match-head-commit "$merge_head" ${merge_body_file:+"--body-file=$merge_body_file"} || merge_refuse 'pinned merge failed or native approval refused'
+    set -- "$merge_number" --repo "github.com/$merge_repository" "--$merge_method" --match-head-commit "$merge_head"
+    [ -z "${merge_body_file:-}" ] || set -- "$@" --body-file "$merge_body_file"
+    gh pr merge "$@" || merge_refuse 'pinned merge failed or native approval refused'
 )
 ```
 
@@ -128,47 +145,3 @@ The PR number and title, the URL, the branch merged, the merge commit's integrat
 - Never merge into a non-default branch unless explicitly asked.
 - Never rebase or force-push to refresh a stale task branch.
 - Never add attribution lines.
-
-## Slopmeister merge-tree proof
-
-Only for plots declaring the slopmeister merge-tree prerequisite. Before the merge procedure's step 3 block, run the literal block below using its saved `merge_repository`, `merge_base`, `merge_head` and `merge_proof` values. Join the two blocks with `&&` in one native tool action. This prerequisite changes no branch. It runs only the standard-library quality and render checks on the combined tree. Do not run the workstation gate or installed drift from the scratch tree. The exact merge-commit CI run remains the integration proof when the tree differs from the checked head.
-
-```
-(
-    merge_refuse() {
-        printf 'MERGE REFUSED: %s\n' "$1" >&2
-        exit 1
-    }
-    : "${merge_repository:?MERGE REFUSED: set merge_repository}"
-    : "${merge_base:?MERGE REFUSED: set merge_base}"
-    : "${merge_head:?MERGE REFUSED: set merge_head}"
-    : "${merge_proof:?MERGE REFUSED: set merge_proof}"
-    merge_comparison=$(gh api --hostname github.com \
-        "repos/$merge_repository/compare/$merge_base...$merge_head" --jq .status) \
-        || merge_refuse 'base comparison API failed'
-    [ "$merge_comparison" != diverged ] || [ "$merge_proof" = ci ] \
-        || merge_refuse 'diverged base needs fresh bootstrap proof'
-    if [ "$merge_comparison" = diverged ]
-    then
-        git fetch --no-tags "https://github.com/$merge_repository.git" "$merge_base" "$merge_head" \
-            || merge_refuse 'merge-tree fetch failed'
-        merge_tip=$(git rev-parse --verify FETCH_HEAD) || merge_refuse 'missing fetched base'
-        merge_point=$(git merge-base --all "$merge_tip" "$merge_head") || merge_refuse 'missing merge base'
-        case "$merge_point" in *[!0-9a-f]*|'') merge_refuse 'need one merge base' ;; esac
-        [ "$(git merge-base --all refs/remotes/origin/HEAD "$merge_head")" = "$merge_point" ] \
-            || merge_refuse 'check origin/HEAD and fetch the default branch before retrying'
-        merge_tree=$(git merge-tree --write-tree "$merge_tip" "$merge_head") || merge_refuse 'merge-tree failed'
-        merge_scratch=$(mktemp -d) || merge_refuse 'scratch creation failed'
-        git worktree add --quiet --detach --no-checkout "$merge_scratch" "$merge_head" || {
-            rmdir "$merge_scratch"
-            merge_refuse 'scratch setup failed'
-        }
-        trap 'git worktree remove --force "$merge_scratch" || exit 1' EXIT
-        git -C "$merge_scratch" read-tree --reset -u "$merge_tree" || merge_refuse 'scratch checkout failed'
-        (cd "$merge_scratch" && slop quality) \
-            || merge_refuse 'slop quality failed on merge tree'
-        (cd "$merge_scratch" && slop render && slop render --check) \
-            || merge_refuse 'render or render check failed on merge tree'
-    fi
-)
-```
