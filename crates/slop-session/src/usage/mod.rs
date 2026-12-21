@@ -69,7 +69,11 @@ pub(crate) const ROOTS: [(&str, &str); 3] = [
     ("codex", ".orca/runtime/.codex/sessions"),
 ];
 
-pub(crate) fn paths(root: &Path, client: &str) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn paths(
+    root: &Path,
+    client: &str,
+    include: impl Fn(&Path) -> bool,
+) -> Result<Vec<PathBuf>, String> {
     let mut queue = vec![(root.to_owned(), 0)];
     let mut files = Vec::new();
     let mut seen = 0;
@@ -97,6 +101,7 @@ pub(crate) fn paths(root: &Path, client: &str) -> Result<Vec<PathBuf>, String> {
                     "codex" => entry.file_name().to_string_lossy().starts_with("rollout-"),
                     _ => false,
                 }
+                && include(&p)
             {
                 if files.len() >= MAX_FILES {
                     return Err("too many session files".into());
@@ -127,7 +132,7 @@ pub(crate) fn scan(
             roots[key] = "missing".into();
             continue;
         }
-        let Ok(logs) = paths(&root, client) else {
+        let Ok(logs) = paths(&root, client, |_| true) else {
             roots[key] = "unreadable".into();
             continue;
         };
