@@ -19,6 +19,15 @@ use std::{
     sync::mpsc,
 };
 pub(crate) const DENIED: &str = "NATIVE_APPROVAL_REQUIRED";
+pub(super) const PEER_NOT_SOCKET: &str =
+    "ACTION_FAILED: supervisor peer socket check failed: not a socket";
+pub(super) const PEER_DISCONNECTED: &str =
+    "ACTION_FAILED: supervisor peer socket check failed: peer disconnected";
+pub(super) const PEER_PERMISSION_DENIED: &str =
+    "ACTION_FAILED: supervisor peer socket check failed: permission denied";
+pub(super) const PEER_INVALID_PID: &str =
+    "ACTION_FAILED: supervisor peer socket check failed: invalid peer pid";
+pub(super) const PEER_FAILED: &str = "ACTION_FAILED: supervisor peer socket check failed";
 
 pub(super) fn supervisor_action(argv: &[String]) -> Result<String> {
     let offset = if argv.get(1).map(String::as_str) == Some("--json") {
@@ -39,7 +48,7 @@ pub(super) fn supervisor_action(argv: &[String]) -> Result<String> {
 }
 
 pub(crate) fn supervisor() -> Result<String> {
-    let peer = os::peer().map_err(|_| "ACTION_FAILED: supervisor peer socket check failed")?;
+    let peer = os::peer()?;
     let (binary, argv) =
         os::process(peer).map_err(|_| "ACTION_FAILED: supervisor process lookup failed")?;
     let current = env::current_exe()
@@ -419,5 +428,10 @@ pub(crate) fn serve(action: &str) -> Result<u8> {
     }
     Ok(0)
 }
+#[cfg(test)]
+pub(crate) fn peer_pid() -> Result<i32> {
+    os::peer()
+}
+
 #[cfg(test)]
 mod tests;

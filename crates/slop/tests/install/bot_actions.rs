@@ -504,7 +504,7 @@ exit 8
         (
             // Wrapping stdin in a pipe simulates an op run that does not pass the raw Unix socket.
             r#"shift 2; export JIRA_PAT=synthetic-pat; cat | "$@""#,
-            "ACTION_FAILED: supervisor peer socket check failed",
+            "ACTION_FAILED: supervisor peer socket check failed: not a socket",
         ),
     ] {
         put(
@@ -1103,7 +1103,7 @@ fn provider_supervisor_checks_socket_and_caller() {
     let out: Value = serde_json::from_slice(&pipe.stdout).unwrap();
     assert_eq!(
         out["error"],
-        "ACTION_FAILED: supervisor peer socket check failed"
+        "ACTION_FAILED: supervisor peer socket check failed: not a socket"
     );
 
     // Connected UnixStream exercises os::peer() and os::process(peer), then rejects non-slop caller.
@@ -1118,6 +1118,25 @@ fn provider_supervisor_checks_socket_and_caller() {
     assert!(!sock.status.success(), "{sock:?}");
     let out: Value = serde_json::from_slice(&sock.stdout).unwrap();
     assert_eq!(out["error"], "ACTION_FAILED: supervisor binary mismatch");
+
+    // Closing the peer end before the child runs yields peer disconnected on macOS (ENOTCONN).
+    let (peer, input) = UnixStream::pair().unwrap();
+    drop(peer);
+    let closed = s
+        .command(&bin)
+        .current_dir(s.home().join(BOT))
+        .args(["action", "--provider"])
+        .stdin(Stdio::from(OwnedFd::from(input)))
+        .output()
+        .unwrap();
+    assert!(!closed.status.success(), "{closed:?}");
+    let out: Value = serde_json::from_slice(&closed.stdout).unwrap();
+    let expected_closed = if cfg!(target_os = "macos") {
+        "ACTION_FAILED: supervisor peer socket check failed: peer disconnected"
+    } else {
+        "ACTION_FAILED: supervisor binary mismatch"
+    };
+    assert_eq!(out["error"], expected_closed);
 
     // Leaked service token in provider environment is refused without echoing the token.
     let leaked = s

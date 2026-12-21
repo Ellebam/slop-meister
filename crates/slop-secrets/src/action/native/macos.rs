@@ -1,4 +1,7 @@
-use super::{DENIED, Result};
+use super::{
+    DENIED, PEER_DISCONNECTED, PEER_FAILED, PEER_INVALID_PID, PEER_NOT_SOCKET,
+    PEER_PERMISSION_DENIED, Result,
+};
 use std::{ffi::c_void, path::PathBuf};
 
 #[link(name = "proc")]
@@ -20,8 +23,17 @@ pub(super) fn peer() -> Result<i32> {
     let mut pid = 0;
     let mut size = 4;
     // LOCAL_PEERPID returns one pid_t for the connected Unix socket.
-    if unsafe { getsockopt(0, 0, 2, &mut pid, &mut size) } != 0 || size != 4 || pid <= 0 {
-        return Err(DENIED);
+    if unsafe { getsockopt(0, 0, 2, &mut pid, &mut size) } != 0 {
+        return Err(match std::io::Error::last_os_error().raw_os_error() {
+            // Darwin sys/errno.h: EBADF=9, ENOTSOCK=38, EINVAL=22, EPIPE=32, ECONNRESET=54, ENOTCONN=57, EPERM=1, EACCES=13.
+            Some(9 | 38) => PEER_NOT_SOCKET,
+            Some(22 | 32 | 54 | 57) => PEER_DISCONNECTED,
+            Some(1 | 13) => PEER_PERMISSION_DENIED,
+            _ => PEER_FAILED,
+        });
+    }
+    if size != 4 || pid <= 0 {
+        return Err(PEER_INVALID_PID);
     }
     Ok(pid)
 }

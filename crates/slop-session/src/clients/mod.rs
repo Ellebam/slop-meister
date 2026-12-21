@@ -383,6 +383,10 @@ mod tests {
             "invalid service_actions",
         );
         check(
+            &json!({"tool":"agy","proof_owner":null,"service_actions":"asc-read","unattended":true}),
+            "invalid service_actions",
+        );
+        check(
             &json!({"tool":"agy","proof_owner":null,"service_actions":[1],"unattended":true}),
             "invalid service_actions",
         );

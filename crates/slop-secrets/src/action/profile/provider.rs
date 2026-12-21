@@ -33,6 +33,10 @@ const ALLOWED_READ_ERRORS: &[&str] = &[
     "ACTION_FAILED: supervisor argv mismatch",
     "ACTION_FAILED: supervisor binary mismatch",
     "ACTION_FAILED: supervisor peer socket check failed",
+    "ACTION_FAILED: supervisor peer socket check failed: invalid peer pid",
+    "ACTION_FAILED: supervisor peer socket check failed: not a socket",
+    "ACTION_FAILED: supervisor peer socket check failed: peer disconnected",
+    "ACTION_FAILED: supervisor peer socket check failed: permission denied",
     "ACTION_FAILED: supervisor process lookup failed",
     "ACTION_OUTPUT_LIMIT",
     "ACTION_TIMEOUT",
@@ -266,11 +270,14 @@ fn execute_with_op(
         .take()
         .ok_or("ACTION_FAILED: provider stderr unavailable")?;
     let (bytes, err_bytes, send_ok, status) = std::thread::scope(|s| {
+        // Keep the parent end of the socket pair open until child exit so Darwin LOCAL_PEERPID
+        // still succeeds after shutdown(Write) even when `op run` delays spawning the provider.
+        let socket_ref = &mut socket;
         let send = s.spawn(move || -> std::io::Result<()> {
-            socket.write_all(&(payload.len() as u32).to_be_bytes())?;
-            socket.write_all(&payload)?;
-            socket.write_all(&cert)?;
-            socket.shutdown(std::net::Shutdown::Write)
+            socket_ref.write_all(&(payload.len() as u32).to_be_bytes())?;
+            socket_ref.write_all(&payload)?;
+            socket_ref.write_all(&cert)?;
+            socket_ref.shutdown(std::net::Shutdown::Write)
         });
         let receive = s.spawn(move || {
             let mut buf = vec![];
@@ -512,6 +519,10 @@ fn read_error_allow_list_admits_known_codes_and_rejects_arbitrary_text() {
         "RELATED_LIMIT",
         "SELECTOR_UNAVAILABLE",
         "ACTION_FAILED: supervisor peer socket check failed",
+        "ACTION_FAILED: supervisor peer socket check failed: invalid peer pid",
+        "ACTION_FAILED: supervisor peer socket check failed: not a socket",
+        "ACTION_FAILED: supervisor peer socket check failed: peer disconnected",
+        "ACTION_FAILED: supervisor peer socket check failed: permission denied",
         "ACTION_FAILED: supervisor process lookup failed",
         "ACTION_FAILED: supervisor binary mismatch",
         "ACTION_FAILED: supervisor argv mismatch",
@@ -643,4 +654,69 @@ esac
         execute_with_op(&op_bin, &write_data, &write_args, &|| false).unwrap_err(),
         "ACTION_FAILED"
     );
+}
+
+#[test]
+#[ignore]
+fn peer_socket_probe_helper() {
+    let expected: i32 = env::var("SLOP_TEST_EXPECT_PID")
+        .expect("SLOP_TEST_EXPECT_PID")
+        .parse()
+        .expect("numeric pid");
+    assert_eq!(native::peer_pid(), Ok(expected));
+}
+
+#[test]
+fn peer_socket_stays_connected_after_parent_write_and_shutdown() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let private = root.join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let token_file = private.join("token");
+    fs::write(&token_file, b"OP_SERVICE_ACCOUNT_TOKEN=ops_synthetic\n").unwrap();
+    fs::set_permissions(&token_file, fs::Permissions::from_mode(0o600)).unwrap();
+    let op_bin = root.join("op");
+    let test_bin = env::current_exe().unwrap();
+    let parent_pid = std::process::id();
+    // Delay before probing fd 0 so the parent's send thread finishes write_all + shutdown(Write)
+    // first. On macOS this fails with ENOTCONN if execute() drops the parent socket early.
+    fs::write(
+        &op_bin,
+        format!(
+            r#"#!/bin/sh
+set -eu
+case "$1" in
+user) echo '{{"type":"SERVICE_ACCOUNT","state":"ACTIVE","id":"aaaaaaaaaaaaaaaaaaaaaaaaaa"}}';;
+vault) echo '[{{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Example"}}]' ;;
+run)
+  sleep 0.2
+  SLOP_TEST_EXPECT_PID={parent_pid} "{}" --exact action::profile::provider::peer_socket_probe_helper --ignored >/dev/null
+  cat >/dev/null
+  echo '{{"result":"JIRA_CONTEXT_PASS","operation":"issue","data":{{"key":"DEMO-1","fields":{{}}}}}}'
+  ;;
+*) exit 7;;
+esac
+"#,
+            test_bin.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&op_bin, fs::Permissions::from_mode(0o700)).unwrap();
+    let data = json!({
+        "plot": "demo",
+        "action": "jira-read",
+        "account_id": "a".repeat(26),
+        "vault_id": "b".repeat(26),
+        "vault_name": "Example",
+        "token_file": token_file,
+        "origin": "https://demo.invalid",
+        "expected_user": "reader",
+        "pat_ref": "op://Example/Item/field",
+        "backlog_jql": "project = DEMO ORDER BY key ASC",
+    });
+    let args = ["--issue", "DEMO-1"].map(String::from);
+    let ok = execute_with_op(&op_bin, &data, &args, &|| false).unwrap();
+    assert_eq!(ok["result"], "JIRA_CONTEXT_PASS");
 }

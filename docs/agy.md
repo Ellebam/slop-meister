@@ -8,7 +8,7 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 
 | Area | Supported on this branch | Real limit to know |
 |---|---|---|
-| **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu). Supports plot `service_actions` (reads and native writes, with Home Assistant approval as the decisive write gate). Agreement must be 24,000 bytes or smaller. |
+| **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu). Supports plot `service_actions` (reads and native writes, with Home Assistant approval as the decisive write gate). Agreements over 24,000 bytes split into a continuation file, and agreements over 36,000 bytes are refused. |
 | **Reviewer** | Yes, plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Full permission permits commands and builds. An explicit ask-first selection keeps plan mode and the sandbox. Claude Code or Codex owns the step-6 test guide. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
@@ -74,8 +74,7 @@ The terminal runs `agy --no-server --settings <workspace>/.agents/agy-settings.j
 
 The launcher refuses before creating a worktree if:
 
-- The rendered agreement exceeds **24,000 bytes** (`agy` truncates rules files past that limit).
-- The combined agreement exceeds the launch limit. Selected [service actions](service-actions.md) count toward the limit.
+- The combined agreement exceeds **36,000 bytes** (agreements over 24,000 bytes split into `.agents/AGENTS.md` so `agy` does not truncate the rules file).
 - The target repo or a companion contains `GEMINI.md`, `.agent`, `_agents`, or `_agent` (which `agy` would also load).
 - Extra tool arguments follow `--` (which could override `--settings`, `--add-dir`, or `--conversation`).
 - The `slopmeister-guard` hook is missing or does not refuse a session deny, because only the guard refuses a denied command in `agy`.
