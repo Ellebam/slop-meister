@@ -138,13 +138,14 @@ fn pinned(args: &[String], ws: &Path, action: &str, tool: &str) -> Result<()> {
     }
     Ok(())
 }
-fn host(data: &Value, pid: i32) -> Result<()> {
+fn host_for(data: &Value, pid: i32, ws: &Path, tool: &str) -> Result<()> {
     let binding = &data["native"];
-    let id = origin::identity()?;
     let (exe, args) = os::process(pid)?;
+    if binding["workspace"] != ws.to_str().ok_or(DENIED)? {
+        return Err(origin::WRONG_WORKSPACE);
+    }
     if parent()? != pid
-        || binding["tool"] != id.tool
-        || binding["workspace"] != id.workspace.to_str().ok_or(DENIED)?
+        || binding["tool"] != tool
         || Path::new(field(binding, "cli")?)
             .canonicalize()
             .map_err(|_| DENIED)?
@@ -152,9 +153,25 @@ fn host(data: &Value, pid: i32) -> Result<()> {
     {
         return Err(DENIED);
     }
-    pinned(&args, &id.workspace, field(data, "action")?, &id.tool)
+    pinned(&args, ws, field(data, "action")?, tool)
 }
-fn call(data: &Value, params: &Value, pid: i32, cancel: &dyn Fn() -> bool) -> Result<Value> {
+
+fn discover_error(id: &Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": -32601, "message": "Method not found"}
+    })
+}
+
+fn call(
+    data: &Value,
+    ws: &Path,
+    tool: &str,
+    params: &Value,
+    pid: i32,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Value> {
     let action = field(data, "action")?;
     let input = &params["arguments"];
     if params["name"] != "run" || input.as_object().is_none_or(|o| o.len() != 2) {
@@ -162,7 +179,14 @@ fn call(data: &Value, params: &Value, pid: i32, cancel: &dyn Fn() -> bool) -> Re
     }
     let args: Vec<String> = serde_json::from_value(input["args"].clone()).map_err(|_| INVALID)?;
     write::validate(action, &args)?;
-    host(data, pid)?;
+    let pre_id = origin::identity_wait(cancel)?;
+    if pre_id.workspace != ws {
+        return Err(origin::WRONG_WORKSPACE);
+    }
+    if pre_id.tool != tool || profile::load_for(&pre_id, action)? != *data {
+        return Err(DENIED);
+    }
+    host_for(data, pid, &pre_id.workspace, &pre_id.tool)?;
     let mut shown = vec!["slop".into(), "action".into(), action.into()];
     shown.extend_from_slice(&args);
     let mut references = vec![("JIRA_PAT".into(), field(data, "pat_ref")?.into())];
@@ -179,18 +203,19 @@ fn call(data: &Value, params: &Value, pid: i32, cancel: &dyn Fn() -> bool) -> Re
         },
         cancel,
     )?;
-    host(data, pid)?;
-    if cancel() || profile::load(action)? != *data {
+    let post_id = origin::identity()?;
+    if post_id != pre_id || cancel() || profile::load_for(&post_id, action)? != *data {
         return Err(DENIED);
     }
+    host_for(data, pid, &post_id.workspace, &post_id.tool)?;
     profile::execute(data, &args, cancel)
 }
 
 pub(crate) fn serve(action: &str) -> Result<u8> {
-    let data = profile::load(action)?;
+    let (ws, tool, data) = profile::load_startup(action)?;
     let pid = parent()?;
-    host(&data, pid)?;
-    let channel = os::Channel::bind(pid, data["native"]["tool"] == "codex")?;
+    host_for(&data, pid, &ws, &tool)?;
+    let channel = os::Channel::bind(pid, tool == "codex")?;
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         const MAX: u64 = 128 * 1024;
@@ -229,6 +254,10 @@ pub(crate) fn serve(action: &str) -> Result<u8> {
         {
             return Err(INVALID);
         }
+        if req["method"].as_str() == Some("server/discover") {
+            writeln!(io::stdout().lock(), "{}", discover_error(&req["id"])).map_err(|_| DENIED)?;
+            continue;
+        }
         let result = match req["method"].as_str() {
             Some("initialize") => {
                 json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":action,"version":"1"}})
@@ -248,7 +277,7 @@ pub(crate) fn serve(action: &str) -> Result<u8> {
                     }
                     stopped.get()
                 };
-                let response = call(&data, &req["params"], pid, &cancel)
+                let response = call(&data, &ws, &tool, &req["params"], pid, &cancel)
                     .unwrap_or_else(|e| json!({"result":e}));
                 let failed = !matches!(
                     response["result"].as_str(),

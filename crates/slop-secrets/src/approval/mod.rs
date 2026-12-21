@@ -306,7 +306,7 @@ pub(crate) fn request(r: Request<'_>, cancel: impl Fn() -> bool) -> Result<Outco
     if !crate::op::enabled("home_assistant") {
         return Err("home_assistant is disabled");
     }
-    let session = origin::session()?;
+    let session = origin::session_wait(&cancel)?;
     let mut random = [0; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut random))
