@@ -1775,4 +1775,30 @@ fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
     let forgotten = t.ok(&t.home, &["workspace", "forget", path(&ws_d)]);
     assert_eq!(forgotten["forgotten"], json!(ws_d), "{forgotten}");
     assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+
+    // Unsafe symlink at launch-index.lock refuses preflight and fresh launch before creating a worktree.
+    fs::remove_file(&lock_path).unwrap();
+    let decoy = t.root.join("decoy-lock");
+    put(&decoy, "");
+    symlink(&decoy, &lock_path).unwrap();
+    let ws_e = t.repo.join(".worktrees/slopmeister-unsafe-lock");
+    t.ws = ws_e.clone();
+    t.env.insert("TEST_WS", path(&ws_e).into());
+    let preflight_err = t.launch(&["--tool", "codex", "--preflight"]);
+    assert_eq!(preflight_err["ok"], false, "{preflight_err}");
+    assert!(
+        preflight_err["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("launch index unsafe:")),
+        "{preflight_err}"
+    );
+    let fresh_err = t.launch(&["--tool", "codex"]);
+    assert_eq!(fresh_err["ok"], false, "{fresh_err}");
+    assert!(
+        fresh_err["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("launch index unsafe:")),
+        "{fresh_err}"
+    );
+    assert!(!ws_e.exists(), "unsafe lock created a worktree");
 }

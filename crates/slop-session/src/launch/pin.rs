@@ -39,17 +39,28 @@ pub(crate) struct IndexLock {
 
 fn live_holder(path: &Path) -> Option<String> {
     let raw = Lock::read_holder(path)?;
-    if let Some(rest) = raw.strip_prefix("pid=")
-        && let Some(pid) = rest
-            .split_whitespace()
-            .next()
-            .and_then(|v| v.parse::<u32>().ok())
-        && absent(pid)
+    let (pid_part, op) = raw.split_once(' ')?;
+    let pid = pid_part.strip_prefix("pid=")?.parse::<u32>().ok()?;
+    if pid == 0
+        || absent(pid)
+        || op.is_empty()
+        || op.len() > 64
+        || !op
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
         return None;
     }
-    let clean = crate::repository::sanitize(&raw);
-    (!clean.is_empty()).then_some(clean)
+    Some(format!("pid={pid} {op}"))
+}
+
+fn check_index_lock(root: &Path) -> Result<(), String> {
+    Lock::check(&root.join("launch-index.lock")).map_err(|e| {
+        format!(
+            "launch index unsafe: {}",
+            crate::repository::sanitize(&e.to_string())
+        )
+    })
 }
 
 // Global lock order: roster.lock / update.lock -> launch-locks/<name> -> launch-index.lock.
@@ -121,6 +132,7 @@ impl Pin {
     pub fn select(prior: Option<&Value>) -> Result<Self, String> {
         let paths = home()?;
         ensure(&paths.state())?;
+        check_index_lock(&paths.state())?;
         let release = if let Some(value) = prior {
             Digest::try_from(value.as_str().ok_or("invalid saved release")?.to_owned())?
         } else {
@@ -325,6 +337,13 @@ fn retire_absent_in(root: &Path, ws: &Path) -> Result<bool, String> {
         }
     }
     let Some((dev, ino)) = matched else {
+        if lookup(root)?.is_some_and(|index| {
+            index["refs"]
+                .as_object()
+                .is_some_and(|refs| refs.keys().any(|k| k.starts_with(&prefix)))
+        }) {
+            return Err("incomplete launch index entry remains for absent workspace".into());
+        }
         return Ok(false);
     };
     release(root, ws, dev, ino)?;
@@ -427,8 +446,8 @@ fn lock_index_waits_for_holder_times_out_with_holder_and_rejects_unsafe() {
     let acquired = waiter.join().unwrap().unwrap();
     drop(acquired);
 
-    // Persistent holder times out with busy message naming the sanitized holder.
-    let held = lock_index_within(&root, Duration::from_secs(1), "bad\x1b[2J\u{202e}op").unwrap();
+    // Persistent holder times out with busy message naming a valid live holder.
+    let held = lock_index_within(&root, Duration::from_secs(1), "workspace-remove").unwrap();
     let start = Instant::now();
     let err = lock_index_within(&root, Duration::from_millis(120), "launch")
         .err()
@@ -436,14 +455,45 @@ fn lock_index_waits_for_holder_times_out_with_holder_and_rejects_unsafe() {
     assert!(start.elapsed() >= Duration::from_millis(100));
     assert!(
         err.starts_with("launch index busy:")
-            && err.contains("last recorded holder:")
-            && err.contains(&format!("pid={}", std::process::id()))
-            && err.contains("\\u{1b}")
-            && err.contains("\\u{202e}")
-            && !err.contains('\x1b')
-            && !err.contains('\u{202e}'),
+            && err.contains(&format!(
+                "last recorded holder: pid={} workspace-remove",
+                std::process::id()
+            )),
         "{err}"
     );
+    drop(held);
+
+    // Unstructured or control-character holder text is omitted from busy errors.
+    let lock_path = root.join("launch-index.lock");
+    let raw_lock = Lock::acquire(&lock_path).unwrap();
+    fs::write(
+        &lock_path,
+        format!("pid={} bad\x1b[2J\u{202e}op\n", std::process::id()),
+    )
+    .unwrap();
+    let tainted_err = lock_index_within(&root, Duration::from_millis(60), "launch")
+        .err()
+        .unwrap();
+    assert!(
+        tainted_err.starts_with("launch index busy:")
+            && !tainted_err.contains("last recorded holder")
+            && !tainted_err.contains('\x1b')
+            && !tainted_err.contains('\u{202e}'),
+        "{tainted_err}"
+    );
+    drop(raw_lock);
+
+    // Contended hard-linked lock file is classified immediately as unsafe, never busy.
+    let held = lock_index_within(&root, Duration::from_secs(1), "remove").unwrap();
+    let hard = root.join("launch-index.hardlink");
+    fs::hard_link(&lock_path, &hard).unwrap();
+    let start = Instant::now();
+    let hard_err = lock_index_within(&root, Duration::from_secs(5), "launch")
+        .err()
+        .unwrap();
+    assert!(hard_err.starts_with("launch index unsafe:"), "{hard_err}");
+    assert!(start.elapsed() < Duration::from_millis(500));
+    fs::remove_file(&hard).unwrap();
     drop(held);
 
     // Stale dead PID left in the lock file (e.g. after SIGKILL) is omitted from busy errors.
@@ -454,7 +504,6 @@ fn lock_index_waits_for_holder_times_out_with_holder_and_rejects_unsafe() {
     let dead_id = dead_pid.id();
     let mut dead_child = dead_pid;
     let _ = dead_child.wait();
-    let lock_path = root.join("launch-index.lock");
     let raw_lock = Lock::acquire(&lock_path).unwrap();
     fs::write(&lock_path, format!("pid={dead_id} crashed-op\n")).unwrap();
     let stale_err = lock_index_within(&root, Duration::from_millis(60), "launch")
@@ -517,4 +566,17 @@ fn retire_absent_recovers_orphaned_reference_and_rejects_live_workspace() {
     assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 0);
     let snap: Value = state::load(&root.join("launch-index.json")).unwrap();
     assert_eq!(snap["refs"], json!({}));
+
+    // Dangling launch-index.json entry without its launch-refs file must fail closed.
+    fs::create_dir(&ws).unwrap();
+    let meta = ws.metadata().unwrap();
+    let key = reference(&ws, meta.dev(), meta.ino());
+    publish(&root, &ws, &digest).unwrap();
+    fs::remove_dir(&ws).unwrap();
+    fs::remove_file(root.join("launch-refs").join(&key)).unwrap();
+    assert!(
+        retire_absent_in(&root, &ws)
+            .unwrap_err()
+            .contains("incomplete launch index entry")
+    );
 }
