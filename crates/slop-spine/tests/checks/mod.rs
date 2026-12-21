@@ -133,6 +133,16 @@ fn split_origin_delivers_only_to_saved_push_address() {
     w.git(&["config", &format!("url.{fork}.pushInsteadOf"), "alias:"]);
     w.git(&["config", &format!("url.{upstream}.insteadOf"), fork]);
     w.fails(DELIVER, "redirect reads");
+    // Git reads this address with the settings of a remote that has the same name.
+    let named = &format!("file://{fork}");
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["ship_target"]["remote"] = json!(named);
+    state::save(&path, &launch).unwrap();
+    w.git(&["remote", "set-url", "origin", upstream]);
+    push(&["origin", named]);
+    w.git(&["config", &format!("remote.{named}.uploadpack"), "false"]);
+    w.fails(DELIVER, "redirect reads");
     assert_eq!(tip(upstream), "");
 }
 

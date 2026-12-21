@@ -135,9 +135,12 @@ pub fn source(s: &Session) -> Result<&str> {
     if s.git(&["remote", "get-url", "--all", "origin"])? == *saved {
         return Ok("origin");
     }
-    // Git may rewrite an address for reads only. The checks must see the repository that gets the push.
-    if s.git(&["ls-remote", "--get-url", "--", saved])? != *saved {
-        return Err("Git url settings redirect reads of the saved remote".into());
+    // Url rewrites or a remote with this name can redirect reads only. The checks must see the
+    // repository that gets the push.
+    if s.git(&["ls-remote", "--get-url", "--", saved])? != *saved
+        || s.git(&["remote"])?.lines().any(|name| name == saved)
+    {
+        return Err("Git settings redirect reads of the saved remote".into());
     }
     Ok(saved)
 }
