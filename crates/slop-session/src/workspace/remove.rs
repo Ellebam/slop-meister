@@ -9,7 +9,7 @@ use slop_core::api::{lock::Lock, state};
 use slop_spine::ship::git;
 use std::{
     fs,
-    os::unix::fs::MetadataExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
 };
 
@@ -106,58 +106,109 @@ fn nested(ws: &Path, allowed: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-fn make_writable(root: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
+fn make_writable_fd(
+    fd: &rustix::fd::OwnedFd,
+    display: &Path,
+    uid: u32,
+    expected_id: Option<(u64, u64)>,
+    depth: usize,
+) -> Result<(), String> {
+    use rustix::fs::{Dir, Mode, OFlags, fchmod, fstat, openat};
+    use rustix::io::Errno;
 
-    let uid = rustix::process::getuid().as_raw();
-    let mut stack = vec![root.to_owned()];
-    while let Some(dir) = stack.pop() {
-        let meta = dir.symlink_metadata().map_err(|e| {
+    if depth > 128 {
+        return Err(format!(
+            "directory nesting too deep before removal: {}",
+            repository::sanitize(&display.to_string_lossy())
+        ));
+    }
+    let st = fstat(fd).map_err(|e| {
+        format!(
+            "cannot inspect {} before removal: {}",
+            repository::sanitize(&display.to_string_lossy()),
+            repository::sanitize(&e.to_string())
+        )
+    })?;
+    if let Some((dev, ino)) = expected_id
+        && (st.st_dev as u64, st.st_ino as u64) != (dev, ino)
+    {
+        return Err("workspace replaced".into());
+    }
+    let mode = (st.st_mode as u32) & 0o7777;
+    if mode & 0o700 != 0o700 {
+        if st.st_uid != uid {
+            return Err(format!(
+                "cannot make directory owned by another user writable before removal: {}",
+                repository::sanitize(&display.to_string_lossy())
+            ));
+        }
+        let target = Mode::from_raw_mode((mode | 0o700) as _);
+        fchmod(fd, target).map_err(|e| {
             format!(
-                "cannot inspect {} before removal: {}",
-                repository::sanitize(&dir.to_string_lossy()),
+                "cannot make {} writable before removal: {}",
+                repository::sanitize(&display.to_string_lossy()),
                 repository::sanitize(&e.to_string())
             )
         })?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            continue;
-        }
-        if meta.uid() != uid {
-            return Err(format!(
-                "cannot remove directory not owned by current user: {}",
-                repository::sanitize(&dir.to_string_lossy())
-            ));
-        }
-        let mode = meta.mode() & 0o7777;
-        if mode & 0o700 != 0o700 {
-            fs::set_permissions(&dir, fs::Permissions::from_mode(mode | 0o700)).map_err(|e| {
-                format!(
-                    "cannot make {} writable before removal: {}",
-                    repository::sanitize(&dir.to_string_lossy()),
-                    repository::sanitize(&e.to_string())
-                )
-            })?;
-        }
-        for entry in fs::read_dir(&dir).map_err(|e| {
+    }
+    let mut names = Vec::new();
+    let mut reader = Dir::read_from(fd).map_err(|e| {
+        format!(
+            "cannot inspect {} before removal: {}",
+            repository::sanitize(&display.to_string_lossy()),
+            repository::sanitize(&e.to_string())
+        )
+    })?;
+    for entry in &mut reader {
+        let entry = entry.map_err(|e| {
             format!(
-                "cannot inspect {} before removal: {}",
-                repository::sanitize(&dir.to_string_lossy()),
+                "cannot inspect workspace entry in {}: {}",
+                repository::sanitize(&display.to_string_lossy()),
                 repository::sanitize(&e.to_string())
             )
-        })? {
-            let entry = entry.map_err(|e| {
-                format!(
-                    "cannot inspect workspace entry in {}: {}",
-                    repository::sanitize(&dir.to_string_lossy()),
+        })?;
+        let name = entry.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." {
+            continue;
+        }
+        if entry.file_type() == rustix::fs::FileType::Directory
+            || entry.file_type() == rustix::fs::FileType::Unknown
+        {
+            names.push(name.to_owned());
+        }
+    }
+    drop(reader);
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for name in names {
+        let child_path = display.join(std::ffi::OsStr::from_bytes(name.as_bytes()));
+        match openat(fd, name.as_c_str(), flags, Mode::empty()) {
+            Ok(child_fd) => make_writable_fd(&child_fd, &child_path, uid, None, depth + 1)?,
+            Err(Errno::NOTDIR | Errno::LOOP | Errno::NOENT) => continue,
+            Err(e) => {
+                return Err(format!(
+                    "cannot inspect {} before removal: {}",
+                    repository::sanitize(&child_path.to_string_lossy()),
                     repository::sanitize(&e.to_string())
-                )
-            })?;
-            if entry.file_type().map_err(|_| "unknown entry")?.is_dir() {
-                stack.push(entry.path());
+                ));
             }
         }
     }
     Ok(())
+}
+
+fn make_writable(root: &Path, expected_id: Option<(u64, u64)>) -> Result<(), String> {
+    use rustix::fs::{Mode, OFlags, open};
+
+    let uid = rustix::process::getuid().as_raw();
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = open(root, flags, Mode::empty()).map_err(|e| {
+        format!(
+            "cannot inspect {} before removal: {}",
+            repository::sanitize(&root.to_string_lossy()),
+            repository::sanitize(&e.to_string())
+        )
+    })?;
+    make_writable_fd(&fd, root, uid, expected_id, 0)
 }
 
 fn worktree_locked(root: &Path, ws: &Path) -> Result<(), String> {
@@ -266,7 +317,7 @@ pub(super) fn execute(
             let root = Path::new(root);
             repository::registered(root, path, name)?;
             worktree_locked(root, path)?;
-            make_writable(path)?;
+            make_writable(path, Some((dev, ino)))?;
             if let Err(err) = git(
                 root,
                 &[
@@ -288,21 +339,30 @@ pub(super) fn execute(
                         repository::sanitize(&path.to_string_lossy())
                     ));
                 }
-                // Git already removed its worktree metadata; finish removing the directory so no half-removed worktree remains.
-                if path.symlink_metadata().is_ok() {
-                    make_writable(path)?;
-                    fs::remove_dir_all(path).map_err(|e| {
-                        let safe =
-                            clients::quote(&repository::sanitize(&path.to_string_lossy()));
-                        format!(
-                            "Git removed worktree metadata, but deleting {safe} failed ({}): run chmod -R u+w {safe} && rm -rf {safe}",
-                            repository::sanitize(&e.to_string())
-                        )
-                    })?;
+                // Git already removed its worktree metadata; verify the directory identity before cleanup
+                // so no replacement directory is touched and no half-removed worktree remains.
+                match path.symlink_metadata() {
+                    Ok(meta)
+                        if !meta.file_type().is_symlink()
+                            && meta.is_dir()
+                            && meta.uid() == rustix::process::getuid().as_raw()
+                            && (meta.dev(), meta.ino()) == (dev, ino) =>
+                    {
+                        make_writable(path, Some((dev, ino)))?;
+                        fs::remove_dir_all(path).map_err(|e| {
+                            format!(
+                                "Git removed worktree metadata, but deleting {} failed ({}). Inspect the directory before removing it.",
+                                repository::sanitize(&path.to_string_lossy()),
+                                repository::sanitize(&e.to_string())
+                            )
+                        })?;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => return Err("workspace replaced".into()),
                 }
             }
         } else {
-            make_writable(path)?;
+            make_writable(path, Some((dev, ino)))?;
             fs::remove_dir_all(path).map_err(|_| "failed to remove directory session")?;
         }
         if !path

@@ -490,10 +490,20 @@ fn parse_compose_ps(raw: &str) -> Result<Vec<serde_json::Value>, String> {
 
 fn is_oneoff(state: &serde_json::Value) -> bool {
     match &state["Labels"] {
-        serde_json::Value::String(labels) => labels.split(',').any(|pair| {
-            pair.trim()
-                .eq_ignore_ascii_case("com.docker.compose.oneoff=true")
-        }),
+        serde_json::Value::String(labels) => {
+            let mut saw_true = false;
+            for pair in labels.split(',') {
+                let trimmed = pair.trim();
+                // Fail closed: any explicit oneoff=False means this container belongs to `compose up`.
+                if trimmed.eq_ignore_ascii_case("com.docker.compose.oneoff=false") {
+                    return false;
+                }
+                if trimmed.eq_ignore_ascii_case("com.docker.compose.oneoff=true") {
+                    saw_true = true;
+                }
+            }
+            saw_true
+        }
         serde_json::Value::Object(map) => map.get("com.docker.compose.oneoff").is_some_and(|v| {
             v.as_bool() == Some(true) || v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true"))
         }),
@@ -889,6 +899,19 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
     assert_eq!(
         classify_compose(&mixed, &[]),
         ComposeStatus::Pending("required".into())
+    );
+
+    // Failed `up` replica with explicit oneoff=False is never hidden even if another label value contains `,com.docker.compose.oneoff=True`.
+    assert_eq!(
+        classify_compose(
+            &[service("worker")],
+            &parse_compose_ps(concat!(
+                r#"[{"Service":"worker","State":"running","Health":"healthy","Labels":"com.docker.compose.oneoff=False"},"#,
+                r#"{"Service":"worker","State":"exited","ExitCode":2,"Labels":"description=x,com.docker.compose.oneoff=True,com.docker.compose.oneoff=False"}]"#,
+            ))
+            .unwrap(),
+        ),
+        ComposeStatus::Failed(format!("Compose service worker exited 2. {COMPOSE_FIX}"))
     );
 
     // One-shot exited 1 fails immediately even if db is still starting.
