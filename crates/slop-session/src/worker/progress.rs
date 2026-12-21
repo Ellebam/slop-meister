@@ -265,6 +265,10 @@ impl Progress {
     }
 
     pub fn review(&mut self, w: &Member, r: &Value, t: u64) -> Option<Value> {
+        if r["activityRead"] != true || r["compactions"] == "incomplete" {
+            self.uncounted = self.uncounted.min(0);
+            return None;
+        }
         let working = r["state"] == "working" && r.get("wait") == Some(&Value::Null);
         let ended =
             r["state"] == "done" && r.get("wait") == Some(&Value::Null) && r["responseAt"].is_u64();
@@ -304,6 +308,7 @@ impl Progress {
     pub fn stall(&mut self, w: &Member, r: &Value, t: u64) -> Option<&'static str> {
         let state = r["state"].as_str()?;
         if r["activityRead"] != true
+            || r["compactions"] == "incomplete"
             || state == "unknown"
             || (state != ORPHAN && (r["wait"] == "unknown" || r.get("wait").is_none()))
         {

@@ -296,17 +296,37 @@ impl Route {
         Ok(Outcome::Approved)
     }
 }
-pub(crate) fn approve(r: Request<'_>, cancel: impl Fn() -> bool) -> Result<()> {
-    match request(r, cancel)? {
+pub(crate) fn approve(
+    r: Request<'_>,
+    confirmed: &origin::Identity,
+    cancel: impl Fn() -> bool,
+) -> Result<()> {
+    match request_with(r, Some(confirmed), cancel)? {
         Outcome::Approved => Ok(()),
         Outcome::Unreachable => Err(FAILED),
     }
 }
 pub(crate) fn request(r: Request<'_>, cancel: impl Fn() -> bool) -> Result<Outcome> {
+    request_with(r, None, cancel)
+}
+fn request_with(
+    r: Request<'_>,
+    confirmed: Option<&origin::Identity>,
+    cancel: impl Fn() -> bool,
+) -> Result<Outcome> {
     if !crate::op::enabled("home_assistant") {
         return Err("home_assistant is disabled");
     }
-    let session = origin::session()?;
+    let session = match confirmed {
+        Some(expected) => {
+            let current = origin::identity()?;
+            if current != *expected {
+                return Err("approval origin changed");
+            }
+            Some(current)
+        }
+        None => origin::session_wait(&cancel)?,
+    };
     let mut random = [0; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut random))

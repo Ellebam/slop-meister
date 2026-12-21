@@ -146,3 +146,358 @@ fn dropped_answer_preserves_the_accepted_question() {
         .unwrap();
     recorder.join().unwrap();
 }
+
+fn launch_fixture(name: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let ws = home.join(name);
+    fs::create_dir(&ws).unwrap();
+    (dir, home, ws)
+}
+
+fn write_launch_record(
+    home: &std::path::Path,
+    subdir: &str,
+    ws: &std::path::Path,
+    record: &serde_json::Value,
+) -> std::path::PathBuf {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = home.join(".local/state").join(subdir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let file = dir.join(format!(
+        "{}.json",
+        slop_core::api::hex::sha256(ws.as_os_str().as_encoded_bytes())
+    ));
+    fs::write(&file, record.to_string()).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    file
+}
+
+#[test]
+fn origin_wait_accepts_delayed_confirmation_and_confirmed_has_no_delay() {
+    let (_dir, home, ws) = launch_fixture("demo-worker");
+    let record = json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": ws,
+        "task": "demo-worker",
+        "tool": "claude",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    // Missing native and legacy directories wait, then succeed when confirmed record appears.
+    let home_bg = home.clone();
+    let ws_bg = ws.clone();
+    let rec_bg = record.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        write_launch_record(&home_bg, "slop/launch", &ws_bg, &rec_bg);
+    });
+    let id = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_secs(2),
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap();
+    writer.join().unwrap();
+    assert_eq!(id.workspace, ws);
+    assert_eq!(id.task, "demo-worker");
+    assert_eq!(id.tool, "claude");
+
+    // An already-confirmed record returns immediately with zero wait.
+    let start = Instant::now();
+    let second = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_secs(2),
+        Duration::from_millis(500),
+        || false,
+    )
+    .unwrap();
+    assert_eq!(second, id);
+    assert!(start.elapsed() < Duration::from_millis(100));
+}
+
+#[test]
+fn origin_wait_native_record_wins_over_legacy_pending_during_wait() {
+    let (_dir, home, ws) = launch_fixture("demo-legacy");
+    let pending = json!({
+        "version": 1,
+        "state": "pending",
+        "workspace": ws,
+        "task": "demo-legacy",
+        "tool": "claude",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    write_launch_record(&home, "slopmeister/launch", &ws, &pending);
+    let confirmed = json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": ws,
+        "task": "demo-legacy",
+        "tool": "claude",
+        "session_id": "00000000-0000-4000-8000-000000000002"
+    });
+    let home_bg = home.clone();
+    let ws_bg = ws.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        write_launch_record(&home_bg, "slop/launch", &ws_bg, &confirmed);
+    });
+    let id = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_secs(2),
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap();
+    writer.join().unwrap();
+    assert_eq!(id.task, "demo-legacy");
+}
+
+#[test]
+fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
+    let (_dir, home, ws) = launch_fixture("demo-check");
+
+    // 1. Missing record waits bounded time and reports "no record".
+    let wait = Duration::from_millis(120);
+    let start = Instant::now();
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        wait,
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(err.contains("no record"), "{err}");
+    assert!(
+        elapsed >= wait && elapsed < Duration::from_secs(1),
+        "{elapsed:?}"
+    );
+
+    // 2. Pending record never confirmed waits bounded time and reports "record not confirmed".
+    let pending = json!({
+        "version": 1,
+        "state": "pending",
+        "workspace": ws,
+        "task": "demo-check",
+        "tool": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    write_launch_record(&home, "slop/launch", &ws, &pending);
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_millis(80),
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap_err();
+    assert!(err.contains("record not confirmed"), "{err}");
+
+    // 3. Cancellation stops the wait immediately.
+    let start = Instant::now();
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || true,
+    )
+    .unwrap_err();
+    assert_eq!(err, "cancelled");
+    assert!(start.elapsed() < Duration::from_millis(100));
+
+    // 4. Record for another workspace fails immediately without waiting.
+    let other = home.join("other-worker");
+    std::fs::create_dir(&other).unwrap();
+    let foreign = json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": other,
+        "task": "other-worker",
+        "tool": "claude",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    write_launch_record(&home, "slop/launch", &ws, &foreign);
+    let start = Instant::now();
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap_err();
+    assert!(err.contains("record for another workspace"), "{err}");
+    assert!(start.elapsed() < Duration::from_millis(100));
+
+    // 5. CODEX_THREAD_ID mismatch fails immediately with invalid/another-session message.
+    let codex_ok = json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": ws,
+        "task": "demo-check",
+        "tool": "codex",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    write_launch_record(&home, "slop/launch", &ws, &codex_ok);
+    let start = Instant::now();
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        Some(std::ffi::OsStr::new("00000000-0000-4000-8000-000000000099")),
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("record invalid or for another session"),
+        "{err}"
+    );
+    assert!(start.elapsed() < Duration::from_millis(100));
+
+    // 6. Unknown launch state is rejected immediately (never treated as pending).
+    let unknown_state = json!({
+        "version": 1,
+        "state": "revoked",
+        "workspace": ws,
+        "task": "demo-check",
+        "tool": "claude",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    write_launch_record(&home, "slop/launch", &ws, &unknown_state);
+    let start = Instant::now();
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("record invalid or for another session"),
+        "{err}"
+    );
+    assert!(start.elapsed() < Duration::from_millis(100));
+
+    // 7. Mismatched client tool or Claude session ID is rejected immediately.
+    write_launch_record(&home, "slop/launch", &ws, &codex_ok);
+    for expect in [
+        (Some("claude"), None),
+        (Some("codex"), Some("00000000-0000-4000-8000-000000000099")),
+    ] {
+        let start = Instant::now();
+        let err = origin::read_wait_for(
+            &home,
+            Some(ws.as_os_str()),
+            None,
+            expect,
+            (Duration::from_secs(5), Duration::from_millis(20)),
+            || false,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("record invalid or for another session"),
+            "{err}"
+        );
+        assert!(start.elapsed() < Duration::from_millis(100));
+    }
+
+    // 8. Confirmation arriving after the wait deadline is not accepted.
+    let home_bg = home.clone();
+    let ws_bg = ws.clone();
+    write_launch_record(&home, "slop/launch", &ws, &pending);
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(70));
+        write_launch_record(&home_bg, "slop/launch", &ws_bg, &codex_ok);
+    });
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_millis(40),
+        Duration::from_millis(60),
+        || false,
+    )
+    .unwrap_err();
+    writer.join().unwrap();
+    assert!(err.contains("record not confirmed"), "{err}");
+
+    // 9. A probe that starts before the deadline and returns Ready after it is rejected.
+    let mut calls = 0u8;
+    let err = origin::wait_with(
+        || {
+            calls += 1;
+            if calls == 1 {
+                origin::Probe::Wait(origin::NOT_CONFIRMED)
+            } else {
+                std::thread::sleep(Duration::from_millis(60));
+                origin::Probe::Ready(
+                    serde_json::from_value(json!({
+                        "version": 1,
+                        "state": "confirmed",
+                        "workspace": ws,
+                        "task": "demo-check",
+                        "tool": "codex",
+                        "session_id": "00000000-0000-4000-8000-000000000001"
+                    }))
+                    .unwrap(),
+                )
+            }
+        },
+        Duration::from_millis(40),
+        Duration::from_millis(5),
+        || false,
+    )
+    .unwrap_err();
+    assert!(err.contains("record not confirmed"), "{err}");
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn origin_accepts_confirmed_directory_session_and_symlinked_env() {
+    use std::os::unix::fs::symlink;
+    let (_dir, home, _) = launch_fixture("unused");
+    let sessions = home.join(".slopmeister/sessions");
+    let ws = sessions.join("dir-demo");
+    std::fs::create_dir_all(&ws).unwrap();
+    let record = json!({
+        "version": 1,
+        "state": "confirmed",
+        "workspace": ws,
+        "task": "dir-demo",
+        "tool": "claude",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    write_launch_record(&home, "slop/launch", &ws, &record);
+    assert_eq!(
+        origin::probe_at(&home, Some(ws.as_os_str()), None, None, None),
+        origin::Probe::Ready(serde_json::from_value(record.clone()).unwrap())
+    );
+    let link = home.join("dir-link");
+    symlink(&ws, &link).unwrap();
+    assert_eq!(
+        origin::probe_at(&home, Some(link.as_os_str()), None, None, None),
+        origin::Probe::Ready(serde_json::from_value(record).unwrap())
+    );
+}
