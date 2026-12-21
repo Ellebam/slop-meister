@@ -111,13 +111,23 @@ pub fn verify(s: &Session, commit: &str) -> Result<Candidate> {
 pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     let absolute = s.repo().to_str().ok_or("invalid path")?;
     let dir = dest.to_str().ok_or("invalid path")?;
-    // Hard links would let a write in the copy damage the source, so borrow its objects instead.
-    // A source without all its history keeps the full transport. A shared clone loses a shallow
-    // worktree's boundary and hides objects a partial clone lacks, so a gate could pass falsely.
+    let objects = s.git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+    ])?;
+    // A source that may lack history keeps the full transport. A shared clone loses a shallow
+    // worktree's boundary and hides the objects a partial clone lacks, so a gate could pass falsely.
+    let store = Path::new(&objects);
     let incomplete = s.git(&["rev-parse", "--is-shallow-repository"])? == "true"
-        || s.git(&["config", "--list", "--name-only"])?
-            .lines()
-            .any(|key| key.ends_with(".promisor") || key == "extensions.partialclone");
+        || store.join("info/alternates").exists()
+        || std::fs::read_dir(store.join("pack")).map_or(true, |packs| {
+            packs
+                .flatten()
+                .any(|p| p.path().extension().is_some_and(|e| e == "promisor"))
+        });
+    // Hard links would let a write in the copy damage the source, so borrow its objects instead.
     let mode = if incomplete { "--no-local" } else { "--shared" };
     ship::git(
         s.repo(),
@@ -133,12 +143,6 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     )?;
     ship::git(dest, &["checkout", "--quiet", "--detach", &c.base])?;
     if s.git(&["rev-parse", "HEAD^{tree}"])? != c.tree {
-        let objects = s.git(&[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ])?;
         // A copy of a shallow source does not borrow objects yet, and lacks uncommitted ones.
         std::fs::write(dest.join(".git/objects/info/alternates"), objects + "\n")
             .map_err(|e| e.to_string())?;

@@ -403,7 +403,8 @@ stability='high'
     }
     // A partial clone lacks history, so no copy may reach the gate.
     fs::remove_file(shallow).unwrap();
-    w.git(&["config", "remote.origin.promisor", "true"]);
+    let marker = w.repo.join(".git/objects/pack/pack-partial.promisor");
+    fs::write(marker, "").unwrap();
     let tree = w.git(&["rev-parse", "main^{tree}"]);
     let object = format!(".git/objects/{}/{}", &tree[..2], &tree[2..]);
     fs::remove_file(w.repo.join(object)).unwrap();
