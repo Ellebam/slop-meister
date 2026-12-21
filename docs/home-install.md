@@ -4,7 +4,7 @@ Use the [two-host trial](releases.md#try-a-fix-before-release) for binary fixes.
 
 Use a verified release. Check the target home and review the intended files before installing.
 
-Outside a source checkout, if your overlay has a [bot manifest](orca.md#bots), run `slop install --diff` to preview the combined built-in and private plots. Preview, install, `slop install drift` and `slop doctor` can save and reuse a private copy under `~/.local/share/slop/dist/<hash>/`. Preview leaves installed settings unchanged. Keep copies that supply linked bot skills. Deleting them breaks those links. Preview and install again after an upgrade to refresh the links.
+Outside a source checkout, if your overlay has a [bot manifest](orca.md#bots), run `slop install --diff` to preview the combined built-in and private plots. Preview, install, `slop install drift` and `slop doctor` can save and reuse a private copy under `~/.local/share/slop/dist/<hash>/`. Preview leaves installed settings unchanged. Keep copies that supply linked bot skills. Deleting them breaks those links. `slop update` refreshes existing bot folders' delivered skill links from the newly selected release while leaving local files, own skills and unreviewed roster edits untouched. If `paths.skills` is configured in `config.toml`, bot links continue pointing to that custom directory.
 
 To install from [matching sources](testing-rust.md#stage-the-rust-workspace), render and preview from the checkout root.
 

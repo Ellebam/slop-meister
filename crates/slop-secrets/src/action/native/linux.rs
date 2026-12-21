@@ -1,11 +1,25 @@
-use super::{DENIED, Result};
+use super::{
+    DENIED, PEER_DISCONNECTED, PEER_FAILED, PEER_INVALID_PID, PEER_NOT_SOCKET,
+    PEER_PERMISSION_DENIED, Result,
+};
 use rustix::fs::{self as rfs, inotify};
 use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
 
 pub(super) fn peer() -> Result<i32> {
-    rustix::net::sockopt::socket_peercred(std::io::stdin())
-        .map(|p| p.pid.as_raw_nonzero().get())
-        .map_err(|_| DENIED)
+    let cred =
+        rustix::net::sockopt::socket_peercred(std::io::stdin()).map_err(|err| match err {
+            rustix::io::Errno::BADF | rustix::io::Errno::NOTSOCK => PEER_NOT_SOCKET,
+            rustix::io::Errno::NOTCONN | rustix::io::Errno::CONNRESET | rustix::io::Errno::PIPE => {
+                PEER_DISCONNECTED
+            }
+            rustix::io::Errno::PERM | rustix::io::Errno::ACCESS => PEER_PERMISSION_DENIED,
+            _ => PEER_FAILED,
+        })?;
+    let pid = cred.pid.as_raw_nonzero().get();
+    if pid <= 0 {
+        return Err(PEER_INVALID_PID);
+    }
+    Ok(pid)
 }
 pub(super) fn process(pid: i32) -> Result<(PathBuf, Vec<String>)> {
     let root = PathBuf::from(format!("/proc/{pid}"));
@@ -28,7 +42,9 @@ impl Channel {
             return Err(DENIED);
         }
         if !codex {
-            return (peer()? == pid).then_some(Self(None)).ok_or(DENIED);
+            return (peer().map_err(|_| DENIED)? == pid)
+                .then_some(Self(None))
+                .ok_or(DENIED);
         }
         let own = fs::metadata("/proc/self/fd/0").map_err(|_| DENIED)?;
         if own.mode() & 0o170000 != 0o010000 {

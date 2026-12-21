@@ -346,3 +346,46 @@ pub(crate) fn foreign(tool: &str, root: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+    use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn validate_keeps_agy_and_opencode_refusal_guards() {
+        let missing = Path::new("/nonexistent");
+        let check = |state: &serde_json::Value, expected: &str| {
+            let err = match validate(missing, missing, state, None, missing, false) {
+                Ok(_) => panic!("expected refusal for {state}"),
+                Err(e) => e,
+            };
+            assert_eq!(err, expected, "{state}");
+        };
+        check(
+            &json!({"tool":"agy","proof_owner":{"name":"owner"},"service_actions":[],"unattended":true}),
+            "agy worker cannot use proof or native service actions",
+        );
+        check(
+            &json!({"tool":"agy","proof_owner":null,"service_actions":["asc-read"],"unattended":true}),
+            "agy worker cannot use proof or native service actions",
+        );
+        check(
+            &json!({"tool":"agy","proof_owner":null,"service_actions":null,"unattended":true}),
+            "agy worker cannot use proof or native service actions",
+        );
+        check(
+            &json!({"tool":"agy","proof_owner":null,"service_actions":"asc-read","unattended":true}),
+            "agy worker cannot use proof or native service actions",
+        );
+        check(
+            &json!({"tool":"agy","proof_owner":null,"service_actions":[],"unattended":false}),
+            "agy worker cannot honor ask-first",
+        );
+        check(
+            &json!({"tool":"opencode","proof_owner":null,"service_actions":["asc-read"],"unattended":true}),
+            "opencode worker cannot use proof or native service actions",
+        );
+    }
+}
