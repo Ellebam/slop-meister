@@ -23,6 +23,9 @@ impl Request {
         let Some(saved) = &s.launch.ship_target else {
             return Err("PR needs a saved GitHub origin".into());
         };
+        if ship::source(s)? != "origin" {
+            return Err("origin fetches from another address, use --push-only".into());
+        }
         let repo = GITHUB
             .captures(&saved.remote)
             .ok_or("PR needs a saved GitHub origin")?[1]

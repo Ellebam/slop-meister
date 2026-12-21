@@ -127,8 +127,25 @@ pub fn workspace(s: &Session) -> Result<()> {
     }
     Ok(())
 }
+/// Where to read what a push changes. The name keeps the settings of `origin` and reads its fetch
+/// address, so a clone that pushes elsewhere reads the saved address.
+pub fn source(s: &Session) -> Result<&str> {
+    let target = s.launch.ship_target.as_ref();
+    let saved = &target.ok_or("shipping not allowed")?.remote;
+    if s.git(&["remote", "get-url", "--all", "origin"])? == *saved {
+        return Ok("origin");
+    }
+    // Url rewrites or a remote with this name can redirect reads only. The checks must see the
+    // repository that gets the push.
+    if s.git(&["ls-remote", "--get-url", "--", saved])? != *saved
+        || s.git(&["remote"])?.lines().any(|name| name == saved)
+    {
+        return Err("Git settings redirect reads of the saved remote".into());
+    }
+    Ok(saved)
+}
 pub fn remote(s: &Session, name: &str) -> Result<Option<String>> {
-    for line in s.git(&["ls-remote", "origin", name])?.lines() {
+    for line in s.git(&["ls-remote", "--", source(s)?, name])?.lines() {
         if let Some((id, r)) = line.split_once('\t')
             && r == name
         {
@@ -156,7 +173,6 @@ pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
     }
     if saved.remote.is_empty()
         || saved.remote.contains('\n')
-        || s.git(&["remote", "get-url", "--all", "origin"])? != saved.remote
         || s.git(&["remote", "get-url", "--push", "--all", "origin"])? != saved.remote
     {
         return Err("origin differs from saved single remote".into());
@@ -166,7 +182,7 @@ pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
     }
     let push = saved.push.as_ref().unwrap_or(&saved.branch);
     s.git(&["check-ref-format", &format!("refs/heads/{push}")])?;
-    let refs = s.git(&["ls-remote", "--symref", "origin", "HEAD"])?;
+    let refs = s.git(&["ls-remote", "--symref", "--", source(s)?, "HEAD"])?;
     let base = refs
         .lines()
         .find_map(|line| {
@@ -185,7 +201,8 @@ pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
             "fetch",
             "-q",
             "--no-tags",
-            "origin",
+            "--",
+            source(s)?,
             &format!("refs/heads/{base}"),
         ])?;
     }
@@ -216,7 +233,7 @@ pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
                 .is_ok()
                 || changed(baseline)?)
         {
-            return Err("delivered configuration changed".into());
+            return Err("delivered configuration changed, if upstream changed it sync the default branch of your fork".into());
         }
     }
     Ok((push.clone(), base.to_string()))
