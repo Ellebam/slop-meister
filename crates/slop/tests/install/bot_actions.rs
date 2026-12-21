@@ -504,7 +504,7 @@ exit 8
         (
             // Wrapping stdin in a pipe simulates an op run that does not pass the raw Unix socket.
             r#"shift 2; export JIRA_PAT=synthetic-pat; cat | "$@""#,
-            "ACTION_FAILED: supervisor peer socket check failed",
+            "ACTION_FAILED: supervisor peer socket check failed: not a socket",
         ),
     ] {
         put(
@@ -839,6 +839,247 @@ esac
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn agy_worker_reads_verify_config_and_survive_release_switch() {
+    use slop_core::api::{hex, release::Digest};
+    let s = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
+    let h = s.home();
+    put(
+        h,
+        ".config/slop/config.toml",
+        b"[features]\nonepassword=true\nservice_actions=true\n",
+    );
+    put(
+        h,
+        "private/token",
+        b"OP_SERVICE_ACCOUNT_TOKEN=ops_synthetic\n",
+    );
+    fs::set_permissions(h.join("private"), fs::Permissions::from_mode(0o700)).unwrap();
+
+    let base = binary::slop(&s);
+    let r1_digest = Digest::of(&base).unwrap();
+    let r1_dir = h
+        .join(".local/share/slop/releases")
+        .join(r1_digest.as_str());
+    fs::create_dir_all(&r1_dir).unwrap();
+    for rel in [
+        ".local",
+        ".local/share",
+        ".local/share/slop",
+        ".local/share/slop/releases",
+    ] {
+        fs::set_permissions(h.join(rel), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::set_permissions(&r1_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let r1_bin = r1_dir.join("slop");
+    fs::copy(&base, &r1_bin).unwrap();
+    fs::set_permissions(&r1_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut r2_bytes = fs::read(&base).unwrap();
+    r2_bytes.extend_from_slice(b"\n#agy-release-2\n");
+    let r2_tmp = h.join("r2.tmp");
+    fs::write(&r2_tmp, &r2_bytes).unwrap();
+    let r2_digest = Digest::of(&r2_tmp).unwrap();
+    let r2_dir = h
+        .join(".local/share/slop/releases")
+        .join(r2_digest.as_str());
+    fs::create_dir_all(&r2_dir).unwrap();
+    fs::set_permissions(&r2_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let r2_bin = r2_dir.join("slop");
+    fs::rename(&r2_tmp, &r2_bin).unwrap();
+    fs::set_permissions(&r2_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let ws = h.join("work/demo-agy");
+    let cfg_dir = ws.join(".slopmeister-config");
+    let action_rel = ".agents/service-actions/agy/jira-read/config.json";
+    let action_path = ws.join(action_rel);
+    fs::create_dir_all(&cfg_dir).unwrap();
+    fs::set_permissions(&cfg_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir_all(action_path.parent().unwrap()).unwrap();
+    let profile = json!({
+        "plot": "demo",
+        "action": "jira-read",
+        "account_id": "a".repeat(26),
+        "vault_id": "b".repeat(26),
+        "vault_name": "Example",
+        "token_file": h.join("private/token"),
+        "origin": "https://demo.invalid",
+        "expected_user": "reader",
+        "pat_ref": "op://Example/Item/field"
+    });
+    let profile_bytes = serde_json::to_vec(&profile).unwrap();
+    fs::write(&action_path, &profile_bytes).unwrap();
+    fs::set_permissions(&action_path, fs::Permissions::from_mode(0o400)).unwrap();
+    let state = json!({
+        "plot": "demo",
+        "worktree": ws,
+        "task": "demo-agy",
+        "tool": "agy",
+        "run": "worker",
+        "release": r1_digest.as_str(),
+        "service_actions": ["jira-read"],
+        "files": { action_rel: [hex::sha256(&profile_bytes), 0o400] }
+    });
+    let state_path = cfg_dir.join("state.json");
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    fs::set_permissions(&state_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let launch_dir = h.join(".local/state/slop/launch");
+    fs::create_dir_all(&launch_dir).unwrap();
+    fs::set_permissions(&launch_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let launch_file = launch_dir.join(format!(
+        "{}.json",
+        hex::sha256(ws.as_os_str().as_encoded_bytes())
+    ));
+    let write_identity = |tool: &str| {
+        let identity = json!({
+            "version": 1,
+            "state": "confirmed",
+            "workspace": ws,
+            "task": "demo-agy",
+            "tool": tool,
+            "session_id": "01234567-89ab-cdef-0123-456789abcdef"
+        });
+        fs::write(&launch_file, serde_json::to_vec(&identity).unwrap()).unwrap();
+        fs::set_permissions(&launch_file, fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    write_identity("agy");
+
+    put(
+        h,
+        "provider",
+        br#"#!/bin/sh
+set -eu
+case "$1" in
+user) echo '{"type":"SERVICE_ACCOUNT","state":"ACTIVE","id":"aaaaaaaaaaaaaaaaaaaaaaaaaa"}';;
+vault) echo '[{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Example"}]';;
+run) shift 2; export JIRA_PAT=synthetic-pat; exec "$@";;
+*) exit 7;;
+esac
+"#,
+    );
+    put(
+        h,
+        "transport",
+        br#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'curl OpenSSL/3 https'; exit 0; fi
+cat <&2 >/dev/null
+for url do :; done
+case "$url" in
+https://demo.invalid/rest/api/2/myself) echo -n '{"name":"reader"}200';;
+https://demo.invalid/rest/api/2/issue/DEMO-1*) echo -n '{"key":"DEMO-1","fields":{"issuelinks":[]}}200';;
+*) exit 8;;
+esac
+"#,
+    );
+    for file in ["provider", "transport"] {
+        fs::set_permissions(h.join(file), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let results = h.join("results");
+    fs::create_dir(&results).unwrap();
+
+    let run_read = |bin: &Path| {
+        s.command("/usr/bin/bwrap")
+            .env("SLOPMEISTER_SESSION_WORKSPACE", &ws)
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/bin",
+                "/bin",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--tmpfs",
+                "/usr/bin",
+                "--ro-bind",
+                "/usr/bin/sh",
+                "/usr/bin/sh",
+                "--ro-bind",
+                "/usr/bin/env",
+                "/usr/bin/env",
+                "--ro-bind",
+                "/usr/bin/cat",
+                "/usr/bin/cat",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--bind",
+            ])
+            .arg(&results)
+            .arg("/tmp")
+            .arg("--ro-bind")
+            .arg(h)
+            .arg(h)
+            .arg("--ro-bind")
+            .arg(h.join("provider"))
+            .arg("/usr/bin/op")
+            .arg("--ro-bind")
+            .arg(h.join("transport"))
+            .arg("/usr/bin/curl")
+            .arg("--chdir")
+            .arg(&ws)
+            .arg("--")
+            .arg(bin)
+            .args(["action", "jira-read", "--issue", "DEMO-1"])
+            .output()
+            .unwrap()
+    };
+
+    // 1. Confirmed agy worker reads via .agents/service-actions/agy/jira-read/config.json.
+    let first = run_read(&r1_bin);
+    assert!(first.status.success(), "{first:?}");
+    let r: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(r["result"], "JIRA_CONTEXT_PASS");
+
+    // 2. Survives release switch via verified pinned binary re-exec.
+    let switched = run_read(&r2_bin);
+    assert!(switched.status.success(), "{switched:?}");
+    let r: Value = serde_json::from_slice(&switched.stdout).unwrap();
+    assert_eq!(r["result"], "JIRA_CONTEXT_PASS");
+
+    // 3. Wrong tool in identity record (claude) cannot use the agy config path.
+    write_identity("claude");
+    let wrong_tool = run_read(&r1_bin);
+    assert!(!wrong_tool.status.success());
+    assert!(
+        String::from_utf8_lossy(&wrong_tool.stderr)
+            .contains("CONFIG_INVALID: session state does not match worker identity"),
+        "{wrong_tool:?}"
+    );
+    write_identity("agy");
+
+    // 4. Writable mode (0600) is refused.
+    fs::set_permissions(&action_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let bad_mode = run_read(&r1_bin);
+    assert!(!bad_mode.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_mode.stderr).contains("unsafe permissions"),
+        "{bad_mode:?}"
+    );
+
+    // 5. Tampered content with restored 0400 mode is refused by digest check.
+    let mut tampered = profile_bytes.clone();
+    tampered.push(b' ');
+    fs::write(&action_path, &tampered).unwrap();
+    fs::set_permissions(&action_path, fs::Permissions::from_mode(0o400)).unwrap();
+    let bad_digest = run_read(&r1_bin);
+    assert!(!bad_digest.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_digest.stderr).contains("digest mismatch"),
+        "{bad_digest:?}"
+    );
+}
+
 #[test]
 fn provider_supervisor_checks_socket_and_caller() {
     use std::{
@@ -862,7 +1103,7 @@ fn provider_supervisor_checks_socket_and_caller() {
     let out: Value = serde_json::from_slice(&pipe.stdout).unwrap();
     assert_eq!(
         out["error"],
-        "ACTION_FAILED: supervisor peer socket check failed"
+        "ACTION_FAILED: supervisor peer socket check failed: not a socket"
     );
 
     // Connected UnixStream exercises os::peer() and os::process(peer), then rejects non-slop caller.
@@ -877,6 +1118,25 @@ fn provider_supervisor_checks_socket_and_caller() {
     assert!(!sock.status.success(), "{sock:?}");
     let out: Value = serde_json::from_slice(&sock.stdout).unwrap();
     assert_eq!(out["error"], "ACTION_FAILED: supervisor binary mismatch");
+
+    // Closing the peer end before the child runs yields peer disconnected on macOS (ENOTCONN).
+    let (peer, input) = UnixStream::pair().unwrap();
+    drop(peer);
+    let closed = s
+        .command(&bin)
+        .current_dir(s.home().join(BOT))
+        .args(["action", "--provider"])
+        .stdin(Stdio::from(OwnedFd::from(input)))
+        .output()
+        .unwrap();
+    assert!(!closed.status.success(), "{closed:?}");
+    let out: Value = serde_json::from_slice(&closed.stdout).unwrap();
+    let expected_closed = if cfg!(target_os = "macos") {
+        "ACTION_FAILED: supervisor peer socket check failed: peer disconnected"
+    } else {
+        "ACTION_FAILED: supervisor binary mismatch"
+    };
+    assert_eq!(out["error"], expected_closed);
 
     // Leaked service token in provider environment is refused without echoing the token.
     let leaked = s

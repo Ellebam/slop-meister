@@ -261,7 +261,7 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn agy(
+pub(crate) fn agy(
     source: &str,
     home: &Path,
     ws: &Path,
@@ -308,6 +308,9 @@ pub(super) fn agy(
     for tree in [".codex", ".claude"] {
         roots.push(ws.join(tree).join("service-actions"));
     }
+    roots.push(ws.join(".agents/agy-settings.json"));
+    roots.push(ws.join(".agents/service-actions"));
+    roots.push(ws.join(".agents/plugins/slop-service-actions"));
     config["permissions"]["deny"]
         .as_array_mut()
         .ok_or("missing agy deny list")?

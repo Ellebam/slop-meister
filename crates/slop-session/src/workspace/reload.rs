@@ -116,6 +116,7 @@ pub(crate) fn reload(
                 ".claude/settings.json",
                 ".claude/access-settings.json",
                 ".claude/service-actions/mcp.json",
+                ".agents/plugins/slop-service-actions/mcp_config.json",
                 ".codex/hooks.json",
                 ".codex/config.toml",
                 ".codex/rules/git-permission.rules",

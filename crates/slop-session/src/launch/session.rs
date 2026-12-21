@@ -453,7 +453,7 @@ pub(super) fn run(
         }
         if let (Some(guard), Some(info)) = (repin_guard, repin.as_ref()) {
             repin_record = Some(super::recovery::apply_repin(
-                guard, &mut state, &settings, info,
+                guard, &mut state, &settings, info, &delivery,
             )?);
         }
     }

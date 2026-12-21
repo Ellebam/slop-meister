@@ -30,10 +30,14 @@ if (args[0] === 'session') {
     for (const rule of [...gates,'fixture blocked *']) assert.equal(config.permission.bash[rule],'deny')
     assert.equal(config.agent.build.permission.bash['?git? ?push? *'],'deny')
   } else {
+    assert.equal(args[0],'--no-server')
+    assert.equal(args[1],'--settings')
+    assert.equal(args[2],path.join(ws,'.agents/agy-settings.json'))
     assert.equal(args.at(-2),'-i')
-    assert.equal(JSON.parse(args[1]).useG1Credits, false)
-    assert.equal(JSON.parse(args[1]).toolPermission, "always-proceed")
-    assert.deepEqual(JSON.parse(args[1]).trustedWorkspaces,[ws])
+    const settings = JSON.parse(fs.readFileSync(args[2],'utf8'))
+    assert.equal(settings.useG1Credits, false)
+    assert.equal(settings.toolPermission, "always-proceed")
+    assert.deepEqual(settings.trustedWorkspaces,[ws])
     const denied = JSON.parse(process.env.SLOPMEISTER_AGY_DENY)
     for (const gate of gates) assert.ok(denied.includes('command('+gate+')'))
     const store = HOME+'/.gemini/antigravity-cli'
