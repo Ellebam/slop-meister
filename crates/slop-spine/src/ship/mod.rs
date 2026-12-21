@@ -28,14 +28,54 @@ pub fn child(repo: &Path, tool: &str) -> Result<Command> {
     }
     Ok(cmd)
 }
-pub fn output(cmd: &mut Command) -> Result<String> {
-    let out = slop_core::api::process::run(cmd, Duration::from_secs(90), 1024 * 1024)
-        .map_err(|_| "cannot run command")?;
+const OUTPUT_LIMIT: usize = 1024 * 1024;
+const GIT_OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
+
+fn subcommand(cmd: &Command) -> Option<String> {
+    let arg = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy())
+        .find(|arg| !matches!(arg.as_ref(), "--literal-pathspecs" | "--json"))?;
+    (!arg.is_empty()
+        && arg.len() <= 32
+        && arg.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && arg
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    .then(|| arg.into_owned())
+}
+
+fn describe(cmd: &Command) -> String {
+    let program = crate::gate::sanitize(&cmd.get_program().to_string_lossy());
+    let label = match subcommand(cmd) {
+        Some(sub) => format!("{program} {sub}"),
+        None => program,
+    };
+    match cmd.get_current_dir() {
+        Some(dir) => format!(
+            "{label} in {}",
+            crate::gate::sanitize(&dir.to_string_lossy())
+        ),
+        None => label,
+    }
+}
+
+fn output_with_limit(cmd: &mut Command, limit: usize) -> Result<String> {
+    let out = slop_core::api::process::run(cmd, Duration::from_secs(90), limit).map_err(|e| {
+        let reason = if e.kind() == std::io::ErrorKind::FileTooLarge {
+            format!("output exceeded {limit} bytes")
+        } else {
+            crate::gate::sanitize(&e.to_string())
+        };
+        format!("cannot run {}: {reason}", describe(cmd))
+    })?;
     if out.code != 0 {
+        let program = crate::gate::sanitize(&cmd.get_program().to_string_lossy());
+        let suffix = if out.code == 124 { ", timed out" } else { "" };
         return Err(format!(
-            "{} failed ({})",
-            cmd.get_program().to_string_lossy(),
-            out.code
+            "{program} failed ({}{suffix}): {}",
+            out.code,
+            describe(cmd)
         ));
     }
     Ok(String::from_utf8(out.stdout)
@@ -43,8 +83,12 @@ pub fn output(cmd: &mut Command) -> Result<String> {
         .trim_end_matches('\n')
         .to_string())
 }
+
+pub fn output(cmd: &mut Command) -> Result<String> {
+    output_with_limit(cmd, OUTPUT_LIMIT)
+}
 pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
-    output(child(repo, "git")?.args(args))
+    output_with_limit(child(repo, "git")?.args(args), GIT_OUTPUT_LIMIT)
 }
 use crate::{candidate::oid, home, lock::Session};
 use serde_json::Value;
@@ -180,4 +224,77 @@ pub fn push(s: &Session, id: &str, name: &str) -> Result<()> {
         return Err("push unconfirmed".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_errors_name_command_path_and_cause() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+
+        let mut large = Command::new("sh");
+        large
+            .current_dir(&root)
+            .args(["-c", "printf '0123456789abcdef'"]);
+        let err = output_with_limit(&mut large, 8).unwrap_err();
+        assert_eq!(
+            err,
+            format!(
+                "cannot run sh in {}: output exceeded 8 bytes",
+                root.display()
+            )
+        );
+
+        let mut missing = Command::new("/nonexistent-slop-tool");
+        missing
+            .current_dir(&root)
+            .args(["--literal-pathspecs", "ls-tree", "-rz", "HEAD"]);
+        let err = output_with_limit(&mut missing, OUTPUT_LIMIT).unwrap_err();
+        assert!(
+            err.starts_with(&format!(
+                "cannot run /nonexistent-slop-tool ls-tree in {}:",
+                root.display()
+            )),
+            "{err}"
+        );
+        assert_ne!(err, "cannot run command");
+
+        let mut flag_first = Command::new("/nonexistent-slop-tool");
+        flag_first.args(["-nP", "cwd"]);
+        let err = output_with_limit(&mut flag_first, OUTPUT_LIMIT).unwrap_err();
+        assert!(
+            err.starts_with("cannot run /nonexistent-slop-tool: "),
+            "{err}"
+        );
+        assert!(!err.contains("cwd"), "{err}");
+
+        let mut failed = Command::new("sh");
+        failed.current_dir(&root).args(["-c", "exit 7"]);
+        let err = output_with_limit(&mut failed, OUTPUT_LIMIT).unwrap_err();
+        assert_eq!(err, format!("sh failed (7): sh in {}", root.display()));
+
+        let mut timed_out = Command::new("sh");
+        timed_out.current_dir(&root).args(["-c", "exit 124"]);
+        let err = output_with_limit(&mut timed_out, OUTPUT_LIMIT).unwrap_err();
+        assert_eq!(
+            err,
+            format!("sh failed (124, timed out): sh in {}", root.display())
+        );
+
+        let mut tainted = Command::new("/nonexistent-slop-tool");
+        tainted
+            .current_dir("/tmp/a\x1bb/\u{202e}c")
+            .args(["rev-parse"]);
+        let err = output_with_limit(&mut tainted, OUTPUT_LIMIT).unwrap_err();
+        assert!(!err.contains('\x1b') && !err.contains('\u{202e}'), "{err}");
+        assert!(
+            err.contains(
+                "cannot run /nonexistent-slop-tool rev-parse in /tmp/a\\u{1b}b/\\u{202e}c:"
+            ),
+            "{err}"
+        );
+    }
 }

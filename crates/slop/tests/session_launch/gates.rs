@@ -932,3 +932,190 @@ printf '%s\n%s\n%s\n%s\n' "$PATH" "$(command -v rustc)" "$(command -v cargo-clip
         );
     }
 }
+
+#[test]
+fn large_repo_preflight_without_default_repo() {
+    let mut t = World::new("custom-large");
+    t.kickoff = "Mode: freeform\n\nCheck large repository preflight.";
+
+    // Populate >1 MiB of tracked paths in HEAD and the index without writing 25k files to disk.
+    let mut hash = t
+        .cmd(&t.repo, "git")
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(hash.stdin.take());
+    let empty_blob = String::from_utf8(hash.wait_with_output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let mut index_info = String::with_capacity(25_000 * 110);
+    for i in 0..25_000 {
+        use std::fmt::Write as _;
+        writeln!(
+            index_info,
+            "100644 blob {empty_blob}\td/{:02}/file-{i:05}-012345678901234567890123456789.txt",
+            i % 100
+        )
+        .unwrap();
+    }
+    let mut update = t
+        .cmd(&t.repo, "git")
+        .args(["update-index", "--index-info"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    update
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(index_info.as_bytes())
+        .unwrap();
+    let status = update.wait_with_output().unwrap();
+    assert!(status.status.success(), "{status:?}");
+    let tree = t.git(&t.repo, &["write-tree"]);
+    let commit = t.git(&t.repo, &["commit-tree", &tree, "-m", "large tree"]);
+    t.git(&t.repo, &["update-ref", "HEAD", &commit]);
+
+    for args in [
+        &["ls-tree", "-rz", "--name-only", "HEAD"][..],
+        &["ls-files", "-z"],
+    ] {
+        let out = t.cmd(&t.repo, "git").args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        assert!(
+            out.stdout.len() > 1024 * 1024,
+            "fixture must exceed 1 MiB for {args:?}, got {}",
+            out.stdout.len()
+        );
+    }
+
+    // Overlay plot matching #255: [target.repository] with no default and [slots] none = true.
+    let overlay_plot = t.home.join(".config/slop/overlay/plots/custom");
+    put(
+        overlay_plot.join("plot.toml"),
+        "[plot]\nbase = \"inject\"\n\n[target]\ntasks = \"manual\"\nlight_tier = \"on\"\n\n[target.repository]\ncommit = \"allow\"\nshipping = \"allow\"\n\n[slots]\nnone = true\n",
+    );
+    put(overlay_plot.join("target.md"), "# Custom plot\n");
+
+    // Wrong input 1: plot shape without a gate declaration names the missing declaration.
+    let nogate = t.reply(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "custom",
+            "custom-nogate",
+            "--preflight",
+        ],
+    );
+    assert_eq!(nogate["ok"], false, "{nogate}");
+    let err = nogate["error"].as_str().unwrap();
+    assert!(
+        err.contains("Missing standard gate") && err.contains("[plot.custom.gate]"),
+        "{err}"
+    );
+    assert_ne!(err, "cannot run command");
+    assert!(!t.repo.join(".worktrees/custom-nogate").exists());
+
+    // Declare the standard gate; preflight must now pass for default tool without creating a worktree.
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.custom.gate]\ncommand = [\"sh\", \"-c\", \"exit 0\"]\ntimeout_s = 60\n",
+    );
+    let passed = t.reply(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "custom",
+            "custom-large",
+            "--preflight",
+        ],
+    );
+    assert_eq!(passed["ok"], true, "{passed}");
+    assert_eq!(passed["result"]["preflight"], true, "{passed}");
+    assert_eq!(passed["result"]["gate"], "standard", "{passed}");
+    assert!(!t.repo.join(".worktrees/custom-large").exists());
+
+    // Install agy guard settings and prove --tool agy passes both ls-tree and clients::foreign ls-files.
+    let paths = slop_core::api::paths::Paths::new(&t.home).unwrap();
+    let digest = slop_core::api::release::Digest::try_from("0".repeat(64)).unwrap();
+    let dist = slop_setup::api::workspace_tree(&paths, &digest).unwrap();
+    for file in ["agy/settings.json", "codex/config.toml"] {
+        put(t.home.join("dist").join(file), text(dist.join(file)));
+    }
+    let installed_bin = paths.data().join("current/slop");
+    fs::set_permissions(&installed_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("../share/slop/current/slop", t.home.join(".local/bin/slop")).unwrap();
+    t.ok(&t.home, &["install"]);
+
+    let agy = t.reply(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "custom",
+            "custom-agy",
+            "--tool",
+            "agy",
+            "--preflight",
+        ],
+    );
+    assert_eq!(agy["ok"], true, "{agy}");
+    assert_eq!(agy["result"]["preflight"], true, "{agy}");
+    assert_eq!(agy["result"]["gate"], "standard", "{agy}");
+    assert_eq!(agy["result"]["worker"]["tool"], "agy", "{agy}");
+    assert!(!t.repo.join(".worktrees/custom-agy").exists());
+
+    // Wrong input 2: unborn repository without commits names git ls-tree and the path.
+    let unborn = t.root.join("unborn");
+    private_dir(&unborn);
+    t.git(&unborn, &["init", "-b", "main"]);
+    let unborn_res = t.reply(
+        &t.home,
+        &[
+            "launch",
+            path(&unborn),
+            "custom",
+            "custom-unborn",
+            "--preflight",
+        ],
+    );
+    assert_eq!(unborn_res["ok"], false, "{unborn_res}");
+    let err = unborn_res["error"].as_str().unwrap();
+    assert!(
+        err.contains("git failed (128)")
+            && err.contains("git ls-tree")
+            && err.contains(path(&unborn)),
+        "{err}"
+    );
+    assert_ne!(err, "cannot run command");
+    assert!(!unborn.join(".worktrees/custom-unborn").exists());
+
+    // Wrong input 3: empty PATH without git names git rev-parse, the repo path and the OS error.
+    let empty_bin = t.root.join("empty-bin");
+    private_dir(&empty_bin);
+    t.env.insert("PATH", path(&empty_bin).into());
+    let nogit = t.reply(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "custom",
+            "custom-nogit",
+            "--preflight",
+        ],
+    );
+    assert_eq!(nogit["ok"], false, "{nogit}");
+    let err = nogit["error"].as_str().unwrap();
+    assert!(
+        err.starts_with(&format!("cannot run git rev-parse in {}:", path(&t.repo))),
+        "{err}"
+    );
+    assert_ne!(err, "cannot run command");
+    assert!(!t.repo.join(".worktrees/custom-nogit").exists());
+}

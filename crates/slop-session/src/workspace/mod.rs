@@ -47,9 +47,19 @@ pub(crate) fn signature_if_present(pid: u32) -> Result<Option<String>, String> {
     }
     let mut cmd = Process::new("ps");
     cmd.args(["-ww", "-p", &pid.to_string(), "-o", "stat=,lstart=,comm="]);
-    let out =
-        slop_core::api::process::run(&mut cmd, std::time::Duration::from_secs(90), 1024 * 1024)
-            .map_err(|_| "cannot run command")?;
+    const PS_OUTPUT_LIMIT: usize = 1024 * 1024;
+    let out = slop_core::api::process::run(
+        &mut cmd,
+        std::time::Duration::from_secs(90),
+        PS_OUTPUT_LIMIT,
+    )
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::FileTooLarge {
+            format!("cannot run ps: output exceeded {PS_OUTPUT_LIMIT} bytes")
+        } else {
+            format!("cannot run ps: {e}")
+        }
+    })?;
     if out.code != 0 {
         if out.code == 1 && absent(pid) {
             return Ok(None);
