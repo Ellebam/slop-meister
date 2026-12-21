@@ -138,24 +138,13 @@ jobs:
       - *checkout
       - *node
       - name: Test the workspace
-        # Issue #253: remove these four --skip flags once the tests pass on macOS.
-        run: >-
-          cargo test --locked --workspace -- --nocapture
-          --skip launch::pin::refuses_a_second_release_for_same_workspace_inode
-          --skip launch::pin::legacy_references_allow_launch_without_claiming_complete_inventory
-          --skip launch::pin::deletion_requires_absence_and_exact_reference
-          --skip launch::watch::joining_preserves_peer_and_nudge_and_refuses_owner_change
+        run: *tests
       - name: Test with TMPDIR unset and short PATH
         run: |
           cargo=$(command -v cargo)
           node_dir=$(dirname "$(command -v node)")
           npm_dir=$(dirname "$(command -v npm)")
-          # Issue #253: remove these four --skip flags once the tests pass on macOS.
-          env -u TMPDIR PATH="/usr/bin:/bin" "$cargo" test --locked -p slop-transcripts -p slop-spine -p slop-session -p slop-serve -p slop-setup -- \
-            --skip launch::pin::refuses_a_second_release_for_same_workspace_inode \
-            --skip launch::pin::legacy_references_allow_launch_without_claiming_complete_inventory \
-            --skip launch::pin::deletion_requires_absence_and_exact_reference \
-            --skip launch::watch::joining_preserves_peer_and_nudge_and_refuses_owner_change
+          env -u TMPDIR PATH="/usr/bin:/bin" "$cargo" test --locked -p slop-transcripts -p slop-spine -p slop-session -p slop-serve -p slop-setup
           env -u TMPDIR PATH="/usr/bin:/bin" "$cargo" test --locked -p slop --test session --test session_remote
           env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" "$cargo" test --locked -p slop --test session_launch gates::
       - run: |
