@@ -131,8 +131,14 @@ pub fn workspace(s: &Session) -> Result<()> {
 /// address, so a clone that pushes elsewhere reads the saved address.
 pub fn source(s: &Session) -> Result<&str> {
     let saved = &s.launch.ship_target.remote;
-    let same = s.git(&["remote", "get-url", "--all", "origin"])? == *saved;
-    Ok(if same { "origin" } else { saved })
+    if s.git(&["remote", "get-url", "--all", "origin"])? == *saved {
+        return Ok("origin");
+    }
+    // Git may rewrite an address for reads only. The checks must see the repository that gets the push.
+    if s.git(&["ls-remote", "--get-url", "--", saved])? != *saved {
+        return Err("Git url settings redirect reads of the saved remote".into());
+    }
+    Ok(saved)
 }
 pub fn remote(s: &Session, name: &str) -> Result<Option<String>> {
     for line in s.git(&["ls-remote", "--", source(s)?, name])?.lines() {

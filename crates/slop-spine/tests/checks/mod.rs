@@ -128,6 +128,11 @@ fn split_origin_delivers_only_to_saved_push_address() {
     w.git(&["add", "AGENTS.md"]);
     w.git(&["commit", "-m", "Change configuration"]);
     w.fails(DELIVER, "sync the default branch");
+    w.git(&["remote", "set-url", "origin", "alias:"]);
+    push(&["--delete", "origin", fork]);
+    w.git(&["config", &format!("url.{fork}.pushInsteadOf"), "alias:"]);
+    w.git(&["config", &format!("url.{upstream}.insteadOf"), fork]);
+    w.fails(DELIVER, "redirect reads");
     assert_eq!(tip(upstream), "");
 }
 
