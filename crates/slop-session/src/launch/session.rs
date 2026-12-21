@@ -47,7 +47,9 @@ pub(super) fn run(
     } else {
         None
     };
+    let _owner = crate::node::lock_shared()?;
     let mut pin = Pin::select(None)?;
+    let current_release = pin.release.clone();
     if probe.is_some_and(|digest| digest != &pin.release) {
         return Err("installed candidate changed".into());
     }
@@ -132,12 +134,37 @@ pub(super) fn run(
         None
     };
     let mut restored = super::recovery::restore(o, prior.as_ref())?;
+    if o.has("repin") {
+        let saved = prior.as_ref().ok_or("cannot re-pin without a workspace")?;
+        if saved.get("release").is_none() {
+            return Err("cannot re-pin a legacy workspace".into());
+        }
+        if !o.has("upgrade") && pin.release != current_release {
+            return Err(
+                "--repin requires --upgrade when workspace release differs from current".into(),
+            );
+        }
+        if matches!(saved["run"].as_str(), Some("proof" | "dispatcher"))
+            || saved["proof_owner"].is_object()
+        {
+            return Err("cannot re-pin proof or dispatcher session".into());
+        }
+        if (saved["weekly_update"] == true || saved["weekly_housekeeping"] == true)
+            && restored.tool() != "claude"
+        {
+            return Err("weekly roles require Claude".into());
+        }
+    }
     if launching && o.has("redispatch") {
         overrides = Some(super::models::load(&home, restored.tool())?);
     }
     let light_allowed = target.get("light_tier").and_then(|v| v.as_str()) == Some("on");
-    let (settings, record) =
+    let (settings, record, repin) =
         settings(&mut restored, &ws, prior.as_ref(), light_allowed, overrides)?;
+    let record = record
+        || (restored.has("repin")
+            && restored.tool() != "opencode"
+            && super::tier::exists(&home, &restored.name));
     let o = &restored;
     let mut plan = repository::plan(o, repo.as_deref(), &ws, reuse)?;
     if !o.has("push-branch")
@@ -192,7 +219,7 @@ pub(super) fn run(
     {
         return Err("manager mismatch".into());
     }
-    let _owner = crate::node::guard(&o.plot, Some(manager))?;
+    crate::node::check(&o.plot, Some(manager))?;
     let owner = if manager.is_empty()
         || remote_manager.is_some()
         || (saved_route.is_some() && !o.has("managed-by") && !o.has("confirm") && !o.has("abandon"))
@@ -271,6 +298,10 @@ pub(super) fn run(
                     .ok_or("cannot upgrade a legacy workspace")?;
                 continue;
             }
+            if field == "tool" && o.has("repin") {
+                saved[field] = state[field].take();
+                continue;
+            }
             if !saved[field].is_null() && saved[field] != state[field] {
                 return Err(format!("saved {field} mismatch"));
             }
@@ -285,7 +316,7 @@ pub(super) fn run(
     if let Some(session) = o.get("resume") {
         crate::account::check_resume(&ws, session)?;
     }
-    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws)?;
+    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws, o.has("repin"))?;
     let payload = if reuse {
         None
     } else {
@@ -329,11 +360,19 @@ pub(super) fn run(
             false,
         )?;
     if o.has("preflight") {
-        return Ok(json!({
-            "preflight": true, "readiness_ms": readiness.ms(), "gate": gate,
-            "workspace": ws, "release": pin.release,
-            "worker": settings.roles["worker"], "roles": settings.roles,
-        }));
+        let mut reply = json!({
+            "preflight": true,
+            "readiness_ms": readiness.ms(),
+            "gate": gate,
+            "workspace": ws,
+            "release": pin.release,
+            "worker": settings.roles["worker"],
+            "roles": settings.roles,
+        });
+        if let Some(ref info) = repin {
+            reply["repin"] = json!({"old": info.old, "new": info.new, "changed": info.changed});
+        }
+        return Ok(reply);
     }
     let kickoff = if dispatcher.is_some() || o.has("confirm") || o.has("reload") || o.has("abandon")
     {
@@ -356,6 +395,9 @@ pub(super) fn run(
     if o.has("abandon") {
         return super::recovery::abandon(o, &ws, &home, issue);
     }
+    if launching && !o.has("preflight") {
+        clients::preflight_start(o, &ws, &home, &policy, &pin, reuse, probe.is_some())?;
+    }
     let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
         Some(Claim::begin(
             repo.as_deref().ok_or("issue requires repository")?,
@@ -365,6 +407,12 @@ pub(super) fn run(
     } else {
         None
     };
+    let repin_guard = if repin.is_some() {
+        Some(super::recovery::lock_repin(&ws, &state)?)
+    } else {
+        None
+    };
+    let remote_mode = input.is_some() && probe.is_none();
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = true;
@@ -376,9 +424,11 @@ pub(super) fn run(
         plot: &plot,
     };
     let mut previous = None;
+    let mut upgraded = false;
+    let mut repin_record = None;
     if o.has("redispatch") {
         let upgrade = o.has("upgrade") && state["release"] != pin.release.as_str();
-        if upgrade && o.tool() == "codex" {
+        if upgrade {
             let old = slop_core::api::release::Digest::try_from(
                 state["release"]
                     .as_str()
@@ -399,6 +449,12 @@ pub(super) fn run(
             workspace::reload(&ws, &state, &delivery)?;
             state["files"] = workspace::verify(&ws)?["files"].take();
             state["release"] = json!(pin.release);
+            upgraded = true;
+        }
+        if let (Some(guard), Some(info)) = (repin_guard, repin.as_ref()) {
+            repin_record = Some(super::recovery::apply_repin(
+                guard, &mut state, &settings, info,
+            )?);
         }
     }
     let allocation = if o.slot && !reuse {
@@ -486,6 +542,20 @@ pub(super) fn run(
     } else {
         None
     };
+    let trust_err = |e: String| {
+        if probe.is_some() {
+            e
+        } else {
+            clients::format_post_write(
+                o,
+                &ws,
+                &e,
+                "no terminal started",
+                clients::RetryPhase::Redispatch,
+                remote_mode,
+            )
+        }
+    };
     let flags = clients::trust(
         profile.as_deref().unwrap_or(&login),
         o,
@@ -493,7 +563,33 @@ pub(super) fn run(
         &ws,
         &pin.binary,
         previous.as_deref(),
-    )?;
+    )
+    .map_err(&trust_err)?;
+    // If an upgrade rotated `.codex/hooks.json` while another client is active, rotate any
+    // existing Codex hook trust for this workspace too so a later `--repin --tool codex` works.
+    if upgraded && o.tool() != "codex" && ws.join(".codex/hooks.json").is_file() {
+        let codex_cfg = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| login.join(".codex"))
+            .join("config.toml");
+        if codex_cfg.is_file()
+            && fs::read_to_string(&codex_cfg).is_ok_and(|text| {
+                text.contains(ws.join(".codex/hooks.json").to_string_lossy().as_ref())
+            })
+        {
+            let mut codex_opts = o.clone();
+            codex_opts.flags.insert("tool".into(), vec!["codex".into()]);
+            clients::trust(
+                &login,
+                &codex_opts,
+                trust_root,
+                &ws,
+                &pin.binary,
+                previous.as_deref(),
+            )
+            .map_err(&trust_err)?;
+        }
+    }
     let policy = if let Some(dir) = profile {
         clients::Policy::Claude(dir)
     } else if flags.is_empty() {
@@ -513,18 +609,41 @@ pub(super) fn run(
         &kickoff,
         claim.as_ref(),
         (&login, policy),
-        record.then_some(branches),
+        (
+            record.then_some(branches),
+            clients::StartMode {
+                remote: remote_mode,
+                probe: probe.is_some(),
+            },
+        ),
     )?;
     if probe.is_some() {
         clients::first_reply(&login, &evidence)?;
     }
+    let confirmed_terminal = result["terminal"]
+        .as_str()
+        .map(|h| format!("terminal {h} confirmed"))
+        .unwrap_or_else(|| "terminal confirmed".into());
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
             "Proof launched but registration failed ({e}). Check both live inboxes, then retry launch with --confirm."
         ))?;
     }
     if let Some(session) = o.get("resume") {
-        crate::account::delivered(&ws, session)?;
+        crate::account::delivered(&ws, session).map_err(|e| {
+            if probe.is_some() {
+                e
+            } else {
+                clients::format_post_write(
+                    o,
+                    &ws,
+                    &e,
+                    &confirmed_terminal,
+                    clients::RetryPhase::Confirm,
+                    remote_mode,
+                )
+            }
+        })?;
     }
     if let Some(owner) = owner {
         watch::enroll(
@@ -534,7 +653,24 @@ pub(super) fn run(
             result["orca_session"]
                 .as_str()
                 .ok_or("missing worker session")?,
-        )?;
+        )
+        .map_err(|e| {
+            if probe.is_some() {
+                e
+            } else {
+                clients::format_post_write(
+                    o,
+                    &ws,
+                    &e,
+                    &confirmed_terminal,
+                    clients::RetryPhase::Confirm,
+                    remote_mode,
+                )
+            }
+        })?;
+    }
+    if let Some(rec) = repin_record {
+        result["repin"] = rec;
     }
     result["readiness_ms"] = json!(readiness.ms());
     Ok(result)

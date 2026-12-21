@@ -438,3 +438,1036 @@ fn managed_pending_recovery_keeps_owner_pin_and_one_terminal() {
         );
     }
 }
+
+#[test]
+fn repin_changes_tool_profile_and_gate() {
+    let name = "slopmeister-repin";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let second = t.target("companion");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&[
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--repository",
+        path(&second),
+        "--",
+        "--no-alt-screen",
+    ]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let companion = ws.join(".slopmeister-repos/companion");
+    let note = ws.join(format!("{name}-NOTES.md"));
+    put(&note, "keep these notes across tool switch\n");
+    put(ws.join("work.txt"), "branch work\n");
+    t.git(ws, &["add", "work.txt"]);
+    t.git(ws, &["commit", "-qm", "work"]);
+    let head = t.git(ws, &["rev-parse", "HEAD"]);
+    let old_digest = read(t.config(ws).join("state.json"))["spine_digest"].clone();
+
+    // Update host spine.toml to add a custom gate for slopmeister.
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+
+    // Preflight with --repin previews old and new without mutating state or stopping live worker.
+    let pre = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--preflight",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(pre["ok"], true, "{pre}");
+    assert_eq!(pre["result"]["repin"]["changed"], true);
+    assert_eq!(pre["result"]["repin"]["old"]["worker"]["tool"], "codex");
+    assert_eq!(pre["result"]["repin"]["new"]["worker"]["tool"], "claude");
+    assert_eq!(pre["result"]["repin"]["new"]["worker"]["effort"], "max");
+    assert_eq!(pre["result"]["repin"]["new"]["support"]["tool"], "codex");
+    assert_eq!(
+        pre["result"]["repin"]["new"]["end_reviewer"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        pre["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["spine_digest"],
+        old_digest
+    );
+    assert!(t.state.join("live").exists());
+
+    // Actual --redispatch --repin switches to Claude with new model, effort, support, end_reviewer and gate.
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let repinned = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(repinned["ok"], true, "{repinned}");
+    assert_eq!(repinned["result"]["tool"], "claude");
+    assert_eq!(
+        repinned["result"]["repin"]["old"]["worker"]["tool"],
+        "codex"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["worker"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["worker"]["effort"],
+        "max"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["support"]["tool"],
+        "codex"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["end_reviewer"]["tool"],
+        "claude"
+    );
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+
+    // Branch, notes, state.json, companion state, and slop spine explain reflect the re-pin.
+    assert_eq!(t.git(ws, &["branch", "--show-current"]), name);
+    assert_eq!(t.git(ws, &["rev-parse", "HEAD"]), head);
+    assert_eq!(text(&note), "keep these notes across tool switch\n");
+
+    let primary_state = read(t.config(ws).join("state.json"));
+    let new_digest = primary_state["spine_digest"].clone();
+    assert_ne!(new_digest, old_digest);
+    assert_eq!(primary_state["tool"], "claude");
+    assert!(primary_state.get("worker").is_none());
+    assert_eq!(primary_state["native"], json!([]));
+    assert_eq!(primary_state["repins"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        primary_state["repins"][0]["old"]["spine_digest"],
+        old_digest
+    );
+    assert_eq!(
+        primary_state["repins"][0]["new"]["spine_digest"],
+        new_digest
+    );
+
+    let comp_state = read(t.config(&companion).join("state.json"));
+    assert_eq!(comp_state["spine_digest"], new_digest);
+    assert_eq!(comp_state["tool"], "claude");
+    assert_eq!(comp_state["native"], json!([]));
+    assert!(comp_state.get("worker").is_none());
+    assert_eq!(comp_state["repins"].as_array().unwrap().len(), 1);
+
+    for member in [ws, &companion] {
+        t.ok(
+            &t.home,
+            &["workspace", "check", "--verify-only", path(member)],
+        );
+    }
+
+    let explained = t.ok(ws, &["spine", "explain"]);
+    assert_eq!(explained["roles"]["worker"]["tool"], "claude");
+    assert_eq!(explained["roles"]["worker"]["effort"], "max");
+    assert_eq!(explained["roles"]["support"]["tool"], "codex");
+    assert_eq!(explained["roles"]["end_reviewer"]["tool"], "claude");
+    assert_eq!(explained["gate"]["command"], json!(["/usr/bin/true"]));
+    assert_eq!(explained["repins"].as_array().unwrap().len(), 1);
+
+    // A later plain --redispatch (without --repin) keeps the newly pinned Claude profile.
+    let plain = t.launch(&["--redispatch"]);
+    assert_eq!(plain["ok"], true, "{plain}");
+    assert_eq!(plain["result"]["tool"], "claude");
+    assert!(plain["result"].get("repin").is_none());
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["repins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A no-op --repin does not append a duplicate history entry.
+    let noop = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--set",
+        "support.tool=codex",
+        "--set",
+        "end_reviewer.tool=claude",
+        "--",
+        "--effort",
+        "max",
+    ]);
+    assert_eq!(noop["ok"], true, "{noop}");
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["repins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn repin_refuses_without_flag_and_invalid_profile() {
+    let name = "slopmeister-refuse";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+
+    // Flag help explicitly states that --repin is operator-ordered.
+    let help = t
+        .cmd(&t.home, SLOP)
+        .args(["launch", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success(), "{help:?}");
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help_text.contains("--repin") && help_text.contains("Operator-ordered"),
+        "{help_text}"
+    );
+
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let note = ws.join(format!("{name}-NOTES.md"));
+    put(&note, "untouched notes\n");
+    let state_path = t.config(ws).join("state.json");
+    let lock_path = t.config(ws).join("spine.lock.toml");
+    let initial_state = text(&state_path);
+    let initial_lock = text(&lock_path);
+
+    // Without --repin, every profile or worker change is refused before anything changes.
+    for (args, expected) in [
+        (
+            &["--redispatch", "--tool", "claude"][..],
+            "pinned worker mismatch",
+        ),
+        (
+            &["--redispatch", "--model", "gpt-6.2-astra"][..],
+            "pinned worker mismatch",
+        ),
+        (
+            &["--redispatch", "--profile", "default"][..],
+            "cannot change the pinned spine profile",
+        ),
+        (
+            &["--redispatch", "--set", "support.tool=claude"][..],
+            "cannot change the pinned spine profile",
+        ),
+        (
+            &["--redispatch", "--kind", "routine"][..],
+            "redispatch only supports --tier default <reason>",
+        ),
+        (
+            &["--redispatch", "--tier", "light", "small"][..],
+            "redispatch only supports --tier default <reason>",
+        ),
+        (
+            &["--redispatch", "--", "-c", "model_reasoning_effort=\"low\""][..],
+            "pinned worker mismatch",
+        ),
+    ] {
+        let reply = t.launch(args);
+        assert!(
+            reply["ok"] == false
+                && reply["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains(expected)),
+            "{args:?} => {reply}"
+        );
+    }
+
+    // With --repin, invalid new profiles/tools/gates are refused before anything changes.
+    for (args, expected) in [
+        (
+            &["--redispatch", "--repin", "--profile", "nonexistent"][..],
+            "unknown profile",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "security=bogus"][..],
+            "invalid security level",
+        ),
+        (
+            &[
+                "--redispatch",
+                "--repin",
+                "--set",
+                "end_reviewer.effort=low",
+            ][..],
+            "strong model",
+        ),
+        (
+            &[
+                "--redispatch",
+                "--repin",
+                "--tool",
+                "codex",
+                "--set",
+                "worker.tool=claude",
+            ][..],
+            "profile and client disagree",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "stability=high"][..],
+            "Missing mutation gate",
+        ),
+        (
+            &["--redispatch", "--repin", "--set", "support.tool=bogus"][..],
+            "unavailable",
+        ),
+    ] {
+        let reply = t.launch(args);
+        assert!(
+            reply["ok"] == false
+                && reply["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains(expected)),
+            "{args:?} => {reply}"
+        );
+    }
+
+    // OpenCode refuses malformed model names and missing provider references before anything changes.
+    executable(t.tools.join("opencode"), "#!/bin/sh\nexit 0\n");
+    let bad_oc_model = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "no-provider-slash",
+    ]);
+    assert!(
+        bad_oc_model["ok"] == false
+            && bad_oc_model["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("OpenCode needs provider/model")),
+        "{bad_oc_model}"
+    );
+    let oc_cfg = t.home.join(".config/opencode/opencode.json");
+    put(&oc_cfg, r#"{"apiKey":"{env:MISSING_OPENCODE_KEY}"}"#);
+    let missing_oc_ref = t.launch(&["--redispatch", "--repin", "--tool", "opencode"]);
+    assert!(
+        missing_oc_ref["ok"] == false
+            && missing_oc_ref["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("missing or unsafe OpenCode reference file")),
+        "{missing_oc_ref}"
+    );
+    fs::remove_file(&oc_cfg).unwrap();
+
+    // Paused target tool in models.toml refuses before anything changes.
+    let models = t.home.join(".config/slopmeister/models.toml");
+    put(
+        &models,
+        "[pause.claude]\nreason='quota'\nuntil=2099-01-01T00:00:00Z\n",
+    );
+    let paused = t.launch(&["--redispatch", "--repin", "--tool", "claude"]);
+    assert!(
+        paused["ok"] == false
+            && paused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("claude is paused")),
+        "{paused}"
+    );
+    fs::remove_file(&models).unwrap();
+
+    // Foreign agy config refuses before anything changes.
+    executable(t.tools.join("agy"), "#!/bin/sh\nexit 0\n");
+    put(ws.join("GEMINI.md"), "foreign\n");
+    let foreign = t.launch(&["--redispatch", "--repin", "--tool", "agy"]);
+    assert!(
+        foreign["ok"] == false
+            && foreign["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("foreign agy")),
+        "{foreign}"
+    );
+    fs::remove_file(ws.join("GEMINI.md")).unwrap();
+
+    // Release mismatch refuses --repin without --upgrade, and succeeds with --upgrade.
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next_release = release(
+        &t.home,
+        b"#!/bin/sh\n# next-for-repin\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let mismatch = t.launch(&["--redispatch", "--repin", "--tool", "claude"]);
+    assert!(
+        mismatch["ok"] == false
+            && mismatch["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("--repin requires --upgrade")),
+        "{mismatch}"
+    );
+
+    // Every refusal left live worker, state.json, spine.lock.toml, and notes completely untouched.
+    assert!(t.state.join("live").exists());
+    assert_eq!(text(&state_path), initial_state);
+    assert_eq!(text(&lock_path), initial_lock);
+    assert_eq!(text(&note), "untouched notes\n");
+
+    // Weekly and proof role limits refuse disallowed tool/re-pin changes.
+    let mut weekly_state = read(&state_path);
+    weekly_state["weekly_update"] = json!(true);
+    put(&state_path, weekly_state.to_string());
+    let weekly_refused = t.launch(&["--redispatch", "--repin", "--upgrade", "--tool", "codex"]);
+    assert!(
+        weekly_refused["ok"] == false
+            && weekly_refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("weekly roles require Claude")),
+        "{weekly_refused}"
+    );
+
+    let mut proof_state = read(&state_path);
+    proof_state["weekly_update"] = json!(false);
+    proof_state["run"] = json!("proof");
+    put(&state_path, proof_state.to_string());
+    let proof_refused = t.launch(&["--redispatch", "--repin", "--upgrade", "--tool", "claude"]);
+    assert!(
+        proof_refused["ok"] == false
+            && proof_refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("cannot re-pin proof or dispatcher session")),
+        "{proof_refused}"
+    );
+
+    // Restore original state and verify --repin --upgrade succeeds across release bump.
+    put(&state_path, &initial_state);
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let upgraded = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--upgrade",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
+    assert_eq!(read(&state_path)["release"], next_release);
+    assert_eq!(read(&state_path)["tool"], "claude");
+}
+
+#[test]
+fn repin_picks_up_gate_set_later() {
+    let name = "nogate-worker";
+    let mut t = World::new(name);
+    t.ws = t.repo.join(".worktrees").join(name);
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let config = t.home.join(".config/slop");
+    put(
+        config.join("overlay/plots/nogate/plot.toml"),
+        PLOT.replace("shipping = \"allow\"", "shipping = \"deny\""),
+    );
+    for file in Path::new(ROOT)
+        .join("assets/plots/slopmeister")
+        .read_dir()
+        .unwrap()
+    {
+        let file = file.unwrap();
+        if file.file_name() != "plot.toml" {
+            put(
+                config.join("overlay/plots/nogate").join(file.file_name()),
+                text(file.path()),
+            );
+        }
+    }
+
+    let launch = |args: &[&str]| {
+        t.reply(
+            &t.home,
+            &[
+                &[
+                    "launch",
+                    path(&t.repo),
+                    "nogate",
+                    name,
+                    "--confirm-timeout",
+                    "3",
+                ][..],
+                args,
+            ]
+            .concat(),
+        )
+    };
+
+    // Launch without a gate configured for `nogate`.
+    let first = launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(first["ok"], true, "{first}");
+    let ws = &t.ws;
+    assert!(t.ok(ws, &["spine", "explain"])["gate"].is_null());
+
+    // Add a gate for `nogate` in host spine.toml later.
+    put(
+        config.join("spine.toml"),
+        "[plot.nogate.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+
+    // Plain --redispatch keeps the original gate-less pin.
+    let plain = launch(&["--redispatch"]);
+    assert_eq!(plain["ok"], true, "{plain}");
+    assert!(t.ok(ws, &["spine", "explain"])["gate"].is_null());
+
+    // --redispatch --repin picks up the gate set later and records old -> new.
+    let repinned = launch(&["--redispatch", "--repin"]);
+    assert_eq!(repinned["ok"], true, "{repinned}");
+    assert!(repinned["result"]["repin"]["old"]["gate"].is_null());
+    assert_eq!(
+        repinned["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+    let explained = t.ok(ws, &["spine", "explain"]);
+    assert_eq!(explained["gate"]["command"], json!(["/usr/bin/true"]));
+    assert_eq!(explained["repins"].as_array().unwrap().len(), 1);
+    assert!(explained["repins"][0]["old"]["gate"].is_null());
+    assert_eq!(
+        explained["repins"][0]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+
+    // The newly picked-up gate actually runs via `slop spine gate`.
+    t.ok(ws, &["candidate", "freeze"]);
+    t.ok(ws, &["spine", "gate"]);
+
+    // Also prove a shipping-allowed workspace pinned without a gate refuses plain redispatch
+    // and picks up the configured gate with --repin.
+    let ship_name = "slopmeister-nogate";
+    let mut s = World::new(ship_name);
+    s.env.insert("TEST_TOOL", "codex".into());
+    s.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let created = s.launch(&["--tool", "codex", "--model", "gpt-6.2-sol"]);
+    assert_eq!(created["ok"], true, "{created}");
+    let dir = s.config(&s.ws);
+    let lock_path = dir.join("spine.lock.toml");
+    let state_path = dir.join("state.json");
+    let mut locked: toml::Table = toml::from_str(&text(&lock_path)).unwrap();
+    locked.remove("gate");
+    let stripped = toml::to_string(&locked).unwrap();
+    put(&lock_path, &stripped);
+    let mut st = read(&state_path);
+    st["spine_digest"] = json!(sha256(&stripped));
+    put(&state_path, st.to_string());
+
+    let plain_ship = s.launch(&["--redispatch"]);
+    assert!(
+        plain_ship["ok"] == false
+            && plain_ship["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Missing standard gate")),
+        "{plain_ship}"
+    );
+    put(
+        s.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand = [\"/usr/bin/true\"]\ntimeout_s = 60\n",
+    );
+    let repin_ship = s.launch(&["--redispatch", "--repin"]);
+    assert_eq!(repin_ship["ok"], true, "{repin_ship}");
+    assert!(repin_ship["result"]["repin"]["old"]["gate"].is_null());
+    assert_eq!(
+        repin_ship["result"]["repin"]["new"]["gate"]["command"],
+        json!(["/usr/bin/true"])
+    );
+}
+
+#[test]
+fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
+    let name = "slopmeister-edge";
+    let mut t = World::new(name);
+    private_dir(&t.root.join("claude/projects"));
+    let second = t.target("companion");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&[
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--repository",
+        path(&second),
+    ]);
+    assert_eq!(first["ok"], true, "{first}");
+
+    let ws = &t.ws;
+    let companion = ws.join(".slopmeister-repos/companion");
+
+    // 1. A busy companion spine.guard must refuse --repin BEFORE stopping the live worker.
+    let guard =
+        slop_core::api::lock::Lock::acquire(&t.config(&companion).join("spine.guard")).unwrap();
+    let busy = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert!(
+        busy["ok"] == false
+            && busy["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("workspace busy")),
+        "{busy}"
+    );
+    assert!(t.state.join("live").exists());
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "codex");
+    drop(guard);
+
+    // 2. Switch Codex -> Claude, upgrade under Claude, then switch back Claude -> Codex.
+    t.env.insert("TEST_TOOL", "claude".into());
+    t.env.insert("TEST_MODEL", "claude-opus-5-5".into());
+    let to_claude = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+    ]);
+    assert_eq!(to_claude["ok"], true, "{to_claude}");
+
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next_release = release(
+        &t.home,
+        b"#!/bin/sh\n# upgraded-under-claude\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    let upgraded_claude = t.launch(&["--redispatch", "--upgrade"]);
+    assert_eq!(upgraded_claude["ok"], true, "{upgraded_claude}");
+    assert_eq!(
+        read(t.config(ws).join("state.json"))["release"],
+        next_release
+    );
+
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let back_to_codex = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+    ]);
+    assert_eq!(back_to_codex["ok"], true, "{back_to_codex}");
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "codex");
+
+    // 3. Switching to OpenCode when a stale .tier file exists must not reject confirmation.
+    let oc_bin = t.tools.join("opencode");
+    executable(
+        &oc_bin,
+        r#"#!/bin/sh
+if [ "$1" = "session" ] && [ "$2" = "list" ]; then
+    printf '[{"id":"00000000-0000-4000-8000-000000000002","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
+    exit 0
+fi
+if [ "$1" = "export" ] && [ "$2" = "00000000-0000-4000-8000-000000000002" ]; then
+    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","directory":"%s"},"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"Mode: freeform\\n\\nCheck it."}]},{"info":{"role":"assistant","providerID":"p","modelID":"m"}}]}\n' "$TEST_WS"
+    exit 0
+fi
+exit 0
+"#,
+    );
+    put(
+        t.state.join(format!("{name}.tier")),
+        r#"{"tier":"light","kind":"routine","reason":"","model":"gpt-6.1-terra","branches":["slopmeister-edge"]}"#,
+    );
+    t.env.insert("TEST_TOOL", "opencode".into());
+    let to_oc = t.launch(&[
+        "--redispatch",
+        "--repin",
+        "--tool",
+        "opencode",
+        "--model",
+        "p/m",
+    ]);
+    assert_eq!(to_oc["ok"], true, "{to_oc}");
+    assert_eq!(read(t.config(ws).join("state.json"))["tool"], "opencode");
+
+    // 4. Ordinary OpenCode --redispatch (without --repin) keeps working even if a companion has opencode.json.
+    put(companion.join("opencode.json"), "{}");
+    let plain_oc = t.launch(&["--redispatch"]);
+    assert_eq!(plain_oc["ok"], true, "{plain_oc}");
+}
+
+#[test]
+fn fresh_launch_retries_selector_not_found() {
+    let name = "slopmeister-race";
+    let mut t = World::new(name);
+    let (bot, _guard) = manager(&mut t);
+    t.env.insert("TEST_ORCA_SELECTOR_MISSES", "2".into());
+    let reply = t.ok(
+        &bot,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--set",
+            "security=normal",
+            "--managed-by",
+            "bot:sample",
+            "--confirm-timeout",
+            "5",
+        ],
+    );
+    assert_eq!(reply["confirmed"], true, "{reply}");
+    assert_eq!(reply["terminal"], "term_fixture", "{reply}");
+    let calls = text(t.state.join("calls"));
+    assert_eq!(calls.matches("terminal create").count(), 3, "{calls}");
+    assert_eq!(calls.matches("worktree list").count(), 2, "{calls}");
+    assert!(t.state.join("live").exists());
+    let roster = bot.join(".slopmeister-tmp/worker-watch/roster.json");
+    assert_eq!(read(&roster)["workers"][0]["workspace"], json!(t.ws));
+}
+
+#[test]
+fn post_write_start_failure_names_state_and_retry() {
+    // 1. Stdin managed launch failure names what exists and prints exact --redispatch retry without --set.
+    {
+        let name = "slopmeister-retry-stdin";
+        let mut t = World::new(name);
+        let (bot, _guard) = manager(&mut t);
+        t.env
+            .insert("TEST_ORCA_CREATE_FAIL", "unreadable_reply".into());
+        let failed = t.error(
+            &bot,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--set",
+                "security=normal",
+                "--managed-by",
+                "bot:sample",
+                "--confirm-timeout",
+                "3",
+            ],
+            "orca terminal create failed (unreadable_reply)",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        for expected in [
+            "exists:",
+            path(&t.ws),
+            "state.json",
+            "pending.json",
+            "no terminal observed in Orca",
+            "retry: slop launch",
+            "--redispatch",
+            "--tool codex",
+            "--managed-by bot:sample",
+            "< <kickoff-file>",
+        ] {
+            assert!(msg.contains(expected), "missing {expected:?} in {msg}");
+        }
+        assert!(!msg.contains("--set"), "pinned-only flag leaked: {msg}");
+        assert!(!t.state.join("live").exists());
+
+        // Execute the exact printed retry command (replacing `< <kickoff-file>` with stdin pipe).
+        let retry_str = msg.split_once("retry: ").unwrap().1;
+        let retry_args: Vec<&str> = retry_str
+            .strip_suffix(" < <kickoff-file>")
+            .unwrap()
+            .strip_prefix("slop ")
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        t.env.remove("TEST_ORCA_CREATE_FAIL");
+        let recovered = t.ok(&bot, &retry_args);
+        assert_eq!(recovered["confirmed"], true, "{recovered}");
+        assert!(t.state.join("live").exists());
+    }
+
+    // 2. Non-retryable execution_failed does not retry terminal create and preserves --note retry.
+    {
+        let name = "slopmeister-retry-note";
+        let mut t = World::new(name);
+        put(
+            t.home
+                .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+            PLOT.replace("tasks = \"github\"", "tasks = \"vault\""),
+        );
+        put(
+            t.root.join("vault/task.md"),
+            "Mode: freeform\n\nRun from note.\n",
+        );
+        t.env
+            .insert("TEST_ORCA_CREATE_FAIL", "execution_failed".into());
+        let failed = t.error(
+            &t.home,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--note",
+                "task.md",
+                "--confirm-timeout",
+                "3",
+            ],
+            "orca terminal create failed (execution_failed)",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        assert_eq!(
+            text(t.state.join("calls"))
+                .matches("terminal create")
+                .count(),
+            1,
+            "non-retryable error must not retry terminal create"
+        );
+        assert!(msg.contains("no terminal observed in Orca"), "{msg}");
+        assert!(msg.contains("--note task.md"), "{msg}");
+
+        let retry_str = msg.split_once("retry: ").unwrap().1;
+        let retry_args: Vec<&str> = retry_str
+            .strip_prefix("slop ")
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        t.env.remove("TEST_ORCA_CREATE_FAIL");
+        let recovered = t.ok(&t.home, &retry_args);
+        assert_eq!(recovered["confirmed"], true, "{recovered}");
+    }
+
+    // 3. Timeout (exit 124) where a terminal appears in Orca leaves `.orca` and `pending.json` unbound and asks to inspect Orca.
+    {
+        let name = "slopmeister-retry-timeout";
+        let mut t = World::new(name);
+        t.env
+            .insert("TEST_ORCA_CREATE_FAIL", "timeout_with_terminal".into());
+        let failed = t.error(
+            &t.home,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--confirm-timeout",
+                "3",
+            ],
+            "orca terminal create failed (timeout)",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        assert_eq!(
+            text(t.state.join("calls"))
+                .matches("terminal create")
+                .count(),
+            1
+        );
+        assert!(
+            msg.contains("terminal term_fixture observed in Orca (not bound)")
+                && msg.contains("inspect Orca terminals")
+                && !msg.contains("--confirm")
+                && !msg.contains("--redispatch"),
+            "{msg}"
+        );
+        assert!(
+            !t.state.join(format!("{name}.orca")).exists(),
+            "must not adopt unverified terminal into .orca"
+        );
+        assert!(
+            read(t.config(&t.ws).join("pending.json"))
+                .get("terminal")
+                .is_none(),
+            "must not bind unverified terminal into pending.json"
+        );
+    }
+
+    // 4. Post-confirmation watch::enroll failure must suggest --confirm, never --redispatch.
+    {
+        let name = "slopmeister-post-confirm";
+        let mut t = World::new(name);
+        let (bot, _guard) = manager(&mut t);
+        let control =
+            slop_core::api::lock::Lock::acquire(&bot.join(".slopmeister-tmp/worker-watch/control"))
+                .unwrap();
+        let failed = t.error(
+            &bot,
+            &[
+                "launch",
+                path(&t.repo),
+                "slopmeister",
+                name,
+                "--tool",
+                "codex",
+                "--model",
+                "fixture-model",
+                "--managed-by",
+                "bot:sample",
+                "--confirm-timeout",
+                "3",
+            ],
+            "watch control busy or unsafe",
+        );
+        let msg = failed["error"].as_str().unwrap();
+        assert!(
+            msg.contains("terminal term_fixture confirmed")
+                && msg.contains("--confirm")
+                && msg.contains("--managed-by bot:sample")
+                && !msg.contains("--redispatch"),
+            "{msg}"
+        );
+        drop(control);
+        let retry_str = msg.split_once("retry: ").unwrap().1;
+        let retry_args: Vec<&str> = retry_str
+            .strip_prefix("slop ")
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let confirmed = t.ok(&bot, &retry_args);
+        assert_eq!(confirmed["confirmed"], true, "{confirmed}");
+        assert_eq!(
+            text(t.state.join("calls"))
+                .matches("terminal create")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn wrong_input_refuses_before_workspace_creation() {
+    let name = "slopmeister-wrong";
+    let mut t = World::new(name);
+    // 1. Invalid --set value refuses before creating workspace or branch.
+    let bad_set = t.launch(&["--tool", "codex", "--set", "security="]);
+    assert_eq!(bad_set["ok"], false, "{bad_set}");
+    assert!(!t.ws.exists());
+    assert!(
+        t.git(&t.repo, &["branch", "--list", name]).is_empty(),
+        "branch must not be created on refusal"
+    );
+
+    // 2. Unreachable Orca refuses before creating workspace or branch.
+    let saved_orca = t
+        .env
+        .insert("PLOT_SESSION_ORCA", "/nonexistent-orca".into());
+    let no_orca = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert!(
+        no_orca["ok"] == false
+            && no_orca["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Orca")),
+        "{no_orca}"
+    );
+    assert!(!t.ws.exists());
+    assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
+    t.env.insert("PLOT_SESSION_ORCA", saved_orca.unwrap());
+
+    // 3. Malformed Orca repo list (missing `repos` array) refuses before creating workspace or branch.
+    let bad_orca = t.root.join("bad-repo-list-orca");
+    executable(&bad_orca, "#!/bin/sh\necho '{\"ok\":true,\"result\":{}}'\n");
+    let saved_orca = t.env.insert("PLOT_SESSION_ORCA", path(&bad_orca).into());
+    let malformed = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert!(
+        malformed["ok"] == false
+            && malformed["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("unreadable Orca repositories")),
+        "{malformed}"
+    );
+    assert!(!t.ws.exists());
+    assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
+    t.env.insert("PLOT_SESSION_ORCA", saved_orca.unwrap());
+
+    // 4. Conflicting live terminal record refuses before creating workspace or branch.
+    put(t.state.join(format!("{name}.orca")), "term_fixture\n");
+    put(t.state.join("live"), "");
+    let active = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert!(
+        active["ok"] == false
+            && active["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("workspace already active")),
+        "{active}"
+    );
+    assert!(!t.ws.exists());
+    assert!(t.git(&t.repo, &["branch", "--list", name]).is_empty());
+}
+
+#[test]
+fn busy_owner_roster_retries_before_refusal() {
+    let name = "slopmeister-roster";
+    let t = World::new(name);
+    let state_dir = t.home.join(".local/state/slop");
+    private_dir(&state_dir);
+    let lock_path = state_dir.join("roster.lock");
+
+    // Transiently held exclusive roster lock is retried inside the launcher and succeeds.
+    let held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        drop(held);
+    });
+    let ok = t.launch(&["--tool", "codex", "--preflight"]);
+    releaser.join().unwrap();
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert!(!t.ws.exists());
+
+    // Persistently held exclusive roster lock refuses cleanly after retry window without creating anything.
+    let _held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
+    let refused = t.launch(&["--tool", "codex", "--preflight"]);
+    assert!(
+        refused["ok"] == false
+            && refused["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("owner roster busy or unsafe")),
+        "{refused}"
+    );
+    assert!(!t.ws.exists());
+}

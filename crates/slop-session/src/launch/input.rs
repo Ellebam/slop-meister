@@ -158,15 +158,19 @@ pub(crate) fn saved_worker(
     saved: &Resolved,
     worker: &Value,
 ) -> Result<Choice, String> {
+    saved_worker_for(o.tool(), saved, worker)
+}
+
+fn saved_worker_for(tool: &str, saved: &Resolved, worker: &Value) -> Result<Choice, String> {
     let choice: Choice =
         serde_json::from_value(worker.clone()).map_err(|_| "invalid saved worker")?;
-    if choice.tool != o.tool()
+    if choice.tool != tool
         || !super::models::printable(&choice.model)
         || !super::models::printable(&choice.effort)
         || !saved
             .tier
             .get(&choice.tier)
-            .is_some_and(|t| t.contains_key(o.tool()))
+            .is_some_and(|t| t.contains_key(tool))
     {
         return Err("invalid saved worker".into());
     }
@@ -179,13 +183,31 @@ pub(super) fn settings(
     prior: Option<&Value>,
     light_allowed: bool,
     overrides: Option<super::models::Overrides>,
-) -> Result<(Resolved, bool), String> {
+) -> Result<(Resolved, bool, Option<super::recovery::Repin>), String> {
     let effort = o.native_effort()?.map(|(i, value)| {
         o.native.drain(i..i + 2);
         value
     });
     let pinned = prior.filter(|row| row.get("release").is_some());
-    let mut resolved = if let Some(row) = pinned {
+    let keep_pin = pinned.is_some() && !o.has("repin");
+    let old_snapshot = if let Some(row) = pinned.filter(|_| o.has("repin")) {
+        let text = fs::read_to_string(workspace::location(ws)?.join("spine.lock.toml"))
+            .map_err(|_| "missing pinned profile")?;
+        let mut saved: Resolved = toml::from_str(&text).map_err(|_| "invalid pinned profile")?;
+        if let Some(worker) = row.get("worker") {
+            let old_tool = row["tool"]
+                .as_str()
+                .or_else(|| saved.roles.get("worker").map(|r| r.tool.as_str()))
+                .ok_or("invalid saved worker")?;
+            let choice = saved_worker_for(old_tool, &saved, worker)?;
+            saved.roles.insert("worker".into(), choice);
+        }
+        let digest = row["spine_digest"].as_str().unwrap_or("");
+        Some(super::recovery::snapshot(&saved, digest))
+    } else {
+        None
+    };
+    let mut resolved = if let Some(row) = pinned.filter(|_| keep_pin) {
         if ["profile", "set", "kind"].iter().any(|k| o.has(k))
             || (o.has("tier") && !o.has("redispatch"))
         {
@@ -214,7 +236,7 @@ pub(super) fn settings(
     let record = if let Some(models) = overrides
         && o.tool() != "opencode"
     {
-        models.select(o, &mut resolved, pinned.is_some())?
+        models.select(o, &mut resolved, keep_pin)?
     } else {
         false
     };
@@ -225,14 +247,32 @@ pub(super) fn settings(
             .ok_or("missing worker")?
             .effort = value;
     }
-    Ok((resolved, record))
+    let repin = if let Some(old) = old_snapshot {
+        let digest = slop_spine::lock::digest_of(&resolved)?;
+        let new = super::recovery::snapshot(&resolved, &digest);
+        Some(super::recovery::Repin {
+            changed: old != new,
+            old,
+            new,
+        })
+    } else {
+        None
+    };
+    Ok((resolved, record, repin))
 }
 
 pub(super) fn mode(o: &Options, prior: Option<&Value>) -> Result<bool, String> {
     if let Some(saved) = prior {
-        return saved["unattended"]
+        let unattended = saved["unattended"]
             .as_bool()
-            .ok_or_else(|| "missing pinned permission mode".into());
+            .ok_or("missing pinned permission mode")?;
+        if o.has("repin") && saved["tool"].as_str() != Some(o.tool()) {
+            let full = slop_spine::resolve::full_permission(o.tool(), &o.plot)?;
+            if full != unattended {
+                return Err("saved permission mode disagrees with new tool".into());
+            }
+        }
+        return Ok(unattended);
     }
     let full = slop_spine::resolve::full_permission(o.tool(), &o.plot)?;
     if !full && o.tool() == "agy" {
