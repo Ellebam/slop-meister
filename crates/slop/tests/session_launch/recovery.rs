@@ -1746,8 +1746,7 @@ fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
 
     // Short `launch-index.lock` collision: hold for 250ms and verify Worker C waits and succeeds.
     let lock_path = state_dir.join("launch-index.lock");
-    let mut held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
-    held.set_holder("short-index-op");
+    let held = slop_core::api::lock::Lock::acquire(&lock_path).unwrap();
     let releaser = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(250));
         drop(held);
@@ -1801,4 +1800,63 @@ fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
         "{fresh_err}"
     );
     assert!(!ws_e.exists(), "unsafe lock created a worktree");
+}
+
+#[test]
+fn workspace_remove_retry_recovers_absent_companion_reference() {
+    let mut t = World::new("slopmeister-companion-remove");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let companion_repo = t.target("companion");
+    let launched = t.launch(&["--tool", "codex", "--repository", path(&companion_repo)]);
+    assert_eq!(launched["ok"], true, "{launched}");
+    let companion_ws = t.ws.join(".slopmeister-repos/companion");
+    assert!(companion_ws.is_dir());
+    let state_dir = t.home.join(".local/state/slop");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+    let _ = fs::remove_file(t.state.join("live"));
+
+    // Inject a failure right after Git deletes the companion worktree so `pin::removed` fails
+    // with the companion directory gone and its launch reference still present.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH");
+    let lock_path = state_dir.join("launch-index.lock");
+    let decoy = t.root.join("decoy-companion-lock");
+    put(&decoy, "");
+    let armed = t.root.join("arm-companion-fail");
+    put(&armed, "1");
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\n\"{}\" \"$@\"\nrc=$?\nif [ \"$rc\" -eq 0 ] && [ \"$1\" = \"worktree\" ] && [ \"$2\" = \"remove\" ] && [ -f \"{}\" ]; then\n  rm -f \"{}\" \"{}\"\n  ln -s \"{}\" \"{}\"\nfi\nexit \"$rc\"\n",
+            path(&real_git),
+            path(&armed),
+            path(&armed),
+            path(&lock_path),
+            path(&decoy),
+            path(&lock_path),
+        ),
+    );
+
+    let first = t.error(
+        &t.home,
+        &["workspace", "remove", path(&t.ws)],
+        "launch index unsafe:",
+    );
+    assert_eq!(first["ok"], false, "{first}");
+    assert!(!companion_ws.exists(), "companion directory should be gone");
+    assert!(t.ws.is_dir(), "primary workspace should remain");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 2);
+
+    // Clear the injected lock fault and retry the exact same `workspace remove <primary>`.
+    fs::remove_file(&lock_path).unwrap();
+    fs::remove_file(t.tools.join("git")).unwrap();
+    let retried = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert_eq!(retried["removed"], true, "{retried}");
+    assert!(!t.ws.exists(), "primary directory should be removed");
+    assert_eq!(state_dir.join("launch-refs").read_dir().unwrap().count(), 0);
+    let snap = read(state_dir.join("launch-index.json"));
+    assert_eq!(snap["refs"], json!({}));
 }

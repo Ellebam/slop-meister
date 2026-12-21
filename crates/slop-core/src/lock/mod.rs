@@ -1,15 +1,13 @@
 use crate::paths::check_file;
 use rustix::fs::OFlags;
 use std::fs::{File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 #[must_use = "the lock is released when the handle is dropped"]
 pub struct Lock {
     file: File,
-    shared: bool,
-    has_holder: bool,
 }
 
 impl Lock {
@@ -62,49 +60,12 @@ impl Lock {
             file.try_lock()?;
         }
         Self::verify_identity(&file, path)?;
-        Ok(Self {
-            file,
-            shared,
-            has_holder: false,
-        })
-    }
-
-    /// Record the current exclusive holder in the existing lock file for busy diagnostics.
-    pub fn set_holder(&mut self, label: &str) {
-        if self.shared {
-            return;
-        }
-        let text = format!("pid={} {label}\n", std::process::id());
-        if self.file.set_len(0).is_ok()
-            && self.file.seek(SeekFrom::Start(0)).is_ok()
-            && self.file.write_all(text.as_bytes()).is_ok()
-        {
-            self.has_holder = true;
-        }
-    }
-
-    /// Best-effort bounded read of the last recorded holder from a safe regular lock file.
-    pub fn read_holder(path: &Path) -> Option<String> {
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
-            .open(path)
-            .ok()?;
-        check_file(&file, 0o077).ok()?;
-        Self::verify_identity(&file, path).ok()?;
-        let mut bytes = Vec::new();
-        file.take(256).read_to_end(&mut bytes).ok()?;
-        let text = String::from_utf8_lossy(&bytes);
-        let trimmed = text.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        Ok(Self { file })
     }
 }
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        if self.has_holder {
-            let _ = self.file.set_len(0);
-        }
         // A concurrent fork can still hold this file description until exec.
         let _ = self.file.unlock();
     }
@@ -122,27 +83,25 @@ fn release_does_not_wait_for_an_inherited_descriptor_to_close() {
 }
 
 #[test]
-fn holder_truncates_clears_on_drop_and_rejects_shared_or_fifo() {
+fn check_and_acquire_reject_fifo_and_contended_hardlink() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.lock");
-    let mut guard = Lock::acquire(&path).unwrap();
-    guard.set_holder("very-long-operation-name");
-    assert_eq!(
-        Lock::read_holder(&path).as_deref(),
-        Some(format!("pid={} very-long-operation-name", std::process::id()).as_str())
-    );
-    guard.set_holder("short");
-    assert_eq!(
-        Lock::read_holder(&path).as_deref(),
-        Some(format!("pid={} short", std::process::id()).as_str())
-    );
-    drop(guard);
-    assert_eq!(Lock::read_holder(&path), None);
+    Lock::check(&path).unwrap();
 
-    let mut shared = Lock::acquire_shared(&path).unwrap();
-    shared.set_holder("ignored");
-    assert_eq!(Lock::read_holder(&path), None);
-    drop(shared);
+    let guard = Lock::acquire(&path).unwrap();
+    Lock::check(&path).unwrap();
+    let hard = dir.path().join("hard.lock");
+    std::fs::hard_link(&path, &hard).unwrap();
+    assert_eq!(
+        Lock::check(&path).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    assert_eq!(
+        Lock::acquire(&path).err().unwrap().kind(),
+        ErrorKind::InvalidData
+    );
+    std::fs::remove_file(&hard).unwrap();
+    drop(guard);
 
     let fifo = dir.path().join("fifo.lock");
     let status = std::process::Command::new("mkfifo")
@@ -150,5 +109,12 @@ fn holder_truncates_clears_on_drop_and_rejects_shared_or_fifo() {
         .status()
         .unwrap();
     assert!(status.success());
-    assert_eq!(Lock::read_holder(&fifo), None);
+    assert_eq!(
+        Lock::check(&fifo).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        Lock::acquire(&fifo).err().unwrap().kind(),
+        ErrorKind::PermissionDenied
+    );
 }

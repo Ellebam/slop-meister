@@ -247,13 +247,17 @@ pub(super) fn execute(
     if s["directory"] != repo.is_none() || s.get("task").is_some_and(|v| v != name) {
         return Err("wrong session type or name".into());
     }
-    let rows = if let Some(repo) = repo {
-        repository::registered(repo, ws, name)?;
-        repository::members(ws, &s)?
-    } else {
-        vec![json!({"worktree":ws})]
-    };
     let stop = retiring.is_some_and(|(_, _, stop)| stop);
+    let (rows, absent_companions) = if let Some(repo) = repo {
+        repository::registered(repo, ws, name)?;
+        if stop {
+            (repository::members(ws, &s)?, vec![])
+        } else {
+            repository::removable_members(ws, &s)?
+        }
+    } else {
+        (vec![json!({"worktree":ws})], vec![])
+    };
     let slot = if retiring.is_some() && s["allocation"] == ".slot.env" {
         Some((s["plot"].as_str().ok_or("missing plot")?, None))
     } else {
@@ -297,10 +301,13 @@ pub(super) fn execute(
         None
     };
     if !stop {
-        let index = pin::lock_index(&state_dir, "remove-check")?;
+        let index = pin::lock_index(&state_dir)?;
         for &(path, (dev, ino), _) in &checked_rows {
             pin::check_removable(&index, path, dev, ino)?;
         }
+    }
+    for companion in &absent_companions {
+        pin::retire_absent(companion)?;
     }
     if let Some((worker, handle, _)) = retiring {
         super::retire::disconnect(ws, handle, worker)?;
@@ -376,7 +383,7 @@ pub(super) fn execute(
             return Err("workspace removal unconfirmed".into());
         }
         {
-            let index = pin::lock_index(&state_dir, "remove")?;
+            let index = pin::lock_index(&state_dir)?;
             pin::removed(&index, path, dev, ino)?;
         }
     }

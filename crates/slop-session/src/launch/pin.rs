@@ -16,7 +16,7 @@ fn refuses_a_second_release_for_same_workspace_inode() {
     assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 1);
 }
 
-use crate::workspace::{absent, hash, home, pinned, private};
+use crate::workspace::{hash, home, pinned, private};
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, release::Digest, state};
 use std::{
@@ -35,23 +35,6 @@ pub(crate) struct IndexLock {
     _guard: Lock,
 }
 
-fn live_holder(path: &Path) -> Option<String> {
-    let raw = Lock::read_holder(path)?;
-    let (pid_part, op) = raw.split_once(' ')?;
-    let pid = pid_part.strip_prefix("pid=")?.parse::<u32>().ok()?;
-    if pid == 0
-        || absent(pid)
-        || op.is_empty()
-        || op.len() > 64
-        || !op
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
-        return None;
-    }
-    Some(format!("pid={pid} {op}"))
-}
-
 fn check_index_lock(root: &Path) -> Result<(), String> {
     Lock::check(&root.join("launch-index.lock")).map_err(|e| {
         format!(
@@ -64,20 +47,13 @@ fn check_index_lock(root: &Path) -> Result<(), String> {
 // Global lock order: roster.lock / update.lock -> launch-locks/<name> -> launch-index.lock.
 // `launch-index.lock` is a pure leaf lock held only for index reads and updates; callers must
 // never acquire another lock while holding `IndexLock`.
-pub(crate) fn lock_index_within(
-    root: &Path,
-    wait: Duration,
-    op: &str,
-) -> Result<IndexLock, String> {
+pub(crate) fn lock_index_within(root: &Path, wait: Duration) -> Result<IndexLock, String> {
     ensure(root)?;
     let path = root.join("launch-index.lock");
     let deadline = Instant::now() + wait;
     loop {
         match Lock::acquire(&path) {
-            Ok(mut guard) => {
-                guard.set_holder(op);
-                return Ok(IndexLock { _guard: guard });
-            }
+            Ok(guard) => return Ok(IndexLock { _guard: guard }),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 let now = Instant::now();
                 if now >= deadline {
@@ -86,12 +62,7 @@ pub(crate) fn lock_index_within(
                     } else {
                         format!(" after {}s", wait.as_secs())
                     };
-                    let holder = live_holder(&path)
-                        .map(|h| format!(" (last recorded holder: {h})"))
-                        .unwrap_or_default();
-                    return Err(format!(
-                        "launch index busy: launch-index.lock held{waited}{holder}"
-                    ));
+                    return Err(format!("launch index busy: launch-index.lock held{waited}"));
                 }
                 let sleep = INDEX_POLL.min(deadline.saturating_duration_since(now));
                 if !sleep.is_zero() {
@@ -108,8 +79,8 @@ pub(crate) fn lock_index_within(
     }
 }
 
-pub(crate) fn lock_index(root: &Path, op: &str) -> Result<IndexLock, String> {
-    lock_index_within(root, INDEX_WAIT, op)
+pub(crate) fn lock_index(root: &Path) -> Result<IndexLock, String> {
+    lock_index_within(root, INDEX_WAIT)
 }
 
 pub fn ensure(dir: &Path) -> Result<(), String> {
@@ -150,17 +121,23 @@ impl Pin {
             release,
         })
     }
-    pub fn try_select(prior: Option<&Value>) -> Result<Self, String> {
-        let paths = home()?;
-        let _guard = lock_index_within(&paths.state(), Duration::ZERO, "plots")?;
-        Self::select(prior)
-    }
     pub fn record(&self, ws: &Path) -> Result<(), String> {
         let root = home()?.state();
-        let _guard = lock_index(&root, "publish")?;
-        pinned(&self.release)?;
-        publish(&root, ws, &self.release)
+        record_in(&root, ws, &self.release, || {
+            pinned(&self.release).map(|_| ())
+        })
     }
+}
+
+fn record_in<F>(root: &Path, ws: &Path, release: &Digest, check_release: F) -> Result<(), String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    let _guard = lock_index(root)?;
+    check_release().map_err(|_| {
+        "selected release was removed during launch; remove the unused workspace and repeat the launch".to_string()
+    })?;
+    publish(root, ws, release)
 }
 
 fn publish(root: &Path, ws: &Path, digest: &Digest) -> Result<(), String> {
@@ -297,7 +274,7 @@ pub(crate) fn removed(_guard: &IndexLock, ws: &Path, dev: u64, ino: u64) -> Resu
 
 pub(crate) fn retire_absent(ws: &Path) -> Result<bool, String> {
     let root = home()?.state();
-    let _guard = lock_index(&root, "forget")?;
+    let _guard = lock_index(&root)?;
     retire_absent_in(&root, ws)
 }
 
@@ -424,65 +401,38 @@ fn deletion_requires_absence_and_exact_reference() {
 }
 
 #[test]
-fn lock_index_waits_for_holder_times_out_with_holder_and_rejects_unsafe() {
+fn lock_index_waits_for_holder_times_out_and_rejects_unsafe() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
 
     // Transient holder releases within the wait window -> waiter succeeds.
-    let held = lock_index_within(&root, Duration::from_secs(1), "remove").unwrap();
+    let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
     let wait_root = root.clone();
-    let waiter =
-        std::thread::spawn(move || lock_index_within(&wait_root, Duration::from_secs(2), "launch"));
+    let waiter = std::thread::spawn(move || lock_index_within(&wait_root, Duration::from_secs(2)));
     std::thread::sleep(Duration::from_millis(150));
     drop(held);
     let acquired = waiter.join().unwrap().unwrap();
     drop(acquired);
 
-    // Persistent holder times out with busy message naming a valid live holder.
-    let held = lock_index_within(&root, Duration::from_secs(1), "workspace-remove").unwrap();
+    // Persistent holder times out with "launch index busy:".
+    let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
     let start = Instant::now();
-    let err = lock_index_within(&root, Duration::from_millis(120), "launch")
+    let err = lock_index_within(&root, Duration::from_millis(120))
         .err()
         .unwrap();
     assert!(start.elapsed() >= Duration::from_millis(100));
-    assert!(
-        err.starts_with("launch index busy:")
-            && err.contains(&format!(
-                "last recorded holder: pid={} workspace-remove",
-                std::process::id()
-            )),
-        "{err}"
-    );
+    assert!(err.starts_with("launch index busy:"), "{err}");
     drop(held);
 
-    // Unstructured or control-character holder text is omitted from busy errors.
-    let lock_path = root.join("launch-index.lock");
-    let raw_lock = Lock::acquire(&lock_path).unwrap();
-    fs::write(
-        &lock_path,
-        format!("pid={} bad\x1b[2J\u{202e}op\n", std::process::id()),
-    )
-    .unwrap();
-    let tainted_err = lock_index_within(&root, Duration::from_millis(60), "launch")
-        .err()
-        .unwrap();
-    assert!(
-        tainted_err.starts_with("launch index busy:")
-            && !tainted_err.contains("last recorded holder")
-            && !tainted_err.contains('\x1b')
-            && !tainted_err.contains('\u{202e}'),
-        "{tainted_err}"
-    );
-    drop(raw_lock);
-
     // Contended hard-linked lock file is classified immediately as unsafe, never busy.
-    let held = lock_index_within(&root, Duration::from_secs(1), "remove").unwrap();
+    let lock_path = root.join("launch-index.lock");
+    let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
     let hard = root.join("launch-index.hardlink");
     fs::hard_link(&lock_path, &hard).unwrap();
     let start = Instant::now();
-    let hard_err = lock_index_within(&root, Duration::from_secs(5), "launch")
+    let hard_err = lock_index_within(&root, Duration::from_secs(5))
         .err()
         .unwrap();
     assert!(hard_err.starts_with("launch index unsafe:"), "{hard_err}");
@@ -490,32 +440,13 @@ fn lock_index_waits_for_holder_times_out_with_holder_and_rejects_unsafe() {
     fs::remove_file(&hard).unwrap();
     drop(held);
 
-    // Stale dead PID left in the lock file (e.g. after SIGKILL) is omitted from busy errors.
-    let dead_pid = std::process::Command::new("sh")
-        .args(["-c", "exit 0"])
-        .spawn()
-        .unwrap();
-    let dead_id = dead_pid.id();
-    let mut dead_child = dead_pid;
-    let _ = dead_child.wait();
-    let raw_lock = Lock::acquire(&lock_path).unwrap();
-    fs::write(&lock_path, format!("pid={dead_id} crashed-op\n")).unwrap();
-    let stale_err = lock_index_within(&root, Duration::from_millis(60), "launch")
-        .err()
-        .unwrap();
-    assert!(
-        stale_err.starts_with("launch index busy:") && !stale_err.contains("crashed-op"),
-        "{stale_err}"
-    );
-    drop(raw_lock);
-
     // Unsafe symlink fails immediately with "launch index unsafe".
     fs::remove_file(&lock_path).unwrap();
     let target = root.join("elsewhere");
     fs::write(&target, b"").unwrap();
     symlink(&target, &lock_path).unwrap();
     let start = Instant::now();
-    let unsafe_err = lock_index_within(&root, Duration::from_secs(5), "launch")
+    let unsafe_err = lock_index_within(&root, Duration::from_secs(5))
         .err()
         .unwrap();
     assert!(
@@ -532,11 +463,33 @@ fn lock_index_waits_for_holder_times_out_with_holder_and_rejects_unsafe() {
         .unwrap();
     assert!(status.success());
     let start = Instant::now();
-    let fifo_err = lock_index_within(&root, Duration::from_secs(5), "launch")
+    let fifo_err = lock_index_within(&root, Duration::from_secs(5))
         .err()
         .unwrap();
     assert!(fifo_err.starts_with("launch index unsafe:"), "{fifo_err}");
     assert!(start.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn record_refuses_when_selected_release_was_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = root.join("worker");
+    fs::create_dir(&ws).unwrap();
+    let digest = Digest::try_from("d".repeat(64)).unwrap();
+    let err = record_in(&root, &ws, &digest, || {
+        Err("pinned workspace binary digest mismatch".into())
+    })
+    .unwrap_err();
+    assert!(
+        err.contains("selected release was removed during launch")
+            && err.contains("repeat the launch"),
+        "{err}"
+    );
+    assert!(!root.join("launch-refs").exists());
+    assert!(!root.join("launch-index.json").exists());
 }
 
 #[test]

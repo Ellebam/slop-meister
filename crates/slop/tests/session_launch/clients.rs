@@ -993,7 +993,12 @@ fn installed_plot_queries() {
     let guard =
         slop_core::api::lock::Lock::acquire(&t.home.join(".local/state/slop/launch-index.lock"))
             .unwrap();
-    t.error(&t.home, &show, "retry");
+    assert!(
+        t.ok(&t.home, &show)
+            .as_str()
+            .unwrap()
+            .contains("port\tAPP_PORT\t4100")
+    );
     drop(guard);
     fs::rename(overlay.join("plots"), overlay.join("other")).unwrap();
     symlink("other", overlay.join("plots")).unwrap();

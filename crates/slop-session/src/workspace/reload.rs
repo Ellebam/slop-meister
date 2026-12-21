@@ -187,7 +187,7 @@ pub(crate) fn reload(
         });
     }
     let index = if release != s["release"] {
-        let guard = pin::lock_index(&super::home()?.state(), "upgrade")?;
+        let guard = pin::lock_index(&super::home()?.state())?;
         super::pinned(&delivery.pin.release)?;
         Some(guard)
     } else {
