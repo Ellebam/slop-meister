@@ -1,5 +1,13 @@
 use std::process::Command;
 
+mod build_version {
+    include!("../version.rs");
+
+    pub fn resolve(pkg: &str, root: &std::path::Path, env_commit: Option<&str>) -> String {
+        resolve_version(pkg, root, env_commit)
+    }
+}
+
 #[test]
 fn version_needs_no_install() {
     let output = Command::new(env!("CARGO_BIN_EXE_slop"))
@@ -8,8 +16,90 @@ fn version_needs_no_install() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"slop 1.0.0\n");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let expected_prefix = format!("slop {} (", env!("CARGO_PKG_VERSION"));
+    assert!(
+        text.starts_with(&expected_prefix) && text.ends_with(")\n"),
+        "unexpected version output: {text:?}"
+    );
+    let inner = &text[expected_prefix.len()..text.len() - 2];
+    let commit = inner.strip_suffix("-dirty").unwrap_or(inner);
+    assert_eq!(commit.len(), 7, "expected 7-char short commit: {text:?}");
+    assert!(
+        commit
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "expected lowercase hex commit: {text:?}"
+    );
+    assert_eq!(text, format!("slop {}\n", env!("SLOP_VERSION")));
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn build_version_tracks_commit_dirty_override_and_isolation() {
+    let sandbox = slop_testkit::api::Sandbox::new(std::path::Path::new("/usr/bin/false")).unwrap();
+    let repo = sandbox.home().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "user.name=Tester",
+                "-c",
+                "user.email=test@example.test",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    run_git(&["init"]);
+    std::fs::write(repo.join("file.txt"), "clean\n").unwrap();
+    run_git(&["add", "file.txt"]);
+    run_git(&["commit", "-m", "Initial"]);
+    let sha = run_git(&["rev-parse", "HEAD"]);
+    let short = &sha[..7];
+
+    assert_eq!(
+        build_version::resolve("1.0.0", &repo, None),
+        format!("1.0.0 ({short})")
+    );
+    // Untracked files do not mark a source build dirty.
+    std::fs::write(repo.join("notes.md"), "untracked\n").unwrap();
+    assert_eq!(
+        build_version::resolve("1.0.0", &repo, None),
+        format!("1.0.0 ({short})")
+    );
+    // Editing a tracked file marks the build dirty.
+    std::fs::write(repo.join("file.txt"), "edited\n").unwrap();
+    assert_eq!(
+        build_version::resolve("1.0.0", &repo, None),
+        format!("1.0.0 ({short}-dirty)")
+    );
+    // Explicit SLOP_BUILD_COMMIT overrides git; invalid values yield unknown without falling back.
+    assert_eq!(
+        build_version::resolve(
+            "1.0.0",
+            &repo,
+            Some("0123456789abcdef0123456789abcdef01234567")
+        ),
+        "1.0.0 (0123456)"
+    );
+    for invalid in ["", "123456", "ZZZZZZZ", "0123456;rm", &"a".repeat(41)] {
+        assert_eq!(
+            build_version::resolve("1.0.0", &repo, Some(invalid)),
+            "1.0.0 (unknown)"
+        );
+    }
+    // A nested non-git directory inside a parent git repo must not inherit the parent commit.
+    let nested = repo.join("archive");
+    std::fs::create_dir(&nested).unwrap();
+    assert_eq!(
+        build_version::resolve("1.0.0", &nested, None),
+        "1.0.0 (unknown)"
+    );
 }
 
 #[test]
