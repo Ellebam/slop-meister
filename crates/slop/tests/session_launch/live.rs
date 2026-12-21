@@ -600,6 +600,10 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "Notes should survive restarts instead of being lost.",
         "Notes should survive a restart instead of being erased.",
         "Keep notes after restart and clear the draft field.",
+        "Make notes persist across restarts so they aren't lost.",
+        "Make sure the app doesn't lose notes after a restart.",
+        "Ensure that no notes are lost when the app restarts.",
+        "Make notes survive app restarts so nothing is lost.",
     ] {
         verify(&goal(valid), notes).unwrap();
     }
@@ -608,6 +612,11 @@ fn first_opening_allows_variation_but_requires_task_and_recommendation() {
         "Make notes disappear, not persist, after restart.",
         "Delete every note when the app starts, without asking.",
         "Wipe notes on restart so they don't persist.",
+        "Do not keep notes; delete them on every restart.",
+        "Without asking, delete every note when the app starts.",
+        "Stop saving notes and erase them at launch.",
+        "Notes should not persist across restarts.",
+        "Never save notes between sessions.",
     ] {
         assert_eq!(
             verify_opening(&goal(destructive)),
