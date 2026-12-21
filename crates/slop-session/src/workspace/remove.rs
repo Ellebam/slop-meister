@@ -93,12 +93,81 @@ fn nested(ws: &Path, allowed: &[PathBuf]) -> Result<(), String> {
             let entry = entry.map_err(|_| "cannot inspect workspace entry")?;
             if entry.file_name() == ".git" {
                 if !allowed.contains(&dir) {
-                    return Err("nested checkout must be removed separately".into());
+                    return Err(format!(
+                        "nested checkout must be removed separately: {}",
+                        repository::sanitize(&dir.to_string_lossy())
+                    ));
                 }
             } else if entry.file_type().map_err(|_| "unknown entry")?.is_dir() {
                 stack.push(entry.path())
             }
         }
+    }
+    Ok(())
+}
+
+fn make_writable(root: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let uid = rustix::process::getuid().as_raw();
+    let mut stack = vec![root.to_owned()];
+    while let Some(dir) = stack.pop() {
+        let meta = dir.symlink_metadata().map_err(|e| {
+            format!(
+                "cannot inspect {} before removal: {}",
+                repository::sanitize(&dir.to_string_lossy()),
+                repository::sanitize(&e.to_string())
+            )
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        if meta.uid() != uid {
+            return Err(format!(
+                "cannot remove directory not owned by current user: {}",
+                repository::sanitize(&dir.to_string_lossy())
+            ));
+        }
+        let mode = meta.mode() & 0o7777;
+        if mode & 0o700 != 0o700 {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(mode | 0o700)).map_err(|e| {
+                format!(
+                    "cannot make {} writable before removal: {}",
+                    repository::sanitize(&dir.to_string_lossy()),
+                    repository::sanitize(&e.to_string())
+                )
+            })?;
+        }
+        for entry in fs::read_dir(&dir).map_err(|e| {
+            format!(
+                "cannot inspect {} before removal: {}",
+                repository::sanitize(&dir.to_string_lossy()),
+                repository::sanitize(&e.to_string())
+            )
+        })? {
+            let entry = entry.map_err(|e| {
+                format!(
+                    "cannot inspect workspace entry in {}: {}",
+                    repository::sanitize(&dir.to_string_lossy()),
+                    repository::sanitize(&e.to_string())
+                )
+            })?;
+            if entry.file_type().map_err(|_| "unknown entry")?.is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn worktree_locked(root: &Path, ws: &Path) -> Result<(), String> {
+    let git_dir = PathBuf::from(git(ws, &["rev-parse", "--absolute-git-dir"])?);
+    if git_dir.join("locked").symlink_metadata().is_ok() {
+        let safe_root = clients::quote(&repository::sanitize(&root.to_string_lossy()));
+        let safe_ws = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
+        return Err(format!(
+            "worktree is locked; unlock with: git -C {safe_root} worktree unlock {safe_ws}"
+        ));
     }
     Ok(())
 }
@@ -151,6 +220,9 @@ pub(super) fn execute(
             repo.is_some(),
             retiring.filter(|_| path == ws).map(|r| r.0),
         )?;
+        if let Some(root) = row["repository"].as_str() {
+            worktree_locked(Path::new(root), path)?;
+        }
         paths.push(path.to_owned());
         checked_rows.push((path, id, row["repository"].as_str()));
     }
@@ -191,17 +263,46 @@ pub(super) fn execute(
             return Err("workspace replaced".into());
         }
         if let Some(root) = root {
-            repository::registered(Path::new(root), path, name)?;
-            git(
-                Path::new(root),
+            let root = Path::new(root);
+            repository::registered(root, path, name)?;
+            worktree_locked(root, path)?;
+            make_writable(path)?;
+            if let Err(err) = git(
+                root,
                 &[
                     "worktree",
                     "remove",
                     "--force",
                     path.to_str().ok_or("invalid path")?,
                 ],
-            )?;
+            ) {
+                let still_registered = git(root, &["worktree", "list", "--porcelain", "-z"])
+                    .map(|list| {
+                        list.split('\0')
+                            .any(|v| v == format!("worktree {}", path.display()))
+                    })
+                    .unwrap_or(true);
+                if still_registered {
+                    return Err(format!(
+                        "cannot remove worktree {}: {err}. Inspect worktree locks or permissions and retry.",
+                        repository::sanitize(&path.to_string_lossy())
+                    ));
+                }
+                // Git already removed its worktree metadata; finish removing the directory so no half-removed worktree remains.
+                if path.symlink_metadata().is_ok() {
+                    make_writable(path)?;
+                    fs::remove_dir_all(path).map_err(|e| {
+                        let safe =
+                            clients::quote(&repository::sanitize(&path.to_string_lossy()));
+                        format!(
+                            "Git removed worktree metadata, but deleting {safe} failed ({}): run chmod -R u+w {safe} && rm -rf {safe}",
+                            repository::sanitize(&e.to_string())
+                        )
+                    })?;
+                }
+            }
         } else {
+            make_writable(path)?;
             fs::remove_dir_all(path).map_err(|_| "failed to remove directory session")?;
         }
         if !path
