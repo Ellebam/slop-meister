@@ -1860,3 +1860,112 @@ fn workspace_remove_retry_recovers_absent_companion_reference() {
     let snap = read(state_dir.join("launch-index.json"));
     assert_eq!(snap["refs"], json!({}));
 }
+
+#[test]
+fn removed_release_during_launch_names_working_cleanup_and_recovers() {
+    let name = "slopmeister-removed-release";
+    let mut t = World::new(name);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let releases = t.home.join(".local/share/slop/releases");
+    let current_link = t.home.join(".local/share/slop/current");
+    let old_id = fs::read_link(&current_link)
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let old_dir = releases.join(&old_id);
+
+    // Install a second release, then wrap `git` so right after `worktree add` finishes (after
+    // `Pin::select` picked `old_id`, before `Pin::record`), `old_id` is removed and `current`
+    // moves to the replacement release.
+    let next_id = release(
+        &t.home,
+        b"#!/bin/sh\n# replacement-release\nexec \"$TEST_SLOP\" \"$@\"\n",
+        false,
+    );
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH");
+    let armed = t.root.join("arm-remove-release");
+    put(&armed, "1");
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\n\"{}\" \"$@\"\nrc=$?\nif [ \"$rc\" -eq 0 ] && [ \"$1\" = \"worktree\" ] && [ \"$2\" = \"add\" ] && [ -f \"{}\" ]; then\n  rm -f \"{}\"\n  rm -rf \"{}\"\n  ln -sfn \"releases/{}\" \"{}\"\nfi\nexit \"$rc\"\n",
+            path(&real_git),
+            path(&armed),
+            path(&armed),
+            path(&old_dir),
+            next_id,
+            path(&current_link),
+        ),
+    );
+
+    let failed = t.launch(&["--tool", "codex"]);
+    fs::remove_file(t.tools.join("git")).unwrap();
+    assert_eq!(failed["ok"], false, "{failed}");
+    let err = failed["error"].as_str().unwrap();
+    assert!(
+        err.contains("selected release was removed during launch")
+            && err.contains("no session started")
+            && err.contains("worktree remove --force")
+            && err.contains("branch -D"),
+        "{err}"
+    );
+    assert!(t.ws.is_dir(), "unused worktree exists on disk");
+    assert!(
+        !t.state.join("live").exists(),
+        "no terminal or session may start on a missing release"
+    );
+    let state_dir = t.home.join(".local/state/slop");
+    assert!(
+        !state_dir.join("launch-refs").exists()
+            || state_dir.join("launch-refs").read_dir().unwrap().count() == 0
+    );
+
+    // Failing controls before running the named cleanup: repeat launch refuses `workspace exists`
+    // and `workspace remove` refuses because the pinned release is missing.
+    let repeat_before = t.launch(&["--tool", "codex"]);
+    assert_eq!(repeat_before["ok"], false, "{repeat_before}");
+    assert!(
+        repeat_before["error"]
+            .as_str()
+            .unwrap()
+            .contains("workspace exists"),
+        "{repeat_before}"
+    );
+    t.error(
+        &t.home,
+        &["workspace", "remove", path(&t.ws)],
+        "pinned workspace binary digest mismatch",
+    );
+
+    // Run the exact cleanup command printed in the error, then repeat the original launch.
+    let cleanup = err
+        .split("clean up with: ")
+        .nth(1)
+        .unwrap()
+        .split(", then repeat the launch")
+        .next()
+        .unwrap();
+    let status = Command::new("sh")
+        .env_clear()
+        .envs(&t.env)
+        .args(["-c", cleanup])
+        .status()
+        .unwrap();
+    assert!(status.success(), "cleanup command failed: {cleanup}");
+    assert!(!t.ws.exists());
+
+    let recovered = t.launch(&["--tool", "codex"]);
+    assert_eq!(recovered["ok"], true, "{recovered}");
+    assert_eq!(read(t.config(&t.ws).join("state.json"))["release"], next_id);
+    t.ok(
+        &t.home,
+        &["workspace", "check", "--verify-only", path(&t.ws)],
+    );
+}

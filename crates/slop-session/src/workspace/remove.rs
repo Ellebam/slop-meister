@@ -383,8 +383,21 @@ pub(super) fn execute(
             return Err("workspace removal unconfirmed".into());
         }
         {
-            let index = pin::lock_index(&state_dir)?;
-            pin::removed(&index, path, dev, ino)?;
+            let retire = || -> Result<(), String> {
+                let index = pin::lock_index(&state_dir)?;
+                pin::removed(&index, path, dev, ino)
+            };
+            retire().map_err(|e| {
+                let q = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
+                let hint = if path == ws {
+                    format!("slop workspace forget {q}")
+                } else {
+                    format!("slop workspace remove {q}")
+                };
+                format!(
+                    "{e}; directory was removed, retire the remaining launch reference with: {hint}"
+                )
+            })?;
         }
     }
     if let Some(slot) = allocation {

@@ -129,13 +129,31 @@ impl Pin {
     }
 }
 
+fn cleanup_hint(ws: &Path) -> String {
+    let q_ws = crate::clients::quote(&crate::repository::sanitize(&ws.to_string_lossy()));
+    if let Some(parent) = ws.parent()
+        && parent.file_name() == Some(std::ffi::OsStr::new(".worktrees"))
+        && let (Some(repo), Some(name)) = (parent.parent(), ws.file_name().and_then(|v| v.to_str()))
+    {
+        let q_repo = crate::clients::quote(&crate::repository::sanitize(&repo.to_string_lossy()));
+        let q_name = crate::clients::quote(&crate::repository::sanitize(name));
+        return format!(
+            "git -C {q_repo} worktree remove --force {q_ws} && git -C {q_repo} branch -D {q_name}"
+        );
+    }
+    format!("rm -rf {q_ws}")
+}
+
 fn record_in<F>(root: &Path, ws: &Path, release: &Digest, check_release: F) -> Result<(), String>
 where
     F: FnOnce() -> Result<(), String>,
 {
     let _guard = lock_index(root)?;
     check_release().map_err(|_| {
-        "selected release was removed during launch; remove the unused workspace and repeat the launch".to_string()
+        format!(
+            "selected release was removed during launch; no session started and no launch reference was written; clean up with: {}, then repeat the launch",
+            cleanup_hint(ws)
+        )
     })?;
     publish(root, ws, release)
 }
@@ -485,8 +503,15 @@ fn record_refuses_when_selected_release_was_removed() {
     .unwrap_err();
     assert!(
         err.contains("selected release was removed during launch")
+            && err.contains("no session started")
+            && err.contains("rm -rf")
             && err.contains("repeat the launch"),
         "{err}"
+    );
+    let wt_ws = root.join("repo/.worktrees/slopmeister-test");
+    assert!(
+        cleanup_hint(&wt_ws).contains("worktree remove --force")
+            && cleanup_hint(&wt_ws).contains("branch -D")
     );
     assert!(!root.join("launch-refs").exists());
     assert!(!root.join("launch-index.json").exists());
