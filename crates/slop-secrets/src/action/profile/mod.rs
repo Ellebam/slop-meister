@@ -175,7 +175,7 @@ pub(crate) fn load_for(id: &origin::Identity, action: &str) -> Result<Value> {
 
 pub(crate) fn load_startup(action: &str) -> Result<(PathBuf, String, Value)> {
     enabled()?;
-    let ws = origin::check_startup()?;
+    let ws = origin::workspace()?;
     let state: Value = state::load(&state_file(&ws)?).map_err(|_| BAD)?;
     let tool = state["tool"]
         .as_str()

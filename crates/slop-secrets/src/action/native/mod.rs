@@ -138,7 +138,20 @@ fn pinned(args: &[String], ws: &Path, action: &str, tool: &str) -> Result<()> {
     }
     Ok(())
 }
-fn host_for(data: &Value, pid: i32, ws: &Path, tool: &str) -> Result<()> {
+fn parent_session(args: &[String], tool: &str) -> Result<Option<String>> {
+    if tool != "claude" {
+        return Ok(None);
+    }
+    let mut ids = options(args, "--session-id", "");
+    ids.extend(options(args, "--resume", ""));
+    match ids.as_slice() {
+        [] => Ok(None),
+        [id] => Ok(Some((*id).to_owned())),
+        _ => Err(DENIED),
+    }
+}
+
+fn host_for(data: &Value, pid: i32, ws: &Path, tool: &str) -> Result<Option<String>> {
     let binding = &data["native"];
     let (exe, args) = os::process(pid)?;
     if binding["workspace"] != ws.to_str().ok_or(DENIED)? {
@@ -153,7 +166,8 @@ fn host_for(data: &Value, pid: i32, ws: &Path, tool: &str) -> Result<()> {
     {
         return Err(DENIED);
     }
-    pinned(&args, ws, field(data, "action")?, tool)
+    pinned(&args, ws, field(data, "action")?, tool)?;
+    parent_session(&args, tool)
 }
 
 fn discover_error(id: &Value) -> Value {
@@ -179,14 +193,14 @@ fn call(
     }
     let args: Vec<String> = serde_json::from_value(input["args"].clone()).map_err(|_| INVALID)?;
     write::validate(action, &args)?;
-    let pre_id = origin::identity_wait(cancel)?;
+    let expected_session = host_for(data, pid, ws, tool)?;
+    let pre_id = origin::identity_wait_for(Some(tool), expected_session.as_deref(), cancel)?;
     if pre_id.workspace != ws {
         return Err(origin::WRONG_WORKSPACE);
     }
     if pre_id.tool != tool || profile::load_for(&pre_id, action)? != *data {
         return Err(DENIED);
     }
-    host_for(data, pid, &pre_id.workspace, &pre_id.tool)?;
     let mut shown = vec!["slop".into(), "action".into(), action.into()];
     shown.extend_from_slice(&args);
     let mut references = vec![("JIRA_PAT".into(), field(data, "pat_ref")?.into())];
@@ -201,20 +215,24 @@ fn call(
             files: &[],
             literals: &[],
         },
+        &pre_id,
         cancel,
     )?;
     let post_id = origin::identity()?;
     if post_id != pre_id || cancel() || profile::load_for(&post_id, action)? != *data {
         return Err(DENIED);
     }
-    host_for(data, pid, &post_id.workspace, &post_id.tool)?;
+    if host_for(data, pid, &post_id.workspace, &post_id.tool)? != expected_session {
+        return Err(DENIED);
+    }
     profile::execute(data, &args, cancel)
 }
 
 pub(crate) fn serve(action: &str) -> Result<u8> {
     let (ws, tool, data) = profile::load_startup(action)?;
     let pid = parent()?;
-    host_for(&data, pid, &ws, &tool)?;
+    let expected_session = host_for(&data, pid, &ws, &tool)?;
+    origin::check_startup_for(Some(&tool), expected_session.as_deref())?;
     let channel = os::Channel::bind(pid, tool == "codex")?;
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {

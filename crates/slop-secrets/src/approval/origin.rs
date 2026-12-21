@@ -53,7 +53,13 @@ pub(crate) fn workspace() -> Result<PathBuf> {
     raw.canonicalize().map_err(|_| NO_RECORD)
 }
 
-pub(crate) fn probe_at(home: &Path, ws: Option<&OsStr>, codex_thread: Option<&OsStr>) -> Probe {
+pub(crate) fn probe_at(
+    home: &Path,
+    ws: Option<&OsStr>,
+    codex_thread: Option<&OsStr>,
+    expected_tool: Option<&str>,
+    expected_session: Option<&str>,
+) -> Probe {
     let Some(ws) = ws
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -88,20 +94,24 @@ pub(crate) fn probe_at(home: &Path, ws: Option<&OsStr>, codex_thread: Option<&Os
     if id.version != 1
         || !validate::is_slug(&id.task, 64)
         || !matches!(id.tool.as_str(), "codex" | "claude" | "agy" | "opencode")
+        || expected_tool.is_some_and(|t| id.tool != t)
         || (id.tool != "opencode" && !validate::is_uuid_lower(&id.session_id))
         || id.session_id.is_empty()
+        || expected_session.is_some_and(|s| id.session_id != s)
         || (old && (id.manager_run.is_some() || id.terminal.is_some()))
         || (id.tool == "codex"
             && codex_thread.is_some_and(|s| s != OsStr::new(id.session_id.as_str())))
     {
         return Probe::Reject(INVALID);
     }
-    if id.state != "confirmed" {
-        return Probe::Wait(NOT_CONFIRMED);
+    match id.state.as_str() {
+        "confirmed" => Probe::Ready(id),
+        "pending" | "prepared" => Probe::Wait(NOT_CONFIRMED),
+        _ => Probe::Reject(INVALID),
     }
-    Probe::Ready(id)
 }
 
+#[cfg(test)]
 pub(crate) fn read_wait(
     home: &Path,
     ws: Option<&OsStr>,
@@ -110,12 +120,38 @@ pub(crate) fn read_wait(
     interval: Duration,
     cancel: impl Fn() -> bool,
 ) -> Result<Identity> {
+    read_wait_for(
+        home,
+        ws,
+        codex_thread,
+        (None, None),
+        (timeout, interval),
+        cancel,
+    )
+}
+
+pub(crate) fn read_wait_for(
+    home: &Path,
+    ws: Option<&OsStr>,
+    codex_thread: Option<&OsStr>,
+    expect: (Option<&str>, Option<&str>),
+    window: (Duration, Duration),
+    cancel: impl Fn() -> bool,
+) -> Result<Identity> {
+    let (expected_tool, expected_session) = expect;
+    let (timeout, interval) = window;
     let start = Instant::now();
+    let mut last: Option<&'static str> = None;
     loop {
         if cancel() {
             return Err("cancelled");
         }
-        match probe_at(home, ws, codex_thread) {
+        if let Some(err) = last
+            && start.elapsed() >= timeout
+        {
+            return Err(err);
+        }
+        match probe_at(home, ws, codex_thread, expected_tool, expected_session) {
             Probe::Ready(id) => return Ok(id),
             Probe::Reject(e) => return Err(e),
             Probe::Wait(e) => {
@@ -123,6 +159,7 @@ pub(crate) fn read_wait(
                 if left.is_zero() {
                     return Err(e);
                 }
+                last = Some(e);
                 std::thread::sleep(interval.min(left));
             }
         }
@@ -134,7 +171,7 @@ pub(crate) fn identity() -> Result<Identity> {
     let home = tier::home().map_err(|_| INVALID)?;
     let ws = env::var_os(WORKSPACE);
     let thread = env::var_os("CODEX_THREAD_ID");
-    match probe_at(&home, ws.as_deref(), thread.as_deref()) {
+    match probe_at(&home, ws.as_deref(), thread.as_deref(), None, None) {
         Probe::Ready(id) => Ok(id),
         Probe::Wait(e) | Probe::Reject(e) => Err(e),
     }
@@ -142,20 +179,45 @@ pub(crate) fn identity() -> Result<Identity> {
 
 /// Bounded wait used once before an action or approval when launch confirmation is still in flight.
 pub(crate) fn identity_wait(cancel: impl Fn() -> bool) -> Result<Identity> {
+    identity_wait_for(None, None, cancel)
+}
+
+pub(crate) fn identity_wait_for(
+    expected_tool: Option<&str>,
+    expected_session: Option<&str>,
+    cancel: impl Fn() -> bool,
+) -> Result<Identity> {
     let home = tier::home().map_err(|_| INVALID)?;
     let ws = env::var_os(WORKSPACE);
     let thread = env::var_os("CODEX_THREAD_ID");
-    read_wait(&home, ws.as_deref(), thread.as_deref(), WAIT, POLL, cancel)
+    read_wait_for(
+        &home,
+        ws.as_deref(),
+        thread.as_deref(),
+        (expected_tool, expected_session),
+        (WAIT, POLL),
+        cancel,
+    )
 }
 
 /// Startup check for native MCP servers: refuses missing workspace or any foreign/invalid record
-/// immediately while allowing an absent or not-yet-confirmed record for handshake only.
-pub(crate) fn check_startup() -> Result<PathBuf> {
+/// (including another client or session ID) immediately while allowing an absent or pending record
+/// for handshake only.
+pub(crate) fn check_startup_for(
+    expected_tool: Option<&str>,
+    expected_session: Option<&str>,
+) -> Result<PathBuf> {
     let home = tier::home().map_err(|_| INVALID)?;
     let ws_env = env::var_os(WORKSPACE);
     let thread = env::var_os("CODEX_THREAD_ID");
     let ws = workspace()?;
-    match probe_at(&home, ws_env.as_deref(), thread.as_deref()) {
+    match probe_at(
+        &home,
+        ws_env.as_deref(),
+        thread.as_deref(),
+        expected_tool,
+        expected_session,
+    ) {
         Probe::Ready(_) | Probe::Wait(_) => Ok(ws),
         Probe::Reject(e) => Err(e),
     }

@@ -498,6 +498,8 @@ print(json.dumps({"disc": disc, "init": init, "listed": listed, "call": call, "r
     let settings_s = settings_file.to_str().unwrap();
     let mcp_s = mcp_file.to_str().unwrap();
     let pinned_flags = [
+        "--session-id",
+        "00000000-0000-4000-8000-000000000001",
         "--settings",
         settings_s,
         "--mcp-config",
@@ -548,7 +550,46 @@ print(json.dumps({"disc": disc, "init": init, "listed": listed, "call": call, "r
         "{foreign}"
     );
 
-    // 3. Wrong input: mismatched parent flags (missing Claude pins) refused at startup.
+    // 3. Wrong inputs: foreign client tool, wrong Claude session ID, and unknown state refuse at startup.
+    for bad_record in [
+        serde_json::json!({
+            "version": 1,
+            "state": "confirmed",
+            "workspace": ws,
+            "task": "demo-write",
+            "tool": "codex",
+            "session_id": "00000000-0000-4000-8000-000000000001"
+        }),
+        serde_json::json!({
+            "version": 1,
+            "state": "confirmed",
+            "workspace": ws,
+            "task": "demo-write",
+            "tool": "claude",
+            "session_id": "00000000-0000-4000-8000-000000000099"
+        }),
+        serde_json::json!({
+            "version": 1,
+            "state": "revoked",
+            "workspace": ws,
+            "task": "demo-write",
+            "tool": "claude",
+            "session_id": "00000000-0000-4000-8000-000000000001"
+        }),
+    ] {
+        put(record_path.clone(), &bad_record.to_string(), 0o600);
+        let rejected = run_driver("foreign", &pinned_flags);
+        assert_eq!(rejected["rc"], 1, "{rejected}");
+        assert!(
+            rejected["stderr"]
+                .as_str()
+                .unwrap()
+                .contains("record invalid or for another session"),
+            "{rejected}"
+        );
+    }
+
+    // 4. Wrong input: mismatched parent flags (missing Claude pins) refused at startup.
     fs::remove_file(&record_path).unwrap();
     let bad = run_driver("bad_flags", &[]);
     assert_eq!(bad["rc"], 1, "{bad}");
@@ -617,8 +658,8 @@ print(json.dumps({"disc": disc, "init": init, "listed": listed, "call": call, "r
     writer.join().unwrap();
     let read_err = String::from_utf8_lossy(&read_out.stderr);
     assert!(
-        !read_err.contains("launcher identity"),
-        "read action should pass identity after delayed confirmation, got: {read_err}"
+        read_err.contains("ACTION_FAILED") || read_err.contains("unsafe or missing private file"),
+        "read action should pass identity and config checks to reach provider execution, got: {read_err}"
     );
 }
 

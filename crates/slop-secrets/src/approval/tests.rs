@@ -373,6 +373,75 @@ fn origin_refusals_name_failed_check_and_respect_bounds_and_cancel() {
         "{err}"
     );
     assert!(start.elapsed() < Duration::from_millis(100));
+
+    // 6. Unknown launch state is rejected immediately (never treated as pending).
+    let unknown_state = json!({
+        "version": 1,
+        "state": "revoked",
+        "workspace": ws,
+        "task": "demo-check",
+        "tool": "claude",
+        "session_id": "00000000-0000-4000-8000-000000000001"
+    });
+    write_launch_record(&home, "slop/launch", &ws, &unknown_state);
+    let start = Instant::now();
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || false,
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("record invalid or for another session"),
+        "{err}"
+    );
+    assert!(start.elapsed() < Duration::from_millis(100));
+
+    // 7. Mismatched client tool or Claude session ID is rejected immediately.
+    write_launch_record(&home, "slop/launch", &ws, &codex_ok);
+    for expect in [
+        (Some("claude"), None),
+        (Some("codex"), Some("00000000-0000-4000-8000-000000000099")),
+    ] {
+        let start = Instant::now();
+        let err = origin::read_wait_for(
+            &home,
+            Some(ws.as_os_str()),
+            None,
+            expect,
+            (Duration::from_secs(5), Duration::from_millis(20)),
+            || false,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("record invalid or for another session"),
+            "{err}"
+        );
+        assert!(start.elapsed() < Duration::from_millis(100));
+    }
+
+    // 8. Confirmation arriving after the wait deadline is not accepted.
+    let home_bg = home.clone();
+    let ws_bg = ws.clone();
+    write_launch_record(&home, "slop/launch", &ws, &pending);
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(70));
+        write_launch_record(&home_bg, "slop/launch", &ws_bg, &codex_ok);
+    });
+    let err = origin::read_wait(
+        &home,
+        Some(ws.as_os_str()),
+        None,
+        Duration::from_millis(40),
+        Duration::from_millis(60),
+        || false,
+    )
+    .unwrap_err();
+    writer.join().unwrap();
+    assert!(err.contains("record not confirmed"), "{err}");
 }
 
 #[test]
@@ -392,13 +461,13 @@ fn origin_accepts_confirmed_directory_session_and_symlinked_env() {
     });
     write_launch_record(&home, "slop/launch", &ws, &record);
     assert_eq!(
-        origin::probe_at(&home, Some(ws.as_os_str()), None),
+        origin::probe_at(&home, Some(ws.as_os_str()), None, None, None),
         origin::Probe::Ready(serde_json::from_value(record.clone()).unwrap())
     );
     let link = home.join("dir-link");
     symlink(&ws, &link).unwrap();
     assert_eq!(
-        origin::probe_at(&home, Some(link.as_os_str()), None),
+        origin::probe_at(&home, Some(link.as_os_str()), None, None, None),
         origin::Probe::Ready(serde_json::from_value(record).unwrap())
     );
 }
