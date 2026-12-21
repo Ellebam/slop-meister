@@ -130,3 +130,39 @@ fn cross_tool_arguments_are_refused_by_pinning() {
     assert_eq!(pinned(&codex_args, ws, "jira-write", "claude"), Err(DENIED));
     assert_eq!(pinned(&claude_args, ws, "jira-write", "codex"), Err(DENIED));
 }
+
+#[test]
+fn process_lookup_handles_large_environment_beyond_64kib() {
+    struct KillOnDrop(std::process::Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", "printf ready; read dummy"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let pad = "x".repeat(4096);
+    for i in 0..24 {
+        cmd.env(format!("SLOP_LARGE_ENV_{i}"), &pad);
+    }
+    let mut child = KillOnDrop(cmd.spawn().unwrap());
+    let mut ready = [0u8; 5];
+    child
+        .0
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut ready)
+        .unwrap();
+    assert_eq!(&ready, b"ready");
+    let (bin, argv) = os::process(child.0.id() as i32).unwrap();
+    assert_eq!(
+        bin.canonicalize().unwrap(),
+        Path::new("/bin/sh").canonicalize().unwrap()
+    );
+    assert_eq!(argv, vec!["/bin/sh", "-c", "printf ready; read dummy"]);
+}
