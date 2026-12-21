@@ -1096,11 +1096,11 @@ fn repin_busy_guard_upgrade_trust_and_opencode_tier_edge_cases() {
         &oc_bin,
         r#"#!/bin/sh
 if [ "$1" = "session" ] && [ "$2" = "list" ]; then
-    printf '[{"id":"ses_1","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
+    printf '[{"id":"00000000-0000-4000-8000-000000000002","directory":"%s","created":9999999999999}]\n' "$TEST_WS"
     exit 0
 fi
-if [ "$1" = "export" ] && [ "$2" = "ses_1" ]; then
-    printf '{"info":{"id":"ses_1","directory":"%s"},"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"Mode: freeform\\n\\nCheck it."}]},{"info":{"role":"assistant","providerID":"p","modelID":"m"}}]}\n' "$TEST_WS"
+if [ "$1" = "export" ] && [ "$2" = "00000000-0000-4000-8000-000000000002" ]; then
+    printf '{"info":{"id":"00000000-0000-4000-8000-000000000002","directory":"%s"},"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"Mode: freeform\\n\\nCheck it."}]},{"info":{"role":"assistant","providerID":"p","modelID":"m"}}]}\n' "$TEST_WS"
     exit 0
 fi
 exit 0
