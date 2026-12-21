@@ -245,7 +245,7 @@ fn recover_pending_delivery(ws: &Path, saved: &Value, r: &mut Value) -> Result<(
     let handle = std::env::var("ORCA_TERMINAL_HANDLE").map_err(|_| "unverified occupant")?;
     let worker = crate::workspace::calling(ws, &handle).map_err(|_| "unverified occupant")?;
     let identity = crate::meter::identity::Identity::read(ws).map_err(|_| "unverified occupant")?;
-    if !matches!(identity.tool.as_str(), "agy" | "opencode") || saved["tool"] != identity.tool {
+    if identity.tool != "agy" || saved["tool"] != "agy" {
         return Err("unverified occupant".into());
     }
     let kickoff = Path::new(r["kickoff"].as_str().ok_or("unverified occupant")?);

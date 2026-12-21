@@ -447,15 +447,24 @@ mod tests {
             records
         );
 
-        // Chained link (checkout -> mid -> real) must be refused.
+        // Chained links (including trailing slash, dot, and parent-dir variants) must be refused.
         let mid = root.join("mid");
         symlink(&real, &mid).unwrap();
-        std::fs::remove_file(home.join(".slopmeister/checkout")).unwrap();
-        symlink(&mid, home.join(".slopmeister/checkout")).unwrap();
-        assert_eq!(
-            super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
-            "unsafe launcher storage"
-        );
+        for chained in [
+            mid.clone(),
+            std::path::PathBuf::from(format!("{}/", mid.display())),
+            mid.join("."),
+            mid.join("../real-checkout"),
+        ] {
+            std::fs::remove_file(home.join(".slopmeister/checkout")).unwrap();
+            symlink(&chained, home.join(".slopmeister/checkout")).unwrap();
+            assert_eq!(
+                super::terminal::resolved_records_in(&home, default_dir.clone()).unwrap_err(),
+                "unsafe launcher storage",
+                "chained target accepted: {}",
+                chained.display()
+            );
+        }
         std::fs::remove_file(home.join(".slopmeister/checkout")).unwrap();
         symlink(&real, home.join(".slopmeister/checkout")).unwrap();
 

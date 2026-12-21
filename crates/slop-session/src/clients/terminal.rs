@@ -38,8 +38,19 @@ pub(super) fn resolved_records_in(home: &Path, dir: PathBuf) -> Result<PathBuf, 
                         .read_link()
                         .map_err(|_| "unsafe launcher storage")?,
                 );
-                if target.ancestors().any(Path::is_symlink) {
-                    return Err("unsafe launcher storage".into());
+                // Check each component without trailing slashes or `.`, which make lstat follow links.
+                let mut walk = PathBuf::new();
+                for part in target.components() {
+                    match part {
+                        std::path::Component::CurDir => continue,
+                        std::path::Component::ParentDir => walk.push(part),
+                        _ => {
+                            walk.push(part);
+                            if walk.is_symlink() {
+                                return Err("unsafe launcher storage".into());
+                            }
+                        }
+                    }
                 }
                 target
                     .canonicalize()
