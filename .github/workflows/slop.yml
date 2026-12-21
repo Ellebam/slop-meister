@@ -138,7 +138,7 @@ jobs:
           npm_dir=$(dirname "$(command -v npm)")
           env -u TMPDIR PATH="/usr/bin:/bin" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop-transcripts -p slop-spine -p slop-session -p slop-serve -p slop-setup
           env -u TMPDIR PATH="/usr/bin:/bin" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop --test session --test session_remote
-          env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop --test host_conditions
+          env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop --test host_conditions -- short_path_finds_cargo_in_user_bin shared_umask_0002_repairs_keeper_config stray_file_in_worktrees_does_not_break_slot_scan plot_without_gate_refuses_shipping_and_allows_non_shipping launch_failure_never_reports_bare_cannot_run_command review_evidence_keeps_code_braces_urls_and_commit_hashes
           env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" RUSTC="$rustc" RUSTDOC="$rustdoc" "$cargo" test --locked -p slop --test session_launch -- local_cargo_readiness_and_gate_work_without_cargo_on_path gate_isolates_node gate_prepares_slot_and_workspace_dependencies
       - run: |
           cargo build --locked --release --target "$TARGET" -p slop
