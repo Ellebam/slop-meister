@@ -126,6 +126,13 @@ impl Details {
         if sub {
             self.role = Some("subagent")
         }
+        // Claude can change folder before its first answer. The first row keeps the start folder.
+        if self.cwd.is_none() {
+            self.cwd = row["cwd"]
+                .as_str()
+                .filter(|s| s.len() <= 4096)
+                .map(PathBuf::from)
+        }
         match tag {
             "session_meta" if !self.header => {
                 self.header = true;
@@ -164,12 +171,6 @@ impl Details {
                 }
                 if self.session.is_none() {
                     self.session = label(&row["sessionId"])
-                }
-                if self.cwd.is_none() {
-                    self.cwd = row["cwd"]
-                        .as_str()
-                        .filter(|s| s.len() <= 4096)
-                        .map(PathBuf::from)
                 }
                 if row["entrypoint"] == "sdk-cli" && self.role.is_none() {
                     self.role = Some("exec")
