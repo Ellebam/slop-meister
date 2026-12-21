@@ -7,12 +7,13 @@ use std::path::Path;
 #[test]
 fn action_config_binds_each_client_and_readonly_mode() {
     use std::fs;
-    let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join(".config/slopmeister/access/sample");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let dir = home.join(".config/slopmeister/access/sample");
     fs::create_dir_all(&dir).unwrap();
     let profile = json!({"plot":"sample","action":"jira-read","vault_id":"a".repeat(26),"vault_name":"sample","account_id":"b".repeat(26),"token_file":"/unused","origin":"https://example.invalid","expected_user":"sample","pat_ref":"op://sample/item/field"});
     state::save(&dir.join("jira-read.json"), &profile).unwrap();
-    let ws = home.path().join("worker");
+    let ws = home.join("worker");
     let session =
         json!({"plot":"sample","service_actions":["jira-read","jira-write"],"worktree":ws});
     let mut files = Files::new();
@@ -22,7 +23,7 @@ fn action_config_binds_each_client_and_readonly_mode() {
         &mut config,
         &session,
         Path::new("/pinned/slop"),
-        home.path(),
+        &home,
         slop_policy::rules::SOURCE,
     )
     .unwrap();

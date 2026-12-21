@@ -20,7 +20,7 @@ For a quick check run `cargo test --locked -p slop --test session`. Use the [Rus
 
 Before publication, run the [six first replies](testing-sessions.md#six-first-replies-before-release) from the Mac through the local release command. CI uses offline fixtures for agent startup.
 
-The [check workflow](../.github/workflows/check.yml) runs lint, quality and host jobs. CI uses synthetic patterns. Run the real private scan before committing. The [candidate workflow](../.github/workflows/slop.yml) reports the required tests result after the workspace suite, including the follow-up suite on a hotfix. It also checks the merge tree, licenses, advisories, static build, setup, attestation and installer refusals. See [environment boundaries](testing-environments.md).
+The [check workflow](../.github/workflows/check.yml) runs lint, quality and host jobs. CI uses synthetic patterns. Run the real private scan before committing. The [candidate workflow](../.github/workflows/slop.yml) reports the required tests result after the Linux and macOS workspace suites, including the follow-up suite on a hotfix and the unset `TMPDIR` and short `PATH` check on macOS. It also checks the merge tree, licenses, advisories, static build, setup, attestation and installer refusals. See [environment boundaries](testing-environments.md).
 
 ## The diff check and readable handoff
 

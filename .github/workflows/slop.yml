@@ -136,6 +136,17 @@ jobs:
       TARGET: aarch64-apple-darwin
     steps:
       - *checkout
+      - *node
+      - name: Test the workspace
+        run: *tests
+      - name: Test with TMPDIR unset and short PATH
+        run: |
+          cargo=$(command -v cargo)
+          node_dir=$(dirname "$(command -v node)")
+          npm_dir=$(dirname "$(command -v npm)")
+          env -u TMPDIR PATH="/usr/bin:/bin" "$cargo" test --locked -p slop-transcripts -p slop-spine -p slop-session -p slop-serve -p slop-setup
+          env -u TMPDIR PATH="/usr/bin:/bin" "$cargo" test --locked -p slop --test session --test session_remote
+          env -u TMPDIR PATH="/usr/bin:/bin:$node_dir:$npm_dir" "$cargo" test --locked -p slop --test session_launch gates::
       - run: |
           cargo build --locked --release --target "$TARGET" -p slop
           cp "target/$TARGET/release/slop" "slop-$TARGET"
@@ -245,9 +256,9 @@ jobs:
       - name: Check setup and three independent safety mutations
         run: *setup
 
-  # Normal builds run the workspace suite. Hotfixes finish it in followup.
+  # Normal builds run the workspace suite on Linux and macOS. Hotfixes finish Linux in followup.
   tests:
-    needs: [build, followup]
+    needs: [build, followup, mac]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -255,12 +266,19 @@ jobs:
           BUILD: ${{ needs.build.result }}
           HOTFIX: ${{ needs.build.outputs.hotfix }}
           FOLLOWUP: ${{ needs.followup.result }}
+          MAC: ${{ needs.mac.result }}
+          MAC_REQUIRED: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           test "$BUILD" = success
           if [[ "$HOTFIX" == success ]]; then
             test "$FOLLOWUP" = success
           else
             test "$HOTFIX" = skipped
+          fi
+          if [[ "$MAC_REQUIRED" == true ]]; then
+            test "$MAC" = success
+          else
+            test "$MAC" = skipped
           fi
 
   install:

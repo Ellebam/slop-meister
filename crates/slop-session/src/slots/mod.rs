@@ -715,7 +715,7 @@ fn slot_port_excludes_loopback_on_both_families() {
 #[test]
 fn allocation_is_sorted_and_duplicate_writes_preserve_it() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(FILE);
+    let file = dir.path().canonicalize().unwrap().join(FILE);
     let env = BTreeMap::from([
         ("SLOT".into(), "2".into()),
         ("SLOT_TARGET".into(), "demo".into()),
