@@ -179,7 +179,7 @@ printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","
         for (tool, reply) in [
             (
                 "claude",
-                claude("claude-opus-5-5", json!({"passed":true,"score":8})),
+                claude("claude-opus-5-6", json!({"passed":true,"score":8})),
             ),
             (
                 "codex",
@@ -410,6 +410,9 @@ fn guided_reviewer_permission_modes() {
         w.slop(PLAN);
         let args = fs::read_to_string(w.home.join("args")).unwrap();
         assert!(args.contains(expected) && !args.contains("--permission-mode auto"));
+        if tool == "codex" {
+            assert!(!args.contains("--skip-git-repo-check"), "{args}");
+        }
         if tool == "claude" {
             assert_eq!(args.contains("--restricted"), !full);
             assert_eq!(args.contains("--tools Bash,Read,Grep,Glob"), full);
