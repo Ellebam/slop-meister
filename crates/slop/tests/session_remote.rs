@@ -195,6 +195,19 @@ exec "$EXE" remote-stdio
     assert!(!home.join("absent-repository").exists());
     assert!(!home.join(".slop/sessions/slopmeister-early").exists());
 
+    write_file(
+        &home.join("orca"),
+        r#"#!/bin/sh
+case "$1 $2" in
+    "bot list") echo '{"ok":true,"result":{"bots":[{"name":"sample","id":"sample-id"}]}}' ;;
+    "bot chats") echo '{"ok":true,"result":{"bot":"sample","chats":[{"self":true}]}}' ;;
+    "repo list") echo '{"ok":true,"result":{"repos":[]}}' ;;
+    "terminal list") echo '{"ok":true,"result":{"truncated":false,"terminals":[]}}' ;;
+    *) exit 1 ;;
+esac
+"#,
+        0o700,
+    );
     let overlay = local.join("overlay/plots/slopmeister/plot.toml");
     write_file(
         &overlay,
@@ -226,17 +239,6 @@ exec "$EXE" remote-stdio
         r#"{"agent_hosts":{"hosts":{"sample":{}}},"bots":{"hosts":{"control":{}}}}"#,
         0o600,
     );
-    write_file(
-        &home.join("orca"),
-        r#"#!/bin/sh
-case "$1 $2" in
-    "bot list") echo '{"ok":true,"result":{"bots":[{"name":"sample","id":"sample-id"}]}}' ;;
-    "bot chats") echo '{"ok":true,"result":{"bot":"sample","chats":[{"self":true}]}}' ;;
-    *) exit 1 ;;
-esac
-"#,
-        0o700,
-    );
     missing[2] = "slopmeister-managed";
     missing.extend(["--managed-by", "bot:sample"]);
     let (code, managed) = run(&sender, &missing);
@@ -253,10 +255,45 @@ esac
     }
     fs::remove_file(overlay).unwrap();
 
-    // A failure after the first write stays uncertain, even though the server knows the reason.
+    // Unreachable Orca refuses before creating the remote workspace.
     write_file(
         &home.join("orca"),
         "#!/bin/sh\necho called >> \"$HOME/orca-calls\"\nexit 1\n",
+        0o700,
+    );
+    let pre_orca = &[
+        "launch",
+        "slopmeister",
+        "slopmeister-no-orca",
+        "--directory",
+        "--tool",
+        "codex",
+    ];
+    let (code, refused) = run(&sender, pre_orca);
+    assert_eq!(code, 1, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("remote launch refused:")),
+        "{refused}"
+    );
+    assert!(!home.join(".slop/sessions/slopmeister-no-orca").exists());
+    assert!(home.join("orca-calls").exists(), "{refused}");
+
+    write_file(&home.join("lsof"), "#!/bin/sh\nexit 0\n", 0o700);
+    // A failure after workspace creation keeps uncertain_mutation, names what exists, and builds the remote retry locally.
+    write_file(
+        &home.join("orca"),
+        r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/orca-late-calls"
+case "$1 $2" in
+    "repo list") echo '{"ok":true,"result":{"repos":[]}}' ;;
+    "repo add") echo '{"ok":true,"result":{}}' ;;
+    "terminal list") echo '{"ok":true,"result":{"truncated":false,"terminals":[]}}' ;;
+    "terminal create") echo '{"ok":false,"error":{"code":"execution_failed"}}'; exit 1 ;;
+    *) echo '{"ok":true,"result":{}}' ;;
+esac
+"#,
         0o700,
     );
     let late = &[
@@ -266,12 +303,26 @@ esac
         "--directory",
         "--tool",
         "codex",
+        "--set",
+        "security=normal",
     ];
     let (code, uncertain) = run(&sender, late);
     assert_eq!(code, 1, "{uncertain}");
-    assert_eq!(uncertain["error"], "uncertain_mutation", "{uncertain}");
+    let msg = uncertain["error"].as_str().unwrap();
+    for expected in [
+        "uncertain_mutation: orca terminal create failed (execution_failed)",
+        "exists:",
+        "slopmeister-late",
+        "state.json",
+        "pending.json",
+        "no terminal observed in Orca",
+        "retry: slop launch slopmeister slopmeister-late --directory --redispatch --tool codex --host sample < <kickoff-file>",
+    ] {
+        assert!(msg.contains(expected), "missing {expected:?} in {msg}");
+    }
+    assert!(!msg.contains("--set"), "pinned flag leaked: {msg}");
     assert!(home.join(".slop/sessions/slopmeister-late").is_dir());
-    assert!(home.join("orca-calls").exists(), "{uncertain}");
+    assert!(home.join("orca-late-calls").exists(), "{uncertain}");
 }
 
 #[test]

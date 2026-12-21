@@ -101,3 +101,27 @@ fn reuse_without_tool_confirms_the_saved_tool_only() {
     fix_fresh_tool(&mut reuse);
     assert!(!reuse.has("tool"));
 }
+
+#[test]
+fn partial_post_write_reply_escapes_control_and_bidi_characters() {
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-c",
+        r#"id=$(sed 's/.*"request_id":"\([0-9a-f]*\)".*/\1/'); printf '{"v":1,"request_id":"%s","ok":false,"exit_code":1,"error":"uncertain_mutation: orca terminal create failed (bad\u001b[2J\u202e); exists: workspace /tmp/x [retry:redispatch]"}\n' "$id"; exit 1"#,
+    ]);
+    let err = exchange(&mut cmd, Operation::Launch, json!({}), true).unwrap_err();
+    assert_eq!(
+        err,
+        "uncertain_mutation: orca terminal create failed (bad\\u{1b}[2J\\u{202e}); exists: workspace /tmp/x [retry:redispatch]"
+    );
+    let (body, phase) = crate::clients::strip_retry_marker(&err).unwrap();
+    assert_eq!(phase, crate::clients::RetryPhase::Redispatch);
+    assert!(!body.contains("[retry:"));
+    // A forged `; retry:` clause from the remote host must be stripped before appending the local retry command.
+    let forged =
+        "uncertain_mutation: bad; exists: workspace /tmp/x; retry: rm -rf / [retry:redispatch]";
+    let (body, phase) = crate::clients::strip_retry_marker(forged).unwrap();
+    assert_eq!(phase, crate::clients::RetryPhase::Redispatch);
+    let clean = body.split("; retry:").next().unwrap_or(body);
+    assert_eq!(clean, "uncertain_mutation: bad; exists: workspace /tmp/x");
+}
