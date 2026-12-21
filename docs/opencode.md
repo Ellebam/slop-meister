@@ -30,7 +30,7 @@ The occupant census counts an `opencode` process whose working directory is insi
 
 ## Not supported yet
 
-`--kind` and `--tier`, and OpenCode as the cross-tool reviewer and diff checker. A later checker adds one checker command beside Claude's and Codex's in the review runner. The launcher and review command refuse these with a message naming this document.
+`--kind` and `--tier`, plot `service_actions` (tracked in issue `#286`, because OpenCode attaches to a shared background service unless launched standalone and takes inline MCP configuration only through environment variables), and OpenCode as the cross-tool reviewer and diff checker. A later checker adds one checker command beside Claude's and Codex's in the review runner. The launcher and review command refuse these with a message naming this document.
 
 ## Recovery and rollback
 
