@@ -4,7 +4,7 @@
 
 ## Scheduled history
 
-The `slop-cellar` job runs `slop cellar sweep --kind scheduled`. It snapshots notes and updates the recovery bundle. Check the installed service with `slop node units --check`. The [job definition](../crates/slop-cellar/src/api.rs) owns the schedule. Keep the lock, external repository and backups out of the synced folder.
+The `slop-cellar` job runs `slop cellar sweep --kind scheduled`. It snapshots notes and updates the recovery bundle. Check the installed service with `slop node units --check`. The [job definition](../crates/slop-cellar/src/api.rs) owns the schedule. Keep the lock and external repository out of synced folders and the bundle out of the vault.
 
 ## When the job stops
 

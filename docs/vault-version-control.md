@@ -61,11 +61,11 @@ It returns untouched while any `~/.vault-git/obsidian.git` directory exists. A c
 
 ## Test the Rust cellar
 
-The Rust command defaults to `~/.slop/cellar` with history in `~/.local/share/slop/cellar.git`. Select notes with `SLOP_CELLAR`. Set `paths.cellar`, `paths.cellar_git` and `paths.bundle` in `~/.config/slop/config.toml` for permanent paths. To share the legacy lock, use the same external Git directory. If group or others can write there, run `chmod go-w` on that directory first.
+The Rust command defaults to `~/.slop/cellar` with history in `~/.local/share/slop/cellar.git`. Select notes with `SLOP_CELLAR`. Set `paths.cellar`, `paths.cellar_git` and `paths.bundle` in `~/.config/slop/config.toml` for permanent paths. Point `paths.bundle` to a folder that syncs to another machine and give each host its own file name, because every host has its own history. `slop doctor` reports a missing setting. Drive mode on macOS uses the synced `Backups` folder without it. To share the legacy lock, use the same external Git directory. If group or others can write there, run `chmod go-w` on that directory first.
 
 Git sync needs an explicit private `origin` and common history. Conflicts stop sync. Set `cellar.sync` to `"none"` for local work or `"drive"` for mirrored files. Give each host a unique `cellar.alias`.
 
-On Linux set `cellar.drive.remote` to the rclone folder and `paths.documents` to the documents mirror. Before initialization run `slop cellar drive-sync --resync` into an empty folder. Preserve any previous copy for [recovery](drive-access.md). Later run `slop cellar drive-sync` without flags. Keep Linux bundles outside the mirror.
+On Linux set `cellar.drive.remote` to the rclone folder and `paths.documents` to the documents mirror. Before initialization run `slop cellar drive-sync --resync` into an empty folder. Preserve any previous copy for [recovery](drive-access.md). Later run `slop cellar drive-sync` without flags. Keep the Git directory outside the mirror.
 
 Run `slop cellar init` with a Git identity. Check `slop cellar status --porcelain -- note.md` before editing, then run `slop cellar commit "Update note" -- note.md`. Retry exit 75 later. Use `slop cellar adopt -- note.md` for a matching Drive copy.
 

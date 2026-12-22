@@ -16,8 +16,11 @@ pub const CHECKS: &[Check] = &[Check {
         if !r.dir.is_dir() {
             return Status::Disabled;
         }
-        if crate::bundle::path(&r)
-            .ok()
+        let copy = match crate::bundle::outside(&r) {
+            Ok(None) => return Status::Problem("no copy outside this disk, set paths.bundle"),
+            other => other.ok().flatten(),
+        };
+        if copy
             .and_then(|p| p.symlink_metadata().ok())
             .filter(|m| m.is_file())
             .and_then(|m| m.modified().ok())
