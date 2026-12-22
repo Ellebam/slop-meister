@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::LazyLock,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 static SERVICE_TOKEN: LazyLock<regex::Regex> =
@@ -64,7 +64,6 @@ const ALLOWED_READ_ERRORS: &[&str] = &[
     "IDENTITY_MISMATCH",
     "NATIVE_APPROVAL_REQUIRED",
     "NETWORK_OR_TLS_FAILED",
-    "OUTPUT_FILE_UNSAFE",
     "RELATED_LIMIT",
     "RESPONSE_INVALID",
     "RESPONSE_TOO_LARGE",
@@ -254,10 +253,8 @@ fn execute_with_op(
     let exe = env::current_exe().map_err(|_| BAD)?;
     let (mut socket, input) =
         UnixStream::pair().map_err(|_| "ACTION_FAILED: provider socket unavailable")?;
-    // The provider starts later than this deadline, so it gets the time that is left.
-    let left = deadline.saturating_duration_since(Instant::now());
     let payload = serde_json::to_vec(
-        &json!({"config":data,"args":args,"files":files,"left_ms":left.as_millis() as u64}),
+        &json!({"config":data,"args":args,"files":files,"ends_ms":ends_ms(deadline)}),
     )
     .map_err(|_| BAD)?;
     if payload.len() > tier::LIMIT as usize || cancel() {
@@ -387,6 +384,22 @@ fn execute_with_op(
     }
 }
 
+fn unix_ms() -> u64 {
+    SystemTime::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |time| time.as_millis() as u64)
+}
+
+// 1Password can start the provider late, so both sides need the same end and not the same length.
+fn ends_ms(deadline: Instant) -> u64 {
+    let left = deadline.saturating_duration_since(Instant::now());
+    unix_ms() + left.as_millis() as u64
+}
+
+fn time_left(ends_ms: u64) -> Duration {
+    Duration::from_millis(ends_ms.saturating_sub(unix_ms())).min(WINDOW)
+}
+
 struct Envelope {
     caller: String,
     data: Value,
@@ -487,9 +500,9 @@ fn serve_envelope() -> Result<Envelope> {
         .map_err(|_| "CONFIG_INVALID: provider payload invalid")?;
     let files: Option<PathBuf> = serde_json::from_value(payload["files"].clone())
         .map_err(|_| "CONFIG_INVALID: provider payload invalid")?;
-    let left = payload["left_ms"]
+    let left = payload["ends_ms"]
         .as_u64()
-        .map(|ms| Duration::from_millis(ms).min(WINDOW))
+        .map(time_left)
         .ok_or("CONFIG_INVALID: provider payload invalid")?;
     let mut cert = vec![];
     stream
@@ -717,6 +730,16 @@ esac
         execute_with_op(&op_bin, &write_data, &write_args, None, &|| false).unwrap_err(),
         "ACTION_FAILED"
     );
+}
+
+#[test]
+fn late_provider_ends_with_its_supervisor() {
+    let ends = ends_ms(Instant::now() + Duration::from_secs(100));
+    std::thread::sleep(Duration::from_millis(200));
+    let left = time_left(ends);
+    assert!(left <= Duration::from_millis(99_850) && left > Duration::from_secs(60));
+    assert_eq!(time_left(0), Duration::ZERO);
+    assert_eq!(time_left(u64::MAX), WINDOW);
 }
 
 #[test]

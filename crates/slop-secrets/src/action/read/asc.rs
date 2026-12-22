@@ -89,18 +89,15 @@ pub(crate) fn save_screenshots(
             let url = shot["url"].as_str().unwrap_or_default();
             let mut entry =
                 json!({"width": shot["width"], "height": shot["height"], "saved": false});
-            match download(url, &mut left, &mut get) {
-                Ok((bytes, kind)) => {
-                    let path = dir.join(format!("feedback-{n:02}-{i}.{kind}"));
-                    OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .mode(0o600)
-                        .open(&path)
-                        .and_then(|mut file| file.write_all(&bytes))
-                        .map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+            let saved = download(url, &mut left, &mut get).and_then(|(bytes, kind)| {
+                let path = dir.join(format!("feedback-{n:02}-{i}.{kind}"));
+                write_private(&path, &bytes).map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+                Ok(path)
+            });
+            match saved {
+                Ok(path) => {
                     entry["saved"] = true.into();
-                    entry["path"] = path.to_str().ok_or("OUTPUT_FILE_UNSAFE")?.into();
+                    entry["path"] = path.to_string_lossy().into();
                 }
                 Err(reason) => {
                     if reason == "HOST_NOT_ALLOWED" {
@@ -113,6 +110,18 @@ pub(crate) fn save_screenshots(
         }
     }
     Ok(())
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    // Leave no half image behind.
+    file.write_all(bytes).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 fn download(

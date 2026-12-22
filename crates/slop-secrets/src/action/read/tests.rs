@@ -547,7 +547,10 @@ fn asc_screenshots_are_saved_or_name_their_reason() {
         (format!("{HOST}/a\\"), "URL_NOT_ALLOWED"),
         (format!("{HOST}/{}", "a".repeat(4097)), "URL_NOT_ALLOWED"),
         (String::new(), "URL_NOT_ALLOWED"),
+        (ok("one.png"), "OUTPUT_FILE_UNSAFE"),
     ];
+    // The last image meets a file that is already there.
+    std::fs::write(dir.path().join("feedback-02-20.png"), "foreign").unwrap();
     let shots = cases
         .iter()
         .map(|(url, _)| json!({"url":url,"width":1,"height":2}))
@@ -571,7 +574,7 @@ fn asc_screenshots_are_saved_or_name_their_reason() {
         }
     })
     .unwrap();
-    assert_eq!(asked, 6);
+    assert_eq!(asked, 7);
     let shots = &doc["data"][1]["attributes"]["screenshots"];
     for (i, (url, reason)) in cases.iter().enumerate() {
         let shot = &shots[i];
@@ -594,7 +597,9 @@ fn asc_screenshots_are_saved_or_name_their_reason() {
         assert_eq!(std::fs::read(&path).unwrap(), content);
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
-    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+    let foreign = std::fs::read(dir.path().join("feedback-02-20.png")).unwrap();
+    assert_eq!(foreign, b"foreign");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 3);
 }
 
 #[test]

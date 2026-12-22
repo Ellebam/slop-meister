@@ -60,10 +60,11 @@ Each entry in `attributes.screenshots` holds `width`, `height` and `saved`. A sa
 | `HTTP_<code>` | The server answered with this status instead of 200, for example a redirect |
 | `NOT_AN_IMAGE` | The content is neither PNG nor JPEG |
 | `RESPONSE_TOO_LARGE` | The image is over 8 MiB |
-| `READ_LIMIT` | The 64 MiB of this read are used up |
+| `READ_LIMIT` | The 64 MiB of this read are used up, or the image is larger than what is left |
 | `SEARCH_LIMIT` | The 100 requests of this read are used up |
 | `ACTION_TIMEOUT` | The image took more than 25 seconds, or the read has less than 60 seconds left |
 | `NETWORK_OR_TLS_FAILED` | The connection failed |
+| `OUTPUT_FILE_UNSAFE` | The image could not be written to disk |
 
 ## Limits
 
