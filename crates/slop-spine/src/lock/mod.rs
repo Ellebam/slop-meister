@@ -72,7 +72,7 @@ pub fn replace(dir: &Path, settings: &Resolved) -> Result<String> {
     tmp.persist(&target).map_err(|e| e.to_string())?;
     Ok(digest(bytes))
 }
-fn guard(path: &Path) -> Result<Lock> {
+pub fn guard(path: &Path) -> Result<Lock> {
     Lock::acquire(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::WouldBlock => {
             "a review, gate or delivery of this session is still running, repeat this command when it has ended".into()

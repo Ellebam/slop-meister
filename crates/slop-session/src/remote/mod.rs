@@ -307,21 +307,7 @@ fn exchange(
                 } else {
                     "remote launch refused: "
                 },
-                reason
-                    .strip_prefix(REFUSED)
-                    .unwrap_or(reason)
-                    .chars()
-                    .map(|c| match c {
-                        // Control characters drive the terminal, and these format characters reorder or hide text.
-                        '\u{61c}'
-                        | '\u{200b}'..='\u{200f}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2060}'..='\u{2069}'
-                        | '\u{feff}' => c.escape_debug().to_string(),
-                        _ if c.is_control() => c.escape_debug().to_string(),
-                        _ => c.to_string(),
-                    })
-                    .collect::<String>()
+                crate::repository::sanitize(reason.strip_prefix(REFUSED).unwrap_or(reason))
             ))
         }
         (
@@ -399,7 +385,6 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
                 phase,
                 Some(&host),
                 remote_binary.as_ref().map(|paths| paths[0].as_str()),
-                clean.contains("issue.json"),
             );
             return (1, format!("{clean}; retry: {retry}"));
         }
@@ -433,7 +418,6 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
                     crate::clients::RetryPhase::Confirm,
                     Some(&host),
                     remote_binary.as_ref().map(|paths| paths[0].as_str()),
-                    false,
                 );
                 (
                     1,

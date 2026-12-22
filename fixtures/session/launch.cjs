@@ -15,6 +15,12 @@ switch (key) {
   case 'bot list': result = {bots:[{name:'sample',id:'sample-id'}]}; break
   case 'bot chats': result = {bot:'sample',chats:[{self:true,id:'chat',home:true}]}; break
   case 'repo list': result = {repos:[]}; break
+  case 'repo add':
+    if (process.env.TEST_ORCA_ADD_FAIL) {
+      console.log(JSON.stringify({ok: false, error: {code: 'execution_failed'}}))
+      process.exit(1)
+    }
+    break
   case 'terminal list':
     result = {truncated:false,terminals:[]}
     if (fs.existsSync(live)) result.terminals.push({handle,worktreePath:ws})

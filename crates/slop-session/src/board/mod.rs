@@ -198,29 +198,6 @@ pub(crate) fn run(op: &str, m: &ArgMatches) -> ExitCode {
     }
 }
 
-pub(crate) fn legacy_escalate_question(reference: &str) -> Value {
-    json!({
-        "title":"A watched worker still needs attention",
-        "context":format!("Open the manager's worker watch notice for {reference}. The worker has made no progress since the first wake."),
-        "recommendation":"Check the worker status and the latest notes before taking action.",
-        "options":["Review the worker","Keep watching"]
-    })
-}
-
-pub(crate) fn escalate(run: &str, question: Value, recover: bool) -> Result<Value> {
-    let client = Client {
-        endpoint: Endpoint::resolve(None, None)?,
-        run,
-        environment: None,
-    };
-    let req = json!({"op":"post","question":question});
-    if recover {
-        client.reconcile(&req)
-    } else {
-        client.post(req)
-    }
-}
-
 pub(crate) fn clear(run: &str) -> Result<bool> {
     use rusqlite::{Connection, OpenFlags};
     use slop_core::api::hosts;

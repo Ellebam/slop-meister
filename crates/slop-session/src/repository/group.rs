@@ -215,6 +215,7 @@ pub(crate) fn verified_members(
 pub(crate) fn removable_members(
     ws: &Path,
     s: &Value,
+    finish: bool,
 ) -> Result<(Vec<Value>, Vec<PathBuf>), String> {
     if s["directory"] == true || !s["session"].is_null() {
         return Err("expected primary worktree".into());
@@ -269,7 +270,7 @@ pub(crate) fn removable_members(
         if path.canonicalize().ok().as_deref() != Some(path) {
             return Err("duplicate or foreign repository".into());
         }
-        let state = workspace::verify(path)?;
+        let state = workspace::inspect(path, finish)?;
         if state["session"] != json!(ws) || record(path, &state)? != *row {
             return Err("companion changed".into());
         }
@@ -367,6 +368,36 @@ impl Delivery<'_> {
     }
 }
 
+/// Changes only the branch that a registered companion pushes to.
+fn retarget(ws: &Path, s: &Value, repo: &Path, branch: Option<&str>) -> Result<(), String> {
+    let branch = branch.ok_or(
+        "repository already belongs to this session, name --push-branch to change where it pushes",
+    )?;
+    let branch = push(repo, branch)?;
+    if s["repository_add"] != true {
+        return Err("repository add disabled".into());
+    }
+    let _guard = Lock::acquire(&workspace::location(ws)?.join("spine.guard"))
+        .map_err(|_| "workspace busy, retry repository add after review or delivery")?;
+    let rows = members(ws, s)?;
+    let row = rows
+        .iter()
+        .skip(1)
+        .find(|row| row["repository"] == json!(repo))
+        .ok_or("companion changed")?;
+    let path = Path::new(row["worktree"].as_str().ok_or("invalid member")?);
+    let mut child = workspace::verify(path)?;
+    let target = child["ship_target"]
+        .as_object_mut()
+        .ok_or("missing shipping destination")?;
+    if target.get("push") == Some(&json!(branch)) {
+        return Ok(());
+    }
+    target.insert("push".into(), json!(branch));
+    state::save(&workspace::location(path)?.join("state.json"), &child)
+        .map_err(|_| "cannot persist companion".into())
+}
+
 pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Value, String> {
     let arg = |k: &str| m.get_one::<String>(k).map(String::as_str);
     let ws = Path::new(arg("workspace").ok_or("missing workspace")?)
@@ -388,7 +419,21 @@ pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Valu
         return Err("session changed".into());
     }
     let repo = checkout(arg("repo").ok_or("missing repo")?)?;
-    let member = Member::new(&ws, repo, task, arg("push-branch").unwrap_or(task))?;
+    let branch = arg("push-branch");
+    let registered = members(&ws, &s)?
+        .iter()
+        .skip(1)
+        .any(|row| row["repository"] == json!(repo));
+    let member = if registered {
+        None
+    } else {
+        Some(Member::new(
+            &ws,
+            repo.clone(),
+            task,
+            branch.unwrap_or(task),
+        )?)
+    };
     let settings = toml::from_str(
         &std::fs::read_to_string(workspace::location(&ws)?.join("spine.lock.toml"))
             .map_err(|_| "missing settings")?,
@@ -414,6 +459,10 @@ pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Valu
     {
         return Err("plot permissions changed".into());
     }
+    let Some(member) = member else {
+        retarget(&ws, &s, &repo, branch)?;
+        return Ok(json!({"repositories":s["repositories"]}));
+    };
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     Delivery {
         pin: &pin,

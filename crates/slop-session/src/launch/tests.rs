@@ -205,7 +205,7 @@ fn inside_guest() {
         },
         None,
         None,
-        &mut false,
+        &mut None,
     );
     if mode == "paused" {
         let error = result.unwrap_err();

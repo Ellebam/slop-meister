@@ -43,12 +43,27 @@ pub(crate) fn private(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn location(ws: &Path) -> Result<PathBuf, String> {
-    if ws
-        .join(".git")
-        .symlink_metadata()
+pub(crate) fn absent(path: &Path) -> bool {
+    path.symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    {
+}
+
+/// Whether Git's link in this worktree is gone or leads to a folder that is gone.
+pub(crate) fn unlinked(ws: &Path) -> bool {
+    let link = ws.join(".git");
+    absent(&link)
+        || link
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+            && fs::read_to_string(&link).is_ok_and(|text| {
+                text.trim_end()
+                    .strip_prefix("gitdir: ")
+                    .is_some_and(|dir| absent(&ws.join(dir)))
+            })
+}
+
+pub(crate) fn location(ws: &Path) -> Result<PathBuf, String> {
+    if absent(&ws.join(".git")) {
         return Ok(ws.join(".slopmeister-config"));
     }
     if ws.join(".git").is_symlink() || Path::new(&git(ws, &["rev-parse", "--show-toplevel"])?) != ws
@@ -173,6 +188,11 @@ pub(crate) fn pinned(release: &Digest) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn verify(ws: &Path) -> Result<Value, String> {
+    inspect(ws, false)
+}
+
+/// `finish` accepts missing files, because a removal that stopped halfway already deleted some.
+pub(crate) fn inspect(ws: &Path, finish: bool) -> Result<Value, String> {
     let dir = location(ws)?;
     private(&dir)?;
     let s: Value =
@@ -197,9 +217,18 @@ pub(crate) fn verify(ws: &Path) -> Result<Value, String> {
         .filter(|v| **v != s["allocation"])
         .map(|v| v.as_str().ok_or("invalid root"))
         .collect::<Result<Vec<_>, _>>()?;
+    let found = files(ws, &roots)?;
+    // Removal makes folders writable first, so only the mode of a file counts.
+    let rest = |saved: &Value| {
+        found.as_object().unwrap().iter().all(|(name, row)| {
+            saved
+                .get(name)
+                .is_some_and(|old| row == old || row[0].is_null() && old[0].is_null())
+        })
+    };
     if !ROOTS.iter().all(|r| roots.contains(r))
-        || files(ws, &roots)? != s["files"]
-        || REQUIRED.iter().any(|d| !ws.join(d).is_dir())
+        || found != s["files"] && !(finish && rest(&s["files"]))
+        || !finish && REQUIRED.iter().any(|d| !ws.join(d).is_dir())
     {
         return Err("workspace configuration changed".into());
     }
@@ -218,15 +247,12 @@ pub(crate) fn verify(ws: &Path) -> Result<Value, String> {
     if s.get("release").is_none() || s.get("helper_sha256").is_some() {
         legacy(&dir, &s)?;
     }
-    if s.get("release").is_some() {
-        let digest = Digest::try_from(s["release"].as_str().ok_or("invalid release")?.to_owned())?;
-        pinned(&digest)?;
-        if hash(&read(&dir.join("spine.lock.toml"))?) != s["spine_digest"]
+    if s.get("release").is_some()
+        && (hash(&read(&dir.join("spine.lock.toml"))?) != s["spine_digest"]
             || !s["task"].as_str().is_some_and(crate::plots::name)
-            || !s["run"].is_string()
-        {
-            return Err("invalid task or profile digest".into());
-        }
+            || !s["run"].is_string())
+    {
+        return Err("invalid task or profile digest".into());
     }
     Ok(s)
 }

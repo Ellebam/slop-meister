@@ -166,8 +166,8 @@ fn restricted(cmd: &str, read: Option<&str>, policy: &Policy) -> bool {
 }
 
 // Codex execpolicy enforces forbidden and prompt rules from its rules files. This hook adds only what execpolicy cannot
-// express, which is global defaults writes in forms no prefix rule matches, deny_tokens after a prefix and patches into
-// private memory. Other commands pass.
+// express, which is global defaults writes, including forms no prefix rule can match, deny_tokens after a prefix and
+// patches into private memory. Other commands pass.
 fn codex(
     event: &Value,
     home: &Path,

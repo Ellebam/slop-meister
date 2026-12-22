@@ -98,6 +98,7 @@ pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
 use crate::{candidate::oid, home, lock::Session};
 use serde_json::Value;
 use slop_core::api::release::Digest;
+use std::hash::{BuildHasher, Hasher, RandomState};
 
 pub fn workspace(s: &Session) -> Result<()> {
     let pin = &s.launch.release;
@@ -157,6 +158,72 @@ pub fn remote(s: &Session, name: &str) -> Result<Option<String>> {
     }
     Ok(None)
 }
+/// Refuses a pushed commit that brings launcher text or an old rule text under a delivered path.
+fn rules(s: &Session, sha: &str, tip: &str, ancestor: &str, baseline: &str) -> Result<()> {
+    let literal = |args: &[&str], paths: &[&str]| {
+        s.git(&[&["--literal-pathspecs"], args, &["--"], paths].concat())
+    };
+    let roots: Vec<_> = s.launch.roots.iter().map(String::as_str).collect();
+    let newer = s.git(&["merge-base", "--is-ancestor", baseline, ancestor]);
+    let start = if newer.is_ok() { ancestor } else { baseline };
+    let blob = |rev: &str, path: &str| {
+        s.git(&["rev-parse", "--verify", "-q", &format!("{rev}:{path}")])
+            .ok()
+    };
+    let text = |id: &String| s.git(&["cat-file", "blob", id]);
+    let bad = |rev: &str, path: &str, history: &str| -> Result<bool> {
+        let known: Vec<_> = [start, ancestor, baseline]
+            .iter()
+            .filter_map(|r| blob(r, path))
+            .collect();
+        let Some(new) = blob(rev, path) else {
+            return Ok(blob(ancestor, path).is_some());
+        };
+        if blob(history, path).as_ref() == Some(&new) {
+            return Ok(false);
+        }
+        let find = format!("--find-object={new}");
+        let past = ["log", "-1", "--full-history", "--format=%H", &find, history];
+        if known.is_empty() || !literal(&past, &[path])?.is_empty() {
+            return Ok(true);
+        }
+        let copy = match std::fs::read(s.repo().join(path)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            copy => String::from_utf8_lossy(&copy.map_err(|e| e.to_string())?).into_owned(),
+        };
+        let new = text(&new)?;
+        let known = known.iter().map(text).collect::<Result<Vec<_>>>()?;
+        // An edited copy is launcher text too. Fences, rules and short headings stand in any file.
+        let words = |line: &str| {
+            let words = line.split(|c: char| !c.is_alphanumeric());
+            words.filter(|w| !w.is_empty()).count()
+        };
+        Ok(new == copy.trim_end_matches('\n')
+            || new.lines().any(|line| {
+                words(line) > 2
+                    && copy.lines().any(|l| l == line)
+                    && !known.iter().any(|k| k.lines().any(|l| l == line))
+            }))
+    };
+    let (tip, base) = (format!("^{tip}"), format!("^{baseline}"));
+    let list = ["rev-list", "--reverse", "--full-history", sha, &tip, &base];
+    let commits = literal(&list, &roots)?;
+    let tree = "diff-tree -c -r -z --root --no-commit-id --no-renames --name-only";
+    let tree: Vec<_> = tree.split(' ').collect();
+    let each = commits.lines().map(|id| (id, vec![id], baseline));
+    // A merge can take back a newer rule file without a change of its own.
+    for (id, revs, history) in each.chain([(sha, vec![start, sha], start)]) {
+        for path in literal(&[&tree[..], &revs].concat(), &roots)?.split_terminator('\0') {
+            if bad(id, path, history)? {
+                let path = crate::gate::sanitize(path);
+                return Err(format!(
+                    "delivered configuration changed in {id} ({path}), if upstream changed it sync the default branch of your fork"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
     let Some(saved) = &s.launch.ship_target else {
         return Err("shipping not allowed".into());
@@ -214,39 +281,26 @@ pub fn target(s: &Session, sha: &str) -> Result<(String, String)> {
         return Err("invalid launch baseline".into());
     }
     if !s.launch.roots.is_empty() {
-        let changed = |base: &str| -> Result<bool> {
-            let mut args = vec![
-                "--literal-pathspecs",
-                "diff",
-                "--name-only",
-                "--no-renames",
-                base,
-                sha,
-                "--",
-            ];
-            args.extend(s.launch.roots.iter().map(String::as_str));
-            Ok(!s.git(&args)?.is_empty())
-        };
-        if changed(&ancestor)?
-            && (s
-                .git(&["merge-base", "--is-ancestor", baseline, &ancestor])
-                .is_ok()
-                || changed(baseline)?)
-        {
-            return Err("delivered configuration changed, if upstream changed it sync the default branch of your fork".into());
-        }
+        rules(s, sha, &tip, &ancestor, baseline)?;
     }
     Ok((push.clone(), base.to_string()))
 }
 pub fn push(s: &Session, id: &str, name: &str) -> Result<()> {
     workspace(s)?;
-    s.git(&[
-        "push",
-        "--no-follow-tags",
-        "--no-recurse-submodules",
-        "origin",
-        &format!("{id}:{name}"),
-    ])?;
+    let target = s.launch.ship_target.as_ref();
+    let saved = &target.ok_or("shipping not allowed")?.remote;
+    // Settings can redirect a plain address, so this push uses a remote name that none can match.
+    let once = format!("slop-{:x}", RandomState::new().build_hasher().finish());
+    output(
+        child(s.repo(), "git")?
+            .args(["push", "--no-follow-tags", "--no-recurse-submodules"])
+            .args([&once, &format!("{id}:{name}")])
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", format!("remote.{once}.url"))
+            .env("GIT_CONFIG_VALUE_0", format!("{once}:"))
+            .env("GIT_CONFIG_KEY_1", format!("url.{saved}.pushInsteadOf"))
+            .env("GIT_CONFIG_VALUE_1", format!("{once}:")),
+    )?;
     if remote(s, name)?.as_deref() != Some(id) {
         return Err("push unconfirmed".into());
     }

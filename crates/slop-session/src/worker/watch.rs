@@ -8,7 +8,7 @@ use crate::{
         pin::Pin,
         watch::{owner, rebind},
     },
-    workspace::{hash, private},
+    workspace::private,
 };
 use clap::ArgMatches;
 use serde_json::{Value, json};
@@ -212,7 +212,6 @@ pub(crate) fn ensure() -> Result<Value, String> {
         let mut result = json!({"watch":state,"active":items.len()});
         if chat.is_ok() {
             let due = load(&directory.join("due.json"))?.unwrap_or_default();
-            let mut board = 0;
             let mut ci = 0;
             for row in due["workers"].as_array().into_iter().flatten() {
                 if items.iter().any(|w| {
@@ -220,12 +219,10 @@ pub(crate) fn ensure() -> Result<Value, String> {
                         && row["workspace"] == w.workspace
                         && row["orcaSessionId"] == w.session
                 }) {
-                    board += usize::from(row["board"]["error"].is_string());
                     ci += usize::from(row["review"] == "ci-stalled");
                 }
             }
-            if board + ci > 0 {
-                result["board_errors"] = board.into();
+            if ci > 0 {
                 result["ci_alerts"] = ci.into();
                 result["next"] = "Check references and run reasons in .slopmeister-tmp/worker-watch/due.json before acting.".into();
             }
@@ -269,98 +266,16 @@ fn member_row<'a>(w: &Member, rows: &'a [Value]) -> Option<&'a Value> {
         .filter(|r| r["workspace"] == w.workspace && (r["live"] == true || r["state"] == ORPHAN));
     candidates.next().filter(|r| {
         candidates.next().is_none()
-            && r["orcaSessionId"] == w.session
-            && (r["state"] == ORPHAN) == w.session.is_empty()
+            && (r["state"] == ORPHAN || !w.session.is_empty() && r["orcaSessionId"] == w.session)
     })
 }
 
-fn utc_minute(ms: u64) -> Option<String> {
-    if ms == 0 {
+// Without its agent, a worker's shipping permission starts no CI write.
+pub(super) fn ci_target(w: &Member, row: &Value) -> Option<ci::Target> {
+    if row["state"] == ORPHAN && !w.session.is_empty() {
         return None;
     }
-    let secs = i64::try_from(ms / 1000).ok()?;
-    let dt = time::OffsetDateTime::from_unix_timestamp(secs).ok()?;
-    Some(format!(
-        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
-        dt.year(),
-        dt.month() as u8,
-        dt.day(),
-        dt.hour(),
-        dt.minute()
-    ))
-}
-
-pub(super) fn escalation_question(
-    run: &str,
-    member: &Member,
-    row: &Value,
-    progress: &Progress,
-    reference: &str,
-) -> Value {
-    let host = super::display_host(&member.host);
-    let raw_worker = Path::new(&member.workspace)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&member.workspace);
-    let worker: String = raw_worker
-        .chars()
-        .take(80)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let tool = row["tool"].as_str().unwrap_or("");
-    let worker_label = if tool.is_empty() {
-        worker.clone()
-    } else {
-        format!("{worker} ({tool})")
-    };
-    let task = row["task"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&worker);
-    let repo = row["repo"].as_str().unwrap_or("");
-    let task_label = if repo.is_empty() {
-        task.to_owned()
-    } else {
-        format!("{task} in {repo}")
-    };
-    let state = row["state"].as_str().unwrap_or("unknown");
-    let wait_obs = if row["wait"].is_null() {
-        "none"
-    } else {
-        row["wait"].as_str().unwrap_or("unknown")
-    };
-    let cmd_obs = match (
-        row["runningCommand"]["name"].as_str(),
-        row["runningCommand"]["ageMinutes"].as_u64(),
-    ) {
-        (Some(name), Some(mins)) => {
-            format!("running local command {name} for {mins}m (no CPU progress for 20m)")
-        }
-        _ => "no running local command".into(),
-    };
-    let last_progress =
-        utc_minute(progress.latest_progress()).unwrap_or_else(|| "none recorded".into());
-    let work_note = match utc_minute(progress.last_work()) {
-        Some(work) if work != last_progress => format!(" (worktree {work})"),
-        _ => String::new(),
-    };
-    let first_wake = utc_minute(progress.last_wake().max(member.nudged))
-        .unwrap_or_else(|| "none recorded".into());
-    json!({
-        "title": format!("Stalled worker {worker} on {host}"),
-        "context": format!(
-            "Worker: {worker_label} on {host}. Task: {task_label}. Observed: state {state}, wait {wait_obs}, {cmd_obs}. Last progress: {last_progress}{work_note}. First wake: {first_wake}; no new worktree progress since. Watch ref: {reference}."
-        ),
-        "recommendation": format!(
-            "Have {run} inspect {worker} notes and terminal before restarting or leaving it running."
-        ),
-        "options": [
-            format!("{run} inspects {worker} notes and terminal, then reports what blocks it"),
-            format!("{run} redispatches {worker} in place from its saved notes"),
-            format!("{run} keeps watching {worker} without interrupting it"),
-            format!("Operator checks {worker} directly; {run} stops watching it")
-        ]
-    })
+    ci::Target::from_value(&row["ci"])
 }
 
 pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
@@ -414,7 +329,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             .get(&w.host)
             .and_then(|rows| member_row(w, rows))
             .unwrap_or(&unknown);
-        let ci = ci::Target::from_value(&row["ci"])
+        let ci = ci_target(w, row)
             .filter(|_| row["activityRead"] == true)
             .and_then(|target| Some((ci::observe(&target, probe_deadline).ok()?, target)));
         samples.push((row, ci));
@@ -430,7 +345,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         save(&dir.join("roster.json"), &roster)?;
         return Ok(false);
     }
-    let mut previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
+    let previous = load(&file)?.unwrap_or_else(|| json!({"workers":[]}));
     let saved = previous["workers"]
         .as_array()
         .ok_or("invalid saved stalls")?
@@ -451,11 +366,19 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             p = Progress::default();
             p.since = w.since
         }
+        // A wait belongs to the notes, so a new session or a new arming does not repeat its wake.
+        p.keep_wait(saved.iter().find(|r| w.same_place(r)));
+        if let Some(item) = p.wait(w, row, t) {
+            due.push((slot, item))
+        }
         if let Some(item) = p.review(w, row, t) {
             due.push((slot, item))
         }
         if let Some(action) = p.stall(w, row, t) {
             let mut item = w.item(action);
+            if row["state"] == ORPHAN {
+                item["state"] = ORPHAN.into();
+            }
             if let Some(mut cmd) = row["runningCommand"].as_object().cloned() {
                 cmd.remove("cpuPids");
                 item["runningCommand"] = Value::Object(cmd);
@@ -476,14 +399,6 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         }
         progress.push(p)
     }
-    let mut persist = |entries: &[Progress]| {
-        let current = json!({"workers":items.iter().zip(entries).map(|(w,p)|p.record(w)).collect::<Vec<_>>()});
-        if current != previous {
-            save(&file, &current)?;
-            previous = current;
-        }
-        Ok::<(), String>(())
-    };
     if !(ci_actions.is_empty() && ci_clear.is_empty() && due.is_empty())
         && owner(run)? != config["owner"]
     {
@@ -491,57 +406,6 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
     }
     reminder::clear_ci(dir, &ci_clear)?;
     if !due.is_empty() {
-        let mut board_failed = false;
-        for (index, item) in &mut due {
-            if item["review"] != "escalate" {
-                continue;
-            }
-            let i = *index;
-            let key = json!([items[i], progress[i].last_wake()]).to_string();
-            let reference = &hash(key.as_bytes())[..16];
-            item["reference"] = reference.into();
-            if let Some(receipt) = &progress[i].board
-                && receipt["pending"] != true
-            {
-                item["board"] = receipt.clone();
-                continue;
-            }
-            let recover = progress[i].board.is_some();
-            let question = if recover {
-                progress[i]
-                    .board
-                    .as_ref()
-                    .and_then(|b| b.get("question"))
-                    .cloned()
-                    .unwrap_or_else(|| crate::board::legacy_escalate_question(reference))
-            } else {
-                escalation_question(run, &items[i], samples[i].0, &progress[i], reference)
-            };
-            if !board_failed {
-                if !recover {
-                    progress[i].board = Some(json!({"pending":true,"question":question}));
-                    persist(&progress)?;
-                }
-                match crate::board::escalate(run, question, recover) {
-                    Ok(receipt) => progress[i].board = Some(receipt),
-                    Err(error) => {
-                        // Never turn a failed reconciliation into permission to post again.
-                        board_failed = true;
-                        if !recover && error != "uncertain_mutation" {
-                            progress[i].board = None;
-                        }
-                    }
-                }
-                persist(&progress)?;
-            }
-            item["board"] = if !board_failed {
-                progress[i].board.clone().unwrap()
-            } else if progress[i].board.is_some() {
-                json!({"error":"unconfirmed","next":"Check the original board for this reference. Do not repost."})
-            } else {
-                json!({"error":"unavailable","next":"Check the worker and board availability. Do not nudge again."})
-            };
-        }
         let notice: Vec<_> = due.iter().map(|(_, v)| v.clone()).collect();
         reminder::deliver(dir, run, &notice)?;
         for (i, item) in due {
@@ -551,21 +415,40 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             progress[i].sent_ci(&ids);
         }
     }
-    persist(&progress)?;
+    let current =
+        json!({"workers":items.iter().zip(&progress).map(|(w,p)|p.record(w)).collect::<Vec<_>>()});
+    if current != previous {
+        save(&file, &current)?;
+    }
     drop(guard);
 
+    // Another command can change the saved stalls while the lock is free, so edit only the current row.
+    let update = |w: &Member, edit: &dyn Fn(&mut Progress) -> bool| {
+        let mut data = load(&file)?.ok_or("missing saved stalls")?;
+        let rows = data["workers"].as_array_mut();
+        let Some(row) = rows.and_then(|a| a.iter_mut().find(|r| w.matches(r))) else {
+            return Ok(false);
+        };
+        let mut p = Progress::load_row(row)?;
+        if !edit(&mut p) {
+            return Ok(false);
+        }
+        *row = p.record(w);
+        save(&file, &data)?;
+        Ok::<bool, String>(true)
+    };
     let deadline = Instant::now() + Duration::from_secs(30);
     for (slot, target, action) in ci_actions {
         let Some(path) = action.preflight(target, deadline) else {
             continue;
         };
-        // A board wait or forge read can outlive the worker's shipping grant.
+        // A forge read can outlive the worker's shipping grant.
         let w = &items[slot];
         let selected = BTreeSet::from([w.workspace.as_str()]);
         let Ok((fresh, _)) = observe(&w.host, Some(&selected)) else {
             continue;
         };
-        let current = member_row(w, &fresh).and_then(|r| ci::Target::from_value(&r["ci"]));
+        let current = member_row(w, &fresh).and_then(|r| ci_target(w, r));
         if current.as_ref() != Some(target) || Instant::now() >= deadline {
             continue;
         }
@@ -574,19 +457,17 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             return Ok(false);
         }
         let stamp = now();
-        if !progress[slot].reserve(&target.head, action, stamp) {
+        // Save just this write before releasing the lock. A lost POST reply consumes it.
+        if !update(w, &|p| p.reserve(&target.head, action, stamp))? {
             continue;
         }
-        // Save just this write before releasing the lock. A lost POST reply consumes it.
-        persist(&progress)?;
         drop(guard);
         match ci::post(target, &path, deadline) {
             ci::Outcome::SentOrUncertain => fast_tick |= matches!(action, ci::Action::Cancel(_)),
             ci::Outcome::NotSent => {
                 let _guard = Lock::acquire(&dir.join("control")).map_err(|_| "watch busy")?;
                 if load(&dir.join("roster.json"))?.as_ref() == Some(config) {
-                    progress[slot].clear_unsent(&target.head, action, stamp);
-                    persist(&progress)?;
+                    update(w, &|p| p.clear_unsent(&target.head, action, stamp))?;
                 }
                 break;
             }
@@ -607,9 +488,6 @@ fn clear_checked_stalls(directory: &Path, items: &[Member]) -> Result<(), String
             let has_due = reminder::has_stall(directory, item).unwrap_or(false);
             if let Some(row) = rows.iter_mut().find(|r| item.matches(r)) {
                 if let Ok(mut p) = Progress::load_row(row) {
-                    if p.has_pending_board() {
-                        continue;
-                    }
                     if p.has_stall_notice() || has_due {
                         p.clear_stall(t);
                         *row = p.record(item);

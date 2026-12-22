@@ -410,6 +410,7 @@ fn follow_up_on_verified_squash_only() {
         &w.home.join("bin/git"),
         r#"case "$1" in
 remote) echo https://github.com/example/demo.git ;;
+push) for ref in "$@"; do :; done; exec /usr/bin/git push origin "$ref" ;;
 merge-tree) test ! -f "$HOME/broken" || exit 128; exec /usr/bin/git "$@" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,

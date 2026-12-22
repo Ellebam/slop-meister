@@ -254,6 +254,18 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
         ("questions", _) => return crate::questions::run(&r, args),
         ("lint", _) => return crate::lint::run(&r, args),
         ("log", []) => return r.git(&["log", "--oneline"]),
+        ("adopt", ["--", names @ ..]) if r.mode != "drive" => {
+            crate::commit::validate(&r, names)?;
+            let text = "nothing to adopt without `cellar.sync = \"drive\"`, so leave and report another session's change";
+            return if r
+                .git(&[&["status", "--porcelain"][..], args].concat())?
+                .is_empty()
+            {
+                Ok(format!("{text}\n"))
+            } else {
+                Err(fail(text))
+            };
+        }
         _ => {}
     }
     crate::lease::install()?;

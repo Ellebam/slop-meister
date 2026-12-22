@@ -132,8 +132,7 @@ pub(super) fn open(cwd: Option<&String>, id: u64) -> Result<(Context, PathBuf)> 
     }
     let t = &s["ship_target"];
     let remote = text(&t["remote"])?;
-    if git(&repo, &["remote", "get-url", "--all", "origin"])? != remote
-        || git(&repo, &["remote", "get-url", "--push", "--all", "origin"])? != remote
+    if git(&repo, &["remote", "get-url", "--push", "--all", "origin"])? != remote
         || git(&repo, &["branch", "--show-current"])? != text(&t["branch"])?
     {
         return Err("origin or branch differs from saved task");

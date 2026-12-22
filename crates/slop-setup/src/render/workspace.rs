@@ -3,6 +3,7 @@ use crate::config::bots::{self as manifest, Manifest};
 use sha2::{Digest as _, Sha256};
 use slop_core::api::{lock::Lock, paths::Paths, release::Digest};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::time::Duration;
 
 const PUBLIC: &[(&str, &[u8], u32)] = include!(concat!(env!("OUT_DIR"), "/public.rs"));
 
@@ -255,7 +256,15 @@ pub(super) fn produce_at(
     }
     let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let target = base.join(hex(&hash.finalize()));
-    let _guard = Lock::acquire(&base.join("render.lock"))?;
+    let lock = base.join("render.lock");
+    // Launches that start together share this lock for one short render each.
+    let _guard = Lock::within(Duration::from_secs(10), || Lock::acquire(&lock)).map_err(|e| {
+        if e.kind() == io::ErrorKind::WouldBlock {
+            io::Error::new(e.kind(), "render.lock still held after 10s")
+        } else {
+            e
+        }
+    })?;
     if target.try_exists()? {
         private(&target)?;
         let mut tree = Tree::new();
