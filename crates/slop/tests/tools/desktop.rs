@@ -131,6 +131,7 @@ fn desktop_requires_an_explicit_image_and_verified_control() {
     );
     run(&["clip", "test"], "");
     run(&["handover"], "");
+    outside(&root, true, &["stop"], OTHER);
     run(&["shot"], CONTROL);
     run(&["takeover"], "");
     run(&click, "DESKTOP_LOOK_FIRST");
