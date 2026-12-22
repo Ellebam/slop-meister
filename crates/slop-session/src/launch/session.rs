@@ -394,7 +394,6 @@ pub(super) fn run(
     }
     let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("abandon") {
-        o.refuse_text(input)?;
         return super::recovery::abandon(o, &ws, &home, issue);
     }
     if launching && !o.has("preflight") {

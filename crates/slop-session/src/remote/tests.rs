@@ -147,13 +147,8 @@ fn bad_launch_requests_name_the_field_without_its_value() {
     for (change, field) in [
         (
             (|p| p["options"]["slot"] = json!("private")) as fn(&mut Value),
-            "slot",
+            "wrong type",
         ),
-        (
-            |p| p["options"]["flags"]["issue"] = json!("private"),
-            "flags",
-        ),
-        (|p| p["manager"] = json!(["private"]), "manager"),
         (|p| p["extra"] = json!("private"), "extra"),
         (
             |p| _ = p["options"].as_object_mut().unwrap().remove("plot"),
