@@ -173,8 +173,10 @@ impl Browser {
                 !UnixStream::connect(p).is_err_and(|e| gone.contains(&e.kind()))
             })
             .collect::<Vec<_>>();
-        let [socket] = found.as_slice() else {
-            return Err(LOST);
+        let socket = match found.as_slice() {
+            [] => return Err(LOST),
+            [socket] => socket,
+            _ => return Err(BLOCKED),
         };
         payload["socket"] = json!(socket);
         payload["own"] = self.owner["own"].clone();

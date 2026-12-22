@@ -132,6 +132,12 @@ async function gone(invoke, home, state, runtime, browser) {
   const live = runtime+'/sockets/browser/test.sock'
   fs.chmodSync(live,0)
   await close('BROWSER_OPERATION_FAILED: do not retry submission')
+  // Two such sockets are not a gone browser either.
+  const second = createSocket().listen(dirname(live)+'/second.sock')
+  await once(second,'listening')
+  await close('BROWSER_OPERATION_FAILED: do not retry submission')
+  second.close()
+  await once(second,'close')
   fs.chmodSync(live,0o700)
   // Keep the socket file as a killed keeper does. Node removes it on close.
   fs.renameSync(live,live+'.kept')
@@ -146,6 +152,11 @@ async function gone(invoke, home, state, runtime, browser) {
   assert.equal(fs.statSync(owner).mode & 0o777,0o664)
   fs.chmodSync(owner,0o600)
   fs.mkdirSync(state+'/.tmpAb12Cd',{mode:0o700})
+  // A failed removal keeps owner.json, so close can run again.
+  fs.writeFileSync(state+'/.tmpAb12Cd/input.cjs','')
+  fs.chmodSync(state+'/.tmpAb12Cd',0)
+  await close('BROWSER_STATE_REFUSED',/\.tmpAb12Cd/)
+  fs.chmodSync(state+'/.tmpAb12Cd',0o700)
   for (const name of ['foreign','.tmpAb12Cde','.tmp-notes']) {
     fs.writeFileSync(state+'/'+name,'canary')
     await close('BROWSER_STATE_REFUSED',/unknown entry/)

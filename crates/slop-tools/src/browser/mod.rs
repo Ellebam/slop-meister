@@ -192,6 +192,7 @@ impl Browser {
             self.detach()?
         }
         let root = &self.root;
+        let mut checked = vec![];
         for entry in fs::read_dir(root).map_err(|e| refuse(root, e))? {
             let entry = entry.map_err(|e| refuse(root, e))?;
             let path = entry.path();
@@ -206,13 +207,22 @@ impl Browser {
             if !known || !(meta.is_file() || meta.is_dir()) {
                 return Err(refuse(&path, "unknown entry"));
             }
+            if entry.file_name() != "owner.json" {
+                checked.push((path, meta.is_dir()));
+            }
         }
-        // owner.json stays until the large folder is gone, so a failed close can run again.
-        let work = root.join("playwright");
-        if work.exists() {
-            fs::remove_dir_all(&work).map_err(|e| refuse(&work, e))?;
+        // Remove only what was checked, and owner.json last, so a failed close can run again.
+        for (path, folder) in checked {
+            let removed = if folder {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            removed.map_err(|e| refuse(&path, e))?;
         }
-        fs::remove_dir_all(root).map_err(|e| refuse(root, e))
+        let owner = root.join("owner.json");
+        fs::remove_file(&owner).map_err(|e| refuse(&owner, e))?;
+        fs::remove_dir(root).map_err(|e| refuse(root, e))
     }
 }
 fn allowed(argv: &[&str]) -> Result<()> {
