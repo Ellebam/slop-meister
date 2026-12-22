@@ -30,8 +30,10 @@ pub fn run(command: &[&str], matches: &clap::ArgMatches) -> Option<std::process:
         }
         ["ci", "rerun"] => {
             return Some(match crate::ci::run(matches) {
-                Ok(true) => ExitCode::SUCCESS,
-                Ok(false) => ExitCode::FAILURE,
+                Ok(crate::ci::Outcome::Passed) => ExitCode::SUCCESS,
+                Ok(crate::ci::Outcome::Failed) => ExitCode::FAILURE,
+                // Neither passed nor 75, which other commands use for try again.
+                Ok(crate::ci::Outcome::Queued) => ExitCode::from(3),
                 Err(e) => {
                     eprintln!("CI RERUN BLOCKED: {e}");
                     ExitCode::FAILURE

@@ -1,5 +1,6 @@
 mod cost;
 mod reviews;
+mod rules;
 use super::*;
 
 #[test]
@@ -181,7 +182,7 @@ fn github_delivery(push: Option<&str>) {
         &w.home.join("bin/git"),
         r#"case "$1" in
 remote) echo https://github.com/example/demo.git ;;
-push) /usr/bin/git "$@" && touch "$HOME/blocked" ;;
+push) for ref in "$@"; do :; done; /usr/bin/git push origin "$ref" && touch "$HOME/blocked" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,
     );
@@ -205,7 +206,7 @@ esac"#
     w.slop(&["spine", "gate"]);
     let path = w.home.join("body");
     fs::write(&path, "No review").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
     let deliver = |title| {
         [
             "deliver",
@@ -220,6 +221,8 @@ esac"#
     assert!(!w.home.join("pr").exists());
     fs::remove_file(w.home.join("blocked")).unwrap();
     assert_eq!(w.slop(&deliver("Test"))["pr_action"], "created");
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o644);
     assert_eq!(w.slop(&deliver("Test"))["pr_action"], "unchanged");
     assert_eq!(w.slop(&deliver("New title"))["pr_action"], "updated");
     assert_eq!(
@@ -286,6 +289,7 @@ fn rejects_mismatched_metadata_but_reports_advice() {
     assert_eq!(result["reasons"][0], "Fixed");
     assert_eq!(result["scenarios"][0]["status"], "pass");
     assert_eq!(w.slop(&args), result);
+    w.forget();
     script(
         &tool,
         &claude(

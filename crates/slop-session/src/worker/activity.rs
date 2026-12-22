@@ -265,9 +265,7 @@ fn ci_target(ws: &Path, saved: &Value) -> Option<Value> {
     let ship = &saved["ship_target"];
     let remote = ship["remote"].as_str().filter(|s| !s.is_empty())?;
     let local_branch = ship["branch"].as_str().filter(|s| !s.is_empty())?;
-    if git_text(ws, &["remote", "get-url", "--all", "origin"]).as_deref() != Some(remote)
-        || git_text(ws, &["remote", "get-url", "--push", "--all", "origin"]).as_deref()
-            != Some(remote)
+    if git_text(ws, &["remote", "get-url", "--push", "--all", "origin"]).as_deref() != Some(remote)
         || git_text(ws, &["branch", "--show-current"]).as_deref() != Some(local_branch)
     {
         return None;

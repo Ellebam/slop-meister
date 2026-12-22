@@ -41,7 +41,7 @@ use crate::{
     workspace,
 };
 use serde_json::{Value, json};
-use slop_core::api::{hosts, state};
+use slop_core::api::state;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -241,62 +241,17 @@ pub(crate) fn sessions() -> Result<Value, String> {
 }
 
 fn notify(i: &Identity) -> Result<(), String> {
-    let dir = workspace::location(&i.workspace)?;
-    workspace::private(&dir)?;
-    let data: Value = state::load(&dir.join("state.json")).map_err(|_| "missing saved manager")?;
-    if data["worktree"] != json!(i.workspace) || data["task"] != i.task {
-        return Err("invalid saved task".into());
-    }
-    let config = identity::home()?.join(".config/slopmeister");
-    let own = hosts::own(&config.join("host")).ok();
-    let address = match data["manager_run"].as_str() {
-        Some(s) if !s.is_empty() => s.to_owned(),
-        None if !data["manager_run"].is_null() => return Err("invalid manager".into()),
-        _ => {
-            let bots = hosts::read(&config.join("hosts.json"), hosts::Part::Bots)
-                .map_err(|_| "unknown bots host")?;
-            match bots.first() {
-                Some(_) if own.is_none() => return Err("unknown local alias".into()),
-                Some(host) if Some(host) != own.as_ref() => format!("{host}:bot:Dispatcher"),
-                _ => "bot:Dispatcher".into(),
-            }
-        }
-    };
-    let (host, to, bot) = mail::route(&address)?;
     let handle = env::var("ORCA_TERMINAL_HANDLE").map_err(|_| "missing terminal")?;
-    if !bot || !mail::id(&handle, "term_") {
-        return Err("invalid manager or terminal".into());
-    }
-    let mut args = vec!["orchestration", "send"];
-    if let Some(alias) = host {
-        args.extend(["--on", alias])
-    }
-    args.extend([
-        "--from",
-        &handle,
-        "--to",
-        to,
-        "--type",
-        "status",
-        "--subject",
-        "Account resume stopped",
-        "--body-file",
-        "-",
-        "--json",
-        "--full",
-    ]);
-    let body = format!(
-        "A plain Claude resume omitted the launch settings. The hook stopped it. Inspect the worker before recovery. This notice grants no authority.\nHost: {}\nWorkspace: {}\nName: {}\nSession: {}\n",
-        own.as_deref().unwrap_or("local"),
-        i.workspace.display(),
-        i.task,
-        i.session_id
-    );
     // The hook ends after 60 seconds and must still stop its session.
-    if mail::send_once(&args, None, &body, std::time::Duration::from_secs(15))["sent"] != true {
-        return Err("manager mail unconfirmed".into());
-    }
-    Ok(())
+    let sent = mail::notify(
+        i,
+        Some(&handle),
+        "status",
+        "Account resume stopped",
+        "A plain Claude resume omitted the launch settings. The hook stopped it. Inspect the worker before recovery. This notice grants no authority.",
+        std::time::Duration::from_secs(15),
+    )?;
+    sent.then_some(()).ok_or("manager mail unconfirmed".into())
 }
 
 pub(crate) fn stop() -> Result<(), String> {

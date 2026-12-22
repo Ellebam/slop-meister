@@ -321,3 +321,39 @@ fn measure_counts_large_rows_up_to_its_own_limit() {
         assert!(read(&path, &[], usize::MAX).unwrap().truncated);
     }
 }
+
+#[test]
+fn open_background_items_name_their_kind_until_they_end() {
+    let start = |result: &str| format!("{{\"type\":\"user\",\"toolUseResult\":{result}}}\n");
+    let notice = |id: &str, status: &str| {
+        format!(
+            "{{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"<task-notification>\\n<task-id>{id}</task-id>\\n{status}</task-notification>\"}}\n"
+        )
+    };
+    let done = "<status>completed</status>\\n";
+    let command = start(r#"{"backgroundTaskId":"c1","stdout":""}"#);
+    let watch = start(r#"{"taskId":"w1","timeoutMs":1000,"persistent":false}"#);
+    let agent = start(r#"{"isAsync":true,"agentId":"a1","status":"async_launched"}"#);
+    let once = start(r#"{"id":"t1","recurring":false,"durable":false,"nextFireAt":2000}"#);
+    let again = start(r#"{"id":"t2","recurring":true,"durable":false,"nextFireAt":2000}"#);
+    let kinds = |rows: &[&str], now: u64| {
+        let (_dir, path) = file(rows.concat());
+        super::measure(&path).unwrap().1.background(now)
+    };
+    let all = [&*command, &*watch, &*agent, &*once];
+    assert_eq!(
+        kinds(&all, 1),
+        ["command", "helper agent", "timer", "watch"]
+    );
+    assert_eq!(kinds(&[&once], 2000), [""; 0], "a passed timer is not open");
+    assert_eq!(kinds(&[&again], 9000), ["timer"]);
+    assert_eq!(kinds(&[&once, &start(r#"{"id":"t1"}"#)], 1), [""; 0]);
+    let stop = start(r#"{"task_id":"c1","task_type":"local_bash","command":"x","message":"x"}"#);
+    assert_eq!(kinds(&[&command, &stop], 1), [""; 0]);
+    for (row, id) in [(&command, "c1"), (&watch, "w1"), (&agent, "a1")] {
+        assert_eq!(kinds(&[row, &notice(id, done)], 1), [""; 0]);
+        assert_eq!(kinds(&[row, &notice("other", done)], 1).len(), 1);
+    }
+    // A watch reports events without a status while it still runs.
+    assert_eq!(kinds(&[&watch, &notice("w1", "")], 1), ["watch"]);
+}

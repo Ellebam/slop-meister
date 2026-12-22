@@ -17,7 +17,7 @@ fn selected(settings: &Resolved) -> Result<(&Hook, &'static str)> {
     };
     let plot = &settings.plot;
     let hook = hook.as_ref().ok_or_else(|| format!(
-        "Missing {depth} gate. In ~/.config/slop/spine.toml set the reviewed executable and arguments with a positive timeout in seconds.\n[plot.{plot}.{key}]\ncommand = [\"PROGRAM\", \"ARG\"]\ntimeout_s = 1800\nReplace PROGRAM and ARG. Check slop spine resolve --plot {plot} and repeat the original slop launch with --preflight before starting a new session."
+        "Missing {depth} gate. In ~/.config/slop/spine.toml set the reviewed executable and arguments with a positive timeout in seconds.\n[plot.{plot}.{key}]\ncommand = [\"PROGRAM\", \"ARG\"]\ntimeout_s = 1800\nReplace PROGRAM and ARG. Check slop spine resolve --plot {plot} and repeat the original slop launch with --preflight before starting a new session. An existing workspace keeps its old settings until a launch with --redispatch --repin. Add --upgrade when it runs an older release."
     ))?;
     Ok((hook, depth))
 }
@@ -52,6 +52,10 @@ fn search_dirs_from(
     }
     if let Some(dir) = cargo_bin_from(cargo_home, home) {
         push(&mut dirs, dir);
+    }
+    // The profile check finds client programs here too.
+    if let Some(home) = home.filter(|v| !v.is_empty()) {
+        push(&mut dirs, std::path::Path::new(home).join(".local/bin"));
     }
     dirs
 }
@@ -306,9 +310,13 @@ mod tests {
                 PathBuf::from("/usr/bin"),
                 PathBuf::from("/bin"),
                 PathBuf::from("/u/me/.cargo/bin"),
+                PathBuf::from("/u/me/.local/bin"),
             ]
         );
-        assert_eq!(format_dirs(&dirs), "/usr/bin, /bin, /u/me/.cargo/bin");
+        assert_eq!(
+            format_dirs(&dirs),
+            "/usr/bin, /bin, /u/me/.cargo/bin, /u/me/.local/bin"
+        );
 
         let dedup = search_dirs_from(
             Some(OsStr::new("/usr/bin:/u/me/.cargo/bin")),
@@ -317,7 +325,11 @@ mod tests {
         );
         assert_eq!(
             dedup,
-            vec![PathBuf::from("/usr/bin"), PathBuf::from("/u/me/.cargo/bin"),]
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/u/me/.cargo/bin"),
+                PathBuf::from("/u/me/.local/bin"),
+            ]
         );
 
         let custom = search_dirs_from(
@@ -329,7 +341,8 @@ mod tests {
             custom,
             vec![
                 PathBuf::from("/usr/bin"),
-                PathBuf::from("/custom/cargo/bin")
+                PathBuf::from("/custom/cargo/bin"),
+                PathBuf::from("/u/me/.local/bin"),
             ]
         );
 
@@ -338,7 +351,10 @@ mod tests {
             Some(OsStr::new("relative")),
             Some(OsStr::new("/u/me")),
         );
-        assert_eq!(relative_cargo, vec![PathBuf::from("/usr/bin")]);
+        assert_eq!(
+            relative_cargo,
+            vec![PathBuf::from("/usr/bin"), PathBuf::from("/u/me/.local/bin")]
+        );
 
         let empty_cargo = search_dirs_from(
             Some(OsStr::new("/usr/bin")),
@@ -347,7 +363,11 @@ mod tests {
         );
         assert_eq!(
             empty_cargo,
-            vec![PathBuf::from("/usr/bin"), PathBuf::from("/u/me/.cargo/bin")]
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/u/me/.cargo/bin"),
+                PathBuf::from("/u/me/.local/bin"),
+            ]
         );
 
         let empty = search_dirs_from(Some(OsStr::new("")), None, None);
@@ -367,7 +387,9 @@ mod tests {
                 None,
                 Some(OsStr::new("/u/me")),
             ),
-            Some(std::ffi::OsString::from("/usr/bin:/bin:/u/me/.cargo/bin"))
+            Some(std::ffi::OsString::from(
+                "/usr/bin:/bin:/u/me/.cargo/bin:/u/me/.local/bin"
+            ))
         );
         assert_eq!(
             child_path_from(
@@ -375,7 +397,9 @@ mod tests {
                 None,
                 Some(OsStr::new("/u/me")),
             ),
-            Some(std::ffi::OsString::from("/usr/bin:/u/me/.cargo/bin/:/bin"))
+            Some(std::ffi::OsString::from(
+                "/usr/bin:/u/me/.cargo/bin/:/bin:/u/me/.local/bin"
+            ))
         );
         assert_eq!(
             child_path_from(
@@ -383,7 +407,9 @@ mod tests {
                 Some(OsStr::new("/opt/cargo")),
                 Some(OsStr::new("/u/me")),
             ),
-            Some(std::ffi::OsString::from("/usr/bin:/opt/cargo/bin"))
+            Some(std::ffi::OsString::from(
+                "/usr/bin:/opt/cargo/bin:/u/me/.local/bin"
+            ))
         );
         assert_eq!(
             child_path_from(
@@ -391,7 +417,7 @@ mod tests {
                 Some(OsStr::new("rel")),
                 Some(OsStr::new("/u/me")),
             ),
-            Some(std::ffi::OsString::from("/usr/bin"))
+            Some(std::ffi::OsString::from("/usr/bin:/u/me/.local/bin"))
         );
         assert_eq!(child_path_from(Some(OsStr::new("rel")), None, None), None);
     }
