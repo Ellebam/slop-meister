@@ -398,6 +398,7 @@ fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
             ("echo SLOT=9 > .slot.env", "changed the slot allocation"),
             ("echo two > change", "changed the frozen tree"),
             ("echo new > injected", "changed the frozen tree"),
+            ("echo new > '.slot.en[v]'", "changed the frozen tree"),
         ] {
             fs::write(&setup, change).unwrap();
             w.fails(&gate, why);

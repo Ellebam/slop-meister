@@ -164,15 +164,14 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
         )
     };
     git(&["read-tree", tree])?;
+    git(&["add", "-A", "--", "."])?;
     if let Some(slot) = &s.launch.allocation {
         // checkout validates the allocation name and stages this one private file.
         if crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)? {
             return Err("gate setup changed the slot allocation".into());
         }
-        // Git refuses an exact exclusion of an ignored path, so match the name with a glob.
-        git(&["add", "-A", "--", ".", ":(exclude,top,glob).slot.en[v]"])?;
-    } else {
-        git(&["add", "-A", "--", "."])?;
+        // Git refuses to exclude an ignored path from add, so drop the file afterwards.
+        git(&["rm", "-q", "--cached", "--ignore-unmatch", "--", slot])?;
     }
     if git(&["write-tree"])? != tree {
         return Err(changed.into());
