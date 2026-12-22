@@ -9,7 +9,10 @@ use crate::{
 };
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state, validate::is_git_sha};
-use slop_spine::ship::{child, git};
+use slop_spine::{
+    receipt,
+    ship::{child, git},
+};
 use std::{
     fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -384,6 +387,41 @@ fn on_branch(repo: &Path, ws: &Path, dir: &Path, name: &str) -> Result<(), Strin
     ))
 }
 
+/// Deletes the gate folders of a removed workspace. The workspace is gone by then, so a folder that
+/// cannot go is only named.
+fn gates(ws: &Path, name: &str) {
+    let clear = || -> Result<(), String> {
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
+        let current = receipt::gate_root(&home, name)?;
+        for root in [Some(current), receipt::legacy_gate_root(&home, name)?]
+            .into_iter()
+            .flatten()
+        {
+            let left = |why: &str| {
+                let root = repository::sanitize(&root.to_string_lossy());
+                format!("left gate folder {root}: {why}")
+            };
+            let meta = match root.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Ok(meta) if meta.is_dir() => meta,
+                _ => return Err(left("not a folder")),
+            };
+            // The folder name holds only the task, so a workspace of another repository shares it.
+            if !pin::namesakes(ws)?.is_empty() {
+                return Err(left(
+                    "a workspace with this name in another repository uses it",
+                ));
+            }
+            make_writable(&root, Some((meta.dev(), meta.ino())))?;
+            fs::remove_dir_all(&root).map_err(|e| left(&e.to_string()))?;
+        }
+        Ok(())
+    };
+    if let Err(e) = clear() {
+        eprintln!("{e}");
+    }
+}
+
 fn vacant(ws: &Path) -> Result<(), String> {
     if collect_occupants(ws, &occupants_rows()?)?.is_empty() {
         Ok(())
@@ -467,6 +505,7 @@ fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Va
     }
     slot.release()?;
     pin::retire_absent(ws)?;
+    gates(ws, name);
     Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
 }
 
@@ -683,6 +722,7 @@ pub(super) fn execute(
             }
         }
     }
+    gates(ws, name);
     Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
 }
 

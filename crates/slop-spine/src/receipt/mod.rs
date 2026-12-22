@@ -11,7 +11,7 @@ pub const COMMANDS: &[Command] = &[Command {
 }];
 use crate::{Result, candidate, digest, lock::Session, profile::Hook};
 use serde::{Deserialize, Serialize};
-use slop_core::api::process;
+use slop_core::api::{lock::Lock, process};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -90,6 +90,17 @@ pub fn gate_root(home: &Path, task: &str) -> Result<PathBuf> {
     Ok(home.join(format!(".slop-gate-{name}")))
 }
 
+/// The folder that versions before #299 used for a long task name.
+pub fn legacy_gate_root(home: &Path, task: &str) -> Result<Option<PathBuf>> {
+    let root = gate_root(home, task)?;
+    let name = root.file_name().and_then(|v| v.to_str());
+    let digest = name.and_then(|v| v.strip_prefix(".slop-gate-."));
+    Ok(digest.map(|digest| home.join(format!(".slop-gate-~{digest}"))))
+}
+
+const RUN: &str = ".run-";
+const LOCK: &str = "lock";
+
 pub(crate) fn private_root(s: &Session) -> Result<PathBuf> {
     // The launcher sets TMPDIR inside the source checkout. Node searches all parents.
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
@@ -117,7 +128,6 @@ pub(crate) fn private_root(s: &Session) -> Result<PathBuf> {
         return Err("unsafe gate directory".into());
     }
     // A package or config here would affect every copy below this root.
-    const RUN: &str = ".run-";
     for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
@@ -135,12 +145,38 @@ pub(crate) fn private_root(s: &Session) -> Result<PathBuf> {
     Ok(root)
 }
 
-fn gate_dir(s: &Session) -> Result<tempfile::TempDir> {
-    tempfile::Builder::new()
-        .prefix(".run-")
+/// Removes the copies of killed gates. Repositories with the same task name share the folder, so
+/// only the lock inside a copy tells whether its gate still runs.
+fn clean(root: &Path) -> Result<()> {
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let run = entry.map_err(|e| e.to_string())?.path();
+        let lock = run.join(LOCK);
+        // A copy without a lock comes from an older version and goes with the workspace.
+        if lock.symlink_metadata().is_err() {
+            continue;
+        }
+        if let Ok(_ended) = Lock::acquire(&lock)
+            && let Err(e) = fs::remove_dir_all(&run)
+        {
+            eprintln!("left {}: {e}", run.display());
+        }
+    }
+    Ok(())
+}
+
+fn gate_dir(s: &Session) -> Result<(tempfile::TempDir, Lock)> {
+    let root = private_root(s)?;
+    clean(&root)?;
+    let dir = tempfile::Builder::new()
+        .prefix(RUN)
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(private_root(s)?)
-        .map_err(|e| e.to_string())
+        .tempdir_in(root)
+        .map_err(|e| e.to_string())?;
+    // The lock gets its name only when it is held, so no other gate takes this copy for a dead one.
+    let new = dir.path().join("lock.new");
+    let lock = Lock::acquire(&new).map_err(|e| e.to_string())?;
+    fs::rename(new, dir.path().join(LOCK)).map_err(|e| e.to_string())?;
+    Ok((dir, lock))
 }
 
 fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()> {
@@ -165,10 +201,6 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
     };
     git(&["read-tree", tree])?;
     if let Some(slot) = &s.launch.allocation {
-        // checkout validates the allocation name and stages this one private file.
-        if crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)? {
-            return Err("gate setup changed the slot allocation".into());
-        }
         // Git refuses to exclude an ignored path, and add skips that path anyway.
         let ignored = git(&[
             "ls-files",
@@ -188,6 +220,13 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
     }
     if git(&["write-tree"])? != tree {
         return Err(changed.into());
+    }
+    // checkout validates the allocation name and stages this one private file. A Git filter can
+    // change it, so compare it after the last Git call.
+    if let Some(slot) = &s.launch.allocation
+        && crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)?
+    {
+        return Err("gate setup changed the slot allocation".into());
     }
     Ok(())
 }
@@ -257,7 +296,7 @@ pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_j
     s.save(&file, &record)?;
     let (phase, out) = if kind == "gate" {
         gate_dir(s)
-            .and_then(|dir| run_gate(s, &c, hook, dir.path()))
+            .and_then(|(dir, _lock)| run_gate(s, &c, hook, dir.path()))
             .map_err(|e| crate::gate::failure(s, &c, &e, None))
     } else {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
