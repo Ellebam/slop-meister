@@ -127,26 +127,26 @@ pub(super) fn redact(text: &str) -> String {
             // The values are a quoted text, a login scheme, a YAML block, a typed literal or one word.
             concat!(
                 r"(?i)([\w-]*(?:LABEL|authorization|passcode|pwd|[_-]pass|(?-i:_(?:KEY|PAT|AUTH)))\b",
-                r#"[\\"'`*]*\s*(?:=>|!?[:=]+)[\s*]*|--[\w-]*(?:LABEL|user|auth|key)(?:=|\s+))"#,
+                r#"[\\"'`*]*\s*(?:=>|!?[:=]+)[\s*]*|--[\w-]*(?:LABEL|user|auth|key|passcode|pwd|[_-]pass)(?:=|\s+))"#,
                 r"NESTED(?:QUOTED|(?:basic|digest|negotiate|oauth|token|aws4\S*)\s[^\n]*|",
                 r#"[|>][+-]?[ \t]*(?:\n[ \t]+[^\n]*)+|[&\w][^\n"=]{0,40}=\s*QUOTED|\S+)"#
             ),
-            // The password after a short option, glued to -p or as the next word.
+            // The password after the short option of a command. Other options and lines stay.
             concat!(
-                r"(\b(?:(?:mysql|mariadb)[\w-]*GAP-p|sshpassGAP-p\s*|",
-                r"(?:redis-cli|docker\s+login)GAP-[ap]\s+))(?:QUOTED|[^\s=]\S*)"
+                r"(\b(?:(?:mysql|mariadb)[\w-]*GAP-p|sshpass[ \t]+(?:-v[ \t]+)?-p[ \t]*|",
+                r"redis-cliGAP-a[ \t]+|docker[ \t]+loginGAP-p[ \t=]*))(?:QUOTED|[^\s=]\S*)"
             ),
             r"(?i)\b(LABEL\s+(?:(?:is|was):?\s+)?)WORD",
             concat!(
                 r"(?:\bsk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]+|",
                 r"eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)+|",
-                r"\b(?:[rs]k_(?:live|test)_|whsec_|SG\.|pypi-AgE|hv[sbr]\.)[\w+/=.-]{8,}|\{S?SHA\d*\}[\w+/=]+"
+                r"(?:\b|\\[nrt])(?:[rs]k_(?:live|test)_|whsec_|SG\.|pypi-AgE|hv[sbr]\.)[\w+/=.-]{8,}|\{S?SHA\d*\}[\w+/=]+"
             ),
         ]
         .map(|rule| {
             let rule = rule.replace("NESTED", NESTED).replace("LABEL", LABEL);
             let rule = rule.replace("QUOTED", QUOTED).replace("WORD", WORD);
-            let rule = rule.replace("GAP", r"\s(?:[^\n|;&]{0,100}\s)??");
+            let rule = rule.replace("GAP", r"[ \t](?:(?:[^\n|;&]|\\\n){0,100}?[ \t])??");
             Regex::new(&rule).unwrap()
         })
     });
@@ -791,6 +791,12 @@ const FAKE: &[&str] = &[
     "sshpass -p QQ ssh host",
     "redis-cli -h cache -a QQ ping",
     "docker login -u alice -p \"QQ QQ\" example.invalid",
+    "mysql -u root -pQQ -phase",
+    "redis-cli -h cache -a QQ -p 6379 ping",
+    "docker login \\\n  -u alice \\\n  -p QQ example.invalid",
+    "docker login -u alice -pQQ example.invalid",
+    "log\\nsk_live_QQQQQQQQ",
+    "cmd --passcode QQ --db-pass QQ x",
     "passcode: QQ",
     "Server=db;Uid=alice;Pwd=QQ;",
     "db_pass=QQ",
@@ -803,6 +809,10 @@ fn redact_keeps_normal_words_next_to_the_forms_of_a_secret() {
         "tests pass: 22, bypass = true, compass: north",
         "mysql -p shop, mysql --port 3306 and ssh -p 2222 host",
         "docker login -u alice && docker run -p 8080:80 image",
+        "docker login\ndocker run -p 8080:80 image",
+        "redis-cli -h cache -p 6379 ping",
+        "sshpass -e ssh -p 2222 host, sshpass -f file ssh -p 2222 host",
+        "The task_test_runner and disk_test_results stay",
         "mkdir -p build/out and cp -a one two",
         "The pypi-publish job and the names sk_live_, whsec_ and hvs. stay",
     ] {
