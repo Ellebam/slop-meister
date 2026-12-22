@@ -21,6 +21,7 @@ pub(crate) mod models;
 pub(crate) mod runner;
 use crate::{Result, arg, candidate, digest, lock::Session, read};
 use members::Group;
+pub use runner::redact;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;

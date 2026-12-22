@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, release::Digest};
 use std::{
     collections::BTreeSet,
+    io,
     path::{Path, PathBuf},
     process,
     time::Duration,
@@ -97,7 +98,33 @@ pub(crate) fn mode(task: &str) -> Option<&'static str> {
         })
 }
 
-fn launch(i: &Identity, data: &Value, mode: &str) -> Result<&'static str, String> {
+fn arguments(i: &Identity, data: &Value) -> Result<Vec<String>, String> {
+    let target = if data["directory"] == false {
+        let repo = i
+            .workspace
+            .parent()
+            .filter(|p| p.ends_with(".worktrees"))
+            .and_then(Path::parent)
+            .and_then(Path::to_str);
+        repo.ok_or("repository unreadable")?
+    } else {
+        "--directory"
+    };
+    let plot = data["plot"].as_str().ok_or("unknown plot")?;
+    let args = [
+        "launch",
+        target,
+        plot,
+        &i.task,
+        "--redispatch",
+        "--tool",
+        &i.tool,
+    ];
+    Ok(args.map(String::from).to_vec())
+}
+
+/// Start the worker. The second value is the reason when no start is confirmed.
+fn launch(i: &Identity, data: &Value, mode: &str) -> Result<(&'static str, String), String> {
     let digest = Digest::try_from(
         data["release"]
             .as_str()
@@ -105,25 +132,7 @@ fn launch(i: &Identity, data: &Value, mode: &str) -> Result<&'static str, String
             .to_owned(),
     )?;
     let mut cmd = process::Command::new(workspace::pinned(&digest)?);
-    cmd.args(["--json", "launch"]);
-    if data["directory"] == false {
-        let repo = i
-            .workspace
-            .parent()
-            .filter(|p| p.ends_with(".worktrees"))
-            .and_then(Path::parent)
-            .ok_or("repository unreadable")?;
-        cmd.arg(repo);
-    } else {
-        cmd.arg("--directory");
-    }
-    cmd.args([
-        data["plot"].as_str().ok_or("unknown plot")?,
-        &i.task,
-        "--redispatch",
-        "--tool",
-        &i.tool,
-    ]);
+    cmd.arg("--json").args(arguments(i, data)?);
     let kickoff = format!(
         "Mode: {mode}\n\nContinue from your task notes at {}/{}-NOTES.md. Your previous native session ({}) reached the compaction limit.\nDispatcher: bot:Dispatcher\nSole recovery owner: host:local\n",
         i.workspace.display(),
@@ -145,15 +154,70 @@ fn launch(i: &Identity, data: &Value, mode: &str) -> Result<&'static str, String
                         && r["result"]["workspace"] == json!(i.workspace)
                 }) =>
         {
-            "redispatched"
+            ("redispatched", String::new())
         }
-        Ok(o) if o.code != 0 => "launch-failed",
-        _ => "launch-unconfirmed",
+        Ok(o) if o.code != 0 => ("launch-failed", handled::cause(&o.stdout, &o.stderr)),
+        _ => (
+            "launch-unconfirmed",
+            "the launcher gave no readable answer".into(),
+        ),
     })
 }
 
 fn row(i: &Identity, action: &str) -> Value {
     json!({"workspace":i.workspace,"task":i.task,"tool":i.tool,"session_id":i.session_id,"action":action})
+}
+
+/// Start a checked worker and tell its manager once when that fails.
+fn start(
+    i: &Identity,
+    data: &Value,
+    mode: &str,
+    handled: &mut Handled,
+    file: &Path,
+) -> Result<Value, String> {
+    let plot = data["plot"].as_str().ok_or("missing plot")?;
+    let Ok(owner) = crate::node::guard(plot, data["manager_run"].as_str()) else {
+        return Ok(row(i, "owner-held"));
+    };
+    let unheard = handled.reserve(i);
+    handled.save(file)?;
+    // The launcher takes the roster lock again before starting the worker.
+    drop(owner);
+    let (action, reason) = launch(i, data, mode)
+        .unwrap_or_else(|e| ("launch-failed", handled::cause(b"", e.as_bytes())));
+    let mut out = row(i, action);
+    if action != "launch-failed" {
+        // An unconfirmed start can still arrive, so it gets no second one.
+        handled.settle(&i.session_id);
+        handled.save(file)?;
+    }
+    if action == "redispatched" {
+        return Ok(out);
+    }
+    if unheard {
+        let next = if handled.retries(&i.session_id) {
+            "The job tries once more in its next run."
+        } else {
+            "The job does not try again."
+        };
+        let command: Vec<_> = arguments(i, data)?
+            .iter()
+            .map(|s| crate::clients::quote(s))
+            .collect();
+        let text = format!(
+            "The automatic restart of this worker did not succeed.\nReason: {reason}\nAn old session that still runs was left alone. {next} If no session runs in the workspace after five minutes, start the worker on its host with:\nprintf 'Mode: {mode}\\n\\nContinue from your task notes.\\n' | slop {}\nThis notice grants no authority.",
+            command.join(" ")
+        );
+        let mail = tell(i, "Automatic restart failed", &text);
+        if mail != "not-sent" {
+            handled.mailed(&i.session_id);
+            handled.save(file)?;
+        }
+        out["mail"] = mail.into();
+    }
+    out["reason"] = reason.into();
+    Ok(out)
 }
 
 fn tell(i: &Identity, subject: &str, text: &str) -> &'static str {
@@ -162,6 +226,63 @@ fn tell(i: &Identity, subject: &str, text: &str) -> &'static str {
         Ok(false) => "not-sent",
         Err(_) => "unconfirmed",
     }
+}
+
+/// True when neither Orca nor the process list shows anything that runs in the workspace.
+fn empty(i: &Identity, inventory: &Value) -> bool {
+    let ws = json!(i.workspace);
+    let mut trees = inventory["worktrees"].as_array().into_iter().flatten();
+    let listed = trees.any(|w| {
+        let mut agents = w["agents"].as_array().into_iter().flatten();
+        w["path"] == ws && agents.any(|a| a["hasLivePty"] != false)
+    });
+    !listed
+        && identity::home()
+            .is_ok_and(|home| crate::clients::known(&i.workspace, &home, &i.task) == Ok(None))
+        && workspace::occupants(&i.workspace).is_ok_and(|found| found.is_empty())
+}
+
+/// The run after a failed start. Only a workspace without any session gets the one more try.
+fn recover(
+    old: &Identity,
+    inventory: &Value,
+    handled: &mut Handled,
+    file: &Path,
+    dry: bool,
+) -> Result<Option<Value>, String> {
+    let same = Identity::read(&old.workspace).as_ref() == Ok(old);
+    let stopped = identity::path(&old.workspace)?
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    let out = if !same && !stopped || !old.workspace.is_dir() {
+        // Somebody started a new session or removed the workspace.
+        None
+    } else if !empty(old, inventory) {
+        if same {
+            handled.keep(&old.session_id);
+            if !dry {
+                handled.save(file)?;
+            }
+            return Ok(None);
+        }
+        let mut v = row(old, "skipped");
+        v["reason"] = "workspace-not-empty".into();
+        Some(v)
+    } else {
+        match (saved(old), mode(&old.task)) {
+            _ if dry => return Ok(Some(row(old, "would-redispatch"))),
+            (Some(data), Some(mode)) => Some(start(old, &data, mode, handled, file)?),
+            (None, _) => Some(row(old, "session-state")),
+            (_, None) => Some(row(old, "unknown-mode")),
+        }
+    };
+    // A held owner used no try, so a later run looks again.
+    let held = out.as_ref().is_some_and(|v| v["action"] == "owner-held");
+    if !dry && !held {
+        handled.settle(&old.session_id);
+        handled.save(file)?;
+    }
+    Ok(out)
 }
 
 fn evaluate(
@@ -216,14 +337,7 @@ fn evaluate(
     {
         return Ok(Some(row(i, "state-changed")));
     }
-    let Ok(owner) = crate::node::guard(plot, data["manager_run"].as_str()) else {
-        return Ok(Some(row(i, "owner-held")));
-    };
-    handled.reserve(&i.session_id);
-    handled.save(file)?;
-    // The launcher takes the roster lock again before starting the worker.
-    drop(owner);
-    Ok(Some(row(i, launch(i, &data, mode)?)))
+    start(i, &data, mode, handled, file).map(Some)
 }
 
 /// Name what keeps an ended turn open. The manager hears about it once, after 30 minutes.
@@ -268,6 +382,10 @@ pub(crate) fn run(dry: bool) -> Result<Value, String> {
     let inventory = worker::inventory("local")?;
     let mut checked = BTreeSet::new();
     let mut actions = vec![];
+    // A stopped worker is in no agent list, so the failed starts come from the saved state.
+    for old in handled.stopped() {
+        actions.extend(recover(&old, &inventory, &mut handled, &file, dry)?);
+    }
     for tree in inventory["worktrees"].as_array().unwrap() {
         let ws = Path::new(tree["path"].as_str().unwrap());
         if !tree["agents"].as_array().unwrap().is_empty()

@@ -142,8 +142,8 @@ impl Options {
                 ("claude", "--effort") => native.next().ok_or("missing client effort")?.1.as_str(),
                 _ => return Err("unsupported client option or override".into()),
             };
-            let valid = matches!(value, "low" | "medium" | "high")
-                || matches!((self.tool(), value), ("codex", "xhigh") | ("claude", "max"));
+            let valid = matches!(value, "low" | "medium" | "high" | "xhigh")
+                || (self.tool() == "claude" && value == "max");
             if !valid || effort.is_some() || self.has("tier") || self.has("kind") {
                 return Err("invalid or duplicate client effort".into());
             }
