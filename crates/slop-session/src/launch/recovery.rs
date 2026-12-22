@@ -258,7 +258,13 @@ pub(super) fn issue(o: &Options, ws: &Path, reuse: bool) -> Result<Option<u64>, 
             }
             Ok(Some(saved))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && id.is_none() => Ok(None),
+        // A launch that failed early saved no association, so its retry names the issue again.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && (id.is_none() || o.has("redispatch")) =>
+        {
+            Ok(id)
+        }
         Err(_) => Err("missing or unreadable issue association".into()),
     }
 }

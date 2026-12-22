@@ -234,3 +234,20 @@ fn manager(t: &mut World) -> (PathBuf, slop_core::api::lock::Lock) {
     t.env.insert("ORCA_AGENT_SESSION_ID", "chat".into());
     (bot, lock)
 }
+
+#[test]
+fn launch_waits_for_another_render() {
+    let t = World::new("slopmeister-render");
+    let args = ["--tool", "codex", "--model", "fixture-model", "--preflight"];
+    let first = t.launch(&args);
+    assert_eq!(first["ok"], true, "{first}");
+    let file = t.home.join(".local/share/slop/dist/render.lock");
+    let guard = slop_core::api::lock::Lock::acquire(&file).unwrap();
+    std::thread::scope(|s| {
+        let second = s.spawn(|| t.launch(&args));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        drop(guard);
+        let second = second.join().unwrap();
+        assert_eq!(second["ok"], true, "{second}");
+    });
+}

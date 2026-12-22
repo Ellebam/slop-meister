@@ -350,7 +350,7 @@ pub(crate) fn run(
     } else {
         (
             0,
-            execute(&opts, render, None, None, &mut false).map_err(|e| (1, e))?,
+            execute(&opts, render, None, None, &mut None).map_err(|e| (1, e))?,
         )
     };
     if report && code == 0 && value["confirmed"] == true {

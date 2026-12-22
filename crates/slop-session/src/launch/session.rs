@@ -13,7 +13,7 @@ pub(crate) fn execute(
     render: Renderer,
     input: Option<&str>,
     remote_manager: Option<&str>,
-    written: &mut bool,
+    written: &mut Option<PathBuf>,
 ) -> Result<Value, String> {
     o.validate()?;
     prepare(o, render, input, remote_manager, None, written)
@@ -24,7 +24,7 @@ pub(crate) fn prepare(
     input: Option<&str>,
     remote_manager: Option<&str>,
     dispatcher: Option<(&str, bool)>,
-    written: &mut bool,
+    written: &mut Option<PathBuf>,
 ) -> Result<Value, String> {
     run(o, render, input, remote_manager, dispatcher, written, None)
 }
@@ -35,7 +35,7 @@ pub(super) fn run(
     input: Option<&str>,
     remote_manager: Option<&str>,
     dispatcher: Option<(&str, bool)>,
-    written: &mut bool,
+    written: &mut Option<PathBuf>,
     probe: Option<&slop_core::api::release::Digest>,
 ) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
@@ -360,6 +360,7 @@ pub(super) fn run(
             false,
         )?;
     if o.has("preflight") {
+        o.refuse_text(input)?;
         let mut reply = json!({
             "preflight": true,
             "readiness_ms": readiness.ms(),
@@ -398,6 +399,8 @@ pub(super) fn run(
     if launching && !o.has("preflight") {
         clients::preflight_start(o, &ws, &home, &policy, &pin, reuse, probe.is_some())?;
     }
+    // Look as late as possible, so a slow producer has the time of all checks.
+    o.refuse_text(input)?;
     let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
         Some(Claim::begin(
             repo.as_deref().ok_or("issue requires repository")?,
@@ -415,7 +418,7 @@ pub(super) fn run(
     let remote_mode = input.is_some() && probe.is_none();
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
-    *written = true;
+    *written = Some(ws.clone());
     let delivery = repository::Delivery {
         pin: &pin,
         dist: &dist,

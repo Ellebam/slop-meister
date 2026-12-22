@@ -8,7 +8,7 @@ use slop_spine::{
 };
 use std::{
     fs,
-    io::{IsTerminal, Read},
+    io::{BufRead, IsTerminal, Read},
     path::{Path, PathBuf},
 };
 pub(super) fn source(
@@ -92,8 +92,55 @@ fn stdin() -> Result<String, String> {
     Ok(text)
 }
 
+/// Report text on stdin without waiting for it. An open pipe that stays silent counts as empty.
+fn has_text() -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut stdin = std::io::stdin().lock();
+    if stdin.is_terminal() {
+        return false;
+    }
+    let mut seen = 0;
+    while seen <= 1024 * 1024 {
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let ready = poll(&mut [PollFd::new(&stdin, PollFlags::IN)], Some(&now));
+        if !ready.is_ok_and(|n| n > 0) {
+            return false;
+        }
+        let read = match stdin.fill_buf() {
+            Ok(bytes) if bytes.iter().any(|b| !b.is_ascii_whitespace()) => return true,
+            Ok(bytes) if !bytes.is_empty() => bytes.len(),
+            _ => return false,
+        };
+        stdin.consume(read);
+        seen += read;
+    }
+    true
+}
+
 impl Options {
+    /// `--issue` and `--note` fetch the kickoff, so text from the caller would be lost.
+    pub(super) fn refuse_text(&self, input: Option<&str>) -> Result<(), String> {
+        let hint = if let Some(id) = self.get("issue") {
+            format!("--issue would drop the text on stdin. Use --issue-id {id} to start with it")
+        } else if self.has("note") {
+            "--note would drop the text on stdin. Leave --note out, and add --issue-id <n> if the text belongs to an issue"
+                .into()
+        } else {
+            return Ok(());
+        };
+        if ["reload", "confirm", "abandon"].iter().any(|k| self.has(k))
+            || !input.map_or_else(has_text, |text| !text.trim().is_empty())
+        {
+            return Ok(());
+        }
+        Err(hint)
+    }
+
     pub(crate) fn remote_input(&self) -> Result<String, String> {
+        self.refuse_text(None)?;
         if [
             "preflight",
             "reload",

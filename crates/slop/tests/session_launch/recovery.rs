@@ -1229,6 +1229,7 @@ fn post_write_start_failure_names_state_and_retry() {
     {
         let name = "slopmeister-retry-note";
         let mut t = World::new(name);
+        t.kickoff = "";
         put(
             t.home
                 .join(".config/slop/overlay/plots/slopmeister/plot.toml"),

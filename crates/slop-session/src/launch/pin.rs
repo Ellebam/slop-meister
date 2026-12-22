@@ -23,11 +23,10 @@ use std::{
     fs, io,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const INDEX_WAIT: Duration = Duration::from_secs(15);
-const INDEX_POLL: Duration = Duration::from_millis(50);
 
 /// Proof token that the caller holds `launch-index.lock`.
 #[must_use = "the index lock is released when the guard is dropped"]
@@ -50,32 +49,20 @@ fn check_index_lock(root: &Path) -> Result<(), String> {
 pub(crate) fn lock_index_within(root: &Path, wait: Duration) -> Result<IndexLock, String> {
     ensure(root)?;
     let path = root.join("launch-index.lock");
-    let deadline = Instant::now() + wait;
-    loop {
-        match Lock::acquire(&path) {
-            Ok(guard) => return Ok(IndexLock { _guard: guard }),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                let now = Instant::now();
-                if now >= deadline {
-                    let waited = if wait.is_zero() {
-                        String::new()
-                    } else {
-                        format!(" after {}s", wait.as_secs())
-                    };
-                    return Err(format!("launch index busy: launch-index.lock held{waited}"));
-                }
-                let sleep = INDEX_POLL.min(deadline.saturating_duration_since(now));
-                if !sleep.is_zero() {
-                    std::thread::sleep(sleep);
-                }
-            }
-            Err(e) => {
-                return Err(format!(
-                    "launch index unsafe: {}",
-                    crate::repository::sanitize(&e.to_string())
-                ));
-            }
+    match Lock::within(wait, || Lock::acquire(&path)) {
+        Ok(guard) => Ok(IndexLock { _guard: guard }),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+            let waited = if wait.is_zero() {
+                String::new()
+            } else {
+                format!(" after {}s", wait.as_secs())
+            };
+            Err(format!("launch index busy: launch-index.lock held{waited}"))
         }
+        Err(e) => Err(format!(
+            "launch index unsafe: {}",
+            crate::repository::sanitize(&e.to_string())
+        )),
     }
 }
 
@@ -460,7 +447,7 @@ fn lock_index_waits_for_holder_times_out_and_rejects_unsafe() {
 
     // Persistent holder times out with "launch index busy:".
     let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let err = lock_index_within(&root, Duration::from_millis(120))
         .err()
         .unwrap();
@@ -473,7 +460,7 @@ fn lock_index_waits_for_holder_times_out_and_rejects_unsafe() {
     let held = lock_index_within(&root, Duration::from_secs(1)).unwrap();
     let hard = root.join("launch-index.hardlink");
     fs::hard_link(&lock_path, &hard).unwrap();
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let hard_err = lock_index_within(&root, Duration::from_secs(5))
         .err()
         .unwrap();
@@ -487,7 +474,7 @@ fn lock_index_waits_for_holder_times_out_and_rejects_unsafe() {
     let target = root.join("elsewhere");
     fs::write(&target, b"").unwrap();
     symlink(&target, &lock_path).unwrap();
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let unsafe_err = lock_index_within(&root, Duration::from_secs(5))
         .err()
         .unwrap();
@@ -504,7 +491,7 @@ fn lock_index_waits_for_holder_times_out_and_rejects_unsafe() {
         .status()
         .unwrap();
     assert!(status.success());
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let fifo_err = lock_index_within(&root, Duration::from_secs(5))
         .err()
         .unwrap();

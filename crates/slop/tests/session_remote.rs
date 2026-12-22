@@ -193,6 +193,23 @@ exec "$EXE" remote-stdio
         "{refused}"
     );
     assert!(!home.join("absent-repository").exists());
+
+    // A refused request names its field.
+    let field = "slopmeister-field";
+    let (_, refused) = run(&sender, &["launch", "relative/repo", "slopmeister", field]);
+    let message = refused["error"].as_str().unwrap();
+    assert!(
+        message.starts_with("remote launch refused: invalid request: repository"),
+        "{refused}"
+    );
+
+    // Text on stdin would be lost with --issue, so the sender refuses it, also for a preflight.
+    let issue = ["launch", absent, "slopmeister", field, "--issue", "5"];
+    for extra in [&[][..], &["--preflight"]] {
+        let (_, refused) = run(&sender, &[&issue, extra].concat());
+        let message = refused["error"].as_str().unwrap();
+        assert!(message.contains("--issue-id 5"), "{refused}");
+    }
     assert!(!home.join(".slop/sessions/slopmeister-early").exists());
 
     write_file(
@@ -227,7 +244,22 @@ esac
             && message.contains("Repair"),
         "{reply}"
     );
-    assert!(home.join(".slop/sessions/slopmeister-missing").is_dir());
+    assert!(message.contains("; exists: workspace /"), "{reply}");
+    let sessions = home.join(".slop/sessions");
+    assert!(sessions.join("slopmeister-missing").is_dir());
+
+    // An unclassified failure keeps the reason a local caller reads and says that no workspace exists.
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o777)).unwrap();
+    missing[2] = "slopmeister-unsafe";
+    let (_, reply) = run(&sender, &missing);
+    let message = reply["error"].as_str().unwrap();
+    assert!(
+        message.starts_with("uncertain_mutation: unsafe")
+            && message.ends_with("; exists: no workspace"),
+        "{reply}"
+    );
+    assert!(!sessions.join(missing[2]).exists());
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
     write_file(&sender.join(".config/slop/host"), "control", 0o600);
     write_file(
         &sender.join(".orca/bots/sample/bot.json"),
