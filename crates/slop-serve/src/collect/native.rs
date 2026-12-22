@@ -175,6 +175,19 @@ fn mode(file: &Path) -> Option<String> {
     (input.get_ref().limit() == 0).then(String::new)
 }
 
+/// The permission hook writes one small private file for each Claude session.
+fn waiting(home: &Path, session: &str) -> bool {
+    let file = home.join(format!(
+        ".local/state/slopmeister/prompt-signals/claude-{session}.json"
+    ));
+    small(&file, 1024, true)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|v| {
+            v["session_id"] == session && v["tool"] == "claude" && v["state"] == "waiting"
+        })
+}
+
 pub(super) fn total(u: &Usage) -> u64 {
     [u.input, u.output, u.cache_read, u.cache_write]
         .into_iter()
@@ -310,6 +323,9 @@ impl Pass {
         }
         if s["turn"] == "open" && saved["at"].as_i64().is_some_and(|t| now() - t > 300000) {
             s["turn"] = "quiet".into()
+        }
+        if tool == "claude" && waiting(home, key) {
+            s["turn"] = "approval".into()
         }
         let tokens = total(&a.batch.usage);
         if tokens > 0 {

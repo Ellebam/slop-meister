@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, writeFileSync, readFileSync, statSync, utimesSync} from 'node:fs';
+import {mkdirSync, writeFileSync, readFileSync, statSync, utimesSync, chmodSync} from 'node:fs';
 import {join} from 'node:path';
 
 const [binary, directory] = process.argv.slice(2);
@@ -115,3 +115,19 @@ save(join(config, 'stages.json'), [gate('plan_review_failed', 1700000001), gate(
 save(file, {worktrees});
 const gates = sample();
 assert.deepEqual([gates.sessions[0].stage, gates.host.progress.status, gates.host.finished.status], ['implement', 'off', 'off']);
+// Claude waits for a permission. Orca calls the session done, and only the private file of the hook says that it needs a person.
+const shed = join(home, 'shed'), asking = 'a4d184fc-ef88-4ee9-9316-383efbf02a46', projects = join(home, '.claude/projects/shed');
+const signals = join(home, '.local/state/slopmeister/prompt-signals'), signal = join(signals, `claude-${asking}.json`);
+for (const path of [shed, projects, signals]) mkdirSync(path, {recursive: true, mode: 0o700});
+save(join(launch, createHash('sha256').update(shed).digest('hex') + '.json'), {workspace: shed, session_id: asking, tool: 'claude', state: 'confirmed'});
+writeFileSync(join(projects, asking + '.jsonl'), JSON.stringify({type: 'user', timestamp, message: {content: 'Mode: freeform\n\nomit-me'}}) + '\n');
+save(file, {worktrees: [{path: shed, agents: [agent('term_6', 'done', 'claude')]}]});
+const waiting = {session_id: asking, tool: 'claude', state: 'waiting', since: timestamp};
+const turns = () => sample().sessions.map(s => [s.turn, s.mode]);
+save(signal, waiting);
+assert.deepEqual(turns(), [['approval', 'freeform']]);
+save(signal, {...waiting, session_id: id});
+assert.deepEqual(turns(), []);
+save(signal, waiting);
+chmodSync(signal, 0o644);
+assert.deepEqual(turns(), []);
