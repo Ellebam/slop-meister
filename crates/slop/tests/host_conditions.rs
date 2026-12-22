@@ -622,7 +622,6 @@ fn workspace_remove_handles_detached_head_and_readonly_files() {
 
 // Case 8 (#236): review evidence must keep braces, URLs and commit hashes readable while masking secrets.
 #[test]
-#[should_panic(expected = "expected #236 fix")]
 fn review_evidence_keeps_code_braces_urls_and_commit_hashes() {
     let t = HostWorld::new("demo");
     put(t.repo.join(".gitignore"), "*-NOTES.md\n");
@@ -698,19 +697,10 @@ printf '{"v":1,"exit_code":0,"ok":true,"result":{"worktree":"%s","task":"demo","
         .iter()
         .filter_map(|f| f["title"].as_str())
         .collect();
-    if reply["result"]["reviewer_passed"] == true
-        && titles.len() == 4
-        && titles[0].contains(brace)
-        && titles[1].contains(url)
-        && titles[2].contains(commit)
-        && titles[3].contains("[REDACTED]")
-    {
-        return;
-    }
-    xfail(
-        236,
+    assert!(
         reply["result"]["reviewer_passed"] == true
-            && titles == ["[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]"],
-        reply,
+            && titles[..3] == [brace, url, commit]
+            && titles[3] == "api_key=[REDACTED]",
+        "{reply}"
     );
 }

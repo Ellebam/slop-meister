@@ -1,32 +1,13 @@
-use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use std::sync::LazyLock;
 
 const BUDGET: usize = 32 * 1024;
 // Reserve keys, array delimiters and the five numeric omission counters.
 const METADATA: usize = 512;
 
-// Check the entire decoded field before truncation. A partial credential is still sensitive.
 fn text(value: &Value) -> Option<Value> {
-    static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r#"(?x) (?i:(?:password|passwd|passphrase|token|secret|credential|api[\s_-]?key|"#,
-            r#"(?:access|auth|signing)[\s_-]*key)(?:["']?\s*[:=]|\s+\S)|"#,
-            r#"(?:authorization|cookie|credentials)["']?\s*[:=]|private[\s_-]*key|"#,
-            r"bearer\s|--(?:user|auth)(?:=|\s)|\bsk-|gh[pousr]_|github_pat_|glpat-|",
-            r"xox[abprs]-|AKIA|AIza|notion_|secret_|eyJ[\w-]+\.|://)|",
-            r"[A-Za-z0-9+=]{32,}|\b[A-Z_]{3,}\s*=[^=]|[{}\\]|",
-            r"\p{Cf}|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]"
-        ))
-        .unwrap()
-    });
-    let s = value.as_str()?;
-    if PRIVATE.is_match(s) {
-        return Some("[REDACTED]".into());
-    }
-    let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(line.into())
+    let safe = super::runner::redact(value.as_str()?);
+    Some(safe.split_whitespace().collect::<Vec<_>>().join(" ").into())
 }
 
 fn row(item: &Value, fields: &[&str]) -> Option<Value> {
@@ -161,13 +142,17 @@ impl Evidence {
 fn bounded_fields_mask_before_cutting_and_ignore_raw_payloads() {
     let details = serde_json::json!({
         "reason": format!("{} api key: hidden", "ok ".repeat(84)),
-        "reasons": ["\u{1b}[2Jhidden", "https://user:hidden@example.invalid", "op://hidden", "-----BEGIN PRIVATE KEY-----\nhidden", "ghp_hidden", "a\nb"],
+        "reasons": ["\u{1b}[2Jshown", "https://user:hidden@example.invalid", "op://hidden", "-----BEGIN PRIVATE KEY-----\nhidden", "ghp_hidden", "a\nb"],
         "findings": vec![serde_json::json!({"title":"界 ".repeat(100),"extra":"hidden"}); 100],
         "scenarios": [{"id":"task-one","status":"pass","evidence":[{"quote":"hidden"}]}],
         "raw":"hidden"
     });
     let safe = serde_json::json!(serde_json::from_value::<Evidence>(details).unwrap());
-    assert_eq!(safe["reason"], "[REDACTED]");
+    assert_eq!(
+        safe["reason"],
+        format!("{}api key: [REDACTED]", "ok ".repeat(84))
+    );
+    assert_eq!(safe["reasons"][0], "shown");
     assert_eq!(safe["reasons"][5], "a b");
     assert_eq!(safe["scenarios"][0]["id"], "task-one");
     let kept = safe["findings"].as_array().unwrap().len();
@@ -187,7 +172,29 @@ fn keep_review_locations_and_comparisons() {
         "mode=diff and line == 2",
         "count = 0 is accepted",
         "refusal_does_not_authorize_or_take_an_unusable_answer",
+        r"`${HOME}` in { braces } and a \ backslash",
+        "See https://example.invalid/a/hooks/pre.rs?tab=2 and http://127.0.0.1:8080/x@1",
+        "commit 0e7df8981234567890abcdef1234567890abcdef",
+        "aVeryLongCamelCaseFunctionNameThatKeepsGoingOnAndOn",
+        "The token budget, the secret rule and the password field stay",
+        // Normal words with digits after a name or an option.
+        "at: src/x1/runner2.rs:118, after: 1500ms, tag: v1.2.3-rc.1, --since 2026-12-22T00:46:45Z",
+        "let text = std::str::from_utf8(b); let n = 4096usize; digest: sha256:0e7df8981234",
+        r#"`tag="v1.2.3"`, {"a":"","b":"plain","c":[1,2]} and {\"id\":\"0e7df898\",\"tool\":\"codex\"}"#,
+        "page: https://example.invalid/x1?page=2&per_page=100 and link=//cdn.example.invalid/v2/a",
     ] {
         assert_eq!(text(&Value::from(s)), Some(s.into()));
+    }
+    // The border next to "token budget".
+    for (s, shown) in [
+        ("password is Ab3x here", "password is [REDACTED] here"),
+        ("password is aBcd here", "password is [REDACTED] here"),
+        ("password is ab#cd here", "password is [REDACTED] here"),
+        (
+            r#"The build has {"pin": "ab12", "tool": "codex"}, so the pin is old"#,
+            r#"The build has {"pin": [REDACTED], "tool": "codex"}, so the pin is old"#,
+        ),
+    ] {
+        assert_eq!(text(&Value::from(s)), Some(shown.into()));
     }
 }
