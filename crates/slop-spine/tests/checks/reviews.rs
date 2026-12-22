@@ -809,7 +809,7 @@ fn a_stopped_review_leaves_no_reviewer_and_no_copy() {
     script(
         &w.home.join("bin/codex"),
         &format!(
-            "cat > \"$HOME/prompt\"\nmkdir \"$CARGO_TARGET_DIR\" || exit 1\necho \"$CARGO_TARGET_DIR\" > \"$HOME/built\"\n{CODEX}\necho '{{\"passed\":true}}'"
+            "cat > \"$HOME/prompt\"\nmkdir -p \"$CARGO_TARGET_DIR/cache/in\" || exit 1\nchmod 500 \"$CARGO_TARGET_DIR/cache\"\necho \"$CARGO_TARGET_DIR\" > \"$HOME/built\"\n{CODEX}\necho '{{\"passed\":true}}'"
         ),
     );
     w.slop(DIFF);

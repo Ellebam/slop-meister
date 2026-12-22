@@ -10,12 +10,12 @@ use crate::{
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state, validate::is_git_sha};
 use slop_spine::{
-    receipt,
+    receipt::{self, make_writable},
     ship::{child, git},
 };
 use std::{
     fs,
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -194,111 +194,6 @@ fn nested(ws: &Path, allowed: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-fn make_writable_fd(
-    fd: &rustix::fd::OwnedFd,
-    display: &Path,
-    uid: u32,
-    expected_id: Option<(u64, u64)>,
-    depth: usize,
-) -> Result<(), String> {
-    use rustix::fs::{Dir, Mode, OFlags, fchmod, fstat, openat};
-    use rustix::io::Errno;
-
-    if depth > 128 {
-        return Err(format!(
-            "directory nesting too deep before removal: {}",
-            repository::sanitize(&display.to_string_lossy())
-        ));
-    }
-    let st = fstat(fd).map_err(|e| {
-        format!(
-            "cannot inspect {} before removal: {}",
-            repository::sanitize(&display.to_string_lossy()),
-            repository::sanitize(&e.to_string())
-        )
-    })?;
-    if let Some((dev, ino)) = expected_id
-        && (st.st_dev as u64, st.st_ino as u64) != (dev, ino)
-    {
-        return Err("workspace replaced".into());
-    }
-    let mode = (st.st_mode as u32) & 0o7777;
-    if mode & 0o700 != 0o700 {
-        if st.st_uid != uid {
-            return Err(format!(
-                "cannot make directory owned by another user writable before removal: {}",
-                repository::sanitize(&display.to_string_lossy())
-            ));
-        }
-        let target = Mode::from_raw_mode((mode | 0o700) as _);
-        fchmod(fd, target).map_err(|e| {
-            format!(
-                "cannot make {} writable before removal: {}",
-                repository::sanitize(&display.to_string_lossy()),
-                repository::sanitize(&e.to_string())
-            )
-        })?;
-    }
-    let mut names = Vec::new();
-    let mut reader = Dir::read_from(fd).map_err(|e| {
-        format!(
-            "cannot inspect {} before removal: {}",
-            repository::sanitize(&display.to_string_lossy()),
-            repository::sanitize(&e.to_string())
-        )
-    })?;
-    for entry in &mut reader {
-        let entry = entry.map_err(|e| {
-            format!(
-                "cannot inspect workspace entry in {}: {}",
-                repository::sanitize(&display.to_string_lossy()),
-                repository::sanitize(&e.to_string())
-            )
-        })?;
-        let name = entry.file_name();
-        if name.to_bytes() == b"." || name.to_bytes() == b".." {
-            continue;
-        }
-        if entry.file_type() == rustix::fs::FileType::Directory
-            || entry.file_type() == rustix::fs::FileType::Unknown
-        {
-            names.push(name.to_owned());
-        }
-    }
-    drop(reader);
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    for name in names {
-        let child_path = display.join(std::ffi::OsStr::from_bytes(name.as_bytes()));
-        match openat(fd, name.as_c_str(), flags, Mode::empty()) {
-            Ok(child_fd) => make_writable_fd(&child_fd, &child_path, uid, None, depth + 1)?,
-            Err(Errno::NOTDIR | Errno::LOOP | Errno::NOENT) => continue,
-            Err(e) => {
-                return Err(format!(
-                    "cannot inspect {} before removal: {}",
-                    repository::sanitize(&child_path.to_string_lossy()),
-                    repository::sanitize(&e.to_string())
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn make_writable(root: &Path, expected_id: Option<(u64, u64)>) -> Result<(), String> {
-    use rustix::fs::{Mode, OFlags, open};
-
-    let uid = rustix::process::getuid().as_raw();
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = open(root, flags, Mode::empty()).map_err(|e| {
-        format!(
-            "cannot inspect {} before removal: {}",
-            repository::sanitize(&root.to_string_lossy()),
-            repository::sanitize(&e.to_string())
-        )
-    })?;
-    make_writable_fd(&fd, root, uid, expected_id, 0)
-}
-
 fn worktree_locked(root: &Path, ws: &Path, git_dir: &Path) -> Result<(), String> {
     if git_dir.join("locked").symlink_metadata().is_ok() {
         let safe_root = clients::quote(&repository::sanitize(&root.to_string_lossy()));
@@ -390,35 +285,28 @@ fn on_branch(repo: &Path, ws: &Path, dir: &Path, name: &str) -> Result<(), Strin
 /// Deletes the gate folders of a removed workspace. The workspace is gone by then, so a folder that
 /// cannot go is only named.
 fn gates(ws: &Path, name: &str) {
-    let clear = || -> Result<(), String> {
+    let roots = || {
         let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
-        let current = receipt::gate_root(&home, name)?;
-        for root in [Some(current), receipt::legacy_gate_root(&home, name)?]
-            .into_iter()
-            .flatten()
-        {
-            let left = |why: &str| {
-                let root = repository::sanitize(&root.to_string_lossy());
-                format!("left gate folder {root}: {why}")
-            };
-            let meta = match root.symlink_metadata() {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Ok(meta) if meta.is_dir() => meta,
-                _ => return Err(left("not a folder")),
-            };
-            // The folder name holds only the task, so a workspace of another repository shares it.
-            if !pin::namesakes(ws)?.is_empty() {
-                return Err(left(
-                    "a workspace with this name in another repository uses it",
-                ));
-            }
-            make_writable(&root, Some((meta.dev(), meta.ino())))?;
-            fs::remove_dir_all(&root).map_err(|e| left(&e.to_string()))?;
-        }
-        Ok(())
+        let legacy = receipt::legacy_gate_root(&home, name)?;
+        Ok::<_, String>([Some(receipt::gate_root(&home, name)?), legacy])
     };
-    if let Err(e) = clear() {
-        eprintln!("{e}");
+    let clear = |root: &Path| {
+        // The folder name holds only the task, so a workspace of another repository shares it.
+        if !pin::namesakes(ws)?.is_empty() {
+            return Err("a workspace with this name in another repository uses it".into());
+        }
+        receipt::remove_gate_root(root)
+    };
+    match roots() {
+        Err(e) => eprintln!("left the gate folders: {e}"),
+        Ok(roots) => {
+            for root in roots.iter().flatten().filter(|root| !absent(root)) {
+                if let Err(e) = clear(root) {
+                    let root = repository::sanitize(&root.to_string_lossy());
+                    eprintln!("left gate folder {root}: {e}");
+                }
+            }
+        }
     }
 }
 

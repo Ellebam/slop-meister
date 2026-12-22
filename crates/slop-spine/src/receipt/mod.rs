@@ -12,7 +12,9 @@ pub const COMMANDS: &[Command] = &[Command {
 use crate::{Result, candidate, digest, lock::Session, profile::Hook};
 use serde::{Deserialize, Serialize};
 use slop_core::api::{lock::Lock, process};
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -101,15 +103,16 @@ pub fn legacy_gate_root(home: &Path, task: &str) -> Result<Option<PathBuf>> {
 const RUN: &str = ".run-";
 const LOCK: &str = "lock";
 
+fn owned(path: &Path, mask: u32) -> bool {
+    path.symlink_metadata().is_ok_and(|m| {
+        m.is_dir() && m.uid() == rustix::process::getuid().as_raw() && m.mode() & mask == 0
+    })
+}
+
 pub(crate) fn private_root(s: &Session) -> Result<PathBuf> {
     // The launcher sets TMPDIR inside the source checkout. Node searches all parents.
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
     let root = gate_root(&home, &s.launch.task)?;
-    let owned = |path: &Path, mask| {
-        path.symlink_metadata().is_ok_and(|m| {
-            m.is_dir() && m.uid() == rustix::process::getuid().as_raw() && m.mode() & mask == 0
-        })
-    };
     if !owned(&home, 0o022)
         || home.canonicalize().as_ref().ok() != Some(&home)
         || root.starts_with(s.repo())
@@ -124,11 +127,17 @@ pub(crate) fn private_root(s: &Session) -> Result<PathBuf> {
             root.display()
         ));
     }
-    if !owned(&root, 0o077) {
+    // A package or config here would affect every copy below this root.
+    check_root(&root)?;
+    Ok(root)
+}
+
+/// Accepts only a private folder that holds nothing but gate copies and failure logs.
+fn check_root(root: &Path) -> Result<()> {
+    if !owned(root, 0o077) {
         return Err("unsafe gate directory".into());
     }
-    // A package or config here would affect every copy below this root.
-    for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -142,26 +151,164 @@ pub(crate) fn private_root(s: &Session) -> Result<PathBuf> {
             ));
         }
     }
-    Ok(root)
+    Ok(())
+}
+
+/// The copies in a gate folder that have a lock. A copy without one comes from an older version and
+/// goes with the workspace.
+fn locked_runs(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut runs = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let run = entry.map_err(|e| e.to_string())?.path();
+        if run.join(LOCK).symlink_metadata().is_ok() {
+            runs.push(run);
+        }
+    }
+    Ok(runs)
+}
+
+/// Deletes a folder that can hold read-only folders, such as a module cache.
+pub(crate) fn remove_tree(root: &Path) -> Result<()> {
+    // The removal itself names what stays in the way.
+    let _ = make_writable(root, None);
+    match fs::remove_dir_all(root) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+fn discard(run: &Path) {
+    if let Err(e) = remove_tree(run) {
+        eprintln!("left {}: {e}", run.display());
+    }
 }
 
 /// Removes the copies of killed gates. Repositories with the same task name share the folder, so
 /// only the lock inside a copy tells whether its gate still runs.
 fn clean(root: &Path) -> Result<()> {
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
-        let run = entry.map_err(|e| e.to_string())?.path();
-        let lock = run.join(LOCK);
-        // A copy without a lock comes from an older version and goes with the workspace.
-        if lock.symlink_metadata().is_err() {
-            continue;
-        }
-        if let Ok(_ended) = Lock::acquire(&lock)
-            && let Err(e) = fs::remove_dir_all(&run)
-        {
-            eprintln!("left {}: {e}", run.display());
+    for run in locked_runs(root)? {
+        if let Ok(_ended) = Lock::acquire(&run.join(LOCK)) {
+            discard(&run);
         }
     }
     Ok(())
+}
+
+/// Deletes the gate folder of a removed workspace, unless a gate still runs in it or it holds other
+/// files.
+pub fn remove_gate_root(root: &Path) -> Result<()> {
+    check_root(root)?;
+    let mut ended = Vec::new();
+    for run in locked_runs(root)? {
+        let lock = Lock::acquire(&run.join(LOCK));
+        ended.push(lock.map_err(|e| format!("a gate may still run in it: {e}"))?);
+    }
+    remove_tree(root)
+}
+
+fn make_writable_fd(
+    fd: &rustix::fd::OwnedFd,
+    display: &Path,
+    uid: u32,
+    expected_id: Option<(u64, u64)>,
+    depth: usize,
+) -> Result<()> {
+    use rustix::fs::{Dir, Mode, OFlags, fchmod, fstat, openat};
+    use rustix::io::Errno;
+
+    if depth > 128 {
+        return Err(format!(
+            "directory nesting too deep before removal: {}",
+            crate::gate::sanitize(&display.to_string_lossy())
+        ));
+    }
+    let st = fstat(fd).map_err(|e| {
+        format!(
+            "cannot inspect {} before removal: {}",
+            crate::gate::sanitize(&display.to_string_lossy()),
+            crate::gate::sanitize(&e.to_string())
+        )
+    })?;
+    if let Some((dev, ino)) = expected_id
+        && (st.st_dev as u64, st.st_ino as u64) != (dev, ino)
+    {
+        return Err("workspace replaced".into());
+    }
+    let mode = (st.st_mode as u32) & 0o7777;
+    if mode & 0o700 != 0o700 {
+        if st.st_uid != uid {
+            return Err(format!(
+                "cannot make directory owned by another user writable before removal: {}",
+                crate::gate::sanitize(&display.to_string_lossy())
+            ));
+        }
+        let target = Mode::from_raw_mode((mode | 0o700) as _);
+        fchmod(fd, target).map_err(|e| {
+            format!(
+                "cannot make {} writable before removal: {}",
+                crate::gate::sanitize(&display.to_string_lossy()),
+                crate::gate::sanitize(&e.to_string())
+            )
+        })?;
+    }
+    let mut names = Vec::new();
+    let mut reader = Dir::read_from(fd).map_err(|e| {
+        format!(
+            "cannot inspect {} before removal: {}",
+            crate::gate::sanitize(&display.to_string_lossy()),
+            crate::gate::sanitize(&e.to_string())
+        )
+    })?;
+    for entry in &mut reader {
+        let entry = entry.map_err(|e| {
+            format!(
+                "cannot inspect workspace entry in {}: {}",
+                crate::gate::sanitize(&display.to_string_lossy()),
+                crate::gate::sanitize(&e.to_string())
+            )
+        })?;
+        let name = entry.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." {
+            continue;
+        }
+        if entry.file_type() == rustix::fs::FileType::Directory
+            || entry.file_type() == rustix::fs::FileType::Unknown
+        {
+            names.push(name.to_owned());
+        }
+    }
+    drop(reader);
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for name in names {
+        let child_path = display.join(OsStr::from_bytes(name.as_bytes()));
+        match openat(fd, name.as_c_str(), flags, Mode::empty()) {
+            Ok(child_fd) => make_writable_fd(&child_fd, &child_path, uid, None, depth + 1)?,
+            Err(Errno::NOTDIR | Errno::LOOP | Errno::NOENT) => continue,
+            Err(e) => {
+                return Err(format!(
+                    "cannot inspect {} before removal: {}",
+                    crate::gate::sanitize(&child_path.to_string_lossy()),
+                    crate::gate::sanitize(&e.to_string())
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn make_writable(root: &Path, expected_id: Option<(u64, u64)>) -> Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+
+    let uid = rustix::process::getuid().as_raw();
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = open(root, flags, Mode::empty()).map_err(|e| {
+        format!(
+            "cannot inspect {} before removal: {}",
+            crate::gate::sanitize(&root.to_string_lossy()),
+            crate::gate::sanitize(&e.to_string())
+        )
+    })?;
+    make_writable_fd(&fd, root, uid, expected_id, 0)
 }
 
 fn gate_dir(s: &Session) -> Result<(tempfile::TempDir, Lock)> {
@@ -296,7 +443,11 @@ pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_j
     s.save(&file, &record)?;
     let (phase, out) = if kind == "gate" {
         gate_dir(s)
-            .and_then(|(dir, _lock)| run_gate(s, &c, hook, dir.path()))
+            .and_then(|(dir, _lock)| {
+                let out = run_gate(s, &c, hook, dir.path());
+                discard(dir.path());
+                out
+            })
             .map_err(|e| crate::gate::failure(s, &c, &e, None))
     } else {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;

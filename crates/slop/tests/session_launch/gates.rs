@@ -297,7 +297,8 @@ if (process.env.CASE === 'fail') {
     );
 }
 
-fn shared_gate_folder(namesake: bool) {
+/// `keep` names what holds the gate folder when the workspace goes.
+fn shared_gate_folder(keep: &str) {
     let name = "slopmeister-329-shared-gate-folder";
     let mut t = World::new(name);
     t.kickoff = "Mode: spine\n\nCheck it.";
@@ -306,10 +307,11 @@ fn shared_gate_folder(namesake: bool) {
     let second = t.target("second");
     t.origin(&t.repo);
     t.origin(&second);
-    // The gate that finds `hold` waits until `held` goes. Every other gate passes at once.
+    // The gate that finds `hold` waits until `held` goes. Every other gate passes at once. Each one
+    // leaves a read-only folder in its copy, as a module cache does.
     put(
         t.home.join(".config/slop/spine.toml"),
-        "[plot.slopmeister.gate]\ncommand=['sh','-c','if mv \"$HOME/hold\" \"$HOME/held\" 2>/dev/null; then while [ -e \"$HOME/held\" ]; do sleep 0.05; done; fi']\ntimeout_s=30\n",
+        "[plot.slopmeister.gate]\ncommand=['sh','-c','mkdir -p cache/in; chmod 500 cache; if mv \"$HOME/hold\" \"$HOME/held\" 2>/dev/null; then while [ -e \"$HOME/held\" ]; do sleep 0.05; done; fi']\ntimeout_s=30\n",
     );
     t.ok(
         &t.home,
@@ -377,32 +379,54 @@ fn shared_gate_folder(namesake: bool) {
         .unwrap()
         .unwrap();
     fs::create_dir_all(legacy.join(".run-old")).unwrap();
+    fs::set_permissions(&legacy, fs::Permissions::from_mode(0o700)).unwrap();
     let other = t.home.join(".slop-gate-slopmeister-other");
     fs::create_dir(&other).unwrap();
-    if namesake {
+    if keep == "namesake" {
         let refs = t.home.join(".local/state/slop/launch-refs");
         let record = json!({"version":1,"workspace":second.join(".worktrees").join(name)});
         let file = refs.join(format!("{}.1.1.json", "0".repeat(64)));
         put(&file, record.to_string());
         fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
     }
+    let running = (keep == "running").then(&start);
+    let copies = runs();
+    if keep == "foreign" {
+        put(root.join("notes.txt"), "mine");
+    }
     fs::remove_file(t.state.join("live")).unwrap();
     let removed = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
     assert_eq!(removed["removed"], true, "{removed}");
-    for path in [&root, &legacy, &log, &old] {
-        assert_eq!(path.exists(), namesake, "{}", path.display());
+    for path in [&root, &log, &old].into_iter().chain(&copies) {
+        assert_eq!(path.exists(), !keep.is_empty(), "{}", path.display());
     }
+    // One folder that stays does not hold back the other one.
+    assert_eq!(legacy.exists(), keep == "namesake");
     assert!(other.is_dir());
+    if let Some(mut gate) = running {
+        fs::remove_file(&held).unwrap();
+        gate.wait().unwrap();
+    }
 }
 
 #[test]
 fn a_killed_gate_leaves_no_copy_and_removal_no_folder() {
-    shared_gate_folder(false);
+    shared_gate_folder("");
 }
 
 #[test]
 fn removal_keeps_the_gate_folder_of_a_namesake() {
-    shared_gate_folder(true);
+    shared_gate_folder("namesake");
+}
+
+#[test]
+fn removal_keeps_the_folder_of_a_running_gate() {
+    shared_gate_folder("running");
+}
+
+#[test]
+fn removal_keeps_foreign_files_in_a_gate_folder() {
+    shared_gate_folder("foreign");
 }
 
 #[test]

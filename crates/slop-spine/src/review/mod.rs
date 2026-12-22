@@ -59,7 +59,7 @@ impl Running {
                     && self.dir.file_name().is_some()
                     && self.dir.parent() == Some(&std::env::temp_dir()) =>
             {
-                std::fs::remove_dir_all(&self.dir).map_err(|e| left(&e.to_string()))
+                crate::receipt::remove_tree(&self.dir).map_err(|e| left(&e))
             }
             _ => Err(left("not a review folder of this workspace")),
         }
@@ -122,11 +122,9 @@ impl<'a> Scratch<'a> {
 }
 impl Drop for Scratch<'_> {
     fn drop(&mut self) {
-        match std::fs::remove_dir_all(&self.dir) {
-            Err(e) if e.kind() != ErrorKind::NotFound => {
-                eprintln!("left {}: {e}", self.dir.display())
-            }
-            _ => {
+        match crate::receipt::remove_tree(&self.dir) {
+            Err(e) => eprintln!("left {}: {e}", self.dir.display()),
+            Ok(()) => {
                 let _ = std::fs::remove_file(self.s.dir.join(RUN));
             }
         }
