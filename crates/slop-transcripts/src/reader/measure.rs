@@ -32,6 +32,8 @@ pub struct Details {
     pub events: Vec<Event>,
     pub kickoff: Option<usize>,
     pub attachments: Vec<Attachment>,
+    /// A long log passed the limit, so later attachments are missing.
+    pub attachments_cut: bool,
     pub cwd: Option<PathBuf>,
     pub session: Option<String>,
     pub role: Option<&'static str>,
@@ -123,6 +125,9 @@ impl Details {
     }
 
     fn attachment(&mut self, a: &Value) -> Result<(), Unavailable> {
+        if self.attachments_cut {
+            return Ok(());
+        }
         let kind = label(&a["type"]).ok_or(Unavailable)?;
         let bytes = ["content", "addedLines", "addedBlocks", "text"]
             .iter()
@@ -135,13 +140,13 @@ impl Details {
             .find_map(|k| a[*k].as_array().filter(|v| !v.is_empty()))
         {
             self.names += values.len();
-            if self.names > 4096 {
-                return Err(Unavailable);
+            if self.names <= 4096 {
+                names.extend(values.iter().filter_map(label))
             }
-            names.extend(values.iter().filter_map(label))
         }
-        if self.attachments.len() >= 4096 {
-            return Err(Unavailable);
+        if self.names > 4096 || self.attachments.len() >= 4096 {
+            self.attachments_cut = true;
+            return Ok(());
         }
         self.attachments.push(Attachment {
             turn: self.turn,
