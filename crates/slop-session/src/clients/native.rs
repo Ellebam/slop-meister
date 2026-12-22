@@ -176,7 +176,9 @@ pub(super) fn find(
         };
     };
     if actual.is_empty() || !model.is_empty() && actual != model {
-        return Err("native model mismatch".into());
+        return Err(format!(
+            "native model mismatch: requested {model:?}, but {tool} runs {actual:?}. {tool} may no longer offer the requested model"
+        ));
     }
     let name = ws
         .file_name()

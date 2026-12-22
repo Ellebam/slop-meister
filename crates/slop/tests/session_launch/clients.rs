@@ -1452,6 +1452,20 @@ fn agy_keeps_plot_service_actions() {
     }
 }
 
+// agy starts another model without a word when the requested one is gone.
+#[test]
+fn agy_model_mismatch_names_both_models() {
+    let mut t = World::new("slopmeister-agy-model");
+    setup_service_action_plot(&t);
+    setup_agy_home(&mut t);
+    let reply = t.launch(&["--tool", "agy", "--model", "fixture/gone"]);
+    assert_eq!(reply["ok"], false, "{reply}");
+    let error = reply["error"].as_str().unwrap();
+    for part in ["requested \"fixture/gone\"", "runs \"fixture/model\""] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+}
+
 #[test]
 fn slot_up_skips_stray_worktree_file_and_waits_for_compose_services() {
     let run_case = |suffix: &str, mode: &str| {
