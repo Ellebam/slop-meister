@@ -1,5 +1,6 @@
 use crate::release::Digest;
-use rustix::fs::OFlags;
+use rustix::fs::{OFlags, fgetxattr};
+use rustix::io::Errno;
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -85,13 +86,14 @@ impl Paths {
     }
 }
 
-/// Forbids write by others, and by the group if this login shares it or an ACL can add users.
+/// Forbids write by others, and by the group if anyone but this login may be in it.
 pub const OWN_GROUP: u32 = 0o002;
 
 pub fn check_file(file: &File, path: &Path, mut forbidden: u32) -> io::Result<()> {
     let meta = file.metadata()?;
     let mode = meta.mode() & 0o7777;
-    let acl = || rustix::fs::fgetxattr(file, "system.posix_acl_access", &mut [0u8; 0]).is_ok();
+    // Only a clear "no such attribute" proves that no ACL adds writers.
+    let acl = || fgetxattr(file, "system.posix_acl_access", &mut [0u8; 0]) != Err(Errno::NODATA);
     if forbidden == OWN_GROUP && mode & 0o020 != 0 && (acl() || !private_group(meta.gid())) {
         forbidden = 0o022;
     }
@@ -111,9 +113,6 @@ pub fn check_file(file: &File, path: &Path, mut forbidden: u32) -> io::Result<()
 
 /// Whether this is the login's own primary group with no other member, as umask 002 expects.
 pub fn private_group(gid: u32) -> bool {
-    if !cfg!(target_os = "linux") || gid != rustix::process::getgid().as_raw() {
-        return false;
-    }
     let lookup = |args: &[&str]| {
         let mut getent = std::process::Command::new("/usr/bin/getent");
         let limit = std::time::Duration::from_secs(2);
@@ -121,8 +120,7 @@ pub fn private_group(gid: u32) -> bool {
         (out.code == 0).then(|| String::from_utf8(out.stdout).ok())?
     };
     let alone = || {
-        let uid = rustix::process::getuid().as_raw().to_string();
-        let gid = gid.to_string();
+        let [uid, gid] = [rustix::process::getuid().as_raw(), gid].map(|n| n.to_string());
         let (users, group) = (lookup(&["passwd"])?, lookup(&["group", &gid])?);
         let mut owner = None;
         for row in users.lines() {
@@ -135,7 +133,7 @@ pub fn private_group(gid: u32) -> bool {
         let own = |n: &str| n.is_empty() || Some(n) == owner;
         Some(owner.is_some() && group.len() == 4 && group[2] == gid && group[3].split(',').all(own))
     };
-    alone() == Some(true)
+    cfg!(target_os = "linux") && gid == rustix::process::getgid().as_raw() && alone() == Some(true)
 }
 
 // The inventory may be a link into the overlay. Pinned state must be private and direct.
