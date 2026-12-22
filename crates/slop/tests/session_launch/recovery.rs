@@ -182,7 +182,38 @@ fn managed_group_keeps_settings_and_unsaved_work() {
     ];
     t.ok(&bot, &add);
     assert_eq!(status(), 3);
-    assert_eq!(t.reply(&bot, &add)["ok"], false);
+    t.error(&bot, &add, "--push-branch");
+    let retarget = |branch| [&add[..], &["--push-branch", branch]].concat();
+    let extra_state = t
+        .config(&ws.join(".slopmeister-repos/extra"))
+        .join("state.json");
+    let mut expected = read(&extra_state);
+    t.ok(&bot, &retarget("feature/x"));
+    expected["ship_target"]["push"] = "feature/x".into();
+    assert_eq!(read(&extra_state), expected);
+    assert_eq!(status(), 3);
+    let written = extra_state.metadata().unwrap().ino();
+    t.ok(&bot, &retarget("feature/x"));
+    let refused = |branch, why| {
+        let before = fs::read(&extra_state).unwrap();
+        t.error(&bot, &retarget(branch), why);
+        assert_eq!(fs::read(&extra_state).unwrap(), before);
+    };
+    refused("main", "unsafe push branch");
+    refused("a..b", "git");
+    assert_eq!(extra_state.metadata().unwrap().ino(), written);
+    let saved = text(&extra_state);
+    let mut changed = expected.clone();
+    changed["shipping"] = "deny".into();
+    put(&extra_state, changed.to_string());
+    refused("feature/y", "companion changed");
+    put(&extra_state, saved);
+    let foreign = t.target("foreign");
+    t.git(&foreign, &["branch", name]);
+    let mut other = retarget("feature/x");
+    other[6] = path(&foreign);
+    t.error(&bot, &other, "task branch exists");
+    assert_eq!(status(), 3);
     let checkout = t.root.join("private-checkout");
     put(
         checkout.join("plots/slopmeister/target.md"),
@@ -257,6 +288,7 @@ fn managed_group_keeps_settings_and_unsaved_work() {
         }
         t.ok(home, &["workspace", "check", "--verify-only", path(tree)]);
     }
+    assert_eq!(read(&extra_state)["ship_target"]["push"], "feature/x");
     // Without --tool the restart takes the saved Codex tool before checking Codex options.
     let bare = t.launch(&[
         "--redispatch",

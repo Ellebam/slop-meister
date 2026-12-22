@@ -581,16 +581,32 @@ echo '{"passed":true}'
     );
     t.error(ws, &push, "origin differs");
     t.git(&companion, &["remote", "set-url", "origin", &remote]);
-    for member in [ws, &companion] {
+    t.ok(
+        ws,
+        &[
+            "workspace",
+            "repository",
+            "add",
+            "--workspace",
+            path(ws),
+            "--repo",
+            path(&second),
+            "--push-branch",
+            "feature/x",
+        ],
+    );
+    for (member, branch) in [(ws, name), (&companion, "feature/x")] {
         assert_eq!(t.ok(member, &check)["ready"], true);
-        assert!(
-            t.git(
-                member,
-                &["ls-remote", "origin", &format!("refs/heads/{name}")]
-            )
-            .is_empty()
-        );
+        let heads = || t.git(member, &["ls-remote", "--heads", "origin"]);
+        let before = heads();
         assert_eq!(t.ok(member, &push)["pushed"], true);
+        let head = t.git(member, &["rev-parse", "HEAD"]);
+        let after = heads();
+        let new: Vec<_> = after
+            .lines()
+            .filter(|line| !before.lines().any(|old| old == *line))
+            .collect();
+        assert_eq!(new, [format!("{head}\trefs/heads/{branch}")]);
     }
     other = freeze(&t, &companion, "changed");
     assert_eq!(t.ok(ws, &review)["members"][1]["candidate"], other);
