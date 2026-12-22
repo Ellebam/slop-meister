@@ -357,7 +357,7 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     );
     let calls = fs::read_to_string(home.join("calls")).unwrap();
     assert!(
-        calls.contains("demo: second and last wake, runs sleep for 25 minutes."),
+        calls.contains("demo: second and last wake, runs `sleep` for 25 minutes."),
         "{calls}"
     );
     timer.stop();

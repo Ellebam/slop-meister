@@ -429,7 +429,7 @@ impl Progress {
             return None;
         }
         let cmd_active = match (age, command["cpuMs"].as_u64()) {
-            (Some(secs), Some(cpu)) => {
+            (Some(_), Some(cpu)) => {
                 let mut pids = BTreeMap::new();
                 if let Some(map) = command["cpuPids"].as_object() {
                     for (k, val) in map.iter().take(64) {
@@ -442,16 +442,9 @@ impl Progress {
                 }
                 let next = CmdCpu { total: cpu, pids };
                 match self.cmd_cpu.as_ref() {
-                    None => {
-                        if self.cmd_pause == 0 {
-                            self.cmd_pause =
-                                if cpu == 0 && secs.saturating_mul(1000) >= COMMAND_LIMIT {
-                                    t.saturating_sub(COMMAND_LIMIT)
-                                } else {
-                                    t
-                                };
-                        }
-                    }
+                    // Without processor time the command shows no progress after its start.
+                    None if cpu > 0 && self.cmd_pause == 0 => self.cmd_pause = t,
+                    None => {}
                     Some(prev) => {
                         let grew = if !next.pids.is_empty() && !prev.pids.is_empty() {
                             next.pids.iter().any(|(pid, &c)| match prev.pids.get(pid) {
@@ -476,14 +469,11 @@ impl Progress {
             }
             (Some(secs), None) => {
                 // Mixed-version remote host without cpuMs: keep bounded wall-clock fallback.
-                if secs.saturating_mul(1000) < COMMAND_LIMIT {
-                    if self.cmd_pause == 0 {
-                        self.cmd_pause = t;
-                    }
-                    t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
-                } else {
-                    false
+                if self.cmd_pause == 0 {
+                    self.cmd_pause = started
                 }
+                secs.saturating_mul(1000) < COMMAND_LIMIT
+                    && t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
             }
             // A failed process read neither ends nor renews a command.
             (None, _) if command == "unknown" => {

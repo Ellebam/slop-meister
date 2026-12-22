@@ -1,14 +1,18 @@
-use super::watch::{load, save};
+use super::{
+    command::is_wait,
+    watch::{load, save},
+};
 use crate::clients::orca;
 use serde_json::{Value, json};
 use std::path::Path;
 const PROMPT: &str = "Check .slopmeister-tmp/worker-watch/due.json in your folder. Verify each worker under Manage sessions before you act. Follow Automatic context redispatch for redispatch, over-limit and count-unknown. Only the listed owner can restart a worker. host:local runs automatically. For ci-stalled, check the listed runs and reason; the watch will not restart them again. Check and unblock a stalled worker yourself. Ask the operator only for a real decision.";
 
 // The wake shows at once whether a stalled worker only waits, for example with `sleep`.
+// A process can choose its own name, so it stays one quoted word.
 fn stalled(due: &[Value]) -> String {
     let plain = |s: &str| {
         s.chars()
-            .filter(|c| c.is_ascii_alphanumeric() || " ._-".contains(*c))
+            .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
             .take(80)
             .collect::<String>()
     };
@@ -23,8 +27,12 @@ fn stalled(due: &[Value]) -> String {
         };
         let command = match v["runningCommand"]["name"].as_str() {
             Some(name) => format!(
-                "runs {} for {} minutes",
-                plain(name),
+                "runs `{}` for {} minutes",
+                if is_wait(name) {
+                    name.into()
+                } else {
+                    plain(name)
+                },
                 v["runningCommand"]["ageMinutes"].as_u64().unwrap_or(0)
             ),
             None => "no running command seen".into(),
@@ -163,12 +171,20 @@ pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String
         });
         workers.push(item.clone());
     }
+    let mut named = due.to_vec();
+    let mut replaced = None;
     if let Some(id) = previous["reminder"].as_str()
         && pending(id)?
     {
-        save(&path, &previous)?;
-        if pending(id)? {
-            return Ok(());
+        if due.iter().any(|v| class(v) == 0) {
+            // The pending text cannot name the new stall, so a new reminder names them all.
+            named = previous["workers"].as_array().cloned().unwrap_or_default();
+            replaced = Some(id.to_owned());
+        } else {
+            save(&path, &previous)?;
+            if pending(id)? {
+                return Ok(());
+            }
         }
     }
     let time = time::OffsetDateTime::now_utc() + time::Duration::minutes(1);
@@ -194,7 +210,7 @@ pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String
         "--by",
         &at,
         "--prompt",
-        &format!("{PROMPT}{}", stalled(due)),
+        &format!("{PROMPT}{}", stalled(&named)),
     ])?;
     let id = reply["automation"]["id"]
         .as_str()
@@ -204,6 +220,10 @@ pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String
     if let Err(e) = save(&path, &previous) {
         remove(id)?;
         return Err(e);
+    }
+    if let Some(old) = replaced {
+        // An old reminder that stays only wakes the manager once more.
+        let _ = remove(&old);
     }
     Ok(())
 }

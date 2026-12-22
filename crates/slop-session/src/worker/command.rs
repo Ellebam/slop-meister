@@ -158,6 +158,10 @@ pub(super) fn parse_table(raw: &str) -> BTreeMap<u32, Proc> {
     out
 }
 
+pub(super) fn is_wait(name: &str) -> bool {
+    matches!(name, REVIEW | PR_CHECKS | RUN_WATCH)
+}
+
 // Arguments can hold private text, so only these fixed names leave this function.
 pub(super) fn known_wait(args: &str) -> Option<&'static str> {
     let mut words = args.split_whitespace();
@@ -359,7 +363,7 @@ pub(super) fn running_in(
     let wait = subtrees
         .iter()
         .flat_map(|s| &s.commands)
-        .filter(|(_, p)| matches!(p.name.as_str(), REVIEW | PR_CHECKS | RUN_WATCH))
+        .filter(|(_, p)| is_wait(&p.name))
         .min_by_key(|(pid, p)| (p.age_seconds, *pid));
     let (name, age) = match wait {
         Some((_, p)) => (p.name.as_str(), p.age_seconds),

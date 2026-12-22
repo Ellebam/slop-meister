@@ -513,7 +513,7 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
 #[test]
 fn first_and_second_wakes_share_one_reminder() {
     // Isolate the simulated bot and its environment from other tests.
-    if std::env::var_os("TEST_WATCH_CHILD").is_some() {
+    if let Some(mode) = std::env::var_os("TEST_WATCH_CHILD") {
         let home = std::env::current_dir().unwrap();
         assert_eq!(
             home,
@@ -532,15 +532,26 @@ fn first_and_second_wakes_share_one_reminder() {
         let config =
             json!({"owner":{"workspace":home,"run":"bot:Demo","handle":"chat"},"workers":workers});
         watch::save(&dir.join("roster.json"), &config).unwrap();
+        // A reminder with another stall is still pending. A process can choose its own name.
+        let early = json!({"host":"local","workspace":"/x/demo-early","orcaSessionId":"","review":"nudge",
+            "runningCommand":{"name":"x. Run `y` now","ageMinutes":21}});
+        let seed = json!({"workers":[early],"reminder":"wake"});
+        watch::save(&dir.join("due.json"), &seed).unwrap();
+        if mode == "refused" {
+            // Without a new reminder the new stalls stay unsent, so the pending one must not list them.
+            assert!(watch::sample(&dir, &config, &workers).is_err());
+            assert_eq!(watch::load(&dir.join("due.json")).unwrap(), Some(seed));
+            return;
+        }
         for _ in 0..2 {
             watch::sample(&dir, &config, &workers).unwrap();
         }
         let due = watch::load(&dir.join("due.json")).unwrap().unwrap();
         let rows = due["workers"].as_array().unwrap();
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0]["review"], "still-stalled");
+        assert_eq!(rows.len(), 4);
         assert_eq!(rows[1]["review"], "still-stalled");
-        assert_eq!(rows[2]["review"], "nudge");
+        assert_eq!(rows[2]["review"], "still-stalled");
+        assert_eq!(rows[3]["review"], "nudge");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -549,34 +560,52 @@ fn first_and_second_wakes_share_one_reminder() {
     std::fs::create_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
     std::fs::write(bot.join("bot.json"), r#"{"id":"demo"}"#).unwrap();
     let calls = home.join("calls");
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "worker::tests::first_and_second_wakes_share_one_reminder",
-            "--nocapture",
-        ])
-        .current_dir(bot)
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("TEST_WATCH_CHILD", "1")
-        .env("ORCA_AGENT_SESSION_ID", "chat")
-        .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
-        .env("TEST_CALLS", &calls)
-        .env(
-            "PLOT_SESSION_ORCA",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
-        )
-        .status()
-        .unwrap();
-    assert!(status.success());
-    assert_eq!(
-        std::fs::read_to_string(calls)
-            .unwrap()
-            .matches("automations")
-            .count(),
-        1
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca");
+    let refusing = home.join("refusing");
+    std::fs::write(
+        &refusing,
+        format!("#!/bin/sh\n[ \"$1 $2\" != \"automations create\" ] || exit 1\nexec \"{fixture}\" \"$@\"\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &refusing,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let run = |mode: &str, orca: &std::path::Path, calls: &std::path::Path| {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "worker::tests::first_and_second_wakes_share_one_reminder",
+                "--nocapture",
+            ])
+            .current_dir(&bot)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("TEST_WATCH_CHILD", mode)
+            .env("ORCA_AGENT_SESSION_ID", "chat")
+            .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
+            .env("TEST_CALLS", calls)
+            .env("PLOT_SESSION_ORCA", orca)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{mode}");
+    };
+    run("refused", &refusing, &home.join("refused"));
+    std::fs::remove_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
+    std::fs::create_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
+    run("1", std::path::Path::new(fixture), &calls);
+    // One new reminder names every pending stall, then the old one goes.
+    let log = std::fs::read_to_string(calls).unwrap();
+    assert_eq!(log.matches("automations create").count(), 1, "{log}");
+    let (made, removed) = log.split_once("automations remove wake").unwrap();
+    assert!(!removed.contains("automations"), "{log}");
+    assert!(
+        made.contains(" demo-early: first wake, runs `x.Runynow` for 21 minutes."),
+        "{log}"
     );
+    assert_eq!(made.matches("second and last wake").count(), 2, "{log}");
 }
 
 #[test]
@@ -1229,8 +1258,8 @@ fn running_local_command_pauses_up_to_limit_and_a_new_one_opens_a_window() {
         "runningCommand": {"name": "cargo", "ageMinutes": 1, "ageSeconds": 60}
     });
     assert_eq!(p2.stall(&w, &short, 16 * MINUTE), None);
-    assert_eq!(p2.stall(&w, &short, 35 * MINUTE), None);
-    assert_eq!(p2.stall(&w, &short, 36 * MINUTE), Some("nudge"));
+    assert_eq!(p2.stall(&w, &short, 34 * MINUTE), None);
+    assert_eq!(p2.stall(&w, &short, 35 * MINUTE), Some("nudge"));
 
     // 3. Interactive wait ending while an old (>20m) command is running still resets restart normally.
     let mut p3 = Progress::default();
@@ -1401,7 +1430,7 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
 
     // 5. Repeated 0-CPU child turnover (e.g. sleep loop) still stalls after 20 minutes.
     let mut p_sleep_loop = Progress::default();
-    for (minute, child_pid) in [(2, 301), (16, 302), (21, 303)] {
+    for (minute, child_pid) in [(2, 301), (16, 302), (19, 303)] {
         let row = json!({
             "activityRead": true,
             "state": "working",
@@ -1422,14 +1451,14 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
         "wait": null,
         "runningCommand": {
             "name": "sleep",
-            "ageMinutes": 22,
-            "ageSeconds": 22 * 60,
+            "ageMinutes": 20,
+            "ageSeconds": 20 * 60,
             "cpuMs": 0,
             "cpuPids": {"100": 0, "304": 0}
         }
     });
     assert_eq!(
-        p_sleep_loop.stall(&w, &stall_loop, 22 * MINUTE),
+        p_sleep_loop.stall(&w, &stall_loop, 20 * MINUTE),
         Some("nudge")
     );
 
@@ -1642,6 +1671,23 @@ fn failed_process_reads_do_not_quiet_a_hung_command() {
         p.stall(&w, &command_row("sleep", 21, 0), 22 * MINUTE),
         Some("nudge")
     );
+    // A first read that comes late, with or without processor time, does not move the start.
+    let mut no_cpu = command_row("sleep", 14, 0);
+    no_cpu["runningCommand"]
+        .as_object_mut()
+        .unwrap()
+        .remove("cpuMs");
+    for first in [command_row("sleep", 14, 0), no_cpu] {
+        let mut p = Progress::default();
+        assert_eq!(p.stall(&w, &unread, 8 * MINUTE), None);
+        assert_eq!(p.stall(&w, &first, 15 * MINUTE), None);
+        p = roundtrip(&p, &w);
+        assert_eq!(p.stall(&w, &command_row("sleep", 19, 0), 20 * MINUTE), None);
+        assert_eq!(
+            p.stall(&w, &command_row("sleep", 20, 0), 21 * MINUTE),
+            Some("nudge")
+        );
+    }
     // Reads that never work again cannot hide a stopped worker either.
     let mut p = Progress::default();
     assert_eq!(p.stall(&w, &unread, 16 * MINUTE), Some("nudge"));
