@@ -185,6 +185,10 @@ fn keep_review_locations_and_comparisons() {
         ("password is Ab3x here", "password is [REDACTED] here"),
         ("password is aBcd here", "password is [REDACTED] here"),
         ("password is ab#cd here", "password is [REDACTED] here"),
+        (
+            r#"The build has {"pin": "ab12", "tool": "codex"}, so the pin is old"#,
+            r#"The build has {"pin": [REDACTED], "tool": "codex"}, so the pin is old"#,
+        ),
     ] {
         assert_eq!(text(&Value::from(s)), Some(shown.into()));
     }

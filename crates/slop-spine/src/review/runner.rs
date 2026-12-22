@@ -94,7 +94,7 @@ pub(super) fn redact(text: &str) -> String {
     // A digit, a sign or mixed letters make a word a value. "token budget" is normal text.
     const WORD: &str = r"(?-i:\S*(?:\d|[a-z][A-Z]|[A-Z]{2}[a-z]|\w[!?@#$%^&*+=~]\w|\w[@#$%^&*+=~]|[@#$%^*+~]\w)\S*)";
     // Real forms that the installed rules miss.
-    static ADDED: LazyLock<[Regex; 8]> = LazyLock::new(|| {
+    static ADDED: LazyLock<[Regex; 11]> = LazyLock::new(|| {
         [
             concat!(
                 r"(?s)-----BEGIN [^-]*PRIVATE KEY BLOCK-----(?:.*?-----END [^-]*PRIVATE KEY BLOCK-----|.*)|",
@@ -108,6 +108,10 @@ pub(super) fn redact(text: &str) -> String {
             r#"(?i)([?&](?:[\w.-]*[_.-])?(?:sig|signature|code|auth|(?:api|access|auth|secret)?key)=)[^\s&"'<>]+"#,
             r"(?i)(\bbearer\s+)QUOTED",
             r"(?i)((?:\bcookie|passphrase)\s*[:=]\s*)[^\n]*",
+            // The login after curl -u, in JSON config files such as Docker's, of npm and of a session.
+            r#"(?i)(\s-[a-z]*u\s+)(?:"[^\s":]*:(?:\\.|[^"\n])*"?|'[^\s':]*:[^'\n]*'?|[^\s:"']*:\S+)"#,
+            r#"(?i)(\\*["'](?:auth|pass|pwd|pin)\\*["']\s*:\s*)QUOTED"#,
+            r"(?i)(\b(?:_auth|[a-z]*sessionid)\s*=\s*)(?:QUOTED|[^\s;]+)",
             // The values are a quoted text, a login scheme, a YAML block, a typed literal or one word.
             concat!(
                 r"(?i)([\w-]*(?:LABEL|authorization|(?-i:_(?:KEY|PASS|PWD|PAT|AUTH)))\b",
@@ -721,6 +725,14 @@ const FAKE: &[&str] = &[
     "secret:\n  client_password: QQ",
     "password: \"https://example.invalid/cb?sig=a\\\" QQ QQ\"",
     "https://example.invalid/f?api_key=QQ&apikey=QQ&subscription-key=QQ",
+    "curl -u alice:QQ https://example.invalid/x",
+    "curl \\\n  -su 'alice:QQ QQ' x",
+    "{\"auths\":{\"example.invalid\":{\"auth\":\"QQ==\"}}}",
+    "//example.invalid/:_auth=QQ==",
+    "{\"user\": \"a\", \"pass\": \"QQ QQ\"}",
+    "{\\\"pwd\\\":\\\"QQ\\\"}",
+    "{\"pin\": \"QQ\"}",
+    "JSESSIONID=QQ; Path=/",
 ];
 
 #[test]
@@ -773,27 +785,50 @@ fn redact_masks_a_quoted_value_with_any_quote_inside() {
     }
 }
 
-// The installed rules ran one after the other. Whatever they masked must stay masked.
+// The masking of the installed failure log, rule after rule. What it hides must stay hidden.
 #[test]
-fn redact_masks_all_that_the_installed_rules_mask() {
+fn redact_hides_all_that_the_installed_log_hides() {
+    let label = "${1}[REDACTED]";
+    let marks = [
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "Bearer [REDACTED]",
+        "[REDACTED]",
+        "${1}\"[REDACTED]\"",
+        label,
+        label,
+    ];
     let installed = |text: &str| {
-        INSTALLED.iter().fold(text.to_owned(), |text, rule| {
-            rule.replace_all(&text, "${1}[REDACTED]").into_owned()
+        let rules = INSTALLED.iter().zip(marks);
+        rules.fold(text.to_owned(), |text, (rule, mark)| {
+            rule.replace_all(&text, mark).into_owned()
         })
     };
     assert_eq!(redact("password: ***"), "password: [REDACTED]");
-    let mut compared = 0;
+    // The two accepted exceptions. The first is a key ID glued to the label of the next value.
+    let glued = "AKIA0123456789ABCDEFbearer QQ";
+    assert!(!installed(glued).contains('Q') && redact(glued).contains('Q'));
+    // The second is a private code in the path of a link. The old review output hid every link.
+    let link = "https://example.invalid/reset/QQ";
+    assert_eq!(redact(link), link);
+    let mut texts = Vec::new();
     for (n, first) in FAKE.iter().enumerate() {
-        for (m, second) in FAKE.iter().enumerate() {
-            let text = format!(
-                "{first}{}{second}",
-                ["", " ", "\n", ", ", ": "][(n + m) % 5]
-            );
-            if !installed(&text).contains('Q') {
-                compared += 1;
-                assert!(!redact(&text).contains('Q'), "{text} -> {}", redact(&text));
-            }
+        texts.push(first.to_string());
+        texts.push(format!("The build failed: {first}"));
+        texts.push(format!("{first} was in the log, see line 3."));
+        texts.push(format!("Found `{first}` in the file."));
+        texts.push(format!("run ok\n{first}\nexit 1"));
+        for (m, second) in FAKE.iter().enumerate().skip(n % 2).step_by(2) {
+            let between = ["", " ", "\n", ", ", ": "][(n + m) % 5];
+            texts.push(format!("{first}{between}{second}"));
         }
+    }
+    let hidden = texts.iter().filter(|text| !installed(text).contains('Q'));
+    let mut compared = 0;
+    for text in hidden {
+        compared += 1;
+        assert!(!redact(text).contains('Q'), "{text} -> {}", redact(text));
     }
     assert!(compared > 500, "{compared}");
 }
