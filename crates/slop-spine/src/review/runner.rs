@@ -93,15 +93,15 @@ pub(super) fn redact(text: &str) -> String {
     static RULES: LazyLock<[Regex; 14]> = LazyLock::new(|| {
         [
             r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]",
-            // The value of any other name or option: one word that is not plain.
+            // The value of any other name or option starts here. Group 1 is its opening quote.
             concat!(
-                r#"(?:[\w)\]-]\\*["'`*]*\s*(?:!?=+>?|:=?)[\s*]*|(?:^|[\s"'`(])-(?:-\w|[A-Za-z])[\w.-]*[=\s]\s*)"#,
-                r#"(?:\\+"+([^\s"\\]{6,})|\\*(?:"+((?:\\.|[^\s"\\]){6,})|'+([^\s']{6,})|`+([^\s`]{6,})|([^\s"'`,;&(){}<>\[\]\\]{6,})))"#
+                r#"(?:[\w)\]-]\\*["'`*]*\s*(?:!?=+>?|:=?)[\s*(\[{]*|(?:^|[^\w-])-(?:-\w|[A-Za-z])[\w.-]*[=\s]\s*)"#,
+                r#"(?:[$\w]{0,2}(\\*(?:"(?:\\*"(?:\\*"|\b))?|'(?:''|'\b)?|``?))|)"#
             ),
             // Plain: no digit or no letter, a hash, version, time, number, link, path or code.
             // The first letter stands before the word, a colon there means a port or a code path.
             concat!(
-                r"^(?s:.)(?:\D*|[^A-Za-z]*|(?:(?i:sha)-?\d{3}[:-]?)?[0-9a-f]*|(?:v\d+\.|\d{4}-\d\d-\d\dT)?",
+                r"^(?s:.)(?:\D*|\P{L}*|(?:(?i:sha)-?\d{3}[:-]?)?[0-9a-f]*|(?:v\d+\.|\d{4}-\d\d-\d\dT)?",
                 r"[\d:.,_+-]+(?:Z|[num]?s|[kKMG]i?B|[iuf]\d+|[iu]size|(?:alpha|beta|rc)[.\d]*)?|",
                 r"(?:[a-z+]+:)?//[\w-]+[.:][\w.:-]*(?:/.*)?|(?:\.\.?|~|/[a-z]{3,})/.*|\w+(?:::\w+)+|",
                 r"[\w./~-]+\.(?:rs|md|toml|json|ya?ml|sh|py|js|ts|lock|log|txt)[:\d-]*|[\w:.]+!?\(.*\))[.:\\]*$|",
@@ -174,14 +174,22 @@ pub(super) fn redact(text: &str) -> String {
     }
     let mut from = 0;
     while let Some(hit) = named.captures_at(&text, from) {
-        let word = hit.iter().skip(1).flatten().next().unwrap();
-        // Go on just before the word, it can be or hold a further name. The limit keeps the time linear.
-        let before = text.floor_char_boundary(word.start() - 1);
-        let long = word.len() >= 200;
-        if long || !plain.is_match(&text[before..word.end()]) {
-            clean[word.range()].fill(0);
+        let (start, quote) = (hit.get_match().end(), hit.get(1).map_or("", |q| q.as_str()));
+        let rest = &text[start..];
+        // One word up to its own closing quote, without a quote up to a separator.
+        let ends = |&(i, c): &(usize, char)| {
+            let closes = rest[i..].starts_with(quote) && !rest[..i].ends_with('\\');
+            let glued = || rest[i + quote.len()..].starts_with(char::is_alphanumeric);
+            c.is_whitespace()
+                || closes && !glued() && (!quote.is_empty() || "\"'`,;&(){}<>[]\\".contains(c))
+        };
+        let end = start + rest.char_indices().find(ends).map_or(rest.len(), |at| at.0);
+        let before = text.floor_char_boundary(start - 1);
+        if end - start >= 200 || end - start >= 6 && !plain.is_match(&text[before..end]) {
+            clean[start..end].fill(0);
         }
-        from = if long { word.end() } else { before };
+        // The word can be or hold a further name. The step over a long word keeps the time linear.
+        from = text.floor_char_boundary(before.max(end.saturating_sub(200)));
     }
     let clean = String::from_utf8_lossy(&clean);
     marks.replace_all(&clean, "[REDACTED]").into_owned()
@@ -785,6 +793,17 @@ fn redact_masks_a_mixed_value_after_a_name_that_no_rule_knows() {
         "N='''V'''",
         "N: ``V``",
         "N=\"a\\\"V\"",
+        // The value ends at its own closing quote, not at a quote inside.
+        r"N='a\'V'",
+        r#"{\"N\":\"V\\\"V\"}"#,
+        r#"N="""a"V""""#,
+        "N='''a',V'''",
+        "N: ``a`V``",
+        "N=\"a\"1V",
+        "N=$'V'",
+        "N: [\"V\"]",
+        "args:--N V",
+        "[a,--N V]",
     ];
     let mut leaks = Vec::new();
     for name in names.split_whitespace() {
@@ -806,6 +825,10 @@ fn redact_masks_a_mixed_value_after_a_name_that_no_rule_knows() {
     assert_eq!((names.split_whitespace().count(), leaks), (40, vec![]));
     let long = "Z".repeat(300);
     assert!(!redact(&format!("password={long}")).contains('Z'));
+    // The step over a long word must not miss the name at its end.
+    let long = "b1".repeat(150);
+    assert!(!redact(&format!("a={long}: Zunter2")).contains('Z'));
+    assert!(!redact("pin=äöü1234").contains('ä'));
     // The search stays linear when a long text is one name after the other.
     let start = Instant::now();
     redact(&"a:".repeat(100_000));
