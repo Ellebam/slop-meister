@@ -13,6 +13,7 @@ pub const COMMANDS: &[Command] = &[
 
 mod handled;
 pub(crate) mod identity;
+mod limits;
 use crate::{board, redispatch, worker, workspace};
 use handled::Handled;
 use identity::Identity;
@@ -377,6 +378,14 @@ pub(crate) fn run(dry: bool) -> Result<Value, String> {
         crate::launch::pin::ensure(&dir)?;
         Some(Lock::acquire(&dir.join("host-meter.lock")).map_err(|_| "host meter busy or unsafe")?)
     };
+    let result = sweep(&dir, dry);
+    if !dry && let Err(e) = limits::record(&dir) {
+        eprintln!("The weekly limits have no new cost record: {e}");
+    }
+    result
+}
+
+fn sweep(dir: &Path, dry: bool) -> Result<Value, String> {
     let file = dir.join("host-meter-handled.json");
     let mut handled = Handled::load(&file)?;
     let inventory = worker::inventory("local")?;

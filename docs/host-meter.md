@@ -55,6 +55,22 @@ Check `slop node units --check` for the managed `slop-meter` job. On macOS, chec
 4. Immediately before launching, it reads the launch identity and the local Orca status again and rejects a stale or changed session. It records the session in `~/.local/state/slop/host-meter-handled.json` (mode `0600`) and calls the worker's pinned release with `launch ... --redispatch` on that host. A recorded session is not started again, except for the one more try below. A saved kickoff without a `Mode: spine` or `Mode: freeform` line in its first five lines gives `unknown-mode`. Restart that worker by hand with a kickoff that has the line.
 5. The host meter skips workers assigned to a bot or dispatcher. The manager’s stall watch reads each host’s own counts and only informs the manager of a worker that `host:local` owns.
 
+## Cost record
+
+`~/.local/state/slop/cost.jsonl` keeps what a task cost after its workspace is gone. Each host has its own file (mode `0600`) with one JSON object on each line. Times are Unix seconds. A field is `null` when its value is unknown, never `0`.
+
+| `kind` | Written by | Fields |
+|---|---|---|
+| `review` | `slop review run`, for each reviewer that started | `task`, `repository`, `mode`, `tool`, `model`, `start`, `end`, `verdict` or `failure`, `tokens` |
+| `gate` | `slop spine gate`, also at its time limit (`exit_code` 124) | `task`, `repository`, `depth`, `start`, `end`, `exit_code` |
+| `limit` | `slop meter run`, one line for each limit and limit week | `tool`, `limit`, `plan`, `percent`, `reset`, `at` |
+
+`tokens` holds `input` (new input), `cache_write`, `cache_read`, `output` and `total`, each only as the tool names it. Codex names one total.
+
+The meter reads `orca account list` after its other work and copies no account data. A newer reading replaces the line of the same limit week. Two reset times less than one hour apart are the same week. While the meter is off, the percent stays unknown.
+
+If a line cannot be written, the command keeps its result and says so on standard error. A killed `slop` command, a council run and a limit without a reset time leave no line. Accounts of the same tool are told apart only by their reset time.
+
 ## Uninstall and rollback
 
 To stop automatic per-host timer runs without removing manual or bot-owned `slop redispatch verify` recovery, disable and remove the user service on that machine.

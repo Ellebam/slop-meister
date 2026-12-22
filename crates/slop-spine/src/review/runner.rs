@@ -28,6 +28,7 @@ pub struct Observation {
 pub struct RunOutcome {
     pub observation: Observation,
     pub duration: Duration,
+    pub tokens: serde_json::Value,
 }
 
 #[derive(Debug)]
@@ -36,6 +37,7 @@ pub struct RunFailure {
     pub cause: &'static str,
     pub spawned: bool,
     pub duration: Duration,
+    pub tokens: serde_json::Value,
     pub exit_code: Option<i32>,
     pub response: Option<String>,
     pub stdout_tail: Option<String>,
@@ -49,6 +51,7 @@ impl RunFailure {
             cause: "pre_spawn",
             spawned: false,
             duration: Duration::ZERO,
+            tokens: serde_json::Value::Null,
             exit_code: None,
             response: None,
             stdout_tail: None,
@@ -585,6 +588,7 @@ pub fn execute(
             cause,
             spawned: true,
             duration: start.elapsed(),
+            tokens: telemetry::tokens(&selection.tool, output, diagnostics),
             exit_code,
             response: redacted_response,
             stdout_tail,
@@ -729,6 +733,7 @@ pub fn execute(
         Ok(observation) => Ok(RunOutcome {
             observation,
             duration: start.elapsed(),
+            tokens: telemetry::tokens(&selection.tool, &mut output, &mut diagnostics),
         }),
         Err(err) => Err(fail(
             err.message,

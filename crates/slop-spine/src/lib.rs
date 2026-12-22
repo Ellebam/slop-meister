@@ -25,7 +25,7 @@ pub const COMMANDS: &[&[slop_core::Command]] = &[
     receipt::COMMANDS,
 ];
 
-use slop_core::api::{hex, paths, paths::Paths, validate};
+use slop_core::api::{hex, ledger, paths, paths::Paths, validate};
 use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, String>;
 
@@ -34,6 +34,20 @@ fn home() -> Result<Paths> {
         std::env::var_os("HOME").ok_or("missing HOME")?,
     ))
     .map_err(|e| e.to_string())
+}
+/// Adds one line to the cost record. A failure never changes the result of the work it describes.
+fn cost(s: &lock::Session, took: std::time::Duration, mut row: serde_json::Value) {
+    let end = now();
+    let remote = s.launch.ship_target.as_ref().map(|t| t.remote.as_str());
+    let name = remote.and_then(|r| r.trim_end_matches(".git").rsplit(['/', ':']).next());
+    row["task"] = s.launch.task.as_str().into();
+    row["repository"] = name.into();
+    row["start"] = end.saturating_sub_unsigned(took.as_secs()).into();
+    row["end"] = end.into();
+    let done = home().and_then(|h| ledger::record(&h.state(), &[row]).map_err(|e| e.to_string()));
+    if let Err(e) = done {
+        eprintln!("This run has no cost record: {e}");
+    }
 }
 fn digest(data: impl AsRef<[u8]>) -> String {
     hex::sha256(data)
