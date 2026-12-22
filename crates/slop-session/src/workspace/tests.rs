@@ -193,9 +193,8 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
         );
         assert!(lines[5].starts_with("End with one done report"));
         assert!(
-            text.contains(
-                "saved shipping denial blocks the deliver helper even on an operator order"
-            )
+            text.contains("--redispatch --allow-shipping")
+                && !text.contains("even on an operator order")
         );
         assert!(text.contains("Stop and hand off without pushing."));
         assert!(!text.contains("operator instruction may approve the fixed deliver command"));
@@ -216,9 +215,8 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
     for doc in ["AGENTS.md", "CLAUDE.md"] {
         let text = std::str::from_utf8(&deny_deny[doc].0).unwrap();
         assert!(
-            text.contains(
-                "saved shipping denial blocks the deliver helper even on an operator order"
-            )
+            text.contains("--redispatch --allow-shipping")
+                && !text.contains("even on an operator order")
         );
         assert!(text.contains("grants no push or remote write."));
         assert!(!text.contains("create commits or push"));
@@ -237,7 +235,7 @@ fn housekeeping_and_deny_shipping_match_rust_guards() {
                 "explicit operator instruction may approve the fixed deliver command once"
             )
         );
-        assert!(!text.contains("saved shipping denial blocks the deliver helper"));
+        assert!(!text.contains("--allow-shipping"));
         assert!(!text.contains("commit or push"));
     }
 }
