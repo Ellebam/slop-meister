@@ -36,6 +36,15 @@ fn inside(text: &str) -> bool {
     MARKS.iter().any(|mark| text.contains(mark))
 }
 
+fn mentions(input: &Value) -> bool {
+    match input {
+        Value::String(text) => inside(text),
+        Value::Array(items) => items.iter().any(mentions),
+        Value::Object(items) => items.values().any(mentions),
+        _ => false,
+    }
+}
+
 /// Every command starts with a search program, ignoring neutral ones.
 fn searches(command: &str) -> bool {
     let mut parts = vec![String::new()];
@@ -78,21 +87,24 @@ fn decoded(literal: &str) -> String {
 }
 
 fn listed(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    // Most results name no field. Look for the plain words before the costly patterns.
+    let names = |text: &str| text.contains("fields") || text.contains("_archived");
+    if !names(text) {
+        return found;
+    }
+    let mut add = |text: &str| {
+        let ids = LISTED.captures_iter(text).map(|line| line[1].to_owned());
+        found.extend(ids);
+    };
+    add(text);
     // Codex packs command output into JSON with escaped line ends.
-    let packed = LITERAL
-        .captures_iter(text)
-        .map(|found| found[1].to_owned())
-        .filter(|literal| literal.contains("\\n"))
-        .map(|literal| decoded(&literal));
-    std::iter::once(text.to_owned())
-        .chain(packed)
-        .flat_map(|part| {
-            LISTED
-                .captures_iter(&part)
-                .map(|found| found[1].to_owned())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    for literal in LITERAL.find_iter(text).map(|m| m.as_str()) {
+        if literal.contains("\\n") && names(literal) {
+            add(&decoded(&literal[1..literal.len() - 1]));
+        }
+    }
+    found
 }
 
 struct Call {
@@ -167,10 +179,10 @@ impl Calls {
                     continue;
                 }
                 let input = &part["input"];
-                let target = input.to_string();
-                if !inside(&target) && !row["cwd"].as_str().is_some_and(inside) {
+                if !mentions(input) && !row["cwd"].as_str().is_some_and(inside) {
                     continue;
                 }
+                let target = input.to_string();
                 let search = match name {
                     "Bash" => searches(input["command"].as_str().unwrap_or("")),
                     _ => name != "Read",
