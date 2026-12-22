@@ -270,7 +270,7 @@ The version comes from the workspace in [Cargo.toml](../Cargo.toml). Check the l
 
 Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history builds and attests both assets. After owner approval the isolated `release-signing` job uses the environment’s 1Password token to sign the same binaries. It uploads `signed-binaries` for seven days. CI never starts clients or connects to the workstations.
 
-With separate publication approval, use a clean checkout at the tag on the Mac. Supply the successful tag workflow run ID and the same SSH alias. This requires `jq`, authenticated GitHub CLI and the local `xtask live-starts` check.
+After the owner's yes for this version, the reviewer account of `release-signing` approves the signing job on GitHub. When the tag build is green, a launched Mac worker or the owner in an operator terminal publishes. Use a clean checkout at the tag on the Mac. Supply the successful tag workflow run ID and the same SSH alias. This requires `jq`, authenticated GitHub CLI and the local `xtask live-starts` check.
 
 ```sh
 bash .github/scripts/release.sh "$TAG" "$RUN_ID" "$HOST"
