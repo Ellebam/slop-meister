@@ -257,8 +257,8 @@ pub(crate) use reply::first_reply;
 pub use reply::verify_opening;
 mod terminal;
 pub(crate) use terminal::{
-    RetryPhase, StartMode, format_post_write, known, preflight_start, proof_owner, register,
-    retry_command, retry_phase_marker, start, stop, strip_retry_marker, write,
+    RetryPhase, StartMode, describe_existing, format_post_write, known, preflight_start,
+    proof_owner, register, retry_command, start, stop, strip_retry_marker, write,
 };
 pub(crate) mod provider;
 

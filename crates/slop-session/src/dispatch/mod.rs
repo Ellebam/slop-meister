@@ -98,7 +98,7 @@ pub(crate) fn run(args: &[&str], m: &ArgMatches, render: Renderer) -> Result<Val
         None,
         None,
         Some((&name, m.get_flag("open"))),
-        &mut false,
+        &mut None,
     )
 }
 

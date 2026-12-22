@@ -14,11 +14,19 @@ pub const COMMANDS: &[Command] = &[Command {
 }];
 
 mod policy;
+mod prompts;
+#[cfg(test)]
+mod tests;
+mod vault;
 use crate::usage;
 use clap::ArgMatches;
 use serde_json::{Value, json};
-use slop_transcripts::reader::{Details, Kind};
+use slop_transcripts::reader::{Details, Event, Kind};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// The roles of a session that is no helper, reviewer or one-shot run.
+const MAIN: [&str; 4] = ["dispatcher", "worker", "direct", "launched"];
 
 fn stamp(text: &str, bound: bool) -> Option<i128> {
     let d = text.parse::<toml::value::Datetime>().ok()?;
@@ -40,6 +48,25 @@ fn stamp(text: &str, bound: bool) -> Option<i128> {
     Some(instant.assume_utc().unix_timestamp_nanos() - i128::from(offset) * 60_000_000_000)
 }
 
+fn time(event: &Event) -> Option<i128> {
+    stamp(event.timestamp.as_deref()?, false)
+}
+
+struct Interval {
+    since: i128,
+    until: i128,
+}
+
+impl Interval {
+    fn week(&self, time: Option<i128>) -> Option<String> {
+        let time = time.filter(|n| (self.since..self.until).contains(n))?;
+        Some(format!(
+            "W{}",
+            (time - self.since) / 604_800_000_000_000 + 1
+        ))
+    }
+}
+
 #[derive(Default)]
 struct Cell {
     sessions: BTreeSet<usize>,
@@ -54,12 +81,15 @@ struct Cell {
     limit_hits: usize,
 }
 
-fn classify<'a>(d: &Details, plots: &[&'a str]) -> (&'a str, &'static str) {
-    let name = d
-        .cwd
+fn workspace(d: &Details) -> &str {
+    d.cwd
         .as_ref()
         .and_then(|p| p.file_name()?.to_str())
-        .unwrap_or("");
+        .unwrap_or("")
+}
+
+fn classify<'a>(d: &Details, plots: &[&'a str]) -> (&'a str, &'static str) {
+    let name = workspace(d);
     let plot = plots
         .iter()
         .copied()
@@ -83,7 +113,24 @@ fn classify<'a>(d: &Details, plots: &[&'a str]) -> (&'a str, &'static str) {
     (plot, role)
 }
 
+/// What one log adds beside `Details`, read in the same pass.
+#[derive(Default)]
+struct Log {
+    prompts: prompts::Prompts,
+    calls: vault::Calls,
+}
+
 pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
+    let root = std::env::var_os("SLOPMEISTER_VAULT")
+        .filter(|p| !p.is_empty())
+        .map_or_else(
+            || Ok::<_, String>(usage::home(m)?.join(".slopmeister/vault")),
+            |p| Ok(PathBuf::from(p)),
+        )?;
+    count(m, vault::client_fields(&root))
+}
+
+fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, String> {
     let arg = |k: &str| m.get_one::<String>(k).map(String::as_str);
     let home = usage::home(m)?;
     let since = arg("since")
@@ -103,6 +150,10 @@ pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
     };
     let limits = policy::thresholds(arg("thresholds"))?;
     let notes = policy::summary(m.get_many::<String>("notes-root").into_iter().flatten())?;
+    let interval = Interval { since, until };
+    let mut messages = prompts::Messages::default();
+    let mut tasks = prompts::Tasks::default();
+    let mut vault = vault::Vault::new(clients);
     let mut decisions = policy::Decisions::default();
     let mut groups = BTreeMap::new();
     let mut undated = 0;
@@ -110,21 +161,30 @@ pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
     let mut missing = 0;
     let mut unknown = 0;
     let mut missing_output = 0;
-    let mut coverage = usage::scan(&home, true, |client, _, _, d| {
+    let each = |log: &mut Log, client: &str, row: &Value, d: &Details| {
+        log.prompts.observe(client, row, d);
+        log.calls.observe(client, row, d);
+    };
+    let visit = |client: &str, path: &Path, _, d: Details, log: Log| {
         files += 1;
         let (plot, role) = classify(&d, &plots);
-        if matches!(role, "dispatcher" | "worker" | "direct" | "launched") {
+        if MAIN.contains(&role) {
             decisions.record(client, &d, since, until, &limits)
         }
+        messages.add(&log.prompts, &d, &interval);
+        // Without agy's main sessions, an agy helper alone is no task.
+        if client != "agy" {
+            tasks.add((plot, role), &log.prompts, &d, &interval);
+        }
+        vault.add((client, path), (plot, role), log.calls, &interval);
         for event in d.events {
-            let Some(time) = event.timestamp.as_deref().and_then(|s| stamp(s, false)) else {
+            let time = time(&event);
+            if time.is_none() {
                 undated += usize::from(event.kind == Kind::Request);
+            }
+            let Some(week) = interval.week(time) else {
                 continue;
             };
-            if !(since..until).contains(&time) {
-                continue;
-            }
-            let week = format!("W{}", (time - since) / 604_800_000_000_000 + 1);
             let key = (
                 client.to_owned(),
                 event.model.unwrap_or_else(|| "unknown".into()),
@@ -151,7 +211,8 @@ pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
                 }
             }
         }
-    });
+    };
+    let mut coverage = usage::scan(&home, true, each, visit);
     coverage["undated_usage_records"] = undated.into();
     coverage["unknown_input_records"] = missing.into();
     coverage["unknown_output_records"] = missing_output.into();
@@ -173,6 +234,7 @@ pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
             "compactions":c.compactions,"limit_hits":c.limit_hits}));
     }
     Ok(
-        json!({"schema":2,"host":host,"interval":[arg("since"),arg("until")],"cells":cells,"coverage":coverage,"files":files,"decisions":decisions.report(limits),"notes_bytes":notes}),
+        json!({"schema":2,"host":host,"interval":[arg("since"),arg("until")],"cells":cells,"coverage":coverage,"files":files,"decisions":decisions.report(limits),"notes_bytes":notes,
+            "messages":messages.report(),"tasks":tasks.report(),"vault":vault.report()}),
     )
 }

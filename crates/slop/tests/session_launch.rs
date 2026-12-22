@@ -205,6 +205,18 @@ exit 0
         );
         v
     }
+    /// The text waits on stdin before the command starts, because the command looks only once.
+    fn refuses_text(&self, args: &[&str], error: &str) {
+        let (stdin, mut text) = std::io::pipe().unwrap();
+        text.write_all(b"Orders that would be lost.\n").unwrap();
+        let mut cmd = self.cmd(&self.home, SLOP);
+        let out = cmd.arg("--json").args(args).stdin(stdin).output().unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            v["ok"] == false && v["error"].as_str().is_some_and(|s| s.contains(error)),
+            "{args:?} {v}"
+        );
+    }
     fn launch(&self, args: &[&str]) -> Value {
         self.reply(
             &self.home,
@@ -235,4 +247,21 @@ fn manager(t: &mut World) -> (PathBuf, slop_core::api::lock::Lock) {
     let lock = slop_core::api::lock::Lock::acquire(&watch.join("timer-chat")).unwrap();
     t.env.insert("ORCA_AGENT_SESSION_ID", "chat".into());
     (bot, lock)
+}
+
+#[test]
+fn launch_waits_for_another_render() {
+    let t = World::new("slopmeister-render");
+    let args = ["--tool", "codex", "--model", "fixture-model", "--preflight"];
+    let first = t.launch(&args);
+    assert_eq!(first["ok"], true, "{first}");
+    let file = t.home.join(".local/share/slop/dist/render.lock");
+    let guard = slop_core::api::lock::Lock::acquire(&file).unwrap();
+    std::thread::scope(|s| {
+        let second = s.spawn(|| t.launch(&args));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        drop(guard);
+        let second = second.join().unwrap();
+        assert_eq!(second["ok"], true, "{second}");
+    });
 }

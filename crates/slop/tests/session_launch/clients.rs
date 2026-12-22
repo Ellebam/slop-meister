@@ -1,5 +1,398 @@
 use super::*;
 
+/// Launches one slotted worker and ends it. Returns its slot state folder and release arguments.
+fn slotted(t: &mut World, name: &str, n: i64) -> (PathBuf, Vec<String>) {
+    let slots = t.home.join("slots");
+    t.env.insert("SLOT_STATE_DIR", path(&slots).into());
+    t.ws = t.repo.join(".worktrees").join(name);
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    let target = [path(&t.repo), "slopmeister", name].map(String::from);
+    let wanted = n.to_string();
+    let up = [
+        &["slot", "up"][..],
+        &target.each_ref().map(String::as_str),
+        &["--slot", &wanted, "--tool", "codex"],
+        &["--model", "fixture-model", "--confirm-timeout", "3"],
+    ]
+    .concat();
+    // A released ephemeral port can be taken before `slot up` binds it.
+    let done = (0..16).any(|_| {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        put(
+            t.home
+                .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
+            PLOT.replace(
+                "none = true",
+                &format!(
+                    "max = 4\n[slots.ports]\nSAMPLE_PORT = {}",
+                    i64::from(port) - n
+                ),
+            ),
+        );
+        let reply = t.reply(&t.home, &up);
+        assert!(
+            reply["ok"] == true || reply["error"].as_str().unwrap().contains("unavailable"),
+            "{reply}"
+        );
+        reply["ok"] == true
+    });
+    assert!(done, "no free port");
+    fs::remove_file(t.state.join("live")).unwrap();
+    let down = [&["slot".into(), "down".into()][..], &target].concat();
+    (slots.join(format!("slopmeister-slot{n}")), down)
+}
+
+#[test]
+fn slot_release_finishes_a_removal_that_stopped_halfway() {
+    let mut t = World::new("slopmeister-half");
+    for file in ["kept.txt", "lost.txt"] {
+        put(t.repo.join(file), "saved\n");
+    }
+    t.git(&t.repo, &["add", "."]);
+    t.git(&t.repo, &["commit", "-m", "Add files"]);
+    let status = |t: &World| {
+        let v = t.ok(&t.home, &["slot", "status", path(&t.repo)]);
+        v.as_str().unwrap().to_owned()
+    };
+    let down = |t: &World, args: &[String], extra: &[&str]| {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        t.reply(&t.home, &[&args[..], extra].concat())
+    };
+    let kept = |t: &World, data: &Path, v: Value, reason: &str| {
+        assert!(
+            v["ok"] == false && v["error"].as_str().unwrap().contains(reason),
+            "{reason}: {v}"
+        );
+        assert!(data.join(".slot.env").is_file() && t.ws.is_dir(), "{v}");
+    };
+    let refs = |t: &World| read(t.home.join(".local/state/slop/launch-index.json"))["refs"].clone();
+
+    // The real case: the slot file, tracked files and launcher files are gone, Git's link is not.
+    let (data, args) = slotted(&mut t, "slopmeister-half", 1);
+    // A stopped launch leaves the temporary file of a reference behind. It is no reference.
+    let known = t.home.join(".local/state/slop/launch-refs");
+    put(known.join(".tmpQ7x2Lk"), "");
+    let key = sha256(path(&t.ws).as_bytes());
+    put(known.join(format!("{key}.tmp")), "");
+    for file in [".slot.env", "lost.txt", "AGENTS.md"] {
+        fs::remove_file(t.ws.join(file)).unwrap();
+    }
+    fs::remove_dir_all(t.ws.join(".agents")).unwrap();
+    let command = format!("slop slot down {} --slot 1", args[2..].join(" "));
+    assert!(status(&t).ends_with(&command), "{}", status(&t));
+    let taken = t.error(
+        &t.home,
+        &[
+            "slot",
+            "up",
+            path(&t.repo),
+            "slopmeister",
+            "slopmeister-next",
+            "--slot",
+            "1",
+            "--tool",
+            "codex",
+        ],
+        &command,
+    );
+    assert!(
+        taken["error"].as_str().unwrap().contains("slot 1"),
+        "{taken}"
+    );
+    kept(&t, &data, down(&t, &args, &[]), "missing");
+    kept(&t, &data, down(&t, &args, &["--slot", "2"]), "missing");
+    put(t.ws.join("kept.txt"), "changed\n");
+    kept(&t, &data, down(&t, &args, &["--slot", "1"]), "unsaved work");
+    t.git(&t.ws, &["add", "kept.txt"]);
+    kept(&t, &data, down(&t, &args, &["--slot", "1"]), "unsaved work");
+    t.git(&t.ws, &["checkout", "HEAD", "--", "kept.txt"]);
+    put(t.state.join("live"), "");
+    kept(&t, &data, down(&t, &args, &["--slot", "1"]), "occupied");
+    fs::remove_file(t.state.join("live")).unwrap();
+    let record = text(data.join(".slot.env"));
+    for (from, to) in [
+        ("SLOT_TARGET=slopmeister", "SLOT_TARGET=other"),
+        ("SLOT_NAME=slopmeister-half", "SLOT_NAME=slopmeister-else"),
+    ] {
+        put(data.join(".slot.env"), record.replace(from, to));
+        let reply = down(&t, &args, &["--slot", "1", "--force"]);
+        kept(&t, &data, reply, "slot owner mismatch");
+    }
+    put(data.join(".slot.env"), record);
+    let done = down(&t, &args, &["--slot", "1"]);
+    assert_eq!(done["result"]["removed"], true, "{done}");
+    assert!(!data.exists() && !t.ws.exists());
+    assert_eq!(status(&t), "");
+    let again = down(&t, &args, &["--slot", "1"]);
+    assert_eq!(again["result"]["removed"], false, "{again}");
+    assert_eq!(refs(&t), json!({}));
+
+    // Without Git's link, first with Git's own record of the worktree and then without it.
+    for (name, pruned) in [("slopmeister-link", false), ("slopmeister-prune", true)] {
+        let (data, args) = slotted(&mut t, name, 2);
+        fs::remove_file(t.ws.join(".git")).unwrap();
+        fs::remove_file(t.ws.join(".slot.env")).unwrap();
+        if pruned {
+            t.git(&t.repo, &["worktree", "prune"]);
+            // Git can also leave the link behind when its own record is gone.
+            put(t.ws.join(".git"), "gitdir: /missing/worktrees/record\n");
+        }
+        let slot = ["--slot", "2"];
+        let force = ["--slot", "2", "--force"];
+        // Only the refusal names `--force`, because it also says what can be lost.
+        assert!(status(&t).ends_with("--slot 2"), "{}", status(&t));
+        let reply = down(&t, &args, &slot);
+        kept(
+            &t,
+            &data,
+            reply.clone(),
+            "nobody can tell whether unsaved work is lost",
+        );
+        kept(&t, &data, reply, "--slot 2 --force");
+        put(t.state.join("live"), "");
+        kept(&t, &data, down(&t, &args, &force), "occupied");
+        fs::remove_file(t.state.join("live")).unwrap();
+        // The slot record names no repository, so a namesake elsewhere leaves the owner unknown.
+        let namesake = known.join(format!("{}.1.1.json", "0".repeat(64)));
+        // One such file stops every slot, so the refusal names it and the next step.
+        let step = format!("{}. Look at it, then move it away", namesake.display());
+        for damaged in ["", "{}"] {
+            put(&namesake, damaged);
+            kept(&t, &data, down(&t, &args, &force), &step);
+        }
+        put(
+            &namesake,
+            json!({"version":1,"workspace":t.root.join("else/.worktrees").join(name)}).to_string(),
+        );
+        kept(&t, &data, down(&t, &args, &force), "another repository");
+        fs::remove_file(namesake).unwrap();
+        if !pruned {
+            let claim = t
+                .repo
+                .join(".git/worktrees")
+                .join(name)
+                .join("slopmeister-config/issue.json");
+            put(
+                &claim,
+                json!({"workspace":t.ws,"phase":"active"}).to_string(),
+            );
+            kept(&t, &data, down(&t, &args, &force), "issue claim");
+            fs::remove_file(claim).unwrap();
+        }
+        let done = down(&t, &args, &force);
+        assert_eq!(done["result"]["removed"], true, "{done}");
+        assert!(!data.exists() && !t.ws.exists());
+        assert!(!t.git(&t.repo, &["worktree", "list"]).contains(name));
+        assert_eq!(status(&t), "");
+        let again = down(&t, &args, &force);
+        assert_eq!(again["result"]["removed"], false, "{again}");
+        assert_eq!(refs(&t), json!({}));
+    }
+
+    // Stopped after the worktree was gone and before the slot was free.
+    let (data, args) = slotted(&mut t, "slopmeister-gone", 3);
+    t.git(&t.repo, &["worktree", "remove", "--force", path(&t.ws)]);
+    assert!(status(&t).ends_with("--slot 3"), "{}", status(&t));
+    t.error(&t.home, &["workspace", "forget", path(&t.ws)], "--slot 3");
+    put(t.state.join("live"), "");
+    let busy = down(&t, &args, &["--slot", "3"]);
+    assert!(busy["ok"] == false && data.is_dir(), "{busy}");
+    fs::remove_file(t.state.join("live")).unwrap();
+    // Another number must not retire the launch reference, the last proof of the owner.
+    let wrong = down(&t, &args, &["--slot", "4"]);
+    assert!(
+        wrong["ok"] == false && wrong["error"].as_str().unwrap().contains("--slot 3"),
+        "{wrong}"
+    );
+    let done = down(&t, &args, &["--slot", "3"]);
+    assert_eq!(done["result"]["removed"], true, "{done}");
+    assert!(!data.exists());
+    assert_eq!(refs(&t), json!({}));
+}
+
+#[test]
+fn slot_release_keeps_commits_of_a_lost_worktree() {
+    let mut t = World::new("slopmeister-head");
+    for (name, switch, gone) in [
+        ("slopmeister-loose", &["switch", "--detach"][..], true),
+        ("slopmeister-other", &["switch", "-c", "aside"], false),
+    ] {
+        let (data, args) = slotted(&mut t, name, 1);
+        t.git(&t.ws, switch);
+        t.git(&t.ws, &["commit", "--allow-empty", "-m", "Keep me"]);
+        let commit = t.git(&t.ws, &["rev-parse", "HEAD"]).trim().to_owned();
+        if gone {
+            // A paused rebase keeps the first commit only in its own file.
+            let rebase = "alias.pause=!git rebase --exec false HEAD~1 || true";
+            t.git(&t.ws, &["-c", rebase, "pause"]);
+            t.git(
+                &t.ws,
+                &["commit", "--amend", "--allow-empty", "-m", "Other"],
+            );
+            fs::remove_dir_all(&t.ws).unwrap();
+        } else {
+            fs::remove_file(t.ws.join(".git")).unwrap();
+        }
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let force = [&args[..], &["--slot", "1", "--force"]].concat();
+        let head = t.repo.join(".git/worktrees").join(name).join("HEAD");
+        let saved = text(&head);
+        put(&head, "");
+        let damaged = t.error(&t.home, &force, "damaged");
+        assert!(!damaged["error"].as_str().unwrap().contains("symbolic-ref"));
+        put(&head, saved);
+        let refused = t.error(&t.home, &force, &commit);
+        assert!(data.join(".slot.env").is_file(), "{refused}");
+        // Every printed command must work as it stands.
+        let commands: Vec<_> = refused["error"]
+            .as_str()
+            .unwrap()
+            .split(": ")
+            .filter(|part| part.starts_with("git "))
+            .map(|part| part.split(". ").next().unwrap().to_owned())
+            .collect();
+        assert_eq!(commands.len(), if gone { 3 } else { 1 }, "{refused}");
+        for command in commands {
+            let done = Command::new("sh").args(["-c", &command]).status().unwrap();
+            assert!(done.success(), "{command}");
+        }
+        t.ok(&t.home, &force);
+        assert!(!data.exists() && !t.ws.exists());
+        assert!(
+            t.git(&t.repo, &["branch", "--contains", &commit])
+                .contains(if gone {
+                    "slopmeister-loose-saved-2"
+                } else {
+                    "aside"
+                })
+        );
+    }
+}
+
+#[test]
+fn slot_release_checks_again_after_the_stack_stopped() {
+    let mut t = World::new("slopmeister-late");
+    let (data, args) = slotted(&mut t, "slopmeister-late", 1);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let force = [&args[..], &["--slot", "1", "--force"]].concat();
+    let admin = t.repo.join(".git/worktrees/slopmeister-late");
+    fs::remove_file(t.ws.join(".git")).unwrap();
+    fs::remove_file(t.ws.join(".slot.env")).unwrap();
+    put(t.ws.join("notes.txt"), "keep me");
+    let record = text(data.join(".slot.env"));
+
+    // The record names the stack of a workspace in another repository.
+    let other = t.root.join("else/.worktrees/slopmeister-late/compose.yml");
+    put(
+        data.join(".slot.env"),
+        format!("{record}SLOT_COMPOSE={}\n", other.display()),
+    );
+    t.error(&t.home, &force, "slot owner mismatch");
+    assert_eq!(t.ok(&t.home, &["slot", "status", path(&t.repo)]), json!(""));
+
+    // Stopping the stack takes time, and a lock, a claim or a check can appear meanwhile.
+    put(
+        data.join(".slot.env"),
+        format!(
+            "{record}SLOT_COMPOSE={}\n",
+            t.ws.join("compose.yml").display()
+        ),
+    );
+    for (late, reason) in [
+        (admin.join("locked"), "worktree is locked"),
+        (admin.join("slopmeister-config/issue.json"), "issue claim"),
+        (data.join("tester.json"), "check lease"),
+        (t.ws.join("sub/.git"), "nested checkout"),
+    ] {
+        fs::create_dir_all(late.parent().unwrap()).unwrap();
+        executable(
+            t.tools.join("docker"),
+            format!("#!/bin/sh\n: > '{}'\n", late.display()),
+        );
+        t.error(&t.home, &force, reason);
+        assert_eq!(text(t.ws.join("notes.txt")), "keep me");
+        fs::remove_file(late).unwrap();
+    }
+    let head = admin.join("HEAD");
+    let saved = text(&head);
+    let commit = t.git(&t.repo, &["rev-parse", "HEAD"]);
+    executable(
+        t.tools.join("docker"),
+        format!("#!/bin/sh\necho {} > '{}'\n", commit.trim(), head.display()),
+    );
+    t.error(&t.home, &force, "detached");
+    assert_eq!(text(t.ws.join("notes.txt")), "keep me");
+    put(head, saved);
+    executable(t.tools.join("docker"), "#!/bin/sh\n");
+    t.ok(&t.home, &force);
+    assert!(!data.exists() && !t.ws.exists());
+}
+
+#[test]
+fn slot_release_finishes_inside_a_companion() {
+    let mut t = World::new("slopmeister-pair");
+    let repo = t.target("companion");
+    put(repo.join("lost.txt"), "saved\n");
+    t.git(&repo, &["add", "."]);
+    t.git(&repo, &["commit", "-m", "Add file"]);
+    let (data, args) = slotted(&mut t, "slopmeister-pair", 1);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let add = ["workspace", "repository", "add", "--workspace"];
+    let add = [&add[..], &[path(&t.ws), "--repo", path(&repo)]].concat();
+    t.ok(&t.home, &add);
+    // Companions go first, so a stopped removal can leave one with only some of its files.
+    let tree = t.ws.join(".slopmeister-repos/companion");
+    for file in ["lost.txt", "AGENTS.md"] {
+        fs::remove_file(tree.join(file)).unwrap();
+    }
+    let slot = [&args[..], &["--slot", "1"]].concat();
+    put(tree.join("notes.txt"), "keep me");
+    t.error(&t.home, &slot, "unsaved work");
+    fs::remove_file(tree.join("notes.txt")).unwrap();
+    t.ok(&t.home, &slot);
+    assert!(!data.exists() && !t.ws.exists());
+}
+
+#[test]
+fn slot_release_refuses_the_record_of_a_namesake() {
+    let mut t = World::new("slopmeister-twin");
+    let (data, _) = slotted(&mut t, "slopmeister-twin", 1);
+    let foreign = text(t.ws.join(".slot.env"));
+    t.repo = t.target("second");
+    let (own, args) = slotted(&mut t, "slopmeister-twin", 2);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let saved = text(t.ws.join(".slot.env"));
+    put(t.ws.join(".slot.env"), foreign);
+    t.error(&t.home, &args, "slot owner mismatch");
+    assert!(data.join(".slot.env").is_file() && own.is_dir() && t.ws.is_dir());
+    put(t.ws.join(".slot.env"), saved);
+    t.ok(&t.home, &args);
+    assert!(data.is_dir() && !own.exists());
+}
+
+#[test]
+fn slot_status_leaves_out_a_namesake_in_another_repository() {
+    let mut t = World::new("slopmeister-same");
+    let (data, _) = slotted(&mut t, "slopmeister-same", 1);
+    let owner = std::mem::replace(&mut t.repo, t.root.join("unset"));
+    t.repo = t.target("second");
+    t.ws = t.repo.join(".worktrees/slopmeister-same");
+    t.env.insert("TEST_WS", path(&t.ws).into());
+    let launched = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(launched["ok"], true, "{launched}");
+    let status = |repo: &Path| t.ok(&t.home, &["slot", "status", path(repo)]);
+    assert_eq!(status(&t.repo), json!(""));
+    assert_eq!(
+        status(&owner),
+        json!("slopmeister slot 1: slopmeister-same")
+    );
+    assert!(data.is_dir());
+}
+
 #[test]
 fn slot_release_checks_allocation_and_worker() {
     let name = "slopmeister-slot";
@@ -874,7 +1267,7 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
     assert_eq!(text(data.join(".slot.env")), allocation);
     assert!(!t.state.join("live").exists());
     fs::remove_file(&env).unwrap();
-    t.error(&t.home, &retry, "unsafe allocation");
+    t.error(&t.home, &retry, "missing");
     put(&env, &allocation);
     put(data.join("tester.json"), "{}");
     t.error(&t.home, &retry, "lease");
@@ -1508,6 +1901,8 @@ case "$*" in
                 if [ "$n" -eq 1 ]; then
                     printf '{"Service":"db","State":"running","Health":"starting","Labels":"com.docker.compose.oneoff=False"}\n{"Service":"init","State":"exited","ExitCode":0,"Labels":"com.docker.compose.oneoff=False"}\n{"Service":"db","State":"exited","ExitCode":1,"Labels":"com.docker.compose.project=s1,com.docker.compose.oneoff=True"}\n'
                 else
+                    # More than 64 KiB of ended manual runs.
+                    awk 'BEGIN { for (i = 0; i < 900; i++) print "{\"Service\":\"db\",\"State\":\"exited\",\"ExitCode\":1,\"Labels\":\"com.docker.compose.oneoff=True\"}" }'
                     printf '{"Service":"db","State":"running","Health":"healthy","Labels":"com.docker.compose.oneoff=False"}\n{"Service":"init","State":"exited","ExitCode":0,"Labels":"com.docker.compose.oneoff=False"}\n{"Service":"db","State":"exited","ExitCode":1,"Labels":"com.docker.compose.project=s1,com.docker.compose.oneoff=True"}\n'
                 fi
                 ;;

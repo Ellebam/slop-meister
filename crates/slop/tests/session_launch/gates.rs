@@ -490,6 +490,16 @@ fn delivery(high: bool) {
         t.ok(ws, &["spine", "explain"])["proof_runs"],
         json!(["run_proof"])
     );
+    // A missing or changed program must not vouch for a proof.
+    let release = read(t.config(ws).join("state.json"))["release"].clone();
+    let folder = home.join(".local/share/slop/releases");
+    let program = folder.join(release.as_str().unwrap()).join("slop");
+    let saved = t.root.join("program");
+    fs::rename(&program, &saved).unwrap();
+    receipt(&t, &first, "pass", "tester", "binary digest mismatch");
+    executable(&program, "#!/bin/sh\n# changed\n");
+    receipt(&t, &first, "pass", "tester", "binary digest mismatch");
+    fs::rename(saved, program).unwrap();
     receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
     receipt(&t, &first, "pass", "gate", "tester or recheck");
     fs::set_permissions(&evidence, fs::Permissions::from_mode(0o644)).unwrap();
