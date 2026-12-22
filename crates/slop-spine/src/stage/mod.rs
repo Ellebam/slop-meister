@@ -9,9 +9,9 @@ pub struct Stage {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_s: Option<u64>,
-    /// The named kind of a serious end review.
+    /// The words of the operator that allowed one more review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub serious: Option<String>,
+    pub allowed_by: Option<String>,
     /// The Git trees a review saw, primary workspace first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<String>,

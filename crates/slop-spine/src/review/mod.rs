@@ -13,7 +13,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("guide", 1),
         ("effort", 1),
         ("model", 1),
-        ("serious", 1),
+        ("allowed-by", 1),
     ],
 }];
 mod evidence;
@@ -32,8 +32,9 @@ use std::path::Path;
 const FREE_TEST: &str = "First do a free test. Until it is done, do not open the guide, the diff or the source. From the goal and the access below, use the running product as its user would and try to break it. Choose your own inputs and order of steps. Report everything that is wrong, confusing or annoying as a finding with the exact input and what you saw. Report the free test as scenario free_test, as could_not_run when you did not use the running product.";
 const GUIDE: &str = "support-guide.md";
 const REPAIR: &str = "repair.diff";
-const SERIOUS: &str = "crisis, private-data, secrets, approvals, data-loss";
-const NEXT: &str = "This review is used up for the task. No reviewer started, and this is no approval. If a fault about help in a crisis, private data, secrets, approvals, or deleting or losing work is still open, do not ship, mail your manager. Otherwise repair once, run the affected tests, list what stays open as known limits and deliver.";
+/// How many plan checks, support reviews and end reviews a pull request gets, each.
+const LIMIT: usize = 2;
+const NEXT: &str = "This review is used up for the task. No reviewer started, and this is no approval. If lost data, a leaked secret or an opened permission is still open, do not ship, mail your manager. Otherwise repair once, run the affected tests, list what stays open as known limits and go on to deliver. Only the operator can allow one more review, then add --allowed-by with the words of the operator.";
 const EXEMPT: &str = "The plan says that this change has no observable behavior. If the diff does change something a user sees or an AI reply, report that as a finding.";
 
 fn directory_digest(root: &Path) -> Result<String> {
@@ -160,22 +161,11 @@ fn stage_name(mode: &str, failed: bool) -> &'static str {
         (_, true) => "end_review_failed",
     }
 }
-/// How many reviews of a kind a task gets, without a number for the uncounted ones.
-fn allowed(mode: &str, serious: bool) -> Option<usize> {
-    match (mode, serious) {
-        ("diff", _) | ("end", false) => Some(1),
-        ("end", true) => Some(3),
-        _ => None,
-    }
-}
 /// The trees each counted review of this kind saw since the last merge, or the next step when no
 /// more are allowed.
-fn earlier(s: &Session, mode: &str, serious: bool) -> Result<Result<Vec<Vec<String>>>> {
-    let Some(limit) = allowed(mode, serious) else {
-        return Ok(Ok(Vec::new()));
-    };
+fn earlier(s: &Session, mode: &str, allowed: bool) -> Result<Result<Vec<Vec<String>>>> {
     let mut rows = crate::stage::all(s)?;
-    rows.retain(|r| r.name == stage_name(mode, false) && !r.no_verdict);
+    rows.retain(|r| r.name == stage_name(mode, false) && !r.no_verdict && mode != "security");
     let mut hint = String::new();
     if !rows.is_empty() {
         match crate::deliver::github::last_merge(s) {
@@ -183,12 +173,10 @@ fn earlier(s: &Session, mode: &str, serious: bool) -> Result<Result<Vec<Vec<Stri
             Err(e) => hint = format!(" {e}"),
         }
     }
-    if rows.len() < limit {
-        return Ok(Ok(rows.into_iter().map(|r| r.trees).collect()));
+    if !allowed && rows.iter().filter(|r| r.allowed_by.is_none()).count() >= LIMIT {
+        return Ok(Err(format!("{NEXT}{hint}")));
     }
-    let more = (Some(rows.len()) < allowed(mode, true)).then(|| format!(" A repair of such a fault can get another end review with --serious and one of {SERIOUS}."));
-    let more = more.unwrap_or_default();
-    Ok(Err(format!("{NEXT}{more}{hint}")))
+    Ok(Ok(rows.into_iter().map(|r| r.trees).collect()))
 }
 // Never replaces a file that the clone brought.
 fn private_file(checkout: &Path, name: &str, text: &str) -> Result<()> {
@@ -295,13 +283,11 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             return Err("directory session has no Git candidate".into());
         }
     }
-    let serious = arg(args, "serious");
-    if serious.is_some_and(|kind| mode != "end" || !SERIOUS.split(", ").any(|k| k == kind)) {
-        return Err(format!(
-            "use --serious only with --mode end and one of {SERIOUS}"
-        ));
+    let words = arg(args, "allowed-by");
+    if words.is_some_and(|w| w.trim().is_empty()) {
+        return Err("--allowed-by needs the words of the operator".into());
     }
-    let reviewed = match earlier(s, mode, serious.is_some())? {
+    let reviewed = match earlier(s, mode, words.is_some())? {
         Ok(reviewed) => reviewed,
         Err(next) => return Ok(json!({"started": false, "next": next})),
     };
@@ -349,10 +335,10 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         for member in s.members() {
             trees.push(snapshot(member, mode)?.tree);
         }
-        if mode == "end"
-            && let Some(old) = reviewed
-                .last()
-                .filter(|old| !old.is_empty() && old.iter().all(|t| candidate::oid(t)))
+        let mut focus = String::new();
+        if let Some(old) = reviewed
+            .last()
+            .filter(|old| !old.is_empty() && old.iter().all(|t| candidate::oid(t)))
         {
             let mut repair = String::new();
             for ((member, old), new) in s.members().zip(old).zip(&trees) {
@@ -360,17 +346,18 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
                 repair.push('\n');
             }
             private_file(scratch.path(), REPAIR, &repair)?;
-            prompt = format!(
-                "The change had its full review. Look only at its repair in .git/{REPAIR}, the difference since that review, and check it against the findings below. Report no findings about other code.\n{base_prompt}"
+            focus = format!(
+                "\nThe change had its full review. Now only its repair counts, the difference since that review in .git/{REPAIR}. Check it against the findings named above and report no findings about other code."
             );
         }
+        prompt.push_str(&focus);
         if mode == "diff" {
             let visible = observable(s);
             if visible {
                 required.insert("free_test".into());
             }
             let intro = if visible { FREE_TEST } else { EXEMPT };
-            prompt = format!("{intro}\n{base_prompt}");
+            prompt = format!("{intro}\n{base_prompt}{focus}");
             if let Some(path) = arg(args, "guide") {
                 let guide = read_text(Path::new(path))?;
                 for line in guide.lines() {
@@ -470,7 +457,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         name: stage_name(mode, false).into(),
         waiting_on: "worker".into(),
         duration_s: Some(outcome.duration.as_secs()),
-        serious: serious.map(Into::into),
+        allowed_by: words.map(Into::into),
         trees,
         no_verdict: required.contains("free_test") && !observed.evidence.ran("free_test"),
         ..Stage::default()
