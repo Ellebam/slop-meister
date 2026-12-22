@@ -126,6 +126,19 @@ fn a_named_field_and_a_listed_path_are_two_numbers() {
             "note.md",
             "named",
         ),
+        // Quotes and line ends stand escaped in the input of a call.
+        (
+            "Bash",
+            json!({"command":format!("cd \"{VAULT}/fields/south\" && cat a.md")}),
+            "text",
+            "named",
+        ),
+        (
+            "Bash",
+            json!({"command":format!("cd {VAULT}/fields/south\ncat a.md")}),
+            "text",
+            "named",
+        ),
         // The call names the field, so its own listing is not a second case.
         (
             "Grep",

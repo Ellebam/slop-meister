@@ -73,12 +73,13 @@ fn named(target: &str) -> BTreeSet<String> {
     FIELD
         .captures_iter(target)
         .filter_map(|found| found.get(1))
-        // A path may end at the field folder, as a `cd` target does.
+        // A path may end at the field folder, as a `cd` target does. The target is JSON text, so a
+        // closing quote or a line end starts with a backslash.
         .filter(|id| {
             target[id.end()..]
                 .chars()
                 .next()
-                .is_none_or(|c| c.is_whitespace() || "/\"';&|)".contains(c))
+                .is_none_or(|c| c.is_whitespace() || "/\\\"';&|)".contains(c))
         })
         .map(|id| id.as_str().to_owned())
         .collect()
