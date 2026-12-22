@@ -205,7 +205,7 @@ fn rules(s: &Session, sha: &str, tip: &str, ancestor: &str, baseline: &str) -> R
     };
     let text = |id: &String| s.git(&["cat-file", "blob", id]);
     let bad = |rev: &str, path: &str, history: &str| -> Result<bool> {
-        let known: Vec<_> = [start, ancestor]
+        let known: Vec<_> = [start, ancestor, baseline]
             .iter()
             .filter_map(|r| blob(r, path))
             .collect();

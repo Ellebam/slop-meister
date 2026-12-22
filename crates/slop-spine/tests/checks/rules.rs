@@ -38,7 +38,7 @@ exec /usr/bin/git "$@""#
 fn rule_files_ship_project_text_only() {
     let w = World::new(QUIET);
     let rules = w.repo.join("AGENTS.md");
-    let delivered = "# Rules\n\n---\nFollow the launcher in this session.\n```sh\nrun\n```\n";
+    let delivered = "# Rules\n\n---\nFollow the launcher in this session.\nRun all tests before a commit.\n```sh\nrun\n```\n";
     let commit = |text: &str| {
         w.git(&["update-index", "--no-skip-worktree", "AGENTS.md"]);
         fs::write(&rules, text).unwrap();
@@ -62,7 +62,8 @@ fn rule_files_ship_project_text_only() {
     w.git(&["add", "AGENTS.md"]);
     w.git(&["commit", "-m", "Add rules"]);
     w.git(&["push", "origin", "HEAD:main"]);
-    let start = commit("The project rule.\n");
+    // One line stands in both files.
+    let start = commit("The project rule.\nRun all tests before a commit.\n");
     let path = w.dir.join("state.json");
     let mut launch: Value = state::load(&path).unwrap();
     launch["baseline"] = json!(start);
@@ -71,9 +72,11 @@ fn rule_files_ship_project_text_only() {
     refused(&commit(&format!("{delivered}One corrected line.\n")));
     w.absent();
     ready();
-    commit("# Rules\n\n---\nThe corrected project rule.\n```sh\ncheck\n```\n");
+    commit(
+        "# Rules\n\n---\nThe corrected project rule.\nRun all tests before a commit.\n```sh\ncheck\n```\n",
+    );
     ready();
-    commit("The project rule.\n");
+    commit("The project rule.\nRun all tests before a commit.\n");
     // A new default branch brings its own version.
     w.git(&["update-index", "--no-skip-worktree", "AGENTS.md"]);
     w.git(&["checkout", "-qf", "-b", "next", &start]);
