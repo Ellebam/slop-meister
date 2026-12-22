@@ -13,7 +13,7 @@ const VIEW: &str = "DESKTOP_VIEW_CREDENTIAL_REQUIRED";
 // It may move only while the keeper file names its own process, and only under the lock. So
 // removing the file under the lock ends it, also a move under way, without signalling a process.
 const KEEPER: &str = r#"nohup bash -c 'exec 9>/dev/shm/keeper.lock
-while sleep 240 9>&-; flock 9; [ "$(cat /dev/shm/keeper)" = $$ ] && pgrep -x wfica; do
+while sleep 240 9>&- && flock 9 && [ "$(cat /dev/shm/keeper)" = $$ ] && pgrep -x wfica; do
     xdotool mousemove_relative -- 1 0 sleep 0.2 mousemove_relative -- -1 0
     flock -u 9
 done' </dev/null >/dev/null 2>&1 &

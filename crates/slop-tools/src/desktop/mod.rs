@@ -155,6 +155,9 @@ impl Desktop {
             }
             "stop" => {
                 if self.data["started_by"] != task {
+                    if task == OPERATOR {
+                        return Err(OTHER);
+                    }
                     self.owned(task)?;
                     return Err(STARTER);
                 }
@@ -169,10 +172,10 @@ impl Desktop {
         match action {
             "handover" => {
                 self.release()?;
-                self.keep()?;
                 self.data["owner"] = json!(OPERATOR);
                 self.data["mode"] = json!(OPERATOR);
                 self.reset()?;
+                self.keep()?;
                 Ok(json!({"result":CONTROL,"port":self.data["port"]}))
             }
             "launch" => self.launch(args),
@@ -251,10 +254,10 @@ fn dispatch(action: &str, args: &ArgMatches) -> Result<Value> {
         let result = desktop.start(task, args, action == "ready")?;
         if action == "ready" {
             desktop.launch(args)?;
-            desktop.keep()?;
             desktop.data["owner"] = json!(OPERATOR);
             desktop.data["mode"] = json!(OPERATOR);
             desktop.reset()?;
+            desktop.keep()?;
         }
         return Ok(result);
     }
