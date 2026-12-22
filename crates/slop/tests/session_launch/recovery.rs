@@ -1229,7 +1229,6 @@ fn post_write_start_failure_names_state_and_retry() {
     {
         let name = "slopmeister-retry-note";
         let mut t = World::new(name);
-        t.kickoff = "";
         put(
             t.home
                 .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
@@ -1241,22 +1240,26 @@ fn post_write_start_failure_names_state_and_retry() {
         );
         t.env
             .insert("TEST_ORCA_CREATE_FAIL", "execution_failed".into());
+        let args = [
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--note",
+            "task.md",
+            "--confirm-timeout",
+            "3",
+        ];
+        t.error(&t.home, &args, "--issue-id <n>");
+        assert!(!t.ws.exists());
+        t.kickoff = "";
         let failed = t.error(
             &t.home,
-            &[
-                "launch",
-                path(&t.repo),
-                "slopmeister",
-                name,
-                "--tool",
-                "codex",
-                "--model",
-                "fixture-model",
-                "--note",
-                "task.md",
-                "--confirm-timeout",
-                "3",
-            ],
+            &args,
             "orca terminal create failed (execution_failed)",
         );
         let msg = failed["error"].as_str().unwrap();

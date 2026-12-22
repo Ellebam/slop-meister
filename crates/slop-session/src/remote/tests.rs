@@ -125,3 +125,21 @@ fn partial_post_write_reply_escapes_control_and_bidi_characters() {
     let clean = body.split("; retry:").next().unwrap_or(body);
     assert_eq!(clean, "uncertain_mutation: bad; exists: workspace /tmp/x");
 }
+
+#[test]
+fn older_sender_without_a_tool_gets_the_code_it_understands() {
+    let frame = json!({
+        "v": 1,
+        "request_id": "0".repeat(32),
+        "op": "launch",
+        "payload": {"host": "sample", "input": "Mode: freeform", "manager": null, "options": {
+            "repo": "/repo", "plot": "demo", "name": "demo-task", "slot": false, "flags": {}, "native": [],
+        }},
+    });
+    let request = Request::read(format!("{frame}\n").as_bytes()).unwrap();
+    let reply = server::handle(&request, |_, _| panic!("renders before the check")).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap()["error"],
+        "invalid_request"
+    );
+}

@@ -171,9 +171,9 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 manager,
             } = serde_json::from_value(payload.clone()).map_err(|e| invalid(&e.to_string()))?;
             options.validate().map_err(refused)?;
-            // Older senders expect Codex when the tool is omitted.
+            // Older senders expect Codex when the tool is omitted. They only understand the short code.
             if !options.has("tool") && !options.reuse() {
-                return Err(invalid("--tool is missing"));
+                return Err(BAD);
             }
             if options.slot != (request.op() == Operation::Slots) {
                 return Err(invalid("slot does not match the operation"));
