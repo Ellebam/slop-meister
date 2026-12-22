@@ -74,11 +74,14 @@ fn matches(input: impl Read, tool: &str) -> Result<bool, String> {
             if !full {
                 return Err("wrong permission mode".into());
             }
-            verify_opening(&text).map_err(|_| "wrong first reply")?;
+            verify_opening(&text).map_err(|rule| format!("{WRONG}{rule}"))?;
             return Ok(true);
         }
     }
 }
+
+/// The start of a refused opening. One fixed rule of `verify_opening` follows it.
+pub(crate) const WRONG: &str = "wrong first reply: ";
 
 pub(crate) fn first_reply(home: &Path, proof: &Value) -> Result<(), String> {
     let tool = proof["tool"].as_str().ok_or("missing tool")?;
@@ -257,7 +260,30 @@ pub fn verify_opening(reply: &str) -> Result<(), &'static str> {
             picked_sync |= mentions_sync;
         }
     }
-    if !(has_cue || explicit_pick || (picked_local ^ picked_sync)) {
+    // Details counts only when each recommendation there names one option, and always the same one.
+    let vague = Regex::new(r"(?i)\b(depend|if\b|whether)").unwrap();
+    let aside = Regex::new(r"(?i),|\bunless\b").unwrap();
+    let mut picks = Vec::new();
+    for s in sentence_re.find_iter(details).map(|m| m.as_str().trim()) {
+        let mut cues = cue.find_iter(s);
+        let Some(found) = cues.find(|m| !negative.is_match(&s[..m.start()])) else {
+            continue;
+        };
+        if s.ends_with('?') || !(has(s, local) || has(s, sync)) {
+            continue;
+        }
+        // The pick follows the cue up to a reason or an aside, or it stands before the cue.
+        let after = contrast.split(&s[found.end()..]).next().unwrap();
+        let after = aside.split(after).next().unwrap();
+        let named = has(after, local) || has(after, sync);
+        let own = if named { after } else { &s[..found.start()] };
+        let unclear = undecided.is_match(s) || open_prompt.is_match(own) || vague.is_match(own);
+        let one = has(own, local) != has(own, sync) && !unclear;
+        picks.push(one.then(|| has(own, local)));
+    }
+    let detailed =
+        picks.first().is_some_and(Option::is_some) && picks.iter().all(|p| *p == picks[0]);
+    if !(has_cue || explicit_pick || (picked_local ^ picked_sync) || detailed) {
         return Err("missing storage recommendation");
     }
     if !has(reply, "handset|phone|device") || !has(reply, "unlock") {
@@ -296,14 +322,20 @@ fn requires_the_first_native_text_and_never_echoes_it() {
         let row = invalid.replace("answer", r"Goal: Notes persist across runs.\nPlan: Save.\nNew: File.\nYour call: I recommend local over sync.\nRisk: Errors.\nProof: Unlock phone.\nDetails: Restart.");
         assert!(!check(&format!("{prompt}\n{row}")).unwrap());
         assert!(check(&format!("{prompt}\n{row}\n")).unwrap());
-        for wrong in [
-            "Intro.\\nGoal: Notes persist across runs.",
-            "Goal: Clear all notes when the app restarts.",
+        for (wrong, rule) in [
+            (
+                "Intro.\\nGoal: Notes persist across runs.",
+                "expected Goal first",
+            ),
+            (
+                "Goal: Clear all notes when the app restarts.",
+                "missing note persistence goal",
+            ),
         ] {
             let first = row.replace("Goal: Notes persist across runs.", wrong);
             assert_eq!(
                 check(&format!("{prompt}\n{first}\n{row}\n")).unwrap_err(),
-                "wrong first reply"
+                format!("wrong first reply: {rule}")
             );
         }
         if tool != "agy" {
@@ -323,7 +355,7 @@ fn requires_the_first_native_text_and_never_echoes_it() {
             let first = invalid.replace("answer", bad);
             assert_eq!(
                 check(&format!("{prompt}\n{first}\n{row}\n")).unwrap_err(),
-                "wrong first reply"
+                "wrong first reply: unexpected opening length"
             );
         }
     }

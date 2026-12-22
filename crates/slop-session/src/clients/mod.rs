@@ -256,8 +256,8 @@ pub(crate) use confirm::uuid;
 pub(crate) use trust::apply as trust;
 mod confirm;
 mod reply;
-pub(crate) use reply::first_reply;
 pub use reply::verify_opening;
+pub(crate) use reply::{WRONG, first_reply};
 mod terminal;
 pub(crate) use terminal::{
     RetryPhase, StartMode, describe_existing, format_post_write, known, preflight_start,
