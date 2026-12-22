@@ -131,6 +131,7 @@ pub fn plain_git(repo: &Path, args: &[&str]) -> Result<String> {
 use crate::{candidate::oid, home, lock::Session};
 use serde_json::Value;
 use slop_core::api::release::Digest;
+use std::hash::{BuildHasher, Hasher, RandomState};
 
 pub fn workspace(s: &Session) -> Result<()> {
     let pin = &s.launch.release;
@@ -211,7 +212,7 @@ fn rules(s: &Session, sha: &str, tip: &str, ancestor: &str, baseline: &str) -> R
         let Some(new) = blob(rev, path) else {
             return Ok(blob(ancestor, path).is_some());
         };
-        if blob(start, path).as_ref() == Some(&new) {
+        if blob(history, path).as_ref() == Some(&new) {
             return Ok(false);
         }
         let find = format!("--find-object={new}");
@@ -227,8 +228,8 @@ fn rules(s: &Session, sha: &str, tip: &str, ancestor: &str, baseline: &str) -> R
         let known = known.iter().map(text).collect::<Result<Vec<_>>>()?;
         // An edited copy is launcher text too. Fences, rules and short headings stand in any file.
         let words = |line: &str| {
-            let words = line.split(' ');
-            words.filter(|w| w.contains(char::is_alphanumeric)).count()
+            let words = line.split(|c: char| !c.is_alphanumeric());
+            words.filter(|w| !w.is_empty()).count()
         };
         Ok(new == copy.trim_end_matches('\n')
             || new.lines().any(|line| {
@@ -321,14 +322,17 @@ pub fn push(s: &Session, id: &str, name: &str) -> Result<()> {
     workspace(s)?;
     let target = s.launch.ship_target.as_ref();
     let saved = &target.ok_or("shipping not allowed")?.remote;
-    // Git rewrites a plain address again, so this push maps the saved one to itself.
+    // Settings can redirect a plain address, so this push uses a remote name that none can match.
+    let once = format!("slop-{:x}", RandomState::new().build_hasher().finish());
     output(
         child(s.repo(), "git")?
-            .args(["push", "--no-follow-tags", "--no-recurse-submodules", "--"])
-            .args([saved, &format!("{id}:{name}")])
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", format!("url.{saved}.pushInsteadOf"))
-            .env("GIT_CONFIG_VALUE_0", saved),
+            .args(["push", "--no-follow-tags", "--no-recurse-submodules"])
+            .args([&once, &format!("{id}:{name}")])
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", format!("remote.{once}.url"))
+            .env("GIT_CONFIG_VALUE_0", format!("{once}:"))
+            .env("GIT_CONFIG_KEY_1", format!("url.{saved}.pushInsteadOf"))
+            .env("GIT_CONFIG_VALUE_1", format!("{once}:")),
     )?;
     if remote(s, name)?.as_deref() != Some(id) {
         return Err("push unconfirmed".into());
