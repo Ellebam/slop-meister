@@ -52,7 +52,7 @@ slop launch <repo> <plot> <name> --confirm --managed-by bot:<new>
 
 The launcher writes nothing when another bot runs the first command, the new bot is not registered, the turn still runs or the owner roster gives the plot a fixed manager. `--preflight` makes the same checks.
 
-When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. The old one keeps watching until then.
+When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms.
 
 A plain `--redispatch` never changes the manager and checks no caller, because the host timer uses it. The check of the calling bot trusts the chat ID in its environment.
 
