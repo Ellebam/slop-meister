@@ -22,6 +22,12 @@ const conclusion = attempt === 1 ? 'failure' : 'success'
 const endpoint = args.at(-1).split('?')[0]
 fs.appendFileSync('calls',JSON.stringify(args)+'\n')
 
+// More output than one call may return, so the state after the restart stays unread.
+if (state.unread && attempt === 2) {
+  process.stdout.write('x'.repeat(9*1024*1024),()=>process.exit(0))
+  return
+}
+
 function mutate() {
   fs.appendFileSync('writes',provider+'\n')
   fs.writeFileSync('run.json',JSON.stringify({...state,attempt:attempt+1}))

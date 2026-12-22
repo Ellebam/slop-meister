@@ -190,7 +190,7 @@ esac"#,
     w.slop(&["spine", "gate"]);
     let path = w.home.join("body");
     fs::write(&path, "No review").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
     let args = [
         "deliver",
         "--title",
@@ -202,6 +202,8 @@ esac"#,
     assert!(!w.home.join("pr").exists());
     fs::remove_file(w.home.join("blocked")).unwrap();
     assert_eq!(w.slop(&args)["pr_action"], "created");
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o644);
     assert_eq!(w.slop(&args)["pr_action"], "unchanged");
     assert_eq!(fs::read_to_string(w.home.join("pr")).unwrap(), "write\n");
 }
