@@ -62,7 +62,7 @@ Each entry in `attributes.screenshots` holds `width`, `height` and `saved`. A sa
 | `RESPONSE_TOO_LARGE` | The image is over 8 MiB |
 | `READ_LIMIT` | The 64 MiB of this read are used up, or the image is larger than what is left |
 | `SEARCH_LIMIT` | The 100 requests of this read are used up |
-| `ACTION_TIMEOUT` | The image took more than 25 seconds, or the read has less than 60 seconds left |
+| `ACTION_TIMEOUT` | The image took too long. It gets up to 25 seconds, and less near the end, because the last 60 seconds of the read are kept for the result |
 | `NETWORK_OR_TLS_FAILED` | The connection failed |
 | `OUTPUT_FILE_UNSAFE` | The image could not be written to disk |
 

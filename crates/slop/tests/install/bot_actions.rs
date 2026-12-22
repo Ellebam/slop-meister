@@ -1140,6 +1140,7 @@ https://api.appstoreconnect.apple.com/v1/apps/1) echo -n '{"data":{"id":"1"}}200
 */betaFeedbackScreenshotSubmissions*limit=3) echo -n "{\"data\":[{\"id\":\"f1\",\"attributes\":{\"screenshots\":[$good]}},{\"id\":\"f2\",\"attributes\":{\"screenshots\":7}}]}200";;
 *)
 test "$config" = 'url = "https://tf-feedback.itunes.apple.com/a?token=private"' || exit 8
+case "$*" in *--http1.1*) ;; *) exit 8;; esac
 printf '\211PNG\r\n\032\npixels200';;
 esac
 "#,

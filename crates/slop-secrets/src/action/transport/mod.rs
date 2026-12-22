@@ -184,6 +184,8 @@ impl Client<'_> {
         let status = self.admit(IMAGE_RESERVE).and_then(|remaining| {
             let config = format!("url = {}\n", Value::String(url.into()));
             let mut cmd = self.curl(remaining, limit);
+            // Over HTTP/2 curl repeats a refused request by itself.
+            cmd.arg("--http1.1");
             let start = Instant::now();
             exchange_into(&mut cmd, &[], config.as_bytes(), limit + 3, &mut bytes).map_err(
                 |error| match error {
