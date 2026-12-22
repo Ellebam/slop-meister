@@ -224,7 +224,7 @@ fn request_id(reply: &Value) -> Value {
 }
 
 fn message_id(result: &Value, target: Option<&str>) -> Option<String> {
-    let id_of = |path| result.pointer(path)?.as_str().filter(|s| !s.is_empty());
+    let id_of = |path| result.pointer(path)?.as_str().filter(|s| id(s, "msg_"));
     let msg = id_of("/messageId").or_else(|| id_of("/message/id"))?;
     let bot_receipt = target.is_none_or(|to| {
         !to.starts_with("bot:")
@@ -232,8 +232,7 @@ fn message_id(result: &Value, target: Option<&str>) -> Option<String> {
                 .get("to")
                 .is_none_or(|actual| actual == to)
                 && result.get("accepted").is_none_or(|v| v == true)
-                && result.get("delivered").is_none_or(|v| v == true)
-                && id(msg, "msg_"))
+                && result.get("delivered").is_none_or(|v| v == true))
     });
     bot_receipt.then(|| msg.to_owned())
 }
@@ -270,12 +269,8 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
     loop {
         if resend {
             let (code, reply) = call(&args, message);
-            if reply["ok"] == true {
-                return settled(if code == 0 {
-                    &reply["result"]
-                } else {
-                    &Value::Null
-                });
+            if code == 0 && reply["ok"] == true && message_id(&reply["result"], target).is_some() {
+                return settled(&reply["result"]);
             }
             let error = &reply["error"];
             let data = &error["data"];
@@ -294,13 +289,16 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
         } else {
             &Value::Null
         };
-        if state["state"] == "completed" {
+        let completed = state["state"] == "completed";
+        if completed && retry.is_none() {
             return settled(&state["receipt"]);
         }
-        resend = state["state"] == "absent";
-        if resend && denied {
+        let absent = state["state"] == "absent";
+        if absent && denied {
             return refused();
         }
+        // The caller's number may belong to another mail. Orca compares both on a repeat.
+        resend = absent || completed;
         if start.elapsed() + pause >= limit {
             return settled(&Value::Null);
         }

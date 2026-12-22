@@ -33,6 +33,7 @@ case "$1 $2" in
         echo '{"_keepalive":true}'
         result='{"deliveryId":"delivery_demo","messages":[{"id":"msg_two","body":"response","from_handle":"term_demo","extra":1}]}' ;;
     "orchestration request-show")
+        case " $* " in *" --on "*) exit 2 ;; esac
         kept=$TEST_CALLS.$4
         [ ! -e "$kept.hang" ] || sleep 60
         state=absent
@@ -63,8 +64,14 @@ case "$1 $2" in
                 echo '{"ok":false,"error":{"code":"runtime_timeout","data":{"orchestrationRequestId":"'"$number"'","recovery":{"disposition":"outcome_unknown"}}}}'
                 exit 1 ;;
             *" orca-down "*) echo '{"ok":false,"error":{"code":"runtime_unavailable","data":{"requestSent":false,"orchestrationRequestId":"'"$number"'","recovery":{}}}}'; exit 1 ;;
-            *" dropped "*) echo '{"ok":true,"result":{"messageId":"msg_demo","delivered":false,"requestId":"req_drop"}}'; exit 0 ;;
-            *" wrong-target "*) echo '{"ok":true,"result":{"message":{"id":"msg_demo","to":"bot:Other"},"requestId":"req_wrong"}}'; exit 0 ;;
+            *" dropped "*) reply='{"messageId":"msg_demo","delivered":false}' ;;
+            *" wrong-target "*) reply='{"message":{"id":"msg_demo","to":"bot:Other"}}' ;;
+            *" odd-number "*) reply='{"messageId":"private text"}' ;;
+            *" no-number "*) echo 0 >"$kept"; echo '{"ok":true,"result":{}}'; exit 0 ;;
+            *" other-mail "*)
+                [ ! -e "$kept" ] || echo '{"ok":false,"error":{"code":"request_mismatch"}}'
+                echo 0 >"$kept"
+                exit 1 ;;
             *" rejected "*) echo '{"ok":false,"error":{"data":{"committed":false}},"result":{"messageId":"msg_demo"}}'; exit 1 ;;
             *" uncertain "*)
                 echo 0 >"$kept"
@@ -72,6 +79,10 @@ case "$1 $2" in
                 echo '{"ok":false,"error":{"data":{"requestId":"req_maybe","committed":true}}}'
                 exit 1 ;;
         esac
-        result='{"messageId":"msg_demo","requestId":"req_demo"}' ;;
+        if [ -n "${reply-}" ]; then
+            echo 0 >"$kept"
+            echo "$reply" >"$kept.receipt"
+        fi
+        result=${reply:-'{"messageId":"msg_demo","requestId":"req_demo"}'} ;;
 esac
 printf '{"ok":true,"result":%s}\n' "$result"

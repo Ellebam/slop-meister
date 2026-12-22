@@ -197,14 +197,14 @@ fn rejected_or_misdirected_manager_mail_never_succeeds_or_resends() {
         2,
     );
     assert_eq!(refused["sent"], false);
-    let dropped = send(None, "send --subject dropped --body ping --wait-ms 0", 1, 1);
+    let dropped = send(None, "send --subject dropped --body ping --wait-ms 0", 1, 2);
     assert_eq!(dropped["sent"], "unknown");
     assert_eq!(dropped["send_request_id"].as_str().unwrap().len(), 36);
     let wrong = send(
         None,
         "send --subject wrong-target --body ping --wait-ms 0",
         1,
-        1,
+        2,
     );
     assert_eq!(wrong["sent"], "unknown");
     assert_eq!(wrong["send_request_id"].as_str().unwrap().len(), 36);
@@ -274,4 +274,21 @@ fn answered_failures_report_what_orca_knows() {
         assert_eq!(out.0["sent"], sent, "{subject} {}", out.0);
         assert_eq!(out.1.len(), calls, "{subject} {:?}", out.1);
     }
+}
+
+#[test]
+fn success_needs_a_message_number_of_this_mail() {
+    let to = ["--to", "run:run_other"];
+    let (receipt, calls, _) = settle("no-number", &to, 0);
+    assert_eq!(receipt["message_id"], "msg_demo", "{receipt}");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+
+    let (receipt, _, _) = settle("odd-number", &to, 1);
+    assert_eq!(receipt["sent"], "unknown");
+    assert!(!receipt.to_string().contains("private"), "{receipt}");
+
+    let retry = [&to[..], &["--retry-request", "req_first"]].concat();
+    let (receipt, calls, _) = settle("other-mail", &retry, 1);
+    assert_eq!(receipt["sent"], false, "{receipt}");
+    assert_eq!(calls.len(), 3, "{calls:?}");
 }
