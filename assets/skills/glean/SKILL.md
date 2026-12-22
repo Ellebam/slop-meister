@@ -8,7 +8,7 @@ Measure the last complete week against the week before it, and recap what each p
 
 ## Rules
 
-- Read transcripts only through the census, spine timing and `task measure`. Never open a transcript yourself. The [spine numbers](#spine-numbers) are the one exception. For them read the sources the guideline names, but worker logs only of the operator's own plots, never of a client plot. Only numbers and task names go out. Put no message text, prompt or excerpt in the report.
+- Read transcripts only through the census, spine timing and `task measure`. Never open a transcript yourself. The [spine numbers](#spine-numbers) are the one exception. For them read the sources the guideline names, but only the operator's own plots, never a client plot. Follow [the file list](#file-list) before any reader starts. Only numbers and task names go out. Put no message text, prompt or excerpt in the report.
 - Use each plot's existing routes. Its vault context note `fields/<plot>/CONTEXT.md` names the repositories, the forge, the ticket board and the read route. Keep their approvals. Do not request new access. A source you could not read is `not read`, never zero.
 - Compute both weeks fresh at every run, except the spine numbers. A later run sees more bug tickets of the previous week.
 - Coverage values, real prices and results after merge stay out of scope. Name them under Not measured.
@@ -28,6 +28,15 @@ For each plot with work in either week, read the merged pull and merge requests 
 ### Spine numbers
 
 `_system/guidelines/spine-evaluation.md` in the vault owns every rule for these numbers, including plots, sources, readers, columns and files. Read it first. Settle the repairs still `open`, add W2's raw lines, then count the weekly table from them. A client plot is `not measured` until the operator adds it. If the vault has no such note, skip this part and name it under Not measured.
+
+#### File list
+
+Make one finished list of files per host before any reader starts, and give readers this list instead of a folder or a rule.
+
+- Take the workspace of each log from its folder name or the tool's own index, never from the messages. Cover the logs of every tool, bot chats included.
+- List a log only when its workspace belongs to an own plot of the guideline. Leave out client plots, and every log with an unknown workspace. Report the number of unknown ones.
+- Check the list against the client IDs of `fields/_INDEX.md`. One hit stops the run.
+- Readers open only listed files. They search no log folder, and no script of theirs finds files by pattern. A missing file goes back to you and is added by the same rule.
 
 ### Tickets closed
 
