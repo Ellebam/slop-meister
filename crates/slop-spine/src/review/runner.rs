@@ -65,7 +65,7 @@ pub(super) fn redact(text: &str) -> String {
     const LABEL: &str = r"(?:password|passwd|passphrase|secret|credentials?|api[\s_-]?key|(?:access|auth|signing|private|secret)[\s_-]*key|token)";
     const QUOTED: &str = r#"\\*(?:"{3}(?s:.*?)"{3}|(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*)[^\s,;)}\]]*)"#;
     // A value can hold further labels, as in credentials: {"password": "x"}.
-    const NESTED: &str = r#"(?:[^\s"'`]*(?:LABEL|\w|["'`][\w -]+\\*["'`])\s*[:=]\s*)*"#;
+    const NESTED: &str = r#"(?:[^\s"'`]*(?:LABEL|\w|"[\w -]+"|'[\w -]+'|`[\w -]+`|\\["'][\w -]+\\+["'])\s*[:=]\s*)*"#;
     // A digit, a sign or mixed letters make a word a value. "token budget" is normal text.
     const WORD: &str = r"(?-i:\S*(?:\d|[a-z][A-Z]|[A-Z]{2}[a-z]|\w[!?@#$%^&*+=~]\w|\w[@#$%^&*+=~]|[@#$%^*+~]\w)\S*)";
     // Applied in order. Group 1 is the label that stays readable.
@@ -709,4 +709,28 @@ fn redact_masks_every_fake_value_in_both_outputs_and_at_the_cut() {
         leaks.len(),
         leaks.join("\n")
     );
+}
+
+// A quote, a label or a sign inside a quoted value must not end the masking early.
+#[test]
+fn redact_masks_a_quoted_value_with_any_quote_inside() {
+    let opens = ["password: \"", "{\"token\":\"", "--user \"", "Bearer \""];
+    let starts = ["", "a", "a b", "Q", "token"];
+    let quotes = ["", "\\\"", "'", "`", "\\\\", "\\\"a\\\""];
+    let signs = ["", "=", ":", " = ", "=="];
+    let ends = [" Q", "Q Q", "a Q", "'a' Q", "\\\"a\\\" Q"];
+    for open in opens {
+        for start in starts {
+            for quote in quotes {
+                for sign in signs {
+                    for end in ends {
+                        let text = format!("{open}{start}{quote}{sign}{end}\" end");
+                        let clean = redact(&text);
+                        assert!(!clean.contains('Q'), "{text} -> {clean}");
+                        assert!(clean.ends_with(" end"), "{text} -> {clean}");
+                    }
+                }
+            }
+        }
+    }
 }
