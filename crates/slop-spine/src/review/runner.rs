@@ -69,8 +69,8 @@ static INSTALLED: LazyLock<[Regex; 8]> = LazyLock::new(|| {
             r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)"
         ),
         r"(?i)(\bbearer\s+)\S+",
-        r#"(--(?:user|auth)(?:=|\s))(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#,
-        r#"(?i)("(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)"\s*:\s*)"(?:\\.|[^"\n])*""#,
+        r#"--(?:user|auth)(?:=|\s)(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'|\S+)"#,
+        r#"(?i)("(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)"\s*:\s*")(?:\\.|[^"\n])*(")"#,
         r"(?im)(^[ \t]*(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*)[^\n\r]*",
         concat!(
             r"(?i)(\b(?:password|passwd|passphrase|secret|credential|api[\s_-]?key|",
@@ -81,9 +81,8 @@ static INSTALLED: LazyLock<[Regex; 8]> = LazyLock::new(|| {
     .map(|rule| Regex::new(rule).unwrap())
 });
 
-// The one masking rule for review output and the failure log. Every rule marks its hits on the
-// original text, so no rule can hide a hit from another. Group 1 is the label that stays readable.
-// Mask before any cut, a partial credential is still private.
+// The one masking rule for review output and the failure log. Group 1 is the label that stays
+// readable. Mask before any cut, a partial credential is still private.
 pub(super) fn redact(text: &str) -> String {
     const LABEL: &str = r"(?:password|passwd|passphrase|secret|credentials?|api[\s_-]?key|(?:access|auth|signing|private|secret)[\s_-]*key|token)";
     const QUOTED: &str = r#"\\*(?:"{3}(?s:.*?)"{3}|(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*)[^\s,;)}\]]*)"#;
@@ -91,9 +90,26 @@ pub(super) fn redact(text: &str) -> String {
     const NESTED: &str = r#"(?:[^\s"'`]*(?:LABEL|\w|"[\w -]+"|'[\w -]+'|`[\w -]+`|\\["'][\w -]+\\+["'])\s*[:=]\s*)*"#;
     // A digit, a sign or mixed letters make a word a value. "token budget" is normal text.
     const WORD: &str = r"(?-i:\S*(?:\d|[a-z][A-Z]|[A-Z]{2}[a-z]|\w[!?@#$%^&*+=~]\w|\w[@#$%^&*+=~]|[@#$%^*+~]\w)\S*)";
-    // Real forms that the installed rules miss.
-    static ADDED: LazyLock<[Regex; 11]> = LazyLock::new(|| {
+    static RULES: LazyLock<[Regex; 14]> = LazyLock::new(|| {
         [
+            r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]",
+            // The value of any other name or option: one word that is not plain.
+            concat!(
+                r#"(?:[\w)\]-]\\*["'`*]*\s*(?:!?=+>?|:=?)[\s*]*|(?:^|[\s"'`(])-(?:-\w|[A-Za-z])[\w.-]*[=\s]\s*)"#,
+                r#"(?:\\+"+([^\s"\\]{6,})|\\*(?:"+((?:\\.|[^\s"\\]){6,})|'+([^\s']{6,})|`+([^\s`]{6,})|([^\s"'`,;&(){}<>\[\]\\]{6,})))"#
+            ),
+            // Plain: no digit or no letter, a hash, version, time, number, link, path or code.
+            // The first letter stands before the word, a colon there means a port or a code path.
+            concat!(
+                r"^(?s:.)(?:\D*|[^A-Za-z]*|(?:(?i:sha)-?\d{3}[:-]?)?[0-9a-f]*|(?:v\d+\.|\d{4}-\d\d-\d\dT)?",
+                r"[\d:.,_+-]+(?:Z|[num]?s|[kKMG]i?B|[iuf]\d+|[iu]size|(?:alpha|beta|rc)[.\d]*)?|",
+                r"(?:[a-z+]+:)?//[\w-]+[.:][\w.:-]*(?:/.*)?|(?:\.\.?|~|/[a-z]{3,})/.*|\w+(?:::\w+)+|",
+                r"[\w./~-]+\.(?:rs|md|toml|json|ya?ml|sh|py|js|ts|lock|log|txt)[:\d-]*|[\w:.]+!?\(.*\))[.:\\]*$|",
+                r"^:(?:\d{2,5}/.*|(?::+\w+)+)$"
+            ),
+            r"[A-Za-z0-9+/=_-]{32,}",
+            r"\x00+",
+            // Real forms that the installed rules miss.
             concat!(
                 r"(?s)-----BEGIN [^-]*PRIVATE KEY BLOCK-----(?:.*?-----END [^-]*PRIVATE KEY BLOCK-----|.*)|",
                 r"[A-Za-z0-9+/=\\\s]*-----END [^-]*PRIVATE KEY[^-]*-----"
@@ -104,12 +120,10 @@ pub(super) fn redact(text: &str) -> String {
                 r#"[^\s"'<>]*(?:/api/webhooks/|webhook\.office\.com/|/bot\d+:))[^\s"'<>]*"#
             ),
             r#"(?i)([?&](?:[\w.-]*[_.-])?(?:sig|signature|code|auth|(?:api|access|auth|secret)?key)=)[^\s&"'<>]+"#,
-            r"(?i)(\bbearer\s+)QUOTED",
             r"(?i)((?:\bcookie|passphrase|authorization)[`*]*\s*[:=][\s*]*)[^\n]*",
             // The login after curl -u, in JSON config files such as Docker's, of npm and of a session.
             r#"(?i)(\s-[a-z]*u\s+)(?:"[^\s":]*:(?:\\.|[^"\n])*"?|'[^\s':]*:[^'\n]*'?|[^\s:"']*:\S+)"#,
-            r#"(?i)(\\*["'](?:auth|pass|pwd|pin)\\*["']\s*:\s*)QUOTED"#,
-            r"(?i)(\b(?:_auth|[a-z]*sessionid)\s*=\s*)(?:QUOTED|[^\s;]+)",
+            r#"(?i)(\bbearer\s+|\\*["'](?:auth|pass|pwd|pin)\\*["']\s*:\s*|\b(?:_auth|[a-z]*sessionid)\s*=\s*)(?:QUOTED|[^\s;]+)"#,
             // The values are a quoted text, a login scheme, a YAML block, a typed literal or one word.
             concat!(
                 r"(?i)([\w-]*(?:LABEL|authorization|(?-i:_(?:KEY|PASS|PWD|PAT|AUTH)))\b",
@@ -129,33 +143,25 @@ pub(super) fn redact(text: &str) -> String {
             Regex::new(&rule).unwrap()
         })
     });
-    static WORDS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
-        [
-            r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]",
-            // The value of any other name or option: one word that is not plain.
-            concat!(
-                r#"(?:[\w)\]-]\\*["'`*]*\s*(?:!?=+>?|:=?)[\s*]*|(?:^|[\s"'`(])--?[A-Za-z][\w.-]*[=\s]\s*)\\*"#,
-                r#"(?:"([^\s"]{6,})|'([^\s']{6,})|`([^\s`]{6,})|([^\s"'`,;&(){}<>\[\]\\]{6,}))"#
-            ),
-            // Plain: no digit or no letter, a hash, version, time, number, link, path or code.
-            concat!(
-                r"^(?:\D*|[^A-Za-z]*|(?:(?i:sha)-?\d{3}[:-]?)?[0-9a-f]*|",
-                r"v?[\dT:.,_+-]*(?:Z|[num]?s|[kKMG]i?B|[iuf]\d+|[iu]size|-[a-z]+[.\d]*)?|",
-                r"(?:[a-z+]+:)?//[\w-]+[.:][\w.:-]*(?:/.*)?|(?:\.\.?|~|/[a-z]{3,}|\d{3,5})/.*|",
-                r"[\w./~-]+\.(?:rs|md|toml|json|ya?ml|sh|py|js|ts|lock|log|txt)[:\d-]*|(?:\w+:)?:[\w:]+|[\w:.]+!?\(.*\))[.:\\]*$"
-            ),
-            r"[A-Za-z0-9+/=_-]{32,}",
-        ]
-        .map(|rule| Regex::new(rule).unwrap())
-    });
-    let [controls, named, plain, run] = &*WORDS;
+    let [controls, named, plain, run, marks, added @ ..] = &*RULES;
     let text = controls.replace_all(text, "");
-    let mut private = vec![false; text.len()];
-    for rule in INSTALLED.iter().chain(&*ADDED) {
+    // The installed rules run one after the other, as in the old log, so all that it hides stays
+    // hidden. A hit keeps its length, so every later rule can mark its hits from the original text.
+    let mut clean = text.to_string();
+    for rule in &*INSTALLED {
+        let blank = |hit: &regex::Captures| {
+            let part = |n| hit.get(n).map_or("", |part| part.as_str());
+            let hidden = hit.get_match().len() - part(1).len() - part(2).len();
+            part(1).replace('\n', " ") + &"\0".repeat(hidden) + part(2)
+        };
+        clean = rule.replace_all(&clean, blank).into_owned();
+    }
+    let mut clean = clean.into_bytes();
+    for rule in added {
         for hit in rule.captures_iter(&text) {
             let all = hit.get_match();
             let from = hit.get(1).map_or(all.start(), |label| label.end());
-            private[from..all.end()].fill(true);
+            clean[from..all.end()].fill(0);
         }
     }
     // Commit hashes and long names use one letter case or no digit, so they stay.
@@ -163,26 +169,22 @@ pub(super) fn redact(text: &str) -> String {
     let mixed = |s: &str| s.len() >= 32 && kinds.iter().all(|k| s.contains(|c| k.contains(&c)));
     for hit in run.find_iter(&text) {
         if hit.as_str().split(['/', '_', '-']).any(mixed) {
-            private[hit.range()].fill(true);
+            clean[hit.range()].fill(0);
         }
     }
     let mut from = 0;
     while let Some(hit) = named.captures_at(&text, from) {
         let word = hit.iter().skip(1).flatten().next().unwrap();
-        // A plain word can hold a further name. The length limit keeps the time linear.
-        let plain = word.len() < 200 && plain.is_match(word.as_str());
-        private[word.range()].iter_mut().for_each(|p| *p |= !plain);
-        from = if plain { word.start() } else { word.end() };
-    }
-    let mut clean = String::new();
-    for (at, letter) in text.char_indices() {
-        if !private[at] {
-            clean.push(letter);
-        } else if at == 0 || !private[at - 1] {
-            clean.push_str("[REDACTED]");
+        // Go on just before the word, it can be or hold a further name. The limit keeps the time linear.
+        let before = text.floor_char_boundary(word.start() - 1);
+        let long = word.len() >= 200;
+        if long || !plain.is_match(&text[before..word.end()]) {
+            clean[word.range()].fill(0);
         }
+        from = if long { word.end() } else { before };
     }
-    clean
+    let clean = String::from_utf8_lossy(&clean);
+    marks.replace_all(&clean, "[REDACTED]").into_owned()
 }
 
 fn redact_tail(text: &str) -> String {
@@ -772,6 +774,17 @@ fn redact_masks_a_mixed_value_after_a_name_that_no_rule_knows() {
         "{\\\"N\\\":\\\"V\\\"}",
         "`N`: `V`",
         "a=1; N=V; b=2",
+        "cmd -v --N V",
+        "args: --N V",
+        "args=\"--N V\"",
+        "cmd --2N V",
+        "cmd --N :V",
+        "N=-V",
+        "N=v-V",
+        "N=\"\"\"V\"\"\"",
+        "N='''V'''",
+        "N: ``V``",
+        "N=\"a\\\"V\"",
     ];
     let mut leaks = Vec::new();
     for name in names.split_whitespace() {
@@ -860,7 +873,7 @@ fn redact_hides_all_that_the_installed_log_hides() {
         "[REDACTED]",
         "Bearer [REDACTED]",
         "[REDACTED]",
-        "${1}\"[REDACTED]\"",
+        "${1}[REDACTED]$2",
         label,
         label,
     ];
@@ -871,13 +884,19 @@ fn redact_hides_all_that_the_installed_log_hides() {
         })
     };
     assert_eq!(redact("password: ***"), "password: [REDACTED]");
-    // The two accepted exceptions. The first is a key ID glued to the label of the next value.
-    let glued = "AKIA0123456789ABCDEFbearer QQ";
-    assert!(!installed(glued).contains('Q') && redact(glued).contains('Q'));
-    // The second is a private code in the path of a link. The old review output hid every link.
+    // The accepted exception, a private code in the path of a link. The old review output hid every link.
     let link = "https://example.invalid/reset/QQ";
     assert_eq!(redact(link), link);
-    let mut texts = Vec::new();
+    // Here one hit of an old rule changes what the next old rule sees.
+    let key = "-----BEGIN PRIVATE KEY-----\nab\n-----END PRIVATE KEY-----";
+    let mut texts = vec![
+        "AKIA0123456789ABCDEFbearer QQ".to_owned(),
+        format!("password=\"{key} QQ\""),
+        format!("{{\"authorization\": \"{key} QQ\"}}"),
+        format!("--user \"{key} QQ\""),
+        "\"authorization\": \"\"password\": QQ".to_owned(),
+        "password: \n--user\n''QQ".to_owned(),
+    ];
     for (n, first) in FAKE.iter().enumerate() {
         texts.push(first.to_string());
         texts.push(format!("The build failed: {first}"));
