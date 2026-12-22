@@ -4,6 +4,7 @@ use serde_json::Value;
 
 pub(crate) struct Roster<'a> {
     pub homes: Vec<PathBuf>,
+    pub refused: skills::Refused,
     pub managed: BTreeMap<PathBuf, &'a Bot>,
     pub pending: Vec<&'a Bot>,
 }
@@ -39,7 +40,7 @@ fn active(name: &str, records: &[(PathBuf, Value)]) -> io::Result<PathBuf> {
 
 impl<'a> Roster<'a> {
     pub fn new(home: &Path, manifest: Option<&'a Manifest>, diagnose: bool) -> io::Result<Self> {
-        let mut homes = skills::bots(home)?;
+        let (mut homes, refused) = skills::bots(home)?;
         let mut managed = BTreeMap::new();
         let mut pending = vec![];
         if let Some(manifest) = manifest {
@@ -79,6 +80,7 @@ impl<'a> Roster<'a> {
         }
         Ok(Self {
             homes,
+            refused,
             managed,
             pending,
         })

@@ -109,11 +109,17 @@ pub(crate) fn register(ws: &Path, result: &mut Value) -> Result<(), String> {
 
 pub fn submit(args: &clap::ArgMatches) -> Result<Value, String> {
     let ws = std::env::current_dir().map_err(|_| "missing proof workspace")?;
-    let child = workspace::verify(&ws)?;
+    let mut child = workspace::verify(&ws)?;
     let dir = workspace::location(&ws)?;
-    let _guard =
-        Lock::acquire(&dir.join("spine.guard")).map_err(|_| "proof session busy or unsafe")?;
+    let _guard = slop_spine::lock::guard(&dir.join("spine.guard"))?;
     let handle = std::env::var("ORCA_TERMINAL_HANDLE").map_err(|_| "use the proof terminal")?;
+    // The registration of the launch failed. A saved identity is a confirmed launch.
+    if child["proof_route"].is_null() {
+        let session = Identity::read(&ws)?.session_id;
+        let mut launch = json!({"confirmed":true,"session":session,"terminal":handle});
+        register(&ws, &mut launch)?;
+        child = workspace::verify(&ws)?;
+    }
     let (binding, paths) = route(&ws, &child, &handle)?;
     if child["proof_route"] != binding {
         return Err("proof route changed, check the confirmed launch and both Runs".into());

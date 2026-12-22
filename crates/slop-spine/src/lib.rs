@@ -45,6 +45,11 @@ fn read_mode(path: &Path, forbidden: u32) -> Result<String> {
     let bytes = paths::read_mode(path, 1024 * 1024, forbidden).map_err(|e| e.to_string())?;
     String::from_utf8(bytes).map_err(|e| e.to_string())
 }
+// Only for text that a command was given, see paths::read_text.
+fn read_text(path: &Path) -> Result<String> {
+    let bytes = paths::read_text(path, 1024 * 1024).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
 fn optional(path: &Path) -> Result<Option<String>> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

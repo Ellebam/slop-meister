@@ -1685,7 +1685,7 @@ fn agy_keeps_plot_service_actions() {
         proof_refused["ok"] == false
             && proof_refused["error"]
                 .as_str()
-                .is_some_and(|e| e.contains("proof requires a new Claude or Codex session")),
+                .is_some_and(|e| e.contains("--proof-for excludes --tool agy")),
         "{proof_refused}"
     );
 
