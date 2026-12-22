@@ -7,6 +7,8 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 const SLOP: &str = env!("CARGO_BIN_EXE_slop");
+// Only against a hang. A busy host can need many seconds for one start or answer.
+const HANG: Duration = Duration::from_secs(60);
 
 struct Server(Child);
 impl Drop for Server {
@@ -32,7 +34,7 @@ fn remote(sandbox: &Sandbox, home: &Path) -> Server {
             None,
             "Board exited before accepting agent requests"
         );
-        assert!(start.elapsed() < Duration::from_secs(10), "no agent socket");
+        assert!(start.elapsed() < HANG, "no agent socket");
         std::thread::sleep(Duration::from_millis(10));
     }
     server
@@ -63,9 +65,7 @@ fn fresh_board() {
         let _server = remote(&sandbox, home);
         assert_eq!(db.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         let mut stream = UnixStream::connect(web).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
+        stream.set_read_timeout(Some(HANG)).unwrap();
         stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nTailscale-User-Login: operator@example.invalid\r\n\r\n").unwrap();
         let mut reply = String::new();
         stream.read_to_string(&mut reply).unwrap();
@@ -137,10 +137,7 @@ fn linked_state() {
     );
     let start = Instant::now();
     while server.0.try_wait().unwrap().is_none() {
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "linked state accepted"
-        );
+        assert!(start.elapsed() < HANG, "linked state accepted");
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!server.0.wait().unwrap().success());
@@ -175,10 +172,9 @@ fn local_board() {
             std::fs::copy(home.join("local.json"), config.join("board.json")).unwrap();
         }
         let mut server = Server(command.spawn().unwrap());
-        for _ in 0..500 {
-            if home.join("state/slopmeister/board/agent.sock").exists() {
-                break;
-            }
+        let start = Instant::now();
+        while !home.join("state/slopmeister/board/agent.sock").exists() {
+            assert!(start.elapsed() < HANG, "no agent socket");
             assert!(server.0.try_wait().unwrap().is_none(), "local board exited");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -205,10 +201,9 @@ fn local_board() {
             drop(idle);
         }
         board::local(home, port, actions);
-        for _ in 0..100 {
-            if server.0.try_wait().unwrap().is_some() {
-                break;
-            }
+        let start = Instant::now();
+        while server.0.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < HANG, "local board still runs");
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(server.0.try_wait().unwrap().unwrap().success());
@@ -245,14 +240,11 @@ fn connect(port: u16) -> TcpStream {
     loop {
         match TcpStream::connect(("127.0.0.1", port)) {
             Ok(stream) => {
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
+                stream.set_read_timeout(Some(HANG)).unwrap();
                 return stream;
             }
             Err(e)
-                if start.elapsed() < Duration::from_secs(3)
-                    && e.kind() == std::io::ErrorKind::ConnectionRefused =>
+                if start.elapsed() < HANG && e.kind() == std::io::ErrorKind::ConnectionRefused =>
             {
                 std::thread::sleep(Duration::from_millis(10))
             }
