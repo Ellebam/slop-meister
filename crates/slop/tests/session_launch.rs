@@ -172,16 +172,22 @@ exit 0
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child
+        let sent = child
             .stdin
             .take()
             .unwrap()
-            .write_all(self.kickoff.as_bytes())
-            .unwrap();
+            .write_all(self.kickoff.as_bytes());
         let out = child.wait_with_output().unwrap();
         let v: Value =
             serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{args:?} {out:?}"));
         assert_eq!(v["ok"], out.status.success(), "{args:?} {v}");
+        if let Err(error) = sent {
+            // A refused command can exit before it reads the kickoff.
+            assert!(
+                v["ok"] == false && error.kind() == std::io::ErrorKind::BrokenPipe,
+                "{args:?} {error} {v}"
+            );
+        }
         v
     }
     fn ok(&self, cwd: &Path, args: &[&str]) -> Value {
