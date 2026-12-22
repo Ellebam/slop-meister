@@ -20,7 +20,7 @@ Run `slop doctor` anytime to verify local prerequisites without modifying files.
 
 | Requirement | Why |
 |---|---|
-| **Claude Code and Codex installed and signed in** (`agy` optional) | Every plot can use Claude Code or Codex, and unattended plots (plus reviews and council) can also use [Antigravity (`agy`)](agy.md). |
+| **Claude Code and Codex installed and signed in** (`agy` optional) | Every plot can use Claude Code or Codex. Workers can also use [Antigravity (`agy`)](agy.md) unless you set them to [ask first](permissions.md). Reviews and council can use it too. |
 | **`jq` installed** | Claude hooks use it for skill tracking and the status line. |
 | **Home install matches this checkout** | Machines share reviewed configuration sources without sharing live sessions. |
 | **Workers open inside local Orca** | One launch path delivers fixed rules, kickoff evidence, and issue claims. |

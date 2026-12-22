@@ -9,12 +9,12 @@ The Antigravity CLI (`agy`) is Slopmeister's third supported tool, running Googl
 | Area | Supported on this branch | Real limit to know |
 |---|---|---|
 | **Worker** | Yes, via `task plot-session -- ... --tool agy` | Only with full permission (the default, no interactive approval menu). Supports plot `service_actions` (reads and native writes, with Home Assistant approval as the decisive write gate). Agreements over 24,000 bytes split into a continuation file, and agreements over 36,000 bytes are refused. |
-| **Reviewer** | Yes, plan and diff review **on request** in every plot | Never the automatic default reviewer (defaults are Codex for Claude and `agy` workers, Claude for Codex workers). Full permission permits commands and builds. The prompt asks the reviewer not to edit, and only an explicit ask-first selection enforces it with plan mode and the sandbox. Claude Code or Codex owns the step-6 test guide. |
+| **Reviewer** | Yes, plan and diff review | By default `agy` supports only `agy` workers, where it checks the plan and tests the change. Every other `agy` review runs **on request**. The final review of an `agy` worker goes to Claude by default. Codex reviews Claude workers and Claude reviews Codex workers. Full permission permits commands and builds. The prompt asks the reviewer not to edit, and only an explicit ask-first selection enforces it with plan mode and the sandbox. Claude Code or Codex owns the step-6 test guide. |
 | **Council** | Yes, third member in every plot | Uses the default `agy` model read-only on plan quota. |
 | **Orca chat & bots** | Yes (`agy acp`) | Reads global `~/.gemini/AGENTS.md` + `settings.json` + `slopmeister-guard` hook. The `slopmeister-turn-end` hook stays silent there. No per-workspace grants. Terminal send/close allowed only inside `~/.orca/bots/`. |
 | **Model tiers** | `default` and `advanced` (in [`spine.toml`](../assets/spine.toml)) | No `light` model (`--tier light` is refused, and light task kinds fall back to `default` with a notice). |
 | **Recovery** | `--redispatch`, `--abandon`, compaction counting, occupant census | `--redispatch` starts a fresh conversation (the running turn is lost and notes carry work forward). Refuses proof sessions and weekly sessions. |
-| **Billing safety** | Plan quota only (5-hour and weekly limits via `/usage`) | Refuses to start if `useG1Credits` is enabled, so `agy` never spends paid AI credits. |
+| **Billing safety** | Plan quota only (5-hour and weekly limits via `/usage`) | Refuses to start if `useG1Credits` is on. It does not check the [other settings that can cost money](#settings-that-can-cost-money). |
 
 ## Setup
 
@@ -36,6 +36,19 @@ Configure each machine once so `agy` sends Google only what it needs to work:
 Slopmeister sets the rest for every launch: `showFeedbackSurvey` stays off, remote control and remote agents stay off, and `useG1Credits` stays off. The launcher refuses to start if `~/.gemini/antigravity-cli/settings.json` sets `useG1Credits` to anything other than off/absent, because `agy` would inherit that value. Check your 5-hour and weekly plan quotas anytime with `/usage`.
 
 **What stays on:** Model requests send your prompts and the files the worker reads. `agy` checks for updates at startup (`agy update` relies on it) and keeps local conversations, logs, and an empty crash file per run (its built-in crash reporter has no switch and no built-in report URL).
+
+## Settings that can cost money
+
+On your plan, `agy` stops when the quota is used up and waits. These settings can make it spend more than the plan. Slopmeister checks only the first one, so look at the others yourself.
+
+| Setting | Where | What it can cost |
+|---|---|---|
+| `useG1Credits` | `~/.gemini/antigravity-cli/settings.json`, or **Use AI Credits** in `/config` | Your AI credits after the quota is empty. Slopmeister refuses to start while it is on. |
+| `userSettings.useAiCredits` | `~/.gemini/config/config.json`. The Antigravity IDE can write it. | The same credits. A [user report](https://github.com/google-antigravity/antigravity-cli/issues/1352) for `agy` 1.4.8 says that this one wins over `useG1Credits`. We did not test it, because a test could spend credits. |
+| `modelProvider` set to `gemini`, with `GEMINI_API_KEY` | The `agy` settings and your environment | Every request is billed to the API key instead of your plan. |
+| Sign-in through Google Cloud | `enableAdc`, `AGY_ADC_AUTH`, or a Google Cloud project chosen at sign-in | Use is billed to that Google Cloud project instead of your plan. |
+
+AI credits can also refill themselves if you turned on auto-reload in your Google account. Google explains the [plans](https://antigravity.google/docs/plans/) and the [ways to sign in](https://antigravity.google/docs/install?tab=cli).
 
 ## What a session receives
 
