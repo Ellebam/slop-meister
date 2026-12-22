@@ -156,6 +156,8 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 - A review can hide a whole finding when part of it looks private ([#350](https://github.com/Ellebam/slop-meister/issues/350)).
 - In a repository with its own `AGENTS.md` or `CLAUDE.md`, a new workspace counts as changed, which can block an update from `main` ([#289](https://github.com/Ellebam/slop-meister/issues/289)).
 - Do not delete old versions by hand. A worker that still uses one can then be neither restarted nor removed ([#327](https://github.com/Ellebam/slop-meister/issues/327)).
+- You cannot change the push branch of a companion repository that is already in a session, although the guide says so. The command refuses and changes nothing. Set the branch when you add the repository ([#372](https://github.com/Ellebam/slop-meister/issues/372)).
+- `slop spine-timing` can leave out finished sessions and does not say so ([#373](https://github.com/Ellebam/slop-meister/issues/373)).
 
 ## Upgrading to 1.0.0
 
