@@ -217,6 +217,10 @@ echo '{{"passed":true,"score":8}}'"#
         .unwrap();
         w
     }
+    /// Starts a new count, for a test that repeats a review for another reason.
+    fn forget(&self) {
+        fs::remove_file(self.dir.join("stages.json")).unwrap();
+    }
     fn absent(&self) {
         assert_eq!(self.git(&["ls-remote", "origin", "refs/heads/feature"]), "");
     }
