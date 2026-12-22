@@ -6,9 +6,10 @@ use crate::{
     meter::{self, identity::Identity},
     redispatch,
     worker::activity,
+    workspace,
 };
 use serde_json::{Value, json};
-use slop_core::Command;
+use slop_core::{Command, api::state};
 use std::{
     io::{IsTerminal, Read},
     path::{Path, PathBuf},
@@ -171,6 +172,13 @@ fn worker(event: &Value) -> Option<Identity> {
     let ws = PathBuf::from(std::env::var_os("SLOPMEISTER_SESSION_WORKSPACE")?);
     // Bots, chats and helper runs have no launch record or another session.
     let worker = Identity::read(&ws).ok()?;
+    // The launcher also starts dispatchers, which are bots, and proof sessions, which help their owner.
+    let saved = workspace::location(&ws).and_then(|dir| {
+        state::load::<Value>(&dir.join("state.json")).map_err(|_| "missing session state".into())
+    });
+    if saved.is_ok_and(|s| matches!(s["run"].as_str(), Some("dispatcher" | "proof"))) {
+        return None;
+    }
     let session = event["session_id"]
         .as_str()
         .or(event["conversationId"].as_str());

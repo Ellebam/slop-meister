@@ -153,6 +153,14 @@ fn a_turn_end_is_silent_for_everyone_else() {
     for event in [second.to_string(), other.to_string(), String::new()] {
         assert_eq!(t.end(&event, &[MAIL]), "", "{event}");
     }
+    // A dispatcher is a bot, and a proof session is a helper of its owner. The launcher starts both.
+    let state = t.ws.join(".slopmeister-config/state.json");
+    private_dir(state.parent().unwrap());
+    let event = t.event().to_string();
+    for run in ["dispatcher", "proof"] {
+        save(&state, &json!({"run":run})).unwrap();
+        assert_eq!(t.end(&event, &[MAIL]), "", "{run}");
+    }
     let home = t.w.home.to_str().unwrap();
     let event = t.event().to_string();
     assert_eq!(
@@ -161,6 +169,8 @@ fn a_turn_end_is_silent_for_everyone_else() {
     );
     let calls = t.w.home.join("calls");
     assert!(!calls.exists());
+    save(&state, &json!({"run":"worker"})).unwrap();
+    assert!(t.text(&[MAIL]).contains("1 unread mail"));
 }
 
 #[test]
