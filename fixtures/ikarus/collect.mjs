@@ -3,8 +3,6 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, writeFileSync, readFileSync, statSync, utimesSync} from 'node:fs';
 import {join} from 'node:path';
-import {parseProgress, parseFinished, finishedFor} from '../../host/ikarus/progress.mjs';
-import {joinProgress} from '../../host/ikarus/facts.mjs';
 
 const [binary, directory] = process.argv.slice(2);
 const home = process.env.HOME, workspace = join(home, 'garden');
@@ -15,9 +13,11 @@ const id = 'a4d184fc-ef88-4ee9-9316-383efbf02a43';
 const save = (path, data) => writeFileSync(path, JSON.stringify(data), {mode: 0o600});
 for (const path of [launch, sessions, config]) mkdirSync(path, {recursive: true});
 save(join(launch, key + '.json'), {workspace, session_id: id, tool: 'codex', state: 'confirmed'});
-save(join(config, 'state.json'), {worktree: workspace, directory: true, plot: 'garden', mode: 'spine'});
+save(join(config, 'state.json'), {worktree: workspace, directory: true, plot: 'garden', manager_run: 'bot:Fern'});
 const timestamp = new Date().toISOString();
 const records = [
+  {type: 'response_item', payload: {type: 'message', role: 'user', content: [{type: 'input_text', text: '<environment_context>omit-me'}]}},
+  {type: 'event_msg', payload: {type: 'user_message', message: 'Mode: spine\n\nomit-me'}},
   {type: 'turn_context', payload: {model: 'example-1'}},
   {type: 'event_msg', payload: {type: 'plan_update', plan: [{step: 'omit-me', status: 'completed'}, {status: 'pending'}]}},
   {type: 'event_msg', payload: {type: 'item_completed', item: {type: 'CommandExecution', status: 'completed', command: ['git', 'omit-me'], exit_code: 0}}},
@@ -26,8 +26,6 @@ const records = [
 writeFileSync(join(sessions, id + '.jsonl'), records.map(r => JSON.stringify({...r, timestamp}) + '\n').join(''));
 const file = join(home, 'inventory.json');
 // Replay remains offline. Read the completion from a real log and the record of the workspace removal.
-const row = {name: 'garden', tool: 'codex', state: 'known', stage: 'diff-review',
-  step_started_at: 1700000020, started_at: 1700000000, extra_rounds: 1};
 const end = Math.floor(Date.now() / 1000);
 const done = 'a4d184fc-ef88-4ee9-9316-383efbf02a44';
 const log = [
@@ -61,7 +59,9 @@ assert.equal(reading.entered.finalize, end - 5);
 assert.equal(reading.stages['diff-review'].model, 20);
 assert.equal(reading.repo, 'plants');
 assert.equal(reading.name, 'orchard');
-const history = [reading, {...reading, name: 'garden', session: id}];
+// An older session of the same folder reached a later step. Only the session number joins, so the shown one keeps its own.
+const history = [reading, {...reading, name: 'garden', session: id, start: 1700000000, entered: {frame: 1700000000, 'diff-review': 1700000020}},
+  {...reading, name: 'garden', session: id.replace(/3$/, '5')}];
 // One agent as Orca lists it. Its answer also carries prompts, which must stay on the machine.
 const agent = (address, state, agentType = 'codex') => ({address, state, agentType, hasLivePty: true, orcaSessionId: done, prompt: 'omit-me', lastAssistantMessage: 'omit-me'});
 const worktrees = [{path: workspace, preview: 'omit-me', agents: [agent('term_1', 'done')]},
@@ -70,7 +70,7 @@ const worktrees = [{path: workspace, preview: 'omit-me', agents: [agent('term_1'
   {path: join(home, 'bots/fern'), botHome: true, bot: 'Fern', agents: [agent('term_5', 'working')]}];
 const bots = [{id: 'bot-1', name: 'Fern', agent: 'claude'}, {id: 'bot-2', name: 'Moss', agent: 'claude'}];
 save(file, {history, worktrees, bots,
-  runs: [{id: 'run_1', coordinator_handle: 'term_1'}], messages: [{id: 'msg_1', type: 'question', subject: 'omit-me', from_handle: 'term_1'}], progress: [row]});
+  runs: [{id: 'run_1', coordinator_handle: 'term_1'}], messages: [{id: 'msg_1', type: 'question', subject: 'omit-me', from_handle: 'term_1'}]});
 function sample() {
   execFileSync(binary, ['collect', '--recording', file], {env: {HOME: home, IKARUS_HOST: 'pine', IKARUS_PUBLISH_DIR: directory}});
   const body = readFileSync(join(directory, 'pine.json'), 'utf8');
@@ -85,24 +85,23 @@ assert.deepEqual(first.sessions.map(s => [s.id, s.tool, s.state]), [['pine:term_
 // The launcher recorded the Codex session of this workspace. An agent of another tool there has no step, and that is no failed reading.
 assert.equal(first.host.status, 'live');
 assert.equal(first.sessions[1].stage, '');
-const tasks = parseFinished(history.map(r => JSON.stringify(r)).join('\n'), Date.now());
-assert.deepEqual(first.host.finished, finishedFor({status: 'read', at: Date.now(), tasks},
-  {inventoryComplete: true, sessions: [worker]}, Date.now()));
 assert.equal(first.host.finished.tasks.length, 1);
-assert.equal(first.host.finished.tasks[0].seconds, 40);
+assert.deepEqual(first.host.finished.tasks[0], {name: 'orchard', tool: 'Codex', project: 'plants', start: reading.start, end: reading.end, seconds: 40, earlier: false});
+assert.deepEqual(first.host.progress, {status: 'read', sessions: 3});
 assert.equal(first.aliases['pine:run:run_1'], 'pine:term_1');
 assert.deepEqual(first.events.map(e => e.kind), ['request', 'command']);
 assert.equal(first.events[1].program, 'git');
-const reference = {name: 'garden', tool: 'Codex'};
-joinProgress([reference], parseProgress(JSON.stringify(row)));
-for (const key of ['stage', 'stepStartedAt', 'rounds', 'startedAt']) assert.equal(worker[key], reference[key]);
+assert.deepEqual([worker.mode, worker.stage, worker.stepStartedAt, worker.startedAt], ['spine', 'diff-review', 1700000020, 1700000000]);
+assert.deepEqual([worker.manager, worker.managerHost], ['Fern', 'pine']);
 assert.deepEqual([worker.turn, worker.todoDone, worker.todoTotal, worker.model], ['asks', 1, 2, 'example-1']);
 assert.equal(statSync(join(directory, '.slop-cursor.json')).mode & 0o777, 0o600);
-save(join(config, 'stages.json'), [{name: 'accept', round: 2, last_transition_at: 1700000001}]);
+// A repeated proof after the end review does not move the step back, and a failed review is a step too.
+const gate = (name, at, round = 1) => ({name, round, last_transition_at: at});
+save(join(config, 'stages.json'), [gate('plan_review', 1700000001), gate('deliver', 1700000005), gate('end_review_failed', 1700000030), gate('proof', 1700000040, 2)]);
 const second = sample();
 assert.equal(second.sequence, first.sequence + 1);
 assert.deepEqual(second.events.map(e => e.kind), ['request']);
-assert.equal(second.sessions[0].stage, 'accept');
+assert.deepEqual([second.sessions[0].stage, second.sessions[0].stepStartedAt, second.sessions[0].rounds], ['diff-review', 1700000030, 2]);
 assert.equal(second.sessions[0].turn, 'asks');
 const original = readFileSync(file);
 save(file, {});
@@ -111,3 +110,8 @@ assert.equal(partial.host.status, 'partial');
 assert.equal(partial.host.sources.terminals, false);
 writeFileSync(file, original);
 assert.deepEqual(sample().events.map(e => e.kind), ['request']);
+// Without timing the gates alone say the step. A finished plan review means that the worker builds.
+save(join(config, 'stages.json'), [gate('plan_review_failed', 1700000001), gate('plan_review', 1700000002)]);
+save(file, {worktrees});
+const gates = sample();
+assert.deepEqual([gates.sessions[0].stage, gates.host.progress.status, gates.host.finished.status], ['implement', 'off', 'off']);

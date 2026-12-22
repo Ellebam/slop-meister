@@ -1,11 +1,11 @@
 use super::{Result, text, tool};
 use crate::receive::{
     handle,
-    snapshot::{STAGES, iso, now},
+    snapshot::{STAGES, iso, now, rank},
 };
 use serde_json::{Value, json};
 use slop_core::api::process;
-use std::{env, process::Command, time::Duration};
+use std::{env, ffi::OsStr, process::Command, thread::JoinHandle, time::Duration};
 
 /// The agents Orca lists, each with the state Orca gives it, and the names of the working bots.
 /// The answer also carries prompts and replies, so only these fields leave it.
@@ -68,24 +68,24 @@ pub(super) fn orca(args: &[&str]) -> Result<Value> {
     Ok(reply["result"].take())
 }
 
+/// How long a failed reading keeps the last good one.
+const KEEP: i64 = 300000;
+
 #[derive(Default)]
 pub(super) struct Inventory {
-    progress: Value,
-    history: Value,
-    next_live: i64,
-    next_history: i64,
+    bots: Option<(i64, Value)>,
+    history: Option<(i64, Value)>,
+    timing: Option<JoinHandle<Value>>,
+    next: i64,
 }
 
-fn timing(args: &[&str], limit: usize) -> Value {
-    let Some(program) =
-        env::var_os("IKARUS_SLOPMEISTER").filter(|p| std::path::Path::new(p).is_absolute())
-    else {
-        return Value::Null;
-    };
+/// The steps of each spine session of the last week. `null` is a failed reading.
+fn timing(program: &OsStr, at: i64) -> Value {
+    let since = iso(at - 7 * 86400000).unwrap_or_default();
     let Ok(out) = process::run(
-        Command::new(program).arg("spine-timing").args(args),
-        Duration::from_secs(5),
-        limit,
+        Command::new(program).args(["spine-timing", "--since", &since]),
+        Duration::from_secs(20),
+        1024 * 1024,
     ) else {
         return Value::Null;
     };
@@ -93,17 +93,32 @@ fn timing(args: &[&str], limit: usize) -> Value {
         .stdout
         .split(|b| *b == b'\n')
         .filter(|line| !line.is_empty())
-        .take(201)
         .map(serde_json::from_slice)
         .collect::<serde_json::Result<Vec<Value>>>();
     match rows {
-        Ok(rows) if out.code == 0 && rows.len() <= 200 => Value::Array(rows),
+        Ok(rows) if out.code == 0 => Value::Array(rows),
         _ => Value::Null,
     }
 }
 
 impl Inventory {
-    pub(super) fn read(&mut self) -> Value {
+    /// The timing reading takes seconds, so a continuous collector goes on without it.
+    fn history(&mut self, at: i64, wait: bool) -> Option<Value> {
+        let program =
+            env::var_os("IKARUS_SLOPMEISTER").filter(|p| std::path::Path::new(p).is_absolute())?;
+        if self.timing.is_none() && at >= self.next {
+            self.next = at + 60000;
+            self.timing = Some(std::thread::spawn(move || timing(&program, at)));
+        }
+        if let Some(job) = self.timing.take_if(|job| wait || job.is_finished())
+            && let Ok(rows @ Value::Array(_)) = job.join()
+        {
+            self.history = Some((at, rows))
+        }
+        Some(kept(&self.history, at))
+    }
+
+    pub(super) fn read(&mut self, wait: bool) -> Value {
         let at = now();
         let mut inventory = json!({});
         std::thread::scope(|scope| {
@@ -122,50 +137,71 @@ impl Inventory {
             ] {
                 jobs.push((field, scope.spawn(move || orca(args))));
             }
-            let live =
-                (at >= self.next_live).then(|| scope.spawn(|| timing(&["--live"], 256 * 1024)));
-            let history = (at >= self.next_history).then(|| {
-                scope.spawn(|| {
-                    let since = iso(at - 48 * 3600000).unwrap_or_default();
-                    timing(&["--since", &since], 1024 * 1024)
-                })
-            });
             for (field, job) in jobs {
                 if let Ok(Ok(mut result)) = job.join() {
                     if result["truncated"] == true || !result["nextCursor"].is_null() {
-                        inventory["truncated"] = true.into()
+                        inventory["truncated"] = true.into();
+                        // Only a cut list of agents hides a session.
+                        if field == "worktrees" {
+                            inventory["partial"] = true.into()
+                        }
                     }
                     inventory[field] = result[field].take();
                 }
             }
-            if let Some(job) = live {
-                self.progress = job.join().unwrap_or_default();
-                self.next_live = at + 60000;
-            }
-            if let Some(job) = history {
-                self.history = job.join().unwrap_or_default();
-                self.next_history = at + 300000;
-            }
         });
-        inventory["progress"] = self.progress.clone();
-        if env::var_os("IKARUS_SLOPMEISTER").is_some() {
-            inventory["history"] = self.history.clone();
+        if inventory["bots"].is_array() {
+            self.bots = Some((at, inventory["bots"].clone()))
+        } else {
+            inventory["bots"] = kept(&self.bots, at)
+        }
+        if let Some(rows) = self.history(at, wait) {
+            inventory["history"] = rows
         }
         inventory
     }
 }
 
-pub(super) fn finished(input: &Value, sessions: &[Value], native: &Value) -> Value {
+fn kept(last: &Option<(i64, Value)>, at: i64) -> Value {
+    last.as_ref()
+        .filter(|(read, _)| at - read < KEEP)
+        .map(|(_, rows)| rows.clone())
+        .unwrap_or_default()
+}
+
+/// Two records say how far a session is, the gates of its launcher state and the steps of its transcript.
+/// The furthest one counts. The session number joins them, so a new session in the same folder never takes an old step.
+pub(super) fn join(sessions: &mut [Value], rows: &[Value]) {
+    for s in sessions {
+        let row = rows
+            .iter()
+            .find(|r| s["nativeId"].is_string() && r["session"] == s["nativeId"]);
+        if let Some(row) = row {
+            s["startedAt"] = row["start"].clone()
+        }
+        // A freeform session has its checklist instead of the steps of the spine.
+        if s["mode"] == "freeform" {
+            s["stage"] = Value::Null;
+            s["stepStartedAt"] = Value::Null;
+        } else if let Some(entered) = row.map(|r| &r["entered"])
+            && let Some(stage) = STAGES.split_whitespace().rfind(|k| entered[*k].is_u64())
+            && rank(&stage.into()) > rank(&s["stage"])
+        {
+            s["stepStartedAt"] = entered[stage].clone();
+            s["stage"] = stage.into()
+        }
+    }
+}
+
+/// The harvested tasks of the last day that have left the scene. `complete` says that no session can be missing in `sessions`.
+pub(super) fn finished(input: &Value, sessions: &[Value], complete: bool) -> Value {
     if input.get("history").is_none() {
-        return input["finished"].clone();
+        return Value::Null;
     }
     let unavailable = json!({"status":"unavailable"});
-    let Some(rows) = input["history"].as_array() else {
+    let Some(rows) = input["history"].as_array().filter(|_| complete) else {
         return unavailable;
     };
-    if rows.len() > 200 || !input["worktrees"].is_array() || input["truncated"] == true {
-        return unavailable;
-    }
     let mut groups = std::collections::BTreeMap::new();
     for row in rows {
         let agent = tool(text(&row["tool"]));
@@ -178,9 +214,7 @@ pub(super) fn finished(input: &Value, sessions: &[Value], native: &Value) -> Val
         ) else {
             return unavailable;
         };
-        if agent == "unknown" || id.is_empty() || start > end || !row["entered"].is_object() {
-            return unavailable;
-        }
+        // Fragments of one task share its tool and folder name. A withheld name cannot join them.
         let key = (agent, name, if name.is_empty() { id } else { "" });
         let (task, finalized, active) = groups.entry(key).or_insert_with(|| {
             (
@@ -200,26 +234,17 @@ pub(super) fn finished(input: &Value, sessions: &[Value], native: &Value) -> Val
             task["earlier"] = (row["resumed"] == true).into()
         }
         task["end"] = end.max(task["end"].as_u64().unwrap_or_default()).into();
-        let mut seconds = task["seconds"].as_u64().unwrap_or_default();
-        for spent in stages.values() {
-            if !spent.is_object() {
-                return unavailable;
-            }
-            for k in ["model", "tool", "gate", "wait_process", "approval"] {
-                if let Some(n) = spent.get(k) {
-                    let Some(n) = n.as_u64() else {
-                        return unavailable;
-                    };
-                    seconds = seconds.saturating_add(n);
-                }
-            }
-        }
-        task["seconds"] = seconds.into();
+        let model = stages.values().filter_map(|spent| spent["model"].as_u64());
+        task["seconds"] = model
+            .fold(
+                task["seconds"].as_u64().unwrap_or_default(),
+                u64::saturating_add,
+            )
+            .into();
         *finalized |= row["entered"]["finalize"].is_u64();
-        *active |= native.get(id).is_some()
-            || sessions
-                .iter()
-                .any(|s| s["name"] == name && s["tool"] == agent);
+        *active |= sessions
+            .iter()
+            .any(|s| s["nativeId"] == id || s["name"] == name && s["tool"] == agent);
     }
     let since = now() / 1000 - 26 * 3600;
     let mut tasks: Vec<_> = groups
@@ -228,55 +253,15 @@ pub(super) fn finished(input: &Value, sessions: &[Value], native: &Value) -> Val
             (done && !active && task["end"].as_i64().is_some_and(|t| t >= since)).then_some(task)
         })
         .collect();
+    // A task without a name is known to be gone only when every session has a number.
+    if tasks.iter().any(|t| t["name"].is_null()) && sessions.iter().any(|s| s["nativeId"].is_null())
+    {
+        return unavailable;
+    }
     tasks.sort_by_key(|t| t["end"].as_u64());
     json!({"status":"read","tasks":tasks})
 }
 
-pub(super) fn progress(sessions: &mut [Value], rows: &[Value]) {
-    for r in rows.iter().take(200) {
-        let agent = tool(text(&r["tool"]));
-        if rows
-            .iter()
-            .take(200)
-            .any(|other| other["tool"] == r["tool"] && other["name"] == r["name"] && other != r)
-            || agent == "unknown"
-            || r["state"] != "known"
-            || !STAGES.split_whitespace().any(|stage| r["stage"] == stage)
-        {
-            continue;
-        }
-        let mut matched = sessions
-            .iter_mut()
-            .filter(|s| s["name"] == r["name"] && s["tool"] == agent && s["status"] != "orphaned");
-        let Some(s) = matched.next() else { continue };
-        if matched.next().is_some() {
-            continue;
-        }
-        if s["stage"].is_null() {
-            s["stage"] = r["stage"].clone();
-            s["stepStartedAt"] = r["step_started_at"].clone();
-            s["rounds"] = r["extra_rounds"].clone();
-        }
-        if s["stage"] == r["stage"] {
-            for (key, field) in [
-                ("startedAt", "started_at"),
-                ("expectedFinishAt", "expected_finish_at"),
-                ("estimateSessions", "estimate_sessions"),
-                ("stepUsualSeconds", "step_usual_seconds"),
-                ("stepUsualSessions", "step_usual_sessions"),
-                ("manager", "manager"),
-                ("managerHost", "manager_host"),
-            ] {
-                if s[key].is_null() || key == "startedAt" && r[field].is_u64() {
-                    s[key] = r[field].clone()
-                }
-            }
-        }
-        if s["mode"] == "unknown" {
-            s["mode"] = "spine".into()
-        }
-    }
-}
 pub(super) fn messages(node: &str, rows: &[Value]) -> Vec<Value> {
     let endpoint = |v: &Value| {
         format!(

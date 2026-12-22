@@ -123,7 +123,10 @@ fn sample(
             sessions.push(session);
         }
     }
-    source::progress(&mut sessions, rows(&inventory["progress"]));
+    source::join(&mut sessions, rows(&inventory["history"]));
+    let complete =
+        sources["terminals"] == true && inventory["partial"] != true && agents.len() <= 200;
+    let finished = source::finished(inventory, &sessions, complete);
     let dispatcher = env::var("IKARUS_DISPATCHER").unwrap_or_default();
     for bot in rows(&inventory["bots"])
         .iter()
@@ -185,12 +188,11 @@ fn sample(
         .as_str()
         .map(String::from)
         .unwrap_or_else(|| at.to_string());
-    let finished = source::finished(inventory, &sessions, &pass.cursors);
     let contexts = context(&mut sessions, node);
     let mut snapshot = project(
         &json!({"version":2,"epoch":epoch,"sequence":sequence,"sessions":sessions,"events":events,"contexts":contexts,"aliases":aliases,
         "host":{"id":node,"sampledAt":iso(at),"inventoryAt":iso(at),"sources":sources,"truncated":truncated,
-        "status":if pass.unavailable==0{"live"}else{"partial"},"progress":{"status":if inventory["progress"].is_array(){"read"}else{"off"},"sessions":rows(&inventory["progress"]).len()},
+        "status":if pass.unavailable==0{"live"}else{"partial"},"progress":{"status":match inventory.get("history"){Some(Value::Array(_))=>"read",Some(_)=>"unavailable",None=>"off"},"sessions":rows(&inventory["history"]).len().min(200)},
         "finished":finished,"activity":{"gaps":pass.gaps,"unavailable":pass.unavailable,"bytesRead":pass.bytes,"dropped":0}}}),
         node,
         &Value::Null,
@@ -270,7 +272,7 @@ pub(crate) fn run(
     let mut sender = send::Sender::new(&home)?;
     let mut source = source::Inventory::default();
     loop {
-        let inventory = input.clone().unwrap_or_else(|| source.read());
+        let inventory = input.clone().unwrap_or_else(|| source.read(!continuous));
         let (value, cursor) = sample(&home, node, &inventory, &previous, batch)?;
         if continuous
             && let Some(s) = &mut sender
