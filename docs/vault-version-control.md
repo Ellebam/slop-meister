@@ -21,7 +21,7 @@ Run `slop cellar status --porcelain -- note.md` before editing. Commit only name
 
 ### A note committed on the other host
 
-Use `slop cellar adopt -- note.md` for a matching synced copy. On mismatch preserve both revisions and compare them before committing.
+With `cellar.sync = "drive"`, run `slop cellar adopt -- note.md` on a change. On every other host, macOS and Linux, compare the note's hash with the one its sender names and commit the note on a match. On mismatch preserve both revisions and compare them before committing.
 
 ### Runtime overrides
 
@@ -67,6 +67,6 @@ Git sync needs an explicit private `origin` and common history. Conflicts stop s
 
 On Linux set `cellar.drive.remote` to the rclone folder and `paths.documents` to the documents mirror. Before initialization run `slop cellar drive-sync --resync` into an empty folder. Preserve any previous copy for [recovery](drive-access.md). Later run `slop cellar drive-sync` without flags. Keep Linux bundles outside the mirror.
 
-Run `slop cellar init` with a Git identity. Check `slop cellar status --porcelain -- note.md` before editing, then run `slop cellar commit "Update note" -- note.md`. Retry exit 75 later. Use `slop cellar adopt -- note.md` for a matching Drive copy.
+Run `slop cellar init` with a Git identity. Check `slop cellar status --porcelain -- note.md` before editing, then run `slop cellar commit "Update note" -- note.md`. Retry exit 75 later. For a change from another host follow [the rule above](#a-note-committed-on-the-other-host).
 
 Run `slop cellar sweep` to snapshot notes and refresh the recovery bundle. Test `slop cellar init --from-bundle <bundle>` in a spare home with an empty folder and unused Git directory. Compare `slop cellar log` and restored files. Run `cargo test --locked -p slop-cellar` for disposable examples.

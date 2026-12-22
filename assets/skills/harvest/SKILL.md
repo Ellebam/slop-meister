@@ -42,7 +42,7 @@ Where acceptance also orders a release tag and non-production deploy, run those 
 
 ## 4. The ticket
 
-Retry a failed claims command unchanged and stop dependent steps while it fails. A tracker closes only after step 3 verified the merged state, or when there was nothing to merge, and never while the live check is `OWED`. Then use the Not finished column and name the command, the expected result and who runs it and closes the ticket. Harvest never closes, merges or edits a ticket or pull request in a repository we do not own.
+Retry a failed claims command unchanged and stop dependent steps while it fails. A tracker closes only after step 3 verified the merged state, or when there was nothing to merge, and never while the live check is `OWED`. Then use the Not finished column and name the command, the expected result and who runs it and closes the ticket. When the work of a managed GitHub issue is merged and only its live check is owed, add the label with `gh issue edit <number> --repo <owner/repo> --add-label blocked`, so the backlog does not offer it. Whoever records the passed check removes the label, then closes. Report a repository without this label. Harvest never closes, merges or edits a ticket or pull request in a repository we do not own.
 
 | Tracker | Finished | Not finished |
 |---|---|---|
