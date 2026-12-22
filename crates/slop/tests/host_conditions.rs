@@ -4,13 +4,14 @@ use serde_json::{Value, json};
 use session_common::{private_dir, release, write_file};
 use slop_core::api::{paths::Paths, release::Digest, state};
 use slop_spine::{lock::pin, profile::Resolved};
+use slop_testkit::api::{run_with_input, text_for};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{ErrorKind, Read, Write},
+    io::{ErrorKind, Read},
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 const SLOP: &str = env!("CARGO_BIN_EXE_slop");
@@ -175,24 +176,15 @@ impl HostWorld {
     }
 
     fn reply(&self, cwd: &Path, args: &[&str]) -> Value {
-        let mut child = Command::new(SLOP)
-            .env_clear()
-            .envs(&self.env)
-            .current_dir(cwd)
-            .arg("--json")
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"Mode: freeform\n\nCheck host condition.\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
+        let out = run_with_input(
+            Command::new(SLOP)
+                .env_clear()
+                .envs(&self.env)
+                .current_dir(cwd)
+                .arg("--json")
+                .args(args),
+            text_for(args, "Mode: freeform\n\nCheck host condition.\n"),
+        );
         let v: Value =
             serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{args:?}: {out:?}"));
         assert_eq!(v["ok"], out.status.success(), "{args:?}: {v}");

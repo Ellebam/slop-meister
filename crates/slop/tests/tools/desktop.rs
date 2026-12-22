@@ -60,8 +60,7 @@ fn world() -> (slop_testkit::api::Sandbox, PathBuf) {
     let sandbox = slop_testkit::api::Sandbox::new(Path::new(BINARY)).unwrap();
     let root = sandbox.home().canonicalize().unwrap();
     let docker = root.join("docker");
-    fs::write(&docker, DOCKER).unwrap();
-    fs::set_permissions(docker, fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(&docker, DOCKER, 0o700);
     (sandbox, root)
 }
 
@@ -257,8 +256,7 @@ fn keeper_moves_one_pixel_and_back_only_while_the_operator_has_control() {
         ),
     ] {
         let path = root.join("fakes").join(name);
-        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        slop_testkit::api::write_program(&path, format!("#!/bin/sh\n{script}\n"), 0o700);
     }
     let moves = || fs::read_to_string(root.join("moves")).unwrap_or_default();
     let wait = |ready: &dyn Fn() -> bool| {

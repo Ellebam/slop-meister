@@ -4,6 +4,9 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 fn put(file: &Path, text: &str, mode: u32) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
+    if mode & 0o111 != 0 {
+        return slop_testkit::api::write_program(file, text, mode);
+    }
     fs::write(file, text).unwrap();
     fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
 }
