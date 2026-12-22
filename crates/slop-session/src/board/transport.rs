@@ -1,6 +1,6 @@
 use super::{LOST, Result};
 use serde_json::{Value, json};
-use slop_core::api::{envelope::Operation, hosts};
+use slop_core::api::{envelope::Operation, hosts, paths};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::{
     fs::{MetadataExt, OpenOptionsExt},
@@ -30,45 +30,6 @@ pub(crate) fn directory() -> Result<PathBuf> {
         .join("slopmeister/board"))
 }
 
-// A user-private primary group can write the workspace under umask 002.
-fn private_group(gid: u32) -> Option<bool> {
-    use slop_core::api::process;
-    let lookup = |args: &[&str]| {
-        let out = process::run(
-            std::process::Command::new("/usr/bin/getent").args(args),
-            Duration::from_secs(2),
-            1024 * 1024,
-        )
-        .ok()?;
-        (out.code == 0)
-            .then(|| String::from_utf8(out.stdout).ok())
-            .flatten()
-    };
-    let uid = rustix::process::getuid().as_raw().to_string();
-    let group = gid.to_string();
-    let users = lookup(&["passwd"])?;
-    let mut matched = None;
-    for line in users.lines() {
-        let mut fields = line.split(':');
-        let name = fields.next()?;
-        let user = fields.nth(1)?;
-        if fields.next()? == group {
-            if user != uid {
-                return Some(false);
-            }
-            matched = Some(name);
-        }
-    }
-    let who = matched?;
-    let entries = lookup(&["group", &group])?;
-    let fields: Vec<_> = entries.trim_end().split(':').collect();
-    Some(
-        fields.len() == 4
-            && fields[2] == group
-            && fields[3].split(',').all(|n| n.is_empty() || n == who),
-    )
-}
-
 pub(crate) fn read(path: &Path, limit: u64, protected: bool) -> Result<Vec<u8>> {
     use rustix::fs::OFlags;
     let err = "unsafe or missing board file";
@@ -91,7 +52,7 @@ pub(crate) fn read(path: &Path, limit: u64, protected: bool) -> Result<Vec<u8>> 
                         if m.uid() == rustix::process::getuid().as_raw()
                             && m.gid() == rustix::process::getgid().as_raw() =>
                     {
-                        !*own_group.get_or_insert_with(|| private_group(m.gid()).unwrap_or(false))
+                        !*own_group.get_or_insert_with(|| paths::private_group(m.gid()))
                     }
                     _ => true,
                 }

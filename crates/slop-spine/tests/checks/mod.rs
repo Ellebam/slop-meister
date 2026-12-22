@@ -155,7 +155,8 @@ fn interrupted_and_foreign_session_state_fails_closed() {
     w.fails(PLAN, "digest changed");
     fs::write(&lock, bytes).unwrap();
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
-    w.fails(PLAN, "unsafe file");
+    w.fails(PLAN, "unsafe file mode 0644, run chmod 0600");
+    w.fails(PLAN, "spine.lock.toml");
 }
 
 #[test]
@@ -371,6 +372,106 @@ grep -qx SLOT=2 .slot.env
     w.git(&["commit", "-m", "Supply a conflicting slot file"]);
     w.slop(&["candidate", "freeze"]);
     w.fails(&gate, "cannot stage slot allocation");
+}
+
+#[test]
+fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
+    let w = World::new(
+        "mutation={setup=['sh','-c','. \"$HOME/setup\"'],command=['sh','-c','grep -qx SLOT=2 .slot.env && echo ran >> \"$HOME/ran\"'],timeout_s=10}\n[profile.default]\nstability='high'",
+    );
+    // The launcher hides the slot file in the workspace, but copies see only `.gitignore`.
+    fs::write(w.repo.join(".git/info/exclude"), ".slot.env\n").unwrap();
+    let slot = w.repo.join(".slot.env");
+    fs::write(&slot, "SLOT=2\n").unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o600)).unwrap();
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["allocation"] = json!(".slot.env");
+    state::save(&path, &launch).unwrap();
+    let (setup, ran) = (w.home.join("setup"), w.home.join("ran"));
+    let gate = ["spine", "gate"];
+    // The check sets its own index, so this monitor writes only while the check runs.
+    let monitor = r#"printf '#!/bin/sh\ntest -z "$GIT_INDEX_FILE" || echo SLOT=9 > .slot.env\nexit 1\n' > .git/monitor
+chmod +x .git/monitor
+git config core.fsmonitor "$PWD/.git/monitor""#;
+    let encoding = "*.env working-tree-encoding=UTF-16\n";
+    for (rules, attributes) in [
+        ("*.log\n", ""),
+        ("*.log\n", encoding),
+        ("*.log\n.slot.env\n", encoding),
+    ] {
+        fs::write(w.repo.join(".gitignore"), rules).unwrap();
+        fs::write(w.repo.join(".gitattributes"), attributes).unwrap();
+        w.git(&["add", ".gitignore", ".gitattributes"]);
+        w.git(&["commit", "-m", "Set file rules"]);
+        w.slop(&["candidate", "freeze"]);
+        for prepare in ["echo built > setup.log", monitor] {
+            fs::write(&setup, prepare).unwrap();
+            assert_eq!(w.slop(&gate)["code"], 0, "{rules}{attributes}{prepare}");
+            fs::remove_file(&ran).unwrap();
+        }
+        for (change, why) in [
+            ("echo SLOT=9 > .slot.env", "changed the slot allocation"),
+            ("echo two > change", "changed the frozen tree"),
+            ("echo new > injected", "changed the frozen tree"),
+            ("echo new > '.slot.en[v]'", "changed the frozen tree"),
+        ] {
+            fs::write(&setup, change).unwrap();
+            w.fails(&gate, why);
+            assert!(!ran.exists(), "{rules}{change}");
+        }
+    }
+    script(
+        &w.home.join("bin/git"),
+        r#"case " $* " in *" ls-files --others "*) exit 128 ;; esac
+exec /usr/bin/git "$@""#,
+    );
+    fs::write(&setup, "").unwrap();
+    w.fails(&gate, "git failed (128)");
+    assert!(!ran.exists());
+}
+
+#[test]
+fn damage_in_a_frozen_copy_leaves_the_source_unchanged() {
+    fn objects(dir: &Path, found: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                objects(&path, found);
+            } else {
+                found.insert(path.clone(), fs::read(path).unwrap());
+            }
+        }
+    }
+    let w = World::new(
+        r#"mutation={command=['sh','-ec','test "$(git log --format=%s origin/main..HEAD)" = "Make change"; test "$(cat extra)" = new; chmod -R u+w .git; find .git/objects -type f -exec sh -c "echo damaged > \"\$1\"" sh {} ";"; rm -r .git/objects; echo ran >> "$HOME/damaged"'],timeout_s=10}
+[profile.default]
+stability='high'
+"#,
+    );
+    fs::write(w.repo.join("extra"), "new\n").unwrap();
+    let shallow = w.repo.join(".git/shallow");
+    for source in ["full", "shallow"] {
+        if source == "shallow" {
+            fs::write(&shallow, w.git(&["rev-parse", "HEAD"]) + "\n").unwrap();
+        }
+        w.slop(&["candidate", "freeze"]);
+        let (mut before, mut after) = Default::default();
+        objects(&w.repo.join(".git/objects"), &mut before);
+        assert_eq!(w.slop(&["spine", "gate"])["code"], 0, "{source}");
+        objects(&w.repo.join(".git/objects"), &mut after);
+        assert!(before == after, "the gate changed a {source} source");
+    }
+    // A partial clone lacks history, so no copy may reach the gate.
+    fs::remove_file(shallow).unwrap();
+    let marker = w.repo.join(".git/objects/pack/pack-partial.promisor");
+    fs::write(marker, "").unwrap();
+    let tree = w.git(&["rev-parse", "main^{tree}"]);
+    let object = format!(".git/objects/{}/{}", &tree[..2], &tree[2..]);
+    fs::remove_file(w.repo.join(object)).unwrap();
+    w.fails(&["spine", "gate"], "gate checkout");
+    let ran = fs::read_to_string(w.home.join("damaged")).unwrap();
+    assert_eq!(ran, "ran\nran\n");
 }
 
 #[test]

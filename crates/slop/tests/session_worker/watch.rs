@@ -57,6 +57,16 @@ impl<'a> Timer<'a> {
             );
         }
         release(home, &fs::read(binary).unwrap(), true);
+        // macOS checks new program files one at a time on first start. Start the copies in turn, so that no test waits behind several.
+        static FIRST_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let turn = FIRST_START.lock().unwrap_or_else(|e| e.into_inner());
+        let installed = home.join(".local/share/slop/current/slop");
+        let first = world
+            .command(installed.to_str().unwrap())
+            .arg("--version")
+            .status();
+        drop(turn);
+        assert!(first.unwrap().success());
         let agent = json!({"agentType":"codex","orcaSessionId":SESSION,"hasLivePty":true,"state":"working","agentWait":null});
         let record = json!({"truncated":false,"worktrees":[{"path":work,"agents":[agent]}]});
         Self {

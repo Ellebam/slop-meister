@@ -26,46 +26,6 @@ pub(crate) fn uuid() -> String {
     )
 }
 
-// Linux can create a group-writable store under umask 002. Require the
-// login's primary group with no other primary or supplementary members.
-fn private_group(gid: u32) -> Option<bool> {
-    if !cfg!(target_os = "linux") || gid != rustix::process::getgid().as_raw() {
-        return Some(false);
-    }
-    let lookup = |args: &[&str]| {
-        let out = slop_core::api::process::run(
-            std::process::Command::new("/usr/bin/getent").args(args),
-            Duration::from_secs(2),
-            1024 * 1024,
-        )
-        .ok()?;
-        (out.code == 0)
-            .then(|| String::from_utf8(out.stdout).ok())
-            .flatten()
-    };
-    let gid = gid.to_string();
-    let uid = rustix::process::getuid().as_raw().to_string();
-    let users = lookup(&["passwd"])?;
-    let mut owner = None;
-    for row in users.lines() {
-        let mut fields = row.split(':');
-        let name = fields.next()?;
-        let user = fields.nth(1)?;
-        if fields.next()? == gid {
-            if user != uid {
-                return Some(false);
-            }
-            owner = Some(name);
-        }
-    }
-    let owner = owner?;
-    let group = lookup(&["group", &gid])?;
-    let fields = group.trim_end().split(':').collect::<Vec<_>>();
-    Some(
-        matches!(fields.as_slice(), [_, _, id, members] if *id == gid && members.split(',').all(|n| n.is_empty() || n == owner)),
-    )
-}
-
 pub(super) fn root(home: &Path, tool: &str, policy: &super::Policy) -> Result<PathBuf, String> {
     if !matches!(tool, "codex" | "claude") {
         return Ok(home.to_owned());
@@ -114,7 +74,7 @@ pub(super) fn store_root(home: &Path, root: PathBuf) -> Result<PathBuf, String> 
         || meta.mode() & 0o002 != 0
         || meta.mode() & 0o020 != 0
             && ((path != root && path != home.join(".claude/projects"))
-                || private_group(meta.gid()) != Some(true))
+                || !slop_core::api::paths::private_group(meta.gid()))
     {
         return Err(error.into());
     }

@@ -235,10 +235,12 @@ fn private_state_pins_a_digest_and_rejects_bad_or_redirected_state() {
     );
     assert_eq!(state::load::<Digest>(&file).unwrap(), digest);
     fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(
-        state::load::<Digest>(&file).unwrap_err().kind(),
-        ErrorKind::PermissionDenied
-    );
+    let err = state::load::<Digest>(&file).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    let text = format!("unsafe file mode 0644, run chmod 0600: {file:?}");
+    assert_eq!(err.to_string(), text);
+    let err = state::load::<Digest>(dir.path()).unwrap_err().to_string();
+    assert!(err.starts_with("unsafe file type"), "{err}");
     fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
     fs::write(&file, r#""../../current""#).unwrap();
     assert_eq!(
@@ -251,7 +253,11 @@ fn private_state_pins_a_digest_and_rejects_bad_or_redirected_state() {
     assert!(state::save(&link, &digest).is_err());
     let dangling = dir.path().join("dangling");
     symlink(dir.path().join("absent"), &dangling).unwrap();
+    let files = || fs::read_dir(dir.path()).unwrap().count();
+    let before = files();
     assert!(state::save(&dangling, &digest).is_err());
+    assert!(dangling.is_symlink() && !dangling.exists());
+    assert_eq!(files(), before);
     let oversized = dir.path().join("oversized.json");
     private_file(&oversized, vec![b'x'; 1024 * 1024 + 1]);
     assert_eq!(

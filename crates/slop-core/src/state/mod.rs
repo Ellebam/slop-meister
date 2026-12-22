@@ -23,20 +23,12 @@ pub fn save(path: &Path, state: &impl Serialize) -> io::Result<()> {
         .open(path)
     {
         Ok(file) => {
-            paths::check_file(&file, 0o077)?;
+            paths::check_file(&file, path, 0o077)?;
             if file.metadata()?.len() > LIMIT {
                 return Err(ErrorKind::FileTooLarge.into());
             }
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            // Reject dangling symlinks rather than replacing them silently.
-            if path.symlink_metadata().is_ok() {
-                return Err(io::Error::new(
-                    ErrorKind::PermissionDenied,
-                    "unsafe file owner, type or mode",
-                ));
-            }
-        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
     let bytes = serde_json::to_vec(state)

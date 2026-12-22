@@ -1479,6 +1479,32 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
 }
 
 #[test]
+fn notes_lines_are_read_anywhere_up_to_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("demo");
+    std::fs::create_dir(&ws).unwrap();
+    let lines = "- Waiting on: review\nContext recovery owner: bot:Demo\n";
+    let limit = 1 << 20;
+    for (size, found) in [(1, true), (limit - lines.len(), true), (limit, false)] {
+        let text = "x".repeat(size - 1) + "\n" + lines;
+        std::fs::write(ws.join("demo-NOTES.md"), text).unwrap();
+        let head = activity::head(&ws).unwrap();
+        assert_eq!(
+            activity::owner(&head),
+            found.then_some("bot:Demo"),
+            "{size}"
+        );
+        assert_eq!(!activity::values(&head, "Waiting on:").is_empty(), found);
+    }
+    // A line that would make a remote host's reply too large is no owner.
+    for (kind, max) in [("host:", 64), ("run:run_", 128)] {
+        let line = |n: usize| format!("Context recovery owner: {kind}{}", "a".repeat(n));
+        assert!(activity::owner(&line(max)).is_some(), "{kind}");
+        assert_eq!(activity::owner(&line(max + 1)), None, "{kind}");
+    }
+}
+
+#[test]
 fn orphan_row_keeps_launch_tool_and_inventory_transport_error_names_source() {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(mode) = std::env::var("TEST_ORPHAN_TOOL_CHILD") {

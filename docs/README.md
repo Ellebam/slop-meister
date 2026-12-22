@@ -18,7 +18,7 @@ New to Slopmeister? Start with the [Getting started guide](../README.md#get-star
 | [Overview & quick start](../README.md) | What Slopmeister is, how bots and workers fit together, and how to onboard a machine. |
 | [One session, start to finish](session-walkthrough.md) | Watch a search-box task move through planning, independent review, local QA, and harvest. |
 | [Orca & bots](orca.md) | Set up Orca, define manager bots in `assets/home/orca/bots/`, pair your phone, and use Agent Dashboard. |
-| [Antigravity CLI (`agy`)](agy.md) | Add Google Gemini workers, read-only reviewers, and council grades alongside Claude Code and Codex. |
+| [Antigravity CLI (`agy`)](agy.md) | Add Google Gemini workers, reviewers, and council grades alongside Claude Code and Codex. |
 | [Skills index](skills.md) | Every shared procedure (`sow`, `implement`, `local-qa`, `deliver`, `harvest`, `council`, and more) in one table. |
 
 ## Get something done

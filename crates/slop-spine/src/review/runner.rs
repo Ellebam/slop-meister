@@ -1,4 +1,4 @@
-use crate::{optional, profile::Choice};
+use crate::profile::Choice;
 use regex::Regex;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use serde::Deserialize;
@@ -387,7 +387,10 @@ pub fn execute(
                 &std::env::var_os("HOME").ok_or_else(|| RunFailure::pre_spawn("missing HOME"))?,
             )
             .join(".gemini/antigravity-cli/settings.json");
-            if let Some(text) = optional(&path).map_err(RunFailure::pre_spawn)? {
+            let absent = |e: std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+            if !path.symlink_metadata().is_err_and(absent) {
+                let text = crate::read_mode(&path, slop_core::api::paths::OWN_GROUP)
+                    .map_err(RunFailure::pre_spawn)?;
                 let settings: serde_json::Map<String, serde_json::Value> =
                     serde_json::from_str(&text)
                         .map_err(|_| RunFailure::pre_spawn("invalid agy settings"))?;
