@@ -372,6 +372,41 @@ grep -qx SLOT=2 .slot.env
 }
 
 #[test]
+fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
+    let w = World::new(
+        "mutation={setup=['sh','-c','. \"$HOME/setup\"'],command=['sh','-c','echo ran >> \"$HOME/ran\"'],timeout_s=10}\n[profile.default]\nstability='high'",
+    );
+    // The launcher hides the slot file in the workspace, but copies see only `.gitignore`.
+    fs::write(w.repo.join(".git/info/exclude"), ".slot.env\n").unwrap();
+    let slot = w.repo.join(".slot.env");
+    fs::write(&slot, "SLOT=2\n").unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o600)).unwrap();
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["allocation"] = json!(".slot.env");
+    state::save(&path, &launch).unwrap();
+    let (setup, ran) = (w.home.join("setup"), w.home.join("ran"));
+    let gate = ["spine", "gate"];
+    for rules in ["*.log\n", "*.log\n.slot.env\n"] {
+        fs::write(w.repo.join(".gitignore"), rules).unwrap();
+        w.git(&["commit", "-am", "Set ignore rules"]);
+        w.slop(&["candidate", "freeze"]);
+        fs::write(&setup, "echo built > setup.log").unwrap();
+        assert_eq!(w.slop(&gate)["code"], 0, "{rules}");
+        fs::remove_file(&ran).unwrap();
+        for (change, why) in [
+            ("echo SLOT=9 > .slot.env", "changed the slot allocation"),
+            ("echo two > change", "changed the frozen tree"),
+            ("echo new > injected", "changed the frozen tree"),
+        ] {
+            fs::write(&setup, change).unwrap();
+            w.fails(&gate, why);
+            assert!(!ran.exists(), "{rules}{change}");
+        }
+    }
+}
+
+#[test]
 fn damage_in_a_frozen_copy_leaves_the_source_unchanged() {
     fn objects(dir: &Path, found: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {

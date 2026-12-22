@@ -169,7 +169,8 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
         if crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)? {
             return Err("gate setup changed the slot allocation".into());
         }
-        git(&["add", "-A", "--", ".", ":(exclude,top,literal).slot.env"])?;
+        // Git refuses an exact exclusion of an ignored path, so match the name with a glob.
+        git(&["add", "-A", "--", ".", ":(exclude,top,glob).slot.en[v]"])?;
     } else {
         git(&["add", "-A", "--", "."])?;
     }
