@@ -205,3 +205,76 @@ fn doctor_names_missing_gate_tools_and_detects_bsd_tar() {
         "{report}"
     );
 }
+
+#[test]
+fn doctor_checks_the_history_copy_that_the_job_writes() {
+    let t = minimal();
+    put(
+        t.home.join(".gitconfig"),
+        "[user]\n name = Tester\n email = test@example.test\n",
+    );
+    let configure = |extra: &str| {
+        let config = t.home.join(".config/slop/config.toml");
+        let paths = "[paths]\ncellar='~/vault'\ncellar_git='~/.vault-git/obsidian.git'\n";
+        put(&config, format!("{paths}{extra}"));
+        mode(config, 0o600);
+    };
+    let history = || {
+        let report = t.ok(&["doctor"]);
+        let rows = report.lines().filter(|row| row.contains("-history: "));
+        rows.collect::<Vec<_>>().join("\n")
+    };
+    let sweep = ["cellar", "sweep"];
+    let unset = "cellar-history: problem, no copy outside this disk, set paths.bundle";
+    configure("");
+    t.ok(&["cellar", "init"]);
+    t.ok(&sweep);
+    assert_eq!(history(), unset);
+
+    configure("bundle='~/synced/one.bundle'\n");
+    put(t.home.join("vault/new.md"), "newest");
+    t.ok(&sweep);
+    assert_eq!(history(), "cellar-history: ok");
+    let copy = t.home.join("synced/one.bundle");
+    let clone = t.root.join("clone");
+    let clone = clone.to_str().unwrap();
+    t.git(&["clone", "-q", copy.to_str().unwrap(), clone]);
+    assert_eq!(text(t.root.join("clone/new.md")), "newest");
+    let dir = t.home.join(".vault-git/obsidian.git");
+    assert_eq!(
+        t.git(&["-C", clone, "rev-parse", "HEAD"]),
+        t.git(&["--git-dir", dir.to_str().unwrap(), "rev-parse", "HEAD"])
+    );
+
+    // An unrelated history in the target must survive the job.
+    t.git(&["-C", clone, "switch", "-q", "--orphan", "other"]);
+    t.git(&["-C", clone, "commit", "-q", "--allow-empty", "-m", "Other"]);
+    fs::remove_file(&copy).unwrap();
+    t.git(&[
+        "-C",
+        clone,
+        "bundle",
+        "create",
+        "-q",
+        copy.to_str().unwrap(),
+        "other",
+    ]);
+    let foreign = fs::read(&copy).unwrap();
+    fs::File::open(&copy)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    t.check(&sweep, "older history kept");
+    assert_eq!(fs::read(&copy).unwrap(), foreign);
+    assert_eq!(
+        history(),
+        "cellar-history: problem, missing or stale cellar bundle"
+    );
+
+    // Only macOS places the copy in the synced folder by itself in Drive mode.
+    configure("documents='~/documents'\n[cellar]\nsync='drive'\nalias='sample'\n");
+    fs::create_dir(t.home.join("documents")).unwrap();
+    t.ok(&sweep);
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(history(), if mac { "cellar-history: ok" } else { unset });
+}
