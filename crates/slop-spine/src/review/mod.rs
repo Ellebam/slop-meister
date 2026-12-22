@@ -19,7 +19,7 @@ mod evidence;
 pub(crate) mod members;
 pub(crate) mod models;
 pub(crate) mod runner;
-use crate::{Result, arg, candidate, digest, lock::Session, read};
+use crate::{Result, arg, candidate, digest, lock::Session, read_text};
 use members::Group;
 pub use runner::redact;
 use serde_json::json;
@@ -97,7 +97,7 @@ fn plan_section(text: &str) -> Result<Option<String>> {
     Ok(Some(body.into()))
 }
 fn plan(s: &Session) -> Result<String> {
-    let text = read(&s.repo().join(format!("{}-NOTES.md", s.launch.task)), false)?;
+    let text = read_text(&s.repo().join(format!("{}-NOTES.md", s.launch.task)))?;
     plan_section(&text)?.ok_or_else(|| "missing plan".into())
 }
 // Only the last live check line counts. Every other text, and a missing plan, leaves the change
@@ -115,7 +115,7 @@ fn directory_plan(s: &Session) -> Result<Option<String>> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         _ => {
-            let text = read(&path, false)?;
+            let text = read_text(&path)?;
             plan_section(&text)
         }
     }
@@ -248,7 +248,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     }
     let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
     let base_prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
-        (Some(path), None) => read(Path::new(path), false)?,
+        (Some(path), None) => read_text(Path::new(path))?,
         (None, Some(text)) => text.to_string(),
         _ => return Err("supply one review prompt".into()),
     };
@@ -294,7 +294,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             let intro = if visible { FREE_TEST } else { EXEMPT };
             prompt = format!("{intro}\n{base_prompt}");
             if let Some(path) = arg(args, "guide") {
-                let guide = read(Path::new(path), false)?;
+                let guide = read_text(Path::new(path))?;
                 for line in guide.lines() {
                     if let Some(heading) = line.trim().strip_prefix("### Scenario ") {
                         let (id, _) = heading.split_once(':').ok_or("missing scenario title")?;

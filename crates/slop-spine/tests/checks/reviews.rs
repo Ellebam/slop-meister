@@ -701,7 +701,7 @@ fn directory_session_runs_explain_plan_and_end_review() {
     assert_eq!(end_claude["result"]["reviewer_passed"], true);
     assert!(end_claude["result"].get("head").is_none());
 
-    // A ## Plan section in directory notes is included as the plan subject, and unsafe notes mode is still refused.
+    // A ## Plan section in directory notes is included as the plan subject, and notes that others can write are repaired.
     fs::write(&notes, "# Demo\n\n## Plan\nDirectory plan body.\n").unwrap();
     let (code, plan_with_section) = run(&[
         "review",
@@ -717,7 +717,7 @@ fn directory_session_runs_explain_plan_and_end_review() {
         plan["result"]["subject"]
     );
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o664)).unwrap();
-    let (code, unsafe_notes) = run(&[
+    let (code, repaired) = run(&[
         "review",
         "run",
         "--mode",
@@ -725,14 +725,9 @@ fn directory_session_runs_explain_plan_and_end_review() {
         "--prompt-file",
         prompt.to_str().unwrap(),
     ]);
-    assert_eq!(code, Some(1), "{unsafe_notes}");
-    assert!(
-        unsafe_notes["error"]
-            .as_str()
-            .unwrap()
-            .contains("unsafe file mode 0664, run chmod 0644"),
-        "{unsafe_notes}"
-    );
+    assert_eq!(code, Some(0), "{repaired}");
+    let mode = fs::metadata(&notes).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o644);
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
 
     // Git-dependent commands still refuse cleanly in a directory session.
