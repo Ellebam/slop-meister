@@ -259,10 +259,13 @@ jobs:
         run: *setup
 
   # Normal builds run the workspace suite on Linux and macOS. Hotfixes finish Linux in followup.
+  # When GitHub drops the mac job, the commit status mac-local of a local run replaces it, never for tags.
   tests:
     needs: [build, followup, mac]
     if: always()
     runs-on: ubuntu-24.04
+    permissions:
+      statuses: read
     steps:
       - env:
           BUILD: ${{ needs.build.result }}
@@ -270,6 +273,9 @@ jobs:
           FOLLOWUP: ${{ needs.followup.result }}
           MAC: ${{ needs.mac.result }}
           MAC_REQUIRED: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          MAC_LOCAL: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           test "$BUILD" = success
           if [[ "$HOTFIX" == success ]]; then
@@ -277,7 +283,11 @@ jobs:
           else
             test "$HOTFIX" = skipped
           fi
-          if [[ "$MAC_REQUIRED" == true ]]; then
+          if [[ "$MAC_REQUIRED" == true && "$MAC_LOCAL" == true && "$MAC" == cancelled ]]; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \
+              --jq '.statuses[] | select(.context == "mac-local") | .state')
+            test "$state" = success
+          elif [[ "$MAC_REQUIRED" == true ]]; then
             test "$MAC" = success
           else
             test "$MAC" = skipped
