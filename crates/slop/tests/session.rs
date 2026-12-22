@@ -303,6 +303,7 @@ fn merge_step_guards() {
     let red_gate = include_str!("../../../assets/skills/merge/red-gate.md");
     let plot = include_str!("../../../assets/plots/slopmeister/project.md");
     assert!(plot.contains("`merge_method=squash`"));
+    assert!(plot.contains("`merge_dropped=mac:tests`"));
     assert!(!plot.contains("merge-tree-proof"));
     for (name, doc) in [
         ("SKILL.md", skill),
@@ -453,6 +454,7 @@ reset_defaults() {
     merge_proof=ci
     merge_method=squash
     merge_body_file=
+    merge_dropped=
     state=OPEN
     base=main
     head=$merge_head
@@ -533,6 +535,45 @@ mergeable=UNKNOWN
 merge_state=UNKNOWN
 recover_on_second=1
 expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 1
+
+# A job that GitHub dropped, replaced by the commit status of a local run
+check() { printf '{"__typename":"CheckRun","name":"%s","status":"COMPLETED","conclusion":"%s"}' "$1" "$2"; }
+local_run() { printf '{"__typename":"StatusContext","context":"%s","state":"%s"}' "$1" "$2"; }
+dropped() {
+    reset_defaults
+    merge_dropped=mac:tests
+    merge_state=UNSTABLE
+    rollup="[$(check tests SUCCESS),$(check attest SKIPPED),$1]"
+}
+dropped "$(check mac CANCELLED),$(local_run mac-local SUCCESS)"
+expect_pass "pr|merge|42|--repo|github.com/sample/repo|--squash|--match-head-commit|$merge_head" 0
+merge_state=BLOCKED
+expect_fail 'PR is not MERGEABLE or merge state is not ready' 0
+merge_state=UNSTABLE; cross=true
+expect_fail 'PR state, base, head or repository identity changed' 0
+cross=false
+for names in '' mac mac: :tests build:tests; do
+    merge_dropped=$names
+    expect_fail 'PR has failing, pending or unknown checks' 0
+done
+merge_dropped='mac:tests" or true or "'
+expect_fail 'invalid merge_dropped' 0
+for refused in \
+    "$(check mac CANCELLED)" \
+    "$(check mac CANCELLED),$(local_run mac-local PENDING)" \
+    "$(check mac CANCELLED),$(local_run other SUCCESS)" \
+    "$(check mac CANCELLED),$(check mac-local SUCCESS)" \
+    "$(check mac FAILURE),$(local_run mac-local SUCCESS)" \
+    "$(check mac CANCELLED),$(check mac FAILURE),$(local_run mac-local SUCCESS)" \
+    "$(check mac CANCELLED),$(check build CANCELLED),$(local_run mac-local SUCCESS)" \
+    "$(check build CANCELLED),$(local_run mac-local SUCCESS)"
+do
+    dropped "$refused"
+    expect_fail 'PR has failing, pending or unknown checks' 0
+done
+dropped "$(check mac CANCELLED),$(local_run mac-local SUCCESS)"
+rollup="[$(check tests SKIPPED),$(check mac CANCELLED),$(local_run mac-local SUCCESS)]"
+expect_fail 'PR has failing, pending or unknown checks' 0
 
 # Identity, state, mergeability and check refusals
 reset_defaults; head=ffffffffffffffffffffffffffffffffffffffff
