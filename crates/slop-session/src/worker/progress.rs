@@ -92,7 +92,7 @@ pub(super) struct Progress {
     offered: Option<(String, u64)>,
     limited: bool,
     uncounted: i64,
-    // Older releases kept their board receipt here. The slot keeps its place for rollback.
+    // Older releases keep their board receipt here. It ends with its stall, so a rollback cannot reuse it.
     board: Option<Value>,
     ci: CiState,
     cmd_pause: u64,
@@ -118,6 +118,7 @@ impl Progress {
     pub fn clear_stall(&mut self, t: u64) {
         self.notices = 0;
         self.last_notice = 0;
+        self.board = None;
         self.cmd_pause = 0;
         self.cmd_cpu = None;
         self.restart = self.restart.max(t);
@@ -422,6 +423,7 @@ impl Progress {
         if quiet > self.quiet {
             self.quiet = quiet;
             self.notices = 0;
+            self.board = None;
             self.cmd_pause = 0;
             self.cmd_cpu = None;
         }

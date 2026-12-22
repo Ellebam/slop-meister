@@ -9,7 +9,7 @@ const PROMPT: &str = "Check .slopmeister-tmp/worker-watch/due.json in your folde
 
 // The wake shows at once whether a stalled worker only waits, for example with `sleep`.
 // A process can choose its own name, so it stays one quoted word.
-fn stalled(due: &[Value]) -> String {
+pub(super) fn stalled(due: &[Value]) -> String {
     let plain = |s: &str| {
         s.chars()
             .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
@@ -171,20 +171,12 @@ pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String
         });
         workers.push(item.clone());
     }
-    let mut named = due.to_vec();
-    let mut replaced = None;
     if let Some(id) = previous["reminder"].as_str()
         && pending(id)?
     {
-        if due.iter().any(|v| class(v) == 0) {
-            // The pending text cannot name the new stall, so a new reminder names them all.
-            named = previous["workers"].as_array().cloned().unwrap_or_default();
-            replaced = Some(id.to_owned());
-        } else {
-            save(&path, &previous)?;
-            if pending(id)? {
-                return Ok(());
-            }
+        save(&path, &previous)?;
+        if pending(id)? {
+            return Ok(());
         }
     }
     let time = time::OffsetDateTime::now_utc() + time::Duration::minutes(1);
@@ -210,7 +202,7 @@ pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String
         "--by",
         &at,
         "--prompt",
-        &format!("{PROMPT}{}", stalled(&named)),
+        &format!("{PROMPT}{}", stalled(due)),
     ])?;
     let id = reply["automation"]["id"]
         .as_str()
@@ -220,10 +212,6 @@ pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String
     if let Err(e) = save(&path, &previous) {
         remove(id)?;
         return Err(e);
-    }
-    if let Some(old) = replaced {
-        // An old reminder that stays only wakes the manager once more.
-        let _ = remove(&old);
     }
     Ok(())
 }

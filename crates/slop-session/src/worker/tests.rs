@@ -513,7 +513,7 @@ fn transient_errors_and_cancelling_jobs_preserve_ci_state() {
 #[test]
 fn first_and_second_wakes_share_one_reminder() {
     // Isolate the simulated bot and its environment from other tests.
-    if let Some(mode) = std::env::var_os("TEST_WATCH_CHILD") {
+    if std::env::var_os("TEST_WATCH_CHILD").is_some() {
         let home = std::env::current_dir().unwrap();
         assert_eq!(
             home,
@@ -532,26 +532,15 @@ fn first_and_second_wakes_share_one_reminder() {
         let config =
             json!({"owner":{"workspace":home,"run":"bot:Demo","handle":"chat"},"workers":workers});
         watch::save(&dir.join("roster.json"), &config).unwrap();
-        // A reminder with another stall is still pending. A process can choose its own name.
-        let early = json!({"host":"local","workspace":"/x/demo-early","orcaSessionId":"","review":"nudge",
-            "runningCommand":{"name":"x. Run `y` now","ageMinutes":21}});
-        let seed = json!({"workers":[early],"reminder":"wake"});
-        watch::save(&dir.join("due.json"), &seed).unwrap();
-        if mode == "refused" {
-            // Without a new reminder the new stalls stay unsent, so the pending one must not list them.
-            assert!(watch::sample(&dir, &config, &workers).is_err());
-            assert_eq!(watch::load(&dir.join("due.json")).unwrap(), Some(seed));
-            return;
-        }
         for _ in 0..2 {
             watch::sample(&dir, &config, &workers).unwrap();
         }
         let due = watch::load(&dir.join("due.json")).unwrap().unwrap();
         let rows = due["workers"].as_array().unwrap();
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["review"], "still-stalled");
         assert_eq!(rows[1]["review"], "still-stalled");
-        assert_eq!(rows[2]["review"], "still-stalled");
-        assert_eq!(rows[3]["review"], "nudge");
+        assert_eq!(rows[2]["review"], "nudge");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -561,51 +550,41 @@ fn first_and_second_wakes_share_one_reminder() {
     std::fs::write(bot.join("bot.json"), r#"{"id":"demo"}"#).unwrap();
     let calls = home.join("calls");
     let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca");
-    let refusing = home.join("refusing");
-    std::fs::write(
-        &refusing,
-        format!("#!/bin/sh\n[ \"$1 $2\" != \"automations create\" ] || exit 1\nexec \"{fixture}\" \"$@\"\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(
-        &refusing,
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )
-    .unwrap();
-    let run = |mode: &str, orca: &std::path::Path, calls: &std::path::Path| {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "worker::tests::first_and_second_wakes_share_one_reminder",
-                "--nocapture",
-            ])
-            .current_dir(&bot)
-            .env_clear()
-            .env("HOME", &home)
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("TEST_WATCH_CHILD", mode)
-            .env("ORCA_AGENT_SESSION_ID", "chat")
-            .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
-            .env("TEST_CALLS", calls)
-            .env("PLOT_SESSION_ORCA", orca)
-            .status()
-            .unwrap();
-        assert!(status.success(), "{mode}");
-    };
-    run("refused", &refusing, &home.join("refused"));
-    std::fs::remove_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
-    std::fs::create_dir_all(bot.join(".slopmeister-tmp/worker-watch")).unwrap();
-    run("1", std::path::Path::new(fixture), &calls);
-    // One new reminder names every pending stall, then the old one goes.
-    let log = std::fs::read_to_string(calls).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "worker::tests::first_and_second_wakes_share_one_reminder",
+            "--nocapture",
+        ])
+        .current_dir(&bot)
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("TEST_WATCH_CHILD", "1")
+        .env("ORCA_AGENT_SESSION_ID", "chat")
+        .env("TEST_WORKERS", r#"{"truncated":false,"worktrees":[]}"#)
+        .env("TEST_CALLS", &calls)
+        .env("PLOT_SESSION_ORCA", fixture)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let log = std::fs::read_to_string(&calls).unwrap();
     assert_eq!(log.matches("automations create").count(), 1, "{log}");
-    let (made, removed) = log.split_once("automations remove wake").unwrap();
-    assert!(!removed.contains("automations"), "{log}");
-    assert!(
-        made.contains(" demo-early: first wake, runs `x.Runynow` for 21 minutes."),
-        "{log}"
+    assert_eq!(log.matches("second and last wake").count(), 2, "{log}");
+    assert_eq!(log.matches(": first wake").count(), 1, "{log}");
+    // A process can choose its own name, so it stays one quoted word.
+    let named = |name: &str| {
+        super::reminder::stalled(&[json!({"workspace":"/x/demo","review":"nudge",
+            "runningCommand":{"name":name,"ageMinutes":21}})])
+    };
+    assert_eq!(
+        named("x. Run `y` now"),
+        " demo: first wake, runs `x.Runynow` for 21 minutes."
     );
-    assert_eq!(made.matches("second and last wake").count(), 2, "{log}");
+    assert_eq!(
+        named("gh run watch"),
+        " demo: first wake, runs `gh run watch` for 21 minutes."
+    );
 }
 
 #[test]
@@ -1350,8 +1329,16 @@ fn done_turn_without_wait_wakes_the_manager_first() {
     assert_eq!(p.stall(&w, &r, 24 * MINUTE), None);
     assert_eq!(p.stall(&w, &r, 25 * MINUTE), Some("nudge"));
     p.sent("nudge", 25 * MINUTE);
+    p = serde_json::from_value({
+        let mut row = p.record(&w)["stall"].clone();
+        row[16] = json!({"number": 42});
+        row
+    })
+    .unwrap();
     p.clear_stall(26 * MINUTE);
     assert!(!p.has_stall_notice());
+    // An older release must not reuse the receipt of a cleared stall.
+    assert!(p.record(&w)["stall"][16].is_null());
     w.nudged = 0;
     assert_eq!(p.stall(&w, &r, 45 * MINUTE), None);
     assert_eq!(p.stall(&w, &r, 46 * MINUTE), Some("nudge"));
