@@ -63,7 +63,7 @@ pub(super) fn redact(text: &str) -> String {
     static CONTROLS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]").unwrap());
     const LABEL: &str = r"(?:password|passwd|passphrase|secret|credentials?|api[\s_-]?key|(?:access|auth|signing|private|secret)[\s_-]*key|token)";
-    const QUOTED: &str = r#"\\*(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*\S*)"#;
+    const QUOTED: &str = r#"\\*(?:"{3}(?s:.*?)"{3}|(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*)[^\s,;)}\]]*)"#;
     // A value can hold further labels, as in credentials: {"password": "x"}.
     const NESTED: &str = r#"(?:[^\s"'`]*(?:LABEL|\w|["'`][\w -]+\\*["'`])\s*[:=]\s*)*"#;
     // A digit, a sign or mixed letters make a word a value. "token budget" is normal text.
@@ -84,13 +84,13 @@ pub(super) fn redact(text: &str) -> String {
             // An empty Bearer line must not keep its line end, the next header would lose its label.
             r"(?i)(\bbearer)\s+NESTED(?:QUOTED|\S+)",
             r"(?im)((?:^[ \t]*(?:authorization|x-api-key|x-auth-token)|\bcookie|passphrase)\s*[:=]\s*)[^\n]*",
-            // The values are a quoted text, a YAML block, a typed literal, a login scheme or one word.
+            // The values are a quoted text, a YAML block, a login scheme, a typed literal or one word.
             concat!(
                 r"(?i)([\w-]*(?:LABEL|authorization|cookie|(?-i:_(?:KEY|PASS|PWD|PAT|AUTH)))\b",
                 r#"[\\"'`*]*\s*(?:=>|!?[:=]+)[\s*]*|--[\w-]*(?:LABEL|user|auth|key)(?:=|\s+))"#,
-                r#"NESTED(?:QUOTED|[|>][+-]?[ \t]*(?:\n[ \t]+[^\n]*)+|[&\w][^\n"=]{0,40}=\s*QUOTED|"#,
-                r#"(?:basic|digest|negotiate|token|aws4\S*)\s[^\n]*|bearer\s+\S+|"#,
-                r"[\w-]+\s+NESTED(?:QUOTED|WORD)|\S+)"
+                r#"NESTED(?:QUOTED|[|>][+-]?[ \t]*(?:\n[ \t]+[^\n]*)+|"#,
+                r"(?:basic|digest|negotiate|oauth|token|aws4\S*)\s[^\n]*|bearer\s+\S+|",
+                r#"[&\w][^\n"=]{0,40}=\s*QUOTED|[\w-]+\s+NESTED(?:QUOTED|WORD)|\S+)"#
             ),
             r"(?i)\b(LABEL\s+(?:(?:is|was):?\s+)?)WORD",
             concat!(
@@ -678,6 +678,11 @@ const FAKE: &[&str] = &[
     "secret: a token='QQ QQ'",
     "password: ``QQ QQ``",
     "Authorization: Bearer\nCookie: a=QQ; session=QQ",
+    "Bearer \"x\"QQ",
+    "password=a=\"x\"QQ",
+    "password='x'\"QQ\"",
+    "password = \"\"\"QQ QQ\"\"\"",
+    "curl -H 'Authorization: OAuth a=\"x1\", oauth_signature=\"QQ\"' x",
 ];
 
 #[test]
