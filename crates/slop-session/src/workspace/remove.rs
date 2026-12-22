@@ -5,15 +5,16 @@ use super::{
 use crate::{
     clients,
     launch::{input, pin},
-    plots, repository, slots,
+    plots, remote, repository, slots,
 };
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state, validate::is_git_sha};
-use slop_spine::ship::git;
+use slop_spine::ship::{child, git};
 use std::{
     fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 fn scope(ws: &Path) -> Result<Option<&Path>, String> {
@@ -100,7 +101,74 @@ fn checked(
     {
         return Err("workspace contains unsaved work".into());
     }
+    if git_tree && !force {
+        let hidden = hidden(ws, finish)?;
+        if let Some(first) = hidden.first() {
+            let more = match hidden.len() - 1 {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            return Err(format!(
+                "workspace contains unsaved work that git status hides: {}{more}",
+                repository::sanitize(first)
+            ));
+        }
+    }
     Ok(id)
+}
+
+/// Edited files that `git status` leaves out because of an assume-unchanged or skip-worktree flag.
+/// Compares them through a scratch index without flags, so the index of the worktree stays as it is.
+fn hidden(ws: &Path, finish: bool) -> Result<Vec<String>, String> {
+    let state: Value =
+        state::load(&location(ws)?.join("state.json")).map_err(|_| "missing session state")?;
+    let mut rows = String::new();
+    for row in git(ws, &["ls-files", "-v", "--stage", "-z"])?.split_terminator('\0') {
+        let (tag, entry) = row.split_once(' ').ok_or("unreadable Git index")?;
+        let (_, name) = entry.split_once('\t').ok_or("unreadable Git index")?;
+        // Sparse checkout or a stopped removal leaves files out. The launch record covers delivered files.
+        let sparse = tag.eq_ignore_ascii_case("s");
+        if (sparse || tag.starts_with(|c: char| c.is_ascii_lowercase()))
+            && !((sparse || finish) && absent(&ws.join(name)))
+            && state["files"].get(name).is_none()
+        {
+            rows.push_str(entry);
+            rows.push('\0');
+        }
+    }
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let run = |args: &[&str], input: &str| -> Result<String, String> {
+        let mut cmd = child(ws, "git")?;
+        cmd.args(args)
+            .env("GIT_INDEX_FILE", dir.path().join("index"));
+        let out = remote::input(
+            &mut cmd,
+            input.as_bytes(),
+            Duration::from_secs(90),
+            32 * 1024 * 1024,
+        )
+        .map_err(|_| "cannot compare hidden files")?;
+        if out.code != 0 {
+            return Err("cannot compare hidden files".into());
+        }
+        String::from_utf8(out.stdout).map_err(|_| "cannot compare hidden files".into())
+    };
+    run(&["update-index", "-z", "--index-info"], &rows)?;
+    // Without the refresh Git lists a file whose time changed but not its content.
+    let diff = [
+        "-c",
+        "diff.autoRefreshIndex=true",
+        "diff",
+        "--name-only",
+        "-z",
+    ];
+    Ok(run(&diff, "")?
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect())
 }
 
 fn nested(ws: &Path, allowed: &[PathBuf]) -> Result<(), String> {

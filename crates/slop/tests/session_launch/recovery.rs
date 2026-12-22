@@ -2345,3 +2345,87 @@ fn slot_down_releases_slot_when_final_index_retire_fails() {
         json!({})
     );
 }
+
+/// A retired workspace with one companion. Both repositories track the same files.
+fn tracked_pair(name: &str) -> (World, [PathBuf; 2]) {
+    let mut t = World::new(name);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let companion = t.target("companion");
+    for repo in [&t.repo, &companion] {
+        for file in [
+            "AGENTS.md",
+            "edited",
+            "same",
+            "left/out",
+            ".claude/settings.local.json",
+        ] {
+            put(repo.join(file), "tracked\n");
+        }
+        t.git(repo, &["add", "-A"]);
+        t.git(repo, &["commit", "-qm", "files"]);
+    }
+    let launched = t.launch(&["--tool", "codex", "--repository", path(&companion)]);
+    assert_eq!(launched["ok"], true, "{launched}");
+    let _ = fs::remove_file(t.state.join("live"));
+    let trees = [
+        t.ws.clone(),
+        t.ws.join(".slopmeister-repos").join("companion"),
+    ];
+    (t, trees)
+}
+
+/// The file holds an edit that `git status` does not show. Removal must refuse and keep it.
+fn keeps_hidden_edit(t: &World, tree: &Path, file: &str, error: &str) {
+    let edit = format!("edit of {file}\n");
+    if let Some(dir) = tree.join(file).parent() {
+        fs::create_dir_all(dir).unwrap();
+    }
+    // A plain write keeps the mode, so only the content differs.
+    fs::write(tree.join(file), &edit).unwrap();
+    assert_eq!(t.git(tree, &["status", "--porcelain"]), "");
+    let reply = t.error(&t.home, &["workspace", "remove", path(&t.ws)], error);
+    assert_eq!(text(tree.join(file)), edit, "{reply}");
+}
+
+#[test]
+fn workspace_remove_keeps_an_edit_behind_a_git_flag() {
+    let (t, trees) = tracked_pair("slopmeister-flagged-edit");
+    for tree in &trees {
+        for flag in ["assume-unchanged", "skip-worktree"] {
+            t.git(tree, &["update-index", &format!("--{flag}"), "edited"]);
+            keeps_hidden_edit(&t, tree, "edited", "git status hides: edited");
+            put(tree.join("edited"), "tracked\n");
+            t.git(tree, &["update-index", &format!("--no-{flag}"), "edited"]);
+        }
+        // The launch record covers a delivered file.
+        let delivered = text(tree.join("AGENTS.md"));
+        t.git(tree, &["update-index", "--assume-unchanged", "AGENTS.md"]);
+        keeps_hidden_edit(&t, tree, "AGENTS.md", "workspace configuration changed");
+        fs::write(tree.join("AGENTS.md"), delivered).unwrap();
+        // Sparse checkout never sets this flag, so a missing file is a deletion.
+        t.git(tree, &["update-index", "--assume-unchanged", "same"]);
+        fs::remove_file(tree.join("same")).unwrap();
+        let remove = ["workspace", "remove", path(&t.ws)];
+        t.error(&t.home, &remove, "git status hides: same");
+        // A flag alone is no edit, and sparse checkout leaves files out.
+        t.git(tree, &["update-index", "--assume-unchanged", "same"]);
+        put(tree.join("same"), "tracked\n");
+        t.git(tree, &["update-index", "--skip-worktree", "left/out"]);
+        fs::remove_file(tree.join("left/out")).unwrap();
+    }
+    t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert!(!t.ws.exists());
+}
+
+#[test]
+fn workspace_remove_keeps_edited_tracked_local_settings() {
+    let (t, trees) = tracked_pair("slopmeister-local-settings");
+    let file = ".claude/settings.local.json";
+    for tree in &trees {
+        keeps_hidden_edit(&t, tree, file, &format!("git status hides: {file}"));
+        put(tree.join(file), "tracked\n");
+    }
+    t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert!(!t.ws.exists());
+}
