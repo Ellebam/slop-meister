@@ -163,18 +163,13 @@ impl Browser {
     pub(super) fn request(&self, mut payload: Value) -> Result<Value> {
         let runtime = self.runtime()?;
         let sockets = runtime.join("sockets/browser");
-        let found = match fs::read_dir(sockets) {
-            Ok(entries) => entries
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|s| s == "sock") && answers(p))
-                .collect::<Vec<_>>(),
-            Err(e) if e.kind() == ErrorKind::NotFound => vec![],
-            Err(_) => return Err(BLOCKED),
-        };
-        let socket = match found.as_slice() {
-            [] => return Err(LOST),
-            [socket] => socket,
-            _ => return Err(BLOCKED),
+        let found = fs::read_dir(sockets)
+            .map_err(|_| BLOCKED)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|s| s == "sock") && answers(p))
+            .collect::<Vec<_>>();
+        let [socket] = found.as_slice() else {
+            return Err(LOST);
         };
         payload["socket"] = json!(socket);
         payload["own"] = self.owner["own"].clone();
@@ -209,14 +204,10 @@ impl Browser {
     }
 }
 
-// A killed keeper leaves its socket file. Any other error, or no answer in time, counts as live.
+// A killed keeper leaves its socket file. Any other error counts as live.
 fn answers(socket: &Path) -> bool {
-    let (send, receive) = std::sync::mpsc::channel();
-    let socket = socket.to_owned();
-    // A full queue blocks the connect, and this thread ends with the command.
-    std::thread::spawn(move || send.send(UnixStream::connect(socket)));
     let gone = [ErrorKind::ConnectionRefused, ErrorKind::NotFound];
-    !matches!(receive.recv_timeout(Duration::from_secs(2)), Ok(Err(e)) if gone.contains(&e.kind()))
+    !matches!(UnixStream::connect(socket), Err(e) if gone.contains(&e.kind()))
 }
 
 pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io::Result<Vec<u8>> {

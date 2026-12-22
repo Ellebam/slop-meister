@@ -201,18 +201,14 @@ impl Browser {
             let path = entry.path();
             let meta = entry.metadata().map_err(|e| refuse(&path, e))?;
             let name = entry.file_name();
-            let known = match name.to_str() {
-                Some("owner.json") => meta.is_file(),
-                Some("playwright") => meta.is_dir(),
-                // A killed command leaves its helper folder or file, as tempfile names it.
-                Some(name) => name.strip_prefix(".tmp").is_some_and(|s| {
-                    s.len() == 6
-                        && s.bytes().all(|b| b.is_ascii_alphanumeric())
-                        && (meta.is_file() || meta.is_dir())
-                }),
-                None => false,
-            };
-            if !known || !own(&meta) {
+            // A killed command leaves its helper folder or file, as tempfile names it.
+            let known = name.to_str().is_some_and(|name| {
+                matches!(name, "owner.json" | "playwright")
+                    || name.strip_prefix(".tmp").is_some_and(|s| {
+                        s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+            });
+            if !known || !own(&meta) || !(meta.is_file() || meta.is_dir()) {
                 return Err(refuse(&path, "unknown entry"));
             }
             if name != "owner.json" {
