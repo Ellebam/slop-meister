@@ -97,7 +97,7 @@ The launcher refuses before creating a worktree if:
 
 Each refusal names the file and the fix, usually `slop install`.
 
-**Delivery proof and occupancy:** The launcher verifies the new conversation bound to the worktree under `~/.gemini/antigravity-cli` whose first prompt matches the kickoff, writes a reduced receipt to `<state>/<name>.agy.jsonl`, and prints a `resume:` command preserving `--settings` and environment variables. The occupant census counts live `agy` worker processes in the workspace and ignores `acp`, `remote-control`, `mic-serve`, `--bg-updater`, and `--version` helpers.
+**Delivery proof and occupancy:** The launcher verifies the new conversation bound to the worktree under `~/.gemini/antigravity-cli` whose first prompt matches the kickoff, writes a reduced receipt to `<state>/<name>.agy.jsonl`, and prints a `resume:` command preserving `--settings` and environment variables. The occupant census counts every live `agy` process in the workspace, including `acp`, `remote-control`, `mic-serve` and `--version`. It leaves out only the short update check that `agy` starts by itself, which has `--bg-updater` as its first argument.
 
 ## Not supported yet
 
