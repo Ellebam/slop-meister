@@ -5,6 +5,7 @@ pub mod doctor;
 pub mod envelope;
 pub mod hex;
 pub mod hosts;
+pub mod ledger;
 pub mod lock;
 pub mod paths;
 pub mod process;
