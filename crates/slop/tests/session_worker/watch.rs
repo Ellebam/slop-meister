@@ -381,6 +381,32 @@ fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
     assert!(!timer.folder.join("due.json").exists());
     timer.stop();
 
+    // A wait whose time has passed wakes the manager once with the line, also after a new arming.
+    let old_notes = |text: &str| {
+        let path = timer.work.join("demo-NOTES.md");
+        fs::write(&path, text).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3 * 60 * 60))
+            .unwrap();
+    };
+    old_notes("- Waiting on: build of the pull request\n");
+    timer.arm("0");
+    let item = timer.due()["workers"][0].clone();
+    assert_eq!(item["review"], "wait-over");
+    assert_eq!(item["waitingOn"], "build of the pull request");
+    let sent = || load::<Value>(&stalls).is_ok_and(|v| v["workers"][0]["wait"]["sent"] == true);
+    wait(sent);
+    timer.stop();
+    let before = fs::read(&stalls).unwrap();
+    timer.arm("0");
+    wait(|| fs::read(&stalls).unwrap() != before);
+    assert!(sent());
+    assert!(!timer.folder.join("due.json").exists());
+    timer.stop();
+
     // 2. Done worker without `Waiting on:` wakes the manager (`nudge`);
     //    manager re-arming with `0` clears the stall notice and `due.json` .
     let notes = timer.work.join("demo-NOTES.md");

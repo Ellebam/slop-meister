@@ -1,4 +1,5 @@
 use super::{
+    ORPHAN,
     command::is_wait,
     watch::{load, save},
 };
@@ -20,12 +21,20 @@ pub(super) fn stalled(due: &[Value]) -> String {
     for v in due.iter().filter(|v| class(v) == 0) {
         let path = Path::new(v["workspace"].as_str().unwrap_or(""));
         let worker = plain(path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+        if v["review"] == "wait-over" {
+            out.push_str(&format!(
+                " {worker}: still waits after its time, its line is `waitingOn` in that file."
+            ));
+            continue;
+        }
         let wake = if v["review"] == "nudge" {
             "first"
         } else {
             "second and last"
         };
         let command = match v["runningCommand"]["name"].as_str() {
+            // A process that outlived its agent stays in the item.
+            _ if v["state"] == ORPHAN => "no agent runs in Orca".into(),
             Some(name) => format!(
                 "runs `{}` for {} minutes",
                 if is_wait(name) {
@@ -152,7 +161,7 @@ fn clear_class(dir: &Path, cleared: &[super::progress::Member], target: u8) -> R
 fn class(v: &Value) -> u8 {
     match v["review"].as_str() {
         // Older releases also saved `escalate` and `daily`.
-        Some("nudge" | "still-stalled" | "escalate" | "daily") => 0,
+        Some("nudge" | "still-stalled" | "wait-over" | "escalate" | "daily") => 0,
         Some("ci-stalled") => 2,
         _ => 1,
     }

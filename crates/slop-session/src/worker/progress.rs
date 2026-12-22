@@ -3,13 +3,37 @@ use super::{
     ci::{Action as CiAction, Provider, Run as CiRun, RunState, Target as CiTarget},
     command::{PR_CHECKS, REVIEW, RUN_WATCH},
 };
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 const STALL: u64 = 15 * MINUTE;
 const COMMAND_LIMIT: u64 = 20 * MINUTE;
 const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
+const WAIT: u64 = 120 * MINUTE;
+const DAY: u64 = 24 * 60 * MINUTE;
+
+// Workers also write a date or other words before the time.
+static LOOK_AGAIN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"look again .*?\b([01][0-9]|2[0-3]):([0-5][0-9]) UTC\b").unwrap());
+
+// The next such time after the line was written, or a fixed wait for a line without a time.
+fn look_again(line: &str, written: u64) -> u64 {
+    let Some(at) = LOOK_AGAIN.captures(line) else {
+        return written + WAIT;
+    };
+    let number = |i: usize| at[i].parse::<u64>().unwrap_or(0);
+    let time = written / DAY * DAY + (number(1) * 60 + number(2)) * MINUTE;
+    if time + MINUTE > written {
+        time
+    } else {
+        time + DAY
+    }
+}
 
 fn limit(command: &str) -> u64 {
     match command {
@@ -31,9 +55,10 @@ pub(super) struct Member {
 
 impl Member {
     pub fn matches(&self, row: &Value) -> bool {
-        row["workspace"] == self.workspace
-            && row["host"] == self.host
-            && row["session"] == self.session
+        self.same_place(row) && row["session"] == self.session
+    }
+    pub fn same_place(&self, row: &Value) -> bool {
+        row["workspace"] == self.workspace && row["host"] == self.host
     }
     pub fn item(&self, review: &str) -> Value {
         json!({"workspace":self.workspace,"host":self.host,"orcaSessionId":self.session,"review":review})
@@ -71,6 +96,13 @@ struct CmdCpu {
     pids: BTreeMap<u32, u64>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Wait {
+    line: String,
+    due: u64,
+    sent: bool,
+}
+
 // Existing watchers store 19 fields in declaration order. Keep `stall` at 19 elements for rollback
 // compatibility; persist extra watch state as sibling keys on the outer worker row in stalls.json.
 #[derive(Default, Serialize, Deserialize)]
@@ -98,6 +130,10 @@ pub(super) struct Progress {
     cmd_pause: u64,
     #[serde(skip)]
     cmd_cpu: Option<CmdCpu>,
+    #[serde(skip)]
+    lost: bool,
+    #[serde(skip)]
+    wait: Option<Wait>,
 }
 
 impl Progress {
@@ -110,7 +146,37 @@ impl Progress {
         {
             p.cmd_cpu = Some(cpu);
         }
+        p.lost = row["lost"] == true;
+        p.keep_wait(Some(row));
         Ok(p)
+    }
+    pub fn keep_wait(&mut self, row: Option<&Value>) {
+        if self.wait.is_none() {
+            self.wait = row.and_then(|r| serde_json::from_value(r["wait"].clone()).ok());
+        }
+    }
+    pub fn wait(&mut self, w: &Member, r: &Value, t: u64) -> Option<Value> {
+        // The stall clock already covers a lost agent.
+        if r["activityRead"] != true || r["state"] == ORPHAN {
+            return None;
+        }
+        if r["waiting"] == false {
+            self.wait = None;
+        }
+        let line = r["waitingOn"].as_str()?;
+        if self.wait.as_ref().is_none_or(|wait| wait.line != line) {
+            self.wait = Some(Wait {
+                line: line.into(),
+                due: look_again(line, r["notesAt"].as_u64().unwrap_or(t)),
+                sent: false,
+            });
+        }
+        self.wait
+            .as_ref()
+            .filter(|wait| !wait.sent && wait.due <= t)?;
+        let mut item = w.item("wait-over");
+        item["waitingOn"] = line.into();
+        Some(item)
     }
     pub fn has_stall_notice(&self) -> bool {
         self.notices > 0
@@ -132,6 +198,12 @@ impl Progress {
         if let Some(ref cpu) = self.cmd_cpu {
             out["cmdCpu"] = json!(cpu);
         }
+        if self.lost {
+            out["lost"] = true.into();
+        }
+        if let Some(ref wait) = self.wait {
+            out["wait"] = json!(wait);
+        }
         out
     }
     pub fn sent(&mut self, review: &str, t: u64) {
@@ -140,6 +212,11 @@ impl Progress {
             "over-limit" => self.limited = true,
             "count-unknown" => self.uncounted = -1,
             "ci-stalled" => {}
+            "wait-over" => {
+                if let Some(wait) = self.wait.as_mut() {
+                    wait.sent = true
+                }
+            }
             _ => {
                 self.notices = if review == "nudge" { 1 } else { 2 };
                 self.last_notice = t
@@ -397,6 +474,14 @@ impl Progress {
                 self.resumed = t
             }
         }
+        // The loss or return of an agent starts its own window. An agent never seen counts from the arming.
+        let lost = state == ORPHAN && !w.session.is_empty();
+        if lost != self.lost {
+            let from = if self.eligible.is_some() { t } else { w.since };
+            self.restart = from;
+            self.resumed = from;
+        }
+        self.lost = lost;
         self.unread = false;
         self.eligible = Some(eligible);
         if !eligible {

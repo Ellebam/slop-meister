@@ -585,6 +585,13 @@ fn first_and_second_wakes_share_one_reminder() {
         named("gh run watch"),
         " demo: first wake, runs `gh run watch` for 21 minutes."
     );
+    assert_eq!(
+        super::reminder::stalled(&[
+            json!({"workspace":"/x/demo","review":"nudge","state":ORPHAN,
+            "runningCommand":{"name":"cargo","ageMinutes":21}})
+        ]),
+        " demo: first wake, no agent runs in Orca."
+    );
 }
 
 #[test]
@@ -1863,7 +1870,7 @@ fn old_board_record_gets_a_second_wake_and_no_question() {
     assert!(status.success());
     let log = std::fs::read_to_string(&calls).unwrap();
     assert!(
-        log.contains("demo-legacy: second and last wake, no running command seen."),
+        log.contains("demo-legacy: second and last wake, no agent runs in Orca."),
         "{log}"
     );
 }
@@ -1979,4 +1986,196 @@ esac
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[test]
+fn a_lost_agent_wakes_the_manager_also_with_a_saved_session() {
+    use std::os::unix::fs::PermissionsExt;
+    const SID: &str = "00000000-0000-4000-8000-000000000099";
+    if let Ok(wakes) = std::env::var("TEST_LOST_AGENT_CHILD") {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let bot = home.join(".orca/bots/demo");
+        let dir = bot.join(".slopmeister-tmp/worker-watch");
+        let worker = Member {
+            workspace: home.join("demo-lost").to_str().unwrap().into(),
+            session: SID.into(),
+            since: 1,
+            ..member()
+        };
+        let config =
+            json!({"owner":{"workspace":bot,"run":"bot:Demo","handle":"chat"},"workers":[worker]});
+        watch::save(&dir.join("roster.json"), &config).unwrap();
+        watch::sample(&dir, &config, std::slice::from_ref(&worker)).unwrap();
+        let due = watch::load(&dir.join("due.json")).unwrap();
+        if wakes == "true" {
+            let due = due.expect("no wake");
+            assert_eq!(due["workers"][0]["review"], "nudge");
+            assert_eq!(due["workers"][0]["orcaSessionId"], SID);
+        } else {
+            assert_eq!(due, None);
+        }
+        return;
+    }
+    let agent = |id: &str| json!({"agentType":"codex","orcaSessionId":id,"hasLivePty":true,"state":"working","agentWait":null});
+    let other = "00000000-0000-4000-8000-000000000098";
+    for (name, wakes, agents, reply) in [
+        ("gone", true, json!([]), json!({"truncated":false})),
+        ("cut list", false, json!([]), json!({"truncated":true})),
+        (
+            "host left out",
+            false,
+            json!([]),
+            json!({"truncated":false,"hostScope":{"omittedHostIds":["local"]}}),
+        ),
+        (
+            "two agents",
+            false,
+            json!([agent(SID), agent(other)]),
+            json!({"truncated":false}),
+        ),
+        (
+            "new session",
+            false,
+            json!([agent(other)]),
+            json!({"truncated":false}),
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let bot = home.join(".orca/bots/demo");
+        let dir = bot.join(".slopmeister-tmp/worker-watch");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(bot.join("bot.json"), r#"{"id":"demo"}"#).unwrap();
+        let ws = home.join("demo-lost");
+        std::fs::create_dir(&ws).unwrap();
+        let mut record = reply;
+        record["worktrees"] = json!([{"path":ws,"agents":agents}]);
+        let calls = home.join("calls");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "worker::tests::a_lost_agent_wakes_the_manager_also_with_a_saved_session",
+                "--nocapture",
+            ])
+            .current_dir(&bot)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("TEST_LOST_AGENT_CHILD", wakes.to_string())
+            .env("ORCA_AGENT_SESSION_ID", "chat")
+            .env("TEST_WORKERS", record.to_string())
+            .env("TEST_CALLS", &calls)
+            .env(
+                "PLOT_SESSION_ORCA",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/session/orca"),
+            )
+            .status()
+            .unwrap();
+        assert!(status.success(), "{name}");
+        let log = std::fs::read_to_string(&calls).unwrap();
+        assert_eq!(
+            log.contains("demo-lost: first wake, no agent runs in Orca."),
+            wakes,
+            "{name}: {log}"
+        );
+    }
+}
+
+#[test]
+fn a_lost_agent_gets_its_own_window_and_a_restart_ends_it() {
+    let w = member();
+    let gap = working(Value::Null);
+    let gone = json!({"activityRead":true,"state":ORPHAN,"wait":"unknown","workAt":MINUTE,"runningCommand":"unknown"});
+    // Two older wakes do not hide the loss.
+    let mut p = Progress::default();
+    for (minute, action) in [(16, "nudge"), (31, "still-stalled")] {
+        assert_eq!(p.stall(&w, &gap, minute * MINUTE), Some(action));
+        p.sent(action, minute * MINUTE);
+    }
+    for minute in [40, 42, 54] {
+        assert_eq!(p.stall(&w, &gone, minute * MINUTE), None, "minute {minute}");
+        p = roundtrip(&p, &w);
+    }
+    assert_eq!(p.stall(&w, &gone, 55 * MINUTE), Some("nudge"));
+    // The same session comes back within the window and gets a new one.
+    let mut p = Progress::default();
+    assert_eq!(p.stall(&w, &gap, 14 * MINUTE), None);
+    assert_eq!(p.stall(&w, &gone, 16 * MINUTE), None);
+    assert_eq!(p.stall(&w, &gap, 30 * MINUTE), None);
+    assert_eq!(p.stall(&w, &gap, 44 * MINUTE), None);
+    assert_eq!(p.stall(&w, &gap, 45 * MINUTE), Some("nudge"));
+    // A new session starts at its arming, also when old files are the only sign of work.
+    let w = Member {
+        since: 60 * MINUTE,
+        ..member()
+    };
+    let mut p = Progress::default();
+    assert_eq!(p.stall(&w, &gone, 62 * MINUTE), None);
+    assert_eq!(p.stall(&w, &gone, 75 * MINUTE), Some("nudge"));
+}
+
+#[test]
+fn a_wait_gets_one_wake_after_its_time() {
+    const HOUR: u64 = 60 * MINUTE;
+    let w = member();
+    let row = |line: &str, notes: u64| json!({"activityRead":true,"state":"done","wait":null,"waiting":true,"waitingOn":line,"notesAt":notes});
+    for (line, written, due) in [
+        ("build", 10 * HOUR, 12 * HOUR),
+        (
+            "build, look again 14:30 UTC",
+            10 * HOUR,
+            14 * HOUR + 30 * MINUTE,
+        ),
+        ("build, look again 10:00 UTC", 10 * HOUR + 1, 10 * HOUR + 1),
+        (
+            "build, look again 01:15 UTC",
+            23 * HOUR,
+            25 * HOUR + 15 * MINUTE,
+        ),
+        ("build, look again 23 Dec 08:00 UTC", 20 * HOUR, 32 * HOUR),
+        (
+            "mail, look again on the next notice, at the latest 02:50 UTC",
+            HOUR,
+            2 * HOUR + 50 * MINUTE,
+        ),
+        ("build, look again 25:00 UTC", 10 * HOUR, 12 * HOUR),
+    ] {
+        let mut p = Progress::default();
+        let r = row(line, written);
+        if due > written {
+            assert_eq!(p.wait(&w, &r, due - 1), None, "{line}");
+        }
+        let item = p.wait(&w, &r, due).expect(line);
+        assert_eq!(item["review"], "wait-over");
+        assert_eq!(item["waitingOn"], line);
+        // An undelivered wake comes again, a delivered one never, also after other edits in the notes.
+        assert!(p.wait(&w, &r, due + 1).is_some(), "{line}");
+        p.sent("wait-over", due + 1);
+        assert!(!p.has_stall_notice());
+        p.clear_stall(due + 2);
+        p = roundtrip(&p, &w);
+        assert_eq!(p.wait(&w, &row(line, due + 3), due + 50 * HOUR), None);
+        // A new session keeps the mark. A changed line is a new wait.
+        let mut next = Progress::default();
+        next.keep_wait(Some(&p.record(&w)));
+        assert_eq!(next.wait(&w, &r, due + 50 * HOUR), None, "{line}");
+        let changed = row("review", due + 3);
+        assert_eq!(next.wait(&w, &changed, due + HOUR), None);
+        assert!(next.wait(&w, &changed, due + 2 * HOUR + 3).is_some());
+    }
+    // A failed read and a lost agent leave the wait alone. An ended wait can start again.
+    let mut p = Progress::default();
+    let r = row("build", 10 * HOUR);
+    assert_eq!(p.wait(&w, &r, 10 * HOUR), None);
+    let mut other = r.clone();
+    other["activityRead"] = false.into();
+    assert_eq!(p.wait(&w, &other, 13 * HOUR), None);
+    other = r.clone();
+    other["state"] = ORPHAN.into();
+    assert_eq!(p.wait(&w, &other, 13 * HOUR), None);
+    let ended =
+        json!({"activityRead":true,"state":"working","wait":null,"waiting":false,"waitingOn":null});
+    assert_eq!(p.wait(&w, &ended, 13 * HOUR), None);
+    assert_eq!(p.wait(&w, &row("build", 14 * HOUR), 15 * HOUR), None);
 }

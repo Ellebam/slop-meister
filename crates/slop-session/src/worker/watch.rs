@@ -266,8 +266,7 @@ fn member_row<'a>(w: &Member, rows: &'a [Value]) -> Option<&'a Value> {
         .filter(|r| r["workspace"] == w.workspace && (r["live"] == true || r["state"] == ORPHAN));
     candidates.next().filter(|r| {
         candidates.next().is_none()
-            && r["orcaSessionId"] == w.session
-            && (r["state"] == ORPHAN) == w.session.is_empty()
+            && (r["state"] == ORPHAN || !w.session.is_empty() && r["orcaSessionId"] == w.session)
     })
 }
 
@@ -359,11 +358,19 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             p = Progress::default();
             p.since = w.since
         }
+        // A wait belongs to the notes, so a new session or a new arming does not repeat its wake.
+        p.keep_wait(saved.iter().find(|r| w.same_place(r)));
+        if let Some(item) = p.wait(w, row, t) {
+            due.push((slot, item))
+        }
         if let Some(item) = p.review(w, row, t) {
             due.push((slot, item))
         }
         if let Some(action) = p.stall(w, row, t) {
             let mut item = w.item(action);
+            if row["state"] == ORPHAN {
+                item["state"] = ORPHAN.into();
+            }
             if let Some(mut cmd) = row["runningCommand"].as_object().cloned() {
                 cmd.remove("cpuPids");
                 item["runningCommand"] = Value::Object(cmd);
