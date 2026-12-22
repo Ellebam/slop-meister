@@ -33,7 +33,7 @@ case "$1 $2" in
         esac ;;
     "orchestration check")
         case "$* ${TEST_CHECK-}" in
-            *" slow") sleep 5 ;;
+            *" slow") echo $$ >"$TEST_CALLS.slow"; sleep 5 ;;
             *" down") echo '{"ok":false,"error":{"code":"runtime_unavailable"}}'; exit 1 ;;
             *" run") echo '{"ok":false,"error":{"code":"run_not_found"}}'; exit 1 ;;
             *" --peek "*) printf '{"ok":true,"result":{"messages":%s}}\n' "${TEST_MAIL:-[]}"; exit 0 ;;

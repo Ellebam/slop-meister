@@ -25,6 +25,8 @@ pub const COMMANDS: &[Command] = &[Command {
 }];
 
 const LIMIT: Duration = Duration::from_secs(2);
+// Shorter than the whole check, so that a hanging Orca call is ended before this program ends.
+const ORCA: Duration = Duration::from_millis(1500);
 const NOTES_KB: u64 = 64;
 type Text = Result<Option<String>, String>;
 type Check = fn(&Identity) -> Text;
@@ -62,8 +64,8 @@ fn unread(i: &Identity) -> Text {
         run,
     ];
     let result =
-        orca_raw(&[&check[..], &["--peek", "--full"]].concat(), LIMIT).map_err(|e| match e {
-            OrcaError::Timeout => late(),
+        orca_raw(&[&check[..], &["--peek", "--full"]].concat(), ORCA).map_err(|e| match e {
+            OrcaError::Timeout => late(ORCA),
             e => e.code().to_owned(),
         })?;
     let count = result["messages"]
@@ -114,15 +116,15 @@ fn context(i: &Identity) -> Text {
             redispatch::bad_line(reason),
             path.display()
         ),
-        None => "Save your handoff and request the restart as plot-session/recovery.md says. While an operator question or a lab or deploy window is open, write `Restart blocked: <what>` in your notes instead.".into(),
+        None => "Save your handoff and request the restart as plot-session/recovery.md says. A restart also waits for open background work. While an operator question, a lab or deploy window or background work is open, write `Restart blocked: <what>` in your notes instead.".into(),
     };
     Ok(Some(format!(
         "This session was compacted {count} times, the limit is 3. {next}"
     )))
 }
 
-fn late() -> String {
-    format!("no answer within {} seconds", LIMIT.as_secs())
+fn late(limit: Duration) -> String {
+    format!("no answer within {} seconds", limit.as_secs_f32())
 }
 
 fn text(worker: &Identity) -> Option<String> {
@@ -140,7 +142,7 @@ fn text(worker: &Identity) -> Option<String> {
             let left = end.saturating_duration_since(Instant::now());
             let result = reply.recv_timeout(left).unwrap_or_else(|e| {
                 Err(match e {
-                    mpsc::RecvTimeoutError::Timeout => late(),
+                    mpsc::RecvTimeoutError::Timeout => late(LIMIT),
                     mpsc::RecvTimeoutError::Disconnected => "it crashed".into(),
                 })
             });

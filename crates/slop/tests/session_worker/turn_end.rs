@@ -113,7 +113,10 @@ fn a_turn_end_says_once_what_the_worker_must_do() {
     }
 
     t.notes("# Demo\n");
-    assert!(t.text(&[]).contains("3 times"));
+    let restart = t.text(&[]);
+    for part in ["3 times", "background work is open", "Restart blocked:"] {
+        assert!(restart.contains(part), "{restart}");
+    }
     t.notes("Context redispatch request: other\n");
     assert!(t.text(&[]).contains("3 times"));
     t.notes(&format!("Context redispatch request: {SESSION}\n"));
@@ -187,10 +190,17 @@ fn a_failed_check_names_itself_and_its_reason() {
     let start = Instant::now();
     let slow = t.text(&[("TEST_CHECK", "slow")]);
     assert!(
-        slow.contains("mail check failed (no answer within 2 seconds)"),
+        slow.contains("mail check failed (no answer within 1.5 seconds)"),
         "{slow}"
     );
     assert!(start.elapsed() < Duration::from_secs(4));
+    // The call to Orca is its own process group, and none of it may outlive the hook.
+    let group = fs::read_to_string(t.w.home.join("calls.slow")).unwrap();
+    let alive = std::process::Command::new("/bin/sh")
+        .args(["-c", "kill -s 0 -- \"-$1\" 2>/dev/null", "sh", group.trim()])
+        .status()
+        .unwrap();
+    assert!(!alive.success(), "Orca call {group} still runs");
 
     let notes = t.ws.join("demo-NOTES.md");
     fs::remove_file(&notes).unwrap();

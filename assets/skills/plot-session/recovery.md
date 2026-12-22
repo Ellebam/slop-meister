@@ -52,7 +52,7 @@ slop launch <plot> <name> --directory --reload
 
 The check at a turn's end gives one text when mail is unread, notes are over 64 KB, the session reached three compactions or a check failed. Do what it says and report a failed check once, with its reason. This is the default without an operator order, Hypergrowth or a manager.
 
-While an operator question or a lab or deploy window is open, write `Restart blocked: <what>` alone on its line in the first 8 KB of your notes instead of a request. Delete it once both are clear. Never invent a figure, reset a request marker or compact merely to pass the check. The threshold is three native compactions, shared with the dispatcher check.
+While an operator question, a lab or deploy window or background work is open, write `Restart blocked: <what>` alone on its line in the first 8 KB of your notes instead of a request. Delete it once all are clear. Never invent a figure, reset a request marker or compact merely to pass the check. The threshold is three native compactions, shared with the dispatcher check.
 
 Use `host:local` only when the [host meter](https://github.com/Ellebam/slop-meister/blob/main/docs/host-meter.md) is installed and enabled on the worker’s host. Otherwise name the verified manager or dispatcher that can check that worker. If neither route is available, report the gap once.
 
