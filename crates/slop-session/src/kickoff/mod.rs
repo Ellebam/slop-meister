@@ -78,7 +78,15 @@ use crate::api::ResultData;
 use regex::RegexSetBuilder;
 use std::io::{self, Read};
 
-fn goal(lines: &[&str], issues: &mut Vec<String>) {
+/// A kickoff text carries one well-formed Goal block.
+pub(crate) fn has_goal(text: &str) -> bool {
+    let text = text.replace('\r', "");
+    let mut issues = Vec::new();
+    goal(&text.split('\n').collect::<Vec<_>>(), &mut issues) && issues.is_empty()
+}
+
+/// Add the shape problems of the Goal block. True when the text has one `Goal:` line.
+fn goal(lines: &[&str], issues: &mut Vec<String>) -> bool {
     let mut fenced = false;
     let mut goals = Vec::new();
     let mut done = None;
@@ -110,14 +118,14 @@ fn goal(lines: &[&str], issues: &mut Vec<String>) {
                     i + 1
                 ));
             }
-            return;
+            return false;
         }
         [_, second, ..] => {
             issues.push(format!(
                 "line {}: Goal block: a second 'Goal:' line",
                 second + 1
             ));
-            return;
+            return false;
         }
         [i] => *i,
     };
@@ -132,7 +140,7 @@ fn goal(lines: &[&str], issues: &mut Vec<String>) {
         issues.push(format!(
             "{location} 'Done when:' must be the line after 'Goal:'"
         ));
-        return;
+        return true;
     }
     let mut entry = false;
     for (i, line) in lines.iter().enumerate().skip(first + 2) {
@@ -151,6 +159,7 @@ fn goal(lines: &[&str], issues: &mut Vec<String>) {
     if !entry {
         issues.push(format!("{location} 'Done when:' lists no '- ' entry"));
     }
+    true
 }
 
 pub(crate) fn check(name: &str, raw: &str) -> ResultData {

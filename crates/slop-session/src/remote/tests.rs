@@ -125,3 +125,44 @@ fn partial_post_write_reply_escapes_control_and_bidi_characters() {
     let clean = body.split("; retry:").next().unwrap_or(body);
     assert_eq!(clean, "uncertain_mutation: bad; exists: workspace /tmp/x");
 }
+
+#[test]
+fn bad_launch_requests_name_the_field_without_its_value() {
+    let ask = |change: fn(&mut Value)| {
+        let mut frame = json!({
+            "v": 1,
+            "request_id": "0".repeat(32),
+            "op": "launch",
+            "payload": {"host": "sample", "input": "Mode: freeform", "manager": null, "options": {
+                "repo": "/repo", "plot": "demo", "name": "demo-task", "slot": false, "flags": {}, "native": [],
+            }},
+        });
+        change(&mut frame["payload"]);
+        let request = Request::read(format!("{frame}\n").as_bytes()).unwrap();
+        server::handle(&request, |_, _| panic!("renders before the check"))
+            .map(|reply| serde_json::to_value(reply).unwrap()["error"].clone())
+    };
+    // Version 1.0.0 omits the tool and only understands the short code.
+    assert_eq!(ask(|_| ()).unwrap(), "invalid_request");
+    for (change, field) in [
+        (
+            (|p| p["options"]["slot"] = json!("private")) as fn(&mut Value),
+            "wrong type",
+        ),
+        (|p| p["extra"] = json!("private"), "extra"),
+        (
+            |p| _ = p["options"].as_object_mut().unwrap().remove("plot"),
+            "plot",
+        ),
+    ] {
+        let reason = ask(change).unwrap_err();
+        assert!(
+            reason.starts_with("launch_refused: invalid request: "),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(field) && !reason.contains("private"),
+            "{field}: {reason}"
+        );
+    }
+}

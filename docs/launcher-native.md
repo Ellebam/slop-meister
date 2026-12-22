@@ -49,6 +49,6 @@ From the new worktree, check the [Git identity and signing settings](launcher.md
 
 Look for `git:identity` and `git:signing`. Repeat in each companion worktree. A missing signing key can affect one checkout while the others still pass.
 
-Add `--redispatch` to resume a prepared legacy workspace. Later restarts keep the pinned model and effort. When a start fails after the workspace exists, read the reported state and run its printed retry command. On a bare `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
+Add `--redispatch` to resume a prepared legacy workspace. Later restarts keep the pinned model and effort. When a start fails after the workspace exists, read the reported state and run its printed retry command. The command names the issue again, also when no association was saved yet. On a bare `uncertain_mutation`, inspect the terminal, claim and workspace on the executing host before another attempt.
 
 For a Rust launch, use `slop claims inspect --workspace "$workspace" --issue-id "$issue"` on that host. To release an open issue after the worker stops, use `slop claims release` with the same arguments.

@@ -169,7 +169,7 @@ fn shared_guard_coexists_blocks_exclusive_retries_and_rejects_unsafe() {
 
     // Persistent exclusive lock refuses once the retry deadline expires.
     let held = lock(&dir).unwrap();
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let refused = lock_shared_within(&dir, Duration::from_millis(120));
     assert_eq!(
         refused.err().as_deref(),
@@ -184,7 +184,7 @@ fn shared_guard_coexists_blocks_exclusive_retries_and_rejects_unsafe() {
     let target = dir.join("elsewhere");
     std::fs::write(&target, b"").unwrap();
     symlink(&target, &path).unwrap();
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let unsafe_err = lock_shared_within(&dir, Duration::from_secs(5));
     assert_eq!(
         unsafe_err.err().as_deref(),
