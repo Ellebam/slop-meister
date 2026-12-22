@@ -190,10 +190,23 @@ impl Context {
     }
 }
 
+pub enum Outcome {
+    Passed,
+    Failed,
+    /// The run has started and has no result yet.
+    Queued,
+}
 fn passed(value: &str) -> bool {
     matches!(value, "success" | "succeeded")
 }
-pub fn run(args: &clap::ArgMatches) -> Result<bool> {
+fn outcome(value: &str) -> Outcome {
+    if passed(value) {
+        Outcome::Passed
+    } else {
+        Outcome::Failed
+    }
+}
+pub fn run(args: &clap::ArgMatches) -> Result<Outcome> {
     let id = args
         .get_one::<String>("run")
         .and_then(|v| v.parse::<u64>().ok())
@@ -207,7 +220,11 @@ pub fn run(args: &clap::ArgMatches) -> Result<bool> {
             json!({"run":r.url,"result":r.result,"complete":r.complete})
         );
         ctx.flakes(&r);
-        return Ok(passed(&r.result));
+        return Ok(if r.complete {
+            outcome(&r.result)
+        } else {
+            Outcome::Queued
+        });
     }
     let _guard = slop_core::api::lock::Lock::acquire(&dir.join("ci-rerun.lock"))
         .map_err(|_| "another CI rerun command is active or unsafe lock")?;
@@ -221,18 +238,29 @@ pub fn run(args: &clap::ArgMatches) -> Result<bool> {
         .collect();
     println!("{}", json!({"requested_jobs":requested}));
     ctx.retry(&first)?;
+    // The rerun has started here, so a missing answer or the end of the time is no failure.
     let mut run = None;
     let delay = Duration::from_secs(2);
     while Instant::now() + delay < ctx.deadline {
-        let r = ctx.read()?;
+        let r = match ctx.read() {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("the state after the start is unknown: {e}");
+                break;
+            }
+        };
         if r.complete && r.generation > first.generation {
             report::changes(&first, &r);
             ctx.flakes(&r);
-            return Ok(passed(&r.result));
+            return Ok(outcome(&r.result));
         }
         run = Some(r);
         std::thread::sleep(delay);
     }
     report::changes(&first, run.as_ref().unwrap_or(&first));
-    Err(INCOMPLETE)
+    println!(
+        "{}",
+        json!({"result":"queued","run":first.url,"next":"do not start again, read the state","status_command":first.status})
+    );
+    Ok(Outcome::Queued)
 }
