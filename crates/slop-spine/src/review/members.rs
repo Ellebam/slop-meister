@@ -120,22 +120,23 @@ impl Session {
         &self,
         mode: &str,
         members: &[Binding],
+        scratch: &super::Scratch,
         prompt: &mut String,
         directories: &mut Vec<PathBuf>,
-    ) -> Result<Vec<tempfile::TempDir>> {
+    ) -> Result<Vec<PathBuf>> {
         let mut copies = Vec::new();
-        for (s, b) in self.members().zip(members).skip(1) {
+        for (n, (s, b)) in self.members().zip(members).enumerate().skip(1) {
             let mut c = snapshot(s, mode)?;
             if c.id != b.candidate {
                 return Err("review subject changed".into());
             }
             c.base = s.git(&["rev-parse", "HEAD"])?;
-            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-            candidate::checkout(s, &c, dir.path())?;
+            let dir = scratch.copy(&format!("companion-{n}"))?;
+            candidate::checkout(s, &c, &dir)?;
             prompt.push_str(&format!(
                 "\nInclude companion {} at {} (candidate {}) in this verdict.",
                 s.label(),
-                dir.path().display(),
+                dir.display(),
                 c.id
             ));
             if mode == "diff" && s.settings.profile.performance == "high" {
@@ -143,7 +144,7 @@ impl Session {
                 bench.check(s, "bench", &c.id)?;
                 prompt.push_str(&format!(" Check benchmark digest {}.", bench.output));
             }
-            directories.push(dir.path().to_owned());
+            directories.push(dir.clone());
             copies.push(dir);
         }
         Ok(copies)

@@ -50,6 +50,10 @@ fn diff_rejects_bad_evidence() {
             "reason",
         ),
         (json!({"findings":[{"reason":42}]}), "reason"),
+        (
+            json!({"scenarios":[{"id":"retry","status":["FAKE"]}]}),
+            "invalid scenario status, expected text (cause=invalid_evidence",
+        ),
     ] {
         reply["passed"] = true.into();
         script(
@@ -64,26 +68,104 @@ fn diff_rejects_bad_evidence() {
 fn diff_requires_named_scenarios() {
     let w = World::new("");
     w.slop(&["candidate", "freeze"]);
-    for guide in [
-        "No checks",
-        "### Scenario retry: One\n### Scenario  retry : Two",
+    let reply = |scenarios: Value| {
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                "{CODEX}\necho '{}'",
+                json!({"passed":true,"scenarios":scenarios})
+            ),
+        );
+    };
+    reply(json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]));
+    for (guide, why) in [
+        ("No checks", "scenario"),
+        (
+            "### Scenario retry: One\n### Scenario  retry : Two",
+            "scenario",
+        ),
+        (
+            "### Scenario retry: One\n### scenario offline: Two",
+            "guide line 2 ",
+        ),
     ] {
         fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
-        w.fails(DIFF, "scenario");
+        w.fails(DIFF, why);
     }
     fs::write(
         w.repo.join("demo-NOTES.md"),
         "### Scenario retry: One\n### Scenario offline: Two",
     )
     .unwrap();
-    script(
-        &w.home.join("bin/codex"),
-        &format!(
-            r#"{CODEX}
-echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"pass"}}]}}'"#
-        ),
-    );
     assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+    for (status, tests) in [("pass", "passed"), ("fail", "failed")] {
+        reply(
+            json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"},{"id":"offline","status":status}]),
+        );
+        assert_eq!(w.slop(DIFF)["tests"], tests);
+    }
+}
+
+#[test]
+fn diff_compares_a_masked_scenario_id() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    // The first ID stays readable. The output hides the others, and both look the same there.
+    let [plain, first, second] = [
+        "coverageofcombinedrepositorygatepass",
+        "ghp_FAKEone",
+        "ghp_FAKEtwo",
+    ];
+    let guide = format!(
+        "### Scenario {plain}: One\n### Scenario {first}: Two\n### Scenario {second}: Three"
+    );
+    fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
+    for (ids, tests) in [
+        (vec!["free_test", plain, first, second], "passed"),
+        (vec!["free_test", plain, first], "incomplete"),
+    ] {
+        let rows: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"id":id,"status":"pass"}))
+            .collect();
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                "{CODEX}\necho '{}'",
+                json!({"passed":true,"scenarios":rows})
+            ),
+        );
+        let review = w.slop(DIFF);
+        assert_eq!(review["tests"], tests, "{review}");
+        assert_eq!(review["scenarios"][1]["id"], plain);
+        assert_eq!(review["scenarios"][2]["id"], "[REDACTED]");
+        assert!(!review.to_string().contains("FAKE"), "{review}");
+    }
+}
+
+#[test]
+fn failure_log_masks_a_key_over_several_plain_lines() {
+    let w = World::new("[profile.default]\nsupport.tool='agy'");
+    let key = |kind: &str| format!("-----{kind} PRIVATE KEY-----");
+    fs::write(
+        w.home.join("lines"),
+        format!(
+            "{}\nFAKEone\n\n{{\"event\":\"tool\"}}\nFAKEtwo\n{}\npassword: |\n  FAKEthree\n{}\n  FAKEfour\nbuild stopped\n",
+            key("BEGIN"),
+            key("END"),
+            r#"{"event":"error","error":"quota used"}"#
+        ),
+    )
+    .unwrap();
+    script(
+        &w.home.join("bin/agy"),
+        "cat >/dev/null\ncat \"$HOME/lines\"\nexit 1",
+    );
+    w.fails(PLAN, "cause=command_failed");
+    let log: Value = state::load(&w.dir.join("review-failure-plan.json")).unwrap();
+    let tail = log["stdout_tail"].as_str().unwrap();
+    assert!(!tail.contains("FAKE"), "{tail}");
+    assert!(tail.ends_with("build stopped\nquota used"), "{tail}");
 }
 
 #[test]
@@ -328,6 +410,7 @@ fn follow_up_on_verified_squash_only() {
         &w.home.join("bin/git"),
         r#"case "$1" in
 remote) echo https://github.com/example/demo.git ;;
+push) for ref in "$@"; do :; done; exec /usr/bin/git push origin "$ref" ;;
 merge-tree) test ! -f "$HOME/broken" || exit 128; exec /usr/bin/git "$@" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,
@@ -596,6 +679,174 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finish
 }
 
 #[test]
+fn only_the_stop_codex_reports_counts_as_a_safety_stop() {
+    let w = World::new("[profile.default.end_reviewer]\ntool='same'\ntier='default'");
+    let head = w.slop(&["candidate", "freeze"]);
+    let reply = |lines: &str, end: &str| {
+        fs::write(w.home.join("lines"), lines).unwrap();
+        script(
+            &w.home.join("bin/codex"),
+            &format!("cat >/dev/null\n{CODEX}\ncat \"$HOME/lines\" >&2\n{end}"),
+        );
+    };
+    let policy = "ERROR: This content was flagged for possible cybersecurity risk.";
+    let used = "tokens used\n12,345\n";
+    // A reviewer that quotes the text, a negative verdict and an unknown stop are none.
+    for (lines, end, cause) in [
+        (
+            format!("codex\n{policy}\nERROR: stream disconnected\n{used}"),
+            "exit 1",
+            "command_failed",
+        ),
+        (
+            format!("codex\nThe source holds {policy}\n{used}"),
+            "exit 1",
+            "command_failed",
+        ),
+        (
+            "ERROR: This content was refused.\n".into(),
+            "exit 1",
+            "command_failed",
+        ),
+        (format!("{policy}\n"), "kill -KILL $$", "command_failed"),
+        (format!("{policy}\n"), "echo stopped", "non_json_verdict"),
+    ] {
+        reply(&lines, end);
+        w.fails(END, &format!("cause={cause}"));
+    }
+    reply(&format!("{policy}\n"), r#"echo '{"passed":false}'"#);
+    let negative = w.slop(END);
+    assert_eq!(negative["reviewer_passed"], false);
+    assert_eq!(negative["first_stop"], Value::Null);
+
+    reply(&format!("{policy}\n{policy}\n{used}"), "exit 1");
+    w.fails(END, "cause=safety_stop");
+    // The first stop stays, whatever the runs of the other model return before a verdict.
+    let mut other = END.to_vec();
+    other.extend(["--model", "gpt-6.3-astra", "--effort", "high"]);
+    w.fails(&other, "cause=safety_stop");
+    reply("ERROR: stream disconnected\n", "exit 1");
+    w.fails(&other, "cause=command_failed");
+    script(
+        &w.home.join("bin/codex"),
+        &format!(
+            "cat >/dev/null\n{}\necho '{}'",
+            CODEX.replace("gpt-6.2-sol", "gpt-6.3-astra"),
+            r#"{"passed":true}"#
+        ),
+    );
+    let result = w.slop(&other);
+    assert_eq!(result["model"], "gpt-6.3-astra");
+    assert_eq!(result["first_stop"]["cause"], "safety_stop");
+    assert_eq!(result["first_stop"]["model"], "gpt-6.2-sol");
+    assert_eq!(result["subject"], head["id"]);
+    // The stop belongs to its own candidate.
+    fs::write(w.repo.join("change"), "next").unwrap();
+    w.git(&["commit", "-am", "Change more"]);
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&other)["first_stop"], Value::Null);
+}
+
+#[test]
+fn a_stopped_review_leaves_no_reviewer_and_no_copy() {
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process_group};
+    use std::{os::unix::process::CommandExt, process::Child, time::Duration};
+    fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out: {what}");
+    }
+    // A review whose reviewer waits, with its process group and its copy.
+    fn start(w: &World) -> (Child, Pid, PathBuf) {
+        let ready = w.home.join("ready");
+        let _ = fs::remove_file(&ready);
+        script(
+            &w.home.join("bin/codex"),
+            "cat >/dev/null\necho \"$$ $PWD\" > \"$HOME/new\"\nmv \"$HOME/new\" \"$HOME/ready\"\nsleep 300",
+        );
+        let mut run = w.cmd(binary());
+        run.arg("--json").args(DIFF);
+        run.stdout(std::process::Stdio::piped());
+        let child = run.spawn().unwrap();
+        let record = || state::load::<Value>(&w.dir.join("review-run.json")).ok();
+        until("reviewer start", || {
+            ready.exists() && record().is_some_and(|r| r["reviewer"].is_array())
+        });
+        let text = fs::read_to_string(&ready).unwrap();
+        let (pid, copy) = text.trim().split_once(' ').unwrap();
+        let group = Pid::from_raw(pid.parse().unwrap()).unwrap();
+        assert!(Path::new(copy).join("change").exists());
+        (child, group, copy.into())
+    }
+    let running = |group| test_kill_process_group(group).is_ok();
+    let kill = |child: &Child, signal| kill_process(Pid::from_child(child), signal).unwrap();
+    let [w, other] = [World::new(""), World::new("")];
+    for w in [&w, &other] {
+        w.slop(&["candidate", "freeze"]);
+    }
+    let (other_review, other_group, other_copy) = start(&other);
+    let record = w.dir.join("review-run.json");
+
+    for signal in [Signal::INT, Signal::TERM] {
+        let (review, group, copy) = start(&w);
+        kill(&review, signal);
+        let out = review.wait_with_output().unwrap();
+        let reply = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(reply.contains("cause=interrupted"), "{signal:?} {reply}");
+        assert!(!running(group), "{signal:?}");
+        assert!(!copy.exists(), "{signal:?}");
+        assert!(!record.exists(), "{signal:?}");
+    }
+
+    let (mut review, group, copy) = start(&w);
+    kill(&review, Signal::KILL);
+    review.wait().unwrap();
+    assert!(running(group) && copy.exists());
+    script(
+        &w.home.join("bin/codex"),
+        &format!("cat >/dev/null\n{CODEX}\necho '{{\"passed\":true}}'"),
+    );
+    w.slop(DIFF);
+    until("old reviewer end", || !running(group));
+    assert!(!copy.exists() && !record.exists());
+
+    // Only the recorded process and a real folder in the temporary folder may go.
+    let keep = w.home.join("keep");
+    fs::create_dir(&keep).unwrap();
+    let link = tempfile::tempdir().unwrap();
+    let link = link.path().with_extension("link");
+    std::os::unix::fs::symlink(&keep, &link).unwrap();
+    let mut foreign = Command::new("sleep")
+        .arg("300")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    for dir in [&keep, &link] {
+        let old = json!({"dir":dir,"reviewer":[foreign.id(),"Thu Jan  1 00:00:00 1970"]});
+        state::save(&record, &old).unwrap();
+        let out = w.cmd(binary()).arg("--json").args(DIFF).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(said.contains(&dir.display().to_string()), "{said}");
+        assert!(keep.is_dir() && dir.symlink_metadata().is_ok());
+        assert!(foreign.try_wait().unwrap().is_none());
+        assert!(!record.exists());
+    }
+    foreign.kill().unwrap();
+    foreign.wait().unwrap();
+    fs::remove_file(link).unwrap();
+
+    assert!(running(other_group) && other_copy.exists());
+    kill(&other_review, Signal::TERM);
+    other_review.wait_with_output().unwrap();
+    assert!(!running(other_group) && !other_copy.exists());
+}
+
+#[test]
 fn directory_session_runs_explain_plan_and_end_review() {
     let w = World::new("");
     let folder = w.home.join("plain-session");
@@ -701,7 +952,7 @@ fn directory_session_runs_explain_plan_and_end_review() {
     assert_eq!(end_claude["result"]["reviewer_passed"], true);
     assert!(end_claude["result"].get("head").is_none());
 
-    // A ## Plan section in directory notes is included as the plan subject, and unsafe notes mode is still refused.
+    // A ## Plan section in directory notes is included as the plan subject, and notes that others can write are repaired.
     fs::write(&notes, "# Demo\n\n## Plan\nDirectory plan body.\n").unwrap();
     let (code, plan_with_section) = run(&[
         "review",
@@ -716,8 +967,28 @@ fn directory_session_runs_explain_plan_and_end_review() {
         plan_with_section["result"]["subject"],
         plan["result"]["subject"]
     );
+    // The heading counts on line 1 and with CRLF line ends, and gives the same plan.
+    for text in [
+        "## Plan\nDirectory plan body.\n",
+        "# Demo\r\n\r\n## Plan\r\nDirectory plan body.\r\n",
+    ] {
+        fs::write(&notes, text).unwrap();
+        let (code, same) = run(&[
+            "review",
+            "run",
+            "--mode",
+            "plan",
+            "--prompt-file",
+            prompt.to_str().unwrap(),
+        ]);
+        assert_eq!(code, Some(0), "{same}");
+        assert_eq!(
+            same["result"]["subject"], plan_with_section["result"]["subject"],
+            "{text:?}"
+        );
+    }
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o664)).unwrap();
-    let (code, unsafe_notes) = run(&[
+    let (code, repaired) = run(&[
         "review",
         "run",
         "--mode",
@@ -725,14 +996,9 @@ fn directory_session_runs_explain_plan_and_end_review() {
         "--prompt-file",
         prompt.to_str().unwrap(),
     ]);
-    assert_eq!(code, Some(1), "{unsafe_notes}");
-    assert!(
-        unsafe_notes["error"]
-            .as_str()
-            .unwrap()
-            .contains("unsafe file mode 0664, run chmod 0644"),
-        "{unsafe_notes}"
-    );
+    assert_eq!(code, Some(0), "{repaired}");
+    let mode = fs::metadata(&notes).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o644);
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();
 
     // Git-dependent commands still refuse cleanly in a directory session.

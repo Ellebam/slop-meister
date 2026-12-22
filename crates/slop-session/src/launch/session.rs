@@ -386,6 +386,7 @@ pub(super) fn run(
             o.slot || !state["allocation"].is_null(),
             false,
         )?;
+    let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("preflight") {
         o.refuse_text(input)?;
         let mut reply = json!({
@@ -419,7 +420,6 @@ pub(super) fn run(
             o.plot, o.name
         ));
     }
-    let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("abandon") {
         return super::recovery::abandon(o, &ws, &home, issue);
     }
@@ -749,7 +749,7 @@ pub(super) fn run(
         .unwrap_or_else(|| "terminal confirmed".into());
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
-            "Proof launched but registration failed ({e}). Check both live inboxes, then retry launch with --confirm."
+            "Proof session started, but its registration failed ({e}). Do not launch it again. Its slop spine receipt tester command registers it."
         ))?;
     }
     if let Some(session) = o.get("resume") {

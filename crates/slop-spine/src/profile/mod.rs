@@ -297,6 +297,13 @@ fn resolve(req: Request, files: [Option<&str>; 2], has: impl Fn(&str) -> bool) -
             .ok_or_else(|| format!("unknown {tool} tier {tier}"))?;
         let model = role.model.as_ref().unwrap_or(&entry.model);
         let effort = role.effort.as_ref().unwrap_or(&entry.effort);
+        if role.effort.is_some()
+            && !matches!(&**effort, "low" | "medium" | "high" | "xhigh" | "max")
+        {
+            return Err(format!(
+                "{key} effort must be low, medium, high, xhigh or max"
+            ));
+        }
         if role.model.is_some() && (role.tool.is_none() || role.effort.is_none()) {
             return Err("explicit model needs tool and effort".into());
         }
