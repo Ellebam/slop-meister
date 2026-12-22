@@ -8,7 +8,8 @@ use std::{
 const BINARY: &str = env!("CARGO_BIN_EXE_slop");
 const OTHER: &str = "DESKTOP_OTHER_SESSION";
 const CONTROL: &str = "DESKTOP_OPERATOR_HAS_CONTROL";
-// A file named view stands for a container with a live view and no client yet.
+// A file named view stands for a container with a live view and no client yet. The screen starts
+// only after the view password file is there.
 const DOCKER: &str = r#"#!/bin/sh
 set -eu
 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -22,6 +23,7 @@ run)
     case " $* " in *" -p "*) test -f "$HOME/view";; esac
     case " $* " in *" --pull=never "*) ;; *) exit 13;; esac
     case " $* " in *" --cap-drop=ALL "*) ;; *) exit 14;; esac
+    /bin/rm -f "$HOME/screen"
     echo "$id" > "$state"
     echo "$id" ;;
 rm) test "$last" = "$id"; test "$(/bin/cat "$state")" = "$id"; /bin/rm "$state" ;;
@@ -35,6 +37,8 @@ exec)
         exec /bin/bash -c "$(echo "$last" | sed "s,/dev/shm,$HOME/shm,g")"
     fi ;; esac
     case "$last" in
+    *"> /dev/shm/live-view-password"*) echo on > "$HOME/screen" ;;
+    *"do xdotool getdisplaygeometry"*) test -f "$HOME/screen" ;;
     *ICAClient/wfica*) /bin/cat > "$HOME/client" ;;
     *mousemove_relative*) echo on > "$HOME/keeper" ;;
     *"rm -f /dev/shm/keeper"*) /bin/rm -f "$HOME/keeper" ;;

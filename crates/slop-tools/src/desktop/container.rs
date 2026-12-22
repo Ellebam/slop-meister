@@ -122,10 +122,14 @@ impl Desktop {
             if self.id()? != current()? {
                 return Err(GONE);
             }
-            // An image with a live view starts its screen only after the password is there.
-            if let Some(value) = &password {
-                self.inside("vncpasswd -f > /dev/shm/live-view-password.new; mv /dev/shm/live-view-password.new /dev/shm/live-view-password",Some(value.as_bytes()))?;
-            }
+            // An image with a live view starts its screen only after this file is there. Without a
+            // view the file holds no valid password, so the server refuses every login.
+            let write = if password.is_some() {
+                "vncpasswd -f"
+            } else {
+                "echo locked"
+            };
+            self.inside(&format!("{write} > /dev/shm/live-view-password.new; mv /dev/shm/live-view-password.new /dev/shm/live-view-password"),password.as_deref().map(str::as_bytes))?;
             let view = if password.is_some() {
                 "&& pgrep websockify"
             } else {
