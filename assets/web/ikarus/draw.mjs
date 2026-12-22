@@ -1,6 +1,9 @@
 // Ikarus page, part 3: the drawing helpers that the theme uses.
-import {TAU, sin, cos, abs, max, PI, clamp} from './gl.mjs';
+import {TAU, sin, cos, abs, max, clamp} from './gl.mjs';
 import {stateKey} from './sim.mjs';
+
+const ringCache = new Map();
+const unitRing = n => { let u = ringCache.get(n); if (!u) { u = new Float32Array((n + 1) * 2); for (let i = 0; i <= n; i++) { const a = TAU * i / n; u[i * 2] = cos(a); u[i * 2 + 1] = sin(a); } ringCache.set(n, u); } return u; };
 
 export function addDrawing(E) {
   const {R, cam, C, reduce} = E;
@@ -9,24 +12,27 @@ export function addDrawing(E) {
   E.pos = (f, k, out) => E.W.path(f, clamp(k, 0, 1), out || E.tmp);
   E.px = o => { const p = cam.project(o.x, o.y, o.z); return p ? 1 / p.s : 1; };
   E.bbArc = (x, y, z, rad, a0, a1, w, c, al, n) => { const r = cam.right, u = cam.up; n = max(2, Math.ceil((n || 32) * abs(a1 - a0) / TAU)); let px = 0, py = 0, pz = 0;
-    for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n, s = sin(a) * rad, k = cos(a) * rad, nx = x + r[0] * s + u[0] * k, ny = y + r[1] * s + u[1] * k, nz = z + r[2] * s + u[2] * k;
+    const full = a0 === 0 && a1 === TAU ? unitRing(n) : null;
+    for (let i = 0; i <= n; i++) { const k = (full ? full[i * 2] : cos(a0 + (a1 - a0) * i / n)) * rad, s = (full ? full[i * 2 + 1] : sin(a0 + (a1 - a0) * i / n)) * rad, nx = x + r[0] * s + u[0] * k, ny = y + r[1] * s + u[1] * k, nz = z + r[2] * s + u[2] * k;
       if (i) R.seg(px, py, pz, nx, ny, nz, w, c[0], c[1], c[2], al, al); px = nx; py = ny; pz = nz; } };
-  E.flatRing = (x, y, z, rad, w, c, al, n, tilt, a0, frac) => { const st = sin(tilt || 0), ct = cos(tilt || 0); a0 = a0 || 0; frac = frac === undefined ? 1 : frac; n = max(2, Math.ceil((n || 40) * frac)); let px = 0, py = 0, pz = 0;
-    for (let i = 0; i <= n; i++) { const a = a0 + frac * TAU * i / n, dx = cos(a) * rad, dz = sin(a) * rad, nx = x + dx, ny = y + dz * st, nz = z + dz * ct;
+  E.flatRing = (x, y, z, rad, w, c, al, n, tilt, a0, frac, node = 0) => { const sn = sin(node), cn = cos(node), st = sin(tilt || 0), ct = cos(tilt || 0); a0 = a0 || 0; frac = frac === undefined ? 1 : frac; n = max(2, Math.ceil((n || 40) * frac)); let px = 0, py = 0, pz = 0;
+    const full = a0 === 0 && frac === 1 ? unitRing(n) : null;
+    for (let i = 0; i <= n; i++) { const dx = (full ? full[i * 2] : cos(a0 + frac * TAU * i / n)) * rad, dz = (full ? full[i * 2 + 1] : sin(a0 + frac * TAU * i / n)) * rad, nx = x + dx * cn + dz * ct * sn, ny = y + dz * st, nz = z - dx * sn + dz * ct * cn;
       if (i) R.seg(px, py, pz, nx, ny, nz, w, c[0], c[1], c[2], al, al); px = nx; py = ny; pz = nz; } };
-  E.progressRing = (o, rad, p, c, al, w) => { w = w || -1; E.bbArc(o.x, o.y, o.z, rad, 0, TAU, w, c, al * .16, 28); if (p > .01) E.bbArc(o.x, o.y, o.z, rad, 0, TAU * p, w * 1.7, c, al, 28); };
-  E.tickRing = (o, rad, total, doneF, c, al) => { const g = .1; for (let i = 0; i < total; i++) { const a0 = i / total * TAU + g / 2, a1 = (i + 1) / total * TAU - g / 2, f = clamp(doneF - i, 0, 1);
-      E.bbArc(o.x, o.y, o.z, rad, a0, a1, -1.1, c, al * .2, 44); if (f > 0) E.bbArc(o.x, o.y, o.z, rad, a0, a0 + (a1 - a0) * f, -2, c, al * (f >= 1 ? .95 : .6), 44); } };
+  E.orbits = () => {
+    let count = 0;
+    for (const a of E.W.agents) {
+      const o = a.anchor;
+      if (!E.inFocus(a) || !o || a.route || a.swap || a.vis < .95 || (!o.mid && o.vis < .95)) continue;
+      if (++count > 24) break;
+      E.flatRing(o.x, o.y, o.z, a.orad, -1.15, C.files, E.phone ? .065 : .09, E.phone ? 28 : 40, a.otilt, 0, 1, a.onode);
+    }
+  };
   E.beacon = (o, rad) => { const c = ['failed', 'approval'].includes(o.why) ? C.fail : C.need, t = reduce ? .4 : E.t;
     for (let i = 0; i < 2; i++) { const k = (t * .55 + i / 2) % 1; E.bbArc(o.x, o.y, o.z, rad * (1 + k * .9), 0, TAU, -1.5, c, (1 - k) * .95 * o.vis, 30); }
     E.sp(o.x, o.y, o.z, rad * 2.2, c, (.2 + .14 * sin(t * 5)) * o.vis, 0); };
-  E.trail = (f, k, span, n, w, c, a) => { let p = E.pos(f, k), px = p[0], py = p[1], pz = p[2];
-    for (let i = 1; i <= n; i++) { const kk = k - span * i / n; if (kk < 0) break; p = E.pos(f, kk); R.seg(px, py, pz, p[0], p[1], p[2], w * (1 - .55 * i / n), c[0], c[1], c[2], a * (1 - (i - 1) / n), a * (1 - i / n)); px = p[0]; py = p[1]; pz = p[2]; } };
-  // tool mark: Claude is a starburst, Antigravity is a diamond, Codex is a hexagon. Never smaller than 5 px, so the mark stays readable from far away.
-  E.glyph = (o, size, c, al) => { const r = cam.right, u = cam.up, x = o.x, y = o.y, z = o.z; size = max(size, 5 * E.px(o));
-    if (o.tool === 'claude') for (let i = 0; i < 4; i++) { const a = i * PI / 4, s = sin(a) * size, k = cos(a) * size, dx = r[0] * s + u[0] * k, dy = r[1] * s + u[1] * k, dz = r[2] * s + u[2] * k; R.seg(x - dx, y - dy, z - dz, x + dx, y + dy, z + dz, -1.1, c[0], c[1], c[2], al, al); }
-    else if (o.tool === 'antigravity') { E.bbArc(x, y, z, size * 1.05, 0, TAU, -1.2, c, al, 4); R.sp(x, y, z, size * .35, c[0], c[1], c[2], al, 4); }
-    else { E.bbArc(x, y, z, size * .95, 0, TAU, -1.2, c, al, 6); R.sp(x, y, z, size * .32, c[0], c[1], c[2], al, 1); } };
+  E.trail = (f, k, span, n, w, c, a) => { span = Math.min(k, span); let p = E.pos(f, k), px = p[0], py = p[1], pz = p[2];
+    for (let i = 1; i <= n; i++) { const kk = k - span * i / n; p = E.pos(f, kk); R.seg(px, py, pz, p[0], p[1], p[2], w * (1 - .8 * (i - .5) / n), c[0], c[1], c[2], a * (1 - (i - 1) / n), a * (1 - i / n)); px = p[0]; py = p[1]; pz = p[2]; } };
   const lk = {c: C.sender, gain: 1, mode: 0};
   E.agentLook = a => { const pulse = reduce ? 1 : .78 + .22 * sin(E.t * 5 + a.seed * 9);
     // one table gives the colour of a state here, on the labels and on the Board
@@ -36,10 +42,78 @@ export function addDrawing(E) {
     else if (a.state === 'gone') { lk.gain = 1; lk.mode = 0; }
     else { lk.gain = a.state === 'work' ? 1 : a.state === 'think' ? .82 : .42; lk.mode = a.state === 'work' ? 2 : a.state === 'think' ? 1 : 0; }
     return lk; };
-  E.fxDefault = (x, k) => { const o = x.o, c = C[x.kc] || C.you, A = o.vis, r = cam.right, u = cam.up;
-    if (x.type === 'impact') { E.bbArc(o.x, o.y, o.z, o.r * (.7 + 1.5 * k), 0, TAU, -1.3, c, (1 - k) * .7 * A, 28); E.sp(o.x, o.y, o.z, o.r * 1.7, c, (1 - k) * (1 - k) * .7 * A, 0); }
+  E.fxDefault = (x, k) => { const o = x.o, c = C[x.kc] || C.you, A = o.vis;
+    if (x.type === 'impact') {
+      const fade = max(0, 1 - k * 2);
+      if (fade) E.bbArc(o.x, o.y, o.z, o.r * (reduce ? 1.45 : 1.95 - 1.2 * fade * fade), 0, TAU, -1.7, c, fade * A, 28);
+    }
     else if (x.type === 'spawn') E.sp(o.x, o.y, o.z, o.r * 1.3, c, (1 - k) * .45 * A, 0);
-    else if (x.type === 'done') { for (let i = 0; i < 2; i++) { const kk = clamp(k * 1.3 - i * .25, 0, 1); E.bbArc(o.x, o.y, o.z, o.r * (1 + 4 * kk), 0, TAU, -1.7, C.ok, (1 - kk) * .9, 40); }
-      for (let i = 0; i < 12; i++) { const a = i / 12 * TAU + o.seed * 7, d = o.r * (1 + 4.5 * k), s = sin(a) * d, q = cos(a) * d; E.sp(o.x + r[0] * s + u[0] * q, o.y + r[1] * s + u[1] * q, o.z + r[2] * s + u[2] * q, o.r * .4, C.ok, (1 - k) * 1.2, 2); } }
     else if (x.type === 'fail') { E.sp(o.x, o.y, o.z, o.r * 3 * (1 + k), C.fail, (1 - k) * .8, 0); E.bbArc(o.x, o.y, o.z, o.r * (1 + 3 * k), 0, TAU, -1.6, C.fail, (1 - k) * .9, 30); } };
+}
+
+// Keep action data only. Retaining a flight would keep its callback and the agent's cloud alive.
+export function addPlayback(E, $, select) {
+  const {W} = E, history = [], seen = new WeakSet(), scrub = $('scrub'), follow = $('b-follow'), status = $('following');
+  let sample = [], end = 0, pair;
+  E.inFocus = o => !E.follow || o === W.sel || o === E.follow.flight?.from || o === E.follow.flight?.to || o.state === 'wait';
+  function record() {
+    const cutoff = W.epoch + W.t - 30;
+    for (const f of W.flights) if (!seen.has(f)) {
+      seen.add(f);
+      const {from, to, kc, label, t0, dur, seed, seed2, back, hero} = f;
+      history.push({from: from.id, to: to.id, kc, label, t0: W.epoch + t0, dur, seed, seed2, back, hero});
+    }
+    while (history.length > 512 || history.length && history[0].t0 + history[0].dur < cutoff) history.shift();
+  }
+  function seek() {
+    const t = end + scrub.valueAsNumber, flights = [];
+    for (const f of sample) if (f.t0 <= t && t < f.t0 + f.dur) {
+      const from = W.objs.find(o => o.id === f.from), to = W.objs.find(o => o.id === f.to);
+      if (from?.vis > .02 && to?.vis > .02) flights.push({...f, from, to});
+    }
+    E.historyView = {t, flights};
+    scrub.style.setProperty('--p', 100 * (1 - scrub.valueAsNumber / scrub.min));
+    $('ago').textContent = 'Replay  −' + (-scrub.valueAsNumber).toFixed(1) + 's';
+    scrub.setAttribute('aria-valuetext', (-scrub.valueAsNumber).toFixed(1) + ' seconds before replay, ' + flights.length + ' actions');
+    E.markDirty();
+  }
+  function clear() {
+    E.follow = E.historyView = pair = null; sample = [];
+    $('replay').hidden = follow.hidden = true; $('legend').hidden = false;
+  }
+  function exit() {
+    if (E.follow) select(null);
+    if (E.historyView) { clear(); E.markDirty(); $('b-replay').focus(); }
+  }
+  $('b-replay').onclick = () => {
+    if (E.historyView) return exit();
+    select(null); end = W.epoch + W.t; sample = history.slice();
+    const ticks = new Set(sample.map(f => Math.floor(100 + (f.t0 - end) / .3)));
+    scrub.style.backgroundImage = ticks.size ? 'linear-gradient(90deg,' + [...ticks].sort((a,b) => a-b).map(i => 'transparent ' + i + '%,var(--heart) 0 ' + (i + .45) + '%,transparent 0').join(',') + ')' : '';
+    $('replay').hidden = false; $('legend').hidden = true;
+    scrub.value = sample.length ? clamp(sample.at(-1).t0 - end + .55, -30, 0) : 0;
+    seek(); scrub.focus();
+  };
+  scrub.oninput = seek; $('b-now').onclick = follow.onclick = exit;
+  $('b-focus').onclick = () => {
+    const a = W.sel;
+    if (a?.type !== 'agent' || a.state === 'gone') return;
+    select(a); E.follow = {a}; follow.hidden = false; $('legend').hidden = true; follow.focus();
+  };
+  function update() {
+    if (E.historyView) {
+      if (E.historyView.flights.some(f => !W.objs.includes(f.from) || !W.objs.includes(f.to) || f.from.vis <= .02 || f.to.vis <= .02)) seek();
+      return;
+    }
+    if (!E.follow) return;
+    const {a} = E.follow;
+    if (a !== W.sel || a.state === 'gone') return exit();
+    const f = E.follow.flight = W.flights.find(x => x.rec && x.rec === pair)
+      || W.flights.find(x => x.from === a || x.to === a);
+    if (f) pair = f.rec;
+    const text = f ? (f.back ? 'Reply' : 'Request') + ' · ' + f.from.name + ' → ' + f.to.name : 'Focus · ' + a.name;
+    if (status.textContent !== text) status.textContent = text;
+  }
+  E.exitPlayback = exit;
+  return {record, update, clear, exit};
 }

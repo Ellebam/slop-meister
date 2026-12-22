@@ -44,7 +44,8 @@ test('the collector reads an alarm only from a question, through the store into 
     const W = liveWorld({seed: 3}, () => now); W.apply(live.value()); W.step(.05);
     const seen = Object.fromEntries(W.agents.map(a => [a.name, [a.tool, a.turn, W.stateWord(a)]]));
     assert.deepEqual(seen, {'c-question': ['claude', 'asks', 'needs you · question'], 'x-question': ['codex', 'asks', 'needs you · question'],
-      'c-report': ['claude', 'ended', 'turn ended'], 'x-background': ['codex', 'ended', 'turn ended'], 'c-silent': ['claude', 'open', 'turn open'],
+      // This collector sends no state of Orca, so an open turn alone reads idle on the page.
+      'c-report': ['claude', 'ended', 'idle'], 'x-background': ['codex', 'ended', 'idle'], 'c-silent': ['claude', 'open', 'idle'],
       'c-late': ['claude', 'asks', 'needs you · question']});
     assert.deepEqual(W.needs().map(a => a.name).sort(), ['c-late', 'c-question', 'x-question']);
   } finally { await rm(home, {recursive: true}); }

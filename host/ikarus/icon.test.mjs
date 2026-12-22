@@ -115,7 +115,7 @@ test('the viewer serves a bot icon at its own address, keeps the bytes out of th
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
 });
 
-test('the page draws a round icon for a bot with an image, keeps the marker for a bot without one or with an image that fails, and loads each image once', {timeout: 240000}, async () => {
+test('the page draws a round icon for a bot with an image, keeps the cloud of a bot without one or with an image that fails, and loads each image once', {timeout: 240000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-icons-page-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''}, now = Date.now();
   const bot = (name, extra) => ({id: 'mac:bot:' + name, host: 'mac', name, tool: 'Codex', role: 'bot', status: 'connected', plot: 'bots', ...extra});
   const server = await viewer(directory, live, config);
@@ -137,10 +137,9 @@ test('the page draws a round icon for a bot with an image, keeps the marker for 
     await page.waitForFunction(search => window.__images.has(search), `?id=mac%3Abot%3AShown&v=${shown}`);
     const icons = await page.evaluate(() => window.__ikarus.W.agents.map(a => [a.name, a.icon]));
     assert.deepEqual(icons.map(([name, rev]) => [name, /^[a-f0-9]{12}$/.test(rev)]).sort(), [['Broken', true], ['Plain', false], ['Shown', true], ['Worker', false]]);
-    // the tool mark stays under the icon, and a bot without an image or with a failed one shows it alone
-    await page.evaluate(() => { const E = window.__ikarus, glyph = E.glyph; window.__glyphs = []; E.glyph = (o, ...rest) => { window.__glyphs.push([o.x, o.z]); return glyph(o, ...rest); }; });
-    await page.waitForTimeout(1500);
-    assert.deepEqual(await page.evaluate(() => window.__ikarus.W.agents.map(a => [a.name, window.__glyphs.some(([x, z]) => Math.abs(x - a.x) < 1e-3 && Math.abs(z - a.z) < 1e-3)]).sort()), [['Broken', true], ['Plain', true], ['Shown', true], ['Worker', true]]);
+    // only a loaded image is drawn in place of the cloud
+    await page.waitForFunction(() => window.__ikarus.W.agents.some(a => a.drawn));
+    assert.deepEqual(await page.evaluate(() => window.__ikarus.W.agents.filter(a => a.drawn).map(a => a.name)), ['Shown']);
     assert.deepEqual([...await page.evaluate(() => [...window.__images])], [`?id=mac%3Abot%3AShown&v=${shown}`]);
     // each image is asked for once, and only for a bot that has one
     assert.deepEqual(requests.filter(url => url.startsWith('/api/icon')).sort(), [`/api/icon?id=mac%3Abot%3ABroken&v=${live.value().sessions.find(s => s.name === 'Broken').iconRevision}`, `/api/icon?id=mac%3Abot%3AShown&v=${shown}`]);

@@ -11,35 +11,110 @@ const short = name => name.length > 20 ? name.slice(0, 19) + '…' : name;
 
 export function addLabels(E, g2, {cs, ui, icons}) {
   const {W, cam, THEME} = E;
-  const fam = getComputedStyle(document.body).fontFamily, placed = [], textWidths = new Map(); let discs = [], dprO = 1; E.placed = placed;
+  let fam = '', discs = [], dprO = 1; const slots = new WeakMap(), placed = [], textWidths = new Map(); E.placed = placed;
   const textWidth = (font, txt) => { const key = font + '\0' + txt; let w = textWidths.get(key);
     if (w === undefined) { g2.font = font; w = g2.measureText(txt).width; if (textWidths.size >= 500) textWidths.delete(textWidths.keys().next().value); textWidths.set(key, w); }
     return w; };
   // a label keeps clear of other labels and of every other object's disc (and its own avatar/core disc when anchor is outside)
-  const free = (x, y, w, h, own) => { if (x < 3 || y < 3 || x + w > innerWidth - 3 || y + h > innerHeight - 3) return false; for (const r of placed) if (x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]) return false;
-    for (const d of discs) if (d.a !== own && hypot(max(x - d.x, 0, d.x - x - w), max(y - d.y, 0, d.y - y - h)) < d.r) return false; return true; };
+  const free = (x, y, w, h, own) => { if (x < 3 || y < 3 || x + w > iw - 3 || y + h > ih - 3) return false; for (const r of placed) if (x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]) return false;
+    for (const d of discs) {
+      if (d.a === own || d.x + d.r <= x || d.x - d.r >= x + w || d.y + d.r <= y || d.y - d.r >= y + h) continue;
+      const dx = max(x - d.x, 0, d.x - x - w), dy = max(y - d.y, 0, d.y - y - h);
+      if (dx * dx + dy * dy < d.r * d.r) return false;
+    }
+    return true; };
   const rr = (x, y, w, h, r) => { g2.beginPath(); if (g2.roundRect) g2.roundRect(x, y, w, h, r); else g2.rect(x, y, w, h); };
   function chip(txt, x, y, off, col, strong, alpha, mem, own) { const font = (strong ? '700 ' : '500 ') + (E.phone ? 11 : 12) + 'px ' + fam, w = textWidth(font, txt) + 26, h = 22, first = mem && mem.ci || 0;
     for (let j = 0; j < 4; j++) { const i = (first + j) % 4, cx = i === 0 ? x + off : i === 1 ? x - off - w : x - w / 2, cy = i === 2 ? y - off - h : i === 3 ? y + off : y - h / 2; if (!free(cx, cy, w, h, own)) continue;
       if (mem) mem.ci = i; placed.push([cx - 3, cy - 3, w + 6, h + 6, txt]); g2.font = font; g2.globalAlpha = alpha; g2.fillStyle = 'rgba(5,8,16,.78)'; rr(cx, cy, w, h, THEME.chipR === undefined ? 11 : THEME.chipR); g2.fill(); g2.strokeStyle = col; g2.lineWidth = strong ? 1.5 : 1; g2.globalAlpha = alpha * (strong ? .95 : .5); g2.stroke();
       g2.globalAlpha = alpha; g2.fillStyle = col; g2.beginPath(); g2.arc(cx + 11, cy + h / 2, 3, 0, TAU); g2.fill(); g2.fillStyle = '#eef3ff'; g2.textBaseline = 'middle'; g2.textAlign = 'left'; g2.fillText(txt, cx + 19, cy + h / 2 + .5); g2.globalAlpha = 1; return true; }
     return false; }
-  function nameTag(txt, x, y, size, alpha, weight, dot, own, leader) {
-    const font = weight + ' ' + size + 'px ' + fam, w = textWidth(font, txt) + 10 + (dot ? 10 : 0), h = size + 4, cx = clamp(x - w / 2, 3, innerWidth - 3 - w);
-    if (!free(cx, y, w, h, own)) return false;
+  function nameTag(txt, x, y, size, alpha, weight, dot, own, leader, width) {
+    const font = weight + ' ' + size + 'px ' + fam, w = width || textWidth(font, txt) + 10 + (dot ? 10 : 0), h = size + 4, cx = clamp(x - w / 2, 3, iw - 3 - w);
+    if (!free(cx, y, w, h, own)) return null;
     placed.push([cx, y, w, h, txt]);
     // Subtle dark scrim behind labels keeps text legible over bright geometry and blooms.
     g2.save(); g2.globalAlpha = min(1, alpha + .15); g2.fillStyle = 'rgba(4,7,16,.62)'; rr(cx, y - 1, w, h + 2, 5); g2.fill();
-    if (leader) { g2.strokeStyle = 'rgba(190,210,255,.32)'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(leader[0], leader[1]); g2.lineTo(clamp(leader[0], cx + 4, cx + w - 4), y); g2.stroke(); }
+    if (leader) {
+      const lx = leader[0] < cx ? cx : leader[0] > cx + w ? cx + w : clamp(leader[0], cx + 4, cx + w - 4);
+      const ly = leader[1] < y ? y : leader[1] > y + h ? y + h : clamp(leader[1], y + 3, y + h - 3);
+      g2.strokeStyle = 'rgba(190,210,255,.32)'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(leader[0], leader[1]); g2.lineTo(lx, ly); g2.stroke();
+    }
     g2.restore();
     const tx = cx + w / 2 + (dot ? 5 : 0); g2.font = font; g2.textAlign = 'center'; g2.textBaseline = 'top';
     g2.fillStyle = 'rgba(0,0,0,.7)'; g2.fillText(txt, tx + 1, y + 2);
     g2.fillStyle = 'rgba(228,236,255,' + alpha + ')'; g2.fillText(txt, tx, y + 1);
     if (dot) { g2.fillStyle = dot; g2.beginPath(); g2.arc(cx + 6, y + 1 + size / 2, 3, 0, TAU); g2.fill(); }
-    return true;
+    return {x: cx + w / 2, y};
+  }
+  const objOff = (o, p) => o.type === 'core' ? clamp(o.r * p.s, 18, 38) + 5
+    : o.type === 'hub' ? clamp(o.r * p.s * 1.15, 12, 20) + 3
+    : clamp(o.r * p.s * 1.35, 14, 26) + 4;
+  function objTag(o, p, txt, sz, alpha, weight, cp) {
+    const off = objOff(o, p), rVis = off - (o.type === 'hub' ? 3 : 4), h = sz + 4;
+    const w = textWidth(weight + ' ' + sz + 'px ' + fam, txt) + 10, hw = w / 2;
+    let barBox = null;
+    if (o.type === 'project' && o.total > 0) {
+      const d = o.r * 2.05, bp = cam.project(o.x - cam.up[0] * d, o.y - cam.up[1] * d, o.z - cam.up[2] * d);
+      if (bp) { const bw = o.r * bp.s * 1.9 + 4; barBox = [bp.x - bw, bp.y - 7, bw * 2, 14]; }
+    }
+    const hitsBar = (cx, sy) => {
+      if (!barBox) return false;
+      return cx < barBox[0] + barBox[2] && cx + w > barBox[0] && sy < barBox[1] + barBox[3] && sy + h > barBox[1];
+    };
+    const rOwn = o.r * p.s * .75, hub = o.type === 'hub', big = o.type === 'project' || o.type === 'machine';
+    const slot = slots.get(o);
+    const tryAt = (sx, sy, ldr, side, reuse) => {
+      const cx = clamp(sx - hw, 3, iw - 3 - w);
+      if ((side > 0 && cx < p.x + rOwn) || (side < 0 && cx + w > p.x - rOwn) || hitsBar(cx, sy)) return null;
+      const box = nameTag(txt, sx, sy, sz, alpha, weight, undefined, o, ldr, w);
+      if (box && !reuse && !o.route && !o.swap) {
+        const far = hypot(max(0, Math.abs(box.x - p.x) - hw), max(0, Math.abs(sy + h / 2 - p.y) - h / 2)) > (hub ? 56 : 42);
+        slots.set(o, {mode: W.mode, off, w, h, dx: sx - p.x, dy: sy - p.y, side, leader: ldr && [ldr[0] - p.x, ldr[1] - p.y], far});
+      }
+      return box;
+    };
+    // Keep a legal fallback when an orbiting worker uncovers the preferred spot.
+    if (!o.route && !o.swap && slot?.mode === W.mode && slot.w === w && slot.h === h && Math.abs(slot.off - off) < .01 && !(slot.far && cs.rest)) {
+      const l = slot.leader, old = tryAt(p.x + slot.dx, p.y + slot.dy, l && [p.x + l[0], p.y + l[1]], slot.side, true);
+      if (old) return old;
+    }
+    const ox = hub && cp ? p.x - cp.x : 0, oy = hub && cp ? p.y - cp.y : 1;
+    const sides = ox < -1 ? [-1, 1] : [1, -1], upFirst = hub && cp && oy < -1;
+    const hit = !upFirst && tryAt(p.x, p.y + off, undefined, 0);
+    if (hit || o.route) return hit;
+    if (upFirst) { const up = tryAt(p.x, p.y - off - h, undefined, 0); if (up) return up; }
+    const rings = big ? [0, 8, 16, 24, 30] : hub ? [0, 6, 12, 18, 26, 34, 42, 50] : [0, 8, 14];
+    const rl = hypot(ox, oy), hh = h / 2;
+    for (const extra of rings) {
+      const d = off + extra, r2 = rVis * .7;
+      if (hub && rl > 2) {
+        const a0 = Math.atan2(oy, ox);
+        for (let k = 0; k < 16; k++) for (const s of k ? [1, -1] : [1]) {
+          const a = a0 + s * k * .2, ux = Math.cos(a), uy = Math.sin(a);
+          const sx = p.x + ux * (d + hw * Math.abs(ux)), sy = p.y + uy * (d + hh * Math.abs(uy)) - hh;
+          const rad = tryAt(sx, sy, [p.x + ux * rVis, p.y + uy * rVis], ux > .3 ? 1 : ux < -.3 ? -1 : 0);
+          if (rad) return rad;
+        }
+      }
+      let res = (upFirst ? tryAt(p.x, p.y + d, [p.x, p.y + rVis], 0) : extra && tryAt(p.x, p.y + d, [p.x, p.y + rVis], 0))
+        || tryAt(p.x, p.y - d - h, [p.x, p.y - rVis], 0);
+      if (res) return res;
+      for (const s of sides) {
+        const sx = p.x + s * (d + hw);
+        res = tryAt(sx, p.y - h / 2, [p.x + s * rVis, p.y], s) || tryAt(sx, p.y - h - 2, [p.x + s * r2, p.y - r2], s) || tryAt(sx, p.y + 2, [p.x + s * r2, p.y + r2], s);
+        if (res) return res;
+      }
+      for (const dx of big || hub ? [18, -18, 36, -36] : [18, -18]) {
+        const s = dx > 0 ? 1 : -1;
+        res = tryAt(p.x + dx, p.y + d, [p.x + s * r2, p.y + r2], 0) || tryAt(p.x + dx, p.y - d - h, [p.x + s * r2, p.y - r2], 0);
+        if (res) return res;
+      }
+    }
+    return null;
   }
   // the repositories of a plot in a small line under its name: the most names that fit the screen and the other labels, then the count of the rest
-  function repoLine(names, x, y, own) { const font = '500 10px ' + fam, room = 2 * min(x - 3, innerWidth - 3 - x) - 8;
+  function repoLine(names, x, y, own) { const font = '500 10px ' + fam, room = 2 * min(x - 3, iw - 3 - x) - 8;
     for (let k = names.length; k > 0; k--) { const txt = names.slice(0, k).join(', ') + (k < names.length ? ' +' + (names.length - k) + ' more' : '');
       if (textWidth(font, txt) <= room && nameTag(txt, x, y, 10, .66, 500, undefined, own)) return; }
     if (names.length) nameTag(names.length === 1 ? '1 repository' : names.length + ' repositories', x, y, 10, .66, 500, undefined, own); }
@@ -50,7 +125,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
     const d = a.drawn ? a.r * p.s * 2 + 5 : rad + 4;
     if (W.mode === 'boss') {
       if (nameTag(t, p.x, p.y + d, 10.5, alpha, weight, col, a)) return true;
-      if (a.drawn) return false;
+      if (a.drawn || a.route) return false;
       if (a.lead) {
         for (const dx of [24, -24, 44, -44]) if (nameTag(t, p.x + dx, p.y + rad + 2, 10.5, alpha, weight, col, a, [p.x, p.y + rad])) return true;
         return nameTag(t, p.x, p.y + d + 14, 10.5, alpha, weight, col, a, [p.x, p.y + rad]);
@@ -60,6 +135,7 @@ export function addLabels(E, g2, {cs, ui, icons}) {
         nameTag(t, p.x - rad - 6 - wEst / 2, p.y - 8, 10.5, alpha, weight, col, a);
     }
     if (nameTag(t, p.x, p.y + d, 10.5, alpha, weight, col, a)) return true;
+    if (a.route) return false;
     if (a.drawn) return nameTag(t, p.x, p.y - d - 12, 10.5, alpha, weight, col, a);
     const wEst = textWidth(weight + ' 10.5px ' + fam, t) + 20;
     return nameTag(t, p.x + rad + 6 + wEst / 2, p.y - 8, 10.5, alpha, weight, col, a) ||
@@ -70,32 +146,42 @@ export function addLabels(E, g2, {cs, ui, icons}) {
       nameTag(t, p.x, p.y + d + 32, 10.5, alpha, weight, col, a) ||
       nameTag(t, p.x, p.y - d - 50, 10.5, alpha, weight, col, a);
   }
-  function draw() { g2.setTransform(dprO, 0, 0, dprO, 0, 0); g2.clearRect(0, 0, innerWidth, innerHeight); placed.length = 0; const m = cs.m, iw = innerWidth, ih = innerHeight;
-    placed.push([0, 0, iw, m.t - 8], [0, ih - m.b + 8, iw, m.b]); if (m.r > 30) placed.push([iw - m.r, 0, m.r, ih]); if (m.l > 30) placed.push([0, 0, m.l, ih]);
-    const raw = (o, v = .5) => o.vis > v ? cam.project(o.x, o.y, o.z) : null, lr = THEME.labelR || 1.5; icons(raw);
-    const P = (o, v) => { const p = raw(o, v); if (p && o.drawn) { p.x = o.drawn.x; p.y = o.drawn.y; } return p; };
-    // Exclude avatars, agent cores, and solid crystal/hub discs across Plot, Machine, and Boss modes so text never crosses a face or crystal.
+  const proj = new Map();
+  let lastDrawAt = -1e9, iw, ih;
+  function draw(nowMs = 0, force = true, fast = true) {
+    const m = cs.m;
+    if (!force && !fast && nowMs - lastDrawAt < 60) return;
+    iw = innerWidth; ih = innerHeight;
+    if (!fam) fam = getComputedStyle(document.body).fontFamily;
+    lastDrawAt = nowMs;
+    g2.setTransform(dprO, 0, 0, dprO, 0, 0); g2.clearRect(0, 0, iw, ih); placed.length = 0; proj.clear();
+    placed.push([0, 0, iw, m.t - 4], [0, ih - m.b - 2, iw, m.b + 2]); if (m.r > 30) placed.push([iw - m.r, 0, m.r, ih]); if (m.l > 30) placed.push([0, 0, m.l, ih]);
+    for (const o of W.objs) if (o.vis > .02 || o.swap || o === W.sel) { const p = cam.project(o.x, o.y, o.z); if (p) proj.set(o, p); }
+    const raw = (o, v = .5) => o.vis > v ? (proj.get(o) || null) : null; icons(o => raw(o, o.swap ? -1 : .5));
+    const P = (o, v) => { const p = raw(o, v); return p && o.drawn ? {x: o.drawn.x, y: o.drawn.y, w: p.w, s: p.s} : p; };
+    const visAlpha = (o, base) => o.swap ? base * clamp((o.vis - .35) / .65, 0, 1) : base;
     const bossMode = W.mode === 'boss';
-    discs = [];
+    discs.length = 0;
     for (const a of W.agents) { const p = raw(a, .02); if (!p) continue;
-      if (a.drawn) discs.push({a, x: a.drawn.x, y: a.drawn.y, r: a.drawn.r + 2});
+      if (a.drawn && a.vis > .2) discs.push({a, x: a.drawn.x, y: a.drawn.y, r: a.drawn.r + 2});
       discs.push({a, x: p.x, y: p.y, r: bossMode ? a.r * p.s : a.r * p.s * .45}); }
-    for (const o of W.objs) { if (o.type === 'agent') continue; const p = raw(o, .2); if (p) discs.push({a: o, x: p.x, y: p.y, r: o.r * p.s * .65}); }
+    for (const o of W.objs) { if (o.type === 'agent') continue; const p = raw(o, .2); if (p) discs.push({a: o, x: p.x, y: p.y, r: o.type === 'core' ? min(o.r * p.s * .45, 22) : o.r * p.s * .65}); }
     const shown = a => { const p = P(a); return p && p.x >= m.l && p.x <= iw - m.r && p.y >= m.t && p.y <= ih - m.b; };
     const cap = bossMode ? (E.phone ? NAMES_BOSS_PHONE : NAMES_BOSS) : (E.phone ? NAMES_PHONE : NAMES);
-    const queue = nameQueue(W.agents.filter(a => a !== W.sel && shown(a)), cap);
+    const queue = nameQueue(W.agents.filter(a => a !== W.sel && (!E.follow || E.inFocus(a)) && shown(a)), cap);
     for (const a of queue) if (a.state === 'wait') { const p = P(a); for (let k = 0; k < NEED_RINGS && !chip(short(a.name) + ' · ' + NEED_WORDS[a.why], p.x, p.y, a.r * p.s * 1.7 + 8 + RING * k, color(a), true, 1, a, a); k++); }
-    if (W.sel) { const o = W.sel, p = P(o); if (p) nameTag(o.name, p.x, p.y + (o.drawn ? o.drawn.r : o.r * p.s * (o.type === 'agent' ? 2 : lr)) + 5, 13, 1, 700, undefined, o); }
-    if (ui.labels) for (const a of queue) { if (a.state === 'wait' || attention(a) > 2) continue; const p = P(a); agentTag(a, p, .9, 600); }
+    const cp = W.core ? raw(W.core, -1) : null;
+    if (W.sel) { const o = W.sel, p = P(o); if (p) { if (o.type === 'agent') nameTag(o.name, p.x, p.y + (o.drawn ? o.drawn.r : o.r * p.s * 2) + 5, 13, 1, 700, undefined, o); else objTag(o, p, o.name, 13, 1, 700, cp); } }
+    if (ui.labels) for (const a of queue) { if (a.state === 'wait' || attention(a) > 2) continue; const al = visAlpha(a, .9); if (al < .08) continue; const p = P(a); agentTag(a, p, al, 600); }
     if (!ui.labels) return; let budget = W.maxHero;
-    for (const x of W.fx) if (x.type === 'note' && x.top) { const o = x.o, p = P(o, -1); if (p) chip(x.label, p.x, p.y, o.r * p.s * 2.3 + 8, THEME.colors[x.kc], true, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, o); }
-    for (const f of W.flights) if (f.hero && budget > 0) { const k = easeIO((W.t - f.t0) / f.dur); if (k < .05) continue; const q = E.pos(f, k), p = cam.project(q[0], q[1], q[2]); if (p && chip(f.label, p.x, p.y, 13, THEME.colors[f.kc], false, 1, f)) budget--; }
-    for (const x of W.fx) if (x.type === 'note' && !x.top && budget > 0) { const p = P(x.o); if (p && chip(x.label, p.x, p.y, x.o.r * p.s + 10, THEME.colors[x.kc], false, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, x.o)) budget--; }
-    for (const o of W.objs) { if (o === W.sel || o.type === 'agent') continue; const p = P(o), big = o.type === 'project' || o.type === 'machine'; if (!p) continue;
-      const y0 = p.y + o.r * p.s * (o.type === 'core' ? 1 : o.type === 'hub' ? THEME.labelHub || lr : lr) + 5;
-      let y = y0, named = nameTag(big ? o.name.toUpperCase() : o.name, p.x, y, big ? 12 : 11, o.type === 'hub' ? .66 : .9, big ? 700 : 500, undefined, o);
-      if (!named && o.type === 'project') for (const alt of [y0 + 12, p.y - o.r * p.s * lr - 20]) if (nameTag(o.name.toUpperCase(), p.x, alt, 12, .9, 700, undefined, o)) { y = alt; named = true; break; }
-      if (o.type === 'project' && named) repoLine(W.projRepos?.(o) || [], p.x, y + 18, o); }
-    for (const a of queue) { if (a.state === 'wait' || attention(a) < 3) continue; const p = P(a); if (a.r * p.s > (bossMode ? 4 : a.lead ? 10 : 14)) agentTag(a, p, .68, 500); } }
+    if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && x.top) { const o = x.o, p = P(o, -1); if (p) chip(x.label, p.x, p.y, o.r * p.s * 2.3 + 8, THEME.colors[x.kc], true, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, o); }
+    for (const f of (E.historyView || W).flights) if ((E.follow ? E.follow.flight === f && !f.back : f.hero) && budget > 0) { const k = easeIO(((E.historyView || W).t - f.t0) / f.dur); if (k < .05) continue; const q = E.pos(f, k), p = cam.project(q[0], q[1], q[2]); if (p && chip(f.label, p.x, p.y, 13, THEME.colors[f.kc], false, 1, f)) budget--; }
+    if (!E.historyView) for (const x of W.fx) if (x.type === 'note' && (!E.follow || E.inFocus(x.o)) && !x.top && budget > 0) { const p = P(x.o); if (p && chip(x.label, p.x, p.y, x.o.r * p.s + 10, THEME.colors[x.kc], false, clamp((x.life - (W.t - x.t0)) / .5, 0, 1), x, x.o)) budget--; }
+    for (const kind of ['project', 'machine', 'hub', 'core']) {
+      for (const o of W.objs) { if (o === W.sel || o.type !== kind || (E.follow && !E.inFocus(o))) continue; const al = visAlpha(o, kind === 'hub' ? .66 : .9); if (al < .08) continue; const p = P(o), big = kind === 'project' || kind === 'machine'; if (!p) continue;
+        const hit = objTag(o, p, big ? o.name.toUpperCase() : o.name, big ? 12 : 11, al, big ? 700 : 500, cp);
+        if (kind === 'project' && hit && !o.swap) repoLine(W.projRepos?.(o) || [], hit.x, hit.y + 18, o); }
+    }
+    for (const a of queue) { if (a.state === 'wait' || attention(a) < 3) continue; const al = visAlpha(a, .68); if (al < .08) continue; const p = P(a); if (a.r * p.s > (bossMode ? 4 : a.lead ? 10 : 14)) agentTag(a, p, al, 500); } }
   return {draw, scale: d => { dprO = d; }};
 }

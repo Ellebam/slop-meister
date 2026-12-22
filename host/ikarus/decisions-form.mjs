@@ -1,6 +1,6 @@
 // The controls of one question, the fields they send to the board, and the buttons at the lower edge of the question.
 // Positions in the page count from zero. The board counts options and actions from one.
-import {esc, inline, linkify} from './decisions-md.mjs';
+import {esc, inline, linkify, quote} from './decisions-md.mjs';
 
 export const LIMIT = 4000; // the board's limit for a written answer and a note
 export const KIND = {action: 'approval', rank: 'rank', one: 'one choice', many: 'several choices', number: 'number', range: 'range', text: 'written answer', none: 'not for this page'};
@@ -14,7 +14,7 @@ export const count = (len, cut, always) => `<p class="cnt${len >= LIMIT * .9 ? '
 const targetLine = a => { const t = Object.fromEntries(a.target), head = t.head ? ` · head ${t.head.slice(0, 12)}` : '', pr = `${t.repository ?? ''} #${t.pull_request ?? ''}`;
   return a.kind === 'merge' ? `${pr} into ${t.branch}${head}` : a.kind === 'push' ? `${t.branch} to ${t.remote}${head}` : a.kind === 'commit' ? `${t.branch} in ${t.directory}${head}` : pr; };
 
-export function form(q, d, cut) {
+export function form(q, d, cut, raw) {
   if (q.document) return '<output data-answer>' + esc((q.kind === 'text' ? d.text : ansOf(q,d)) || 'Complete your answer above.') + '</output>';
   if (q.kind === 'one') return `<div class="opts" role="radiogroup" aria-label="Choose one">${q.opts.map((o, i) => `<label class="opt"><input type="radio" name="one${q.n}" data-one="${i}" ${d.one === i ? 'checked' : ''}><span>${inline(o)}</span>${recOf(q) === i ? '<em>recommended</em>' : ''}${key(i)}</label>`).join('')}</div>`;
   if (q.kind === 'many') return `<div class="opts" role="group" aria-label="Choose one or more">${q.opts.map((o, i) => `<label class="opt"><input type="checkbox" data-many="${i}" ${d.many.includes(i) ? 'checked' : ''}><span>${inline(o)}</span>${key(i)}</label>`).join('')}</div>`;
@@ -31,7 +31,7 @@ export function form(q, d, cut) {
   if (q.kind === 'none') return '<p class="sub">Decisions cannot answer this kind of question. Answer in the chat of the agent.</p>';
   // every stored action with its whole target, its exact command and its text
   const only = q.all ? ' only' : '';
-  return q.acts.map(a => `<div class="act"><p class="sub">Approves${only} this ${esc(a.name)} once</p><div class="facts">${a.target.map(([k, v]) => `<div class="kv"><span class="k">${esc(k.replace(/_/g, ' '))}</span><span class="v">${linkify(v)}</span></div>`).join('')}</div><code class="cmd">${esc(a.command)}</code>${a.text ? `<p class="sub">${a.label}</p><p class="ans txt">${linkify(a.text)}</p>` : ''}</div>`).join('')
+  return q.acts.map(a => `<div class="act md"><p>Approves${only} this ${esc(a.name)} once</p><h4>Target</h4><div class="facts">${a.target.map(([k, v]) => `<div class="kv"><span class="k">${esc(k.replace(/_/g, ' '))}</span><span class="v">${linkify(v)}</span></div>`).join('')}</div><h4>Command</h4><code class="cmd">${esc(a.command)}</code>${a.text ? `<h4>${a.label}</h4>${a.kind === 'commit' ? `<p class="ans txt">${linkify(a.text)}</p>` : quote(a.text, raw)}` : ''}</div>`).join('')
     + `<p class="sub">${q.acts.length > 1 ? 'Each approval runs its command once.' : 'The approval runs this command once.'} A note alone approves nothing.</p>`;
 }
 

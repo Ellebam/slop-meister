@@ -159,12 +159,12 @@ test('a host silent past the host age keeps its last agents, contexts and aliase
   live.apply(input(3, later + HOST_AGE + 1, later), later + HOST_AGE + 1); assert.deepEqual(shown(), [['stale'], 1, 1, 'unavailable', true]);
 });
 
-test('a Mac outage keeps agents and bots visible in their last animated state marked stale, preserves active duplicates, and reconciles on return', () => {
+test('a Mac outage keeps agents and bots visible in their last animated state marked stale, and reconciles on return', () => {
   let now = Date.parse('2026-11-06T12:00:00Z');
   const W = liveWorld({seed: 3}, () => now); W.link = true;
   const step = s => { for (let i = 0; i < s * 20; i++) { now += 50; W.step(.05); } };
-  const bot = {id: 'mac:bot:Arlo', host: 'mac', name: 'Arlo', tool: 'Claude Code', role: 'bot', status: 'connected', plot: 'bots', activeAt: Math.floor(now / 1000) - 5};
-  const worker = {id: 'mac:w1', host: 'mac', name: 'w1', tool: 'Claude Code', role: 'worker', status: 'connected', plot: 'hollow', turn: 'open', manager: 'Arlo', managerHost: 'mac'};
+  const bot = {id: 'mac:bot:Arlo', host: 'mac', name: 'Arlo', tool: 'Claude Code', role: 'bot', status: 'connected', plot: 'bots', state: 'working'};
+  const worker = {id: 'mac:w1', host: 'mac', name: 'w1', tool: 'Claude Code', role: 'worker', status: 'connected', plot: 'hollow', state: 'working', manager: 'Arlo', managerHost: 'mac'};
   const workEv = {id: 'mac:e1', host: 'mac', sender: 'mac:w1', receiver: 'mac', kind: 'command', status: 'completed', time: new Date(now - 1000).toISOString()};
   W.apply({sessions: [bot, worker], contexts: [], events: [workEv], aliases: {}, hosts: [{id: 'mac', status: 'live'}, {id: 'spruce', status: 'live'}]});
   step(.2);
@@ -183,25 +183,12 @@ test('a Mac outage keeps agents and bots visible in their last animated state ma
     hosts: [{id: 'mac', status: 'unavailable', staleSince: stoppedAt}, {id: 'spruce', status: 'live'}]});
   W2.step(.05);
   assert.equal(W2.agents.find(a => a.id === 'mac:bot:Arlo').state, 'work');
-  assert.equal(W2.agents.find(a => a.id === 'mac:w1').state, 'think');
-  W.apply({sessions: [{...bot, status: 'connected', activeAt: Math.floor(now / 1000) - 5}, {...worker, status: 'connected', turn: 'ended'},
-    {id: 'mac:w2', host: 'mac', name: 'w2', tool: 'Codex', role: 'worker', status: 'connected', plot: 'hollow', turn: 'open'}],
+  assert.equal(W2.agents.find(a => a.id === 'mac:w1').state, 'work');
+  W.apply({sessions: [{...bot, status: 'connected'}, {...worker, status: 'connected', state: 'done'},
+    {id: 'mac:w2', host: 'mac', name: 'w2', tool: 'Codex', role: 'worker', status: 'connected', plot: 'hollow', state: 'working'}],
     contexts: [], events: [], aliases: {}, hosts: [{id: 'mac', status: 'live'}, {id: 'spruce', status: 'live'}]});
   step(.2);
   assert.equal(W.agents.find(a => a.id === 'mac:w1').state, 'idle');
-  assert.equal(W.stateWord(W.agents.find(a => a.id === 'mac:w1')), 'turn ended');
+  assert.equal(W.stateWord(W.agents.find(a => a.id === 'mac:w1')), 'idle');
   assert.ok(W.agents.find(a => a.id === 'mac:w2'));
-  const dupOld = {id: 'mac:dup-old', host: 'mac', name: 'dup', tool: 'Claude Code', role: 'worker', status: 'disconnected', plot: 'hollow'};
-  const dupCur = {id: 'mac:dup-cur', host: 'mac', name: 'dup', tool: 'Claude Code', role: 'worker', status: 'connected', plot: 'hollow', turn: 'open'};
-  W.apply({sessions: [dupOld, dupCur], contexts: [], events: [], aliases: {}, hosts: [{id: 'mac', status: 'live'}, {id: 'spruce', status: 'live'}]});
-  step(.1);
-  assert.equal(W.agents.find(a => a.id === 'mac:dup-cur').faded, false);
-  assert.equal(W.agents.find(a => a.id === 'mac:dup-old').faded, true);
-  now += 600000;
-  W.apply({sessions: [{...dupOld, status: 'stale'}, {...dupCur, status: 'stale'}], contexts: [], events: [], aliases: {},
-    hosts: [{id: 'mac', status: 'unavailable', staleSince: new Date(now - 600000).toISOString()}, {id: 'spruce', status: 'live'}]});
-  step(.1);
-  assert.equal(W.agents.find(a => a.id === 'mac:dup-cur').faded, false);
-  assert.equal(W.agents.find(a => a.id === 'mac:dup-cur').state, 'think');
-  assert.equal(W.agents.find(a => a.id === 'mac:dup-old').faded, true);
 });

@@ -1,7 +1,7 @@
 // Ikarus page, part 6: the light of a bot. Its colour comes from the bot's name, its rings from its role, its strength from its work.
 import {TAU, sin, min} from './gl.mjs';
 
-// Eleven calendar-like hues. IKARUS_COLOURS gives a bot its slot, and the spares go to any bot that is not in the table. The first is grey, so it has little saturation.
+// The colours are the Google Calendar colours of the operator. The four projects keep the colour of their calendar entries, the other bots take one more calendar colour each, and the spares go to any bot that is not in the table. Graphite is grey, so it has little saturation.
 const calendar = (hue, sat = 1) => ({hue, sat});
 export const PALETTE = [calendar(220, .18), calendar(291), calendar(231), calendar(153), calendar(355), calendar(50), calendar(195), calendar(22), calendar(95), calendar(258), calendar(335)];
 // Bots with a colour of their own, as a palette slot by lowercase name. The service sends the table, so the page starts with none, and slots outside the table are the spares.
@@ -35,11 +35,11 @@ export const ringsOf = (bot, agents) => bot.dispatcher ? 2 : agents.some(a => a.
 const tint = ({hue, sat}, s, l, a) => `hsla(${hue} ${Math.round(s * sat)}% ${l}% / ${a})`;
 // A frame is light on the additive layer: a pale core that turns to the bot's colour and fades to nothing, and thin pale rings for the role.
 export function drawFrame(g, {x, y, r, id, colour, t, work, rings, alpha}) {
-  const reach = r * 3, phase = hashOf(id) % 628 / 100;
-  const k = (.55 + .45 * work) * (1 + (.18 + .27 * work) * sin(t * .8 + phase));
+  const reach = r * 2.15, phase = hashOf(id) % 628 / 100;
+  const k = (.55 + .45 * work) * (1 + (.13 + .10 * work) * sin(t * .8 + phase));
   g.save(); g.globalAlpha = alpha;
   const glow = g.createRadialGradient(x, y, r * .4, x, y, reach);
-  glow.addColorStop(0, tint(colour, 55, 84, k * .8)); glow.addColorStop(.25, tint(colour, 80, 66, k * .6)); glow.addColorStop(.6, tint(colour, 80, 62, k * .22)); glow.addColorStop(1, tint(colour, 80, 62, 0));
+  glow.addColorStop(0, tint(colour, 46, 84, k * .68)); glow.addColorStop(.25, tint(colour, 61, 70, k * .42)); glow.addColorStop(.6, tint(colour, 60, 65, k * .12)); glow.addColorStop(1, tint(colour, 60, 65, 0));
   g.fillStyle = glow; g.beginPath(); g.arc(x, y, reach, 0, TAU); g.fill();
   g.strokeStyle = tint(colour, 30, 92, .16); g.lineWidth = .75;
   for (let ring = 0; ring < rings; ring++) { g.beginPath(); g.arc(x, y, r * (1.35 + .2 * ring), 0, TAU); g.stroke(); }
