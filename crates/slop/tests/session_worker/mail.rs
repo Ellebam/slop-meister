@@ -55,7 +55,9 @@ fn send(ws: Option<&Path>, params: &str, code: i32, count: usize) -> Value {
         }
     } else {
         assert!(receipt["error"].as_str().unwrap().contains(
-            if receipt["checks"]["head_match"] == true {
+            if receipt["checks"]["leak_scan"] == false {
+                "--check-leak failed: "
+            } else if receipt["checks"]["head_match"] == true {
                 "git status"
             } else {
                 "--head"
@@ -178,6 +180,37 @@ fn clearance_requires_a_matching_clean_head() {
     let receipt = send(Some(&repo.join("app")), &request, 0, 1);
     assert_eq!(receipt["cleared"], true);
     assert_eq!(receipt["checks"]["leak_scan"], true);
+    // A failed check names its cause and never the matched value.
+    let app = repo.join("app");
+    let refused = |request: &str, cause: &str| {
+        let receipt = send(Some(&app), request, 1, 0);
+        assert_eq!(receipt["checks"]["leak_scan"], false);
+        assert!(
+            receipt["error"].as_str().unwrap().contains(cause),
+            "{receipt}"
+        );
+        assert!(!receipt.to_string().contains("SYNTHETIC_99"), "{receipt}");
+    };
+    git(&[
+        "-C",
+        "app",
+        "symbolic-ref",
+        "--delete",
+        "refs/remotes/origin/HEAD",
+    ]);
+    refused(&request, "cannot verify origin/HEAD");
+    git(&[
+        "-C",
+        "app",
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/trunk",
+    ]);
+    fs::write(app.join("leak"), "SYNTHETIC_99").unwrap();
+    git(&["-C", "app", "add", "leak"]);
+    git(&["-C", "app", "commit", "-qm", "Add leak"]);
+    let request = gate(git(&["-C", "app", "rev-parse", "HEAD"])) + " --check-leak";
+    refused(&request, "failed: private identifier or secret found");
 }
 
 #[test]
