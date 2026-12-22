@@ -198,7 +198,11 @@ jobs:
 
   sign:
     needs: [attest, tests]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'Ellebam/slop-meister'
+    # Without a status check here GitHub skips this job when followup, a need of tests, was skipped.
+    if: >-
+      !cancelled() && needs.attest.result == 'success' && needs.tests.result == 'success' &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      github.repository == 'Ellebam/slop-meister'
     environment: release-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 10
