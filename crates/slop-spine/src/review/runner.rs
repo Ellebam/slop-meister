@@ -8,7 +8,10 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     os::unix::process::CommandExt,
     path::Path,
-    sync::LazyLock,
+    sync::{
+        LazyLock,
+        atomic::{AtomicI32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -257,7 +260,7 @@ fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
         let mut lines = Vec::new();
         // Neighbouring plain lines can hold one private value, so mask them together.
         let mut plain = String::new();
-        let mut mask = |plain: &mut String, lines: &mut Vec<String>| {
+        let mask = |plain: &mut String, lines: &mut Vec<String>| {
             if !plain.is_empty() {
                 lines.push(redact_tail(std::mem::take(plain).trim_end()));
             }
@@ -319,13 +322,55 @@ fn schema() -> serde_json::Value {
     }})
 }
 
+static STOP: AtomicI32 = AtomicI32::new(0);
+extern "C" fn interrupt(signal: i32) {
+    STOP.store(signal, Ordering::Relaxed)
+}
+unsafe extern "C" {
+    fn signal(signal: i32, handler: usize) -> usize;
+}
+
+// The reviewer has its own process group, so a signal to the review does not reach it.
+pub(super) fn catch_signals() -> std::io::Result<()> {
+    const IGNORED: usize = 1;
+    for sig in [Signal::INT, Signal::TERM, Signal::HUP] {
+        // SAFETY: the command owns these dispositions until exit. The handler only stores an atomic.
+        let old = unsafe { signal(sig.as_raw(), interrupt as extern "C" fn(i32) as usize) };
+        if old == usize::MAX {
+            return Err(std::io::Error::last_os_error());
+        }
+        // A review started with nohup outlives its terminal.
+        if sig == Signal::HUP && old == IGNORED {
+            // SAFETY: as above, this puts the earlier disposition back.
+            unsafe { signal(sig.as_raw(), IGNORED) };
+        }
+    }
+    Ok(())
+}
+
+// End a reviewer. It gets the time to end the commands it started in groups of their own.
+pub(super) fn stop(group: Pid, mut reap: impl FnMut()) {
+    for signal in [Signal::TERM, Signal::KILL] {
+        let _ = kill_process_group(group, signal);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            reap();
+            if test_kill_process_group(group).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 pub fn execute(
     cwd: &Path,
     selection: &Choice,
     prompt: &str,
-    session: Option<&crate::lock::Session>,
+    scratch: Option<&super::Scratch>,
     directories: &[std::path::PathBuf],
 ) -> std::result::Result<RunOutcome, Box<RunFailure>> {
+    let session = scratch.map(|scratch| scratch.s);
     let council = session.is_none();
     let full = session
         .map(|s| crate::resolve::full_permission(&selection.tool, &s.settings.plot))
@@ -459,8 +504,11 @@ pub fn execute(
             if cwd.as_os_str().as_encoded_bytes().contains(&b'\n') {
                 return Err(RunFailure::pre_spawn("invalid review directory"));
             }
-            schema_file =
-                tempfile::NamedTempFile::new().map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
+            schema_file = match scratch {
+                Some(scratch) => tempfile::NamedTempFile::new_in(&scratch.dir),
+                None => tempfile::NamedTempFile::new(),
+            }
+            .map_err(|e| RunFailure::pre_spawn(e.to_string()))?;
             serde_json::to_writer(&schema_file, &schema())
                 .map_err(|_| RunFailure::pre_spawn("cannot write verdict schema"))?;
             cmd.arg("exec");
@@ -547,6 +595,18 @@ pub fn execute(
             stderr_tail: read_tail(diagnostics, false),
         })
     };
+    let recorded = scratch.map_or(Ok(true), |scratch| scratch.reviewer(group));
+    if recorded != Ok(true) && (recorded.is_err() || matches!(child.try_wait(), Ok(None))) {
+        stop(group, || drop(child.try_wait()));
+        return Err(fail(
+            "cannot record the reviewer",
+            "record_failed",
+            None,
+            None,
+            &mut output,
+            &mut diagnostics,
+        ));
+    }
     let exit_code;
     loop {
         match child.try_wait() {
@@ -582,6 +642,17 @@ pub fn execute(
                 }
                 exit_code = status.code();
                 break;
+            }
+            Ok(None) if STOP.load(Ordering::Relaxed) != 0 => {
+                stop(group, || drop(child.try_wait()));
+                return Err(fail(
+                    "review interrupted",
+                    "interrupted",
+                    None,
+                    None,
+                    &mut output,
+                    &mut diagnostics,
+                ));
             }
             Ok(None) if start.elapsed() < Duration::from_secs(1800) && within_limits() => {
                 std::thread::sleep(Duration::from_millis(20))

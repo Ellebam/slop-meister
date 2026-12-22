@@ -35,6 +35,8 @@ In each workspace run `slop candidate freeze` and `slop spine gate`. For high st
 
 Run `slop review run --mode diff --candidate ID --guide GUIDE --prompt-file PROMPT` on the frozen tree or its exact child commit. Give each [guide scenario](../assets/skills/test-guide/SKILL.md#write) a unique ID other than `free_test`. Start each one with exactly `### Scenario`, because the runner refuses the heading in another letter case and names its line. The runner ignores surrounding spaces when checking for duplicates. Use text for each reason and status. The runner puts the guide in the `.git` folder of the review copy and asks for the free test before it. Missing scenarios, `free_test` included, prevent a `passed` test summary. Scratch guide notes appear in `guide_findings`. If a sandbox prevents a rerun, keep it marked `could_not_run` even when the gate passed.
 
+The copies of a review share one folder below `TMPDIR`. It goes when the review ends, also after INT, TERM or a closed terminal, which end the reviewer first. After KILL the next review of the same workspace ends and removes what `review-run.json` names in the private session folder. It ends the reviewer only when process number and start time match, and it names a folder that it leaves in place. When a provider stops the reviewer for safety, the cause is `safety_stop`. Follow the [result boundary](../assets/skills/cross-tool-review/SKILL.md#result-boundary).
+
 The review output and the failure log hide private values. The reviewer is told not to quote a secret and the output stays on the host, so these limits are accepted.
 
 - A value that starts before the last 64 KiB of a log stays readable.

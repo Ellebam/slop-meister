@@ -746,6 +746,105 @@ fn only_the_stop_codex_reports_counts_as_a_safety_stop() {
 }
 
 #[test]
+fn a_stopped_review_leaves_no_reviewer_and_no_copy() {
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process_group};
+    use std::{os::unix::process::CommandExt, process::Child, time::Duration};
+    fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out: {what}");
+    }
+    // A review whose reviewer waits, with its process group and its copy.
+    fn start(w: &World) -> (Child, Pid, PathBuf) {
+        let ready = w.home.join("ready");
+        let _ = fs::remove_file(&ready);
+        script(
+            &w.home.join("bin/codex"),
+            "cat >/dev/null\necho \"$$ $PWD\" > \"$HOME/new\"\nmv \"$HOME/new\" \"$HOME/ready\"\nsleep 300",
+        );
+        let mut run = w.cmd(binary());
+        run.arg("--json").args(DIFF);
+        run.stdout(std::process::Stdio::piped());
+        let child = run.spawn().unwrap();
+        let record = || state::load::<Value>(&w.dir.join("review-run.json")).ok();
+        until("reviewer start", || {
+            ready.exists() && record().is_some_and(|r| r["reviewer"].is_array())
+        });
+        let text = fs::read_to_string(&ready).unwrap();
+        let (pid, copy) = text.trim().split_once(' ').unwrap();
+        let group = Pid::from_raw(pid.parse().unwrap()).unwrap();
+        assert!(Path::new(copy).join("change").exists());
+        (child, group, copy.into())
+    }
+    let running = |group| test_kill_process_group(group).is_ok();
+    let kill = |child: &Child, signal| kill_process(Pid::from_child(child), signal).unwrap();
+    let [w, other] = [World::new(""), World::new("")];
+    for w in [&w, &other] {
+        w.slop(&["candidate", "freeze"]);
+    }
+    let (other_review, other_group, other_copy) = start(&other);
+    let record = w.dir.join("review-run.json");
+
+    for signal in [Signal::INT, Signal::TERM, Signal::HUP] {
+        let (review, group, copy) = start(&w);
+        kill(&review, signal);
+        let out = review.wait_with_output().unwrap();
+        let reply = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(reply.contains("cause=interrupted"), "{signal:?} {reply}");
+        assert!(!running(group), "{signal:?}");
+        assert!(!copy.exists(), "{signal:?}");
+        assert!(!record.exists(), "{signal:?}");
+    }
+
+    let (mut review, group, copy) = start(&w);
+    kill(&review, Signal::KILL);
+    review.wait().unwrap();
+    assert!(running(group) && copy.exists());
+    script(
+        &w.home.join("bin/codex"),
+        &format!("cat >/dev/null\n{CODEX}\necho '{{\"passed\":true}}'"),
+    );
+    w.slop(DIFF);
+    until("old reviewer end", || !running(group));
+    assert!(!copy.exists() && !record.exists());
+
+    // Only the recorded process and a real folder in the temporary folder may go.
+    let keep = w.home.join("keep");
+    fs::create_dir(&keep).unwrap();
+    let link = tempfile::tempdir().unwrap();
+    let link = link.path().with_extension("link");
+    std::os::unix::fs::symlink(&keep, &link).unwrap();
+    let mut foreign = Command::new("sleep")
+        .arg("300")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    for dir in [&keep, &link] {
+        let old = json!({"dir":dir,"reviewer":[foreign.id(),"Thu Jan  1 00:00:00 1970"]});
+        state::save(&record, &old).unwrap();
+        let out = w.cmd(binary()).arg("--json").args(DIFF).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(said.contains(&dir.display().to_string()), "{said}");
+        assert!(keep.is_dir() && dir.symlink_metadata().is_ok());
+        assert!(foreign.try_wait().unwrap().is_none());
+        assert!(!record.exists());
+    }
+    foreign.kill().unwrap();
+    foreign.wait().unwrap();
+    fs::remove_file(link).unwrap();
+
+    assert!(running(other_group) && other_copy.exists());
+    kill(&other_review, Signal::TERM);
+    other_review.wait_with_output().unwrap();
+    assert!(!running(other_group) && !other_copy.exists());
+}
+
+#[test]
 fn directory_session_runs_explain_plan_and_end_review() {
     let w = World::new("");
     let folder = w.home.join("plain-session");
