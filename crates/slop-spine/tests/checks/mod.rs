@@ -387,12 +387,19 @@ fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
     state::save(&path, &launch).unwrap();
     let (setup, ran) = (w.home.join("setup"), w.home.join("ran"));
     let gate = ["spine", "gate"];
-    for rules in ["*.log\n", "*.log\n.slot.env\n"] {
+    let encoding = "*.env working-tree-encoding=UTF-16\n";
+    for (rules, attributes) in [
+        ("*.log\n", ""),
+        ("*.log\n", encoding),
+        ("*.log\n.slot.env\n", encoding),
+    ] {
         fs::write(w.repo.join(".gitignore"), rules).unwrap();
-        w.git(&["commit", "-am", "Set ignore rules"]);
+        fs::write(w.repo.join(".gitattributes"), attributes).unwrap();
+        w.git(&["add", ".gitignore", ".gitattributes"]);
+        w.git(&["commit", "-m", "Set file rules"]);
         w.slop(&["candidate", "freeze"]);
         fs::write(&setup, "echo built > setup.log").unwrap();
-        assert_eq!(w.slop(&gate)["code"], 0, "{rules}");
+        assert_eq!(w.slop(&gate)["code"], 0, "{rules}{attributes}");
         fs::remove_file(&ran).unwrap();
         for (change, why) in [
             ("echo SLOT=9 > .slot.env", "changed the slot allocation"),
@@ -405,6 +412,14 @@ fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
             assert!(!ran.exists(), "{rules}{change}");
         }
     }
+    script(
+        &w.home.join("bin/git"),
+        r#"case " $* " in *" check-ignore "*) exit 128 ;; esac
+exec /usr/bin/git "$@""#,
+    );
+    fs::write(&setup, "").unwrap();
+    w.fails(&gate, "git check-ignore failed (128)");
+    assert!(!ran.exists());
 }
 
 #[test]

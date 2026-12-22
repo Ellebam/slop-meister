@@ -164,14 +164,24 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
         )
     };
     git(&["read-tree", tree])?;
-    git(&["add", "-A", "--", "."])?;
     if let Some(slot) = &s.launch.allocation {
         // checkout validates the allocation name and stages this one private file.
         if crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)? {
             return Err("gate setup changed the slot allocation".into());
         }
-        // Git refuses to exclude an ignored path from add, so drop the file afterwards.
-        git(&["rm", "-q", "--cached", "--ignore-unmatch", "--", slot])?;
+        let mut check = ship::child(copy, "git")?;
+        check.env("GIT_INDEX_FILE", index);
+        check.args(["check-ignore", "-q", "--", slot]);
+        let out = process::run(&mut check, Duration::from_secs(90), 1024 * 1024)
+            .map_err(|e| format!("cannot run git check-ignore: {e}"))?;
+        // Git refuses to exclude an ignored path, and add skips that path anyway.
+        match out.code {
+            0 => git(&["add", "-A", "--", "."])?,
+            1 => git(&["add", "-A", "--", ".", ":(exclude,top,literal).slot.env"])?,
+            code => return Err(format!("git check-ignore failed ({code})")),
+        };
+    } else {
+        git(&["add", "-A", "--", "."])?;
     }
     if git(&["write-tree"])? != tree {
         return Err(changed.into());
