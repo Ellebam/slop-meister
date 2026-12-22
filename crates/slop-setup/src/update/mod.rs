@@ -603,7 +603,7 @@ fn refuses_mismatched_digest_and_attestation() {
     let artifact = dir.join(&name);
     let gh = dir.join("verify");
     let write_gh = |expected_ref: &str| {
-        fs::write(
+        slop_testkit::api::write_program(
             &gh,
             format!(
                 r#"#!/bin/sh
@@ -614,9 +614,8 @@ shift 5
 [ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners" ]
 "#
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
     };
     fs::write(dir.join("bundle.json"), "{}").unwrap();
     let stage = |body: &str| {

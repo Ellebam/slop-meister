@@ -67,7 +67,7 @@ dir=$(mktemp -d) && cd "$dir" &&
     { echo 'A check failed. Stop here.'; file=; false; }
 ```
 
-**Update.** Use this if `~/.local/share/slop/current` exists. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
+**Update.** Use this if `~/.local/share/slop/current` and `~/.local/bin/slop` exist. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
 
 ```sh
 chmod 755 "$file" &&
@@ -75,14 +75,16 @@ chmod 755 "$file" &&
     slop --version
 ```
 
-**First install.** Continue in the same terminal. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
+**First install.** Continue in the same terminal. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
 digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
 (umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest") &&
     install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop &&
-    ln -s ../share/slop/current/slop ~/.local/bin/slop &&
-    ln -s "releases/$digest" ~/.local/share/slop/current &&
+    { [ "$(readlink ~/.local/share/slop/current)" = "releases/$digest" ] ||
+        ln -sn "releases/$digest" ~/.local/share/slop/current; } &&
+    { [ "$(readlink ~/.local/bin/slop)" = ../share/slop/current/slop ] ||
+        ln -s ../share/slop/current/slop ~/.local/bin/slop; } &&
     ~/.local/bin/slop --version
 ```
 

@@ -669,7 +669,7 @@ fn execute_classifies_provider_failures_and_passes_valid_reads() {
     let args = ["--issue", "DEMO-1"].map(String::from);
 
     let write_stub = |run_branch: &str| {
-        fs::write(
+        slop_testkit::api::write_program(
             &op_bin,
             format!(
                 r#"#!/bin/sh
@@ -682,9 +682,8 @@ run) {run_branch};;
 esac
 "#
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&op_bin, fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
     };
 
     for (branch, expected) in [
@@ -768,7 +767,7 @@ fn peer_socket_stays_connected_after_parent_write_and_shutdown() {
     let parent_pid = std::process::id();
     // Delay before probing fd 0 so the parent's send thread finishes write_all + shutdown(Write)
     // first. On macOS this fails with ENOTCONN if execute() drops the parent socket early.
-    fs::write(
+    slop_testkit::api::write_program(
         &op_bin,
         format!(
             r#"#!/bin/sh
@@ -787,9 +786,8 @@ esac
 "#,
             test_bin.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&op_bin, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let data = json!({
         "plot": "demo",
         "action": "jira-read",

@@ -138,16 +138,15 @@ fn publish_cleanup_and_view() {
     let tools = home.join("mock");
     fs::create_dir(&tools).unwrap();
     let stub = tools.join("ssh");
-    fs::write(
+    slop_testkit::api::write_program(
         &stub,
         r#"#!/bin/sh
 case "$*" in *"-- test /bin/zsh -lc '/usr/local/bin/grove receive'") ;; *) exit 2 ;; esac
 cat > sent
 cat receipt
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     symlink("/usr/bin/git", tools.join("git")).unwrap();
     symlink("/bin/cat", tools.join("cat")).unwrap();
     for (receipt, expected) in [

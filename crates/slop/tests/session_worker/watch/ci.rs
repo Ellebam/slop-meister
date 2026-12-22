@@ -13,8 +13,9 @@ case "$5 $6" in
     "POST "*"/cancel"|"POST "*"/rerun")
         op=${6##*/}
         prefix=${6%/*}
-        echo "$op ${prefix##*/}" >> writes
+        # The test goes on when it sees this line, so move the file first.
         mv "$op" ci-run
+        echo "$op ${prefix##*/}" >> writes
         echo '{}' ;;
     *) echo "$*" >> writes; exit 1 ;;
 esac

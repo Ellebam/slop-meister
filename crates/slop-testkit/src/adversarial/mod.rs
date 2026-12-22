@@ -1,17 +1,16 @@
-use crate::Sandbox;
-use std::os::unix::fs::PermissionsExt;
-use std::{fs, io};
+use crate::{Sandbox, write_program};
+use std::io;
 
 impl Sandbox {
     /// Record any external contact, even if the caller ignores the failed command.
     pub fn recording() -> io::Result<Self> {
         Self::with_mock(|home| {
             let path = home.join("bin/record");
-            fs::write(
+            write_program(
                 &path,
                 "#!/bin/sh\nprintf '%s\\n' \"$0\" >> \"$HOME/contact\"\nexit 91\n",
-            )?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+                0o700,
+            );
             Ok(path)
         })
     }

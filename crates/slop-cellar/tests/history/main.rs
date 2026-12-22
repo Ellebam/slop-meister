@@ -334,8 +334,7 @@ fn notes_and_read_only_tools() {
     a.run(&["questions", "check", "--set", "fields/demo/check/set.md"]);
     a.expect(&["obsidian", "--", "delete"], 2);
     let fake = a.path().join("obsidian");
-    fs::write(&fake, "#!/bin/sh\necho \"$@\"\n").unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(&fake, "#!/bin/sh\necho \"$@\"\n", 0o700);
     assert!(
         checked(
             a.call(&["obsidian", "--", "search", "--json"], 0)
