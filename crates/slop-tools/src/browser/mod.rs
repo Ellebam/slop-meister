@@ -114,7 +114,8 @@ impl Browser {
             || !root
                 .file_name()
                 .and_then(|s| s.to_str())
-                .is_some_and(|s| s.starts_with(PREFIX))
+                .and_then(|s| s.strip_prefix(PREFIX))
+                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         {
             // The argument can be a sign-in address, so it is not repeated.
             eprintln!("Refused: the argument is no browser state folder");

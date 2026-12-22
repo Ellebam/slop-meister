@@ -164,13 +164,18 @@ async function gone(invoke, home, state, runtime, browser) {
   const full = dirname(live)+'/full.sock'
   const stopped = spawn(process.execPath,['-e',
     'require("net").createServer().listen({path:process.argv[1],backlog:1},()=>console.log("ready"))',full])
-  await once(stopped.stdout,'data')
-  stopped.kill('SIGSTOP')
-  const waiting = Array.from({length:4},() => connect(full).on('error',() => {}))
-  await close('BROWSER_OPERATION_FAILED: do not retry submission')
-  for (const one of waiting) one.destroy()
-  stopped.kill('SIGKILL')
-  await once(stopped,'exit')
+  const exited = once(stopped,'exit')
+  let waiting = []
+  try {
+    await once(stopped.stdout,'data')
+    stopped.kill('SIGSTOP')
+    waiting = Array.from({length:4},() => connect(full).on('error',() => {}))
+    await close('BROWSER_OPERATION_FAILED: do not retry submission')
+  } finally {
+    for (const one of waiting) one.destroy()
+    stopped.kill('SIGKILL')
+    await exited
+  }
   fs.chmodSync(owner,0o664)
   await close('BROWSER_STATE_REFUSED',/owner\.json.*0664|0664.*owner\.json/)
   assert.equal(fs.statSync(owner).mode & 0o777,0o664)
@@ -205,9 +210,11 @@ async function gone(invoke, home, state, runtime, browser) {
   fs.renameSync(dirname(live),dirname(live)+'.kept')
   await close('BROWSER_CLOSED')
   fs.renameSync(dirname(live)+'.kept',dirname(live))
-  const wrong = await invoke(['browser','close','https://example.test/?key=canary'])
-  assert.equal(JSON.parse(wrong.stdout).reason,'BROWSER_STATE_REFUSED')
-  assert.doesNotMatch(wrong.stderr,/canary|example/)
+  for (const argument of ['https://example.test/?key=canary',state+'?key=canary']) {
+    const wrong = await invoke(['browser','close',argument])
+    assert.equal(JSON.parse(wrong.stdout).reason,'BROWSER_STATE_REFUSED')
+    assert.doesNotMatch(wrong.stderr,/canary|example/)
+  }
   fs.mkdirSync(state,{mode:0o700})
   fs.writeFileSync(owner,saved,{mode:0o600})
 }
