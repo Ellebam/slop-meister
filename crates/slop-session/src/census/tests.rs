@@ -11,6 +11,8 @@ fn write(path: &Path, rows: &[Value]) {
 
 /// The census of one made-up day. `north` and `south` are client fields.
 fn census(home: &Path) -> Value {
+    // The reader refuses links, and the macOS temp folder lies behind one.
+    let home = &home.canonicalize().unwrap();
     let index = home.join("fields/_INDEX.md");
     fs::create_dir_all(index.parent().unwrap()).unwrap();
     fs::write(
