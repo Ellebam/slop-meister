@@ -24,7 +24,7 @@ An agent on its own is the only one who checks its work. That is like asking the
 
 - **A plan first.** You see it and answer before anything is built.
 - **Room to grow.** Every task gets its own branch and copy of the project, so several can run side by side.
-- **A second look.** A fresh agent tests the result, then the other tool reviews it. When Claude builds, that is Codex. With a failed test, the agent does not open the pull request. A review is advice.
+- **A second look.** A fresh agent tests the result, then the other tool reviews it. When Claude builds, that is Codex. `slop` does not open the pull request after a failed test run. A review is advice.
 - **Your rules.** Every agent starts with the rules, permissions and test commands of your project.
 
 ## Read this first
