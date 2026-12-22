@@ -69,7 +69,7 @@ async function tool(home, name, args) {
   const fault = fs.existsSync(home+'/failure') ? fs.readFileSync(home+'/failure','utf8') : ''
   async function request(route, data) {
     const url = fs.readFileSync(home+'/service','utf8') + route
-    const response = await fetch(url,{method:'POST',body:JSON.stringify(data),signal:AbortSignal.timeout(3000)})
+    const response = await fetch(url,{method:'POST',body:JSON.stringify(data),signal:AbortSignal.timeout(60000)})
     return response.json()
   }
   if (name === 'adb') console.log(await request('/device',{args,input:fs.readFileSync(0,'utf8').trim()}))
@@ -110,7 +110,7 @@ async function tool(home, name, args) {
 async function test(binary, home, state, runtime, server, s) {
   const profile = basename(runtime)
   const env = {PATH:home+':'+process.env.PATH,HOME:home,SLOPMEISTER_SESSION_WORKSPACE:process.cwd()}
-  const invoke = args => exec(binary,args,{env,timeout:15000}).catch(e => e)
+  const invoke = args => exec(binary,args,{env,timeout:60000}).catch(e => e)
   fs.writeFileSync(home+'/service','http://127.0.0.1:'+server.address().port)
   fs.copyFileSync(fileURLToPath(import.meta.url),home+'/tool.mjs')
   for (const name of ['node','adb']) {

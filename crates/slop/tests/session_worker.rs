@@ -303,18 +303,14 @@ fn bot_reset_uses_current_conversation() {
             json!({"action":action,"compactions":count})
         );
     };
-    let bin = home.join(".local/bin");
-    fs::create_dir_all(&bin).unwrap();
-    let wrapper = bin.join("slop");
-    fs::write(
-        &wrapper,
+    write_file(
+        &home.join(".local/bin/slop"),
         r#"#!/bin/sh
 echo "$*" >> "$HOME/hook-calls"
 exec "$TEST_SLOP" "$@"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let hook = |mode: &str| {
         let mut cmd = world.command("/bin/sh");
         configure(&mut cmd);
