@@ -222,6 +222,66 @@ fn redispatch_checks_live_agent_waits_and_pinned_release() {
 }
 
 #[test]
+fn a_restart_that_waits_mails_the_manager_once() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    identity(&ws, "claude", SESSION);
+    let state = prepare(&w, &ws);
+    let mut saved: Value = load(&state).unwrap();
+    saved["tool"] = "claude".into();
+    saved["manager_run"] = "bot:Demo".into();
+    save(&state, &saved).unwrap();
+    fs::write(
+        ws.join("demo-NOTES.md"),
+        format!("Context redispatch request: {SESSION}\nContext recovery owner: host:local\n"),
+    )
+    .unwrap();
+    let log = w
+        .home
+        .join(format!(".claude/projects/demo/{SESSION}.jsonl"));
+    let compact = json!({"type":"system","subtype":"compact_boundary"});
+    let usage = json!({"input_tokens":42,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0});
+    let rows = [
+            json!({"type":"user","cwd":ws,"sessionId":SESSION,"message":{"content":"x"}}),
+            compact.clone(),
+            compact.clone(),
+            compact,
+            json!({"type":"assistant","cwd":ws,"sessionId":SESSION,"message":{"model":"sample","id":"sample","usage":usage}}),
+            json!({"type":"user","cwd":ws,"sessionId":SESSION,"toolUseResult":{"id":"t1","recurring":true,"durable":false,"nextFireAt":1}}),
+        ]
+        .map(|r| format!("{r}\n"))
+        .concat();
+    write_file(&log, &rows, 0o600);
+    let agent = json!({"state":"working","workingMode":"monitoring","mainAgent":{"state":"done"},"agentWait":null,"agentType":"claude","hasLivePty":true,"orcaSessionId":"live","updatedAt":10});
+    let run = |agents: Value| {
+        let status =
+            json!({"truncated":false,"worktrees":[{"path":ws,"hostId":"local","agents":agents}]});
+        let mut cmd = w.slop(&["meter", "run"]);
+        cmd.env_remove("XDG_STATE_HOME")
+            .env("TEST_WORKERS", status.to_string());
+        result(&mut cmd, 0)["actions"][0].clone()
+    };
+    let mails = || {
+        let calls = fs::read_to_string(w.home.join("calls")).unwrap();
+        let sent = calls.matches("orchestration send --to bot:Demo --type handoff");
+        (sent.count(), calls)
+    };
+    let handled = w.home.join(".local/state/slop/host-meter-handled.json");
+
+    let waits = run(json!([agent]));
+    assert_eq!(waits["action"], "background-open", "{waits}");
+    assert_eq!((&waits["kind"], mails().0), (&json!("timer"), 0));
+    let mut kept: Value = load(&handled).unwrap();
+    kept["waits"][0]["since"] = 1.into();
+    save(&handled, &kept).unwrap();
+    assert_eq!(run(json!([agent]))["mail"], "sent");
+    assert_eq!(run(json!([agent]))["mail"], Value::Null);
+    assert_eq!(mails().0, 1);
+    assert!(mails().1.contains("still open: timer"));
+}
+
+#[test]
 fn claude_count_uses_the_start_folder() {
     let w = World::new();
     let ws = w.home.join("demo");
