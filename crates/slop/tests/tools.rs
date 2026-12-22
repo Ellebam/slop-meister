@@ -75,7 +75,7 @@ fn orca_uses_isolated_profile_and_keeps_refusals() {
     fs::write(&config, "[browser]\nmode = 'orca'\n").unwrap();
     fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
     let orca = root.join("bin/orca");
-    fs::write(
+    slop_testkit::api::write_program(
         &orca,
         r#"#!/bin/sh
 set -eu
@@ -98,9 +98,8 @@ case "$*" in
 esac
 printf '{"ok":true,"result":%s}\n' "$result"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&orca, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let browser = |args: &[&str], ok: bool| {
         let out = sandbox
             .command(binary)

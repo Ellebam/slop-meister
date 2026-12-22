@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, writeFileSync, readFileSync, statSync} from 'node:fs';
+import {mkdirSync, writeFileSync, readFileSync, statSync, utimesSync} from 'node:fs';
 import {join} from 'node:path';
 import {validateSnapshot} from '../../host/ikarus/snapshot.mjs';
 import {parseProgress, parseFinished, finishedFor} from '../../host/ikarus/progress.mjs';
@@ -26,7 +26,7 @@ const records = [
 ];
 writeFileSync(join(sessions, id + '.jsonl'), records.map(r => JSON.stringify({...r, timestamp}) + '\n').join(''));
 const file = join(home, 'inventory.json');
-// Replay remains offline. Read the completion from a real log after its workspace is gone.
+// Replay remains offline. Read the completion from a real log and the record of the workspace removal.
 const row = {name: 'garden', tool: 'codex', state: 'known', stage: 'diff-review',
   step_started_at: 1700000020, started_at: 1700000000, extra_rounds: 1};
 const end = Math.floor(Date.now() / 1000);
@@ -42,6 +42,10 @@ const log = [
 ];
 writeFileSync(join(sessions, done + '.jsonl'), log.map((r, i) =>
   JSON.stringify({...r, timestamp: new Date((end - 60 + i * 10) * 1000).toISOString()}) + '\n').join(''));
+const removals = join(home, '.local/state/slop/retirement'), removal = join(removals, 'orchard.log');
+mkdirSync(removals);
+writeFileSync(removal, `omit-me\nworkspace removed, branches kept: ${log[0].payload.cwd}\n`);
+utimesSync(removal, end - 5, end - 5);
 const patterns = join(home, 'private-patterns');
 function timing() {
   const output = execFileSync(binary, ['spine-timing', '--since', new Date((end - 3600) * 1000).toISOString()],
@@ -54,7 +58,7 @@ writeFileSync(patterns, 'orchard|plants', {mode: 0o600});
 assert(!JSON.stringify(timing()).match(/orchard|plants/));
 writeFileSync(patterns, 'omit-me');
 const reading = timing();
-assert.equal(reading.entered.finalize, end - 10);
+assert.equal(reading.entered.finalize, end - 5);
 assert.equal(reading.stages['diff-review'].model, 20);
 assert.equal(reading.repo, 'plants');
 assert.equal(reading.name, 'orchard');

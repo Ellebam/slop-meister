@@ -7,8 +7,10 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const SESSION: &str = "00000000-0000-0000-0000-000000000001";
 const WATCH: &[&str] = &["watch", "--run", "bot:Demo"];
 
+// A red run names the wait that ended.
+#[track_caller]
 fn wait(mut predicate: impl FnMut() -> bool) {
-    for _ in 0..240 {
+    for _ in 0..1200 {
         if predicate() {
             return;
         }
@@ -57,6 +59,8 @@ impl<'a> Timer<'a> {
             );
         }
         release(home, &fs::read(binary).unwrap(), true);
+        // The real lsof reads every process of the host, which takes seconds on a busy one.
+        write_file(&home.join("fake-bin/lsof"), "#!/bin/sh\n", 0o700);
         // macOS checks new program files one at a time on first start. Start the copies in turn, so that no test waits behind several.
         static FIRST_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let turn = FIRST_START.lock().unwrap_or_else(|e| e.into_inner());

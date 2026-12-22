@@ -11,7 +11,7 @@ Read `fields/<plot>/CONTEXT.md`, `_system/guidelines/README.md`, relevant topic 
 
 Keep durable facts in owning notes, tooling, renders and Git metadata outside per `docs/vault-version-control.md`. Before pause or handoff fix authorized links, headings and routes. Leave and report protected, dirty, foreign or out-of-scope repairs.
 
-Before editing a vault note, run `slop cellar status --porcelain -- <path>`. On a change, run `slop cellar adopt -- <path>`. Leave and report another session's change it does not adopt. After editing, commit by name with `slop cellar commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
+Before editing a vault note, run `slop cellar status --porcelain -- <path>`. With `cellar.sync = "drive"`, run `slop cellar adopt -- <path>` on a change. On every other host, macOS and Linux, compare the note's hash with the one its sender names and commit the note on a match. Leave and report another session's other changes. After editing, commit by name with `slop cellar commit "One line" -- <vault-relative path>` and confirm it shows clean. Retry exit 75, a busy lease. Other failures leave the task unfinished. No step needs approval.
 
 Read local mirrors with filesystem tools and use the signed-in browser for Drive. Overwrites, deletions and sharing changes need the specific action and target through native approval. Follow the owning vault note and `docs/drive-access.md`. Query folders live for filing and drafts. Preserve references and authorized audiences. Google-native pointers are not payloads. Failed or incomplete reads are unknown.
 

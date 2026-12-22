@@ -832,8 +832,7 @@ fn slow_reader_incomplete_watch_plans_no_action() {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake_git = bin.join("git");
-    std::fs::write(&fake_git, "#!/bin/sh\nsleep 4\n").unwrap();
-    std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(&fake_git, "#!/bin/sh\nsleep 4\n", 0o700);
     let calls = home.join("calls");
     let record = json!({
         "truncated": false,
@@ -940,16 +939,15 @@ fn shared_reader_failures_mark_incomplete_and_suppress_watch() {
         let bin = home.join("test-bin");
         std::fs::create_dir_all(&bin).unwrap();
         let fake_lsof = bin.join("lsof");
-        std::fs::write(
+        slop_testkit::api::write_program(
             &fake_lsof,
             if fail_lsof {
                 "#!/bin/sh\nexit 1\n"
             } else {
                 "#!/bin/sh\nexit 0\n"
             },
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_lsof, std::fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
         let calls = home.join("calls");
         let record = json!({
             "truncated": false,
@@ -1546,11 +1544,9 @@ fn orphan_row_keeps_launch_tool_and_inventory_transport_error_names_source() {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake_lsof = bin.join("lsof");
-    std::fs::write(&fake_lsof, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&fake_lsof, std::fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(&fake_lsof, "#!/bin/sh\nexit 0\n", 0o700);
     let bad_orca = home.join("bad-orca");
-    std::fs::write(&bad_orca, "#!/bin/sh\nprintf 'not-json\\n'\n").unwrap();
-    std::fs::set_permissions(&bad_orca, std::fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(&bad_orca, "#!/bin/sh\nprintf 'not-json\\n'\n", 0o700);
     let calls = home.join("calls");
     for (mode, orca_path) in [
         (

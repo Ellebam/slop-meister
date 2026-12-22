@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
@@ -8,7 +7,7 @@ const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 fn mutation_requires_a_real_selection_and_successful_baseline_and_tests() {
     let lab = tempfile::tempdir().unwrap();
     let tool = lab.path().join("cargo-mutants");
-    fs::write(
+    slop_testkit::api::write_program(
         &tool,
         r#"#!/bin/sh
 echo "$@" >> "$TRACE"
@@ -24,9 +23,8 @@ case "$*" in
     ;;
 esac
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(tool, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     for mode in ["invalid", "empty", "baseline", "missed", "caught"] {
         let log = lab.path().join(mode);
         let file = if mode == "invalid" {

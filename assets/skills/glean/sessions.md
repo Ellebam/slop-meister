@@ -15,6 +15,10 @@ From each output take:
 - `coverage`. Name any unreadable files or roots.
 - `vault`, the four vault counts of [Vault](#vault).
 
+## Session speed and cost
+
+For each week on paired hosts run `task measure -- START END PEER PLOT=OWNER/REPO` from the trusted Slopmeister checkout. Use those UTC bounds, the pinned alias and one argument per selected plot. Append `=OWNER/REPO` per additional GitHub repository. Omit repositories for other forges. Report counts and timings only, by host and combined. Mark null or unread sources as unknown. Compare with about 70 minutes to PR and over 10 merges per day.
+
 ## Tiers
 
 Each cell names the `tier` of its model, `default`, `advanced`, `light`, `cheapest` or `other`, as [Swarm mode](../plot-session/swarm-mode.md) defines them. Sum input and output tokens per tier and week over both hosts, and report each tier's input share.

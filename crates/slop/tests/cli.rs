@@ -282,7 +282,7 @@ fn workstation_units_check() {
 
 #[test]
 fn doctor_checks_installed_workstation_jobs() {
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{fs, path::Path};
     let binary = env!("CARGO_BIN_EXE_slop");
     let lab = slop_testkit::api::Sandbox::new(Path::new("/usr/bin/false")).unwrap();
     let home = lab.home().canonicalize().unwrap();
@@ -315,8 +315,7 @@ esac"#,
         ),
     ] {
         let file = home.join("bin").join(name);
-        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+        slop_testkit::api::write_program(&file, format!("#!/bin/sh\n{body}\n"), 0o700);
     }
     let mut jobs = vec!["slop-meter", "slop-weekly", "slop-glean"];
     if mac {

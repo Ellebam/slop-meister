@@ -75,6 +75,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
         t.ok(&["render"]);
         t.ok(&["render", "--check"]);
         assert_eq!(text(dist.join("codex/AGENTS.md")), "Private Codex");
+        assert_eq!(text(dist.join("agy/AGENTS.md")), "Private agy");
         assert_eq!(
             text(dist.join("orca/bots/Example/SOUL.md")),
             "Private job\nShared"
@@ -86,6 +87,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
         t.ok(&["install", "--diff"]);
         t.ok(&["install"]);
         assert_eq!(text(home.join(".codex/AGENTS.md")), "Private Codex");
+        assert_eq!(text(home.join(".gemini/AGENTS.md")), "Private agy");
         let installed = text(home.join(".codex/rules/permissions.rules"));
         let expected = rendered.lines().filter(|line| {
             line.contains("], decision=\"forbidden\",")
@@ -116,6 +118,14 @@ fn private_render_install_and_launch_share_overlay_inputs() {
         );
         assert_eq!(text(stage.join("src/permissions.toml")), policy);
     }
+    let rules = ".gemini/AGENTS.md";
+    put(home.join(rules), "Old rules");
+    let preview = t.ok(&["install", "--diff", rules]);
+    assert!(preview.contains(rules), "{preview}");
+    t.ok(&["install", "--reset", rules]);
+    assert_eq!(text(home.join(rules)), "Private agy");
+    t.ok(&["install", "--rollback", rules]);
+    assert_eq!(text(home.join(rules)), "Old rules");
     fs::rename(&dist, root.join("rendered")).unwrap();
     put(&manifest, "duplicate");
     t.check(&["render"], "two bot manifests");
@@ -131,6 +141,7 @@ fn private_render_install_and_launch_share_overlay_inputs() {
     let launched = slop_setup::api::workspace_tree(&paths, &release).unwrap();
     for file in [
         "codex/AGENTS.md",
+        "agy/AGENTS.md",
         "codex/plots/slopmeister.md",
         "codex/skills/sample/SKILL.md",
         "codex/rules/permissions.rules",
@@ -252,7 +263,7 @@ fn install_mixed_plots_outside_checkout() {
         let bin = paths.data().join(&release).join("slop");
         fs::create_dir_all(bin.parent().unwrap()).unwrap();
         if link == "current" {
-            fs::copy(&t.slop, &bin).unwrap();
+            write_program(&bin, fs::read(&t.slop).unwrap(), 0o755);
         } else {
             put(&bin, "other");
         }
@@ -470,8 +481,7 @@ job = "job.md"
     let new_bin = paths.data().join(&new_rel).join("slop");
     let old_bin = paths.data().join(&old_rel).join("slop");
     fs::create_dir_all(new_bin.parent().unwrap()).unwrap();
-    fs::copy(&t.slop, &new_bin).unwrap();
-    mode(&new_bin, 0o755);
+    write_program(&new_bin, fs::read(&t.slop).unwrap(), 0o755);
     put(&old_bin, "old-release");
     mode(&old_bin, 0o755);
     symlink(&old_rel, paths.data().join("current")).unwrap();
@@ -604,8 +614,7 @@ fn update_refreshes_manifestless_bot_skills_and_preserves_own_files() {
     let new_bin = paths.data().join(&new_rel).join("slop");
     let old_bin = paths.data().join(&old_rel).join("slop");
     fs::create_dir_all(new_bin.parent().unwrap()).unwrap();
-    fs::copy(&t.slop, &new_bin).unwrap();
-    mode(&new_bin, 0o755);
+    write_program(&new_bin, fs::read(&t.slop).unwrap(), 0o755);
     put(&old_bin, "old-manifestless");
     mode(&old_bin, 0o755);
     symlink(&old_rel, paths.data().join("current")).unwrap();

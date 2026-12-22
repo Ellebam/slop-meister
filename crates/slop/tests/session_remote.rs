@@ -1,11 +1,11 @@
 mod session_common;
 use session_common::*;
+use slop_testkit::api::{run_with_input, text_for};
 use std::{
     fs,
-    io::Write,
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
 };
 
 #[test]
@@ -45,8 +45,8 @@ exec "$EXE" remote-stdio
     );
     let run = |sender: &Path, args: &[&str]| {
         let exe = env!("CARGO_BIN_EXE_slop");
-        let mut child = Command::new(exe)
-            .env_clear()
+        let mut cmd = Command::new(exe);
+        cmd.env_clear()
             .current_dir(if args.contains(&"--managed-by") {
                 sender.join(".orca/bots/sample")
             } else {
@@ -60,18 +60,8 @@ exec "$EXE" remote-stdio
             .env("PLOT_SESSION_ORCA", home.join("orca"))
             .arg("--json")
             .args(args)
-            .args(["--host", "sample"])
-            .stdout(Stdio::piped())
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"Mode: freeform\n\nCheck it.\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
+            .args(["--host", "sample"]);
+        let out = run_with_input(&mut cmd, text_for(args, "Mode: freeform\n\nCheck it.\n"));
         let reply = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
         (out.status.code().unwrap(), reply)
     };
@@ -152,7 +142,8 @@ exec "$EXE" remote-stdio
     );
     let clients = home.join(".local/bin");
     let codex = clients.join("codex");
-    write_file(&codex, "#!/bin/sh\nexit 0\n", 0o600);
+    write_file(&codex, "#!/bin/sh\nexit 0\n", 0o700);
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o600)).unwrap();
     symlink("/usr/bin/true", clients.join("claude")).unwrap();
     assert_eq!(run(&sender, &args).1["ok"], false);
     fs::set_permissions(codex, fs::Permissions::from_mode(0o700)).unwrap();
@@ -429,7 +420,8 @@ exec "$EXE" remote-stdio
 
     let run = || {
         let exe = env!("CARGO_BIN_EXE_slop");
-        let mut child = Command::new(exe)
+        // This preflight reads no text.
+        let out = Command::new(exe)
             .env_clear()
             .current_dir(&sender)
             .env("HOME", &sender)
@@ -449,17 +441,8 @@ exec "$EXE" remote-stdio
                 "--host",
                 "sample",
             ])
-            .stdout(Stdio::piped())
-            .stdin(Stdio::piped())
-            .spawn()
+            .output()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"Mode: spine\n\nCheck remote cargo preflight.\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
         let reply = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
         (out.status.code().unwrap(), reply)
     };

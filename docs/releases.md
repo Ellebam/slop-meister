@@ -67,7 +67,7 @@ dir=$(mktemp -d) && cd "$dir" &&
     { echo 'A check failed. Stop here.'; file=; false; }
 ```
 
-**Update.** Use this if `~/.local/share/slop/current` exists. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
+**Update.** Use this if `~/.local/share/slop/current` and `~/.local/bin/slop` exist. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
 
 ```sh
 chmod 755 "$file" &&
@@ -75,14 +75,16 @@ chmod 755 "$file" &&
     slop --version
 ```
 
-**First install.** Continue in the same terminal. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
+**First install.** Continue in the same terminal. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
 digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
 (umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest") &&
     install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop &&
-    ln -s ../share/slop/current/slop ~/.local/bin/slop &&
-    ln -s "releases/$digest" ~/.local/share/slop/current &&
+    { [ "$(readlink ~/.local/share/slop/current)" = "releases/$digest" ] ||
+        ln -sn "releases/$digest" ~/.local/share/slop/current; } &&
+    { [ "$(readlink ~/.local/bin/slop)" = ../share/slop/current/slop ] ||
+        ln -s ../share/slop/current/slop ~/.local/bin/slop; } &&
     ~/.local/bin/slop --version
 ```
 
@@ -270,7 +272,7 @@ The version comes from the workspace in [Cargo.toml](../Cargo.toml). Check the l
 
 Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history builds and attests both assets. After owner approval the isolated `release-signing` job uses the environment’s 1Password token to sign the same binaries. It uploads `signed-binaries` for seven days. CI never starts clients or connects to the workstations.
 
-With separate publication approval, use a clean checkout at the tag on the Mac. Supply the successful tag workflow run ID and the same SSH alias. This requires `jq`, authenticated GitHub CLI and the local `xtask live-starts` check.
+After the owner's yes for this version, the reviewer account of `release-signing` approves the signing job on GitHub. When the tag build is green, a launched Mac worker or the owner in an operator terminal publishes. Use a clean checkout at the tag on the Mac. Supply the successful tag workflow run ID and the same SSH alias. This requires `jq`, authenticated GitHub CLI and the local `xtask live-starts` check.
 
 ```sh
 bash .github/scripts/release.sh "$TAG" "$RUN_ID" "$HOST"

@@ -14,7 +14,8 @@ fn account_resume_only_stops_the_unconfigured_parent() {
         &json!({"task":"demo","worktree":ws,"manager_run":"bot:Demo"}),
     )
     .unwrap();
-    let session = "00000000-0000-4000-8000-000000000001";
+    // `account status` sees every client of the user, also those of a second run on this host.
+    let session: &str = &format!("00000000-0000-4000-8000-{:012}", std::process::id());
     let file = identity(&ws, "claude", session);
     let stopped = file.with_extension("stopped");
     let calls = w.home.join("calls");
