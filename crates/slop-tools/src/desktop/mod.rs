@@ -155,9 +155,6 @@ impl Desktop {
             }
             "stop" => {
                 if self.data["started_by"] != task {
-                    if task == OPERATOR {
-                        return Err(OTHER);
-                    }
                     self.owned(task)?;
                     return Err(STARTER);
                 }

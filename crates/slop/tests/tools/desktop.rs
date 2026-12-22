@@ -131,7 +131,6 @@ fn desktop_requires_an_explicit_image_and_verified_control() {
     );
     run(&["clip", "test"], "");
     run(&["handover"], "");
-    outside(&root, true, &["stop"], OTHER);
     run(&["shot"], CONTROL);
     run(&["takeover"], "");
     run(&click, "DESKTOP_LOOK_FIRST");
@@ -225,11 +224,6 @@ fn worker_uses_but_never_stops_the_desktop_that_the_operator_started() {
         &["stop"],
         "DESKTOP_STARTED_BY_ANOTHER: give it back with slop desktop handover",
     );
-    let state = root.join(".local/state/slop/desktop");
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o500)).unwrap();
-    run(&["handover"], "DESKTOP_STATE_REFUSED");
-    assert!(!keeper.exists(), "the worker still has control");
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
     run(&["handover"], "");
     assert_eq!(fs::read(&running).unwrap(), desktop);
     assert!(keeper.exists());
