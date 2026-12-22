@@ -27,6 +27,8 @@ mod recovery;
 mod signing;
 #[path = "session_launch/tiers.rs"]
 mod tiers;
+#[path = "session_launch/transfer.rs"]
+mod transfer;
 
 const SLOP: &str = env!("CARGO_BIN_EXE_slop");
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");

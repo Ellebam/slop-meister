@@ -163,6 +163,20 @@ pub(crate) fn paths(ws: &Path, s: &Value) -> Result<Vec<PathBuf>, String> {
         .collect()
 }
 
+/// Mail from a companion checkout goes to the manager in its own state.
+pub(crate) fn share_manager(ws: &Path, s: &Value) -> Result<(), String> {
+    if s["repositories"].is_null() {
+        return Ok(());
+    }
+    for path in paths(ws, s)?.iter().skip(1) {
+        let file = workspace::location(path)?.join("state.json");
+        let mut child: Value = state::load(&file).map_err(|_| "invalid companion state")?;
+        child["manager_run"] = s["manager_run"].clone();
+        state::save(&file, &child).map_err(|_| "cannot save companion manager")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn verified_members(
     ws: &Path,
     s: &Value,

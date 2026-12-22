@@ -39,6 +39,43 @@ pub fn owner(run: &str) -> Result<Value, String> {
     verified_owner(run, false)
 }
 
+/// The bot whose chat this is, for a command that names another bot.
+pub(crate) fn caller() -> Result<Value, String> {
+    let chats = orca(&["bot", "chats", "--environment", "local", "--all"])?;
+    owner(&format!(
+        "bot:{}",
+        chats["bot"].as_str().ok_or("unknown calling bot")?
+    ))
+}
+
+/// `route` as this host sees it.
+pub(crate) fn local_form<'a>(route: &'a str, own: &str) -> &'a str {
+    route
+        .strip_prefix(own)
+        .and_then(|r| r.strip_prefix(':'))
+        .filter(|r| r.starts_with("bot:"))
+        .unwrap_or(route)
+}
+
+pub(crate) fn registered(route: &str) -> Result<(), String> {
+    let refused = || format!("{route} is not a registered bot. Nothing was changed.");
+    let Ok((host, bot, true)) = crate::mail::route(route) else {
+        return Err(refused());
+    };
+    let name = bot.trim_start_matches("bot:");
+    let list = orca(&["bot", "list", "--environment", "local"])?;
+    let found = list["bots"].as_array().is_some_and(|rows| {
+        rows.iter().any(|b| {
+            (b["name"] == name || b["id"] == name)
+                && match host {
+                    Some(host) => b["server"]["on"] == host,
+                    None => b.get("server").is_none(),
+                }
+        })
+    });
+    if found { Ok(()) } else { Err(refused()) }
+}
+
 fn verified_owner(run: &str, takeover: bool) -> Result<Value, String> {
     let selector = run
         .strip_prefix("bot:")

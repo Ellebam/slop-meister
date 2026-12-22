@@ -10,6 +10,7 @@ For fresh workers, follow [Choose the worker command](../assets/skills/plot-sess
 
 ## Contents
 
+- [Transfer a worker](#transfer-a-worker)
 - [Rust test candidate](#rust-test-candidate)
 - [Fixed delivery](#fixed-delivery)
 - [How each tool starts](#how-each-tool-starts)
@@ -30,9 +31,32 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 
 `--issue <n>` fetches a GitHub issue body. `--issue-id <n>` associates a stdin kickoff with its GitHub issue. `--note <path>` fetches a vault-relative Markdown kickoff. The declaration permits only its task source, and issue association requires a GitHub repository. Use one source with its required mode line. `--issue` and `--note` refuse text on stdin before any write, also with `--preflight`, because that text would be lost. To start with your own text, put it in a file and use `--issue-id <n> < kickoff.md`. The launcher never waits for input here, so an open pipe that has sent nothing by the end of the checks counts as empty. With `--host` that point comes before the request goes to the other host, so its own checks give a slow producer no extra time.
 
-`--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager. The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
+`--managed-by bot:<name>` must name the calling Orca bot. Run it from that bot's workspace and active chat. With `--host`, the sender verifies the bot and the worker host saves the route back to the sender. A redispatch keeps the saved manager, unless that manager [moves the worker to another bot](#transfer-a-worker). The launch result is the manager's readiness notice. See [worker readiness](slots.md#worker-readiness).
 
 `--proof-for <owner>` launches a disposable proof session for a live session on first dispatch, when the operator ordered proof sessions in that owner's conversation. Without an order an owner may launch one, only for the free test and only when support cannot reach the product. The launcher reads the owner's terminal from its launch record, requires it live, and saves it as `proof_owner`. The owner may then drive the session as [Proof sessions](../assets/skills/plot-session/SKILL.md#proof-sessions) describes. A fresh launch refuses a name whose launch record still points at a live Orca terminal, so a duplicate never replaces an owner's record. A proof session claims no issue and manages no group. Its remote writes are denied, and its deliver helper refuses every push.
+
+## Transfer a worker
+
+Only the saved manager can move its worker to another registered bot, and only after the worker's turn has ended. Nobody can move a worker whose manager no longer answers.
+
+1. The old manager reads its inbox, settles its open board questions for the worker and writes the rest into a new kickoff. Mail already sent to it stays with it.
+2. The old manager redispatches the worker from its own chat and names the new bot in `--managed-by`, with the same `--host` as before. A bot on another host is `<host>:bot:<name>`, as `orca bot list` shows it.
+3. The launcher stops the worker, saves the new manager in the worker's workspace and its companions and starts the worker again. The worker stays on the old manager's stall watch.
+4. The new manager runs the launch with `--managed-by bot:<name> --confirm` at once. This puts the worker on its own stall watch.
+5. The old manager drops the worker from its stall watch only after the new one has confirmed.
+
+```
+slop launch <repo> <plot> <name> --redispatch --managed-by bot:<new> < kickoff.md
+slop launch <repo> <plot> <name> --confirm --managed-by bot:<new>
+```
+
+The launcher writes nothing when another bot runs the first command, the new bot is not registered, the turn still runs or the owner roster gives the plot a fixed manager. `--preflight` makes the same checks.
+
+When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. The old one keeps watching until then.
+
+A plain `--redispatch` never changes the manager and checks no caller, because the host timer uses it. The check of the calling bot trusts the chat ID in its environment.
+
+If a restart comes between steps 3 and 4, the old stall watch no longer knows the worker's session, so step 4 should follow at once.
 
 ## Preview roles
 

@@ -228,7 +228,10 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                         .map_err(refused)?
                         .config()
                         .join("hosts.json");
-                    if local != bot
+                    // A transfer names the new manager with its host. The launcher checks the old one.
+                    let transfer = options.has("redispatch")
+                        && matches!(crate::mail::route(local), Ok((Some(_), _, true)));
+                    if local != bot && !transfer
                         || sender == host
                         || !slop_core::api::validate::is_bot(bot)
                         || !hosts::read(&inventory, Part::Bots)

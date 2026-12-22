@@ -344,14 +344,32 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
     fix_fresh_tool(&mut options);
     let mut manager = None;
     let mut owner = None;
+    let mut named = None;
     if let Some(run) = options.get("managed-by") {
         let local = workspace::home().map_err(|e| (1, e))?.config();
         let own = hosts::own(&local.join("host")).map_err(|_| (1, "missing sender host".into()))?;
         if own == host {
             return Err((2, "remote host equals local host".into()));
         }
-        owner = Some(watch::owner(run).map_err(|e| (1, e))?);
-        manager = Some(format!("{own}:{run}"));
+        let run = watch::local_form(run, &own);
+        let found = match watch::owner(run) {
+            Err(_) if options.has("redispatch") => watch::caller(),
+            found => found,
+        }
+        .map_err(|e| (1, e))?;
+        let caller = found["run"].as_str().unwrap_or(run);
+        manager = Some(format!("{own}:{caller}"));
+        named = Some(if caller == run {
+            run.to_owned()
+        } else {
+            watch::registered(run).map_err(|e| (1, e))?;
+            // The worker's host needs the host of the new manager.
+            match run.starts_with("bot:") {
+                true => format!("{own}:{run}"),
+                false => run.to_owned(),
+            }
+        });
+        owner = Some(found);
     }
     let _guard =
         crate::node::guard(&options.plot, options.get("managed-by")).map_err(|e| (1, e))?;
@@ -373,7 +391,11 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
     } else {
         Operation::Launch
     };
-    let frame = json!({"host":host,"options":options,"input":input,"manager":manager});
+    let mut sent = options.clone();
+    if let Some(named) = named {
+        sent.flags.insert("managed-by".into(), vec![named]);
+    }
+    let frame = json!({"host":host,"options":sent,"input":input,"manager":manager});
     let result = exchange(&mut peer, op, frame, !options.has("preflight")).map_err(|e| {
         if e.starts_with(PARTIAL)
             && let Some((body, phase)) = crate::clients::strip_retry_marker(&e)
