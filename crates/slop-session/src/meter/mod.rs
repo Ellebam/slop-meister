@@ -11,14 +11,15 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
+mod handled;
 pub(crate) mod identity;
 use crate::{board, redispatch, worker, workspace};
+use handled::Handled;
 use identity::Identity;
 use serde_json::{Value, json};
-use slop_core::api::{lock::Lock, release::Digest, state};
+use slop_core::api::{lock::Lock, release::Digest};
 use std::{
     collections::BTreeSet,
-    io,
     path::{Path, PathBuf},
     process,
     time::Duration,
@@ -151,69 +152,107 @@ fn launch(i: &Identity, data: &Value, mode: &str) -> Result<&'static str, String
     })
 }
 
+fn row(i: &Identity, action: &str) -> Value {
+    json!({"workspace":i.workspace,"task":i.task,"tool":i.tool,"session_id":i.session_id,"action":action})
+}
+
+fn tell(i: &Identity, subject: &str, text: &str) -> &'static str {
+    match crate::mail::notify(i, None, "handoff", subject, text, Duration::from_secs(45)) {
+        Ok(true) => "sent",
+        Ok(false) => "not-sent",
+        Err(_) => "unconfirmed",
+    }
+}
+
 fn evaluate(
     i: &Identity,
     inventory: &Value,
-    seen: &mut Vec<String>,
+    handled: &mut Handled,
     file: &Path,
     dry: bool,
 ) -> Result<Option<Value>, String> {
     let Some(reason_now) = reason(i) else {
         return Ok(None);
     };
-    let row = |action: &str| json!({"workspace":i.workspace,"task":i.task,"tool":i.tool,"session_id":i.session_id,"action":action});
     let skipped = |why: &str| {
-        let mut v = row("skipped");
+        let mut v = row(i, "skipped");
         v["reason"] = why.into();
         Ok(Some(v))
     };
     if reason_now != "ready" {
         return skipped(reason_now);
     }
-    if seen.contains(&i.session_id) {
+    if handled.closed(&i.session_id) {
         return skipped("already-handled");
     }
     let Some(data) = saved(i) else {
         return skipped("session-state");
     };
     let plot = data["plot"].as_str().ok_or("missing plot")?;
-    let manager = data["manager_run"].as_str();
     let binding = match verify(i, inventory, "") {
         Ok(v) => v,
-        Err(s) => return Ok(Some(row(s))),
+        Err("background-open") => return background(i, handled, file, dry).map(Some),
+        Err(s) => return Ok(Some(row(i, s))),
     };
     if dry {
-        return Ok(Some(row(if crate::node::check(plot, manager).is_ok() {
-            "would-redispatch"
-        } else {
+        let held = crate::node::check(plot, data["manager_run"].as_str()).is_err();
+        let action = if held {
             "owner-held"
-        })));
+        } else {
+            "would-redispatch"
+        };
+        return Ok(Some(row(i, action)));
     }
     let Some(mode) = mode(&i.task) else {
-        return Ok(Some(row("unknown-mode")));
+        return Ok(Some(row(i, "unknown-mode")));
     };
     let fresh = worker::inventory("local")?;
     if Identity::read(&i.workspace).as_ref() != Ok(i) {
-        return Ok(Some(row("stale-session")));
+        return Ok(Some(row(i, "stale-session")));
     }
     if saved(i).as_ref() != Some(&data)
         || reason(i) != Some("ready")
         || verify(i, &fresh, &binding.0).as_ref() != Ok(&binding)
     {
-        return Ok(Some(row("state-changed")));
+        return Ok(Some(row(i, "state-changed")));
     }
-    let Ok(owner) = crate::node::guard(plot, manager) else {
-        return Ok(Some(row("owner-held")));
+    let Ok(owner) = crate::node::guard(plot, data["manager_run"].as_str()) else {
+        return Ok(Some(row(i, "owner-held")));
     };
-    seen.push(i.session_id.clone());
-    if seen.len() > 500 {
-        seen.drain(..seen.len() - 500);
-    }
-    state::save(file, &json!({"version":1,"sessions":seen}))
-        .map_err(|_| "cannot reserve redispatch")?;
+    handled.reserve(&i.session_id);
+    handled.save(file)?;
     // The launcher takes the roster lock again before starting the worker.
     drop(owner);
-    Ok(Some(row(launch(i, &data, mode)?)))
+    Ok(Some(row(i, launch(i, &data, mode)?)))
+}
+
+/// Name what keeps an ended turn open. The manager hears about it once, after 30 minutes.
+fn background(
+    i: &Identity,
+    handled: &mut Handled,
+    file: &Path,
+    dry: bool,
+) -> Result<Value, String> {
+    let mut out = row(i, "background-open");
+    let kind = i.background();
+    if !dry {
+        let due = handled.overdue(&i.session_id, worker::now());
+        // Saved first, so a job that dies here never sends a second mail.
+        handled.save(file)?;
+        if due {
+            let text = format!(
+                "This worker waits for an automatic restart with a fresh context. Its turn has ended, but background work is still open: {kind}.\nNext step: wait until it ends, or ask the worker to end it. The restart then follows by itself. Nothing was stopped.\nThis notice grants no authority."
+            );
+            let mail = tell(i, "Restart waits for background work", &text);
+            if mail == "not-sent" {
+                handled.unsent(&i.session_id);
+                handled.save(file)?;
+            }
+            out["mail"] = mail.into();
+        }
+    }
+    out["kind"] = kind.into();
+    Ok(out)
 }
 
 pub(crate) fn run(dry: bool) -> Result<Value, String> {
@@ -225,13 +264,7 @@ pub(crate) fn run(dry: bool) -> Result<Value, String> {
         Some(Lock::acquire(&dir.join("host-meter.lock")).map_err(|_| "host meter busy or unsafe")?)
     };
     let file = dir.join("host-meter-handled.json");
-    let mut seen: Vec<String> = match state::load::<Value>(&file) {
-        Ok(v) if v["version"] == 1 => {
-            serde_json::from_value(v["sessions"].clone()).map_err(|_| "invalid session list")?
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !file.is_symlink() => vec![],
-        _ => return Err("unsafe handled state".into()),
-    };
+    let mut handled = Handled::load(&file)?;
     let inventory = worker::inventory("local")?;
     let mut checked = BTreeSet::new();
     let mut actions = vec![];
@@ -240,7 +273,7 @@ pub(crate) fn run(dry: bool) -> Result<Value, String> {
         if !tree["agents"].as_array().unwrap().is_empty()
             && checked.insert(ws)
             && let Ok(i) = Identity::read(ws)
-            && let Some(v) = evaluate(&i, &inventory, &mut seen, &file, dry)?
+            && let Some(v) = evaluate(&i, &inventory, &mut handled, &file, dry)?
         {
             actions.push(v)
         }
