@@ -161,10 +161,20 @@ fn interrupted_and_foreign_session_state_fails_closed() {
 
 #[test]
 fn github_rechecks_workspace_between_branch_and_pr() {
+    for push in [None, Some("feature/x")] {
+        github_delivery(push);
+    }
+}
+
+fn github_delivery(push: Option<&str>) {
     let w = World::new("[profile.default.end_reviewer]\nenabled=false");
+    let head = push.unwrap_or("feature");
     let path = w.dir.join("state.json");
     let mut launch: Value = state::load(&path).unwrap();
     launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
+    if let Some(push) = push {
+        launch["ship_target"]["push"] = json!(push);
+    }
     state::save(&path, &launch).unwrap();
     script(
         &w.home.join("bin/git"),
@@ -174,36 +184,53 @@ push) /usr/bin/git "$@" && touch "$HOME/blocked" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,
     );
+    // Like GitHub, this knows the request only under the branch that was pushed.
     script(
         &w.home.join("bin/gh"),
-        r#"case "$1 $2" in
+        &r#"for a in "$@"; do case "$a" in --title=*) title=${a#--title=} ;; esac; done
+case "$1 $2" in
 "repo view") echo '{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"}}' ;;
-"pr list") if test -f "$HOME/pr"; then
-printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"feature","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"Test","body":"No review"}]' "$(git rev-parse HEAD)"
+"pr list") if test -f "$HOME/pr" && test "$3 $4" = "--head HEAD_BRANCH"; then
+printf '[{"number":1,"state":"OPEN","url":"https://github.com/example/demo/pull/1","headRefOid":"%s","headRefName":"HEAD_BRANCH","baseRefName":"main","headRepository":{"nameWithOwner":"example/demo"},"title":"%s","body":"No review"}]' "$(git rev-parse HEAD)" "$(cat "$HOME/title")"
 else echo '[]'; fi ;;
-"pr create") echo write >> "$HOME/pr" ;;
+"pr create") test "$3 $4" = "--head HEAD_BRANCH" || exit 1; echo "$title" > "$HOME/title"; echo create >> "$HOME/pr" ;;
+"pr edit") test "$3" = 1 || exit 1; echo "$title" > "$HOME/title"; echo edit >> "$HOME/pr" ;;
 "pr view") echo '{"mergeable":"MERGEABLE"}' ;;
 *) exit 1 ;;
-esac"#,
+esac"#
+        .replace("HEAD_BRANCH", head),
     );
     w.slop(&["candidate", "freeze"]);
     w.slop(&["spine", "gate"]);
     let path = w.home.join("body");
     fs::write(&path, "No review").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-    let args = [
-        "deliver",
-        "--title",
-        "Test",
-        "--body-file",
-        path.to_str().unwrap(),
-    ];
-    w.fails(&args, "workspace check failed");
+    let deliver = |title| {
+        [
+            "deliver",
+            "--title",
+            title,
+            "--body-file",
+            path.to_str().unwrap(),
+        ]
+    };
+    w.fails(&deliver(" "), "empty PR title");
+    w.fails(&deliver("Test"), "workspace check failed");
     assert!(!w.home.join("pr").exists());
     fs::remove_file(w.home.join("blocked")).unwrap();
-    assert_eq!(w.slop(&args)["pr_action"], "created");
-    assert_eq!(w.slop(&args)["pr_action"], "unchanged");
-    assert_eq!(fs::read_to_string(w.home.join("pr")).unwrap(), "write\n");
+    assert_eq!(w.slop(&deliver("Test"))["pr_action"], "created");
+    assert_eq!(w.slop(&deliver("Test"))["pr_action"], "unchanged");
+    assert_eq!(w.slop(&deliver("New title"))["pr_action"], "updated");
+    assert_eq!(
+        fs::read_to_string(w.home.join("pr")).unwrap(),
+        "create\nedit\n"
+    );
+    let remote = w.remote.to_str().unwrap();
+    let sent = w.git(&["ls-remote", remote, "refs/heads/feature*"]);
+    assert_eq!(
+        sent,
+        format!("{}\trefs/heads/{head}", w.git(&["rev-parse", "HEAD"]))
+    );
 }
 
 #[test]
