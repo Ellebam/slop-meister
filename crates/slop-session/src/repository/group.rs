@@ -215,6 +215,7 @@ pub(crate) fn verified_members(
 pub(crate) fn removable_members(
     ws: &Path,
     s: &Value,
+    finish: bool,
 ) -> Result<(Vec<Value>, Vec<PathBuf>), String> {
     if s["directory"] == true || !s["session"].is_null() {
         return Err("expected primary worktree".into());
@@ -269,7 +270,7 @@ pub(crate) fn removable_members(
         if path.canonicalize().ok().as_deref() != Some(path) {
             return Err("duplicate or foreign repository".into());
         }
-        let state = workspace::verify(path)?;
+        let state = workspace::inspect(path, finish)?;
         if state["session"] != json!(ws) || record(path, &state)? != *row {
             return Err("companion changed".into());
         }

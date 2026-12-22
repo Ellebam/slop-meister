@@ -60,7 +60,7 @@ Run `slop plots list` to validate and list every plot declaration. `task check` 
 ## Allocate a slot
 
 1. Try slot numbers in ascending order through `max`. Skip numbers with a live allocation or a data directory. With `--slot <n>`, check only the requested number.
-2. Bind each port without address reuse on IPv4 and, where available, IPv6. Hold both binds until the claim. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection. An explicit request fails on the first busy port.
+2. Bind each port without address reuse on IPv4 and, where available, IPv6. Hold both binds until the claim. A busy port skips that number during automatic selection. If no candidate works, the error lists the ports that blocked selection and names every taken slot number. For a slot that a stopped removal left behind it prints the release command. An explicit request fails on the first busy port.
 3. Check the Compose manifest and project, then claim the private slot directory by atomic creation. A competing claim stops allocation.
 4. Save the allocation as sorted `KEY=value` lines in `.slot.env` under the slot directory and in the prepared worktree. Never source it. Compose reads the private copy through `--env-file`.
 5. Mark preparation pending in `$SLOT_DATA/prepared.json`. Start the declared Compose project and wait for readiness. Run the declared setup command with the slot environment and a 900-second limit. Mark preparation complete only after success.
@@ -85,7 +85,7 @@ Each plot can list what it needs in the optional `[target.readiness]` table. Use
 - `logins` accepts gh and glab. The launcher checks service login status without printing command output. Worker client identity is separate.
 - `listeners` lists keys in `slots.ports` that must accept a loopback connection after setup. Include the database port. Omit ports reserved for later use. Give the database a Compose health check. Every declared service with nonzero replicas must be running and healthy if monitored, or have exited successfully. Services with zero replicas and manual `docker compose run` containers are excluded.
 
-Fresh `--preflight` checks host inputs without allocation. Launch checks those inputs again and verifies the prepared workspace. For a completed slot, redispatch checks the outputs before stopping the worker and never repeats setup. For interrupted setup, `--redispatch --preflight` reports pending preparation without running it. Actual redispatch retries pending preparation and checks the outputs before opening the worker. The result gives `readiness_ms` excluding setup and client startup. Probes share five seconds, with at most two seconds and 64 KiB per command stream and 100 ms per connection.
+Fresh `--preflight` checks host inputs without allocation. Launch checks those inputs again and verifies the prepared workspace. For a completed slot, redispatch checks the outputs before stopping the worker and never repeats setup. For interrupted setup, `--redispatch --preflight` reports pending preparation without running it. Actual redispatch retries pending preparation and checks the outputs before opening the worker. The result gives `readiness_ms` excluding setup and client startup. Probes share five seconds, with at most two seconds per command and 100 ms per connection. A command stream holds at most 64 KiB, and 1 MiB for `docker compose config` and `docker compose ps`.
 
 On a managed launch, the command reports the manager, host, worker, failed check, fix and elapsed check time. If setup ran but left an output missing or unsafe, escalate the setup or checklist defect to the operator. When setup was already complete, check the local file first. Inspect any retained worktree, slot and claim before recovery. After repairing a prepared workspace, check the same launch with `--redispatch --preflight`. Release resources only through the ordered slot procedure.
 
@@ -122,9 +122,9 @@ Workspace removal and `slop install clean` keep a check run that a lease names, 
 | Command | Shows |
 |---|---|
 | `task slot:status` | Definitions expanded for every slot and ports shared by plots. |
-| `task slot:status -- <repo>` | Live slots, ports, labelled Compose resources, listeners and occupying workers attributed to worktree directories. |
+| `task slot:status -- <repo>` | Live slots with number and name, and leftovers of a stopped removal with the command that [releases them](slot-release.md#finish-a-stopped-release). |
 
-Status makes two `lsof` passes, for listeners and working directories. A listener inside a slot's worktree but outside its port set is marked `stray`. Status runs on demand, never in a loop.
+Status runs on demand, never in a loop.
 
 ## Check the mechanism
 
