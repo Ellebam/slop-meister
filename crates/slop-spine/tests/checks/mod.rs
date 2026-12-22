@@ -247,7 +247,7 @@ fn rejects_mismatched_metadata_but_reports_advice() {
         &tool,
         &claude(
             "claude-fable-5-2",
-            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"retry","status":"pass"}]})
+            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]})
                 .to_string()
                 .into(),
         ),
