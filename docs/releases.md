@@ -127,7 +127,7 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 - Long sessions with very large entries can be restarted again.
 - A worker that waits for you is reported as stuck less often.
 - `slop deliver --push-only` works in a fork that fetches from one address and pushes to another.
-- An `agy` settings file that only your own group can write no longer stops `agy`. A refused file now names its path, its mode and the command that repairs it.
+- On Linux, an `agy` settings file that only your own group can write no longer stops `agy`. When a review refuses that file, it names the path, the mode and the command that repairs it.
 - A worker in a prepared slot restarts also after you change the setup command.
 - The gate works in a workspace with a slot when the repository ignores `.slot.env`.
 - The agent browser starts on Linux machines without a screen.
