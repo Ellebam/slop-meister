@@ -7,6 +7,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const SESSION: &str = "00000000-0000-0000-0000-000000000001";
 const WATCH: &[&str] = &["watch", "--run", "bot:Demo"];
 
+// A red run names the wait that ended.
+#[track_caller]
 fn wait(mut predicate: impl FnMut() -> bool) {
     for _ in 0..240 {
         if predicate() {
