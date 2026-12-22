@@ -99,6 +99,7 @@ fn diff_requires_named_scenarios() {
     .unwrap();
     assert_eq!(w.slop(DIFF)["tests"], "incomplete");
     for (status, tests) in [("pass", "passed"), ("fail", "failed")] {
+        w.forget();
         reply(
             json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"},{"id":"offline","status":status}]),
         );
@@ -226,6 +227,7 @@ echo '{}'"#,
             format!("# Demo\n## Plan\nShip one change\n{line}\n### Scenario retry: Known limit\n"),
         )
         .unwrap();
+        w.forget();
         assert_eq!(w.slop(DIFF)["tests"], tests, "{line}");
         assert_eq!(home("input").contains("free_test"), tests != "passed");
     }
@@ -295,6 +297,7 @@ echo {tool} >> "$HOME/calls"
     assert_eq!(b["head"], w.git(&["rev-parse", "HEAD"]));
     assert_eq!(w.slop(&support), a);
     assert_eq!(w.slop(&end), b);
+    w.forget();
     assert_eq!(
         fs::read_to_string(w.home.join("calls")).unwrap(),
         "claude\nagy\nclaude\nagy\n"
@@ -540,6 +543,7 @@ fn requested_neon_keeps_the_pinned_end_review() {
     }
     let neon = w.slop(&run);
     assert_eq!(neon["model"], "gemini-4-neon-high");
+    w.forget();
     assert_eq!(w.slop(&run), neon);
     assert_eq!(w.slop(END), pinned);
     assert!(!w.dir.join("reviews.json").exists());
@@ -951,6 +955,7 @@ fn directory_session_runs_explain_plan_and_end_review() {
     assert_eq!(end_claude["result"]["tool"], "claude");
     assert_eq!(end_claude["result"]["reviewer_passed"], true);
     assert!(end_claude["result"].get("head").is_none());
+    fs::remove_file(cfg.join("stages.json")).unwrap();
 
     // A ## Plan section in directory notes is included as the plan subject, and notes that others can write are repaired.
     fs::write(&notes, "# Demo\n\n## Plan\nDirectory plan body.\n").unwrap();
@@ -973,6 +978,7 @@ fn directory_session_runs_explain_plan_and_end_review() {
         "# Demo\r\n\r\n## Plan\r\nDirectory plan body.\r\n",
     ] {
         fs::write(&notes, text).unwrap();
+        fs::remove_file(cfg.join("stages.json")).unwrap();
         let (code, same) = run(&[
             "review",
             "run",
@@ -1238,4 +1244,139 @@ fn directory_session_readonly_codex_skips_git_repo_check() {
             "{args}"
         );
     }
+}
+
+/// Both reviewers note each start and keep what they were given.
+fn counting() -> (World, impl Fn() -> String) {
+    let w = World::new("");
+    let free = json!({"passed":true,"scenarios":[{"id":"free_test","status":"STATUS"}]});
+    let codex = format!("{CODEX}\necho '{free}' | sed \"s/STATUS/$(cat \"$HOME/free\")/\"");
+    let claude = claude("claude-opus-5-6", json!({"passed":true}));
+    for (tool, reply) in [("codex", codex), ("claude", claude)] {
+        let note = r#"cat > "$HOME/input"
+cp .git/repair.diff "$HOME/repair" 2>/dev/null || :
+test ! -e "$HOME/stop" || exit 1"#;
+        let text = format!("printf '{tool} ' >> \"$HOME/calls\"\n{note}\n{reply}");
+        script(&w.home.join("bin").join(tool), &text);
+    }
+    fs::write(w.home.join("free"), "pass").unwrap();
+    w.slop(&["candidate", "freeze"]);
+    let calls = w.home.join("calls");
+    (w, move || fs::read_to_string(&calls).unwrap())
+}
+
+fn next(w: &World, args: &[&str]) -> String {
+    let reply = w.slop(args);
+    assert_eq!(reply["started"], false, "{reply}");
+    reply["next"].as_str().unwrap().into()
+}
+
+#[test]
+fn each_stage_gets_two_reviews_and_the_second_sees_the_repair() {
+    let (w, calls) = counting();
+    let repair = w.home.join("repair");
+    // Neither a failed review nor one that could not run the product counts.
+    fs::write(w.home.join("stop"), "").unwrap();
+    for args in [PLAN, DIFF, END] {
+        w.fails(args, "cause=command_failed");
+    }
+    fs::remove_file(w.home.join("stop")).unwrap();
+    for status in ["could_not_run", "not_run", "setup_failed", "pass"] {
+        fs::write(w.home.join("free"), status).unwrap();
+        assert_eq!(w.slop(DIFF)["scenarios"][0]["status"], status);
+    }
+    w.slop(PLAN);
+    w.slop(END);
+    assert!(!repair.exists());
+    fs::write(w.repo.join("change"), "two").unwrap();
+    w.git(&["commit", "-am", "Repair"]);
+    w.slop(&["candidate", "freeze"]);
+    w.slop(PLAN);
+    for (args, prompt) in [(DIFF, "Check change"), (END, "Final check")] {
+        w.slop(args);
+        let text = fs::read_to_string(&repair).unwrap();
+        assert!(
+            text.contains("\n-one\n") && text.contains("\n+two\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("diff --git").count(), 1, "{text}");
+        let input = fs::read_to_string(w.home.join("input")).unwrap();
+        assert!(input.contains(".git/repair.diff") && input.contains(prompt));
+        fs::remove_file(&repair).unwrap();
+    }
+    let used = calls();
+    for args in [PLAN, DIFF, END] {
+        let next = next(&w, args);
+        assert!(next.contains("run the affected tests, list what stays open as known limits"));
+        assert!(next.contains("do not ship, mail your manager"));
+        assert!(next.contains("needs its own workspace"), "{next}");
+    }
+    assert_eq!(calls(), used);
+}
+
+#[test]
+fn the_words_of_the_operator_allow_exactly_one_more_review() {
+    let (w, calls) = counting();
+    w.fails(
+        &[END, &["--allowed-by", " "]].concat(),
+        "words of the operator",
+    );
+    let words = "Yes, review the repair once more";
+    let allowed = [END, &["--allowed-by", words]].concat();
+    for args in [&allowed[..], END, END, &allowed] {
+        assert_eq!(w.slop(args)["reviewer_passed"], true);
+    }
+    assert!(next(&w, END).contains("--allowed-by"));
+    assert_eq!(calls(), "claude ".repeat(4));
+    let stages: Vec<Value> = state::load(&w.dir.join("stages.json")).unwrap();
+    let last = stages.last().unwrap();
+    assert_eq!(last["name"], "end_review");
+    assert_eq!(last["allowed_by"], words);
+    assert!(last["last_transition_at"].as_i64() > Some(0));
+}
+
+#[test]
+fn a_security_check_of_one_finding_stays_outside_the_count() {
+    let (w, calls) = counting();
+    let check = &["review", "run", "--mode", "security", "--prompt", "Check"];
+    for args in [check, check, check, DIFF, END] {
+        assert_eq!(w.slop(args)["reviewer_passed"], true);
+    }
+    assert_eq!(calls(), "codex codex codex codex claude ");
+}
+
+#[test]
+fn a_merged_pull_request_starts_a_new_count() {
+    let (w, calls) = counting();
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
+    state::save(&path, &launch).unwrap();
+    // Without an answer about a merge no reviewer starts.
+    let gh = |rows: &str| {
+        let rows = rows.replace('Y', "-01-01T00:00:00Z");
+        script(&w.home.join("bin/gh"), &format!("echo '{rows}'"));
+    };
+    gh("[]");
+    w.slop(END);
+    w.slop(END);
+    gh("");
+    assert!(next(&w, END).contains("GitHub could not be read"));
+    for rows in ["[]", r#"[{"mergedAt":"2001Y"}]"#] {
+        gh(rows);
+        next(&w, END);
+    }
+    gh(r#"[{"mergedAt":"2099Y"},{"mergedAt":"2001Y"}]"#);
+    assert_eq!(w.slop(END)["reviewer_passed"], true);
+    assert_eq!(calls(), "claude claude claude ");
+    // A changed record never becomes an option of Git.
+    let path = w.dir.join("stages.json");
+    let mut stages: Vec<Value> = state::load(&path).unwrap();
+    let file = w.home.join("file");
+    let last = stages.last_mut().unwrap();
+    last["trees"] = json!([format!("--output={}", file.display())]);
+    last["last_transition_at"] = json!(4_102_444_800_i64);
+    state::save(&path, &stages).unwrap();
+    w.slop(END);
+    assert!(!file.exists());
 }

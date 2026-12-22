@@ -66,7 +66,7 @@ fn review_duration_is_not_double_counted_in_preceding_stage() {
             waiting_on: "gate".into(),
             last_transition_at: 100,
             source: "command".into(),
-            duration_s: None,
+            ..Stage::default()
         },
         Stage {
             name: "support_review_failed".into(),
@@ -75,6 +75,7 @@ fn review_duration_is_not_double_counted_in_preceding_stage() {
             last_transition_at: 190,
             source: "command".into(),
             duration_s: Some(60),
+            ..Stage::default()
         },
     ];
     let rows = compute(&stages, 0, false, 250);
