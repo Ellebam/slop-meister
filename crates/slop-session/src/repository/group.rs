@@ -171,8 +171,10 @@ pub(crate) fn share_manager(ws: &Path, s: &Value) -> Result<(), String> {
     for path in paths(ws, s)?.iter().skip(1) {
         let file = workspace::location(path)?.join("state.json");
         let mut child: Value = state::load(&file).map_err(|_| "invalid companion state")?;
-        child["manager_run"] = s["manager_run"].clone();
-        state::save(&file, &child).map_err(|_| "cannot save companion manager")?;
+        if child["manager_run"] != s["manager_run"] {
+            child["manager_run"] = s["manager_run"].clone();
+            state::save(&file, &child).map_err(|_| "cannot save companion manager")?;
+        }
     }
     Ok(())
 }

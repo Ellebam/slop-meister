@@ -66,7 +66,7 @@ pub(crate) fn registered(route: &str) -> Result<(), String> {
     let list = orca(&["bot", "list", "--environment", "local"])?;
     let found = list["bots"].as_array().is_some_and(|rows| {
         rows.iter().any(|b| {
-            (b["name"] == name || b["id"] == name)
+            b["name"] == name
                 && match host {
                     Some(host) => b["server"]["on"] == host,
                     None => b.get("server").is_none(),

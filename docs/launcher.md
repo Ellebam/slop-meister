@@ -40,9 +40,9 @@ Launcher options precede the native `--` tail. `--model <name>` selects the mode
 Only the saved manager can move its worker to another registered bot, and only after the worker's turn has ended. Nobody can move a worker whose manager no longer answers.
 
 1. The old manager reads its inbox, settles its open board questions for the worker and writes the rest into a new kickoff. Mail already sent to it stays with it.
-2. The old manager redispatches the worker from its own chat and names the new bot in `--managed-by`, with the same `--host` as before. A bot on another host is `<host>:bot:<name>`, as `orca bot list` shows it.
+2. The old manager redispatches the worker from its Home Chat and names the new bot in `--managed-by`, with the same `--host` as before. A bot on another host is `<host>:bot:<name>`, as `orca bot list` shows it.
 3. The launcher stops the worker, saves the new manager in the worker's workspace and its companions and starts the worker again. The worker stays on the old manager's stall watch.
-4. The new manager runs the launch with `--managed-by bot:<name> --confirm` at once. This puts the worker on its own stall watch.
+4. The new manager runs the launch with `--managed-by bot:<name> --confirm` at once, with `--host` only when the worker runs on another host than the new manager. This puts the worker on its own stall watch.
 5. The old manager drops the worker from its stall watch only after the new one has confirmed.
 
 ```
@@ -50,9 +50,9 @@ slop launch <repo> <plot> <name> --redispatch --managed-by bot:<new> < kickoff.m
 slop launch <repo> <plot> <name> --confirm --managed-by bot:<new>
 ```
 
-The launcher writes nothing when another bot runs the first command, the new bot is not registered, the turn still runs or the owner roster gives the plot a fixed manager. `--preflight` makes the same checks.
+The launcher writes nothing when another bot runs the first command, the new bot is not registered, its host is unknown to the worker's host, the turn still runs or the [owner roster](host-meter.md#transfer-plot-ownership) gives the plot a fixed manager. `--preflight` makes the same checks.
 
-When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms.
+When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. It names itself as in step 4, also when the error prints another retry command. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms.
 
 A plain `--redispatch` never changes the manager and checks no caller, because the host timer uses it. The check of the calling bot trusts the chat ID in its environment.
 

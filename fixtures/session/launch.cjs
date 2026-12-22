@@ -17,7 +17,7 @@ switch (key) {
     result = {messageId:'msg_test',requestId:'req_test'}; break
   case 'bot list': 
     result = {bots:['sample','other','third'].map(name=>({name,id:name+'-id'}))}
-    for (const [name,on] of [['away','control'],['near','worker']]) result.bots.push({name,id:name+'-id',server:{name:on,on}})
+    for (const [name,on] of [['away','control'],['near','worker'],['lost','elsewhere']]) result.bots.push({name,id:name+'-id',server:{name:on,on}})
     break
   case 'bot chats': result = {bot,chats:[{self:true,id:process.env.ORCA_AGENT_SESSION_ID || 'chat',home:true}]}; break
   case 'repo list': result = {repos:[]}; break

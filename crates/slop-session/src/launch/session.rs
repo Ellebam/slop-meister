@@ -469,10 +469,6 @@ pub(super) fn run(
             previous = Some(paths.release(&old));
         }
         super::recovery::stop(o, &ws, &home)?;
-        if transfer {
-            // The primary state follows last, so a failure here leaves the old manager in charge.
-            repository::share_manager(&ws, &state)?;
-        }
         if redispatch_slot {
             slots::recover(repo.as_deref(), &ws, o, &plot, pending).map_err(|e| {
                 readiness.error(format!(
@@ -538,6 +534,10 @@ pub(super) fn run(
         state["spine_digest"] = slop_spine::lock::pin(&dir, &settings)?.into();
     }
     state::save(&dir.join("state.json"), &state).map_err(|_| "cannot persist session")?;
+    if o.has("redispatch") {
+        // Every restart does this, so it also repairs a transfer that stopped halfway.
+        repository::share_manager(&ws, &state)?;
+    }
     if let Some(slot) = &allocation {
         slot.bind(&ws, &plot["slots"]).map_err(|e| {
             readiness.error(format!(

@@ -210,6 +210,34 @@ fn half_done_transfer_stays_watched_and_any_restart_keeps_the_new_manager() {
 }
 
 #[test]
+fn any_restart_after_a_half_saved_transfer_names_one_manager() {
+    let mut t = World::new("slopmeister-split");
+    let bots = Bots::new(&mut t);
+    let (one, two) = (t.target("one"), t.target("two"));
+    start(
+        &t,
+        &bots,
+        &["--repository", path(&one), "--repository", path(&two)],
+    );
+    let state = |tree: &str| t.config(&t.ws.join(tree)).join("state.json");
+    let last = state(".slopmeister-repos/two");
+    let mode = |mode| fs::set_permissions(last.parent().unwrap(), fs::Permissions::from_mode(mode));
+    mode(0o500).unwrap();
+    refused(
+        &call(&t, &bots.old, "bot:other", &["--redispatch"]),
+        "cannot save companion manager",
+    );
+    mode(0o700).unwrap();
+    assert!(watched(&bots.old, &t.ws));
+    let restarted = t.launch(&["--redispatch", "--tool", "codex"]);
+    assert_eq!(restarted["ok"], true, "{restarted}");
+    let manager = |tree| read(state(tree))["manager_run"].clone();
+    for companion in [".slopmeister-repos/one", ".slopmeister-repos/two"] {
+        assert_eq!(manager(companion), manager(""), "{companion}");
+    }
+}
+
+#[test]
 fn stopped_worker_moves_to_a_bot_on_another_host() {
     let mut t = World::new("slopmeister-away");
     let bots = Bots::new(&mut t);
@@ -311,6 +339,11 @@ fn paired_host_transfer_is_checked_on_the_sender_and_saved_on_the_worker_host() 
         refused(
             &on(&t, "sample", "bot:absent", extra),
             "not a registered bot",
+        );
+        // The worker host could not send its mail to a host that it does not know.
+        refused(
+            &on(&t, "sample", "elsewhere:bot:lost", extra),
+            "does not match a known manager host",
         );
         t.env.insert("TEST_TURN", "working".into());
         refused(&on(&t, "sample", "bot:other", extra), "turn has not ended");

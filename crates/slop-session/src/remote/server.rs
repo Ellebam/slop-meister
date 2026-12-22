@@ -229,13 +229,14 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                         .config()
                         .join("hosts.json");
                     // A transfer names the new manager with its host. The launcher checks the old one.
+                    let known = hosts::read(&inventory, Part::Bots).unwrap_or_default();
                     let transfer = options.has("redispatch")
-                        && matches!(crate::mail::route(local), Ok((Some(_), _, true)));
+                        && matches!(crate::mail::route(local), Ok((Some(to), _, true))
+                            if to == host || known.iter().any(|s| s == to));
                     if local != bot && !transfer
                         || sender == host
                         || !slop_core::api::validate::is_bot(bot)
-                        || !hosts::read(&inventory, Part::Bots)
-                            .is_ok_and(|v| v.iter().any(|s| s == sender))
+                        || !known.iter().any(|s| s == sender)
                     {
                         return Err(route_error());
                     }
