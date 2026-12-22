@@ -430,6 +430,13 @@ fn a_review_press_counts_once_for_its_exact_target() {
     ] {
         b.deny("post", json!({"question":question(&bad)}));
     }
+    let merge = json!({"kind":"merge","target":{"forge":"github","repository":"github.com/example/demo","pull_request":7,"branch":"main","head":"a".repeat(40),"base":"b".repeat(40)}});
+    for mixed in [[&shown, &merge], [&merge, &shown]] {
+        b.deny(
+            "post",
+            json!({"question":{"title":"Both?","actions":mixed}}),
+        );
+    }
     let listener = std::os::unix::net::UnixListener::bind(home.join("run/whois.sock")).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
