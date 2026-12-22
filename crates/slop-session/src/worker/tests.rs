@@ -1484,8 +1484,9 @@ fn notes_lines_are_read_anywhere_up_to_the_limit() {
     let ws = dir.path().join("demo");
     std::fs::create_dir(&ws).unwrap();
     let lines = "- Waiting on: review\nContext recovery owner: bot:Demo\n";
-    for (size, found) in [(0, true), (28 << 10, true), (1 << 20, false)] {
-        let text = "- history line\n".repeat(size / 15 + usize::from(size > 0)) + lines;
+    let limit = 1 << 20;
+    for (size, found) in [(1, true), (limit - lines.len(), true), (limit, false)] {
+        let text = "x".repeat(size - 1) + "\n" + lines;
         std::fs::write(ws.join("demo-NOTES.md"), text).unwrap();
         let head = activity::head(&ws).unwrap();
         assert_eq!(
