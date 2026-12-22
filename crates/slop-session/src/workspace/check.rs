@@ -247,15 +247,12 @@ pub(crate) fn inspect(ws: &Path, finish: bool) -> Result<Value, String> {
     if s.get("release").is_none() || s.get("helper_sha256").is_some() {
         legacy(&dir, &s)?;
     }
-    if s.get("release").is_some() {
-        let digest = Digest::try_from(s["release"].as_str().ok_or("invalid release")?.to_owned())?;
-        pinned(&digest)?;
-        if hash(&read(&dir.join("spine.lock.toml"))?) != s["spine_digest"]
+    if s.get("release").is_some()
+        && (hash(&read(&dir.join("spine.lock.toml"))?) != s["spine_digest"]
             || !s["task"].as_str().is_some_and(crate::plots::name)
-            || !s["run"].is_string()
-        {
-            return Err("invalid task or profile digest".into());
-        }
+            || !s["run"].is_string())
+    {
+        return Err("invalid task or profile digest".into());
     }
     Ok(s)
 }

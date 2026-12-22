@@ -2429,3 +2429,46 @@ fn workspace_remove_keeps_edited_tracked_local_settings() {
     t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
     assert!(!t.ws.exists());
 }
+
+#[test]
+fn lost_release_folder_still_allows_upgrade_and_removal() {
+    let mut t = World::new("slopmeister-lost-release");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex"]);
+    assert_eq!(first["ok"], true, "{first}");
+    let state = t.config(&t.ws).join("state.json");
+    let data = t.home.join(".local/share/slop");
+    let lose = |t: &World, script: &[u8]| {
+        let old = read(&state)["release"].as_str().unwrap().to_owned();
+        fs::remove_file(data.join("current")).unwrap();
+        let next = release(&t.home, script, true);
+        let folder = data.join("releases").join(old);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        (next, folder)
+    };
+    let (next, old) = lose(&t, b"#!/bin/sh\n# second\nexec \"$TEST_SLOP\" \"$@\"\n");
+    let refuses = || {
+        let refused = t.launch(&["--tool", "codex", "--redispatch"]);
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("binary digest mismatch"), "{refused}");
+    };
+    refuses();
+    executable(old.join("slop"), "#!/bin/sh\n# changed\n");
+    refuses();
+    fs::remove_dir_all(old).unwrap();
+    let upgraded = t.launch(&["--tool", "codex", "--redispatch", "--upgrade"]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
+    assert_eq!(read(&state)["release"], next);
+
+    lose(&t, b"#!/bin/sh\n# third\nexec \"$TEST_SLOP\" \"$@\"\n");
+    let _ = fs::remove_file(t.state.join("live"));
+    let remove = ["workspace", "remove", path(&t.ws)];
+    put(t.ws.join("notes.txt"), "keep me");
+    t.error(&t.home, &remove, "unsaved work");
+    assert_eq!(text(t.ws.join("notes.txt")), "keep me");
+    fs::remove_file(t.ws.join("notes.txt")).unwrap();
+    t.ok(&t.home, &remove);
+    assert!(!t.ws.exists());
+}

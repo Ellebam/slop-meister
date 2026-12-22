@@ -435,7 +435,8 @@ pub(super) fn run(
                     .ok_or("missing release")?
                     .to_owned(),
             )?;
-            previous = Some(workspace::pinned(&old)?);
+            // Only the path matters here. The old program does not start again.
+            previous = Some(paths.release(&old));
         }
         super::recovery::stop(o, &ws, &home)?;
         if redispatch_slot {

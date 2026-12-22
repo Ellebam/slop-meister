@@ -28,6 +28,16 @@ fn route(ws: &Path, child: &Value, terminal: &str) -> Result<(Value, Vec<PathBuf
     let tester = Identity::read(ws)?;
     let home = identity::home()?;
     let saved = workspace::verify(parent)?;
+    // `verify` leaves the program out. A missing or changed one must not vouch for a proof.
+    for state in [child, &saved] {
+        workspace::pinned(
+            &state["release"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned()
+                .try_into()?,
+        )?;
+    }
     if child["run"] != "proof"
         || child["shipping"] != "deny"
         || saved["run"] != "worker"
