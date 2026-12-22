@@ -1,0 +1,265 @@
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+const VAULT: &str = "/home/me/.slopmeister/vault";
+
+fn write(path: &Path, rows: &[Value]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    fs::write(path, text).unwrap();
+}
+
+/// The census of one made-up day. `north` and `south` are client fields.
+fn census(home: &Path) -> Value {
+    let index = home.join("fields/_INDEX.md");
+    fs::create_dir_all(index.parent().unwrap()).unwrap();
+    fs::write(
+        index,
+        "## Engagements\n| Name | ID |\n|---|---|\n| North | north |\n## Archived\n| South | south |\n## Own\n| Tools | tools |\n",
+    )
+    .unwrap();
+    let mut command = clap::Command::new("census");
+    for (flag, _) in super::COMMANDS[0].flags {
+        command = command.arg(clap::Arg::new(*flag).long(*flag));
+    }
+    let args = [
+        "census",
+        "--since",
+        "2026-01-01",
+        "--until",
+        "2026-01-02",
+        "--plots",
+        "slopmeister,north,tools",
+        "--home",
+        home.to_str().unwrap(),
+    ];
+    let clients = super::vault::client_fields(home);
+    super::count(&command.get_matches_from(args), clients).unwrap()
+}
+
+fn user(text: &str) -> Value {
+    json!({"type":"user","timestamp":"2026-01-01T01:00:00Z","message":{"content":text}})
+}
+
+fn answer(id: &str, cwd: &str, content: Value) -> Value {
+    json!({"type":"assistant","timestamp":"2026-01-01T02:00:00Z","cwd":cwd,"message":{"id":id,
+        "model":"claude-sonnet-5-5","content":content,"usage":{"input_tokens":10,"output_tokens":2,
+        "cache_read_input_tokens":0,"cache_creation_input_tokens":0}}})
+}
+
+fn call(id: &str, name: &str, input: Value) -> Value {
+    json!([{"type":"tool_use","id":id,"name":name,"input":input}])
+}
+
+fn output(id: &str, text: &str) -> Value {
+    json!({"type":"user","timestamp":"2026-01-01T02:00:01Z","toolUseResult":{},
+        "message":{"content":[{"type":"tool_result","tool_use_id":id,"content":text}]}})
+}
+
+fn response(payload: Value) -> Value {
+    json!({"type":"response_item","timestamp":"2026-01-01T03:00:00Z","payload":payload})
+}
+
+#[test]
+fn prompts_and_task_cost_come_from_the_same_pass() {
+    let home = tempfile::tempdir().unwrap();
+    let logs = home.path().join(".claude/projects/demo");
+    let cwd = "/work/slopmeister-7-demo";
+    let mut early = answer("a0", cwd, json!([]));
+    early["timestamp"] = "2025-12-31T23:00:00Z".into();
+    write(
+        &logs.join("main.jsonl"),
+        &[
+            early,
+            user("Mode: spine\n\nGoal: a demo\nDone when:\n- it works"),
+            answer("a1", cwd, json!([])),
+            user("You have 1 orchestration message. Run it."),
+            answer("a2", cwd, json!([])),
+            json!({"type":"attachment","timestamp":"2026-01-01T02:00:00Z",
+                "attachment":{"type":"queued_command","prompt":"private words"}}),
+            user("<system-reminder>not a prompt"),
+            answer("a3", cwd, json!([])),
+            user("[relayed by a manager] go"),
+            answer("a4", cwd, json!([])),
+        ],
+    );
+    write(
+        &logs.join("main/subagents/agent-1.jsonl"),
+        &[answer(
+            "s1",
+            cwd,
+            call("t1", "Edit", json!({"file_path":"/work/x"})),
+        )],
+    );
+    // A task of another plot keeps its name inside the census.
+    write(
+        &logs.join("other.jsonl"),
+        &[answer("b1", "/work/tools-secret-task", json!([]))],
+    );
+    let result = census(home.path());
+    assert_eq!(
+        result["messages"],
+        json!({"W1":{"messages":{"kickoff":1,"notice":1,"operator":1,"relay":1},
+            "requests":{"kickoff":1,"none":2,"notice":1,"operator":1,"relay":1}}})
+    );
+    assert_eq!(
+        result["tasks"],
+        json!([{"name":"slopmeister-7-demo","start":"2025-12-31T23:00:00Z",
+            "route":"goal+helpers","input":60,"output":12}])
+    );
+    let text = result.to_string();
+    assert!(!text.contains("private words") && !text.contains("secret"));
+}
+
+#[test]
+fn a_named_field_and_a_listed_path_are_two_numbers() {
+    let cases = [
+        (
+            "Read",
+            json!({"file_path":format!("{VAULT}/fields/south/note.md")}),
+            "text",
+            "named",
+        ),
+        (
+            "Bash",
+            json!({"command":format!("cd {VAULT}/fields/south && ls")}),
+            "note.md",
+            "named",
+        ),
+        // The call names the field, so its own listing is not a second case.
+        (
+            "Grep",
+            json!({"path":format!("{VAULT}/fields/south/")}),
+            "fields/south/note.md:1",
+            "named",
+        ),
+        (
+            "Grep",
+            json!({"path":VAULT,"pattern":"x"}),
+            "fields/south/note.md:1: x",
+            "listed",
+        ),
+        (
+            "Bash",
+            json!({"command":format!("rg -l x {VAULT}")}),
+            "a\n/v/_archived/south/n.md",
+            "listed",
+        ),
+    ];
+    for (name, input, text, kind) in cases {
+        let home = tempfile::tempdir().unwrap();
+        write(
+            &home.path().join(".claude/projects/demo/main.jsonl"),
+            &[
+                answer("a1", "/work/north-1", call("t1", name, input)),
+                output("t1", text),
+            ],
+        );
+        let result = census(home.path());
+        let exposure = &result["vault"]["weeks"]["W1"]["claude"]["exposure"];
+        let other = if kind == "named" { "listed" } else { "named" };
+        assert_eq!(
+            exposure,
+            &json!({"client_sessions":1,"plots":{"north":{
+                kind:{"sessions":1,"pairs":1},other:{"sessions":0,"pairs":0}}}}),
+            "{name} {kind}"
+        );
+        assert!(!result.to_string().contains("note.md"));
+    }
+}
+
+#[test]
+fn own_fields_pointers_and_failed_calls_are_no_exposure() {
+    let home = tempfile::tempdir().unwrap();
+    let read = |path: &str| json!({"file_path":format!("{VAULT}/fields/{path}")});
+    let mut failed = output("t2", "no such file");
+    failed["message"]["content"][0]["is_error"] = true.into();
+    write(
+        &home.path().join(".claude/projects/demo/main.jsonl"),
+        &[
+            answer(
+                "a1",
+                "/work/north-1",
+                call("t1", "Read", read("north/a.md")),
+            ),
+            output("t1", "see [[fields/south/b.md]]"),
+            answer(
+                "a2",
+                "/work/north-1",
+                call("t2", "Read", read("south/b.md")),
+            ),
+            failed,
+            answer(
+                "a3",
+                "/work/north-1",
+                call("t3", "Read", read("tools/c.md")),
+            ),
+            output("t3", "text"),
+        ],
+    );
+    let vault = &census(home.path())["vault"];
+    assert_eq!(
+        vault["weeks"]["W1"]["claude"]["exposure"],
+        json!({"client_sessions":1,"plots":{}})
+    );
+}
+
+#[test]
+fn reads_searches_and_bytes_cover_both_clients() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = "/work/tools-1";
+    let bash = |command: &str| json!({"command":format!("cd {VAULT} && {command}")});
+    write(
+        &home.path().join(".claude/projects/demo/main.jsonl"),
+        &[
+            answer("a1", cwd, call("t1", "Bash", bash("rg 'a|b' . | head -5"))),
+            output("t1", "é"),
+            answer("a2", cwd, call("t2", "Bash", bash("ls; cat x.md"))),
+            output("t2", &"x".repeat(8001)),
+            answer(
+                "a3",
+                cwd,
+                call("t3", "Bash", json!({"command":"cat /work/x"})),
+            ),
+            output("t3", "outside the vault"),
+        ],
+    );
+    let exec = |id: &str, command: &str| {
+        let input = format!("run({{cmd: \"{command}\"}})");
+        response(json!({"type":"custom_tool_call","name":"exec","call_id":id,"input":input}))
+    };
+    let done = |id: &str, text: &str| {
+        response(json!({"type":"custom_tool_call_output","call_id":id,"output":[{"text":text}]}))
+    };
+    write(
+        &home
+            .path()
+            .join(".codex/sessions/2026/01/01/rollout-1.jsonl"),
+        &[
+            json!({"type":"session_meta","payload":{"id":"c1","cwd":"/work/north-1"}}),
+            exec("c1", &format!("rg x {VAULT}/fields")),
+            done("c1", r#"{"output":"one\nfields/south/n.md:1\n"}"#),
+            exec("c2", &format!("cat {VAULT}/fields/north/a.md")),
+        ],
+    );
+    let week = &census(home.path())["vault"]["weeks"]["W1"];
+    let claude = &week["claude"];
+    assert_eq!(
+        claude["bytes"],
+        json!({"tools":{"sessions":1,"p50":8003,"p90":8003,"total":8003}})
+    );
+    let reads = json!({"reads":1,"large":1,"share":1.0,"no_result":0});
+    assert_eq!(
+        claude["reads"],
+        json!({"all":reads,"plots":{"tools":reads}})
+    );
+    // A call without a result keeps its session out of the byte figures.
+    let codex = &week["codex"];
+    assert_eq!(codex["incomplete"], json!({"north":1}));
+    assert_eq!(codex["bytes"], json!({}));
+    assert_eq!(
+        codex["reads"]["all"],
+        json!({"reads":0,"large":0,"share":null,"no_result":1})
+    );
+    assert_eq!(codex["exposure"]["plots"]["north"]["listed"]["pairs"], 1);
+}
