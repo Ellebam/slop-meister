@@ -61,10 +61,15 @@ fn target(key: &str, value: &Value) -> bool {
             .as_u64()
             .is_some_and(|n| (1..=1_000_000_000).contains(&n));
     }
+    if key == "used" {
+        return value.as_u64().is_some_and(|n| (1..=1000).contains(&n));
+    }
     let Some(s) = value.as_str() else {
         return false;
     };
     match key {
+        "task" => validate::is_ident(s, 128),
+        "stage" => matches!(s, "plan" | "diff" | "end"),
         "head" | "base" | "tree" => validate::is_git_sha(s),
         "branch" => {
             BRANCH.is_match(s)
@@ -111,6 +116,9 @@ fn display(kind: &str, t: &Value, body: &str) -> Result<String> {
     if kind == "push" {
         let dir = get("directory")?;
         return Ok(format!("slop deliver --push-only --cwd {}", quote(dir)));
+    }
+    if kind == "review" {
+        return Ok(format!("slop review run --mode {}", get("stage")?));
     }
     let repo = get("repository")?;
     let n = &t["pull_request"];
@@ -160,6 +168,7 @@ pub(super) fn normalize(a: Value) -> Result<Value> {
         "merge" => "forge repository pull_request branch head base",
         "pr-update" => "forge repository pull_request updated_at title body_file",
         "pr-comment" => "forge repository pull_request body_file",
+        "review" => "task stage used",
         _ => return Err("unknown action".into()),
     };
     let t = &a["target"];
@@ -175,12 +184,17 @@ pub(super) fn normalize(a: Value) -> Result<Value> {
     };
     text(body, 4000, kind == "pr-comment")?;
     if (kind == "commit" && !line(body, 4000))
-        || (matches!(kind, "merge" | "push") && !body.is_empty())
+        || (matches!(kind, "merge" | "push" | "review") && !body.is_empty())
         || (t["forge"] == "gitlab" && body.split(BREAKS).any(|s| s.trim_start().starts_with('/')))
     {
         return Err("invalid action text".into());
     }
     Ok(json!({"kind":kind,"target":t,"text":body,"command":display(kind,t,body)?}))
+}
+
+/// Every process of the user reaches a local board, so its press proves nothing for these.
+pub(super) fn operator_only(action: &Value) -> bool {
+    action["kind"] == "merge" || action["kind"] == "review"
 }
 
 pub(super) fn checked(q: &Value, a: Value, take: bool, expect: Option<&Value>) -> Result<Value> {
@@ -230,8 +244,8 @@ pub(super) fn checked(q: &Value, a: Value, take: bool, expect: Option<&Value>) -
         }
         let entry = if all { &e[i] } else { e };
         found = true;
-        let refusal = if source == "local" && item["kind"] == "merge" {
-            Some("A merge button counts only from the operator's phone or Mac.")
+        let refusal = if source == "local" && operator_only(item) {
+            Some("This button counts only from the operator's phone or Mac.")
         } else if entry.is_null() {
             Some("the pressed action has no fresh read")
         } else if entry["kind"] != item["kind"]

@@ -53,6 +53,7 @@ pub const COMMANDS: &[Command] = &[
 
 mod pickup;
 mod post;
+pub(crate) mod review;
 pub(crate) mod transport;
 use clap::ArgMatches;
 use serde_json::{Value, json};
@@ -238,7 +239,7 @@ pub(crate) fn clear(run: &str) -> Result<bool> {
             };
             if !client.ask(json!({"op":"list"}))?["questions"]
                 .as_array()
-                .is_some_and(Vec::is_empty)
+                .is_some_and(|list| list.iter().all(review::is))
             {
                 return Ok(false);
             }
@@ -261,7 +262,8 @@ pub(crate) fn clear(run: &str) -> Result<bool> {
             .map_err(|_| BAD)?;
         return conn
             .query_row(
-                "SELECT NOT EXISTS(SELECT 1 FROM question WHERE run=? AND environment='')",
+                "SELECT NOT EXISTS(SELECT 1 FROM question WHERE run=? AND environment='' AND
+                 coalesce(json_extract(details,'$.actions[0].kind'),'')!='review')",
                 [run],
                 |r| r.get(0),
             )

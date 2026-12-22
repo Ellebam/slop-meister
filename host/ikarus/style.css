@@ -204,7 +204,7 @@ body.touch #board-tools button{min-height:44px;font-size:14px}
  .row .n{font-size:15px}
  .row .n small,.row .s,.row .m,.grp h3,.grp h3 .gm,.hosts,.grp .gf,.done .drow .n,.done .drow .m,.done .sum{font-size:14px}
  #card{left:calc(var(--sal) + 8px);right:calc(var(--sar) + 8px);width:auto;top:auto;bottom:calc(var(--sab) + 8px);height:var(--sh,46dvh);max-height:none}
- #card-body,#card-body .sub,#card-body .kv,#card-body .kinds,#card-body ul,#card-body li time,#card-body h3,#cq,.orca-btn{font-size:14px}
+ #card-body,#card-body .sub,#card-body .kv,#card-body .kinds,#card-body ul,#card-body li time,#card-body h3,#cq,#card-limit,.orca-btn{font-size:14px}
 }
 @media (max-width:420px){
  #glance button{flex-direction:column;align-items:center;gap:1px;padding:5px 4px;min-height:44px}

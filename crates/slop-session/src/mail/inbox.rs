@@ -34,7 +34,7 @@ pub(super) fn manager(ws: &Path) -> Result<String> {
     Err("no manager_run in saved session state; pass --to explicitly")
 }
 
-pub(super) fn current(ws: &Path, handle: &str) -> Result<String> {
+pub(crate) fn current(ws: &Path, handle: &str) -> Result<String> {
     let dir = ws.join(".slopmeister-tmp");
     let bad = "unsafe route directory";
     match fs::DirBuilder::new().mode(0o700).create(&dir) {

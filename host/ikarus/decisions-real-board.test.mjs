@@ -339,7 +339,7 @@ test('the card of an agent at its review limit has one button, and one press all
   const {origin} = await operatorProxy(t, remote);
   const action = {kind: 'review', target: {task: 'fixture', stage: 'end', used: 2}};
   const ask = question => call('post', {environment: 'mac', question}).number;
-  const plain = ask({title: 'Which day?', options: ['Tuesday', 'Thursday']}), number = ask({title: 'One more end review for fixture?', actions: [action]});
+  const plain = ask({title: 'Which day?', options: ['Tuesday', 'Thursday']}), number = ask({title: 'One more end review for fixture?', context: 'Two end reviews ran.', actions: [action]});
   assert.ok(number, 'the board takes the question');
   ikarus.config.board = origin;
   const page = await ikarus.open();
@@ -348,14 +348,14 @@ test('the card of an agent at its review limit has one button, and one press all
   await page.evaluate(id => { const E = window.__ikarus; E.select(E.W.agents.find(a => a.id === id)); }, agent);
   const button = page.locator('#card-review');
   await button.waitFor();
-  assert.match(await page.locator('#card').innerText(), /review limit/i);
+  assert.match(await page.locator('#card').innerText(), /review limit\s+Two end reviews ran\./i);
   assert.equal(await button.count(), 1);
   await button.click();
   await button.waitFor({state: 'hidden'});
   assert.equal(await page.locator('#g-dz b').innerText(), '1');
   const take = expect => call('take', {environment: 'mac', number, expect});
   const {answer} = take(action);
-  assert.deepEqual([answer.matched.kind, answer.matched.target, answer.source], ['review', action.target, 'mac']);
+  assert.deepEqual([answer.matched.kind, answer.matched.target], ['review', action.target]);
   assert.match(take(action).error, /no question|refused/);
   assert.equal(call('read', {environment: 'mac', number: plain}).state, 'open');
   assert.deepEqual(ikarus.errors, []);

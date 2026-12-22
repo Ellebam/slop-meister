@@ -111,6 +111,9 @@ ${q.closed ? '' : `<p class="sub src"><span>${a ? '' : 'The agent that asks has 
     $('dz-pos').textContent = at < 0 ? (q ? (S.sent[q.n] ? 'answered' : 'closed') : '') : `${at + 1} of ${n}`;
     for (const b of dz.querySelectorAll('.nv')) b.disabled = n <= (at < 0 ? 0 : 1);
     D.setBar(q); cq.hidden = !c; cq.innerHTML = c;
+    const limit = $('card-limit'), r = card.hidden ? null : D.reviewOf(W.sel), n0 = r ? String(r.n) : '';
+    if (limit.dataset.n !== n0) { limit.dataset.n = n0; limit.querySelector('[role=alert]').hidden = true; }
+    limit.hidden = !r; if (r) limit.querySelector('p').textContent = r.ctx;
     chip.firstElementChild.textContent = D.down ? '–' : n; chip.setAttribute('aria-pressed', String(!dz.hidden)); chip.classList.toggle('zero', !D.down && n === 0);
     const titleEl = $('dz-title'); titleEl.replaceChildren(document.createTextNode('Decisions'), Object.assign(document.createElement('span'), {className: 'dz-cnt', textContent: ` · ${n} open`}));
     for (const b of dz.querySelectorAll('[data-sort]')) b.setAttribute('aria-pressed', String(b.dataset.sort === S.sort));

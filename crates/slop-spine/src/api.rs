@@ -39,6 +39,7 @@ pub fn run(
     command: &[&str],
     matches: &ArgMatches,
     submit: fn(&ArgMatches) -> crate::Result<Value>,
+    ask: crate::review::Ask,
 ) -> Option<ExitCode> {
     let result = match command {
         ["spine", "receipt"]
@@ -52,7 +53,7 @@ pub fn run(
         ["spine", "explain" | "gate" | "bench" | "timing" | "receipt"]
         | ["review", "run" | "council"]
         | ["candidate", "freeze" | "status" | "verify-commit"]
-        | ["deliver"] => session_command(command, matches),
+        | ["deliver"] => session_command(command, matches, ask),
         _ => return None,
     };
     let code = u8::from(result.is_err());
@@ -72,7 +73,11 @@ pub fn run(
     Some(ExitCode::from(code))
 }
 
-fn session_command(command: &[&str], args: &ArgMatches) -> crate::Result<Value> {
+fn session_command(
+    command: &[&str],
+    args: &ArgMatches,
+    ask: crate::review::Ask,
+) -> crate::Result<Value> {
     use crate::{arg, candidate, lock::Session};
     let repo = Path::new(arg(args, "cwd").unwrap_or("."));
     let s = Session::local(repo).map_err(|error| {
@@ -94,14 +99,14 @@ fn session_command(command: &[&str], args: &ArgMatches) -> crate::Result<Value> 
         ["spine", "bench"] => crate::bench::run(&s),
         ["spine", "receipt"] => crate::receipt::accept(&s, args),
         ["review", "council"] => crate::council::run(&s, args),
-        ["review", "run"] => crate::review::run(&Group::open(s)?, args),
+        ["review", "run"] => crate::review::run(&Group::open(s)?, args, ask),
         ["candidate", "freeze"] => Ok(json!(candidate::freeze(&s)?)),
         ["candidate", "status"] => Ok(json!(candidate::current(&s)?)),
         ["candidate", "verify-commit"] => Ok(json!(candidate::verify(
             &s,
             arg(args, "commit").ok_or("missing commit")?
         )?)),
-        ["deliver"] => crate::deliver::run(&Group::open(s)?, args),
+        ["deliver"] => crate::deliver::run(&Group::open(s)?, args, ask),
         _ => Err("unknown command".into()),
     }
 }

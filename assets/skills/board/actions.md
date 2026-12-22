@@ -1,6 +1,6 @@
 # Action buttons
 
-An action button lets one press approve one exact action. Use it only for these five kinds, on GitHub or GitLab:
+An action button lets one press approve one exact action. Post it only for these five kinds, on GitHub or GitLab. The program itself posts the kind `review` when a review limit is used up, so do only what its line says:
 
 | `kind` | When | `target` keys | `text` |
 |---|---|---|---|
