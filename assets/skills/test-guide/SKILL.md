@@ -7,7 +7,7 @@ description: "Write runnable independent and operator checks for observable chan
 
 Write a runnable guide for the changed behavior using copyable commands with expected output or exact product interactions for the independent diff check or the operator.
 
-Only a change with no observable behavior (prose typo, comment, rename with identical renders) gets a one-sentence N/A. Scripts, launchers and executed instructions have observable behavior. Missing access or environment is blocked, not N/A. Every diff-checked change needs at least one scenario.
+Only a change with no observable behavior (prose typo, comment, rename with identical renders) gets a one-sentence N/A, and its plan says exactly `Live check: none: no observable behavior`. Scripts, launchers and executed instructions have observable behavior. Missing access or environment is blocked, not N/A. Every diff-checked change needs at least one scenario.
 
 Read the task notes, acceptance criteria, `## Validation`, changed files and `How the independent check reaches the change`.
 
@@ -17,7 +17,7 @@ For multi-repository sessions, the primary is the check root and companions stay
 
 The check runs in a fresh copy of the snapshot commit or frozen candidate with no `.venv`, installed packages, notes, local state or worker scratch files, using documented setup commands. For a local service needing allocated ports, state that requirement and stop unless step 6 can reserve the slot (borrowing the worker's existing allocation exclusively per `execute-plan` and `docs/slots.md`, never copying `.slot.env` or starting a second slot). An independent tester can run commands. A read-only reviewer may be unable to run tests. Record those tests as unrun. Create any needed scenario state inside the guide.
 
-Include a runnable scenario for every acceptance check the independent tester can execute, including the plot's declared end-to-end environment when one exists, so the fresh session proves it before the push question. The checker also adds at least one input or flow of its own beyond the guide. For changes with a visible UI, include headless-browser phone (`390x844`) and desktop (`1440x900`) screenshot checks when a headless route exists (move them to `## Operator checks` when no headless route exists, and for `desktop`-skill app windows keep its no-copy rule and describe the viewed screenshot in text). Put checks reserved for the operator's device, account, approval or judgment under `## Operator checks` with action and expected result.
+Include a runnable scenario for every acceptance check the independent tester can execute, including the plot's declared end-to-end environment when one exists, so the fresh session proves it before the push question. Support reads the guide only after its [free test](../cross-tool-review/SKILL.md#independent-proof), so put the acceptance criteria, concerns and known limits here and not in the review prompt. For changes with a visible UI, include headless-browser phone (`390x844`) and desktop (`1440x900`) screenshot checks when a headless route exists (move them to `## Operator checks` when no headless route exists, and for `desktop`-skill app windows keep its no-copy rule and describe the viewed screenshot in text). Put checks reserved for the operator's device, account, approval or judgment under `## Operator checks` with action and expected result.
 
 ## Write
 
