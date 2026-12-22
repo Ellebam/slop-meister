@@ -46,7 +46,7 @@ In an isolated two-host drill with a disposable signing key, the Mac built in 25
 
 ## Install or update from a release
 
-Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If a check fails, the block deletes the file. Stop there.
+Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If it says `A check failed`, stop there. The commands below then install nothing.
 
 ```sh
 version=1.1.0
@@ -56,16 +56,15 @@ case $(uname -sm) in
     *) file= && echo 'There is no ready file for this system. Stop here.' ;;
 esac
 repo=Ellebam/slop-meister
-cd "$(mktemp -d)"
-for name in "$file" "$file.sig" checksums; do
-    curl -fLO "https://github.com/$repo/releases/download/v$version/$name"
-done
-curl -fLO "https://raw.githubusercontent.com/$repo/main/crates/slop-setup/src/update/release.pub"
-commit=$(git ls-remote "https://github.com/$repo.git" "refs/tags/v$version" "refs/tags/v$version^{}" | tail -1 | cut -f1)
-printf 'slop %s\n' "$(cat release.pub)" > signers
-shasum -a 256 --ignore-missing -c checksums &&
+from=https://github.com/$repo/releases/download/v$version
+dir=$(mktemp -d) && cd "$dir" &&
+    curl -fL --fail-early --remote-name-all "$from/$file" "$from/$file.sig" "$from/checksums" \
+        "https://raw.githubusercontent.com/$repo/main/crates/slop-setup/src/update/release.pub" &&
+    commit=$(git ls-remote "https://github.com/$repo.git" "refs/tags/v$version" "refs/tags/v$version^{}" | tail -1 | cut -f1) &&
+    printf 'slop %s\n' "$(cat release.pub)" > signers &&
+    shasum -a 256 --ignore-missing -c checksums &&
     ssh-keygen -Y verify -f signers -I slop -n "slop-release-${file#slop-}-$commit" -s "$file.sig" < "$file" ||
-    { echo 'A check failed. Stop here.'; rm -f "$file"; false; }
+    { echo 'A check failed. Stop here.'; file=; false; }
 ```
 
 **Update.** Use this if `~/.local/share/slop/current` exists. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
@@ -76,14 +75,14 @@ chmod 755 "$file" &&
     slop --version
 ```
 
-**First install.** Continue in the same terminal. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv ~/.local/bin/slop ~/.local/bin/slop.old`. To go back from there, move it back.
+**First install.** Continue in the same terminal. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
 digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
 (umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest") &&
     install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop &&
-    ln -s "releases/$digest" ~/.local/share/slop/current &&
     ln -s ../share/slop/current/slop ~/.local/bin/slop &&
+    ln -s "releases/$digest" ~/.local/share/slop/current &&
     ~/.local/bin/slop --version
 ```
 
@@ -96,7 +95,12 @@ cd ~/.local/share/slop/current
 ./slop install --diff
 ```
 
-**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one.
+**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one. Right after a first install there is no earlier version. To return to a program you moved to `slop.old`, run this instead.
+
+```sh
+mv ~/.local/bin/slop.old ~/.local/bin/slop &&
+    rm ~/.local/share/slop/current
+```
 
 ## Upgrading to 1.1.0
 
@@ -114,12 +118,12 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 
 ### Fixed
 
-- The final test run and the review start quickly in very large repositories. Before, they could stop while copying the history.
+- In a very large repository with its full history, the final test run and the review start without copying that history. Before, they could stop there.
 - A launch in a repository with very many files no longer stops with only `cannot run command`.
 - A launch that fails at its last step keeps your workspace and files.
 - A refused launch on another machine tells you the reason.
 - A stray file such as `.DS_Store` no longer blocks your slots, and a busy port no longer stops the search for a free slot.
-- A failed test run names the failed tasks and keeps up to 1 MiB of output.
+- A failed test run names the failed tasks and keeps their output, unless it is larger than 1 MiB.
 - Long sessions with very large entries can be restarted again.
 - A worker that waits for you is reported as stuck less often.
 - `slop deliver --push-only` works in a fork that fetches from one address and pushes to another.
