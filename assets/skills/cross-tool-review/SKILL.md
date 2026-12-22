@@ -17,7 +17,7 @@ A change that a user can see, or that changes an AI reply, waits until support h
 
 ## Result boundary
 
-Each call runs a fresh review. Check that the previous process exited before retrying. Do not retry a refusal or send private data to an unapproved provider. A missing reviewer, bad response or timeout means no verdict. State that plainly and continue testing.
+Each call runs a fresh review. Check that the previous process exited before retrying. Do not retry a refusal or send private data to an unapproved provider. Only the cause `safety_stop` allows one more run by hand, of the same review with another approved model. Then stop, whatever it returns. Its result names the model and keeps the `first_stop`. A missing reviewer, bad response or timeout means no verdict. State that plainly and continue testing.
 
 The runner checks the observed model, effort and review subject. Keep the sanitized output in private scratch if needed. Read `reviewer_passed` as the reviewer’s opinion. Check each scenario against actual test evidence. A reviewer's assertion cannot establish a test pass or failure. Report skipped, missing and unverifiable tests as unrun. A required command that fails in setup is a failure.
 
@@ -30,9 +30,10 @@ The runner checks the observed model, effort and review subject. Keep the saniti
 
 ## Commands
 
-Use `--mode plan` for the plan in task notes. For a diff, pass the frozen candidate and test guide. Use `--mode security` for a focused check or `--mode end` for an optional final opinion. Omit the guide for these two modes. See [agy reviewer](agy.md) for a requested agy review.
+Use `--mode plan` for the plan in task notes. For a diff, pass the frozen candidate and test guide. Use `--mode security` for a focused check or `--mode end` for an optional final opinion. Omit the guide for these two modes. The last line is the run after a safety stop. See [agy reviewer](agy.md) for a requested agy review.
 
 ```
 slop review run --mode plan --prompt-file "$prompt"
 slop review run --mode diff --candidate "$candidate" --guide "$guide" --prompt-file "$prompt"
+slop review run --mode end --candidate "$candidate" --prompt-file "$prompt" --model <model> --effort high
 ```

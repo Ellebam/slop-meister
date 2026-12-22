@@ -218,6 +218,21 @@ fn redact_tail(text: &str) -> String {
     tail.to_owned()
 }
 
+pub(super) const SAFETY_STOP: &str = "safety_stop";
+
+// Codex reports the error that ends a run on its last line, only the used tokens can follow.
+// The same words anywhere else come from the reviewer or from the reviewed change.
+fn safety_stop(stderr: &str) -> bool {
+    static STOP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:^|\n)ERROR: This (?:content|request) (?:was|has been) flagged for possible ",
+            r"(?:cybersecurity|biological) risk[^\n]*(?:\ntokens used\n[\d,]+)?\s*$"
+        ))
+        .unwrap()
+    });
+    STOP.is_match(stderr)
+}
+
 fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
     let len = file.metadata().ok()?.len();
     if len == 0 {
@@ -548,14 +563,22 @@ pub fn execute(
                     ));
                 }
                 if !status.success() {
-                    return Err(fail(
+                    let mut failure = fail(
                         "reviewer command failed",
                         "command_failed",
                         status.code(),
                         None,
                         &mut output,
                         &mut diagnostics,
-                    ));
+                    );
+                    if codex
+                        && status.code() == Some(1)
+                        && failure.stderr_tail.as_deref().is_some_and(safety_stop)
+                    {
+                        failure.message = "the provider stopped the reviewer for safety".into();
+                        failure.cause = SAFETY_STOP;
+                    }
+                    return Err(failure);
                 }
                 exit_code = status.code();
                 break;

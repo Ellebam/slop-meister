@@ -158,9 +158,21 @@ fn stage_name(mode: &str, failed: bool) -> &'static str {
         (_, true) => "end_review_failed",
     }
 }
+// The safety stop that another model follows up. It belongs to one candidate.
+fn first_stop(s: &Session, mode: &str, id: &str) -> Option<serde_json::Value> {
+    let mut last: serde_json::Value = s.load(&format!("review-failure-{mode}.json")).ok()?;
+    if last["subject"] != id {
+        return None;
+    }
+    if last["cause"] == runner::SAFETY_STOP {
+        return Some(json!({"cause": last["cause"], "model": last["model"], "at": last["at"]}));
+    }
+    last.get_mut("first_stop").map(serde_json::Value::take)
+}
 fn record_failure(
     s: &Session,
     mode: &str,
+    id: &str,
     selected: &crate::profile::Choice,
     failure: runner::RunFailure,
 ) -> String {
@@ -176,11 +188,15 @@ fn record_failure(
         "tool": selected.tool,
         "model": selected.model,
         "effort": selected.effort,
+        "subject": id,
         "cause": failure.cause,
         "error": failure.message,
         "duration_s": duration_s,
         "at": crate::now(),
     });
+    if let Some(stop) = first_stop(s, mode, id) {
+        record["first_stop"] = stop;
+    }
     if let Some(code) = failure.exit_code {
         record["exit_code"] = json!(code);
     }
@@ -370,12 +386,13 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     let before = status()?;
     let outcome = match runner::execute(cwd, &selected, &prompt, Some(s), &directories) {
         Ok(outcome) => outcome,
-        Err(failure) => return Err(record_failure(s, mode, &selected, *failure)),
+        Err(failure) => return Err(record_failure(s, mode, &id, &selected, *failure)),
     };
     let post_failure = |cause: &'static str, message: String| {
         record_failure(
             s,
             mode,
+            &id,
             &selected,
             runner::RunFailure {
                 message,
@@ -419,6 +436,9 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     result["reviewer_passed"] = result["passed"].take();
     result.as_object_mut().unwrap().remove("passed");
     result["tests"] = json!(tests);
+    if let Some(stop) = first_stop(s, mode, &id) {
+        result["first_stop"] = stop;
+    }
     result["subject"] = json!(id);
     result["members"] = json!(members);
     if let Some(orig) = original {

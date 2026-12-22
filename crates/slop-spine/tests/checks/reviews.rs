@@ -678,6 +678,74 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finish
 }
 
 #[test]
+fn only_the_stop_codex_reports_counts_as_a_safety_stop() {
+    let w = World::new("[profile.default.end_reviewer]\ntool='same'\ntier='default'");
+    let head = w.slop(&["candidate", "freeze"]);
+    let reply = |lines: &str, end: &str| {
+        fs::write(w.home.join("lines"), lines).unwrap();
+        script(
+            &w.home.join("bin/codex"),
+            &format!("cat >/dev/null\n{CODEX}\ncat \"$HOME/lines\" >&2\n{end}"),
+        );
+    };
+    let policy = "ERROR: This content was flagged for possible cybersecurity risk.";
+    let used = "tokens used\n12,345\n";
+    // A reviewer that quotes the text, a negative verdict and an unknown stop are none.
+    for (lines, end, cause) in [
+        (
+            format!("codex\n{policy}\nERROR: stream disconnected\n{used}"),
+            "exit 1",
+            "command_failed",
+        ),
+        (
+            format!("codex\nThe source holds {policy}\n{used}"),
+            "exit 1",
+            "command_failed",
+        ),
+        (
+            "ERROR: This content was refused.\n".into(),
+            "exit 1",
+            "command_failed",
+        ),
+        (format!("{policy}\n"), "kill -KILL $$", "command_failed"),
+        (format!("{policy}\n"), "echo stopped", "non_json_verdict"),
+    ] {
+        reply(&lines, end);
+        w.fails(END, &format!("cause={cause}"));
+    }
+    reply(&format!("{policy}\n"), r#"echo '{"passed":false}'"#);
+    let negative = w.slop(END);
+    assert_eq!(negative["reviewer_passed"], false);
+    assert_eq!(negative["first_stop"], Value::Null);
+
+    reply(&format!("{policy}\n{policy}\n{used}"), "exit 1");
+    w.fails(END, "cause=safety_stop");
+    // The other model gives the verdict, also when its first try fails for another reason.
+    let mut other = END.to_vec();
+    other.extend(["--model", "gpt-6.3-astra", "--effort", "high"]);
+    reply("ERROR: stream disconnected\n", "exit 1");
+    w.fails(&other, "cause=command_failed");
+    script(
+        &w.home.join("bin/codex"),
+        &format!(
+            "cat >/dev/null\n{}\necho '{}'",
+            CODEX.replace("gpt-6.2-sol", "gpt-6.3-astra"),
+            r#"{"passed":true}"#
+        ),
+    );
+    let result = w.slop(&other);
+    assert_eq!(result["model"], "gpt-6.3-astra");
+    assert_eq!(result["first_stop"]["cause"], "safety_stop");
+    assert_eq!(result["first_stop"]["model"], "gpt-6.2-sol");
+    assert_eq!(result["subject"], head["id"]);
+    // The stop belongs to its own candidate.
+    fs::write(w.repo.join("change"), "next").unwrap();
+    w.git(&["commit", "-am", "Change more"]);
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&other)["first_stop"], Value::Null);
+}
+
+#[test]
 fn directory_session_runs_explain_plan_and_end_review() {
     let w = World::new("");
     let folder = w.home.join("plain-session");
