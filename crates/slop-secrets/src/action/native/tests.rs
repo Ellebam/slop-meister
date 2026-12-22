@@ -66,7 +66,10 @@ fn claude_requires_the_settings_and_one_permission_mode() {
 fn cancellation_stops_before_provider_access() {
     let args = ["--update-page", "1", "--body", "demo", "--if-version", "2"].map(String::from);
     let data = json!({"action":"confluence-write"});
-    assert_eq!(profile::execute(&data, &args, &|| true), Err("CANCELLED"));
+    assert_eq!(
+        profile::execute(&data, &args, None, &|| true),
+        Err("CANCELLED")
+    );
 }
 
 #[test]

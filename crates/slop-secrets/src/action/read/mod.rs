@@ -18,7 +18,7 @@ pub const COMMANDS: &[Command] = &[
 mod asc;
 #[cfg(test)]
 mod tests;
-pub(super) use asc::token;
+pub(super) use asc::{save_screenshots, token};
 
 use super::{
     profile::{INVALID, field, issue, number},
@@ -37,6 +37,7 @@ const PARENT_LINK_SCHEMA: &str = "com.atlassian.jpo:jpo-custom-field-parent";
 const CANDIDATE_FIELDS: &str =
     "summary,issuetype,status,assignee,priority,labels,components,parent,updated,issuelinks";
 const MAX_LIMIT: u32 = 100;
+const ASC_MAX_LIMIT: u32 = 50;
 const DEFAULT_LIMIT: &str = "25";
 const MAX_KEYS: usize = 50;
 
@@ -222,12 +223,15 @@ fn parse<'a>(data: &'a Value, args: &'a [String]) -> Result<Parsed<'a>> {
         ),
         ("asc-read", _) => {
             let app = field(data, "app_id")?;
+            let include = asc::include(mode);
             match mode {
-                "--builds" => format!("v1/builds?filter%5Bapp%5D={app}&sort=-uploadedDate"),
-                "--feedback" => {
-                    format!("v1/apps/{app}/betaFeedbackScreenshotSubmissions?sort=-createdDate")
-                }
-                "--releases" => format!("v1/apps/{app}/appStoreVersions?include=build"),
+                "--builds" => format!(
+                    "v1/builds?filter%5Bapp%5D={app}&sort=-uploadedDate&include={include}&limit%5BbetaBuildLocalizations%5D=50"
+                ),
+                "--feedback" => format!(
+                    "v1/apps/{app}/betaFeedbackScreenshotSubmissions?sort=-createdDate&include={include}"
+                ),
+                "--releases" => format!("v1/apps/{app}/appStoreVersions?include={include}"),
                 _ => return Err(INVALID),
             }
         }
@@ -239,6 +243,11 @@ fn parse<'a>(data: &'a Value, args: &'a [String]) -> Result<Parsed<'a>> {
     let mut order = None;
     let mut related = None;
     let mut has_limit = false;
+    let max_limit = if service == "asc-read" {
+        ASC_MAX_LIMIT
+    } else {
+        MAX_LIMIT
+    };
 
     while !tail.is_empty() {
         let flag = take(&mut tail)?;
@@ -256,7 +265,7 @@ fn parse<'a>(data: &'a Value, args: &'a [String]) -> Result<Parsed<'a>> {
         }
         let v = take(&mut tail)?;
         let param = match flag {
-            "--limit" if number(v) && v.parse::<u32>().is_ok_and(|n| n <= MAX_LIMIT) => {
+            "--limit" if number(v) && v.parse::<u32>().is_ok_and(|n| n <= max_limit) => {
                 has_limit = true;
                 if service == "jira-read" {
                     "maxResults"
@@ -686,6 +695,10 @@ pub(super) fn fetch(
 
     let doc = get(&parsed.route)?;
     let mut result = json!({"operation": &args[0][2..], "data": doc});
+    if parsed.service == "asc-read" {
+        result["has_more"] = result["data"]["links"]["next"].is_string().into();
+        asc::relate(&mut result["data"], asc::include(parsed.mode))?;
+    }
     if let (Some(key), Some(relations)) = (parsed.key, parsed.related.as_deref()) {
         let related = fetch_related(key, relations, &result["data"], &mut get)?;
         result["related"] = related;
@@ -746,7 +759,7 @@ fn recorded_reads_check_identity_and_fixed_targets() {
             "",
             json!({"data":{"id":"3"}}),
             json!({"data":[]}),
-            "v1/builds?filter%5Bapp%5D=3&sort=-uploadedDate",
+            "v1/builds?filter%5Bapp%5D=3&sort=-uploadedDate&include=preReleaseVersion,buildBetaDetail,betaBuildLocalizations&limit%5BbetaBuildLocalizations%5D=50",
         ),
     ] {
         let data = json!({"action":action,"origin":"https://example.invalid","app_id":"3","expected_user":"reader"});

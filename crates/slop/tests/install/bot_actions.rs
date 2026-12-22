@@ -1080,6 +1080,159 @@ esac
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn asc_feedback_saves_screenshots() {
+    let s = setup("claude");
+    install(&s, &[]);
+    let h = s.home();
+    let key = Command::new("/usr/bin/openssl")
+        .args([
+            "genpkey",
+            "-algorithm",
+            "EC",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+        ])
+        .output()
+        .unwrap();
+    assert!(key.status.success(), "{key:?}");
+    put(h, "key.pem", &key.stdout);
+    put(
+        h,
+        "provider",
+        format!(
+            r#"#!/bin/sh
+set -eu
+case "$1" in
+user) echo '{{"type":"SERVICE_ACCOUNT","state":"ACTIVE","id":"aaaaaaaaaaaaaaaaaaaaaaaaaa"}}';;
+vault) echo '[{{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Example"}}]';;
+run) shift 2
+export ASC_KEY="$(cat {}/key.pem)" ASC_KEY_ID=ABCDE12345 ASC_ISSUER=57246542-96fe-1a63-e053-0824d011072a
+exec "$@";;
+*) exit 7;;
+esac
+"#,
+            h.display()
+        )
+        .as_bytes(),
+    );
+    // Limit 1 has one good image, limit 2 only a foreign one, limit 3 breaks after a good one.
+    put(
+        h,
+        "transport",
+        br#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'curl OpenSSL/3 https'; exit 0; fi
+config=$(cat <&2)
+case "$*" in *tf-feedback*|*private*) exit 9;; esac
+for url do :; done
+good='{"url":"https://tf-feedback.itunes.apple.com/a?token=private","width":1,"height":2}'
+foreign='{"url":"https://elsewhere.invalid/a","width":1,"height":2}'
+links='"relationships":{"build":{"data":{"type":"builds","id":"b1"}},"tester":{"data":{"type":"betaTesters","id":"t1"}}}'
+included='"included":[{"type":"builds","id":"b1","attributes":{"version":"42"}},{"type":"betaTesters","id":"t1","attributes":{"firstName":"Test"}}]'
+# Like Apple, name the build and tester only when asked.
+case "$url" in *include=build,tester*) ;; *) links='"relationships":{}' included='"links":{}';; esac
+case "$url" in
+https://api.appstoreconnect.apple.com/v1/apps/1) echo -n '{"data":{"id":"1"}}200';;
+*/betaFeedbackScreenshotSubmissions*limit=1) echo -n "{\"data\":[{\"id\":\"f1\",\"attributes\":{\"screenshots\":[$foreign,$good]},$links}],$included}200";;
+*/betaFeedbackScreenshotSubmissions*limit=2) echo -n "{\"data\":[{\"id\":\"f1\",\"attributes\":{\"screenshots\":[$foreign]}}]}200";;
+*/betaFeedbackScreenshotSubmissions*limit=3) echo -n "{\"data\":[{\"id\":\"f1\",\"attributes\":{\"screenshots\":[$good]}},{\"id\":\"f2\",\"attributes\":{\"screenshots\":7}}]}200";;
+*)
+test "$config" = 'url = "https://tf-feedback.itunes.apple.com/a?token=private"' || exit 8
+printf '\211PNG\r\n\032\npixels200';;
+esac
+"#,
+    );
+    for file in ["provider", "transport"] {
+        fs::set_permissions(h.join(file), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let results = h.join("results");
+    fs::create_dir(&results).unwrap();
+    let read = |limit: &str| {
+        s.command("/usr/bin/bwrap")
+            .env("ORCA_AGENT_SESSION_ID", "chat")
+            .args(["--unshare-all", "--die-with-parent", "--new-session"])
+            .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin"])
+            .args([
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+            ])
+            .args(["--tmpfs", "/usr/bin"])
+            .args(["sh", "env", "cat", "openssl"].iter().flat_map(|name| {
+                let path = format!("/usr/bin/{name}");
+                ["--ro-bind".to_owned(), path.clone(), path]
+            }))
+            .args(["--proc", "/proc", "--dev", "/dev", "--bind"])
+            .arg(&results)
+            .args(["/tmp", "--ro-bind"])
+            .args([h, h])
+            .arg("--ro-bind")
+            .arg(h.join("provider"))
+            .args(["/usr/bin/op", "--ro-bind"])
+            .arg(h.join("transport"))
+            .args(["/usr/bin/curl", "--ro-bind"])
+            .arg(binary::slop(&s))
+            .args(["/slop", "--chdir"])
+            .arg(h.join(BOT))
+            .args([
+                "--",
+                "/slop",
+                "action",
+                "asc-read",
+                "--feedback",
+                "--limit",
+                limit,
+            ])
+            .output()
+            .unwrap()
+    };
+    let outside = |path: &Value| {
+        let path = path.as_str().unwrap().strip_prefix("/tmp/").unwrap();
+        results.join(path)
+    };
+    let result = |out: std::process::Output| {
+        assert!(out.status.success(), "{out:?}");
+        let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(receipt["result"], "ASC_READ_PASS");
+        let file = outside(&receipt["result_file"]);
+        let text = fs::read_to_string(&file).unwrap();
+        let folder = file.parent().unwrap().join("screenshots");
+        (serde_json::from_str::<Value>(&text).unwrap(), folder)
+    };
+
+    let (data, folder) = result(read("1"));
+    let item = &data["data"]["data"][0];
+    assert_eq!(item["related"]["build"]["version"], "42");
+    assert_eq!(item["related"]["tester"]["firstName"], "Test");
+    let shots = &item["attributes"]["screenshots"];
+    assert_eq!(shots[0]["reason"], "HOST_NOT_ALLOWED");
+    assert_eq!(shots[1]["saved"], true, "{shots}");
+    assert!(!data.to_string().contains("token=private"));
+    let image = outside(&shots[1]["path"]);
+    assert_eq!(image.parent().unwrap(), folder);
+    assert_eq!(fs::read(&image).unwrap(), b"\x89PNG\r\n\x1a\npixels");
+    let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(&folder), mode(&image)), (0o700, 0o600));
+
+    let (_, folder) = result(read("2"));
+    assert!(!folder.exists());
+
+    let entries = || results.read_dir().unwrap().count();
+    let before = entries();
+    let failed = read("3");
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("RESPONSE_INVALID"),
+        "{failed:?}"
+    );
+    assert_eq!(entries(), before);
+}
+
 #[test]
 fn provider_supervisor_checks_socket_and_caller() {
     use std::{

@@ -14,6 +14,8 @@ const CONFIG: &str = "CONFIG_INVALID";
 const CURL: &str = "/usr/bin/curl";
 const MAX_REQUESTS: u8 = 100;
 const TIMEOUT: Duration = Duration::from_secs(25);
+// Images end this long before the read does, so slow ones cannot cost the whole result.
+const IMAGE_RESERVE: Duration = Duration::from_secs(60);
 
 pub(crate) fn check_ca(path: Option<&Path>, certificate: bool) -> Result<()> {
     if let Some(path) = path {
@@ -60,6 +62,19 @@ pub(crate) fn exchange(
     config: &[u8],
     max: usize,
 ) -> Result<Vec<u8>> {
+    let mut bytes = vec![];
+    exchange_into(cmd, stdin, config, max, &mut bytes)?;
+    Ok(bytes)
+}
+
+// Keeps what was read in `bytes` on failure too, so a caller can count it.
+fn exchange_into(
+    cmd: &mut Command,
+    stdin: &[u8],
+    config: &[u8],
+    max: usize,
+    bytes: &mut Vec<u8>,
+) -> Result<()> {
     let (reader, mut writer) = std::io::pipe().map_err(|_| NETWORK)?;
     let mut child = cmd
         .stdin(Stdio::piped())
@@ -70,11 +85,10 @@ pub(crate) fn exchange(
     cmd.stderr(Stdio::null());
     let mut input = child.stdin.take().ok_or(NETWORK)?;
     let output = child.stdout.take().ok_or(NETWORK)?;
-    let mut bytes = vec![];
-    let result = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         let send = scope.spawn(move || writer.write_all(config));
         let cert = scope.spawn(move || input.write_all(stdin));
-        let read = output.take(max as u64 + 1).read_to_end(&mut bytes);
+        let read = output.take(max as u64 + 1).read_to_end(bytes);
         if read.is_err() || bytes.len() > max {
             let _ = child.kill();
         }
@@ -90,9 +104,7 @@ pub(crate) fn exchange(
             return Err(NETWORK);
         }
         Ok(())
-    });
-    result?;
-    Ok(bytes)
+    })
 }
 pub(crate) struct Client<'a> {
     pub origin: &'a str,
@@ -116,27 +128,23 @@ pub(crate) fn contains(value: &Value, needle: &str) -> bool {
 }
 
 impl Client<'_> {
-    pub fn send(&mut self, method: &str, path: &str, payload: Option<&Value>) -> Result<Value> {
+    fn admit(&mut self, reserve: Duration) -> Result<Duration> {
         if self.requests >= MAX_REQUESTS {
             return Err("SEARCH_LIMIT");
         }
-        self.requests += 1;
         let remaining = self
             .deadline
             .saturating_duration_since(Instant::now())
+            .saturating_sub(reserve)
             .min(TIMEOUT);
         if remaining < Duration::from_millis(1) {
             return Err("ACTION_TIMEOUT");
         }
-        if self.token.is_empty()
-            || self
-                .token
-                .contains(|c: char| c.is_whitespace() || c.is_control())
-            || self.token.starts_with("op://")
-        {
-            return Err("CREDENTIAL_INPUT_INVALID");
-        }
-        check_ca(self.ca, self.certificate.is_some())?;
+        self.requests += 1;
+        Ok(remaining)
+    }
+
+    fn curl(&self, remaining: Duration, max: usize) -> Command {
         let mut cmd = Command::new(CURL);
         cmd.env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -149,12 +157,10 @@ impl Client<'_> {
                 "=https",
                 "--noproxy",
                 "*",
-                "--request",
-                method,
                 "--max-time",
                 &remaining.as_secs_f64().to_string(),
                 "--max-filesize",
-                &LIMIT.to_string(),
+                &max.to_string(),
                 "--config",
                 "/dev/fd/2",
                 "--write-out",
@@ -168,6 +174,45 @@ impl Client<'_> {
                 cmd.env("CURL_SSL_BACKEND", "secure-transport");
             }
         }
+        cmd
+    }
+
+    // An image link opens the image by itself, so it stays out of argv and no token goes with it.
+    // The caller must have checked the link. Returns the bytes read, also after a failure.
+    pub fn image(&mut self, url: &str, limit: usize) -> (Vec<u8>, Result<u16>) {
+        let mut bytes = vec![];
+        let status = self.admit(IMAGE_RESERVE).and_then(|remaining| {
+            let config = format!("url = {}\n", Value::String(url.into()));
+            let mut cmd = self.curl(remaining, limit);
+            let start = Instant::now();
+            exchange_into(&mut cmd, &[], config.as_bytes(), limit + 3, &mut bytes).map_err(
+                |error| match error {
+                    NETWORK if start.elapsed() >= remaining => "ACTION_TIMEOUT",
+                    _ => error,
+                },
+            )?;
+            let body = bytes.len().checked_sub(3).ok_or(NETWORK)?;
+            std::str::from_utf8(&bytes.split_off(body))
+                .ok()
+                .and_then(|code| code.parse().ok())
+                .ok_or(NETWORK)
+        });
+        (bytes, status)
+    }
+
+    pub fn send(&mut self, method: &str, path: &str, payload: Option<&Value>) -> Result<Value> {
+        let remaining = self.admit(Duration::ZERO)?;
+        if self.token.is_empty()
+            || self
+                .token
+                .contains(|c: char| c.is_whitespace() || c.is_control())
+            || self.token.starts_with("op://")
+        {
+            return Err("CREDENTIAL_INPUT_INVALID");
+        }
+        check_ca(self.ca, self.certificate.is_some())?;
+        let mut cmd = self.curl(remaining, LIMIT);
+        cmd.args(["--request", method]);
         let mut config = format!(
             "header = {}\nheader = \"Accept: application/json\"\n",
             Value::String(format!("Authorization: Bearer {}", self.token))

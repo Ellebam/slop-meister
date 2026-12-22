@@ -46,7 +46,7 @@ fn system_curl_reads_both_routes() {
             token: "inert-test",
             ca: Some(&anchor),
             certificate: (i == 1).then_some((bundle.as_slice(), "test-only")),
-            deadline: Instant::now() + Duration::from_secs(25),
+            deadline: Instant::now() + Duration::from_secs(90),
             requests: 0,
         };
         if cfg!(target_os = "macos") && prepared.is_some() && i == 0 {
@@ -81,6 +81,9 @@ fn system_curl_reads_both_routes() {
             Err("HTTP_STATUS_REFUSED")
         );
         assert_eq!(client.send("GET", "echo", None), Err("RESPONSE_INVALID"));
+        if i == 0 {
+            images(&mut client, &origin);
+        }
         println!(
             "read {i} passed, redirect and echoed credential refused, client={}",
             response["client"]
@@ -88,4 +91,36 @@ fn system_curl_reads_both_routes() {
     }
     server.stdin.take().unwrap().write_all(b"done\n").unwrap();
     assert!(server.wait().unwrap().success());
+}
+
+fn images(client: &mut Client, origin: &str) {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0";
+    let before = client.requests;
+    let mut get = |path: &str, limit| client.image(&format!("{origin}/image/{path}"), limit);
+    // The server refuses a request with credentials, so this also proves that none were sent.
+    assert_eq!(
+        get("ok?signature=private", PNG.len()),
+        (PNG.into(), Ok(200))
+    );
+    let (_, short) = get("ok?signature=private", PNG.len() - 1);
+    assert_eq!(short, Err("RESPONSE_TOO_LARGE"));
+    assert_eq!(get("moved", 4096), (vec![], Ok(302)));
+    assert_eq!(get("declared", 4096).1, Err("RESPONSE_TOO_LARGE"));
+    // Without a declared length the bytes are counted while they arrive.
+    let (bytes, endless) = get("endless", 100_000);
+    assert_eq!(endless, Err("RESPONSE_TOO_LARGE"));
+    assert!(bytes.len() > 100_000 && bytes.len() <= 100_004);
+    // The end of the read is reserved for its result, and the request count is shared.
+    let deadline = client.deadline;
+    client.deadline = Instant::now() + Duration::from_secs(59);
+    let url = format!("{origin}/image/ok?signature=private");
+    assert_eq!(client.image(&url, 4096), (vec![], Err("ACTION_TIMEOUT")));
+    client.deadline = Instant::now() + Duration::from_millis(60_500);
+    let url_slow = format!("{origin}/image/slow");
+    assert_eq!(client.image(&url_slow, 4096).1, Err("ACTION_TIMEOUT"));
+    client.deadline = deadline;
+    assert_eq!(client.requests, before + 6);
+    let used = std::mem::replace(&mut client.requests, 100);
+    assert_eq!(client.image(&url, 4096), (vec![], Err("SEARCH_LIMIT")));
+    client.requests = used;
 }
