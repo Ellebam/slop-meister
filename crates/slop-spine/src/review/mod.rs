@@ -13,26 +13,132 @@ pub const COMMANDS: &[Command] = &[Command {
         ("guide", 1),
         ("effort", 1),
         ("model", 1),
+        ("allowed-by", 1),
     ],
 }];
 mod evidence;
 pub(crate) mod members;
 pub(crate) mod models;
 pub(crate) mod runner;
-use crate::{Result, arg, candidate, digest, lock::Session, read};
+use crate::{Result, arg, candidate, digest, lock::Session, read_text, stage::Stage};
 use members::Group;
+pub use runner::redact;
+use rustix::process::Pid;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 
 const FREE_TEST: &str = "First do a free test. Until it is done, do not open the guide, the diff or the source. From the goal and the access below, use the running product as its user would and try to break it. Choose your own inputs and order of steps. Report everything that is wrong, confusing or annoying as a finding with the exact input and what you saw. Report the free test as scenario free_test, as could_not_run when you did not use the running product.";
 const GUIDE: &str = "support-guide.md";
+const REPAIR: &str = "repair.diff";
+/// How many plan checks, support reviews and end reviews a pull request gets, each.
+const LIMIT: usize = 2;
+const NEXT: &str = "This review is used up for the task. No reviewer started, and this is no approval. If lost data, a leaked secret or an opened permission is still open, do not ship, mail your manager. Otherwise repair once, run the affected tests, list what stays open as known limits and go on to deliver. Only the operator can allow one more review, then add --allowed-by with the words of the operator.";
 const EXEMPT: &str = "The plan says that this change has no observable behavior. If the diff does change something a user sees or an AI reply, report that as a finding.";
 
+const RUN: &str = "review-run.json";
+
+// What a killed review leaves behind. The reviewer is its process number and start time.
+#[derive(Deserialize, Serialize)]
+struct Running {
+    dir: PathBuf,
+    reviewer: Option<(i32, String)>,
+}
+impl Running {
+    fn clear(&self) -> Result<()> {
+        if let Some((pid, start)) = &self.reviewer
+            && let Some(group) = Pid::from_raw(*pid)
+            && started(group).as_ref() == Some(start)
+        {
+            runner::stop(group, || ());
+        }
+        let left = |why: &str| format!("left {}: {why}", self.dir.display());
+        match self.dir.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Ok(meta)
+                if meta.is_dir()
+                    && meta.uid() == rustix::process::getuid().as_raw()
+                    && self.dir.file_name().is_some()
+                    && self.dir.parent() == Some(&std::env::temp_dir()) =>
+            {
+                std::fs::remove_dir_all(&self.dir).map_err(|e| left(&e.to_string()))
+            }
+            _ => Err(left("not a review folder of this workspace")),
+        }
+    }
+}
+
+// The start time tells a process from a later one with the same number.
+fn started(pid: Pid) -> Option<String> {
+    let mut cmd = std::process::Command::new("/bin/ps");
+    cmd.env("LC_ALL", "C").env("TZ", "UTC0");
+    cmd.args(["-p", &pid.to_string(), "-o", "stat=,lstart="]);
+    let limit = std::time::Duration::from_secs(10);
+    let out = slop_core::api::process::run(&mut cmd, limit, 1024).ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let (state, start) = text.trim().split_once(' ')?;
+    (out.code == 0 && !state.starts_with('Z')).then(|| start.trim().to_owned())
+}
+
+// The one folder of a review. It goes on every way out, and the record goes with it.
+pub(crate) struct Scratch<'a> {
+    s: &'a Session,
+    dir: PathBuf,
+}
+impl<'a> Scratch<'a> {
+    // The session lock is held, so the review of an older record has ended.
+    fn open(s: &'a Session) -> Result<Self> {
+        if s.dir.join(RUN).symlink_metadata().is_ok()
+            && let Err(e) = s.load::<Running>(RUN)?.clear()
+        {
+            eprintln!("{e}");
+        }
+        let dir = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir()
+            .map_err(|e| e.to_string())?
+            .keep();
+        let scratch = Self { s, dir };
+        scratch.save(None)?;
+        Ok(scratch)
+    }
+    fn save(&self, reviewer: Option<(i32, String)>) -> Result<()> {
+        let dir = self.dir.clone();
+        self.s.save(RUN, &Running { dir, reviewer })
+    }
+    // Without a start time the reviewer has ended already, or no later review could end it.
+    fn reviewer(&self, pid: Pid) -> Result<bool> {
+        let start = started(pid);
+        let found = start.is_some();
+        self.save(start.map(|start| (pid.as_raw_nonzero().get(), start)))?;
+        Ok(found)
+    }
+    fn copy(&self, name: &str) -> Result<PathBuf> {
+        let dir = self.dir.join(name);
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| e.to_string())?;
+        Ok(dir)
+    }
+}
+impl Drop for Scratch<'_> {
+    fn drop(&mut self) {
+        match std::fs::remove_dir_all(&self.dir) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                eprintln!("left {}: {e}", self.dir.display())
+            }
+            _ => {
+                let _ = std::fs::remove_file(self.s.dir.join(RUN));
+            }
+        }
+    }
+}
+
 fn directory_digest(root: &Path) -> Result<String> {
-    use std::os::unix::fs::MetadataExt;
     fn push_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
         buf.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
         buf.extend_from_slice(bytes);
@@ -84,19 +190,21 @@ fn directory_digest(root: &Path) -> Result<String> {
     Ok(digest(buf))
 }
 fn plan_section(text: &str) -> Result<Option<String>> {
-    let mut parts = text.split("\n## Plan\n");
-    parts.next();
-    let Some(section) = parts.next() else {
+    const HEADING: &str = "## Plan";
+    let mut lines = text.lines();
+    if !lines.any(|line| line == HEADING) {
         return Ok(None);
-    };
-    let body = section.split("\n## ").next().unwrap_or("").trim();
-    if body.is_empty() || parts.next().is_some() {
+    }
+    let again = lines.clone().any(|line| line == HEADING);
+    let body: Vec<_> = lines.take_while(|line| !line.starts_with("## ")).collect();
+    let body = body.join("\n").trim().to_owned();
+    if body.is_empty() || again {
         return Err("empty or ambiguous plan".into());
     }
-    Ok(Some(body.into()))
+    Ok(Some(body))
 }
 fn plan(s: &Session) -> Result<String> {
-    let text = read(&s.repo().join(format!("{}-NOTES.md", s.launch.task)), false)?;
+    let text = read_text(&s.repo().join(format!("{}-NOTES.md", s.launch.task)))?;
     plan_section(&text)?.ok_or_else(|| "missing plan".into())
 }
 // Only the last live check line counts. Every other text, and a missing plan, leaves the change
@@ -114,7 +222,7 @@ fn directory_plan(s: &Session) -> Result<Option<String>> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         _ => {
-            let text = read(&path, false)?;
+            let text = read_text(&path)?;
             plan_section(&text)
         }
     }
@@ -155,9 +263,49 @@ fn stage_name(mode: &str, failed: bool) -> &'static str {
         (_, true) => "end_review_failed",
     }
 }
+/// The trees each counted review of this kind saw since the last merge, or the next step when no
+/// more are allowed.
+fn earlier(s: &Session, mode: &str, allowed: bool) -> Result<Result<Vec<Vec<String>>>> {
+    let mut rows = crate::stage::all(s)?;
+    rows.retain(|r| r.name == stage_name(mode, false) && !r.no_verdict && mode != "security");
+    let mut hint = String::new();
+    if !rows.is_empty() {
+        match crate::deliver::github::last_merge(s) {
+            Ok(merged) => rows.retain(|r| r.last_transition_at > merged),
+            Err(e) => hint = format!(" {e}"),
+        }
+    }
+    if !allowed && rows.iter().filter(|r| r.allowed_by.is_none()).count() >= LIMIT {
+        return Ok(Err(format!("{NEXT}{hint}")));
+    }
+    Ok(Ok(rows.into_iter().map(|r| r.trees).collect()))
+}
+// Never replaces a file that the clone brought.
+fn private_file(checkout: &Path, name: &str, text: &str) -> Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(checkout.join(".git").join(name))
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| e.to_string())
+}
+// The safety stop that another model follows up. It belongs to one candidate.
+fn first_stop(s: &Session, mode: &str, id: &str) -> Option<serde_json::Value> {
+    let mut last: serde_json::Value = s.load(&format!("review-failure-{mode}.json")).ok()?;
+    if last["subject"] != id {
+        return None;
+    }
+    if let Some(stop) = last.get_mut("first_stop") {
+        return Some(stop.take());
+    }
+    (last["cause"] == runner::SAFETY_STOP)
+        .then(|| json!({"cause": last["cause"], "model": last["model"], "at": last["at"]}))
+}
 fn record_failure(
     s: &Session,
     mode: &str,
+    id: &str,
     selected: &crate::profile::Choice,
     failure: runner::RunFailure,
 ) -> String {
@@ -165,19 +313,28 @@ fn record_failure(
         return failure.message;
     }
     let duration_s = failure.duration.as_secs();
-    let stage_err =
-        crate::stage::mark_duration(s, stage_name(mode, true), 0, "worker", Some(duration_s)).err();
+    let stage = Stage {
+        name: stage_name(mode, true).into(),
+        waiting_on: "worker".into(),
+        duration_s: Some(duration_s),
+        ..Stage::default()
+    };
+    let stage_err = crate::stage::add(s, stage).err();
     let file = format!("review-failure-{mode}.json");
     let mut record = json!({
         "mode": mode,
         "tool": selected.tool,
         "model": selected.model,
         "effort": selected.effort,
+        "subject": id,
         "cause": failure.cause,
         "error": failure.message,
         "duration_s": duration_s,
         "at": crate::now(),
     });
+    if let Some(stop) = first_stop(s, mode, id) {
+        record["first_stop"] = stop;
+    }
     if let Some(code) = failure.exit_code {
         record["exit_code"] = json!(code);
     }
@@ -245,9 +402,17 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             return Err("directory session has no Git candidate".into());
         }
     }
+    let words = arg(args, "allowed-by");
+    if words.is_some_and(|w| w.trim().is_empty()) {
+        return Err("--allowed-by needs the words of the operator".into());
+    }
+    let reviewed = match earlier(s, mode, words.is_some())? {
+        Ok(reviewed) => reviewed,
+        Err(next) => return Ok(json!({"started": false, "next": next})),
+    };
     let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
     let base_prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
-        (Some(path), None) => read(Path::new(path), false)?,
+        (Some(path), None) => read_text(Path::new(path))?,
         (None, Some(text)) => text.to_string(),
         _ => return Err("supply one review prompt".into()),
     };
@@ -259,16 +424,16 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         return Err("candidate differs".into());
     }
     let mut prompt = base_prompt.clone();
-    let scratch = tempfile::Builder::new()
-        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        .tempdir()
-        .map_err(|e| e.to_string())?;
+    runner::catch_signals().map_err(|e| e.to_string())?;
+    let scratch = Scratch::open(s)?;
+    let checkout;
     let original = if s.launch.directory {
         None
     } else {
         Some(s.git(&["rev-parse", "HEAD"])?)
     };
     let mut required = BTreeSet::new();
+    let mut trees = Vec::new();
     let cwd = if s.launch.directory {
         if mode == "plan"
             && let Some(body) = directory_plan(s)?
@@ -284,23 +449,53 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         // A verified commit has the frozen tree but a new base for the clean checkout.
         c.base
             .clone_from(original.as_ref().ok_or("missing Git HEAD")?);
-        candidate::checkout(s, &c, scratch.path())?;
+        checkout = scratch.copy("primary")?;
+        candidate::checkout(s, &c, &checkout)?;
+        for member in s.members() {
+            trees.push(snapshot(member, mode)?.tree);
+        }
+        let mut focus = String::new();
+        if let Some(old) = reviewed
+            .last()
+            .filter(|old| !old.is_empty() && old.iter().all(|t| candidate::oid(t)))
+        {
+            let mut repair = String::new();
+            for ((member, old), new) in s.members().zip(old).zip(&trees) {
+                repair += &member.git(&["diff", "--no-ext-diff", old, new])?;
+                repair.push('\n');
+            }
+            private_file(&checkout, REPAIR, &repair)?;
+            focus = format!(
+                "\nThe change had its full review. Now only its repair counts, the difference since that review in .git/{REPAIR}. Check it against the findings it repairs and report no findings about other code."
+            );
+        }
+        prompt.push_str(&focus);
         if mode == "diff" {
             let visible = observable(s);
             if visible {
                 required.insert("free_test".into());
             }
             let intro = if visible { FREE_TEST } else { EXEMPT };
-            prompt = format!("{intro}\n{base_prompt}");
+            prompt = format!("{intro}\n{base_prompt}{focus}");
             if let Some(path) = arg(args, "guide") {
-                let guide = read(Path::new(path), false)?;
-                for line in guide.lines() {
-                    if let Some(heading) = line.trim().strip_prefix("### Scenario ") {
+                let guide = read_text(Path::new(path))?;
+                for (n, line) in guide.lines().enumerate() {
+                    const HEADING: &str = "### Scenario ";
+                    let line = line.trim();
+                    if let Some(heading) = line.strip_prefix(HEADING) {
                         let (id, _) = heading.split_once(':').ok_or("missing scenario title")?;
                         let id = id.split_whitespace().collect::<Vec<_>>().join(" ");
                         if id.is_empty() || !required.insert(id) {
                             return Err("empty or duplicate scenario ID in guide".into());
                         }
+                    } else if line
+                        .get(..HEADING.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(HEADING))
+                    {
+                        return Err(format!(
+                            "guide line {} needs the exact heading \"### Scenario <id>: <title>\"",
+                            n + 1
+                        ));
                     }
                 }
                 if required.len() == usize::from(visible) && s.settings.profile.stability != "low" {
@@ -309,13 +504,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
                 // Inside the prompt the guide would show the worker's view before the free test.
                 // The checkout is private, readable in each reviewer sandbox and removed after the
                 // run, and Git status does not list its own folder.
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(scratch.path().join(".git").join(GUIDE))
-                    .and_then(|mut f| f.write_all(guide.as_bytes()))
-                    .map_err(|e| e.to_string())?;
+                private_file(&checkout, GUIDE, &guide)?;
                 prompt.push_str(&format!(
                     "\nThen read the guide at .git/{GUIDE} and run its scenarios."
                 ));
@@ -331,7 +520,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
                 ));
             }
         }
-        scratch.path()
+        &checkout
     };
     let mut directories = Vec::new();
     for dir in args.get_many::<String>("read-dir").into_iter().flatten() {
@@ -344,25 +533,26 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         directories.push(path);
     }
     let members = s.bindings(mode)?;
-    let copies = s.copies(mode, &members, &mut prompt, &mut directories)?;
+    let copies = s.copies(mode, &members, &scratch, &mut prompt, &mut directories)?;
     let status = || -> Result<Vec<String>> {
         if s.launch.directory {
             return Ok(vec![directory_digest(s.repo())?]);
         }
         std::iter::once(cwd)
-            .chain(copies.iter().map(|d| d.path()))
+            .chain(copies.iter().map(PathBuf::as_path))
             .map(|path| crate::ship::git(path, &["status", "--porcelain"]))
             .collect()
     };
     let before = status()?;
-    let outcome = match runner::execute(cwd, &selected, &prompt, Some(s), &directories) {
+    let outcome = match runner::execute(cwd, &selected, &prompt, Some(&scratch), &directories) {
         Ok(outcome) => outcome,
-        Err(failure) => return Err(record_failure(s, mode, &selected, *failure)),
+        Err(failure) => return Err(record_failure(s, mode, &id, &selected, *failure)),
     };
     let post_failure = |cause: &'static str, message: String| {
         record_failure(
             s,
             mode,
+            &id,
             &selected,
             runner::RunFailure {
                 message,
@@ -393,19 +583,24 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         ));
     }
     let observed = outcome.observation;
-    crate::stage::mark_duration(
-        s,
-        stage_name(mode, false),
-        0,
-        "worker",
-        Some(outcome.duration.as_secs()),
-    )
-    .map_err(|e| post_failure("stage_record_error", e))?;
-    let tests = observed.evidence.tests(required);
+    let stage = Stage {
+        name: stage_name(mode, false).into(),
+        waiting_on: "worker".into(),
+        duration_s: Some(outcome.duration.as_secs()),
+        allowed_by: words.map(Into::into),
+        trees,
+        no_verdict: required.contains("free_test") && !observed.evidence.ran("free_test"),
+        ..Stage::default()
+    };
+    crate::stage::add(s, stage).map_err(|e| post_failure("stage_record_error", e))?;
+    let tests = observed.evidence.tests(&required);
     let mut result = json!(observed);
     result["reviewer_passed"] = result["passed"].take();
     result.as_object_mut().unwrap().remove("passed");
     result["tests"] = json!(tests);
+    if let Some(stop) = first_stop(s, mode, &id) {
+        result["first_stop"] = stop;
+    }
     result["subject"] = json!(id);
     result["members"] = json!(members);
     if let Some(orig) = original {

@@ -477,6 +477,17 @@ fn delivery(high: bool) {
     };
     let pickup = ["spine", "receipt", "tester", "--run", "run_proof"];
     let recheck = ["spine", "receipt", "recheck", "--run", "run_proof"];
+    // A launch whose registration failed saves no route. Only the bound terminal makes it good.
+    for (tree, key) in [
+        (&child, "proof_route"),
+        (ws, "proof_runs"),
+        (&companion, "proof_runs"),
+    ] {
+        let file = t.config(tree).join("state.json");
+        let mut state = read(&file);
+        assert!(state.as_object_mut().unwrap().remove(key).is_some());
+        fs::write(&file, state.to_string()).unwrap();
+    }
     t.env.insert("ORCA_TERMINAL_HANDLE", "term_fixture".into());
     receipt(&t, &first, "pass", "tester", "proof terminal");
     t.env.insert("ORCA_TERMINAL_HANDLE", "term_proof".into());
@@ -486,6 +497,8 @@ fn delivery(high: bool) {
     put(&file, "run_abcdef12");
     receipt(&t, &first, "pass", "tester", "unconfirmed-run");
     put(file, run);
+    assert_eq!(t.ok(ws, &["spine", "explain"])["proof_runs"], json!([]));
+    receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
     assert_eq!(
         t.ok(ws, &["spine", "explain"])["proof_runs"],
         json!(["run_proof"])
@@ -500,7 +513,12 @@ fn delivery(high: bool) {
     executable(&program, "#!/bin/sh\n# changed\n");
     receipt(&t, &first, "pass", "tester", "binary digest mismatch");
     fs::rename(saved, program).unwrap();
-    receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
+    // A session exists here, so its error gets no hint for the time before a launch.
+    let guard = t.config(ws).join("spine.guard");
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o644)).unwrap();
+    let broken = t.error(ws, &["spine", "explain"], "spine.guard");
+    assert!(!broken["error"].as_str().unwrap().contains("spine resolve"));
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o600)).unwrap();
     receipt(&t, &first, "pass", "gate", "tester or recheck");
     fs::set_permissions(&evidence, fs::Permissions::from_mode(0o644)).unwrap();
     receipt(&t, &first, "pass", "tester", "private evidence");
@@ -864,7 +882,7 @@ fn proof_permission_modes() {
                 refused["error"]
                     .as_str()
                     .unwrap()
-                    .contains("proof requires")
+                    .contains("--proof-for excludes --tool agy")
             );
             println!("{} proof agy unsupported", std::env::consts::OS);
         }
@@ -1071,6 +1089,11 @@ fn large_repo_preflight_without_default_repo() {
         err.contains("Missing standard gate") && err.contains("[plot.custom.gate]"),
         "{err}"
     );
+    // An existing workspace keeps its settings until these options refresh them.
+    assert!(
+        err.contains("--redispatch --repin") && err.contains("--upgrade"),
+        "{err}"
+    );
     assert_ne!(err, "cannot run command");
     assert!(!t.repo.join(".worktrees/custom-nogate").exists());
 
@@ -1172,4 +1195,38 @@ fn large_repo_preflight_without_default_repo() {
     );
     assert_ne!(err, "cannot run command");
     assert!(!t.repo.join(".worktrees/custom-nogit").exists());
+}
+
+#[test]
+fn delivery_refuses_launcher_text_in_any_commit() {
+    let name = "slopmeister-history";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck it.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    let (ws, repo) = (&t.ws, &t.repo);
+    let remote = t.origin(repo);
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand=[\"test\",\"-s\",\"change\"]\ntimeout_s=10\n",
+    );
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let push = ["deliver", "--push-only"];
+    freeze(&t, ws, "one");
+    t.ok(ws, &["spine", "gate"]);
+    assert_eq!(t.ok(ws, &push)["pushed"], true);
+    let before = t.git(&remote, &["rev-parse", name]);
+    t.git(ws, &["add", "-f", "AGENTS.md"]);
+    t.git(ws, &["commit", "-qm", "Add rules"]);
+    let named = format!(
+        "changed in {} (AGENTS.md)",
+        t.git(ws, &["rev-parse", "HEAD"])
+    );
+    t.error(ws, &push, &named);
+    t.git(ws, &["rm", "-q", "--cached", "AGENTS.md"]);
+    t.git(ws, &["commit", "-qm", "Remove rules"]);
+    freeze(&t, ws, "two");
+    t.ok(ws, &["spine", "gate"]);
+    t.error(ws, &push, &named);
+    assert_eq!(t.git(&remote, &["rev-parse", name]), before);
 }

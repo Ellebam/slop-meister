@@ -1,13 +1,27 @@
+use regex::Regex;
 use std::str::Chars;
 
 const MAX_DEPTH: usize = 32;
 const MAX_COMMANDS: usize = 4096;
 
+// The first line of a call that writes a quoted text to a file or mails it. Neither program runs the text.
+const TEXT: &str =
+    r#"^(?:cat >>? ?[\w./~-]+|slop mail send(?: [\w./:-]+| '[^'\\]*'| "[^"$`\\]*")+) <<'(\w+)'$"#;
+
 pub(super) fn commands(text: &str) -> Option<Vec<String>> {
-    let source = text.replace("\\\n", "");
+    let source = without_text(text).unwrap_or(text).replace("\\\n", "");
     let mut found = Vec::new();
     scan_variants(&source, 0, &mut found)?;
     Some(found)
+}
+
+// The first line alone when the text is all that follows. Any other form is scanned as a whole.
+fn without_text(text: &str) -> Option<&str> {
+    let (first, body) = text.split_once('\n')?;
+    let end = Regex::new(TEXT).ok()?.captures(first)?.get(1)?.as_str();
+    let mut lines = body.split('\n');
+    lines.find(|line| *line == end)?;
+    (lines.all(str::is_empty) && !body.contains('\0')).then_some(first)
 }
 
 // Like memory_guard._read, also check individual lines and treat case patterns

@@ -103,6 +103,22 @@ fn managed_claim_and_release_follow_confirmed_delivery() {
             json!(t.state.join(format!("{name}.md")).canonicalize().unwrap())
         );
         t.error(&bot, &managed, "workspace exists");
+        // The preflight answer must refuse what the restart itself would refuse.
+        let preflight = |issue| {
+            let mut args = managed.to_vec();
+            args[5] = issue;
+            args.extend(["--redispatch", "--preflight"]);
+            t.reply(&bot, &args)
+        };
+        assert_eq!(preflight("17")["ok"], true);
+        let other = preflight("18");
+        assert!(
+            other["ok"] == false
+                && other["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("issue association")),
+            "{other}"
+        );
         let head = t.git(&t.ws, &["rev-parse", "HEAD"]);
         if !close {
             clearance(&mut t, &bot, &head);

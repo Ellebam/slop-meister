@@ -26,9 +26,16 @@ fn proof_conflicts_stop_before_slot_or_repository_allocation() {
                 .unwrap();
             assert_eq!(out.status.code(), Some(2), "{out:?}");
             let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let option = &args.as_array().unwrap()[args.as_array().unwrap().len() - 2..];
+            let option = match option[0].as_str().unwrap() {
+                "--tool" => format!("--tool {}", option[1].as_str().unwrap()),
+                name => name.to_owned(),
+            };
             assert_eq!(
                 reply["error"],
-                "proof requires a new Claude or Codex session without a claim or group",
+                format!(
+                    "--proof-for excludes {option}. Start a new Claude or Codex session without a claim, group or manager"
+                ),
                 "{args} {entry:?}"
             );
             lab.assert_no_contact();
