@@ -292,7 +292,7 @@ fn notify(i: &Identity) -> Result<(), String> {
         i.task,
         i.session_id
     );
-    if mail::send_once(&args, &body)["sent"] != true {
+    if mail::send_once(&args, None, &body)["sent"] != true {
         return Err("manager mail unconfirmed".into());
     }
     Ok(())

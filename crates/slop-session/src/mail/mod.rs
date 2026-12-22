@@ -74,9 +74,10 @@ pub const COMMANDS: &[Command] = &[
 
 use clap::ArgMatches;
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, process};
 
 const BODY_LIMIT: usize = 256 * 1024;
@@ -169,8 +170,8 @@ pub(crate) fn route(address: &str) -> Result<(Option<&str>, &str, bool)> {
     Ok((host, to, true))
 }
 
-pub(crate) fn orca(args: &[&str], input: &str, timeout: Duration) -> Result<(i32, Value)> {
-    let binary = env::var_os("PLOT_SESSION_ORCA")
+fn binary() -> OsString {
+    env::var_os("PLOT_SESSION_ORCA")
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| {
             if cfg!(target_os = "macos") {
@@ -179,8 +180,11 @@ pub(crate) fn orca(args: &[&str], input: &str, timeout: Duration) -> Result<(i32
                 "/usr/bin/orca-ide"
             }
             .into()
-        });
-    let mut cmd = process::Command::new(binary);
+        })
+}
+
+pub(crate) fn orca(args: &[&str], input: &str, timeout: Duration) -> Result<(i32, Value)> {
+    let mut cmd = process::Command::new(binary());
     cmd.env_remove("ORCA_ENVIRONMENT")
         .env_remove("ORCA_PAIRING_CODE")
         .args(args);
@@ -219,12 +223,9 @@ fn request_id(reply: &Value) -> Value {
     )
 }
 
-pub(crate) fn send_once(args: &[&str], message: &str) -> Value {
-    let (code, reply) = orca(args, message, Duration::from_secs(15)).unwrap_or((1, Value::Null));
-    let req = request_id(&reply);
-    let msg = field(&reply, &["/result/messageId", "/result/message/id"]);
-    let target = args.windows(2).find(|a| a[0] == "--to").map(|a| a[1]);
-    let result = &reply["result"];
+fn message_id(result: &Value, target: Option<&str>) -> Option<String> {
+    let id_of = |path| result.pointer(path)?.as_str().filter(|s| !s.is_empty());
+    let msg = id_of("/messageId").or_else(|| id_of("/message/id"))?;
     let bot_receipt = target.is_none_or(|to| {
         !to.starts_with("bot:")
             || (result["message"]
@@ -232,27 +233,78 @@ pub(crate) fn send_once(args: &[&str], message: &str) -> Value {
                 .is_none_or(|actual| actual == to)
                 && result.get("accepted").is_none_or(|v| v == true)
                 && result.get("delivered").is_none_or(|v| v == true)
-                && msg.as_str().is_some_and(|s| id(s, "msg_")))
+                && id(msg, "msg_"))
     });
-    if code == 0 && reply["ok"] == true && msg.is_string() && bot_receipt {
-        json!({"sent":true,"message_id":msg,"send_request_id":req})
-    } else if reply["ok"] == false && req.is_null() && reply["error"]["data"]["committed"] != true {
-        json!({"sent":false,"message_id":null,"send_request_id":null,"error":"send refused before enqueue"})
-    } else {
-        json!({"sent":"unknown","message_id":null,"send_request_id":req,"error":"send outcome unknown; inspect with orchestration request-show"})
+    bot_receipt.then(|| msg.to_owned())
+}
+
+/// Sends one mail and settles a lost reply. Every attempt carries the same request number,
+/// and Orca delivers a number once.
+pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Value {
+    let number = retry.map_or_else(crate::clients::uuid, str::to_owned);
+    let mut args = args.to_vec();
+    args.extend(["--retry-request", &number]);
+    let show = ["orchestration", "request-show", "--request", &number];
+    let target = args.windows(2).find(|a| a[0] == "--to").map(|a| a[1]);
+    let refused = || json!({"sent":false,"message_id":null,"send_request_id":null,"error":"send refused before enqueue"});
+    let settled = |result: &Value| match message_id(result, target) {
+        Some(msg) => json!({"sent":true,"message_id":msg,"send_request_id":number}),
+        None => {
+            json!({"sent":"unknown","message_id":null,"send_request_id":number,"error":format!(
+            "send outcome unknown; run `{} {} --json`",
+            binary().display(), show.join(" "))})
+        }
+    };
+    let limit = Duration::from_secs(15);
+    let start = Instant::now();
+    let mut resend = true;
+    let mut denied = false;
+    // The caller's number belongs to an earlier send that may have arrived.
+    let mut maybe_sent = retry.is_some();
+    loop {
+        if resend {
+            let (code, reply) = orca(&args, message, limit).unwrap_or((1, Value::Null));
+            if reply["ok"] == true {
+                return settled(if code == 0 {
+                    &reply["result"]
+                } else {
+                    &Value::Null
+                });
+            }
+            let error = &reply["error"];
+            let data = &error["data"];
+            if error["code"] == "request_mismatch" || !maybe_sent && data["requestSent"] == false {
+                return refused();
+            }
+            // Orca adds `recovery` when it does not know the outcome itself.
+            denied =
+                reply["ok"] == false && data["committed"] != true && data["recovery"].is_null();
+            maybe_sent = true;
+        }
+        let state = orca(&[&show[..], &["--json", "--full"]].concat(), "", limit)
+            .map_or(Value::Null, |(_, mut reply)| reply["result"].take());
+        if state["state"] == "completed" {
+            return settled(&state["receipt"]);
+        }
+        resend = state["state"] == "absent";
+        if resend && denied {
+            return refused();
+        }
+        if start.elapsed() >= Duration::from_secs(40) {
+            return settled(&Value::Null);
+        }
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 
 fn finish_args<'a>(m: &'a ArgMatches, subject: &'a str, args: &mut Vec<&'a str>) -> Result<()> {
-    if let Some(req) = arg(m, "retry-request") {
-        if !(1..=128).contains(&req.len())
+    if let Some(req) = arg(m, "retry-request")
+        && (!(1..=128).contains(&req.len())
             || !req
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
-        {
-            return Err("invalid --retry-request identifier");
-        }
-        args.extend(["--retry-request", req]);
+                .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b)))
+    {
+        return Err("invalid --retry-request identifier");
     }
     args.extend(["--subject", subject, "--body-file", "-", "--json", "--full"]);
     Ok(())
@@ -301,7 +353,7 @@ fn send(m: &ArgMatches) -> Result<Value> {
     let run = (wait > 0)
         .then(|| inbox::current(&ws, &handle))
         .transpose()?;
-    let mut result = send_once(&args, &message);
+    let mut result = send_once(&args, arg(m, "retry-request"), &message);
     result["ok"] = json!(result["sent"] == true);
     result["check_request_id"] = Value::Null;
     result["received"] = json!([]);

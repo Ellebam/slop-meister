@@ -9,6 +9,11 @@ else
     [ "$*" = "orchestration send --from term_test --to bot:Demo --type status --subject test --body-file - --json --full" ]
     [ "$(cat)" = ping ]
 fi
+# Orca keeps one receipt for each request number, also when the client is gone.
+args=$*
+number=${args#*--retry-request }
+number=${number%% *}
+kept=${TEST_CALLS-}.$number
 case "$1 $2" in
     "bot list") result='{"bots":[{"id":"demo","name":"Demo","agent":"'"${TEST_CLIENT:-claude}"'"}]}' ;;
     "bot chats") result='{"bot":"Demo","chats":[{"self":true,"id":"chat","home":true}]}' ;;
@@ -27,12 +32,44 @@ case "$1 $2" in
     "orchestration check")
         echo '{"_keepalive":true}'
         result='{"deliveryId":"delivery_demo","messages":[{"id":"msg_two","body":"response","from_handle":"term_demo","extra":1}]}' ;;
+    "orchestration request-show")
+        kept=$TEST_CALLS.$4
+        state=absent
+        if [ -e "$kept" ]; then
+            state=pending
+            [ "$(date +%s)" -lt "$(cat "$kept")" ] || state=completed
+        fi
+        result='{"state":"'"$state"'","receipt":'"$(cat "$kept.receipt" 2>/dev/null || echo '{"message":{"id":"msg_demo","to":"bot:Demo"}}')"'}' ;;
     *)
         case " $* " in
+            *" slow "*)
+                if [ ! -e "$kept" ]; then
+                    echo mail >>"$TEST_CALLS.mailbox"
+                    echo $(($(date +%s) + 20)) >"$kept"
+                fi
+                sleep 20 ;;
+            *" lost "*)
+                if [ ! -e "$TEST_CALLS.lost" ]; then
+                    touch "$TEST_CALLS.lost"
+                    exit 1
+                fi
+                echo mail >>"$TEST_CALLS.mailbox" ;;
+            *" open "*) echo 9999999999 >"$kept"; exit 1 ;;
+            *" refused "*) echo '{"ok":false,"error":{"code":"run_not_found","data":{"orchestrationRequestId":"'"$number"'"}}}'; exit 1 ;;
+            *" timeout "*)
+                [ -e "$kept" ] || echo mail >>"$TEST_CALLS.mailbox"
+                echo 0 >"$kept"
+                echo '{"ok":false,"error":{"code":"runtime_timeout","data":{"orchestrationRequestId":"'"$number"'","recovery":{"disposition":"outcome_unknown"}}}}'
+                exit 1 ;;
+            *" orca-down "*) echo '{"ok":false,"error":{"code":"runtime_unavailable","data":{"requestSent":false,"orchestrationRequestId":"'"$number"'","recovery":{}}}}'; exit 1 ;;
             *" dropped "*) echo '{"ok":true,"result":{"messageId":"msg_demo","delivered":false,"requestId":"req_drop"}}'; exit 0 ;;
             *" wrong-target "*) echo '{"ok":true,"result":{"message":{"id":"msg_demo","to":"bot:Other"},"requestId":"req_wrong"}}'; exit 0 ;;
             *" rejected "*) echo '{"ok":false,"error":{"data":{"committed":false}},"result":{"messageId":"msg_demo"}}'; exit 1 ;;
-            *" uncertain "*) echo '{"ok":false,"error":{"data":{"requestId":"req_maybe","committed":true}}}'; exit 1 ;;
+            *" uncertain "*)
+                echo 0 >"$kept"
+                echo '{}' >"$kept.receipt"
+                echo '{"ok":false,"error":{"data":{"requestId":"req_maybe","committed":true}}}'
+                exit 1 ;;
         esac
         result='{"messageId":"msg_demo","requestId":"req_demo"}' ;;
 esac
