@@ -21,7 +21,9 @@ case "$1 $2" in
     "automations runs") result=$TEST_RUNS; result='{"runs":'"$result"'}' ;;
     "automations "*) result='{"automation":{"id":"wake"}}' ;;
     "worktree ps") result=$TEST_WORKERS ;;
-    "terminal list") result='{"truncated":false,"terminals":[{"handle":"term_demo","worktreePath":"'"$HOME"'/demo"}]}' ;;
+    "terminal list")
+        result='[{"handle":"term_demo","worktreePath":"'"$HOME"'/demo"}]'
+        result='{"truncated":false,"terminals":'"${TEST_TERMINALS:-$result}"'}' ;;
     "orchestration run-current")
         case " $* " in
             *" --full "*)

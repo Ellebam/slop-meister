@@ -502,6 +502,18 @@ pub(super) fn parse(
             response: raw_response,
         });
     }
+    if payload["scenarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| row.get("status").is_some_and(|v| !v.is_string()))
+    {
+        return Err(ParseError {
+            message: "invalid scenario status, expected text",
+            cause: "invalid_evidence",
+            response: raw_response,
+        });
+    }
     let response: Observation = serde_json::from_value(payload).map_err(|_| ParseError {
         message: "missing review verdict",
         cause: "missing_verdict_field",

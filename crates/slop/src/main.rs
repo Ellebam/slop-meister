@@ -6,6 +6,11 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
+/// The allocator of musl holds one lock for all threads, which stalls parallel reads.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn add(
     parent: &mut Command,
     path: &'static [&'static str],

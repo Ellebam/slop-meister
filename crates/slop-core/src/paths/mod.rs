@@ -1,9 +1,9 @@
 use crate::release::Digest;
 use rustix::fs::{OFlags, fgetxattr};
 use rustix::io::Errno;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Read};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub struct Paths(PathBuf);
@@ -92,9 +92,10 @@ pub const OWN_GROUP: u32 = 0o002;
 pub fn check_file(file: &File, path: &Path, mut forbidden: u32) -> io::Result<()> {
     let meta = file.metadata()?;
     let mode = meta.mode() & 0o7777;
-    // Only a clear "no such attribute" proves that no ACL adds writers.
-    let acl = || fgetxattr(file, "system.posix_acl_access", &mut [0u8; 0]) != Err(Errno::NODATA);
-    if forbidden == OWN_GROUP && mode & 0o020 != 0 && (acl() || !private_group(meta.gid())) {
+    if forbidden == OWN_GROUP
+        && mode & 0o020 != 0
+        && (has_acl(file, path) || !private_group(meta.gid()))
+    {
         forbidden = 0o022;
     }
     let fault = if !meta.is_file() {
@@ -160,6 +161,57 @@ pub fn read_mode(path: &Path, limit: u64, forbidden: u32) -> io::Result<Vec<u8>>
         return Err(ErrorKind::FileTooLarge.into());
     }
     Ok(bytes)
+}
+
+/// Reads a text file that a command was given. It first removes write access for others when nothing but the mode of the
+/// login's own file is wrong. Never use it for a file that holds a secret or decides what may run.
+pub fn read_text(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    match read_mode(path, limit, 0o022) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            repair(path)?;
+            read_mode(path, limit, 0o022)
+        }
+        result => result,
+    }
+}
+
+fn repair(path: &Path) -> io::Result<()> {
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(path);
+    // Any refusal here leaves the file alone, and the read that follows names the fault.
+    let Ok(file) = file else { return Ok(()) };
+    let meta = file.metadata()?;
+    let mode = meta.mode() & 0o7777;
+    let own = rustix::process::getuid().as_raw();
+    let path = std::path::absolute(path)?;
+    let folder = path
+        .parent()
+        .is_some_and(|dir| dir.metadata().is_ok_and(|m| m.uid() == own));
+    let plain = meta.is_file() && meta.uid() == own && meta.nlink() == 1 && mode & 0o7111 == 0;
+    if plain && folder && mode & 0o022 != 0 && !has_acl(&file, &path) {
+        file.set_permissions(Permissions::from_mode(mode & !0o022))?;
+        eprintln!(
+            "removed write access for others, mode {mode:04o} is now {:04o}: {path:?}",
+            mode & !0o022
+        );
+    }
+    Ok(())
+}
+
+// Without a clear answer the file counts as one with an access list.
+fn has_acl(file: &File, path: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        let mut ls = std::process::Command::new("/bin/ls");
+        let limit = std::time::Duration::from_secs(2);
+        // Each entry of the list follows on its own line.
+        return !crate::process::run(ls.arg("-lde").arg(path), limit, 64 * 1024).is_ok_and(|out| {
+            out.code == 0 && out.stdout.iter().filter(|b| **b == b'\n').count() == 1
+        });
+    }
+    fgetxattr(file, "system.posix_acl_access", &mut [0u8; 0]) != Err(Errno::NODATA)
 }
 
 pub fn optional(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
