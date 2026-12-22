@@ -51,7 +51,8 @@ test('measure pairs events on each host and never prints private source fields',
     ['response_item', { type: 'function_call' }],
     ['event_msg', { type: 'token_count', info: { total_token_usage: { input_tokens: 42 } } }]
   ].map(([type, payload], n) => JSON.stringify({ type, payload, timestamp: stamp(n * 2) }))
-  write('peer/.codex/sessions/2026/01/01/log.jsonl', records.join('\n') + '\n')
+  // A live session can be in the middle of its last line.
+  write('peer/.codex/sessions/2026/01/01/log.jsonl', records.join('\n') + '\n{"type":')
   const run = (args = '2026-01-01 2026-01-02 peer shop=org/repo') =>
     spawnSync('task', ['measure', '--', ...args.split(' ')], {
       encoding: 'utf8', env: { HOME: home, PATH: home + ':' + process.env.PATH }
@@ -60,6 +61,7 @@ test('measure pairs events on each host and never prints private source fields',
   assert.equal(result.status, 0, result.stderr)
   assert.doesNotMatch(result.stdout + result.stderr, /private/)
   const report = JSON.parse(result.stdout)
+  assert.equal(report.peer.unread, 0)
   const local = report.local.shop
   assert.equal(local.first_s, 2)
   assert.equal(local.input, 12)
@@ -83,4 +85,6 @@ test('measure pairs events on each host and never prints private source fields',
   const bad = run()
   assert.doesNotMatch(bad.stdout + bad.stderr, /private/)
   assert.equal(JSON.parse(bad.stdout).peer, null)
+  write('ssh', '#!/bin/sh\necho \'[0,[[[1,1,1,1,1,1,[null]]],[null]]]\'\n')
+  assert.equal(JSON.parse(run().stdout).peer, null)
 })

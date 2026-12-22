@@ -128,7 +128,6 @@ async function collect(start, end, plots) {
       }
       if (done) break
     }
-    if (tail.trim() && !done) throw Error()
     if (!first) return
     const name = basename(cwd)
     const dir = process.env.PLOT_SESSION_STATE_DIR || join(home, '.slopmeister/checkout/tmp/plot-session')
@@ -144,7 +143,7 @@ async function collect(start, end, plots) {
   }
 
   function reviews({ root, name }) {
-    if (!root.startsWith(home + '/') || !/^[\w.-]+$/.test(name)) return 0
+    if (join(root) !== root || !root.startsWith(home + '/') || !/^[\w.-]+$/.test(name)) return 0
     const git = join(root, '.git')
     const old = join(git, 'slopmeister-config/reviews')
     const file = join(git, 'worktrees', name, 'slopmeister-config/reviews.json')
@@ -316,12 +315,13 @@ async function main() {
   if (remote.status === 0) {
     try {
       const other = JSON.parse(remote.stdout)
-      const numeric = v => v === null || (Number.isSafeInteger(v) && v >= 0)
-      if (other.length === local.length && numeric(other[0]) &&
+      const whole = v => Number.isSafeInteger(v) && v >= 0
+      const numeric = v => v === null || whole(v)
+      if (other.length === local.length && whole(other[0]) &&
           other.slice(1).every(([samples, sources], i) =>
-            samples.every(row => row.length === 7 && row.slice(0, 6).every(numeric) && row[6].every(numeric)) &&
+            samples.every(row => row.length === 7 && row.slice(0, 3).every(numeric) && row.slice(3, 6).every(whole) && row[6].every(whole)) &&
             sources.length === plots[i].length - 1 &&
-            sources.every(rows => rows === null || rows.every(row => row.length === 4 && row.every(numeric)))))
+            sources.every(rows => rows === null || rows.every(row => row.length === 4 && whole(row[0]) && row.every(numeric)))))
         return report(args, local, other)
     } catch { /* Never echo untrusted host output. */ }
   }
