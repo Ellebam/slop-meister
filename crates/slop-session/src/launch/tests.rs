@@ -46,10 +46,7 @@ fn reuse_checks_client_options_against_the_restored_tool() {
 
 #[test]
 fn launch_preflight_and_installed_replay() {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
+    use std::process::Command;
     let temp = tempfile::tempdir_in("/tmp").unwrap();
     let home = temp.path().canonicalize().unwrap();
     let paths = Paths::new(&home).unwrap();
@@ -71,7 +68,8 @@ fn launch_preflight_and_installed_replay() {
     let ws = home.join(".slop/sessions/slopmeister-test");
     let test = std::env::current_exe().unwrap();
     let run = |mode: &str, orca: &str| {
-        let mut child = Command::new(&test)
+        let mut guest = Command::new(&test);
+        guest
             .env_clear()
             .env("HOME", &home)
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
@@ -81,19 +79,14 @@ fn launch_preflight_and_installed_replay() {
             )
             .env("PLOT_SESSION_ORCA", orca)
             .env("SESSION_CASE", mode)
-            .args(["--exact", "launch::tests::inside_guest", "--nocapture"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"Mode: freeform\n\nCheck it.\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
+            .args(["--exact", "launch::tests::inside_guest", "--nocapture"]);
+        // The other modes end without reading it.
+        let text = if matches!(mode, "orca-down" | "launch") {
+            "Mode: freeform\n\nCheck it.\n"
+        } else {
+            ""
+        };
+        let out = slop_testkit::api::run_with_input(&mut guest, text);
         assert!(
             out.status.success(),
             "{} {}",
