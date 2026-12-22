@@ -1,4 +1,5 @@
 mod reviews;
+mod rules;
 use super::*;
 
 #[test]
@@ -180,7 +181,7 @@ fn github_delivery(push: Option<&str>) {
         &w.home.join("bin/git"),
         r#"case "$1" in
 remote) echo https://github.com/example/demo.git ;;
-push) /usr/bin/git "$@" && touch "$HOME/blocked" ;;
+push) for ref in "$@"; do :; done; /usr/bin/git push origin "$ref" && touch "$HOME/blocked" ;;
 *) exec /usr/bin/git "$@" ;;
 esac"#,
     );

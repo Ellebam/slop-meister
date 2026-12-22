@@ -1172,3 +1172,37 @@ fn large_repo_preflight_without_default_repo() {
     assert_ne!(err, "cannot run command");
     assert!(!t.repo.join(".worktrees/custom-nogit").exists());
 }
+
+#[test]
+fn delivery_refuses_launcher_text_in_any_commit() {
+    let name = "slopmeister-history";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck it.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    let (ws, repo) = (&t.ws, &t.repo);
+    let remote = t.origin(repo);
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand=[\"test\",\"-s\",\"change\"]\ntimeout_s=10\n",
+    );
+    let reply = t.launch(&["--tool", "codex", "--model", "fixture-model"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let push = ["deliver", "--push-only"];
+    freeze(&t, ws, "one");
+    t.ok(ws, &["spine", "gate"]);
+    assert_eq!(t.ok(ws, &push)["pushed"], true);
+    let before = t.git(&remote, &["rev-parse", name]);
+    t.git(ws, &["add", "-f", "AGENTS.md"]);
+    t.git(ws, &["commit", "-qm", "Add rules"]);
+    let named = format!(
+        "changed in {} (AGENTS.md)",
+        t.git(ws, &["rev-parse", "HEAD"])
+    );
+    t.error(ws, &push, &named);
+    t.git(ws, &["rm", "-q", "--cached", "AGENTS.md"]);
+    t.git(ws, &["commit", "-qm", "Remove rules"]);
+    freeze(&t, ws, "two");
+    t.ok(ws, &["spine", "gate"]);
+    t.error(ws, &push, &named);
+    assert_eq!(t.git(&remote, &["rev-parse", name]), before);
+}
