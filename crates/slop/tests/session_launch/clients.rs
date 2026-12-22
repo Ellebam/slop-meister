@@ -951,8 +951,16 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
     put(&output, format!("APP_PORT={port}\n"));
     let original = text(&declaration);
     put(&declaration, original.replace("prepare.sh", "other.sh"));
-    t.error(&t.home, &retry, "declaration changed");
-    assert!(live.exists(), "changed setup stopped the worker");
+    assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
+    put(
+        &declaration,
+        original.replace(
+            &format!("APP_PORT = {}", port - 1),
+            &format!("APP_PORT = {port}"),
+        ),
+    );
+    t.error(&t.home, &retry, "differs from declaration");
+    assert!(live.exists(), "changed port stopped the worker");
     put(&declaration, original.replace("max = 1", "max = 2"));
     assert_eq!(t.ok(&t.home, &retry)["confirmed"], true);
     fs::rename(&marker, data.join("saved")).unwrap();
