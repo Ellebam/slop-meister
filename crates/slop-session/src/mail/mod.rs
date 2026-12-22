@@ -252,18 +252,24 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
         None => {
             json!({"sent":"unknown","message_id":null,"send_request_id":number,"error":format!(
             "send outcome unknown; run `{} {} --json`",
-            binary().display(), show.join(" "))})
+            crate::clients::quote(&binary().to_string_lossy()), show.join(" "))})
         }
     };
-    let limit = Duration::from_secs(15);
+    // The account stop hook ends after 60 seconds and must still stop its session.
+    let limit = Duration::from_secs(40);
+    let pause = Duration::from_secs(2);
     let start = Instant::now();
+    let call = |args: &[&str], input: &str| {
+        let left = limit.saturating_sub(start.elapsed());
+        orca(args, input, left.min(Duration::from_secs(15))).unwrap_or((1, Value::Null))
+    };
     let mut resend = true;
     let mut denied = false;
     // The caller's number belongs to an earlier send that may have arrived.
     let mut maybe_sent = retry.is_some();
     loop {
         if resend {
-            let (code, reply) = orca(&args, message, limit).unwrap_or((1, Value::Null));
+            let (code, reply) = call(&args, message);
             if reply["ok"] == true {
                 return settled(if code == 0 {
                     &reply["result"]
@@ -281,8 +287,13 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
                 reply["ok"] == false && data["committed"] != true && data["recovery"].is_null();
             maybe_sent = true;
         }
-        let state = orca(&[&show[..], &["--json", "--full"]].concat(), "", limit)
-            .map_or(Value::Null, |(_, mut reply)| reply["result"].take());
+        let (code, reply) = call(&[&show[..], &["--json", "--full"]].concat(), "");
+        let known = code == 0 && reply["ok"] == true;
+        let state = if known {
+            &reply["result"]
+        } else {
+            &Value::Null
+        };
         if state["state"] == "completed" {
             return settled(&state["receipt"]);
         }
@@ -290,10 +301,10 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
         if resend && denied {
             return refused();
         }
-        if start.elapsed() >= Duration::from_secs(40) {
+        if start.elapsed() + pause >= limit {
             return settled(&Value::Null);
         }
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(pause);
     }
 }
 

@@ -251,7 +251,9 @@ fn lost_send_repeats_with_the_same_number() {
 
 #[test]
 fn open_result_names_one_command() {
+    let start = std::time::Instant::now();
     let (receipt, calls, _) = settle("open", &["--to", "run:run_other"], 1);
+    assert!(start.elapsed().as_secs() < 45, "{:?}", start.elapsed());
     assert_eq!(receipt["sent"], "unknown");
     let command = format!(
         "fixtures/session/orca orchestration request-show --request {} --json",
