@@ -121,7 +121,7 @@ pub fn private_group(gid: u32) -> bool {
     };
     let alone = || {
         let [uid, gid] = [rustix::process::getuid().as_raw(), gid].map(|n| n.to_string());
-        let (users, group) = (lookup(&["passwd"])?, lookup(&["group", &gid])?);
+        let (users, groups) = (lookup(&["passwd"])?, lookup(&["group"])?);
         let mut owner = None;
         for row in users.lines() {
             let user: Vec<_> = row.split(':').collect();
@@ -129,9 +129,12 @@ pub fn private_group(gid: u32) -> bool {
                 owner = Some((user[2] == uid).then_some(user[0])?);
             }
         }
-        let group: Vec<_> = group.trim_end().split(':').collect();
+        // Several group rows can share one GID. Members of each row can write.
+        let same = |row: &&str| row.split(':').nth(2) == Some(&gid);
+        let mut rows = groups.lines().filter(same).peekable();
         let own = |n: &str| n.is_empty() || Some(n) == owner;
-        Some(owner.is_some() && group.len() == 4 && group[2] == gid && group[3].split(',').all(own))
+        let private = |row: &str| row.split(':').nth(3).is_some_and(|m| m.split(',').all(own));
+        Some(owner.is_some() && rows.peek().is_some() && rows.all(private))
     };
     cfg!(target_os = "linux") && gid == rustix::process::getgid().as_raw() && alone() == Some(true)
 }
