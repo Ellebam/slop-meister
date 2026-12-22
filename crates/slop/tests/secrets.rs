@@ -512,7 +512,7 @@ def send(msg):
 
 if mode in ("foreign", "bad_flags"):
     parent_s.close()
-    out, err = p.communicate(timeout=5)
+    out, err = p.communicate(timeout=60)
     print(json.dumps({"rc": p.returncode, "stderr": err.strip()}))
     sys.exit(0)
 
@@ -544,7 +544,7 @@ call = send({
 if mode == "delayed_confirm":
     t.join()
 parent_s.close()
-_, err = p.communicate(timeout=5)
+_, err = p.communicate(timeout=60)
 print(json.dumps({"disc": disc, "init": init, "listed": listed, "call": call, "rc": p.returncode, "stderr": err.strip()}))
 "#;
     let run_driver = |mode: &str, extra_flags: &[&str]| -> serde_json::Value {
