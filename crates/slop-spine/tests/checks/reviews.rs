@@ -1009,7 +1009,7 @@ fn each_stage_gets_two_reviews_and_the_second_sees_the_repair() {
         w.fails(args, "cause=command_failed");
     }
     fs::remove_file(w.home.join("stop")).unwrap();
-    for status in ["could_not_run", "not_run", "pass"] {
+    for status in ["could_not_run", "not_run", "setup_failed", "pass"] {
         fs::write(w.home.join("free"), status).unwrap();
         assert_eq!(w.slop(DIFF)["scenarios"][0]["status"], status);
     }

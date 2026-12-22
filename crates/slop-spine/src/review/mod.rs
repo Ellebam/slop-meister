@@ -347,7 +347,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             }
             private_file(scratch.path(), REPAIR, &repair)?;
             focus = format!(
-                "\nThe change had its full review. Now only its repair counts, the difference since that review in .git/{REPAIR}. Check it against the findings named above and report no findings about other code."
+                "\nThe change had its full review. Now only its repair counts, the difference since that review in .git/{REPAIR}. Check it against the findings it repairs and report no findings about other code."
             );
         }
         prompt.push_str(&focus);

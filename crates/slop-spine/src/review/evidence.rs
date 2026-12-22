@@ -51,7 +51,7 @@ impl Evidence {
         let rows = self.0.get("scenarios").and_then(Value::as_array);
         rows.into_iter()
             .flatten()
-            .any(|r| r["id"] == id && !unrun(r))
+            .any(|r| r["id"] == id && !unrun(r) && r["status"] != "setup_failed")
     }
     pub(super) fn tests(&self, mut required: std::collections::BTreeSet<String>) -> &'static str {
         let scenarios = self.0.get("scenarios").and_then(Value::as_array);
