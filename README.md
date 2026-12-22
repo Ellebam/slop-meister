@@ -29,7 +29,7 @@ An agent on its own is the only one who checks its work. That is like asking the
 
 ## Read this first
 
-- By default, agents run commands with your user rights and **do not ask each time**. Some commands are blocked, such as printing a stored password. You can [make agents ask first](docs/permissions.md).
+- By default, agents run commands with your user rights and **do not ask each time**. Some commands are blocked, like printing a stored password. You can [have risky ones checked first](docs/permissions.md).
 - Anthropic and OpenAI can receive parts of your code. Google can too if you add its agent tool, [Antigravity](docs/agy.md).
 - You use your own accounts and plans. Several agents use them up faster than one.
 - Things still go wrong. The report names what failed and what nobody tested.

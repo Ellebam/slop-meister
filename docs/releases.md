@@ -145,7 +145,7 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 
    To go back to the version you had before, run `slop update --rollback`. If `~/.local/share/slop/current` does not exist on your machine, use the first install from the guide instead.
 2. Run `cd ~/.local/share/slop/current` and then `./slop install --diff`. Review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/home-install.md) the ones you want.
-3. Decide if agents may run commands without asking you. Workers do this by default since 1.0.0. Now proof sessions, dispatchers and reviews do it too. If you want to be asked, put `permissions.mode = "ask-first"` at the top of `~/.config/slop/config.toml`. `agy` workers then refuse to start.
+3. Decide if agents may run commands without asking you. Workers do this by default since 1.0.0. Now proof sessions, dispatchers and reviews do it too. If you want risky commands checked first, put `permissions.mode = "ask-first"` at the top of `~/.config/slop/config.toml`. An automatic reviewer then decides, and some commands wait for you. `agy` workers then refuse to start.
 4. Start fresh sessions. Running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/launcher-recovery.md#switch-the-worker-build).
 5. If you build from source, add `--allow-unsigned` to `slop update --local` and confirm the window that opens.
 
@@ -187,7 +187,7 @@ This version has no ready files. If you can, install the [newest release](https:
 2. If `~/.local/share/slop/current` or `~/.local/bin/slop` already exists, stop and look at that installation first. Otherwise copy the program to `~/.local/share/slop/releases/<digest>/slop` with mode `0755`. `<digest>` is its SHA-256 in lowercase.
 3. In `~/.local/share/slop`, link `current` to `releases/<digest>`. Link `~/.local/bin/slop` to `../share/slop/current/slop` and put `~/.local/bin` first on `PATH`.
 4. Run `slop render` and `slop install --diff` in the checkout. [Install](https://github.com/Ellebam/slop-meister/blob/v1.0.0/docs/home-install.md) what you want, then run `slop doctor`. `slop install clean` shows old files that are no longer needed.
-5. Decide if agents may run commands without asking you. In this version workers do this by default, although its guides still say that they ask first. If you want to be asked, put `permissions.mode = "ask-first"` at the top of `~/.config/slop/config.toml`. `agy` workers then refuse to start.
+5. Decide if agents may run commands without asking you. In this version workers do this by default, although its guides still say that they ask first. If you want risky commands checked first, put `permissions.mode = "ask-first"` at the top of `~/.config/slop/config.toml`. An automatic reviewer then decides, and some commands wait for you. `agy` workers then refuse to start.
 6. Start fresh sessions. Running ones keep their old version.
 7. If you run the decision board, Grove or Ikarus, save your data and settings first. Then follow the [host guide](https://github.com/Ellebam/slop-meister/blob/v1.0.0/host/README.md) and test each service before you use it again.
 

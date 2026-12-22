@@ -2,7 +2,7 @@
 # `allow` runs without review. `deny` refuses a matching direct command.
 # `needs_intent` follows the operator's order. Claude uses its classifier, Codex a prompt rule
 # and OpenCode an ask (docs/opencode.md). Full permission allows the prefix in OpenCode and
-# agy unless a native deny applies, and agy runs only with it. 1Password confirms `op desktop`.
+# agy unless a native deny applies, and agy workers run only with it. 1Password confirms `op desktop`.
 # `prefixes` shares a decision and reason among several commands.
 # Claude allows `allow_unless` prefixes and asks about listed tokens. `ask_when` sends unlisted
 # tokens to classifier review. `deny_tokens` refuses matching tokens after the prefix in every tool
