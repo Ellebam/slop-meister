@@ -1287,9 +1287,8 @@ fn post_write_start_failure_names_state_and_retry() {
             "--confirm-timeout",
             "3",
         ];
-        t.error(&t.home, &args, "--issue-id <n>");
+        t.refuses_text(&args, "--issue-id <n>");
         assert!(!t.ws.exists());
-        t.kickoff = "";
         let failed = t.error(
             &t.home,
             &args,

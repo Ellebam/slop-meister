@@ -3,6 +3,7 @@ use session_common::*;
 use slop_testkit::api::{run_with_input, text_for};
 use std::{
     fs,
+    io::Write,
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
     process::Command,
@@ -43,7 +44,7 @@ exec "$EXE" remote-stdio
         "[features]\nslots=true\n",
         0o600,
     );
-    let run = |sender: &Path, args: &[&str]| {
+    let command = |sender: &Path, args: &[&str]| {
         let exe = env!("CARGO_BIN_EXE_slop");
         let mut cmd = Command::new(exe);
         cmd.env_clear()
@@ -61,6 +62,10 @@ exec "$EXE" remote-stdio
             .arg("--json")
             .args(args)
             .args(["--host", "sample"]);
+        cmd
+    };
+    let run = |sender: &Path, args: &[&str]| {
+        let mut cmd = command(sender, args);
         let out = run_with_input(&mut cmd, text_for(args, "Mode: freeform\n\nCheck it.\n"));
         let reply = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
         (out.status.code().unwrap(), reply)
@@ -197,7 +202,11 @@ exec "$EXE" remote-stdio
     // Text on stdin would be lost with --issue, so the sender refuses it, also for a preflight.
     let issue = ["launch", absent, "slopmeister", field, "--issue", "5"];
     for extra in [&[][..], &["--preflight"]] {
-        let (_, refused) = run(&sender, &[&issue, extra].concat());
+        let (stdin, mut text) = std::io::pipe().unwrap();
+        text.write_all(b"Orders that would be lost.\n").unwrap();
+        let mut cmd = command(&sender, &[&issue, extra].concat());
+        let out = cmd.stdin(stdin).output().unwrap();
+        let refused: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         let message = refused["error"].as_str().unwrap();
         assert!(message.contains("--issue-id 5"), "{refused}");
     }

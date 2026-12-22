@@ -205,6 +205,18 @@ exit 0
         );
         v
     }
+    /// The text waits on stdin before the command starts, because the command looks only once.
+    fn refuses_text(&self, args: &[&str], error: &str) {
+        let (stdin, mut text) = std::io::pipe().unwrap();
+        text.write_all(b"Orders that would be lost.\n").unwrap();
+        let mut cmd = self.cmd(&self.home, SLOP);
+        let out = cmd.arg("--json").args(args).stdin(stdin).output().unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            v["ok"] == false && v["error"].as_str().is_some_and(|s| s.contains(error)),
+            "{args:?} {v}"
+        );
+    }
     fn launch(&self, args: &[&str]) -> Value {
         self.reply(
             &self.home,

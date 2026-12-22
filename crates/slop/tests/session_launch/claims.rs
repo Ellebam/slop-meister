@@ -180,7 +180,7 @@ fn issue_launch_refuses_text_on_stdin_and_never_waits_for_it() {
         ];
         if kind == "empty" {
             for extra in [&[][..], &["--preflight"]] {
-                t.error(&t.home, &[&args, extra].concat(), "--issue-id 17");
+                t.refuses_text(&[&args, extra].concat(), "--issue-id 17");
             }
             assert!(!t.ws.exists());
             assert!(t.git(&t.repo, &["branch", "--list", &name]).is_empty());
@@ -219,9 +219,6 @@ fn printed_retry_keeps_the_issue_when_no_issue_file_was_written() {
             flag,
             "17",
         ];
-        if flag == "--issue" {
-            t.kickoff = "";
-        }
         let failed = t.reply(&t.home, &args);
         let msg = failed["error"].as_str().unwrap();
         assert!(!t.config(&t.ws).join("issue.json").exists(), "{msg}");
@@ -244,9 +241,7 @@ fn printed_retry_keeps_the_issue_when_no_issue_file_was_written() {
         assert!(text(t.state.join(format!("{name}.md"))).contains(wanted));
 
         let recover = ["launch", path(&t.repo), "slopmeister", &name];
-        t.kickoff = "Orders that a check would drop.";
-        t.error(
-            &t.home,
+        t.refuses_text(
             &[&recover[..], &["--confirm", "--issue", "17"]].concat(),
             "--issue-id 17",
         );
