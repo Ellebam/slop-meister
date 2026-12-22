@@ -87,7 +87,10 @@ fn kernel_peers() {
     let _server = remote(&sandbox, home);
     for name in ["web.sock", "agent.sock"] {
         let mut peer = UnixStream::connect(home.join("run").join(name)).unwrap();
-        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        // macOS refuses the limit once the server has closed. The read then returns at once.
+        if let Err(error) = peer.set_read_timeout(Some(Duration::from_secs(2))) {
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        }
         assert_eq!(peer.read(&mut [0]).unwrap(), 0);
     }
     let mode = home

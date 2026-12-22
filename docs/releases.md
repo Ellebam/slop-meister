@@ -128,6 +128,8 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 - A worker that waits for you is reported as stuck less often.
 - `slop deliver --push-only` works in a fork that fetches from one address and pushes to another.
 - An `agy` settings file that only your own group can write no longer stops `agy`. A refused file now names its path, its mode and the command that repairs it.
+- A worker in a prepared slot restarts also after you change the setup command.
+- The gate works in a workspace with a slot when the repository ignores `.slot.env`.
 - The agent browser starts on Linux machines without a screen.
 
 ### What you must do
@@ -150,6 +152,7 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 - Ikarus Live can be slow or freeze on a phone ([#251](https://github.com/Ellebam/slop-meister/issues/251)) and can show wrong agent counts ([#215](https://github.com/Ellebam/slop-meister/issues/215)).
 - A busy worker can still be reported as stuck, for example during a long test, a review or a wait for a build ([#324](https://github.com/Ellebam/slop-meister/issues/324)).
 - The final test run compares with your local `main`. Update that branch first, or the run can take far too long ([#351](https://github.com/Ellebam/slop-meister/issues/351)).
+- The setup command of the gate can change files after they were checked. This happens only if it does so on purpose or leaves a process running ([#367](https://github.com/Ellebam/slop-meister/issues/367)).
 - A review can hide a whole finding when part of it looks private ([#350](https://github.com/Ellebam/slop-meister/issues/350)).
 - In a repository with its own `AGENTS.md` or `CLAUDE.md`, a new workspace counts as changed, which can block an update from `main` ([#289](https://github.com/Ellebam/slop-meister/issues/289)).
 - Do not delete old versions by hand. A worker that still uses one can then be neither restarted nor removed ([#327](https://github.com/Ellebam/slop-meister/issues/327)).
