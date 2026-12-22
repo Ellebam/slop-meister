@@ -6,7 +6,7 @@ description: "Commit, push and sync one PR per branch under saved permissions. N
 
 Deliver once per branch. Repeat without duplicate commits or PRs.
 
-Read the fixed session permissions. Commit and shipping allow grant standing authority for ordinary commit, push and PR create/update through the fixed helper on the saved owned repository and current non-default task branch after proof. The helper refuses main and the default branch. An operator order can authorize an exact commit when commit permission is denied. A saved shipping denial blocks the helper even with that order. Stop and hand off without pushing. If the client asks for approval, follow that request. Approval changes no saved permission. Directory sessions cannot ship. Merge remains an operator gate.
+Read the fixed session permissions. Commit and shipping allow grant standing authority for ordinary commit, push and PR create/update through the fixed helper on the saved owned repository and current non-default task branch after proof. The helper refuses main and the default branch. An operator order can authorize an exact commit when commit permission is denied. A saved shipping denial blocks the helper even with that order. Stop and hand off without pushing. If the client asks for approval, follow that request. Approval changes no saved permission. Directory sessions cannot ship. Merge needs the operator's order or [routine steps](../merge/SKILL.md#routine-steps).
 
 Use GitHub via `gh`. Other forges use push-only and the plot’s change request route. Keep one open request per branch and report mergeability.
 

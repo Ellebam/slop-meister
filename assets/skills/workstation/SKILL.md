@@ -28,7 +28,7 @@ Run `slop doctor --cellar <absolute-vault>`. Before agent note edits, obtain app
 
 On an existing workstation, use `slop onboard --adopt-existing` to review the host, board and existing vault and session paths. It writes only under `~/.config/slop/`. Adding `--headless` confirms those settings without a prompt. Review `slop install --diff` separately.
 
-Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates. Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup. To restore it, run `slop install --rollback <managed-path>` with the original path relative to the home directory.
+Read `docs/home-install.md` and follow it in full. Name targets and get the operator's yes before `slop install <managed-path>`, `slop install --all`, `slop cellar init <vault>` or updates, unless the project text allows the manager's install ([routine steps](../merge/SKILL.md#routine-steps)). Review `slop install --diff` first. Onboarding can write managed files, including during `slop onboard --step bots`. Confirm the targets before it runs. Verify with `slop doctor` and `slop install drift`. Keep the backup. To restore it, run `slop install --rollback <managed-path>` with the original path relative to the home directory.
 
 The `session-permissions` row shows effective Claude and Codex modes, denies and hook trust. `context-meter` is optional for compaction-count redispatch, while manual `--redispatch` works without it.
 
