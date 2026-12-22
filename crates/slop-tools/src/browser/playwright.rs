@@ -91,6 +91,12 @@ impl Browser {
         }
         Ok(runtime)
     }
+    fn folder(&self) -> Result<PathBuf> {
+        let profile = self.owner["profile"].as_str().ok_or(PROFILE)?;
+        Ok(home()?
+            .join(".local/state/slopmeister/browsers")
+            .join(profile))
+    }
     fn tool(&self, keeper: bool, args: &[&str], hidden: bool) -> Result<String> {
         let runtime = self.runtime()?;
         let work = if keeper {
@@ -195,11 +201,12 @@ impl Browser {
     pub(super) fn attach(&mut self, url: &str, hidden: bool) -> Result<()> {
         let runtime = self.runtime()?;
         let lock = Lock::acquire(&runtime.join("lock")).map_err(|_| PROFILE)?;
-        let profiles = home()?.join(".local/state/slopmeister/browsers");
-        private(&profiles)?;
+        let folder = self.folder()?;
+        let profiles = folder.parent().ok_or(PROFILE)?;
+        private(profiles)?;
         if cfg!(target_os = "macos")
             && process::run(
-                Cmd::new("tmutil").arg("addexclusion").arg(&profiles),
+                Cmd::new("tmutil").arg("addexclusion").arg(profiles),
                 SECONDS,
                 4096,
             )
@@ -209,7 +216,6 @@ impl Browser {
         {
             return Err(PROFILE);
         }
-        let folder = profiles.join(self.owner["profile"].as_str().ok_or(PROFILE)?);
         private(&folder)?;
         let cleanup = || {
             if self.close_if_idle().is_err() {
@@ -370,14 +376,7 @@ impl Browser {
         let _lock = Lock::acquire(&runtime.join("lock")).map_err(|_| PROFILE)?;
         let reply = self.request(json!({"action":"close"}));
         if reply == Err(LOST) {
-            // No socket answers. The page tool lists only sessions that still accept one,
-            // so an open one here means that a browser of this profile still runs.
-            let listed = self.tool(true, &["list", "--all"], false)?;
-            return if listed.contains("status: open") {
-                Err(LOST)
-            } else {
-                Ok(())
-            };
+            return self.ended();
         }
         if reply?["result"] != "CLOSED" {
             return Err(CLOSED);
@@ -389,6 +388,35 @@ impl Browser {
             self.tool(false, &["-s=job", "detach"], false)?;
         }
         self.close_if_idle()
+    }
+    // No socket answers, which alone proves nothing. Chrome names its process in a link in
+    // the profile and removes the link on a normal exit.
+    fn ended(&self) -> Result<()> {
+        let folder = self.folder()?;
+        check_dir(&folder)?;
+        let lock = folder.join("SingletonLock");
+        let ended = match fs::read_link(&lock) {
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Ok(name) => name
+                .to_str()
+                .and_then(|s| s.rsplit_once('-')?.1.parse().ok())
+                .and_then(rustix::process::Pid::from_raw)
+                .is_some_and(|pid| {
+                    rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
+                }),
+        };
+        if !ended {
+            refuse(&lock, "Chrome can still run");
+            return Err(LOST);
+        }
+        // The page tool lists only sessions that still accept a connection.
+        if self
+            .tool(true, &["list", "--all"], false)?
+            .contains("status: open")
+        {
+            return Err(LOST);
+        }
+        Ok(())
     }
     // Both failed starts and normal closes hold the profile lock during this check.
     fn close_if_idle(&self) -> Result<()> {

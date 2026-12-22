@@ -163,16 +163,14 @@ impl Browser {
     pub(super) fn request(&self, mut payload: Value) -> Result<Value> {
         let runtime = self.runtime()?;
         let sockets = runtime.join("sockets/browser");
-        let found = fs::read_dir(sockets)
-            .map_err(|_| BLOCKED)?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|s| s == "sock"))
-            // A killed keeper leaves its socket file. Any other error counts as live.
-            .filter(|p| {
-                let gone = [ErrorKind::ConnectionRefused, ErrorKind::NotFound];
-                !UnixStream::connect(p).is_err_and(|e| gone.contains(&e.kind()))
-            })
-            .collect::<Vec<_>>();
+        let found = match fs::read_dir(sockets) {
+            Ok(entries) => entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|s| s == "sock") && answers(p))
+                .collect::<Vec<_>>(),
+            Err(e) if e.kind() == ErrorKind::NotFound => vec![],
+            Err(_) => return Err(BLOCKED),
+        };
         let socket = match found.as_slice() {
             [] => return Err(LOST),
             [socket] => socket,
@@ -209,6 +207,16 @@ impl Browser {
         let bytes = exchange(&mut cmd, &raw, Duration::from_secs(60)).map_err(|_| BLOCKED)?;
         serde_json::from_slice(&bytes).map_err(|_| BLOCKED)
     }
+}
+
+// A killed keeper leaves its socket file. Any other error, or no answer in time, counts as live.
+fn answers(socket: &Path) -> bool {
+    let (send, receive) = std::sync::mpsc::channel();
+    let socket = socket.to_owned();
+    // A full queue blocks the connect, and this thread ends with the command.
+    std::thread::spawn(move || send.send(UnixStream::connect(socket)));
+    let gone = [ErrorKind::ConnectionRefused, ErrorKind::NotFound];
+    !matches!(receive.recv_timeout(Duration::from_secs(2)), Ok(Err(e)) if gone.contains(&e.kind()))
 }
 
 pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io::Result<Vec<u8>> {

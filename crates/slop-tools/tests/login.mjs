@@ -1,6 +1,6 @@
 // A page tool and emulator against the same independent loopback account.
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomInt, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import * as fs from 'node:fs'
@@ -117,6 +117,10 @@ async function tool(home, name, args) {
 // Close removes a state only when nothing of its browser answers.
 async function gone(invoke, home, state, runtime, browser) {
   const owner = state+'/owner.json'
+  const profile = home+'/.local/state/slopmeister/browsers/'+basename(runtime)
+  const lock = profile+'/SingletonLock'
+  const ended = spawn('true')
+  await once(ended,'exit')
   const saved = fs.readFileSync(owner)
   const close = async (reason, stderr) => {
     const result = await invoke(['browser','close',state])
@@ -144,9 +148,29 @@ async function gone(invoke, home, state, runtime, browser) {
   browser.close()
   await once(browser,'close')
   fs.renameSync(live+'.kept',live)
+  // No socket answers, but only Chrome's own lock proves that it has ended.
+  await close('BROWSER_STATE_REFUSED',/No such file/)
+  fs.mkdirSync(profile,{recursive:true,mode:0o700})
   fs.writeFileSync(home+'/peer','')
   await close('BROWSER_CONNECTION_LOST')
   fs.unlinkSync(home+'/peer')
+  for (const name of ['host-'+process.pid,'unknown']) {
+    fs.symlinkSync(name,lock)
+    await close('BROWSER_CONNECTION_LOST',/SingletonLock/)
+    fs.unlinkSync(lock)
+  }
+  fs.symlinkSync('host-'+ended.pid,lock)
+  // A stopped browser with a full queue is refused, not waited for.
+  const full = dirname(live)+'/full.sock'
+  const stopped = spawn(process.execPath,['-e',
+    'require("net").createServer().listen({path:process.argv[1],backlog:1},()=>console.log("ready"))',full])
+  await once(stopped.stdout,'data')
+  stopped.kill('SIGSTOP')
+  const waiting = Array.from({length:4},() => connect(full).on('error',() => {}))
+  await close('BROWSER_OPERATION_FAILED: do not retry submission')
+  for (const one of waiting) one.destroy()
+  stopped.kill('SIGKILL')
+  await once(stopped,'exit')
   fs.chmodSync(owner,0o664)
   await close('BROWSER_STATE_REFUSED',/owner\.json.*0664|0664.*owner\.json/)
   assert.equal(fs.statSync(owner).mode & 0o777,0o664)
@@ -163,11 +187,27 @@ async function gone(invoke, home, state, runtime, browser) {
     assert.equal(fs.readFileSync(state+'/'+name,'utf8'),'canary')
     fs.unlinkSync(state+'/'+name)
   }
+  fs.renameSync(state+'/playwright',runtime+'/moved')
+  fs.writeFileSync(state+'/playwright','canary')
+  await close('BROWSER_STATE_REFUSED',/unknown entry/)
+  assert.equal(fs.readFileSync(state+'/playwright','utf8'),'canary')
+  fs.unlinkSync(state+'/playwright')
+  fs.renameSync(runtime+'/moved',state+'/playwright')
   fs.symlinkSync(home,state+'/.tmpLink00')
   await close('BROWSER_STATE_REFUSED',/unknown entry/)
   fs.unlinkSync(state+'/.tmpLink00')
   await close('BROWSER_CLOSED')
   assert.ok(!fs.existsSync(state))
+  fs.mkdirSync(state,{mode:0o700})
+  fs.writeFileSync(owner,saved,{mode:0o600})
+  // A normal exit removes the lock, and a cleanup can take the socket folder.
+  fs.unlinkSync(lock)
+  fs.renameSync(dirname(live),dirname(live)+'.kept')
+  await close('BROWSER_CLOSED')
+  fs.renameSync(dirname(live)+'.kept',dirname(live))
+  const wrong = await invoke(['browser','close','https://example.test/?key=canary'])
+  assert.equal(JSON.parse(wrong.stdout).reason,'BROWSER_STATE_REFUSED')
+  assert.doesNotMatch(wrong.stderr,/canary|example/)
   fs.mkdirSync(state,{mode:0o700})
   fs.writeFileSync(owner,saved,{mode:0o600})
 }

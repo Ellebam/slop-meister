@@ -116,7 +116,9 @@ impl Browser {
                 .and_then(|s| s.to_str())
                 .is_some_and(|s| s.starts_with(PREFIX))
         {
-            return Err(refuse(&root, "not a browser state folder"));
+            // The argument can be a sign-in address, so it is not repeated.
+            eprintln!("Refused: the argument is no browser state folder");
+            return Err(STATE);
         }
         check_dir(&root)?;
         let path = root.join("owner.json");
@@ -197,17 +199,22 @@ impl Browser {
             let entry = entry.map_err(|e| refuse(root, e))?;
             let path = entry.path();
             let meta = entry.metadata().map_err(|e| refuse(&path, e))?;
-            let known = entry.file_name().to_str().is_some_and(|name| {
-                // A killed command leaves its helper folder, as tempfile names it.
-                let left = name.strip_prefix(".tmp").is_some_and(|s| {
-                    s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()) && own(&meta)
-                });
-                left || matches!(name, "owner.json" | "playwright")
-            });
-            if !known || !(meta.is_file() || meta.is_dir()) {
+            let name = entry.file_name();
+            let known = match name.to_str() {
+                Some("owner.json") => meta.is_file(),
+                Some("playwright") => meta.is_dir(),
+                // A killed command leaves its helper folder or file, as tempfile names it.
+                Some(name) => name.strip_prefix(".tmp").is_some_and(|s| {
+                    s.len() == 6
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                        && (meta.is_file() || meta.is_dir())
+                }),
+                None => false,
+            };
+            if !known || !own(&meta) {
                 return Err(refuse(&path, "unknown entry"));
             }
-            if entry.file_name() != "owner.json" {
+            if name != "owner.json" {
                 checked.push((path, meta.is_dir()));
             }
         }
