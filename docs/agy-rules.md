@@ -23,4 +23,4 @@ agy rules carry no why. The guard checks shell commands only, so file tools and 
 
 ## GitHub API in agy and OpenCode
 
-Use `gh api <endpoint>` for a plain read. To pass a raw query field with `-f` or `--raw-field`, put `--method GET` or `-X GET` immediately after `gh api` and leave those two words unquoted. The gate refuses `-F`, `--field` and `--input` in both forms. It also refuses a later method flag or a method other than a leading GET. Claude and Codex keep their native review rules.
+Use `gh api <endpoint>` for a plain read. To pass a raw query field with `-f` or `--raw-field`, put `--method GET` or `-X GET` immediately after `gh api` and leave those two words unquoted. OpenCode refuses `-F`, `--field` and `--input` in both forms. The agy guard allows a typed field such as `-F per_page=5` when the whole command is one plain read of a `repos/` path, and refuses `--input`. Both also refuse a later method flag or a method other than a leading GET. Claude and Codex keep their native review rules.
