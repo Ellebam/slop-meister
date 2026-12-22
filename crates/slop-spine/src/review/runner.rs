@@ -90,7 +90,7 @@ pub(super) fn redact(text: &str) -> String {
     const NESTED: &str = r#"(?:[^\s"'`]*(?:LABEL|\w|"[\w -]+"|'[\w -]+'|`[\w -]+`|\\["'][\w -]+\\+["'])\s*[:=]\s*)*"#;
     // A digit, a sign or mixed letters make a word a value. "token budget" is normal text.
     const WORD: &str = r"(?-i:\S*(?:\d|[a-z][A-Z]|[A-Z]{2}[a-z]|\w[!?@#$%^&*+=~]\w|\w[@#$%^&*+=~]|[@#$%^*+~]\w)\S*)";
-    static RULES: LazyLock<[Regex; 14]> = LazyLock::new(|| {
+    static RULES: LazyLock<[Regex; 15]> = LazyLock::new(|| {
         [
             r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]",
             // The value of any other name or option starts here. Group 1 is its opening quote.
@@ -126,20 +126,27 @@ pub(super) fn redact(text: &str) -> String {
             r#"(?i)(\bbearer\s+|\\*["'](?:auth|pass|pwd|pin)\\*["']\s*:\s*|\b(?:_auth|[a-z]*sessionid)\s*=\s*)(?:QUOTED|[^\s;]+)"#,
             // The values are a quoted text, a login scheme, a YAML block, a typed literal or one word.
             concat!(
-                r"(?i)([\w-]*(?:LABEL|authorization|(?-i:_(?:KEY|PASS|PWD|PAT|AUTH)))\b",
+                r"(?i)([\w-]*(?:LABEL|authorization|passcode|pwd|[_-]pass|(?-i:_(?:KEY|PAT|AUTH)))\b",
                 r#"[\\"'`*]*\s*(?:=>|!?[:=]+)[\s*]*|--[\w-]*(?:LABEL|user|auth|key)(?:=|\s+))"#,
                 r"NESTED(?:QUOTED|(?:basic|digest|negotiate|oauth|token|aws4\S*)\s[^\n]*|",
                 r#"[|>][+-]?[ \t]*(?:\n[ \t]+[^\n]*)+|[&\w][^\n"=]{0,40}=\s*QUOTED|\S+)"#
             ),
+            // The password after a short option, glued to -p or as the next word.
+            concat!(
+                r"(\b(?:(?:mysql|mariadb)[\w-]*GAP-p|sshpassGAP-p\s*|",
+                r"(?:redis-cli|docker\s+login)GAP-[ap]\s+))(?:QUOTED|[^\s=]\S*)"
+            ),
             r"(?i)\b(LABEL\s+(?:(?:is|was):?\s+)?)WORD",
             concat!(
                 r"(?:\bsk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]+|",
-                r"eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)+"
+                r"eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)+|",
+                r"\b(?:[rs]k_(?:live|test)_|whsec_|SG\.|pypi-AgE|hv[sbr]\.)[\w+/=.-]{8,}|\{S?SHA\d*\}[\w+/=]+"
             ),
         ]
         .map(|rule| {
             let rule = rule.replace("NESTED", NESTED).replace("LABEL", LABEL);
             let rule = rule.replace("QUOTED", QUOTED).replace("WORD", WORD);
+            let rule = rule.replace("GAP", r"\s(?:[^\n|;&]{0,100}\s)??");
             Regex::new(&rule).unwrap()
         })
     });
@@ -770,13 +777,44 @@ const FAKE: &[&str] = &[
     "{\\\"pwd\\\":\\\"QQ\\\"}",
     "{\"pin\": \"QQ\"}",
     "JSESSIONID=QQ; Path=/",
+    "The value sk_live_QQQQQQQQ is in the log",
+    "found `rk_test_QQQQQQQQ`",
+    "whsec_QQQQ/QQQQ+QQ==",
+    "Client::new(\"SG.QQQQ-QQQQ.QQQQ_QQQQ\")",
+    "pypi-AgEQQQQQQQQ",
+    "hvs.QQQQQQQQ and hvb.QQQQQQQQ",
+    "alice:{SHA}QQ/QQ=",
+    "alice:{SSHA512}QQ==",
+    "mysql -u root -pQQ shop",
+    "mysqldump -p'QQ QQ' shop",
+    "sshpass -pQQ ssh host",
+    "sshpass -p QQ ssh host",
+    "redis-cli -h cache -a QQ ping",
+    "docker login -u alice -p \"QQ QQ\" example.invalid",
+    "passcode: QQ",
+    "Server=db;Uid=alice;Pwd=QQ;",
+    "db_pass=QQ",
+    "smtp-pass: 'QQ QQ'",
 ];
+
+#[test]
+fn redact_keeps_normal_words_next_to_the_forms_of_a_secret() {
+    for text in [
+        "tests pass: 22, bypass = true, compass: north",
+        "mysql -p shop, mysql --port 3306 and ssh -p 2222 host",
+        "docker login -u alice && docker run -p 8080:80 image",
+        "mkdir -p build/out and cp -a one two",
+        "The pypi-publish job and the names sk_live_, whsec_ and hvs. stay",
+    ] {
+        assert_eq!(redact(text), text);
+    }
+}
 
 #[test]
 fn redact_masks_a_mixed_value_after_a_name_that_no_rule_knows() {
     // Do not add these names to a rule. They show that the value alone is enough.
-    let names = "PHPSESSID SESSION_ID sessionId connect.sid db_pass smtp_pass basic_auth proxy_auth \
-        SSHPASS REDISCLI_AUTH passcode pincode otp totp_seed mfa_code license licence_nr csrf xsrf jwt \
+    let names = "PHPSESSID SESSION_ID sessionId connect.sid dbpass mailpass basic_auth proxy_auth \
+        SSHPASS REDISCLI_AUTH doorcode pincode otp totp_seed mfa_code license licence_nr csrf xsrf jwt \
         creds pw pswd kennwort passwort salt hmac sas AccountKey SharedAccessKey refresh nonce \
         webhook dsn login unlock cert_pw join invite recovery";
     let forms = [
