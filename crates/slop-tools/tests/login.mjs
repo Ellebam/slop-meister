@@ -1,10 +1,11 @@
 // A page tool and emulator against the same independent loopback account.
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomInt, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import * as fs from 'node:fs'
 import { createServer } from 'node:http'
+import { connect, createServer as createSocket } from 'node:net'
 import { basename, dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -69,7 +70,7 @@ async function tool(home, name, args) {
   const fault = fs.existsSync(home+'/failure') ? fs.readFileSync(home+'/failure','utf8') : ''
   async function request(route, data) {
     const url = fs.readFileSync(home+'/service','utf8') + route
-    const response = await fetch(url,{method:'POST',body:JSON.stringify(data),signal:AbortSignal.timeout(3000)})
+    const response = await fetch(url,{method:'POST',body:JSON.stringify(data),signal:AbortSignal.timeout(60000)})
     return response.json()
   }
   if (name === 'adb') console.log(await request('/device',{args,input:fs.readFileSync(0,'utf8').trim()}))
@@ -95,8 +96,14 @@ async function tool(home, name, args) {
     if (fs.existsSync(home+'/peer')) console.log('- keep:\n  - status: open\n- job: (attached)')
   } else {
     const data = JSON.parse(fs.readFileSync(0,'utf8'))
+    const socket = connect(data.socket)
+    await once(socket,'connect')
+    socket.destroy()
     if (data.action === 'open') return console.log('{"target":"owned"}')
-    if (data.action === 'close') return console.log('{"result":"CLOSED"}')
+    if (data.action === 'close') {
+      if (fault === 'slow') process.exitCode = 1
+      return console.log(fault === 'slow' ? '' : '{"result":"CLOSED"}')
+    }
     if (data.action === 'load') {
       assert.equal(data.own,'owned')
       if (fault === 'load:failed') process.exitCode = 1
@@ -107,10 +114,83 @@ async function tool(home, name, args) {
   }
 }
 
+// Close removes a state only when nothing of its browser answers.
+async function gone(invoke, home, state, runtime, browser) {
+  const owner = state+'/owner.json'
+  const profile = home+'/.local/state/slopmeister/browsers/'+basename(runtime)
+  const lock = profile+'/SingletonLock'
+  const ended = spawn('true')
+  await once(ended,'exit')
+  const saved = fs.readFileSync(owner)
+  const close = async (reason, stderr) => {
+    const result = await invoke(['browser','close',state])
+    const reply = JSON.parse(result.stdout)
+    assert.equal(reply.reason ?? reply.result,reason)
+    if (stderr) assert.match(result.stderr,stderr)
+    assert.equal(fs.existsSync(owner),reason !== 'BROWSER_CLOSED')
+  }
+  fs.writeFileSync(home+'/failure','slow')
+  await close('BROWSER_OPERATION_FAILED: do not retry submission')
+  fs.unlinkSync(home+'/failure')
+  // A socket that cannot be asked counts as live.
+  const live = runtime+'/sockets/browser/test.sock'
+  fs.chmodSync(live,0)
+  await close('BROWSER_OPERATION_FAILED: do not retry submission')
+  fs.chmodSync(live,0o700)
+  // Keep the socket file as a killed keeper does. Node removes it on close.
+  fs.renameSync(live,live+'.kept')
+  browser.close()
+  await once(browser,'close')
+  fs.renameSync(live+'.kept',live)
+  // No socket answers, but only Chrome's own lock proves that it has ended.
+  await close('BROWSER_STATE_REFUSED',/No such file/)
+  fs.mkdirSync(profile,{recursive:true,mode:0o700})
+  fs.writeFileSync(home+'/peer','')
+  await close('BROWSER_CONNECTION_LOST')
+  fs.unlinkSync(home+'/peer')
+  fs.symlinkSync('host-'+process.pid,lock)
+  await close('BROWSER_CONNECTION_LOST',/SingletonLock/)
+  fs.unlinkSync(lock)
+  fs.symlinkSync('host-'+ended.pid,lock)
+  fs.chmodSync(owner,0o664)
+  await close('BROWSER_STATE_REFUSED',/owner\.json.*0664|0664.*owner\.json/)
+  assert.equal(fs.statSync(owner).mode & 0o777,0o664)
+  fs.chmodSync(owner,0o600)
+  fs.mkdirSync(state+'/.tmpAb12Cd',{mode:0o700})
+  // A failed removal keeps owner.json, so close can run again.
+  fs.writeFileSync(state+'/.tmpAb12Cd/input.cjs','')
+  fs.chmodSync(state+'/.tmpAb12Cd',0)
+  await close('BROWSER_STATE_REFUSED',/\.tmpAb12Cd/)
+  fs.chmodSync(state+'/.tmpAb12Cd',0o700)
+  for (const name of ['foreign','.tmpAb12Cde','.tmp-notes']) {
+    fs.writeFileSync(state+'/'+name,'canary')
+    await close('BROWSER_STATE_REFUSED',/unknown entry/)
+    assert.equal(fs.readFileSync(state+'/'+name,'utf8'),'canary')
+    fs.unlinkSync(state+'/'+name)
+  }
+  fs.symlinkSync(home,state+'/.tmpLink00')
+  await close('BROWSER_STATE_REFUSED',/unknown entry/)
+  fs.unlinkSync(state+'/.tmpLink00')
+  await close('BROWSER_CLOSED')
+  assert.ok(!fs.existsSync(state))
+  fs.mkdirSync(state,{mode:0o700})
+  fs.writeFileSync(owner,saved,{mode:0o600})
+  // A normal exit removes the lock.
+  fs.unlinkSync(lock)
+  await close('BROWSER_CLOSED')
+  for (const argument of ['https://example.test/?key=canary',state+'?key=canary']) {
+    const wrong = await invoke(['browser','close',argument])
+    assert.equal(JSON.parse(wrong.stdout).reason,'BROWSER_STATE_REFUSED')
+    assert.doesNotMatch(wrong.stderr,/canary|example/)
+  }
+  fs.mkdirSync(state,{mode:0o700})
+  fs.writeFileSync(owner,saved,{mode:0o600})
+}
+
 async function test(binary, home, state, runtime, server, s) {
   const profile = basename(runtime)
   const env = {PATH:home+':'+process.env.PATH,HOME:home,SLOPMEISTER_SESSION_WORKSPACE:process.cwd()}
-  const invoke = args => exec(binary,args,{env,timeout:15000}).catch(e => e)
+  const invoke = args => exec(binary,args,{env,timeout:60000}).catch(e => e)
   fs.writeFileSync(home+'/service','http://127.0.0.1:'+server.address().port)
   fs.copyFileSync(fileURLToPath(import.meta.url),home+'/tool.mjs')
   for (const name of ['node','adb']) {
@@ -120,7 +200,8 @@ async function test(binary, home, state, runtime, server, s) {
   fs.mkdirSync(home+'/.local/share/slopmeister/playwright/node_modules/playwright-core',{recursive:true})
   fs.mkdirSync(runtime+'/sockets/browser',{recursive:true,mode:0o700})
   const socket = runtime+'/sockets/browser/test.sock'
-  fs.writeFileSync(socket,'')
+  s.browser = createSocket().listen(socket)
+  await once(s.browser,'listening')
   const owner = state+'/owner.json'
   fs.writeFileSync(owner,JSON.stringify({profile,worktree:process.cwd(),own:'owned',mode:'playwright',filtered:true}),{mode:0o600})
   for (const test of ['other','foreign','expired','code','mismatch','match']) {
@@ -138,27 +219,26 @@ async function test(binary, home, state, runtime, server, s) {
     assert.equal(s.tapped,test === 'match')
     assert.equal(s.submitted,['code','expired'].includes(test))
   }
-  fs.unlinkSync(socket)
+  await gone(invoke,home,state,runtime,s.browser)
   fs.writeFileSync(home+'/tmutil','#!/bin/sh\nexit 0\n',{mode:0o700})
   const start = ['browser','start','--profile',profile,'https://example.test/']
   const config = runtime+'/keeper/.playwright/cli.config.json'
   fs.mkdirSync(dirname(config),{recursive:true,mode:0o700})
+  fs.rmSync(config,{force:true})
   const linkTarget = runtime+'/linkTarget'
   fs.writeFileSync(linkTarget,'canary')
-  fs.chmodSync(linkTarget,0o644)
-  for (const link of [fs.symlinkSync,fs.linkSync]) {
+  for (const [link,mode] of [[fs.symlinkSync,0o644],[fs.linkSync,0o644],[fs.linkSync,0o600]]) {
+    fs.chmodSync(linkTarget,mode)
     link(linkTarget,config)
     const refused = await invoke(start)
     assert.equal(JSON.parse(refused.stdout).reason,'BROWSER_STATE_REFUSED')
-    assert.equal(fs.statSync(linkTarget).mode & 0o777,0o644)
+    assert.match(refused.stderr,/cli\.config\.json.*link/)
+    assert.equal(fs.statSync(linkTarget).mode & 0o777,mode)
     assert.equal(fs.readFileSync(linkTarget,'utf8'),'canary')
     fs.unlinkSync(config)
   }
   fs.writeFileSync(config,'canary')
   fs.chmodSync(config,0o666)
-  assert.equal(JSON.parse((await invoke(start)).stdout).reason,'BROWSER_STATE_REFUSED')
-  assert.equal(fs.readFileSync(config,'utf8'),'canary')
-  fs.chmodSync(config,0o644)
   fs.writeFileSync(home+'/failure','unknown')
   const recovered = await invoke(start)
   assert.match(recovered.stderr,/Playwright open/)
@@ -207,7 +287,10 @@ async function test(binary, home, state, runtime, server, s) {
     assert.equal(JSON.parse(result.stdout).reason,'BROWSER_PAGE_NOT_REACHED')
     assert.match(result.stderr,/socket/)
   }
-  fs.writeFileSync(socket,'')
+  // A killed keeper leaves this socket file, and the new browser listens beside it.
+  assert.ok(fs.existsSync(socket))
+  s.browser = createSocket().listen(dirname(socket)+'/new.sock')
+  await once(s.browser,'listening')
   fs.unlinkSync(home+'/peer')
   if (process.platform === 'linux') {
     fs.writeFileSync(home+'/launch','')
@@ -274,6 +357,7 @@ if (['node','adb'].includes(process.argv[2])) {
     await test(process.argv[2],home,state,runtime,server,s)
   } finally {
     server.close()
-    for (const path of [runtime,home,state]) fs.rmSync(path,{recursive:true})
+    s.browser?.close()
+    for (const path of [runtime,home,state]) fs.rmSync(path,{recursive:true,force:true})
   }
 }

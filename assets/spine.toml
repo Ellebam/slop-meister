@@ -79,7 +79,7 @@ effort = "high"
 [cheapest]
 claude = "claude-haiku-5-5"
 codex = "gpt-6-luna"
-agy = "gemini-3.5-flash-lite"
+agy = "gemini-4-hydrogen-low"
 
 [kinds]
 planning = "default"

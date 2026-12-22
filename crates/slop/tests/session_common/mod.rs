@@ -13,6 +13,9 @@ pub fn private_dir(dir: &Path) {
 }
 pub fn write_file(path: &Path, content: impl AsRef<[u8]>, mode: u32) {
     private_dir(path.parent().unwrap());
+    if mode & 0o111 != 0 {
+        return slop_testkit::api::write_program(path, content, mode);
+    }
     fs::write(path, content).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }

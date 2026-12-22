@@ -8,7 +8,7 @@ Measure the last complete week against the week before it, and recap what each p
 
 ## Rules
 
-- Read transcripts only through the census and the spine timing command. Never open a transcript yourself. Put no message text, prompt or excerpt in the report.
+- Read transcripts only through the census, spine timing and `task measure`. Never open a transcript yourself. Put no message text, prompt or excerpt in the report.
 - Use each plot's existing routes. Its vault context note `fields/<plot>/CONTEXT.md` names the repositories, the forge, the ticket board and the read route. Keep their approvals. Do not request new access. A source you could not read is `not read`, never zero.
 - Compute both weeks fresh at every run. A later run sees more of the previous week's 72 hour windows and bug tickets.
 - Coverage values, real prices and results after merge stay out of scope. Name them under Not measured.
@@ -92,7 +92,7 @@ Before you edit, run `slop cellar status --porcelain -- <path>`. Write `fields/<
 1. Recap, the plot sections from step 4 under the heading `## Recap`.
 2. Summary, three to five sentences on what changed and what did not.
 3. Operator load, one row per kind and week with prompts and triggered requests, per host and summed.
-4. Tokens, requests and tokens per plot and week, and per tier and week.
+4. Tokens and speed, requests and tokens per plot, tier and week, plus both hosts’ session measures from step 1.
 5. Deliveries, one row per plot and week with the figures from step 2 and acceptance wait per spine session from step 1, one row per tier and week with the follow-up fixes, and the [route](sessions.md#routes) list and rows next to the baseline week.
 6. Vault, one row per host, tool and week with the four counts of [Vault](sessions.md#vault).
 7. Repeated problems from step 4, only when the week has one.

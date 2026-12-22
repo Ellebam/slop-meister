@@ -68,3 +68,11 @@ tasks:
     desc: Show whether the local decision board runs and its address
     cmds:
       - slop board status
+
+  measure:
+    desc: Measure session speed and input tokens, task measure -- START END PEER PLOT[=OWNER/REPO] ...
+    silent: true
+    env:
+      MEASURE_ARGS: '{{join " " .CLI_ARGS_LIST}}'
+    cmds:
+      - node host/measure.mjs

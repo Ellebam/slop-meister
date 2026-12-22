@@ -87,6 +87,89 @@ echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"pass"}}]}}'"#
 }
 
 #[test]
+fn diff_asks_for_a_free_test_before_the_guide() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let reply = |scenarios: Value| {
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                r#"{CODEX}
+cat > "$HOME/input"
+path=$(sed -n 's/.* the guide at \([^ ]*\) .*/\1/p' "$HOME/input")
+cat "$path" > "$HOME/guide"
+echo "$PWD/$path" > "$HOME/path"
+ls -ld . "$path" | cut -c1-10 > "$HOME/mode"
+test ! -e "$HOME/stop" || exit 1
+echo '{}'"#,
+                json!({"passed":true,"scenarios":scenarios})
+            ),
+        );
+    };
+    let home = |name: &str| fs::read_to_string(w.home.join(name)).unwrap();
+    let guide = "## Plan\nShip one change\n### Scenario retry: Known limit\n";
+    fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
+
+    // The prompt of the worker names no free test. Without its result nothing passed.
+    reply(json!([{"id":"retry","status":"pass"}]));
+    assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+    let input = home("input");
+    let free = input.find("free_test").expect("no free test in the prompt");
+    assert!(free < input.find("Check change").unwrap());
+    assert!(!input.contains("Known limit"), "{input}");
+    assert_eq!(home("guide"), guide);
+    assert_eq!(home("mode"), "drwx------\n-rw-------\n");
+    assert!(!Path::new(home("path").trim()).exists());
+    fs::write(w.home.join("stop"), "").unwrap();
+    w.fails(DIFF, "cause=command_failed");
+    assert!(!Path::new(home("path").trim()).exists());
+    fs::remove_file(w.home.join("stop")).unwrap();
+    reply(json!([{"id":"free_test","status":"could_not_run"},{"id":"retry","status":"pass"}]));
+    assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+    reply(json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]));
+    assert_eq!(w.slop(DIFF)["tests"], "passed");
+
+    // Only the exact statement in the plan exempts a change.
+    reply(json!([{"id":"retry","status":"pass"}]));
+    for (line, tests) in [
+        ("Live check: none: no device here", "incomplete"),
+        ("Live check: none: no observable behavior", "passed"),
+        (
+            "Live check: none: no observable behavior\nLive check: run it",
+            "incomplete",
+        ),
+    ] {
+        fs::write(
+            w.repo.join("demo-NOTES.md"),
+            format!("# Demo\n## Plan\nShip one change\n{line}\n### Scenario retry: Known limit\n"),
+        )
+        .unwrap();
+        assert_eq!(w.slop(DIFF)["tests"], tests, "{line}");
+        assert_eq!(home("input").contains("free_test"), tests != "passed");
+    }
+    assert_eq!(home("guide"), home("work/demo-NOTES.md"));
+}
+
+#[test]
+fn diff_never_writes_the_guide_through_a_link() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let (other, template) = (w.home.join("other"), w.home.join("template"));
+    fs::write(&other, "keep").unwrap();
+    fs::create_dir(&template).unwrap();
+    std::os::unix::fs::symlink(&other, template.join("support-guide.md")).unwrap();
+    let config = w.home.join("gitconfig");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{text}\n[init]\ntemplateDir = {}\n", template.display()),
+    )
+    .unwrap();
+    w.fails(DIFF, "File exists");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "keep");
+}
+
+#[test]
 fn separate_reviews() {
     let w = World::new("[profile.default]\nsupport.tool='claude'\nend_reviewer.tool='agy'");
     for (tool, reply) in [
@@ -495,7 +578,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"{\"pas
         &w.home.join("bin/agy"),
         r#"cat >/dev/null
 echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
-printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finished checks.\n```JSON\n{\"passed\":true,\"score\":9,\"scenarios\":[{\"id\":\"retry\",\"status\":\"pass\"}]}\n```"}}'"#,
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"Finished checks.\n```JSON\n{\"passed\":true,\"score\":9,\"scenarios\":[{\"id\":\"free_test\",\"status\":\"pass\"},{\"id\":\"retry\",\"status\":\"pass\"}]}\n```"}}'"#,
     );
     let ok = w.slop(DIFF);
     assert_eq!(ok["reviewer_passed"], true);

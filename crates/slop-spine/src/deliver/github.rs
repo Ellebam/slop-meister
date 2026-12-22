@@ -30,8 +30,11 @@ impl Request {
             .captures(&saved.remote)
             .ok_or("PR needs a saved GitHub origin")?[1]
             .to_owned();
-        if branch != saved.branch || title.trim().is_empty() {
-            return Err("invalid PR title or push branch".into());
+        if branch != saved.push.as_ref().unwrap_or(&saved.branch) {
+            return Err("branch differs from the saved push branch".into());
+        }
+        if title.trim().is_empty() {
+            return Err("empty PR title".into());
         }
         let identity = ship::output(ship::child(s.repo(), "gh")?.args([
             "repo",

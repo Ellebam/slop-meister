@@ -115,11 +115,13 @@ fn reset_and_rollback_preserve_user_data() {
 fn unsafe_bot_parent_stops_before_writing() {
     let (_temp, home, dist) = workspace();
     symlink(&dist, home.join(".orca/bots/Dispatcher/skills")).unwrap();
+    let error = install(&home, &dist, false, None, None)
+        .unwrap_err()
+        .to_string();
     assert!(
-        install(&home, &dist, false, None, None)
-            .unwrap_err()
-            .to_string()
-            .contains("unsafe parent")
+        error.contains("unsafe parent directory")
+            && error.ends_with(".orca/bots/Dispatcher/skills"),
+        "{error}"
     );
     assert!(!home.join(".claude/CLAUDE.md").exists());
 }
@@ -312,19 +314,18 @@ fn empty_home_matches_shipped_jobs_and_settings() {
         assert_ne!(hook.metadata().unwrap().mode() & 0o100, 0);
     }
     let stub = home.join(".local/bin/slop");
-    atomic(
+    fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    slop_testkit::api::write_program(
         &stub,
-        br#"#!/bin/sh
+        r#"#!/bin/sh
 echo "$*" >>"$HOME/called"
 if [ "$1" = redispatch ]; then
   echo '{"action":"protected"}'
   exit 1
 fi
 "#,
-        None,
-    )
-    .unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let job = home.join(".orca/bots/lead");
     atomic(
         &job.join(".slopmeister-tmp/worker-watch/roster.json"),

@@ -276,10 +276,9 @@ fn registrations_block_when_the_guard_cannot_run() {
     failed();
     let binary = home.path().join(".local/bin/slop");
     fs::create_dir_all(binary.parent().unwrap()).unwrap();
-    fs::write(&binary, "#!/bin/sh\nprintf partial\nexit 1\n").unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(&binary, "#!/bin/sh\nprintf partial\nexit 1\n", 0o700);
     failed();
-    fs::write(
+    slop_testkit::api::write_program(
         &binary,
         r#"#!/bin/sh
 case "$*" in
@@ -288,8 +287,8 @@ case "$*" in
     *) exit 1 ;;
 esac
 "#,
-    )
-    .unwrap();
+        0o700,
+    );
     let codex = run(CODEX_GUARD);
     assert!(codex.status.success());
     assert!(codex.stdout.is_empty());

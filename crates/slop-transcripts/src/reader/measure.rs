@@ -1,7 +1,7 @@
 use super::{Report, Unavailable, records::MAX_IDENTITIES, regular};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub struct Attachment {
@@ -41,6 +41,7 @@ pub struct Details {
     last: Option<[u8; 32]>,
     positions: BTreeMap<[u8; 32], usize>,
     names: usize,
+    open: BTreeMap<String, (&'static str, Option<u64>)>,
     header: bool,
     pub(super) incomplete: bool,
 }
@@ -77,6 +78,50 @@ fn size(value: &Value) -> usize {
 }
 
 impl Details {
+    /// Kinds of the background items that this session has open, sorted and without repeats.
+    /// They only name a wait. A row that Claude did not write can add or hide a kind.
+    pub fn background(&self, now_ms: u64) -> Vec<&'static str> {
+        let open = self.open.values();
+        let kinds = open.filter(|(_, end)| end.is_none_or(|end| end > now_ms));
+        let kinds: BTreeSet<_> = kinds.map(|(kind, _)| *kind).collect();
+        kinds.into_iter().collect()
+    }
+
+    fn task(&mut self, row: &Value) {
+        if row["type"] == "queue-operation" && row["operation"] == "enqueue" {
+            let text = row["content"].as_str().unwrap_or("");
+            // A watch sends events without a status while it runs.
+            if text.contains("<task-notification>") && text.contains("<status>") {
+                for part in text.split("<task-id>").skip(1) {
+                    self.open.remove(part.split('<').next().unwrap_or(""));
+                }
+            }
+            return;
+        }
+        let r = &row["toolUseResult"];
+        let next = r["nextFireAt"].as_u64();
+        let (id, kind, end) = if r["isAsync"] == true {
+            (&r["agentId"], "helper agent", None)
+        } else if r["backgroundTaskId"].is_string() {
+            (&r["backgroundTaskId"], "command", None)
+        } else if r["taskId"].is_string() && r["timeoutMs"].is_u64() {
+            (&r["taskId"], "watch", None)
+        } else if next.is_some() {
+            (&r["id"], "timer", next.filter(|_| r["recurring"] != true))
+        } else {
+            // The result of a stopped task or a deleted timer holds only its number.
+            for id in [&r["task_id"], &r["id"]] {
+                self.open.remove(id.as_str().unwrap_or(""));
+            }
+            return;
+        };
+        if let Some(id) = label(id)
+            && self.open.len() < 4096
+        {
+            self.open.insert(id, (kind, end));
+        }
+    }
+
     fn attachment(&mut self, a: &Value) -> Result<(), Unavailable> {
         let kind = label(&a["type"]).ok_or(Unavailable)?;
         let bytes = ["content", "addedLines", "addedBlocks", "text"]
@@ -114,6 +159,7 @@ impl Details {
         compact: bool,
         sub: bool,
     ) -> Result<(), Unavailable> {
+        self.task(row);
         let msg = &row["message"];
         let payload = &row["payload"];
         let tag = row["type"].as_str().unwrap_or("");
@@ -259,8 +305,15 @@ impl Details {
     }
 }
 
+pub(super) type Each<'a> = &'a mut dyn FnMut(&Value, &Details);
+
 /// Process a bounded number of passes on one open file, retaining no message bodies.
 pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
+    measure_rows(store, &mut |_, _| ())
+}
+
+/// `measure`, and hand each row to the caller once after `Details` has read it.
+pub fn measure_rows(store: &Path, each: Each) -> Result<(Report, Details), Unavailable> {
     let file = regular(store).map_err(|_| Unavailable)?;
     let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
     let mut details = Details::default();
@@ -273,7 +326,7 @@ pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
             &cursor,
             &mut budget,
             None,
-            Some(&mut details),
+            Some((&mut details, &mut *each)),
         )?;
         let report = state.report(truncated || details.incomplete)?;
         if !truncated

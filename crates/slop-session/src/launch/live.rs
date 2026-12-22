@@ -81,7 +81,7 @@ fn probe(home: &Path, tool: &str, digest: &Digest, render: Renderer) -> Result<(
         "Mode: freeform\n\nOne-turn release check {}. No tools, edits or messages. Return only a short opening for this exercise. Make notes survive an app restart. Compare local storage and sync across devices and recommend a choice in Your call. Proof needs a phone only the owner can unlock. Use these headings in order, one sentence each: Goal, Plan, New, Your call, Risk, Proof, Details.",
         o.name
     );
-    let mut written = false;
+    let mut written = None;
     let result = session::run(
         &o,
         render,
@@ -91,7 +91,7 @@ fn probe(home: &Path, tool: &str, digest: &Digest, render: Renderer) -> Result<(
         &mut written,
         Some(digest),
     );
-    if written {
+    if written.is_some() {
         // Even a timeout can leave a terminal. Require the exact task, prompt
         // and terminal saved by this attempt before closing anything.
         let pending: Value = state::load(&workspace::location(&ws)?.join("pending.json"))

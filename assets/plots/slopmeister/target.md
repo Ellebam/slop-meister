@@ -1,1 +1,1 @@
-Read `fields/slopmeister/CONTEXT.md` for slopmeister.
+Read `fields/slopmeister/CONTEXT.md`.

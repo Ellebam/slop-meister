@@ -147,24 +147,24 @@ fn doctor_checks_the_effective_git_identity_without_disclosing_it() {
 fn doctor_reports_unsigned_claude_config_and_waits_for_glab() {
     let t = minimal();
     let clients = t.root.join("clients");
-    fs::write(
-        clients.join("claude"),
+    slop_testkit::api::write_program(
+        &clients.join("claude"),
         "#!/bin/sh\necho '{\"loggedIn\":false}'\nexit 1\n",
-    )
-    .unwrap();
-    fs::write(
-        clients.join("glab"),
+        0o700,
+    );
+    slop_testkit::api::write_program(
+        &clients.join("glab"),
         "#!/bin/sh\nsleep 6\necho 'Logged in to example.test' >&2\n",
-    )
-    .unwrap();
+        0o700,
+    );
     let report = t.ok(&["doctor"]);
     assert!(report.contains("login:glab: ok"), "{report}");
     assert!(report.contains("login:claude: problem, check login (checked ~/.claude)"));
-    fs::write(
-        clients.join("glab"),
+    slop_testkit::api::write_program(
+        &clients.join("glab"),
         "#!/bin/sh\n(touch started; sleep 16; touch late) & wait\n",
-    )
-    .unwrap();
+        0o700,
+    );
     let mut command = t.cmd(&t.slop);
     command
         .arg("doctor")
@@ -189,8 +189,7 @@ fn doctor_names_missing_gate_tools_and_detects_bsd_tar() {
         t.run(cmd, "", "")
     };
     let tar = tools.join("tar");
-    put(&tar, "#!/bin/sh\necho bsdtar\n");
-    mode(&tar, 0o700);
+    slop_testkit::api::write_program(&tar, "#!/bin/sh\necho bsdtar\n", 0o700);
     let report = check();
     for tool in ["GNU tar", "flock", "cargo", "rustc", "npm", "node"] {
         assert!(
@@ -198,12 +197,84 @@ fn doctor_names_missing_gate_tools_and_detects_bsd_tar() {
             "{report}"
         );
     }
-    put(&tar, "#!/bin/sh\necho 'tar (GNU tar) 1.35'\n");
-    mode(&tar, 0o700);
+    slop_testkit::api::write_program(&tar, "#!/bin/sh\necho 'tar (GNU tar) 1.35'\n", 0o700);
     symlink("/usr/bin/true", tools.join("flock")).unwrap();
     let report = check();
     assert!(
         report.contains("gate:GNU tar: ok") && report.contains("gate:flock: ok"),
         "{report}"
     );
+}
+
+#[test]
+fn doctor_checks_the_history_copy_that_the_job_writes() {
+    let t = minimal();
+    put(
+        t.home.join(".gitconfig"),
+        "[user]\n name = Tester\n email = test@example.test\n",
+    );
+    let configure = |extra: &str| {
+        let config = t.home.join(".config/slop/config.toml");
+        let paths = "[paths]\ncellar='~/vault'\ncellar_git='~/.vault-git/obsidian.git'\n";
+        put(&config, format!("{paths}{extra}"));
+        mode(config, 0o600);
+    };
+    let history = || {
+        let report = t.ok(&["doctor"]);
+        let rows = report.lines().filter(|row| row.contains("-history: "));
+        rows.collect::<Vec<_>>().join("\n")
+    };
+    let sweep = ["cellar", "sweep"];
+    let unset = "cellar-history: problem, no copy outside this disk, set paths.bundle";
+    configure("");
+    t.ok(&["cellar", "init"]);
+    t.ok(&sweep);
+    assert_eq!(history(), unset);
+
+    configure("bundle='~/synced/one.bundle'\n");
+    put(t.home.join("vault/new.md"), "newest");
+    t.ok(&sweep);
+    assert_eq!(history(), "cellar-history: ok");
+    let copy = t.home.join("synced/one.bundle");
+    let clone = t.root.join("clone");
+    let clone = clone.to_str().unwrap();
+    t.git(&["clone", "-q", copy.to_str().unwrap(), clone]);
+    assert_eq!(text(t.root.join("clone/new.md")), "newest");
+    let dir = t.home.join(".vault-git/obsidian.git");
+    assert_eq!(
+        t.git(&["-C", clone, "rev-parse", "HEAD"]),
+        t.git(&["--git-dir", dir.to_str().unwrap(), "rev-parse", "HEAD"])
+    );
+
+    // An unrelated history in the target must survive the job.
+    t.git(&["-C", clone, "switch", "-q", "--orphan", "other"]);
+    t.git(&["-C", clone, "commit", "-q", "--allow-empty", "-m", "Other"]);
+    fs::remove_file(&copy).unwrap();
+    t.git(&[
+        "-C",
+        clone,
+        "bundle",
+        "create",
+        "-q",
+        copy.to_str().unwrap(),
+        "other",
+    ]);
+    let foreign = fs::read(&copy).unwrap();
+    fs::File::open(&copy)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    t.check(&sweep, "older history kept");
+    assert_eq!(fs::read(&copy).unwrap(), foreign);
+    assert_eq!(
+        history(),
+        "cellar-history: problem, missing or stale cellar bundle"
+    );
+
+    // Only macOS places the copy in the synced folder by itself in Drive mode.
+    configure("documents='~/documents'\n[cellar]\nsync='drive'\nalias='sample'\n");
+    fs::create_dir(t.home.join("documents")).unwrap();
+    t.ok(&sweep);
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(history(), if mac { "cellar-history: ok" } else { unset });
 }

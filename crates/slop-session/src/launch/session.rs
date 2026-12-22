@@ -13,7 +13,7 @@ pub(crate) fn execute(
     render: Renderer,
     input: Option<&str>,
     remote_manager: Option<&str>,
-    written: &mut bool,
+    written: &mut Option<PathBuf>,
 ) -> Result<Value, String> {
     o.validate()?;
     prepare(o, render, input, remote_manager, None, written)
@@ -24,7 +24,7 @@ pub(crate) fn prepare(
     input: Option<&str>,
     remote_manager: Option<&str>,
     dispatcher: Option<(&str, bool)>,
-    written: &mut bool,
+    written: &mut Option<PathBuf>,
 ) -> Result<Value, String> {
     run(o, render, input, remote_manager, dispatcher, written, None)
 }
@@ -35,7 +35,7 @@ pub(super) fn run(
     input: Option<&str>,
     remote_manager: Option<&str>,
     dispatcher: Option<(&str, bool)>,
-    written: &mut bool,
+    written: &mut Option<PathBuf>,
     probe: Option<&slop_core::api::release::Digest>,
 ) -> Result<Value, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?);
@@ -334,7 +334,7 @@ pub(super) fn run(
         ready.check(|deadline| {
             let slot = if allocated {
                 let repo = repo.as_deref().ok_or("missing slot checkout")?;
-                let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"))
+                let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"), false)
                     .map_err(|e| format!(".slot.env {e}. Inspect slot status before recovery."))?;
                 // Only interrupted setup can still produce missing outputs on redispatch.
                 if !prepared && redispatch_slot && slot.pending(repo, &ws, o, &plot)?.is_some() {
@@ -359,7 +359,9 @@ pub(super) fn run(
             o.slot || !state["allocation"].is_null(),
             false,
         )?;
+    let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("preflight") {
+        o.refuse_text(input)?;
         let mut reply = json!({
             "preflight": true,
             "readiness_ms": readiness.ms(),
@@ -391,13 +393,14 @@ pub(super) fn run(
             o.plot, o.name
         ));
     }
-    let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("abandon") {
         return super::recovery::abandon(o, &ws, &home, issue);
     }
     if launching && !o.has("preflight") {
         clients::preflight_start(o, &ws, &home, &policy, &pin, reuse, probe.is_some())?;
     }
+    // Look as late as possible, so a slow producer has the time of all checks.
+    o.refuse_text(input)?;
     let claim = if let Some(id) = issue.filter(|_| !o.has("reload")) {
         Some(Claim::begin(
             repo.as_deref().ok_or("issue requires repository")?,
@@ -415,7 +418,7 @@ pub(super) fn run(
     let remote_mode = input.is_some() && probe.is_none();
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
-    *written = true;
+    *written = Some(ws.clone());
     let delivery = repository::Delivery {
         pin: &pin,
         dist: &dist,
@@ -435,7 +438,8 @@ pub(super) fn run(
                     .ok_or("missing release")?
                     .to_owned(),
             )?;
-            previous = Some(workspace::pinned(&old)?);
+            // Only the path matters here. The old program does not start again.
+            previous = Some(paths.release(&old));
         }
         super::recovery::stop(o, &ws, &home)?;
         if redispatch_slot {
@@ -714,7 +718,7 @@ pub(super) fn run(
         .unwrap_or_else(|| "terminal confirmed".into());
     if proof.is_some() {
         crate::api::proof::register(&ws, &mut result).map_err(|e| format!(
-            "Proof launched but registration failed ({e}). Check both live inboxes, then retry launch with --confirm."
+            "Proof session started, but its registration failed ({e}). Do not launch it again. Its slop spine receipt tester command registers it."
         ))?;
     }
     if let Some(session) = o.get("resume") {

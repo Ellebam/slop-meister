@@ -46,10 +46,7 @@ fn reuse_checks_client_options_against_the_restored_tool() {
 
 #[test]
 fn launch_preflight_and_installed_replay() {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
+    use std::process::Command;
     let temp = tempfile::tempdir_in("/tmp").unwrap();
     let home = temp.path().canonicalize().unwrap();
     let paths = Paths::new(&home).unwrap();
@@ -71,7 +68,8 @@ fn launch_preflight_and_installed_replay() {
     let ws = home.join(".slop/sessions/slopmeister-test");
     let test = std::env::current_exe().unwrap();
     let run = |mode: &str, orca: &str| {
-        let mut child = Command::new(&test)
+        let mut guest = Command::new(&test);
+        guest
             .env_clear()
             .env("HOME", &home)
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
@@ -81,19 +79,14 @@ fn launch_preflight_and_installed_replay() {
             )
             .env("PLOT_SESSION_ORCA", orca)
             .env("SESSION_CASE", mode)
-            .args(["--exact", "launch::tests::inside_guest", "--nocapture"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"Mode: freeform\n\nCheck it.\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
+            .args(["--exact", "launch::tests::inside_guest", "--nocapture"]);
+        // The other modes end without reading it.
+        let text = if matches!(mode, "orca-down" | "launch") {
+            "Mode: freeform\n\nCheck it.\n"
+        } else {
+            ""
+        };
+        let out = slop_testkit::api::run_with_input(&mut guest, text);
         assert!(
             out.status.success(),
             "{} {}",
@@ -123,7 +116,7 @@ fn launch_preflight_and_installed_replay() {
     assert!(!ws.exists());
     // A mock Orca that passes pre-write reachability and fails terminal create writes state and reports retry.
     let mock_orca = bin.join("mock-orca");
-    fs::write(
+    slop_testkit::api::write_program(
         &mock_orca,
         r#"#!/bin/sh
 case "$1 $2" in
@@ -134,9 +127,8 @@ case "$1 $2" in
   *) echo '{"ok":true,"result":{}}' ;;
 esac
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&mock_orca, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     symlink("/usr/bin/true", bin.join("lsof")).unwrap();
     run("launch", mock_orca.to_str().unwrap());
     let saved: Value = state::load(&ws.join(".slopmeister-config/state.json")).unwrap();
@@ -213,7 +205,7 @@ fn inside_guest() {
         },
         None,
         None,
-        &mut false,
+        &mut None,
     );
     if mode == "paused" {
         let error = result.unwrap_err();
@@ -254,6 +246,31 @@ fn expiry_is_exclusive_and_invalid_entries_block_other_tools() {
     ] {
         assert!(models::parse(&invalid, "codex", end).is_err(), "{invalid}");
     }
+}
+
+#[test]
+fn native_effort_accepts_every_level_the_launcher_starts() {
+    let effort = |tool: &str, native: &[&str]| {
+        Options {
+            repo: None,
+            plot: "slopmeister".into(),
+            name: "slopmeister-test".into(),
+            slot: false,
+            flags: [("tool".into(), vec![tool.into()])].into(),
+            native: native.iter().map(|s| (*s).into()).collect(),
+        }
+        .native_effort()
+        .map(|found| found.map(|(_, value)| value))
+    };
+    for level in ["low", "medium", "high", "xhigh", "max"] {
+        assert_eq!(
+            effort("claude", &["--effort", level]),
+            Ok(Some(level.into()))
+        );
+    }
+    assert!(effort("claude", &["--effort", "bogus"]).is_err());
+    assert!(effort("claude", &["--effort", "xhigh", "--effort", "xhigh"]).is_err());
+    assert!(effort("codex", &["-c", "model_reasoning_effort=\"max\""]).is_err());
 }
 
 #[test]

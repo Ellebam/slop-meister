@@ -125,8 +125,8 @@ pub(super) const ALLOW_SHIPPING: &str = concat!(
     "deliver. The helper refuses main and the default branch. On another forge its push-only ",
     "command pushes the branch recorded at launch and new pre-release tags at HEAD. After a ",
     "deliver refusal, fix the cause it names or report it, never push the branch directly ",
-    "with git push. Merge and harvest remain operator-controlled, and in some plots the ",
-    "operator's acceptance orders them."
+    "with git push. Merge and harvest need the operator's order, which in some plots the ",
+    "operator's acceptance or the project line for routine steps gives."
 );
 pub(super) const ORDERED_SHIPPING: &str = concat!(
     "Agent shipping permission for this session is allow, but commit permission is deny, so ",

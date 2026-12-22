@@ -10,6 +10,7 @@ fn legacy(home: &Path, workspace: &Path, id: &str, route: &str, terminal: &str, 
 }
 use super::*;
 use serde_json::json;
+use slop_testkit::api::write_program;
 use std::{fs, os::unix::fs::PermissionsExt};
 
 #[test]
@@ -32,7 +33,7 @@ fn legacy_launch_sends_only_a_notice_to_the_selected_manager() {
     )
     .unwrap();
     let stub = home.join("orca");
-    fs::write(
+    write_program(
         &stub,
         r#"#!/bin/sh
 set -eu
@@ -40,9 +41,8 @@ test -z "${ORCA_ENVIRONMENT-}${ORCA_PAIRING_CODE-}"
 printf '%s\n' "$@" > "$0.sent"
 cat >> "$0.sent"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let sent = home.join("orca.sent");
     let event =
         json!({"session_id":session,"tool_name":"Bash","tool_input":{"command":"private example"}});
@@ -104,8 +104,7 @@ fn fixture(home: &Path, route: &str, stub: &str) -> (PathBuf, PathBuf, Value) {
         "state":"confirmed","tool":"claude","manager_run":route,"terminal":"term_worker"});
     slop_core::state::save(&saved, &launch).unwrap();
     let orca = home.join("orca");
-    fs::write(&orca, format!("#!/bin/sh\nset -eu\n{stub}")).unwrap();
-    fs::set_permissions(&orca, fs::Permissions::from_mode(0o700)).unwrap();
+    write_program(&orca, format!("#!/bin/sh\nset -eu\n{stub}"), 0o700);
     (
         ws,
         orca,

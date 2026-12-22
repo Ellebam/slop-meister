@@ -1,5 +1,7 @@
 mod bot;
 mod inbox;
+mod manager;
+pub(crate) use manager::notify;
 pub(crate) mod push;
 use slop_core::Command;
 

@@ -1,5 +1,4 @@
 use super::*;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::{thread, time::Duration};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -7,8 +6,10 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const SESSION: &str = "00000000-0000-0000-0000-000000000001";
 const WATCH: &[&str] = &["watch", "--run", "bot:Demo"];
 
+// A red run names the wait that ended.
+#[track_caller]
 fn wait(mut predicate: impl FnMut() -> bool) {
-    for _ in 0..240 {
+    for _ in 0..1200 {
         if predicate() {
             return;
         }
@@ -57,6 +58,8 @@ impl<'a> Timer<'a> {
             );
         }
         release(home, &fs::read(binary).unwrap(), true);
+        // The real lsof reads every process of the host, which takes seconds on a busy one.
+        write_file(&home.join("fake-bin/lsof"), "#!/bin/sh\n", 0o700);
         // macOS checks new program files one at a time on first start. Start the copies in turn, so that no test waits behind several.
         static FIRST_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let turn = FIRST_START.lock().unwrap_or_else(|e| e.into_inner());
@@ -126,7 +129,7 @@ impl<'a> Timer<'a> {
 }
 
 #[test]
-fn installed_timer_board_and_harvest() {
+fn installed_timer_wakes_without_the_board_and_harvests() {
     let w = World::new();
     let mut timer = Timer::new(&w);
     let home = &w.home;
@@ -144,40 +147,19 @@ fn installed_timer_board_and_harvest() {
     let dir = home.join("state/slopmeister/board");
     private_dir(&dir);
     let listener = UnixListener::bind(dir.join("agent.sock")).unwrap();
-    let peer = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let mut line = String::new();
-        BufReader::new(&socket).read_line(&mut line).unwrap();
-        writeln!(
-            socket,
-            "{}",
-            json!({"number":20,"url":"https://example.invalid"})
-        )
-        .unwrap();
-        serde_json::from_str::<Value>(&line).unwrap()
-    });
+    listener.set_nonblocking(true).unwrap();
     assert_eq!(timer.arm(&ms(16)), json!({"watch":"armed","active":1}));
     let due = timer.due();
-    let posted = peer.join().unwrap();
-    assert_eq!(posted["run"], "bot:Demo");
-    let q = &posted["question"];
-    let title = q["title"].as_str().unwrap();
-    let ctx = q["context"].as_str().unwrap();
-    let opts = q["options"].as_array().unwrap();
-    assert!(title.contains("demo") && title.contains("mybox"), "{title}");
-    assert!(
-        ctx.contains("demo (codex) on mybox")
-            && ctx.contains("Task: demo")
-            && ctx.contains("no running local command")
-            && ctx.contains("UTC"),
-        "{ctx}"
+    // A worker that stands still past the second limit wakes its manager. The board stays empty.
+    assert_eq!(due["workers"][0]["review"], "still-stalled");
+    wait(|| {
+        load::<Value>(&timer.folder.join("stalls.json"))
+            .is_ok_and(|v| v["workers"][0]["stall"][3] == 2)
+    });
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
     );
-    assert!(opts.iter().all(|o| {
-        let s = o.as_str().unwrap();
-        s.contains("bot:Demo") || s.contains("Operator")
-    }));
-    assert_eq!(due["workers"][0]["review"], "escalate");
-    assert_eq!(due["workers"][0]["board"]["number"], 20);
     let calls = || fs::read(home.join("calls")).unwrap();
     let before = calls();
     assert_eq!(
@@ -267,6 +249,8 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     let bin = home.join("fake-bin");
     fs::create_dir_all(&bin).unwrap();
     let ps_state = home.join("ps-state");
+    let ps_args = home.join("ps-args");
+    write_file(&ps_args, "", 0o600);
     // Spawn a real idle process only so `signature_if_present` sees a live PID.
     let mut sleeper = Command::new("sleep").arg("60").spawn().unwrap();
     let pid = sleeper.id();
@@ -286,8 +270,9 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     write_file(
         &bin.join("ps"),
         format!(
-            "#!/bin/sh\nif [ \"$1\" = \"-axo\" ]; then cat \"{}\"; exit 0; fi\nexec \"{}\" \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = \"-axo\" ]; then cat \"{}\"; exit 0; fi\nif [ \"$1 $2\" = \"-ww -o\" ]; then cat \"{}\"; exit 0; fi\nexec \"{}\" \"$@\"\n",
             ps_state.display(),
+            ps_args.display(),
             real_ps.display()
         ),
         0o700,
@@ -310,7 +295,7 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     wait(|| stalls.exists());
     assert!(!timer.folder.join("due.json").exists());
 
-    // Long gate past 20 minutes still burning CPU stays quiet (no nudge, no escalation).
+    // Long gate past 20 minutes still burning CPU stays quiet (no wake).
     let before_long = fs::read(&stalls).unwrap();
     write_file(
         &ps_state,
@@ -326,6 +311,29 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     );
     timer.arm(&ms(17));
     wait(|| fs::read(&stalls).unwrap() != before_long);
+    assert!(!timer.folder.join("due.json").exists());
+
+    // The long command ends and the next check falls into the gap before the next command.
+    let agent = format!("  {pid} 1 Sl 01:00:00 00:01:00 agy\n");
+    let before_gap = fs::read(&stalls).unwrap();
+    write_file(&ps_state, &agent, 0o600);
+    timer.arm(&ms(18));
+    wait(|| fs::read(&stalls).unwrap() != before_gap);
+    assert!(!timer.folder.join("due.json").exists());
+
+    // A build watch of 25 minutes uses almost no CPU time and is not hung.
+    timer.stop();
+    fs::remove_file(&stalls).unwrap();
+    write_file(
+        &ps_state,
+        format!(
+            "{agent}  999001 {pid} S 25:00 00:00:00 /bin/bash\n  999002 999001 S 25:00 00:00:00 gh\n"
+        ),
+        0o600,
+    );
+    write_file(&ps_args, "  999002 gh pr checks 7 --watch\n", 0o600);
+    timer.arm(&ms(17));
+    wait(|| stalls.exists());
     assert!(!timer.folder.join("due.json").exists());
 
     // 2. Hung command at 25 minutes with 0ms total CPU wakes and reports command name and age.
@@ -346,10 +354,15 @@ fn running_local_command_prevents_stall_wake_until_limit() {
     fs::remove_file(&stalls).unwrap();
     timer.arm(&ms(17));
     let due = timer.due();
-    assert_eq!(due["workers"][0]["review"], "escalate");
+    assert_eq!(due["workers"][0]["review"], "still-stalled");
     assert_eq!(
         due["workers"][0]["runningCommand"],
         json!({"name":"sleep","ageMinutes":25,"ageSeconds":1500,"cpuMs":0})
+    );
+    let calls = fs::read_to_string(home.join("calls")).unwrap();
+    assert!(
+        calls.contains("demo: second and last wake, runs `sleep` for 25 minutes."),
+        "{calls}"
     );
     timer.stop();
     let _ = sleeper.kill();
@@ -357,10 +370,10 @@ fn running_local_command_prevents_stall_wake_until_limit() {
 }
 
 #[test]
-fn waiting_notes_and_manager_rearm_prevent_false_board_escalation() {
+fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
     let w = World::new();
     let mut timer = Timer::new(&w);
-    // 1. Working worker with recorded `Waiting on:` in notes neither nudges nor escalates.
+    // 1. Working worker with recorded `Waiting on:` in notes wakes nobody.
     fs::write(
         timer.work.join("demo-NOTES.md"),
         "Context recovery owner: host:local\n- Waiting on: rate-limit timer\n",
@@ -372,8 +385,37 @@ fn waiting_notes_and_manager_rearm_prevent_false_board_escalation() {
     assert!(!timer.folder.join("due.json").exists());
     timer.stop();
 
-    // 2. Done worker without `Waiting on:` wakes manager (`nudge`), never board directly;
-    //    manager re-arming with `0` clears the stall notice and `due.json` without escalating.
+    // A wait whose time has passed wakes the manager once with the line, also after a new arming.
+    let old_notes = |text: &str| {
+        let path = timer.work.join("demo-NOTES.md");
+        fs::write(&path, text).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3 * 60 * 60))
+            .unwrap();
+    };
+    old_notes("- Waiting on: build of the pull request\n");
+    timer.arm("0");
+    let item = timer.due()["workers"][0].clone();
+    assert_eq!(item["review"], "wait-over");
+    assert_eq!(item["waitingOn"], "build of the pull request");
+    let sent = || load::<Value>(&stalls).is_ok_and(|v| v["workers"][0]["wait"]["sent"] == true);
+    wait(sent);
+    // A manager arms again at each turn. That must not take back a wake that is still on its way.
+    timer.arm("0");
+    assert_eq!(timer.due()["workers"][0]["review"], "wait-over");
+    timer.stop();
+    let before = fs::read(&stalls).unwrap();
+    timer.arm("0");
+    wait(|| fs::read(&stalls).unwrap() != before);
+    assert!(sent());
+    assert!(!timer.folder.join("due.json").exists());
+    timer.stop();
+
+    // 2. Done worker without `Waiting on:` wakes the manager (`nudge`);
+    //    manager re-arming with `0` clears the stall notice and `due.json` .
     let notes = timer.work.join("demo-NOTES.md");
     fs::write(&notes, "Context recovery owner: host:local\n").unwrap();
     fs::File::options()
@@ -397,7 +439,6 @@ fn waiting_notes_and_manager_rearm_prevent_false_board_escalation() {
     assert_eq!(timer.arm(&ms(16)), json!({"watch":"armed","active":1}));
     let due = timer.due();
     assert_eq!(due["workers"][0]["review"], "nudge");
-    assert!(due["workers"][0].get("board").is_none());
 
     // Manager checks worker live and re-arms with `0`: clears `due.json` and resets stall notices to 0.
     assert_eq!(timer.arm("0"), json!({"watch":"armed","active":1}));

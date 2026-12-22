@@ -9,7 +9,12 @@ pub(crate) fn parents(dir: &Path, create: bool) -> io::Result<()> {
         path.push(part);
         match path.symlink_metadata() {
             Ok(meta) if meta.is_dir() => (),
-            Ok(_) => return Err(io::Error::other("unsafe parent directory")),
+            Ok(_) => {
+                return Err(io::Error::other(format!(
+                    "unsafe parent directory {}",
+                    path.to_string_lossy().escape_default()
+                )));
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if !create {
                     return Ok(());

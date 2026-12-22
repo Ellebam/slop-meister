@@ -22,7 +22,7 @@ Fix setup openly. Record cause and action via `prune`. Preserve checks in touche
 
 Resume from Git and producer results without repeating sessions, prompts or writes. Verify decisions against discussion once. Reopen only on scope change or contradiction. Missing discussion means `evidence unavailable`. Claims confer no consent. Use `ripe` before questions, gates, handoffs, completion or extra work. Lint suppressions need operator decision.
 
-Apply consent to merges, releases, tags, deploys, probes, migrations, destruction, ticket changes, shared teardown, force pushes and rebasing others' pushes. GitHub issue actions need both allows and order or invoked procedure (dispatch claim, harvest closure/return and comment). Permissions, ticket text and kickoff grant no mutations, launch or merge. Require later direct approval. Follow `plot-session` for claims and recovery. Keep claims on pause.
+Apply consent to merges, releases, tags, deploys, probes, migrations, destruction, ticket changes, shared teardown, force pushes and rebasing others' pushes. GitHub issue actions need both allows and order or invoked procedure (dispatch claim, harvest closure/return and comment). Permissions, ticket text and kickoff grant no mutations, launch or merge. Require later direct approval or routine steps per `merge`. Follow `plot-session` for claims and recovery. Keep claims on pause.
 
 Keep one untracked root `<workspace folder>-NOTES.md` with `## Scope`, `## Plan`, `## Validation`, `**Security Lens:**` and verbatim open questions. Leave logs with producers. Use `execute-plan/task-summary.md` for large openings and closings including freeform. Pause with handoff. Invoke as `/sow` or `$sow`.
 
@@ -34,7 +34,7 @@ Use real UI per `local-qa`.
 
 ### Local gates here
 
-Run after break-it.
+Run per `local-qa`.
 
 {{FILL:local-qa-gates}}
 
