@@ -50,6 +50,10 @@ fn diff_rejects_bad_evidence() {
             "reason",
         ),
         (json!({"findings":[{"reason":42}]}), "reason"),
+        (
+            json!({"scenarios":[{"id":"retry","status":["FAKE"]}]}),
+            "invalid scenario status, expected text (cause=invalid_evidence",
+        ),
     ] {
         reply["passed"] = true.into();
         script(
@@ -64,26 +68,67 @@ fn diff_rejects_bad_evidence() {
 fn diff_requires_named_scenarios() {
     let w = World::new("");
     w.slop(&["candidate", "freeze"]);
-    for guide in [
-        "No checks",
-        "### Scenario retry: One\n### Scenario  retry : Two",
+    let reply = |scenarios: Value| {
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                "{CODEX}\necho '{}'",
+                json!({"passed":true,"scenarios":scenarios})
+            ),
+        );
+    };
+    reply(json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]));
+    for (guide, why) in [
+        ("No checks", "scenario"),
+        (
+            "### Scenario retry: One\n### Scenario  retry : Two",
+            "scenario",
+        ),
+        (
+            "### Scenario retry: One\n### scenario offline: Two",
+            "guide line 2 ",
+        ),
     ] {
         fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
-        w.fails(DIFF, "scenario");
+        w.fails(DIFF, why);
     }
     fs::write(
         w.repo.join("demo-NOTES.md"),
         "### Scenario retry: One\n### Scenario offline: Two",
     )
     .unwrap();
-    script(
-        &w.home.join("bin/codex"),
-        &format!(
-            r#"{CODEX}
-echo '{{"passed":true,"scenarios":[{{"id":"retry","status":"pass"}}]}}'"#
-        ),
-    );
     assert_eq!(w.slop(DIFF)["tests"], "incomplete");
+    for (status, tests) in [("pass", "passed"), ("fail", "failed")] {
+        reply(
+            json!([{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"},{"id":"offline","status":status}]),
+        );
+        assert_eq!(w.slop(DIFF)["tests"], tests);
+    }
+}
+
+#[test]
+fn failure_log_masks_a_key_over_several_plain_lines() {
+    let w = World::new("[profile.default]\nsupport.tool='agy'");
+    let key = |kind: &str| format!("-----{kind} PRIVATE KEY-----");
+    fs::write(
+        w.home.join("lines"),
+        format!(
+            "{}\nFAKEone\n\n{{\"event\":\"tool\"}}\nFAKEtwo\n{}\npassword: |\n  FAKEthree\n{}\nbuild stopped\n",
+            key("BEGIN"),
+            key("END"),
+            r#"{"event":"error","error":"quota used"}"#
+        ),
+    )
+    .unwrap();
+    script(
+        &w.home.join("bin/agy"),
+        "cat >/dev/null\ncat \"$HOME/lines\"\nexit 1",
+    );
+    w.fails(PLAN, "cause=command_failed");
+    let log: Value = state::load(&w.dir.join("review-failure-plan.json")).unwrap();
+    let tail = log["stdout_tail"].as_str().unwrap();
+    assert!(!tail.contains("FAKE"), "{tail}");
+    assert!(tail.ends_with("quota used\nbuild stopped"), "{tail}");
 }
 
 #[test]
@@ -716,6 +761,26 @@ fn directory_session_runs_explain_plan_and_end_review() {
         plan_with_section["result"]["subject"],
         plan["result"]["subject"]
     );
+    // The heading counts on line 1 and with CRLF line ends, and gives the same plan.
+    for text in [
+        "## Plan\nDirectory plan body.\n",
+        "# Demo\r\n\r\n## Plan\r\nDirectory plan body.\r\n",
+    ] {
+        fs::write(&notes, text).unwrap();
+        let (code, same) = run(&[
+            "review",
+            "run",
+            "--mode",
+            "plan",
+            "--prompt-file",
+            prompt.to_str().unwrap(),
+        ]);
+        assert_eq!(code, Some(0), "{same}");
+        assert_eq!(
+            same["result"]["subject"], plan_with_section["result"]["subject"],
+            "{text:?}"
+        );
+    }
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o664)).unwrap();
     let (code, repaired) = run(&[
         "review",

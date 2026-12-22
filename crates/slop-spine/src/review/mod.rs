@@ -85,16 +85,18 @@ fn directory_digest(root: &Path) -> Result<String> {
     Ok(digest(buf))
 }
 fn plan_section(text: &str) -> Result<Option<String>> {
-    let mut parts = text.split("\n## Plan\n");
-    parts.next();
-    let Some(section) = parts.next() else {
+    const HEADING: &str = "## Plan";
+    let mut lines = text.lines();
+    if !lines.any(|line| line == HEADING) {
         return Ok(None);
-    };
-    let body = section.split("\n## ").next().unwrap_or("").trim();
-    if body.is_empty() || parts.next().is_some() {
+    }
+    let again = lines.clone().any(|line| line == HEADING);
+    let body: Vec<_> = lines.take_while(|line| !line.starts_with("## ")).collect();
+    let body = body.join("\n").trim().to_owned();
+    if body.is_empty() || again {
         return Err("empty or ambiguous plan".into());
     }
-    Ok(Some(body.into()))
+    Ok(Some(body))
 }
 fn plan(s: &Session) -> Result<String> {
     let text = read_text(&s.repo().join(format!("{}-NOTES.md", s.launch.task)))?;
@@ -295,13 +297,23 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             prompt = format!("{intro}\n{base_prompt}");
             if let Some(path) = arg(args, "guide") {
                 let guide = read_text(Path::new(path))?;
-                for line in guide.lines() {
-                    if let Some(heading) = line.trim().strip_prefix("### Scenario ") {
+                for (n, line) in guide.lines().enumerate() {
+                    const HEADING: &str = "### Scenario ";
+                    let line = line.trim();
+                    if let Some(heading) = line.strip_prefix(HEADING) {
                         let (id, _) = heading.split_once(':').ok_or("missing scenario title")?;
                         let id = id.split_whitespace().collect::<Vec<_>>().join(" ");
                         if id.is_empty() || !required.insert(id) {
                             return Err("empty or duplicate scenario ID in guide".into());
                         }
+                    } else if line
+                        .get(..HEADING.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(HEADING))
+                    {
+                        return Err(format!(
+                            "guide line {} needs the exact heading \"### Scenario <id>: <title>\"",
+                            n + 1
+                        ));
                     }
                 }
                 if required.len() == usize::from(visible) && s.settings.profile.stability != "low" {
