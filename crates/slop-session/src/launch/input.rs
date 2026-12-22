@@ -131,12 +131,10 @@ impl Options {
         } else {
             return Ok(());
         };
-        if ["reload", "confirm", "abandon"].iter().any(|k| self.has(k))
-            || !input.map_or_else(has_text, |text| !text.trim().is_empty())
-        {
-            return Ok(());
+        if input.map_or_else(has_text, |text| !text.trim().is_empty()) {
+            return Err(hint);
         }
-        Err(hint)
+        Ok(())
     }
 
     pub(crate) fn remote_input(&self) -> Result<String, String> {

@@ -254,8 +254,11 @@ pub(crate) fn retry_command(
         }
         RetryPhase::Redispatch => {
             parts.push("--redispatch".into());
-            parts.push("--tool".into());
-            parts.push(safe_arg(o.tool()));
+            // Without a tool the remote worker keeps its saved one, which this side does not know.
+            if host.is_none() || o.has("tool") {
+                parts.push("--tool".into());
+                parts.push(safe_arg(o.tool()));
+            }
         }
         RetryPhase::Inspect => unreachable!(),
     }
@@ -907,5 +910,11 @@ mod tests {
             "slop launch /tmp/repo slopmeister slopmeister-resume --redispatch --tool claude --resume 00000000-0000-4000-8000-000000000001"
         );
         assert!(!cmd.contains("<kickoff-file>"));
+
+        // The remote worker knows its saved tool, and a default from this side can be the wrong one.
+        let mut saved = opts;
+        saved.flags.remove("tool");
+        let cmd = retry_command(&saved, None, RetryPhase::Redispatch, Some("sample"), None);
+        assert!(!cmd.contains("--tool"), "{cmd}");
     }
 }

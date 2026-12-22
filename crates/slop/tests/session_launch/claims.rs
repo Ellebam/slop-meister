@@ -242,6 +242,21 @@ fn printed_retry_keeps_the_issue_when_no_issue_file_was_written() {
             "Orders from the caller."
         };
         assert!(text(t.state.join(format!("{name}.md"))).contains(wanted));
+
+        let recover = ["launch", path(&t.repo), "slopmeister", &name];
+        t.kickoff = "Orders that a check would drop.";
+        t.error(
+            &t.home,
+            &[&recover[..], &["--confirm", "--issue", "17"]].concat(),
+            "--issue-id 17",
+        );
+        // A worker that started had its issue saved, so a missing file is a lost one.
+        fs::remove_file(t.config(&t.ws).join("issue.json")).unwrap();
+        t.error(
+            &t.home,
+            &[&recover[..], &["--redispatch", "--issue-id", "18"]].concat(),
+            "missing or unreadable issue association",
+        );
     }
 }
 

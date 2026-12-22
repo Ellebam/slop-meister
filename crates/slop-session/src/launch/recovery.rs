@@ -242,8 +242,8 @@ pub(super) fn issue(o: &Options, ws: &Path, reuse: bool) -> Result<Option<u64>, 
     if !reuse {
         return Ok(id);
     }
-    let path = workspace::location(ws)?.join("issue.json");
-    match state::load::<Value>(&path) {
+    let dir = workspace::location(ws)?;
+    match state::load::<Value>(&dir.join("issue.json")) {
         Ok(r) => {
             let saved = r["issue"]
                 .as_u64()
@@ -259,9 +259,10 @@ pub(super) fn issue(o: &Options, ws: &Path, reuse: bool) -> Result<Option<u64>, 
             Ok(Some(saved))
         }
         // A launch that failed early saved no association, so its retry names the issue again.
+        // The association is saved before `pending.json`, so without it next to that file it was lost.
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
-                && (id.is_none() || o.has("redispatch")) =>
+                && (id.is_none() || o.has("redispatch") && !dir.join("pending.json").exists()) =>
         {
             Ok(id)
         }

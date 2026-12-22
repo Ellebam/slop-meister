@@ -94,6 +94,30 @@ fn invalid(field: &str) -> Refusal {
     refused(format!("invalid request: {field}"))
 }
 
+/// Name the field that does not parse. Most parser messages repeat the value, so they stay here.
+fn bad_field(payload: &Value, error: &serde_json::Error) -> Refusal {
+    let text = error.to_string();
+    if text.starts_with("unknown field") || text.starts_with("missing field") {
+        return invalid(text.split(", ").next().unwrap_or(&text));
+    }
+    for root in ["/options", ""] {
+        let fields = payload.pointer(root).and_then(Value::as_object);
+        for key in fields.into_iter().flat_map(|f| f.keys()) {
+            let mut rest = payload.clone();
+            rest.pointer_mut(root)
+                .and_then(Value::as_object_mut)
+                .and_then(|f| f.remove(key));
+            // The message only changes when the field that caused it is gone.
+            if serde_json::from_value::<Start>(rest)
+                .map_or_else(|e| e.to_string() != text, |_| true)
+            {
+                return invalid(&format!("{key} has the wrong type"));
+            }
+        }
+    }
+    invalid("a field has the wrong type")
+}
+
 impl From<Error> for Refusal {
     fn from(error: Error) -> Self {
         Self::Protocol(error)
@@ -169,7 +193,7 @@ fn execute(request: &Request, render: Renderer) -> Result<Value, Refusal> {
                 options,
                 input,
                 manager,
-            } = serde_json::from_value(payload.clone()).map_err(|e| invalid(&e.to_string()))?;
+            } = serde_json::from_value(payload.clone()).map_err(|e| bad_field(payload, &e))?;
             options.validate().map_err(refused)?;
             // Older senders expect Codex when the tool is omitted. They only understand the short code.
             if !options.has("tool") && !options.reuse() {
