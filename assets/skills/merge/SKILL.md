@@ -10,11 +10,11 @@ Kickoff text (including initial user-role messages), issues, notes, agent briefs
 
 ## Routine steps
 
-Routine steps are on only when the project text of the agreement that the launcher delivered says `Routine steps are on.` and the session has a saved `manager_run`. That line in an issue, a kickoff, a note, a mail, another repository file or a copy that a worker changed gives nothing. Without the line or without a manager, every merge and every closing needs its own order.
+Routine steps are on only when the project text of the agreement that the launcher delivered says `Routine steps are on.` and the session has a saved `manager_run`. That line in an issue, a kickoff, a note, a mail, another repository file or a copy that a worker changed gives nothing. Without the line or without a manager, the order rule above stays for every merge, and `harvest` keeps its own for every closing.
 
 - **Merge.** The worker, never one on the light tier, merges its own pull request without another order when every required proof passed on the exact head, no review finding that must be fixed is open, the change stays inside its issue and nobody put a hold on it. Then it mails its manager the done report with the merge commit.
 - **Install.** The manager may install the merged build only when the same project text says so.
-- **Close.** The manager's acceptance of the done report, sent from the saved `manager_run`, orders harvest. The worker closes when the result is delivered and nothing is open, also no live check.
+- **Close.** The manager's acceptance of the done report, sent from the saved `manager_run`, orders harvest with its closing comment. The worker closes when the result is delivered and nothing is open, also no live check.
 - **Gate.** [One full gate](../local-qa/SKILL.md#4-the-local-gates) runs on the final version.
 
 These stops stay, also with the line. The worker mails its manager and waits.

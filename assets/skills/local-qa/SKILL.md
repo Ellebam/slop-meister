@@ -49,7 +49,7 @@ Three arms.
 
 Read the repository's CI configuration and list the jobs and commands selected by the changed paths. Run every locally runnable job within the gate rule below, reusing matching evidence and leaving CI-only jobs named under Weak with their reason.
 
-With [routine steps](../merge/SKILL.md#routine-steps) on, run here only the quick static checks and the focused tests. The one full gate is then `slop spine gate` on the final version in `execute-plan`, and it replaces every local run of the same tests. Otherwise run each gate named in `Local gates here` once after the break-it pass. Run a gate again only when it failed or a later fix has unbounded impact. Other fixes run affected checks. When a check fails, read the leading `FAIL` summary (file, line, diff and regression marker) before opening raw logs. Apply `prune` and Test failures to failed checks, and tear down only what you started.
+With [routine steps](../merge/SKILL.md#routine-steps) on, run here only the quick static checks and the focused tests. The one full gate is then `slop spine gate` on the final version in `execute-plan`, and it replaces every local run of the same tests. Otherwise run each gate named in `Local gates here`, except `slop spine gate`, once after the break-it pass. Run a gate again only when it failed or a later fix has unbounded impact. Other fixes run affected checks. When a check fails, read the leading `FAIL` summary (file, line, diff and regression marker) before opening raw logs. Apply `prune` and Test failures to failed checks, and tear down only what you started.
 
 ### 5. Prove and record
 
