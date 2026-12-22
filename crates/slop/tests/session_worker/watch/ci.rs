@@ -36,6 +36,10 @@ fn repo(timer: &mut Timer, name: &str, shipping: &str, remote: &str) -> String {
     };
     git(&["init", "-b", "task-1"]);
     git(&["remote", "add", "origin", remote]);
+    if shipping == "deny" {
+        git(&["remote", "set-url", "origin", "../upstream.git"]);
+        git(&["remote", "set-url", "--push", "origin", remote]);
+    }
     fs::write(path.join("README.md"), "hi\n").unwrap();
     git(&["add", "README.md"]);
     git(&["commit", "-m", "init"]);

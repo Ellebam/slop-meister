@@ -51,6 +51,11 @@ fn recorded_ci_only_retries_the_failed_job_once() {
             "fixture",
         ]);
         git(&["remote", "add", "origin", remote]);
+        if provider == "glab" {
+            let upstream = "https://gitlab.example.invalid/upstream/project.git";
+            git(&["remote", "set-url", "origin", upstream]);
+            git(&["remote", "set-url", "--push", "origin", remote]);
+        }
         let sha = git(&["rev-parse", "HEAD"]);
         let dir = repo.join(".git/slopmeister-config");
         let receipt = r#"#!/bin/sh
