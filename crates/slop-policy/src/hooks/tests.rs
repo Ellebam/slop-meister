@@ -493,4 +493,25 @@ fn agy_guard_names_settings_it_cannot_use() {
         };
         assert!(reason().contains(expected), "{mode:o} {group}");
     }
+    if cfg!(target_os = "linux") {
+        // Mode 664 with an ACL can hide a named user who may write.
+        chown(&file, None, Some(gid)).unwrap();
+        let entries = [
+            (1, 6, !0),
+            (2, 6, 4242),
+            (4, 6, !0),
+            (16, 6, !0),
+            (32, 4, !0u32),
+        ];
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in entries {
+            acl.extend(u16::to_le_bytes(tag));
+            acl.extend(u16::to_le_bytes(perm));
+            acl.extend(id.to_le_bytes());
+        }
+        let flags = rustix::fs::XattrFlags::empty();
+        rustix::fs::setxattr(&file, "system.posix_acl_access", &acl, flags).unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o664);
+        assert!(reason().contains(writable));
+    }
 }

@@ -85,13 +85,14 @@ impl Paths {
     }
 }
 
-/// Forbids write by others, and by the group unless this login is alone in it.
+/// Forbids write by others, and by the group if this login shares it or an ACL can add users.
 pub const OWN_GROUP: u32 = 0o002;
 
 pub fn check_file(file: &File, path: &Path, mut forbidden: u32) -> io::Result<()> {
     let meta = file.metadata()?;
     let mode = meta.mode() & 0o7777;
-    if forbidden == OWN_GROUP && mode & 0o020 != 0 && !private_group(meta.gid()) {
+    let acl = || rustix::fs::fgetxattr(file, "system.posix_acl_access", &mut [0u8; 0]).is_ok();
+    if forbidden == OWN_GROUP && mode & 0o020 != 0 && (acl() || !private_group(meta.gid())) {
         forbidden = 0o022;
     }
     let fault = if !meta.is_file() {
