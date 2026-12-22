@@ -7,12 +7,12 @@ use std::{
     io::{Read, Write},
     os::{
         fd::OwnedFd,
-        unix::{net::UnixStream, process::CommandExt},
+        unix::{fs::MetadataExt, net::UnixStream, process::CommandExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::LazyLock,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 static SERVICE_TOKEN: LazyLock<regex::Regex> =
@@ -195,14 +195,21 @@ fn verify_with_op(op_bin: &Path, data: &Value, deadline: Instant) -> Result<Comm
     Ok(command)
 }
 
-pub(crate) fn execute(data: &Value, args: &[String], cancel: &dyn Fn() -> bool) -> Result<Value> {
-    execute_with_op(Path::new(OP), data, args, cancel)
+/// `files` is the private folder for the images of a feedback read.
+pub(crate) fn execute(
+    data: &Value,
+    args: &[String],
+    files: Option<&Path>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Value> {
+    execute_with_op(Path::new(OP), data, args, files, cancel)
 }
 
 fn execute_with_op(
     op_bin: &Path,
     data: &Value,
     args: &[String],
+    files: Option<&Path>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Value> {
     let action = field(data, "action")?;
@@ -246,7 +253,10 @@ fn execute_with_op(
     let exe = env::current_exe().map_err(|_| BAD)?;
     let (mut socket, input) =
         UnixStream::pair().map_err(|_| "ACTION_FAILED: provider socket unavailable")?;
-    let payload = serde_json::to_vec(&json!({"config":data,"args":args})).map_err(|_| BAD)?;
+    let payload = serde_json::to_vec(
+        &json!({"config":data,"args":args,"files":files,"ends_ms":ends_ms(deadline)}),
+    )
+    .map_err(|_| BAD)?;
     if payload.len() > tier::LIMIT as usize || cancel() {
         return Err("ACTION_FAILED: provider payload too large");
     }
@@ -374,8 +384,45 @@ fn execute_with_op(
     }
 }
 
-fn serve_read(caller: &str, data: &Value, args: &[String], cert: &[u8]) -> Result<(String, u8)> {
-    let asc = caller == "asc-read";
+fn unix_ms() -> u64 {
+    SystemTime::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |time| time.as_millis() as u64)
+}
+
+// 1Password can start the provider late, so both sides need the same end and not the same length.
+fn ends_ms(deadline: Instant) -> u64 {
+    let left = deadline.saturating_duration_since(Instant::now());
+    unix_ms() + left.as_millis() as u64
+}
+
+fn time_left(ends_ms: u64) -> Duration {
+    Duration::from_millis(ends_ms.saturating_sub(unix_ms())).min(WINDOW)
+}
+
+struct Envelope {
+    caller: String,
+    data: Value,
+    args: Vec<String>,
+    files: Option<PathBuf>,
+    left: Duration,
+    cert: Vec<u8>,
+}
+
+fn private_folder(path: &Path) -> bool {
+    path.is_absolute()
+        && path.symlink_metadata().is_ok_and(|m| {
+            m.is_dir()
+                && m.uid() == rustix::process::getuid().as_raw()
+                && m.mode() & 0o7777 == 0o700
+        })
+}
+
+fn serve_read(input: &Envelope) -> Result<(String, u8)> {
+    let Envelope {
+        data, args, cert, ..
+    } = input;
+    let asc = input.caller == "asc-read";
     let token = if asc {
         read::token()?
     } else {
@@ -400,10 +447,19 @@ fn serve_read(caller: &str, data: &Value, args: &[String], cert: &[u8]) -> Resul
         },
         ca: data["server_ca"].as_str().map(Path::new),
         requests: 0,
-        deadline: Instant::now() + WINDOW,
+        deadline: Instant::now() + input.left,
     };
     read::path(data, args)?;
-    let result = read::fetch(data, args, |path| client.send("GET", path, None))?;
+    let feedback = asc && args[0] == "--feedback";
+    if input.files.is_some() != feedback || !input.files.iter().all(|p| private_folder(p)) {
+        return Err("CONFIG_INVALID: provider payload invalid");
+    }
+    let mut result = read::fetch(data, args, |path| client.send("GET", path, None))?;
+    if let Some(dir) = &input.files {
+        read::save_screenshots(&mut result["data"], dir, |url, limit| {
+            client.image(url, limit)
+        })?;
+    }
     let encoded = result.to_string();
     if encoded.len() >= transport::LIMIT {
         return Err("ACTION_OUTPUT_LIMIT");
@@ -414,7 +470,7 @@ fn serve_read(caller: &str, data: &Value, args: &[String], cert: &[u8]) -> Resul
     Ok((encoded, 0))
 }
 
-fn serve_envelope() -> Result<(String, Value, Vec<String>, Vec<u8>)> {
+fn serve_envelope() -> Result<Envelope> {
     if env::var_os(TOKEN).is_some() {
         return Err("CONFIG_INVALID: service token leaked into provider");
     }
@@ -442,6 +498,12 @@ fn serve_envelope() -> Result<(String, Value, Vec<String>, Vec<u8>)> {
     validate(&data, action)?;
     let args: Vec<String> = serde_json::from_value(payload["args"].clone())
         .map_err(|_| "CONFIG_INVALID: provider payload invalid")?;
+    let files: Option<PathBuf> = serde_json::from_value(payload["files"].clone())
+        .map_err(|_| "CONFIG_INVALID: provider payload invalid")?;
+    let left = payload["ends_ms"]
+        .as_u64()
+        .map(time_left)
+        .ok_or("CONFIG_INVALID: provider payload invalid")?;
     let mut cert = vec![];
     stream
         .take(tier::LIMIT + 1)
@@ -452,11 +514,18 @@ fn serve_envelope() -> Result<(String, Value, Vec<String>, Vec<u8>)> {
     {
         return Err("CONFIG_INVALID: client certificate mismatch");
     }
-    Ok((caller, data, args, cert))
+    Ok(Envelope {
+        caller,
+        data,
+        args,
+        files,
+        left,
+        cert,
+    })
 }
 
 pub(crate) fn serve() -> Result<u8> {
-    let (caller, data, args, cert) = match serve_envelope() {
+    let input = match serve_envelope() {
         Ok(env) => env,
         Err(error) => {
             if let Some(code) = allowed_read_error(error) {
@@ -465,8 +534,8 @@ pub(crate) fn serve() -> Result<u8> {
             return Ok(1);
         }
     };
-    if !caller.ends_with("-write") {
-        return match serve_read(&caller, &data, &args, &cert) {
+    if !input.caller.ends_with("-write") {
+        return match serve_read(&input) {
             Ok((encoded, code)) => {
                 println!("{encoded}");
                 Ok(code)
@@ -479,6 +548,13 @@ pub(crate) fn serve() -> Result<u8> {
             }
         };
     }
+    let Envelope {
+        caller,
+        data,
+        args,
+        cert,
+        ..
+    } = input;
     let token = env::var("JIRA_PAT").map_err(|_| "CONFIG_INVALID: missing resolved credential")?;
     let pass = env::var("JIRA_CERT_PASSWORD").ok();
     let mut client = transport::Client {
@@ -631,7 +707,7 @@ esac
         ),
     ] {
         write_stub(branch);
-        let err = execute_with_op(&op_bin, &data, &args, &|| false).unwrap_err();
+        let err = execute_with_op(&op_bin, &data, &args, None, &|| false).unwrap_err();
         assert_eq!(err, expected);
         assert!(!err.contains("ops_secret_leak"));
     }
@@ -640,7 +716,7 @@ esac
     write_stub(
         r#"cat >/dev/null; echo '{"result":"JIRA_CONTEXT_PASS","operation":"issue","data":{"key":"DEMO-1","fields":{}}}'"#,
     );
-    let ok = execute_with_op(&op_bin, &data, &args, &|| false).unwrap();
+    let ok = execute_with_op(&op_bin, &data, &args, None, &|| false).unwrap();
     assert_eq!(ok["result"], "JIRA_CONTEXT_PASS");
 
     // Write actions still return ACTION_FAILED (not INVALID_RECEIPT) on envelope JSON errors.
@@ -651,9 +727,19 @@ esac
         r#"cat >/dev/null; echo '{"error":"ACTION_FAILED: supervisor peer socket check failed"}'; exit 1"#,
     );
     assert_eq!(
-        execute_with_op(&op_bin, &write_data, &write_args, &|| false).unwrap_err(),
+        execute_with_op(&op_bin, &write_data, &write_args, None, &|| false).unwrap_err(),
         "ACTION_FAILED"
     );
+}
+
+#[test]
+fn late_provider_ends_with_its_supervisor() {
+    let ends = ends_ms(Instant::now() + Duration::from_secs(100));
+    std::thread::sleep(Duration::from_millis(200));
+    let left = time_left(ends);
+    assert!(left <= Duration::from_millis(99_850) && left > Duration::from_secs(60));
+    assert_eq!(time_left(0), Duration::ZERO);
+    assert_eq!(time_left(u64::MAX), WINDOW);
 }
 
 #[test]
@@ -717,6 +803,6 @@ esac
         "backlog_jql": "project = DEMO ORDER BY key ASC",
     });
     let args = ["--issue", "DEMO-1"].map(String::from);
-    let ok = execute_with_op(&op_bin, &data, &args, &|| false).unwrap();
+    let ok = execute_with_op(&op_bin, &data, &args, None, &|| false).unwrap();
     assert_eq!(ok["result"], "JIRA_CONTEXT_PASS");
 }

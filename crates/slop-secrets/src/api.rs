@@ -19,7 +19,10 @@ pub fn run(action: &str, argv: &[OsString]) -> Result<u8, Unavailable> {
 
 fn action_run(action: &str, argv: &[OsString]) -> crate::tier::Result<u8> {
     use crate::action::{native, profile};
-    use std::{io::Write, os::unix::fs::PermissionsExt};
+    use std::{
+        io::Write,
+        os::unix::fs::{DirBuilderExt, PermissionsExt},
+    };
     if action == "--provider" {
         return if argv.is_empty() {
             profile::serve()
@@ -42,7 +45,6 @@ fn action_run(action: &str, argv: &[OsString]) -> crate::tier::Result<u8> {
                 .ok_or("ARGUMENTS_NOT_SUPPORTED")
         })
         .collect::<crate::tier::Result<Vec<_>>>()?;
-    let result = profile::execute(&data, &args, &|| false)?;
     let tmp = if cfg!(target_os = "macos") {
         "/private/tmp"
     } else {
@@ -52,6 +54,20 @@ fn action_run(action: &str, argv: &[OsString]) -> crate::tier::Result<u8> {
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(tmp)
         .map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+    // A failed read drops `dir`, and the images go with it.
+    let files = (action == "asc-read" && args.first().is_some_and(|a| a == "--feedback"))
+        .then(|| dir.path().join("screenshots"));
+    if let Some(files) = &files {
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(files)
+            .map_err(|_| "OUTPUT_FILE_UNSAFE")?;
+    }
+    let result = profile::execute(&data, &args, files.as_deref(), &|| false)?;
+    if let Some(files) = &files {
+        // Fails on a folder with images, which stays.
+        let _ = std::fs::remove_dir(files);
+    }
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).map_err(|_| "OUTPUT_FILE_UNSAFE")?;
     writeln!(file, "{result}").map_err(|_| "OUTPUT_FILE_UNSAFE")?;
     let receipt = serde_json::json!({"result":result["result"],"result_file":file.path()});

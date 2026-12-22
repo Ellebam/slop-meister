@@ -339,7 +339,7 @@ fn call(
     if host_for(data, pid, &post_id.workspace, &post_id.tool)? != expected_session {
         return Err(DENIED);
     }
-    profile::execute(data, &args, cancel)
+    profile::execute(data, &args, None, cancel)
 }
 
 pub(crate) fn serve(action: &str) -> Result<u8> {

@@ -20,6 +20,21 @@ function prepare() {
     '-out', 'client.p12', '-passout', 'pass:test-only')
 }
 
+// Image routes answer only a request without credentials.
+function image(req, res) {
+  if (req.headers.authorization || req.headers.cookie) return res.writeHead(403).end()
+  const png = Buffer.from('89504e470d0a1a0a00', 'hex')
+  if (req.url === '/image/moved') return res.writeHead(302, { location: '/image/ok' }).end()
+  if (req.url === '/image/declared') return res.writeHead(200, { 'content-length': 1 << 30 }).write(png)
+  if (req.url === '/image/slow') return
+  if (req.url === '/image/endless') {
+    const timer = setInterval(() => res.write(Buffer.alloc(65536)), 1)
+    return res.on('close', () => clearInterval(timer))
+  }
+  if (req.url === '/image/ok?signature=private') return res.end(png)
+  res.writeHead(404).end()
+}
+
 async function serve(mutual) {
   const server = createServer({
     cert: readFileSync('server.crt'), key: readFileSync('server.key'),
@@ -27,6 +42,7 @@ async function serve(mutual) {
     maxVersion: mutual && process.platform === 'darwin' ? 'TLSv1.2' : 'TLSv1.3',
   }, (req, res) => {
     const auth = req.headers.authorization
+    if (req.url.startsWith('/image/')) return image(req, res)
     if (auth !== 'Bearer inert-test') return res.writeHead(403).end()
     if (req.url === '/redirect') return res.writeHead(302, { location: '/rest/api/2/myself' }).end()
     const body = { name: 'test-user', client: req.socket.authorized }

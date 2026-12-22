@@ -117,7 +117,7 @@ Search and listing forms accept `--start N` and `--limit N`, defaulting to zero 
 
 Current page reads, including the page selected by latest-edited discovery, include storage body, version, space and ancestors where exposed, all visible comment/reply pages and all attachment metadata pages. Anonymous author metadata is preserved as supplied. Missing metadata is explicit. Comments request all depths and exposed locations, including inline/resolved comments where supported by the deployed API. The request explicitly expands `extensions.inlineProperties` and `extensions.resolution` to preserve anchor and resolution context. Comment coverage lists per-comment `metadata_not_returned` if those requested properties are omitted. Collection completeness describes pagination, not proof that omitted metadata is absent upstream. Macros and included pages remain unexpanded source references. Retrieve relevant pages separately. Binary attachments and historical page bodies are not returned. Latest-edited still reads historical version metadata only to identify the user's latest edit.
 
-Run `--permissions` through the read entries. Read `service-actions/instructions.md` before first use.
+Run `--permissions` through the read entries.
 
 ## Write actions
 

@@ -92,7 +92,7 @@ fn add(
              --permissions PAGE_ID",
         ),
         ("action", "asc-read") => Some(
-            "Supported options:\n  \
+            "Supported options (see docs/service-actions-asc.md), N from 1 to 50:\n  \
              --builds [--limit N]\n  \
              --feedback [--limit N]\n  \
              --releases [--limit N]",
