@@ -18,7 +18,7 @@ use std::{
 
 static OWNER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^(host:[a-z0-9][a-z0-9-]{0,63}|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|run:run_[a-zA-Z0-9_-]{1,64})$",
+        r"^(host:[a-z0-9][a-z0-9-]{0,63}|bot:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|run:run_[a-zA-Z0-9_-]{1,128})$",
     )
     .unwrap()
 });

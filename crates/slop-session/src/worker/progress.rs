@@ -7,10 +7,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 const STALL: u64 = 15 * MINUTE;
 const COMMAND_LIMIT: u64 = 20 * MINUTE;
-// A build watch uses about 150 ms of CPU in 20 minutes, an idle dev server about 20 ms.
-const CPU_STEP: u64 = 50;
-// After the turn ended a small background server must not hide a stopped worker.
-const CPU_STEP_ENDED: u64 = 1000;
 const CI_STALL: u64 = 10 * MINUTE;
 const IDLE: u64 = 20 * MINUTE;
 const DAY: u64 = 1440 * MINUTE;
@@ -422,52 +418,72 @@ impl Progress {
             self.quiet = quiet;
             self.notices = 0;
             self.board = None;
+            self.cmd_pause = 0;
+            self.cmd_cpu = None;
         }
         if self.notices >= 2 {
             return (done && t >= self.last_notice.saturating_add(DAY)).then_some("daily");
         }
-        let step = if state == "working" {
-            CPU_STEP
-        } else {
-            CPU_STEP_ENDED
-        };
-        // Progress of a command is its start after a gap and every full step of CPU time.
-        let command = &r["runningCommand"];
-        let paused_until = if let Some(secs) = command["ageSeconds"].as_u64() {
-            let mut next = CmdCpu {
-                total: command["cpuMs"].as_u64().unwrap_or(0),
-                pids: BTreeMap::new(),
-            };
-            if let Some(map) = command["cpuPids"].as_object() {
-                for (k, val) in map.iter().take(64) {
-                    if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
-                        && pid > 0
-                    {
-                        next.pids.insert(pid, ms);
+        let cmd_active = match (
+            r["runningCommand"]["ageSeconds"].as_u64(),
+            r["runningCommand"]["cpuMs"].as_u64(),
+        ) {
+            (Some(secs), Some(cpu)) => {
+                let mut pids = BTreeMap::new();
+                if let Some(map) = r["runningCommand"]["cpuPids"].as_object() {
+                    for (k, val) in map.iter().take(64) {
+                        if let (Ok(pid), Some(ms)) = (k.parse::<u32>(), val.as_u64())
+                            && pid > 0
+                        {
+                            pids.insert(pid, ms);
+                        }
                     }
                 }
-            }
-            let grew = match &self.cmd_cpu {
-                None => {
-                    let first = self.cmd_pause == 0;
-                    let started = t.saturating_sub(secs.saturating_mul(1000));
-                    self.cmd_pause = self.cmd_pause.max(started);
-                    first && next.total >= step
+                let next = CmdCpu { total: cpu, pids };
+                match self.cmd_cpu.as_ref() {
+                    None => {
+                        if self.cmd_pause == 0 {
+                            self.cmd_pause =
+                                if cpu == 0 && secs.saturating_mul(1000) >= COMMAND_LIMIT {
+                                    t.saturating_sub(COMMAND_LIMIT)
+                                } else {
+                                    t
+                                };
+                        }
+                    }
+                    Some(prev) => {
+                        let grew = if !next.pids.is_empty() && !prev.pids.is_empty() {
+                            next.pids.iter().any(|(pid, &c)| match prev.pids.get(pid) {
+                                Some(&old) => c > old,
+                                None => c > 0,
+                            })
+                        } else {
+                            next.total > prev.total
+                        };
+                        if grew {
+                            self.cmd_pause = t;
+                        }
+                    }
                 }
-                Some(prev) if !next.pids.is_empty() && !prev.pids.is_empty() => next
-                    .pids
-                    .iter()
-                    .any(|(pid, ms)| ms / step > prev.pids.get(pid).unwrap_or(&0) / step),
-                Some(prev) => next.total / step > prev.total / step,
-            };
-            if grew {
-                self.cmd_pause = t;
+                self.cmd_cpu = Some(next);
+                t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
             }
-            self.cmd_cpu = Some(next);
-            self.cmd_pause.saturating_add(COMMAND_LIMIT)
-        } else {
-            self.cmd_cpu = None;
-            self.cmd_pause.saturating_add(STALL)
+            (Some(secs), None) => {
+                // Mixed-version remote host without cpuMs: keep bounded wall-clock fallback.
+                if secs.saturating_mul(1000) < COMMAND_LIMIT {
+                    if self.cmd_pause == 0 {
+                        self.cmd_pause = t;
+                    }
+                    t < self.cmd_pause.saturating_add(COMMAND_LIMIT)
+                } else {
+                    false
+                }
+            }
+            (None, _) => {
+                self.cmd_pause = 0;
+                self.cmd_cpu = None;
+                false
+            }
         };
         let start = if self.latest == 0 {
             w.since
@@ -490,7 +506,7 @@ impl Progress {
                 "nudge",
             )
         };
-        if deadline.max(paused_until) > t {
+        if deadline > t || cmd_active {
             return None;
         }
         Some(action)

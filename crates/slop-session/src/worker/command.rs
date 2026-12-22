@@ -88,19 +88,6 @@ pub(super) fn parse_cputime_ms(raw: &str) -> Option<u64> {
         .checked_add(frac_ms)
 }
 
-// `ps` on Linux prints whole seconds, too coarse for a command that waits on the network.
-// A different parent means the PID was reused since `ps` ran.
-pub(super) fn parse_stat_cpu_ms(stat: &str, ppid: u32) -> Option<u64> {
-    const TICK_MS: u64 = 10; // Linux reports these fields in fixed 1/100 s units.
-    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-    if fields.get(1)?.parse() != Ok(ppid) {
-        return None;
-    }
-    digits(fields.get(11)?)?
-        .checked_add(digits(fields.get(12)?)?)?
-        .checked_mul(TICK_MS)
-}
-
 pub(super) fn sanitize_comm(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches(['(', ')']).trim_end_matches('/');
     let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
@@ -177,16 +164,7 @@ pub(super) fn load_table() -> Result<BTreeMap<u32, Proc>, String> {
         return Err(format!("ps failed ({})", out.code));
     }
     let text = String::from_utf8(out.stdout).map_err(|_| "invalid process list".to_owned())?;
-    let mut table = parse_table(&text);
-    if cfg!(target_os = "linux") {
-        for (pid, proc) in &mut table {
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
-            if let Some(ms) = stat.ok().and_then(|s| parse_stat_cpu_ms(&s, proc.ppid)) {
-                proc.cpu_ms = ms;
-            }
-        }
-    }
-    Ok(table)
+    Ok(parse_table(&text))
 }
 
 fn is_shell(name: &str) -> bool {

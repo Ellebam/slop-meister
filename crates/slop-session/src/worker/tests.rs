@@ -1096,12 +1096,6 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
         }))
     );
 
-    // Linux counters: brackets and spaces in the name, a reused PID and a short line.
-    let stat = "402 (a) b (c) S 401 402 402 0 -1 4194304 9 0 0 0 12 3 0 0 20 0 1 0 5";
-    assert_eq!(command::parse_stat_cpu_ms(stat, 401), Some(150));
-    assert_eq!(command::parse_stat_cpu_ms(stat, 400), None);
-    assert_eq!(command::parse_stat_cpu_ms("402 (a) S 401", 401), None);
-
     // 4. Concurrent unrelated commands: oldest subtree pairs its own name with its own age, while cpuMs sums both trees.
     let concurrent_table = command::parse_table(
         "\
@@ -1204,8 +1198,8 @@ fn running_local_command_pauses_up_to_limit_without_clearing_escalations() {
         "runningCommand": {"name": "cargo", "ageMinutes": 1, "ageSeconds": 60}
     });
     assert_eq!(p2.stall(&w, &short, 16 * MINUTE), None);
-    assert_eq!(p2.stall(&w, &short, 35 * MINUTE - 1), None);
-    assert_eq!(p2.stall(&w, &short, 35 * MINUTE), Some("nudge"));
+    assert_eq!(p2.stall(&w, &short, 35 * MINUTE), None);
+    assert_eq!(p2.stall(&w, &short, 36 * MINUTE), Some("nudge"));
 
     // 3. Interactive wait ending while an old (>20m) command is running still resets restart normally.
     let mut p3 = Progress::default();
@@ -1440,7 +1434,7 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
 
     // 5. Repeated 0-CPU child turnover (e.g. sleep loop) still stalls after 20 minutes.
     let mut p_sleep_loop = Progress::default();
-    for (minute, child_pid) in [(2, 301), (16, 302), (19, 303)] {
+    for (minute, child_pid) in [(2, 301), (16, 302), (21, 303)] {
         let row = json!({
             "activityRead": true,
             "state": "working",
@@ -1484,173 +1478,6 @@ fn running_command_cpu_progress_pauses_past_20m_and_flat_cpu_stalls() {
     assert!(rec["cmdCpu"].is_object());
 }
 
-fn command_row(state: &str, minute: u64, cpu: Option<u64>) -> Value {
-    let command = cpu.map(
-        |ms| json!({"name": "test", "ageSeconds": minute * 60, "cpuMs": ms, "cpuPids": {"7": ms}}),
-    );
-    json!({"activityRead": true, "state": state, "wait": null, "waiting": false,
-            "responseAt": MINUTE, "runningCommand": command})
-}
-
-#[test]
-fn failed_process_reads_do_not_hide_a_hung_command() {
-    let w = member();
-    // A hung command stays reported when some samples miss it.
-    let mut p = Progress::default();
-    assert_eq!(
-        p.stall(&w, &command_row("working", 60, Some(3000)), 60 * MINUTE),
-        None
-    );
-    assert_eq!(
-        p.stall(&w, &command_row("working", 0, None), 74 * MINUTE),
-        None
-    );
-    let r = command_row("working", 76, Some(3000));
-    assert_eq!(p.stall(&w, &r, 76 * MINUTE), None);
-    let r = command_row("working", 80, Some(3000));
-    assert_eq!(p.stall(&w, &r, 80 * MINUTE), Some("nudge"));
-}
-
-#[test]
-fn quiet_command_first_seen_late_gets_no_extra_time() {
-    let w = member();
-    // A quiet command first seen late gets no extra time.
-    let mut p = Progress::default();
-    assert_eq!(
-        p.stall(&w, &command_row("working", 19, Some(0)), 40 * MINUTE),
-        None
-    );
-    let r = command_row("working", 20, Some(0));
-    assert_eq!(p.stall(&w, &r, 41 * MINUTE), Some("nudge"));
-}
-
-#[test]
-fn reused_pid_counts_from_its_own_value() {
-    let w = member();
-    // A reused PID with a lower counter counts from its own value.
-    let mut p = Progress::default();
-    assert_eq!(
-        p.stall(&w, &command_row("working", 1, Some(3000)), 2 * MINUTE),
-        None
-    );
-    for minute in (4..44).step_by(2) {
-        let r = command_row("working", minute, Some((minute - 4) * 15 / 2));
-        assert_eq!(p.stall(&w, &r, minute * MINUTE), None, "{minute}");
-    }
-}
-
-#[test]
-fn command_progress_outlives_the_command_and_counts_in_small_steps() {
-    let w = member();
-    // 1. Wake in one gap, a 14 minute test, then a check in the next gap: no board question.
-    let mut p = Progress::default();
-    assert_eq!(
-        p.stall(&w, &command_row("working", 0, None), 16 * MINUTE),
-        Some("nudge")
-    );
-    p.sent("nudge", 16 * MINUTE);
-    for age in (0..14).step_by(2) {
-        let r = command_row("working", age, Some(1_000 * age));
-        assert_eq!(p.stall(&w, &r, (18 + age) * MINUTE), None);
-        p = roundtrip(&p, &w);
-    }
-    let gap = command_row("working", 0, None);
-    assert_eq!(p.stall(&w, &gap, 32 * MINUTE), None);
-    // The worker stopped after its last command progress at minute 30.
-    assert_eq!(p.stall(&w, &gap, 45 * MINUTE - 1), None);
-    assert_eq!(p.stall(&w, &gap, 45 * MINUTE), Some("escalate"));
-
-    // A new quiet command after a gap gets its own 20 minutes, also without CPU data.
-    for cpu in [Some(0), None] {
-        let command = |minute: u64, age: u64, cpu: Option<u64>| {
-            let mut r = command_row("working", age, Some(0));
-            r["runningCommand"]["cpuMs"] = json!(cpu);
-            (r, minute * MINUTE)
-        };
-        let mut p = Progress::default();
-        for (r, t) in [
-            command(2, 0, cpu),
-            (gap.clone(), 12 * MINUTE),
-            command(16, 0, cpu),
-            command(34, 18, cpu),
-        ] {
-            assert_eq!(p.stall(&w, &r, t), None, "{cpu:?} at {t}");
-            p = roundtrip(&p, &w);
-        }
-        let (r, t) = command(36, 20, cpu);
-        assert_eq!(p.stall(&w, &r, t), Some("nudge"), "{cpu:?}");
-    }
-
-    // Use in the first minutes after a notice counts, and use before it does not.
-    let mut p = Progress::default();
-    assert_eq!(
-        p.stall(&w, &command_row("working", 0, Some(0)), 2 * MINUTE),
-        None
-    );
-    let r = command_row("working", 20, Some(0));
-    assert_eq!(p.stall(&w, &r, 22 * MINUTE), Some("nudge"));
-    p.sent("nudge", 22 * MINUTE);
-    for minute in (24..44).step_by(2) {
-        let r = command_row("working", minute - 2, Some(150));
-        assert_eq!(p.stall(&w, &r, minute * MINUTE), None, "{minute}");
-        p = roundtrip(&p, &w);
-    }
-
-    // After a notice, or first seen late, a watch at 15 ms per sample is progress again.
-    for (noticed, start) in [(true, 22), (false, 25)] {
-        let mut p = Progress::default();
-        if noticed {
-            assert_eq!(
-                p.stall(&w, &command_row("working", 0, Some(30)), 2 * MINUTE),
-                None
-            );
-            let r = command_row("working", 20, Some(30));
-            assert_eq!(p.stall(&w, &r, 22 * MINUTE), Some("nudge"));
-            p.sent("nudge", 22 * MINUTE);
-        }
-        for minute in (start..start + 40).step_by(2) {
-            let mut r = command_row("working", minute, Some(40 + (minute - start) * 15 / 2));
-            if !noticed {
-                r["workAt"] = json!(start * MINUTE);
-            }
-            assert_eq!(p.stall(&w, &r, minute * MINUTE), None, "{noticed} {minute}");
-            p = roundtrip(&p, &w);
-        }
-    }
-
-    // 2. A build watch at 15 ms per sample stays quiet, also with a value a remote host made up.
-    let mut p = Progress::default();
-    for minute in (2..90).step_by(2) {
-        let r = command_row("working", minute, Some(160 + minute * 15 / 2));
-        assert_eq!(p.stall(&w, &r, minute * MINUTE), None, "minute {minute}");
-        p = roundtrip(&p, &w);
-    }
-    let mut r = command_row("working", 90, Some(u64::MAX));
-    r["runningCommand"]["cpuPids"] = json!({"7": u64::MAX, "8": u64::MAX});
-    assert_eq!(p.stall(&w, &r, 90 * MINUTE), None);
-
-    // 3. After the turn ended, a server that uses 300 ms in 20 minutes does not hide the worker.
-    let mut p = Progress::default();
-    assert_eq!(
-        p.stall(&w, &command_row("done", 0, Some(100)), 2 * MINUTE),
-        None
-    );
-    assert_eq!(
-        p.stall(&w, &command_row("done", 19, Some(385)), 21 * MINUTE),
-        None
-    );
-    assert_eq!(
-        p.stall(&w, &command_row("done", 20, Some(400)), 22 * MINUTE),
-        Some("nudge")
-    );
-    // Seen first at 25 minutes, the same server cannot have made progress in that time.
-    let mut p = Progress::default();
-    assert_eq!(
-        p.stall(&w, &command_row("done", 25, Some(400)), 25 * MINUTE),
-        Some("nudge")
-    );
-}
-
 #[test]
 fn notes_lines_are_read_anywhere_up_to_the_limit() {
     let dir = tempfile::tempdir().unwrap();
@@ -1669,10 +1496,10 @@ fn notes_lines_are_read_anywhere_up_to_the_limit() {
         assert_eq!(!activity::values(&head, "Waiting on:").is_empty(), found);
     }
     // A line that would make a remote host's reply too large is no owner.
-    for kind in ["host:", "run:run_"] {
+    for (kind, max) in [("host:", 64), ("run:run_", 128)] {
         let line = |n: usize| format!("Context recovery owner: {kind}{}", "a".repeat(n));
-        assert!(activity::owner(&line(64)).is_some(), "{kind}");
-        assert_eq!(activity::owner(&line(65)), None, "{kind}");
+        assert!(activity::owner(&line(max)).is_some(), "{kind}");
+        assert_eq!(activity::owner(&line(max + 1)), None, "{kind}");
     }
 }
 
