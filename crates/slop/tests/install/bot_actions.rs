@@ -1,10 +1,12 @@
 use super::*;
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
 use slop_testkit::api::write_program;
 use std::process::Command;
 
 const BOT: &str = ".orca/bots/sample";
 
+#[cfg(target_os = "linux")]
 fn program(home: &Path, name: &str, data: &[u8]) {
     write_program(&home.join(name), data, 0o700);
 }
