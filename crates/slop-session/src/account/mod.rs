@@ -292,7 +292,8 @@ fn notify(i: &Identity) -> Result<(), String> {
         i.task,
         i.session_id
     );
-    if mail::send_once(&args, &body)["sent"] != true {
+    // The hook ends after 60 seconds and must still stop its session.
+    if mail::send_once(&args, None, &body, std::time::Duration::from_secs(15))["sent"] != true {
         return Err("manager mail unconfirmed".into());
     }
     Ok(())

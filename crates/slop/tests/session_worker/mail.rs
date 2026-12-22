@@ -84,10 +84,10 @@ fn routes_retries_and_uncertain_sends() {
         None,
         "send --to run:run_other --subject uncertain --body ping",
         1,
-        2,
+        3,
     );
     assert_eq!(uncertain["sent"], "unknown");
-    assert_eq!(uncertain["send_request_id"], "req_maybe");
+    assert_eq!(uncertain["send_request_id"].as_str().unwrap().len(), 36);
     send(
         None,
         "send --to paired:term_demo --retry-request req_1 --subject test --body ping --wait-ms 0",
@@ -194,18 +194,108 @@ fn rejected_or_misdirected_manager_mail_never_succeeds_or_resends() {
         None,
         "send --subject rejected --body ping --wait-ms 0",
         1,
-        1,
+        2,
     );
     assert_eq!(refused["sent"], false);
-    let dropped = send(None, "send --subject dropped --body ping --wait-ms 0", 1, 1);
+    let dropped = send(None, "send --subject dropped --body ping --wait-ms 0", 1, 2);
     assert_eq!(dropped["sent"], "unknown");
-    assert_eq!(dropped["send_request_id"], "req_drop");
+    assert_eq!(dropped["send_request_id"].as_str().unwrap().len(), 36);
     let wrong = send(
         None,
         "send --subject wrong-target --body ping --wait-ms 0",
         1,
-        1,
+        2,
     );
     assert_eq!(wrong["sent"], "unknown");
-    assert_eq!(wrong["send_request_id"], "req_wrong");
+    assert_eq!(wrong["send_request_id"].as_str().unwrap().len(), 36);
+}
+
+fn settle(subject: &str, extra: &[&str], code: i32) -> (Value, Vec<String>, usize) {
+    let w = World::new();
+    let mut cmd = w.slop(&["mail", "send", "--workspace"]);
+    cmd.arg(&w.home)
+        .args(["--subject", subject, "--body", "ping", "--wait-ms", "0"])
+        .args(extra)
+        .env("ORCA_TERMINAL_HANDLE", "term_test");
+    let receipt = result(&mut cmd, code);
+    let read = |name: &str| fs::read_to_string(w.home.join(name)).unwrap_or_default();
+    let calls = read("calls").lines().map(String::from).collect();
+    (receipt, calls, read("calls.mailbox").lines().count())
+}
+
+fn number(call: &str) -> &str {
+    let (_, rest) = call.split_once("--retry-request ").expect(call);
+    rest.split_whitespace().next().unwrap()
+}
+
+#[test]
+fn slow_reply_is_settled_as_sent_once() {
+    let (receipt, calls, mails) = settle("slow", &["--to", "paired:bot:Demo"], 0);
+    assert_eq!(receipt["sent"], true, "{receipt}");
+    assert_eq!(receipt["message_id"], "msg_demo");
+    assert_eq!(receipt["send_request_id"], number(&calls[0]));
+    assert_eq!(mails, 1);
+    let sends = |c: &&String| c.starts_with("orchestration send ");
+    assert_eq!(calls.iter().filter(sends).count(), 1, "{calls:?}");
+}
+
+#[test]
+fn lost_send_repeats_with_the_same_number() {
+    let (receipt, calls, mails) = settle("lost", &["--to", "run:run_other"], 0);
+    assert_eq!(receipt["sent"], true, "{receipt}");
+    assert_eq!((calls.len(), mails), (3, 1), "{calls:?}");
+    assert_eq!(calls[0], calls[2]);
+    assert!(calls[1].starts_with("orchestration request-show --request "));
+    assert!(calls[1].contains(number(&calls[0])));
+}
+
+#[test]
+fn open_result_names_one_command() {
+    let start = std::time::Instant::now();
+    let (receipt, calls, _) = settle("open", &["--to", "run:run_other"], 1);
+    assert!(start.elapsed().as_secs() < 45, "{:?}", start.elapsed());
+    assert_eq!(receipt["sent"], "unknown");
+    let command = format!(
+        "fixtures/session/orca orchestration request-show --request {} --json",
+        number(&calls[0])
+    );
+    let error = receipt["error"].as_str().unwrap();
+    assert!(error.contains(&command), "{error}");
+}
+
+#[test]
+fn answered_failures_report_what_orca_knows() {
+    for (subject, sent, calls) in [
+        ("refused", json!(false), 2),
+        ("orca-down", json!(false), 1),
+        ("timeout", json!(true), 2),
+    ] {
+        let out = settle(subject, &["--to", "run:run_other"], (sent != true) as i32);
+        assert_eq!(out.0["sent"], sent, "{subject} {}", out.0);
+        assert_eq!(out.1.len(), calls, "{subject} {:?}", out.1);
+    }
+}
+
+#[test]
+fn success_needs_a_message_number_of_this_mail() {
+    let to = ["--to", "run:run_other"];
+    let (receipt, calls, _) = settle("no-number", &to, 0);
+    assert_eq!(receipt["message_id"], "msg_demo", "{receipt}");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+
+    let (receipt, _, _) = settle("odd-number", &to, 1);
+    assert_eq!(receipt["sent"], "unknown");
+    assert!(!receipt.to_string().contains("private"), "{receipt}");
+
+    let (receipt, calls, _) = settle("taken-back", &to, 1);
+    assert_eq!(receipt["sent"], "unknown", "{receipt}");
+    assert_eq!(receipt["send_request_id"], number(&calls[0]));
+
+    let retry = [&to[..], &["--retry-request", "req_first"]].concat();
+    let (receipt, calls, _) = settle("replayed", &retry, 0);
+    assert_eq!(receipt["message_id"], "msg_demo", "{receipt}");
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    let (receipt, calls, _) = settle("other-mail", &retry, 1);
+    assert_eq!(receipt["sent"], false, "{receipt}");
+    assert_eq!(calls.len(), 3, "{calls:?}");
 }
