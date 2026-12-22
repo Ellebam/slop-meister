@@ -235,7 +235,9 @@ fn build(root: &Path, policy: impl Fn(Client, &str) -> io::Result<Vec<u8>>) -> i
         declarations.insert(name, spec);
     }
     let text = fs::read_to_string(plots.join("home/global.md"))?;
-    for &(tool, filename, label) in out.clients {
+    // agy reads the Codex plots and skills, but its global rules from its own file.
+    let global = if lean { CLIENTS } else { &CLIENTS[..3] };
+    for &(tool, filename, label) in global {
         out.add(
             &format!("{tool}/{filename}"),
             text.replace("{{TOOL}}", label),
