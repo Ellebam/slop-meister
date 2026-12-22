@@ -399,6 +399,9 @@ fn waiting_notes_and_manager_rearm_prevent_false_wakes() {
     assert_eq!(item["waitingOn"], "build of the pull request");
     let sent = || load::<Value>(&stalls).is_ok_and(|v| v["workers"][0]["wait"]["sent"] == true);
     wait(sent);
+    // A manager arms again at each turn. That must not take back a wake that is still on its way.
+    timer.arm("0");
+    assert_eq!(timer.due()["workers"][0]["review"], "wait-over");
     timer.stop();
     let before = fs::read(&stalls).unwrap();
     timer.arm("0");

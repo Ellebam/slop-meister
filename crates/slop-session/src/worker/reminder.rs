@@ -18,7 +18,7 @@ pub(super) fn stalled(due: &[Value]) -> String {
             .collect::<String>()
     };
     let mut out = String::new();
-    for v in due.iter().filter(|v| class(v) == 0) {
+    for v in due.iter().filter(|v| matches!(class(v), 0 | 3)) {
         let path = Path::new(v["workspace"].as_str().unwrap_or(""));
         let worker = plain(path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
         if v["review"] == "wait-over" {
@@ -161,8 +161,10 @@ fn clear_class(dir: &Path, cleared: &[super::progress::Member], target: u8) -> R
 fn class(v: &Value) -> u8 {
     match v["review"].as_str() {
         // Older releases also saved `escalate` and `daily`.
-        Some("nudge" | "still-stalled" | "wait-over" | "escalate" | "daily") => 0,
+        Some("nudge" | "still-stalled" | "escalate" | "daily") => 0,
         Some("ci-stalled") => 2,
+        // Its only wake must survive a new arming, which clears the stalls.
+        Some("wait-over") => 3,
         _ => 1,
     }
 }

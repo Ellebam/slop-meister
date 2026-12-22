@@ -2105,6 +2105,30 @@ fn a_lost_agent_gets_its_own_window_and_a_restart_ends_it() {
     assert_eq!(p.stall(&w, &gap, 30 * MINUTE), None);
     assert_eq!(p.stall(&w, &gap, 44 * MINUTE), None);
     assert_eq!(p.stall(&w, &gap, 45 * MINUTE), Some("nudge"));
+    // Its shipping permission starts no CI write.
+    let mut row = json!({"state":"working","ci":{"provider":"github","host":"github.com","project":"example/demo",
+        "branch":"task-1","head":"0123456789abcdef0123456789abcdef01234567","shipping":true}});
+    assert!(watch::ci_target(&w, &row).is_some());
+    row["state"] = ORPHAN.into();
+    assert!(watch::ci_target(&w, &row).is_none());
+    // What a leftover process writes or runs neither delays the wake nor repeats it.
+    let mut p = Progress::default();
+    assert_eq!(p.stall(&w, &gap, 14 * MINUTE), None);
+    for minute in 16..=60 {
+        let mut busy = gone.clone();
+        busy["workAt"] = (minute * MINUTE).into();
+        busy["notesAt"] = (minute * MINUTE).into();
+        busy["runningCommand"] = command_row("cargo", 1, minute * 1000)["runningCommand"].clone();
+        let action = match minute {
+            31 => Some("nudge"),
+            46 => Some("still-stalled"),
+            _ => None,
+        };
+        assert_eq!(p.stall(&w, &busy, minute * MINUTE), action, "{minute}");
+        if let Some(action) = action {
+            p.sent(action, minute * MINUTE);
+        }
+    }
     // A new session starts at its arming, also when old files are the only sign of work.
     let w = Member {
         since: 60 * MINUTE,

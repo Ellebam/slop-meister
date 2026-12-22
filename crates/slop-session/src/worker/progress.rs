@@ -487,7 +487,12 @@ impl Progress {
         if !eligible {
             return None;
         }
-        let command = &r["runningCommand"];
+        // Files and processes that outlive a lost agent are no sign of its work.
+        let command = if lost {
+            &Value::Null
+        } else {
+            &r["runningCommand"]
+        };
         let age = command["ageSeconds"].as_u64();
         let started = age.map_or(0, |s| t.saturating_sub(s.saturating_mul(1000)));
         let mut nudge = if w.nudged > self.resumed { w.nudged } else { 0 };
@@ -499,7 +504,9 @@ impl Progress {
             nudge = 0;
             pending_nudge = false;
         }
-        let quiet = if self.notices == 0 && !pending_nudge || done {
+        let quiet = if lost {
+            0
+        } else if self.notices == 0 && !pending_nudge || done {
             self.latest
         } else {
             self.work
@@ -575,7 +582,7 @@ impl Progress {
                 false
             }
         };
-        let start = if self.latest == 0 {
+        let start = if lost || self.latest == 0 {
             w.since
         } else {
             self.latest

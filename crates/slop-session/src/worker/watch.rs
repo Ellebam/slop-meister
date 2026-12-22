@@ -270,6 +270,14 @@ fn member_row<'a>(w: &Member, rows: &'a [Value]) -> Option<&'a Value> {
     })
 }
 
+// Without its agent, a worker's shipping permission starts no CI write.
+pub(super) fn ci_target(w: &Member, row: &Value) -> Option<ci::Target> {
+    if row["state"] == ORPHAN && !w.session.is_empty() {
+        return None;
+    }
+    ci::Target::from_value(&row["ci"])
+}
+
 pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
     let file = dir.join("stalls.json");
     let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
@@ -321,7 +329,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             .get(&w.host)
             .and_then(|rows| member_row(w, rows))
             .unwrap_or(&unknown);
-        let ci = ci::Target::from_value(&row["ci"])
+        let ci = ci_target(w, row)
             .filter(|_| row["activityRead"] == true)
             .and_then(|target| Some((ci::observe(&target, probe_deadline).ok()?, target)));
         samples.push((row, ci));
@@ -440,7 +448,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         let Ok((fresh, _)) = observe(&w.host, Some(&selected)) else {
             continue;
         };
-        let current = member_row(w, &fresh).and_then(|r| ci::Target::from_value(&r["ci"]));
+        let current = member_row(w, &fresh).and_then(|r| ci_target(w, r));
         if current.as_ref() != Some(target) || Instant::now() >= deadline {
             continue;
         }
