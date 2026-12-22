@@ -8,13 +8,15 @@ The first `start` of a profile opens that profile's Chrome as a page tool sessio
 
 A lock file serializes the start and close of one profile, so a close never ends Chrome under a new start. `start` releases it before its page loads, so a slow page holds no other session. `close` closes this state's tabs and detaches its session. When `list` then shows no other attached session, it also closes `keep`. A failed start checks for attached peers before closing Chrome. If cleanup cannot confirm closure of an owned tab, the command reports the retained state path.
 
+A socket file that refuses a connection comes from a killed session and is ignored. When no socket answers and the page tool lists no open session, the browser has ended, so `close` removes the state and reports success. A browser that is slow or still open keeps its state and the refusal. `close` also refuses a state folder with an entry that `slop` did not create.
+
 A tab is this session's own when its Chrome target is the one the open call returned to `start`, or when its opener is own. Each state's page tool holds only those tabs. Its `browser.initPage` setting runs `own-tabs.cjs`, which reports every other tab closed to this page tool only, so a peer's tab shifts no number and no command can reach it. `start` refuses unless exactly one tab is left, then saves `filtered` in the state. A state without it, such as one of an earlier release, can only be closed.
 
 The page helper connects to every tab of the profile but acts only on own ones. Openers come from Chrome's own target list, so a peer's tab that shows an alert blocks no other session. When an own tab cannot be identified, the helper stops, because a credential field there would stay unread. Popups have a number in `tab-list` and end with the session's own tab. Every reply loses the page tool's list of open tabs, because a page title can be a field fact.
 
 Background windows keep drawing while the profile is running.
 
-Under the profile lock, the launcher replaces an old `0644` keeper `cli.config.json` with a fresh owner-only config. It does this only for a regular file owned by the current user with one link inside the private keeper directory. Never change permissions on a shared profile to work around a refusal.
+Under the profile lock, the launcher replaces an old keeper `cli.config.json` of any mode with a fresh owner-only config. It does this only for a regular file owned by the current user with one link inside the private keeper directory, and names any other file it refuses. Never change permissions on a shared profile to work around a refusal.
 
 ## Trust boundary
 

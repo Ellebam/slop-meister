@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
 use std::sync::LazyLock;
@@ -167,14 +167,19 @@ impl Browser {
             .map_err(|_| BLOCKED)?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|s| s == "sock"))
+            // A killed keeper leaves its socket file. Any other error counts as live.
+            .filter(|p| {
+                let gone = [ErrorKind::ConnectionRefused, ErrorKind::NotFound];
+                !UnixStream::connect(p).is_err_and(|e| gone.contains(&e.kind()))
+            })
             .collect::<Vec<_>>();
         let [socket] = found.as_slice() else {
-            return Err("BROWSER_CONNECTION_LOST");
+            return Err(LOST);
         };
         payload["socket"] = json!(socket);
         payload["own"] = self.owner["own"].clone();
         payload["library"] = json!(playwright::library()?);
-        let work = tempfile::tempdir_in(&self.root).map_err(|_| STATE)?;
+        let work = tempfile::tempdir_in(&self.root).map_err(|e| refuse(&self.root, e))?;
         for (name, src) in [
             (
                 "input.cjs",
@@ -191,7 +196,7 @@ impl Browser {
                 .mode(0o600)
                 .open(work.path().join(name))
                 .and_then(|mut f| f.write_all(src.as_bytes()))
-                .map_err(|_| STATE)?;
+                .map_err(|e| refuse(work.path(), e))?;
         }
         let mut cmd = playwright::node(&self.root)?;
         cmd.arg(work.path().join("input.cjs"));
@@ -206,7 +211,7 @@ impl Browser {
 
 pub(crate) fn exchange(cmd: &mut Cmd, raw: &[u8], timeout: Duration) -> std::io::Result<Vec<u8>> {
     use rustix::process::{Pid, Signal, kill_process_group};
-    use std::{io::ErrorKind, os::fd::OwnedFd, os::unix::process::CommandExt, time::Instant};
+    use std::{os::fd::OwnedFd, os::unix::process::CommandExt, time::Instant};
     let (mut client, server) = UnixStream::pair()?;
     let (mut reader, writer) = UnixStream::pair()?;
     let deadline = Instant::now() + timeout;

@@ -113,27 +113,24 @@ impl Browser {
                 .and_then(|mut f| {
                     f.write_all(include_bytes!("../../../../assets/browser/own-tabs.cjs"))
                 })
-                .map_err(|_| STATE)?;
+                .map_err(|e| refuse(&script, e))?;
             config["browser"] = json!({"initPage":[script]});
             cmd.env("BROWSER_OWN_TAB", self.owner["own"].as_str().ok_or(STATE)?);
         }
         let path = work.join(".playwright/cli.config.json");
-        // Older keepers wrote this generated file as 0644. Replace it under
-        // the profile lock without reading its contents or chmod'ing a link.
-        if keeper
-            && let Ok(meta) = path.symlink_metadata()
-            && meta.is_file()
-            && meta.uid() == rustix::process::getuid().as_raw()
-            && meta.nlink() == 1
-            && meta.mode() & 0o7777 == 0o644
-            && meta.len() <= 1024 * 1024
-        {
-            let dir = tempfile::tempdir_in(&work).map_err(|_| STATE)?;
+        // An older release wrote this generated file under the host umask. Replace it
+        // under the profile lock without reading it. A rename never follows a link.
+        if keeper && let Ok(meta) = path.symlink_metadata() {
+            if !meta.is_file() || !own(&meta) || meta.nlink() != 1 {
+                let why = "expected a regular file of this user with one link";
+                return Err(refuse(&path, why));
+            }
+            let dir = tempfile::tempdir_in(&work).map_err(|e| refuse(&work, e))?;
             let fresh = dir.path().join("cli.config.json");
-            state::save(&fresh, &config).map_err(|_| STATE)?;
-            fs::rename(fresh, path).map_err(|_| STATE)?;
+            state::save(&fresh, &config).map_err(|e| refuse(&fresh, e))?;
+            fs::rename(fresh, &path).map_err(|e| refuse(&path, e))?;
         } else {
-            state::save(&path, &config).map_err(|_| STATE)?;
+            state::save(&path, &config).map_err(|e| refuse(&path, e))?;
         }
         cmd.arg(
             library()?
@@ -253,7 +250,7 @@ impl Browser {
             .filter(|s| !s.is_empty())
         else {
             let cause = match reply {
-                Err("BROWSER_CONNECTION_LOST") => "expected one Playwright browser socket",
+                Err(LOST) => "expected one Playwright browser socket",
                 Err(_) => "page helper could not connect or open a tab",
                 Ok(_) => "page helper returned no tab identifier",
             };
@@ -371,7 +368,18 @@ impl Browser {
     pub(super) fn detach(&self) -> Result<()> {
         let runtime = self.runtime()?;
         let _lock = Lock::acquire(&runtime.join("lock")).map_err(|_| PROFILE)?;
-        if self.request(json!({"action":"close"}))?["result"] != "CLOSED" {
+        let reply = self.request(json!({"action":"close"}));
+        if reply == Err(LOST) {
+            // No socket answers. The page tool lists only sessions that still accept one,
+            // so an open one here means that a browser of this profile still runs.
+            let listed = self.tool(true, &["list", "--all"], false)?;
+            return if listed.contains("status: open") {
+                Err(LOST)
+            } else {
+                Ok(())
+            };
+        }
+        if reply?["result"] != "CLOSED" {
             return Err(CLOSED);
         }
         if self
