@@ -254,7 +254,7 @@ fn notice(b: &Board) {
         1
     );
     let orca = root.join("bin/orca");
-    fs::write(
+    slop_testkit::api::write_program(
         &orca,
         r#"#!/bin/sh
 case "$2" in
@@ -266,9 +266,8 @@ send) echo "$@" > notice
 *) exit 1 ;;
 esac
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(orca, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     for accepted in [false, true] {
         if accepted {
             fs::write(root.join("allow"), "").unwrap();

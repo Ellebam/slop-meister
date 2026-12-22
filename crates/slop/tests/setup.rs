@@ -2,7 +2,7 @@
 mod binary;
 
 use slop_core::api::{paths::Paths, release::Digest};
-use slop_testkit::api::Sandbox;
+use slop_testkit::api::{Sandbox, write_program};
 use std::{fs, path::Path, process::Command};
 
 use std::{
@@ -52,6 +52,7 @@ impl Setup {
         let sandbox = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
         let root = sandbox.home().canonicalize().unwrap();
         let tools = root.join("clients");
+        fs::create_dir(&tools).unwrap();
         for (name, result) in [
             ("glab", "Logged in to example.test"),
             ("gh", "ok"),
@@ -62,8 +63,7 @@ impl Setup {
             ("tailscale", r#"{"BackendState":"Running"}"#),
         ] {
             let path = tools.join(name);
-            put(&path, format!("#!/bin/sh\necho '{result}'\n"));
-            mode(path, 0o700);
+            write_program(&path, format!("#!/bin/sh\necho '{result}'\n"), 0o700);
         }
         let home = root.join("home");
         fs::create_dir(&home).unwrap();

@@ -29,7 +29,7 @@ fn drive_adopts_only_proven_bytes() {
     #[cfg(target_os = "linux")]
     {
         let fake = b.path().join("rclone");
-        fs::write(
+        slop_testkit::api::write_program(
             &fake,
             r#"#!/bin/sh
 set -eu
@@ -45,9 +45,8 @@ esac
 echo 'cannot find prior Path1 or Path2 listings (private path)' >&2
 exit 7
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
         let sync = |home: &Home, args: &[&str], code| {
             let result = home
                 .call(args, code)

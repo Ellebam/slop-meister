@@ -12,7 +12,7 @@ fn verify_before_switching() {
     let gh = dir.path().join("gh");
     let calls = dir.path().join("gh-calls");
     let write_gh = |expected_ref: &str| {
-        fs::write(
+        slop_testkit::api::write_program(
             &gh,
             format!(
                 r#"#!/bin/sh
@@ -27,9 +27,8 @@ shift 2
 "#,
                 calls = calls.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
     };
     write_gh("refs/pull/42/merge");
     let target = if cfg!(target_os = "macos") {
