@@ -13,8 +13,9 @@ repo=Ellebam/slop-meister
 [[ $(uname -sm) == 'Darwin arm64' ]] || exit 1
 worker=
 if [[ ${SLOPMEISTER_SECRET_BROKER:-} == 1 && ${SLOPMEISTER_SESSION_WORKSPACE:-} == /* ]]; then
-    [[ $1 == --try && $2 =~ ^[0-9a-f]{40}$ &&
-        $(git ls-remote --exit-code "https://github.com/$repo.git" refs/heads/main) == "$2"$'\trefs/heads/main' ]] || {
+    # The tag form needs the owner's yes for the version. Its own checks below apply to every caller.
+    [[ $1 != --try || ($2 =~ ^[0-9a-f]{40}$ &&
+        $(git ls-remote --exit-code "https://github.com/$repo.git" refs/heads/main) == "$2"$'\trefs/heads/main') ]] || {
         echo 'Worker trial expected the full commit on GitHub main.' >&2
         exit 1
     }
