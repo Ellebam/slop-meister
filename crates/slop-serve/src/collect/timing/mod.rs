@@ -185,7 +185,9 @@ pub(crate) fn run(args: &clap::ArgMatches) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/slopmeister/private-patterns"));
     let rules = patterns(&path);
-    let deadline = Instant::now() + Duration::from_secs(4);
+    // The live call answers a person. The history reads every log since a time, and its callers stop it after 20 seconds.
+    let seconds = if args.get_flag("live") { 4 } else { 15 };
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     let (rows, limit) = match (args.get_flag("live"), args.get_one::<String>("since")) {
         (true, None) => {
             let inv = source::orca(&["terminal", "list"], Duration::from_secs(10))?;
@@ -214,9 +216,6 @@ pub(crate) fn run(args: &clap::ArgMatches) -> Result<()> {
         }
         _ => return Err("expected --live or --since".into()),
     };
-    if rows.len() > 200 {
-        return Err("rows".into());
-    }
     let mut output = Vec::new();
     for row in rows {
         serde_json::to_writer(&mut output, &row)?;
