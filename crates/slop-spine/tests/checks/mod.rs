@@ -308,7 +308,10 @@ cat "$HOME/reply""#
     assert_eq!(pass["tests"], "incomplete");
     for key in ["scenarios", "guide_findings", "findings", "reasons"] {
         assert_eq!(pass[key][8], "ninth");
-        assert_eq!(pass[key][9], "[REDACTED]");
+        assert_eq!(
+            pass[key][9],
+            format!("{}password=[REDACTED]", "fine ".repeat(150))
+        );
         assert_eq!(pass["omitted"][key], 1);
     }
     assert_eq!(pass["incomplete_evidence"], true);
