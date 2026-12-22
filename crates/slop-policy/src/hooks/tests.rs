@@ -298,6 +298,69 @@ esac
 }
 
 #[test]
+fn a_turn_end_line_reports_a_missing_program_once() {
+    use slop_testkit::api::write_program;
+    use std::{io::Write, process};
+
+    let home = tempfile::tempdir().unwrap();
+    let program = home.path().join("slop");
+    let run = |agy, event: &str, workspace: Option<&str>| {
+        let mut child = process::Command::new("/bin/sh")
+            .args(["-c", &super::turn_end(program.to_str().unwrap(), agy)])
+            .env_remove("SLOPMEISTER_SESSION_WORKSPACE")
+            .envs(workspace.map(|ws| ("SLOPMEISTER_SESSION_WORKSPACE", ws)))
+            .stdin(process::Stdio::piped())
+            .stdout(process::Stdio::piped())
+            .stderr(process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(event.as_bytes()).unwrap();
+        drop(input);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let failed = || {
+        for (agy, second, decision, quiet) in [
+            (false, "stop_hook_active", "block", ""),
+            (
+                true,
+                "continuationActive",
+                "continue",
+                "{\"decision\":\"\"}\n",
+            ),
+        ] {
+            let event = json!({second: false, "text": "it's \"quoted\" $HOME"}).to_string();
+            let reply: serde_json::Value =
+                serde_json::from_str(&run(agy, &event, Some("/work"))).unwrap();
+            assert_eq!(reply["decision"], decision);
+            let reason = reply["reason"].as_str().unwrap();
+            assert!(reason.contains("the slop program is missing or failed"));
+            assert_eq!(run(agy, &event, None), quiet);
+            for again in [
+                json!({second: true}).to_string(),
+                format!("{{\"{second}\": true}}"),
+            ] {
+                assert_eq!(run(agy, &again, Some("/work")), quiet);
+            }
+        }
+    };
+    failed();
+    write_program(&program, "#!/bin/sh\nprintf partial\nexit 1\n", 0o700);
+    failed();
+    write_program(
+        &program,
+        "#!/bin/sh\n[ \"$*\" = 'hook turn-end' ] && cat\n",
+        0o700,
+    );
+    for text in ["", "it's \"quoted\" $HOME \\n"] {
+        let shown = run(false, text, Some("/work"));
+        assert_eq!(shown.trim_end_matches('\n'), text);
+    }
+}
+
+#[test]
 fn signal_transitions_respect_the_directory_lock() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();

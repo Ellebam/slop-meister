@@ -8,9 +8,7 @@ pub(super) const TERMINAL_INPUT: &str = concat!(
     "global relay. The launcher prepares your local task inbox before the model starts. On an ",
     "inbox notice (headers only), run its JSON check to read and process message bodies. If ",
     "setup fails, report it and continue unrelated work. Never borrow a peer's identity. ",
-    "Before every worker turn ends, run `ripe` and the context check in ",
-    "`plot-session/recovery.md`. Automatic context redispatch is the default, without an ",
-    "operator order or Hypergrowth, only after its independent checks. Where the bots are set ",
+    "Automatic context redispatch is the default, without an operator order or Hypergrowth, only after its independent checks. Where the bots are set ",
     "up, keep `bot:Dispatcher` and your recovery owner in task notes, and if unmanaged, mail ",
     "operator blocks and done reports once to `bot:Dispatcher`."
 );
