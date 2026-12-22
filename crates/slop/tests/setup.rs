@@ -6,7 +6,7 @@ use slop_testkit::api::Sandbox;
 use std::{fs, path::Path, process::Command};
 
 use std::{
-    io::Write,
+    io::{Read, Write},
     os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
     process::Stdio,

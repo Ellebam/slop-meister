@@ -128,17 +128,14 @@ fn gate_prepares_slot_and_workspace_dependencies() {
     t.env.insert("TEST_TOOL", "codex".into());
     t.env
         .insert("SLOT_STATE_DIR", path(&t.home.join("slots")).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
+    let port = base + 1;
     let config = t.home.join(".config/slop");
     put(
         config.join("overlay/plots/slopmeister/plot.toml"),
         PLOT.replace(
             "none = true",
-            &format!("max = 1\n[slots.ports]\nSAMPLE_PORT = {}", port - 1),
+            &format!("max = 1\n[slots.ports]\nSAMPLE_PORT = {base}"),
         ),
     );
     let profile = config.join("spine.toml");
@@ -639,18 +636,12 @@ fn readiness_stops_before_worker_and_rechecks_owned_slot() {
     let ws = &t.ws;
     t.env
         .insert("SLOT_STATE_DIR", path(&home.join("slots")).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
+    let port = base + 1;
     let config = home.join(".config/slop/overlay/plots/slopmeister/plot.toml");
     let plot = PLOT.replace(
         "none = true",
-        &format!(
-            "max=1\nsetup=['prepare']\ncompose='db.yml'\n[slots.ports]\nDB_PORT={}",
-            port - 1
-        ),
+        &format!("max=1\nsetup=['prepare']\ncompose='db.yml'\n[slots.ports]\nDB_PORT={base}"),
     );
     let up = [
         "slot",
@@ -792,7 +783,7 @@ esac
     fail(&reuse, "db");
     health("healthy");
     fail(&reuse, "DB_PORT");
-    let _db = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let _db = std::net::TcpListener::bind(("127.0.0.1", port as u16)).unwrap();
     let ready = t.ok(&bot, &reuse);
     assert!(ready["readiness_ms"].is_number(), "{ready}");
     eprintln!(

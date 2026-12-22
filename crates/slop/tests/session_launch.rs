@@ -2,6 +2,7 @@ mod session_common;
 use serde_json::{Value, json};
 use session_common::*;
 use slop_core::api::hex::sha256;
+use slop_testkit::api::{run_with_input, text_for};
 use std::{
     collections::BTreeMap,
     fs,
@@ -9,6 +10,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
 };
 
 #[path = "session_launch/claims.rs"]
@@ -44,6 +46,24 @@ fn put(p: impl AsRef<Path>, s: impl AsRef<[u8]>) {
 }
 fn executable(p: impl AsRef<Path>, s: impl AsRef<[u8]>) {
     write_file(p.as_ref(), s, 0o700);
+}
+/// A base whose next two ports are free. Each call in this process gets its own pair.
+fn free_ports() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // Linux and macOS assign no port below 32768 by themselves, so a free pair stays free.
+    let free = |port: u32| {
+        ["0.0.0.0", "127.0.0.1", "::", "::1"].iter().all(|ip| {
+            !std::net::TcpListener::bind((*ip, port as u16))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+        })
+    };
+    (0..5000)
+        .map(|_| {
+            let n = std::process::id() * 16 + NEXT.fetch_add(1, Ordering::Relaxed);
+            20100 + n % 5000 * 2
+        })
+        .find(|base| free(base + 1) && free(base + 2))
+        .unwrap()
 }
 struct World {
     _sandbox: slop_testkit::api::Sandbox,
@@ -163,31 +183,13 @@ exit 0
         remote
     }
     fn reply(&self, cwd: &Path, args: &[&str]) -> Value {
-        let mut child = self
-            .cmd(cwd, SLOP)
-            .arg("--json")
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let sent = child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(self.kickoff.as_bytes());
-        let out = child.wait_with_output().unwrap();
+        let out = run_with_input(
+            self.cmd(cwd, SLOP).arg("--json").args(args),
+            text_for(args, self.kickoff),
+        );
         let v: Value =
             serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{args:?} {out:?}"));
         assert_eq!(v["ok"], out.status.success(), "{args:?} {v}");
-        if let Err(error) = sent {
-            // A refused command can exit before it reads the kickoff.
-            assert!(
-                v["ok"] == false && error.kind() == std::io::ErrorKind::BrokenPipe,
-                "{args:?} {error} {v}"
-            );
-        }
         v
     }
     fn ok(&self, cwd: &Path, args: &[&str]) -> Value {

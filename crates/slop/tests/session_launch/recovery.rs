@@ -2171,17 +2171,7 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
 
     let slots = t.home.join("slots");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
-    // Linux and macOS assign no port below 32768 by themselves, so a free pair stays free.
-    let free = |port: u32| {
-        ["0.0.0.0", "127.0.0.1", "::", "::1"].iter().all(|ip| {
-            !std::net::TcpListener::bind((*ip, port as u16))
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
-        })
-    };
-    let base = (0..5000)
-        .map(|n| 20100 + (std::process::id() + n) % 5000 * 2)
-        .find(|base| free(base + 1) && free(base + 2))
-        .unwrap();
+    let base = free_ports();
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
@@ -2256,20 +2246,13 @@ fn slot_down_releases_slot_when_final_index_retire_fails() {
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
     t.env.insert("TEST_TOOL", "codex".into());
     t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
-    let port = std::net::TcpListener::bind("0.0.0.0:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
         PLOT.replace(
             "none = true",
-            &format!(
-                "max = 1\n[slots.ports]\nAPP_PORT = {}",
-                port.saturating_sub(1).max(1024)
-            ),
+            &format!("max = 1\n[slots.ports]\nAPP_PORT = {base}"),
         ),
     );
     let comp = t.target("slot-comp");
