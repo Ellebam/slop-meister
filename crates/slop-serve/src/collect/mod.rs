@@ -19,7 +19,8 @@ use std::{
     env, fs,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
-    time::Duration,
+    thread::sleep,
+    time::{Duration, Instant, SystemTime},
 };
 
 pub const COMMANDS: &[Command] = &[
@@ -279,14 +280,19 @@ pub(crate) fn run(
     let mut previous: Value = state::load(&cursor_path).unwrap_or_default();
     let mut sender = send::Sender::new(&home)?;
     let mut source = source::Inventory::default();
+    let signals = home.join(native::SIGNALS);
+    // A receiver gets no two snapshots within this time.
+    let gap = Duration::from_millis(if sender.is_some() { 1250 } else { 400 });
     loop {
         let inventory = input.clone().unwrap_or_else(|| source.read(!continuous));
+        // A signal that comes during the pass counts for the next one.
+        let seen = changed(&signals);
         let (value, cursor) = sample(&home, node, &inventory, &previous, batch)?;
         if continuous
             && let Some(s) = &mut sender
             && s.send(&value).is_err()
         {
-            std::thread::sleep(Duration::from_secs(2));
+            sleep(PASS);
             continue;
         }
         receive::publish(&dir, node, &value)?;
@@ -298,6 +304,55 @@ pub(crate) fn run(
             }
             return Ok(());
         }
-        std::thread::sleep(Duration::from_secs(2))
+        pause(&signals, seen, gap)
+    }
+}
+
+/// The time between two passes, also after a failed send.
+const PASS: Duration = Duration::from_secs(2);
+
+/// When a permission signal last appeared, changed or left.
+fn changed(signals: &Path) -> Option<SystemTime> {
+    signals.metadata().and_then(|m| m.modified()).ok()
+}
+
+/// Waits for the next pass. A permission signal newer than `seen` ends the wait, but never before `gap`.
+fn pause(signals: &Path, seen: Option<SystemTime>, gap: Duration) {
+    let start = Instant::now();
+    while start.elapsed() < PASS && (start.elapsed() < gap || changed(signals) == seen) {
+        sleep(Duration::from_millis(100))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_signal_ends_the_pause() {
+        let wait = |gap, touch: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let seen = changed(dir.path());
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    sleep(Duration::from_millis(300));
+                    if touch {
+                        fs::write(dir.path().join("signal"), "").unwrap()
+                    }
+                });
+                let start = Instant::now();
+                pause(dir.path(), seen, gap);
+                start.elapsed()
+            })
+        };
+        let sending = Duration::from_millis(1250);
+        std::thread::scope(|scope| {
+            let quick = scope.spawn(|| wait(Duration::ZERO, true));
+            let spaced = scope.spawn(|| wait(sending, true));
+            let quiet = scope.spawn(|| wait(Duration::ZERO, false));
+            assert!(quick.join().unwrap() < Duration::from_secs(1));
+            assert!((sending..PASS).contains(&spaced.join().unwrap()));
+            assert!(quiet.join().unwrap() >= PASS);
+        });
     }
 }

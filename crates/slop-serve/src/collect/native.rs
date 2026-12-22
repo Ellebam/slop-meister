@@ -175,11 +175,11 @@ fn mode(file: &Path) -> Option<String> {
     (input.get_ref().limit() == 0).then(String::new)
 }
 
+pub(super) const SIGNALS: &str = ".local/state/slopmeister/prompt-signals";
+
 /// The permission hook writes one small private file for each Claude session.
 fn waiting(home: &Path, session: &str) -> bool {
-    let file = home.join(format!(
-        ".local/state/slopmeister/prompt-signals/claude-{session}.json"
-    ));
+    let file = home.join(SIGNALS).join(format!("claude-{session}.json"));
     small(&file, 1024, true)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
