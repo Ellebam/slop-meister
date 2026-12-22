@@ -1,5 +1,6 @@
-// Ikarus page, part 1: a small WebGL 2 renderer, the camera and the particle cloud. No library.
-// Hand-written, no library. Synthetic data only.
+// Ikarus page, part 1: a small WebGL 2 renderer and the camera. No library.
+import {createParticlePass} from './cloud.mjs';
+
 export const TAU = Math.PI * 2;
 export const {sin, cos, abs, min, max, sqrt, floor, exp, PI, hypot} = Math;
 export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -10,15 +11,41 @@ export function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let
 export const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
 export const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
+export const dist3 = (ax, ay, az, bx, by, bz) => { const dx = ax - bx, dy = ay - by, dz = az - bz; return Math.sqrt(dx * dx + dy * dy + dz * dz); };
+
+export function segDist(a0, a1, p) {
+  const vx = a1[0] - a0[0], vy = a1[1] - a0[1], vz = a1[2] - a0[2], v2 = vx * vx + vy * vy + vz * vz;
+  const u = v2 > 1e-9 ? clamp(((p[0] - a0[0]) * vx + (p[1] - a0[1]) * vy + (p[2] - a0[2]) * vz) / v2, 0, 1) : 0;
+  return dist3(a0[0] + vx * u, a0[1] + vy * u, a0[2] + vz * u, p[0], p[1], p[2]);
+}
+
+export function perpDirs(p0, p1) {
+  const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2], l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+  const hx = dx / l, hy = dy / l, hz = dz / l, hl = Math.hypot(hx, hz);
+  const ux = hl > .2 ? -hz / hl : 1, uz = hl > .2 ? hx / hl : 0;
+  const vx = -hy * uz, vy = hl > .2 ? hl : 0, vz = hy * ux, vl = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1;
+  const wx = vx / vl, wy = vy / vl, wz = vz / vl, s = Math.SQRT1_2;
+  const side = (p0[0] + p1[0]) * ux + (p0[2] + p1[2]) * uz >= 0 ? 1 : -1, sx = ux * side, sz = uz * side;
+  return [
+    [sx, 0, sz], [-sx, 0, -sz], [wx, wy, wz], [-wx, -wy, -wz],
+    [(sx + wx) * s, wy * s, (sz + wz) * s], [(-sx + wx) * s, wy * s, (-sz + wz) * s],
+    [(sx - wx) * s, -wy * s, (sz - wz) * s], [(-sx - wx) * s, -wy * s, (-sz - wz) * s],
+  ];
+}
+
 export function createRenderer(canvas) {
   const gl = canvas.getContext('webgl2', {antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance'});
   if (!gl) return null;
   gl.getExtension('EXT_color_buffer_float'); gl.getExtension('EXT_color_buffer_half_float'); gl.getExtension('OES_texture_float_linear');
-  const H = '#version 300 es\nprecision highp float;\n';
-  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, H + src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; };
-  const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
-    const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); } return {p, u}; };
+  const H = '#version 300 es\nprecision highp float;\n', pending = [];
+  // Queue all shader compiles and program links before querying status so the driver compiles them in parallel.
+  const prog = (vs, fs) => {
+    const sV = gl.createShader(gl.VERTEX_SHADER), sF = gl.createShader(gl.FRAGMENT_SHADER), p = gl.createProgram();
+    gl.shaderSource(sV, H + vs); gl.compileShader(sV);
+    gl.shaderSource(sF, H + fs); gl.compileShader(sF);
+    gl.attachShader(p, sV); gl.attachShader(p, sF); gl.linkProgram(p);
+    const out = {p, u: {}, sV, sF}; pending.push(out); return out;
+  };
 
   const pSprite = prog(`
 layout(location=0) in vec2 q; layout(location=1) in vec4 ps; layout(location=2) in vec4 col; layout(location=3) in float shp;
@@ -71,10 +98,13 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
  vec3 bg=mix(bg0,bg1,smoothstep(0.,.95,r)); c=bg+c*(1.-bg);
  c*=1.-.42*smoothstep(.4,1.15,r); c+=(h(uv*vec2(1733.,977.)+tm)-.5)*gr; o=vec4(c,1.); }`);
 
-  const MAXS = 60000, MAXL = 40000, MAXT = 45000;
-  const sp = new Float32Array(MAXS * 9), sg = new Float32Array(MAXL * 12), tr = new Float32Array(MAXT * 7);
-  let ns = 0, nl = 0, nt = 0;
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const particles = createParticlePass(gl, quad, prog);
+  const par = gl.getExtension('KHR_parallel_shader_compile');
+
+  const MAXS = 16000, MAXL = 16000, MAXT = 12000;
+  const sp = new Float32Array(MAXS * 9), sg = new Float32Array(MAXL * 12), tr = new Float32Array(MAXT * 7);
+  let ns = 0, nl = 0, nt = 0, linked = false, linkPolls = 0;
   const mkVao = (bytes, stride, attrs, inst) => { const v = gl.createVertexArray(); gl.bindVertexArray(v);
     if (inst) { gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); }
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
@@ -85,7 +115,28 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
   const vT = mkVao(tr.byteLength, 28, [[0, 3, 0], [1, 4, 12]], false);
   const vF = gl.createVertexArray();
 
-  let W = 0, Hh = 0, scene = null, mips = [], fmt = gl.RGBA16F;
+  const finalize = () => {
+    if (linked) return true;
+    for (const item of pending) {
+      if (!gl.getProgramParameter(item.p, gl.LINK_STATUS)) {
+        const log = gl.getProgramInfoLog(item.p) || gl.getShaderInfoLog(item.sV) || gl.getShaderInfoLog(item.sF);
+        throw Error(log || 'WebGL program link failed');
+      }
+      gl.deleteShader(item.sV); gl.deleteShader(item.sF);
+      for (let i = 0, n = gl.getProgramParameter(item.p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+        const info = gl.getActiveUniform(item.p, i); item.u[info.name] = gl.getUniformLocation(item.p, info.name);
+      }
+    }
+    linked = true; return true;
+  };
+  const ready = () => {
+    if (linked) return true;
+    if (par && linkPolls++ < 30 && pending.some(item => !gl.getProgramParameter(item.p, par.COMPLETION_STATUS_KHR))) return false;
+    return finalize();
+  };
+  if (!par) finalize();
+
+  let W = 0, Hh = 0, scene = null, mips = [], fmt = gl.R11F_G11F_B10F;
   const target = (w, h) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -93,27 +144,31 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
     return {t, f, w, h, ok: gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE}; };
   const drop = x => { if (x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); } };
   function resize(w, h) {
-    if (w === W && h === Hh) return; W = w; Hh = h; canvas.width = w; canvas.height = h;
+    if (w === W && h === Hh) return;
+    W = w; Hh = h; if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h;
     drop(scene); mips.forEach(drop); mips = [];
-    scene = target(w, h); if (!scene.ok) { drop(scene); fmt = gl.RGBA8; scene = target(w, h); }
-    let mw = w, mh = h; for (let i = 0; i < 6; i++) { mw = max(2, mw >> 1); mh = max(2, mh >> 1); mips.push(target(mw, mh)); if (min(mw, mh) <= 8) break; }
+    scene = target(w, h);
+    if (!scene.ok && fmt === gl.R11F_G11F_B10F) { drop(scene); fmt = gl.RGBA16F; scene = target(w, h); }
+    if (!scene.ok) { drop(scene); fmt = gl.RGBA8; scene = target(w, h); }
+    let mw = max(2, w >> 2), mh = max(2, h >> 2);
+    for (let i = 0; i < 2; i++) { mips.push(target(mw, mh)); if (min(mw, mh) <= 8) break; mw = max(2, mw >> 1); mh = max(2, mh >> 1); }
   }
 
-  const R = {gl, hdr: () => fmt === gl.RGBA16F, resize,
-    begin() { ns = nl = nt = 0; },
-    // sprite: world position, radius (negative means pixels), colour, alpha, shape 0 glow 1 disc 2 sparkle 3 ring 4 diamond
+  return {gl, hdr: () => fmt === gl.R11F_G11F_B10F || fmt === gl.RGBA16F, ready, resize, setBackground: particles.setBackground, prewarmClouds: particles.prewarm, bg: particles.bg, cloud: particles.cloud,
+    begin() { ns = nl = nt = 0; particles.begin(); },
     sp(x, y, z, s, r, g, b, a, shape) { if (ns >= MAXS) return; const i = ns++ * 9; sp[i] = x; sp[i + 1] = y; sp[i + 2] = z; sp[i + 3] = s; sp[i + 4] = r; sp[i + 5] = g; sp[i + 6] = b; sp[i + 7] = a; sp[i + 8] = shape || 0; },
-    // segment: two world points, half width (negative means pixels), colour, alpha at start and end
     seg(ax, ay, az, bx, by, bz, w, r, g, b, a0, a1) { if (nl >= MAXL) return; const i = nl++ * 12; sg[i] = ax; sg[i + 1] = ay; sg[i + 2] = az; sg[i + 3] = bx; sg[i + 4] = by; sg[i + 5] = bz; sg[i + 6] = w; sg[i + 7] = r; sg[i + 8] = g; sg[i + 9] = b; sg[i + 10] = a0; sg[i + 11] = a1 === undefined ? a0 : a1; },
     tri(x, y, z, r, g, b, a) { if (nt >= MAXT) return; const i = nt++ * 7; tr[i] = x; tr[i + 1] = y; tr[i + 2] = z; tr[i + 3] = r; tr[i + 4] = g; tr[i + 5] = b; tr[i + 6] = a; },
     counts: () => [ns, nl, nt],
     end(cam, look, time) {
+      if (!linked) finalize();
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.f); gl.viewport(0, 0, W, Hh); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
       const uni = P => { gl.useProgram(P.p); gl.uniformMatrix4fv(P.u.vp, false, cam.vp); if (P.u.F) { gl.uniform2f(P.u.F, cam.F[0], cam.F[1]); gl.uniform2f(P.u.res, W, Hh); } };
       if (nt) { uni(pTri); gl.bindVertexArray(vT.v); gl.bindBuffer(gl.ARRAY_BUFFER, vT.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, tr, 0, nt * 7); gl.drawArrays(gl.TRIANGLES, 0, nt - nt % 3); }
       if (nl) { uni(pSeg); gl.bindVertexArray(vL.v); gl.bindBuffer(gl.ARRAY_BUFFER, vL.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sg, 0, nl * 12); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nl); }
       if (ns) { uni(pSprite); gl.bindVertexArray(vS.v); gl.bindBuffer(gl.ARRAY_BUFFER, vS.b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sp, 0, ns * 9); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ns); }
+      particles.render(cam, W, Hh);
       gl.bindVertexArray(vF); gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
       gl.useProgram(pDown.p); gl.uniform1i(pDown.u.T, 0);
       let src = scene; mips.forEach((m, i) => { gl.bindFramebuffer(gl.FRAMEBUFFER, m.f); gl.viewport(0, 0, m.w, m.h); gl.bindTexture(gl.TEXTURE_2D, src.t);
@@ -128,114 +183,19 @@ void main(){ vec2 d=(uv-.5)*vec2(min(asp,1.6),1.); float r=length(d);
       gl.uniform1f(pComp.u.tm, time % 10); gl.uniform1f(pComp.u.asp, W / Hh); gl.uniform1f(pComp.u.gr, look.grain); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.activeTexture(gl.TEXTURE0);
     }};
-  return R;
 }
 
 export function createCamera() {
-  const c = {yaw: 0, pitch: .5, dist: 90, tx: 0, ty: 0, tz: 0, fov: 44 * PI / 180, vp: new Float32Array(16), eye: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], F: [1, 1], w: 1, h: 1};
+  const c = {yaw: 0, pitch: .5, dist: 90, tx: 0, ty: 0, tz: 0, ox: 0, oy: 0, fov: 44 * PI / 180, vp: new Float32Array(16), eye: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], F: [1, 1], w: 1, h: 1};
   c.update = (w, h) => { c.w = w; c.h = h; const cp = cos(c.pitch), sp = sin(c.pitch), sy = sin(c.yaw), cy = cos(c.yaw);
     const bx = cp * sy, by = sp, bz = cp * cy, ex = c.tx + bx * c.dist, ey = c.ty + by * c.dist, ez = c.tz + bz * c.dist;
     const rx = cy, rz = -sy, ux = -sy * sp, uy = cp, uz = -cy * sp;
     c.eye = [ex, ey, ez]; c.right = [rx, 0, rz]; c.up = [ux, uy, uz];
     const f = 1 / Math.tan(c.fov / 2), asp = w / h, n = .5, fa = 2000; c.F = [f / asp, f];
     const V = [rx, ux, bx, 0, 0, uy, by, 0, rz, uz, bz, 0, -(rx * ex + rz * ez), -(ux * ex + uy * ey + uz * ez), -(bx * ex + by * ey + bz * ez), 1];
-    const P = [f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0];
+    const P = [f / asp, 0, 0, 0, 0, f, 0, 0, -c.ox, -c.oy, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0];
     for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += P[k * 4 + j] * V[i * 4 + k]; c.vp[i * 4 + j] = s; } };
-  // screen position in CSS pixels, s is pixels per world unit at that depth
   c.project = (x, y, z) => { const m = c.vp, X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Wc = m[3] * x + m[7] * y + m[11] * z + m[15];
     if (Wc < .05) return null; return {x: (X / Wc * .5 + .5) * c.w, y: (.5 - Y / Wc * .5) * c.h, w: Wc, s: c.F[1] / Wc * c.h * .5}; };
   return c;
-}
-
-// The particle cloud of an agent, in world space.
-export const CLOUD_PAL = [
-  [['#4fa8ff', 20], ['#4de4d2', 19], ['#ff5fb7', 15], ['#ffca5c', 13], ['#ff7a6f', 10], ['#9ccdff', 10], ['#7ef0c0', 7], ['#dfeeff', 6]],
-  [['#4de4d2', 28], ['#56e0d6', 22], ['#69b7ff', 18], ['#7ef0c0', 16], ['#9ccdff', 10], ['#dfeeff', 6]],
-  [['#ff5fb7', 24], ['#ffca5c', 22], ['#ff7a6f', 18], ['#b48cff', 16], ['#ffd9a0', 12], ['#dfeeff', 8]],
-].map(p => p.map(([h, w]) => [hex(h), w]));
-export const CLOUD_MODE = [
-  {sy: .28, sz: .18, emit: 50, bolt: [.9, 2], burst: [12, 16, .8, 1.8], energy: t => .28 + .1 * sin(.6 * t)},
-  {sy: .16, sz: .1, emit: 90, bolt: [.7, 1.6], burst: [8, 10, 1, 2], energy: t => .42 + .16 * abs(sin(2.3 * t) * sin(.9 * t + .5))},
-  {sy: .9, sz: .5, emit: 160, bolt: [.25, .85], burst: [30, 56, .25, .85], energy: t => .62 + .38 * abs(sin(3.1 * t) * sin(1.27 * t + 1))},
-];
-export function cloudDeform(th, ph, t, e) {
-  return 1 + .20 * sin(3 * th + 1.1 * t) * sin(2 * ph - .8 * t) + .13 * sin(5 * th - 1.6 * t + 1.3) * cos(3 * ph + .5 * t) + .08 * sin(7 * th + 2.2 * t) * sin(4 * ph + 1.4 * t) + e * .22 * sin(3.2 * t + 2 * ph);
-}
-export class Cloud {
-  constructor(n, rnd, big) {
-    this.rnd = rnd; this.big = big; this.k = n / 806; this.w = [1, 0, 0]; this.energy = .3; this.ry = rnd() * TAU; this.rz = rnd() * TAU; this.carry = 0; this.boltT = 1; this.burstT = .4; this.ringT = 0; this.ph0 = rnd() * 50;
-    this.sparks = []; this.bolts = []; this.rings = []; this.maxSparks = big ? 420 : max(14, floor(n * .45)); this.maxBolts = big ? 10 : 2;
-    const R = (a, b) => a + rnd() * (b - a), pick = m => { let v = rnd() * 100; for (const [c, w] of CLOUD_PAL[m]) if ((v -= w) <= 0) return c; return CLOUD_PAL[m][0][0]; };
-    this.pick = pick; this.R = R;
-    this.body = Array.from({length: n}, () => ({th: R(0, TAU), ph: Math.acos(R(-1, 1)), sh: R(.72, 1.27), dr: R(0, TAU), df: R(.2, 1), size: rnd() < .08 ? R(1.5, 2.6) : R(.3, 1.2), c: [pick(0), pick(1), pick(2)], tw: R(0, TAU), tf: R(2.5, 10.5)}));
-    this.o = [0, 0, 0];
-  }
-  spawn(mode) { if (this.sparks.length >= this.maxSparks) return; const R = this.R;
-    this.sparks.push({th: R(0, TAU), ph: Math.acos(R(-1, 1)), r: mode === 1 ? R(1.9, 2.8) : R(1.02, 1.12), vr: mode === 1 ? -R(.35, 1.05) : R(.25, 1.15), size: R(.25, 1.15), c: this.pick(mode), age: 0, life: R(1.5, 4)}); }
-  step(t, dt, mode) {
-    const m = CLOUD_MODE[mode], R = this.R, k = min(dt * 4, 1); t += this.ph0;
-    for (let i = 0; i < 3; i++) this.w[i] += ((i === mode ? 1 : 0) - this.w[i]) * k;
-    this.energy += (m.energy(t) - this.energy) * (1 - exp(-dt * 4.2)); this.ry += dt * m.sy * (1 + .8 * this.energy); this.rz += dt * m.sz;
-    this.carry += dt * m.emit * 1.3 * this.k; while (this.carry >= 1) { this.spawn(mode); this.carry--; }
-    this.burstT -= dt; if (this.burstT <= 0) { for (let i = 0, n = R(m.burst[0], m.burst[1]) * this.k; i < n; i++) this.spawn(mode); this.burstT = R(m.burst[2], m.burst[3]); }
-    this.boltT -= dt;
-    if (this.boltT <= 0) { for (let i = 0; i < (mode === 2 ? (this.big ? 3 : 1) : (this.big ? 1 : 0)); i++) { const a = this.body[floor(R(0, this.body.length))]; let b;
-        for (let j = 0; j < 24; j++) { const p = this.body[floor(R(0, this.body.length))]; if (abs(p.th - a.th) + abs(p.ph - a.ph) > .25) { b = p; break; } }
-        if (b && this.bolts.length < this.maxBolts) this.bolts.push({a, b, seed: R(0, 100), age: 0, life: R(.28, .58)}); } this.boltT = R(m.bolt[0], m.bolt[1]); }
-    this.ringT -= dt;
-    if (mode && this.ringT <= 0) { if (this.rings.length < (this.big ? 10 : 3)) this.rings.push({r: mode === 1 ? 2.2 : .5, v: mode === 1 ? -R(.8, 1.2) : R(1, 1.6), a: .28, mode}); this.ringT = mode === 1 ? R(.6, 1.2) : R(.35, .85); }
-    // Compact sparks, bolts and rings in place so steady frames allocate zero arrays.
-    let ws = 0;
-    for (let i = 0; i < this.sparks.length; i++) { const p = this.sparks[i]; p.age += dt; p.r += p.vr * dt * (.7 + 1.3 * this.energy); if (p.age < p.life && p.r < 4 && p.r > .75) this.sparks[ws++] = p; }
-    this.sparks.length = ws;
-    let wb = 0;
-    for (let i = 0; i < this.bolts.length; i++) { const b = this.bolts[i]; b.age += dt; if (b.age < b.life) this.bolts[wb++] = b; }
-    this.bolts.length = wb;
-    let wr = 0; const ringDecay = Math.pow(.962, dt * 60);
-    for (let i = 0; i < this.rings.length; i++) { const r = this.rings[i]; r.r += r.v * dt; r.a *= ringDecay; if (r.r > .05 && r.r < 5 && r.a > .01) this.rings[wr++] = r; }
-    this.rings.length = wr;
-  }
-  at(th, ph, r) { const x = r * sin(ph) * cos(th), y = r * cos(ph), z = r * sin(ph) * sin(th), cy = cos(this.ry), sy = sin(this.ry);
-    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy, ax = .45 * sin(this.rz), ca = cos(ax), sa = sin(ax), o = this.o;
-    o[0] = x1; o[1] = y * ca - z1 * sa; o[2] = y * sa + z1 * ca; return o; }
-  // draws at a world position with a radius. tint and tintK pull the base colours toward a theme colour. gain scales brightness.
-  draw(R, cx, cy, cz, rad, t, tint, tintK, gain, dens) {
-    t += this.ph0; const w0 = this.w[0], w1 = this.w[1], w2 = this.w[2], e = this.energy;
-    const hr = .82 * w0 + .7 * w1 + w2, hg = .91 * w0 + .94 * w1 + .84 * w2, hb = w0 + .9 * w1 + .75 * w2;
-    R.sp(cx, cy, cz, rad * (.16 + .1 * e) * 5, hr, hg, hb, .22 * gain, 0);
-    // Hoist the cloud's rotation trig once per cloud instead of recomputing per particle.
-    const cry = cos(this.ry), sry = sin(this.ry), axr = .45 * sin(this.rz), cax = cos(axr), sax = sin(axr);
-    const t0 = tint[0], t1 = tint[1], t2 = tint[2];
-    const step = dens < 1 ? 2 : 1, tk = tintK || 0, ik = 1 - tk, szScale = rad * .021 * (this.big ? 1 : 1.9);
-    const t11 = 1.1 * t, t08 = .8 * t, t16 = 1.6 * t, t05 = .5 * t, t22 = 2.2 * t, t14 = 1.4 * t, t32 = 3.2 * t, e22 = e * .22;
-    const body = this.body;
-    for (let i = 0; i < body.length; i += step) {
-      const p = body[i], th = p.th + sin(p.dr + t * p.df) * .15, ph = p.ph + cos(p.dr + t * p.df * .8) * .1;
-      const deform = 1 + .20 * sin(3 * th + t11) * sin(2 * ph - t08) + .13 * sin(5 * th - t16 + 1.3) * cos(3 * ph + t05) + .08 * sin(7 * th + t22) * sin(4 * ph + t14) + e22 * sin(t32 + 2 * ph);
-      const rr = p.sh * deform * rad, sph = sin(ph), cph = cos(ph), x = rr * sph * cos(th), y = rr * cph, z = rr * sph * sin(th);
-      const x1 = x * cry + z * sry, z1 = -x * sry + z * cry, c = p.c;
-      const r = (c[0][0] * w0 + c[1][0] * w1 + c[2][0] * w2) * ik + t0 * tk, g = (c[0][1] * w0 + c[1][1] * w1 + c[2][1] * w2) * ik + t1 * tk, b = (c[0][2] * w0 + c[1][2] * w1 + c[2][2] * w2) * ik + t2 * tk;
-      const a = (.35 + .65 * abs(sin(p.tw + t * p.tf))) * gain * (p.size > 1.4 ? 1.5 : .95);
-      R.sp(cx + x1, cy + y * cax - z1 * sax, cz + y * sax + z1 * cax, p.size * szScale, r, g, b, a, 0);
-    }
-    const spScale = rad * .016 * (this.big ? 1 : 1.9);
-    for (let i = 0; i < this.sparks.length; i++) {
-      const p = this.sparks[i], deform = 1 + .20 * sin(3 * p.th + t11) * sin(2 * p.ph - t08) + .13 * sin(5 * p.th - t16 + 1.3) * cos(3 * p.ph + t05) + .08 * sin(7 * p.th + t22) * sin(4 * p.ph + t14) + e22 * sin(t32 + 2 * p.ph);
-      const rr = p.r * deform * rad, sph = sin(p.ph), x = rr * sph * cos(p.th), y = rr * cos(p.ph), z = rr * sph * sin(p.th);
-      const x1 = x * cry + z * sry, z1 = -x * sry + z * cry, a = clamp((p.life - p.age) / .7, 0, .7) * gain;
-      R.sp(cx + x1, cy + y * cax - z1 * sax, cz + y * sax + z1 * cax, p.size * spScale, p.c[0] * ik + t0 * tk, p.c[1] * ik + t1 * tk, p.c[2] * ik + t2 * tk, a, 0);
-    }
-    for (const b of this.bolts) { const k = b.age / b.life, al = (k < .15 ? k / .15 : 1 - (k - .15) / .85) * .9 * gain;
-      let q = this.at(b.a.th, b.a.ph, b.a.sh * rad), ax = cx + q[0], ay = cy + q[1], az = cz + q[2]; q = this.at(b.b.th, b.b.ph, b.b.sh * rad); const bx = cx + q[0], by = cy + q[1], bz = cz + q[2];
-      let px = ax, py = ay, pz = az;
-      for (let s = 1; s <= 7; s++) { const f = s / 7, tp = s === 7 ? 0 : (1 - abs(f - .5) * 2 + .3) * rad * .07;
-        const nx = ax + (bx - ax) * f + sin(b.seed + s * 12.9 + t * 40) * tp, ny = ay + (by - ay) * f + cos(b.seed * 1.7 + s * 7.3 + t * 37) * tp, nz = az + (bz - az) * f + sin(b.seed * 2.3 + s * 5.1 + t * 33) * tp;
-        R.seg(px, py, pz, nx, ny, nz, rad * .012, .94, .98, 1, al); px = nx; py = ny; pz = nz; }
-      R.sp(ax, ay, az, rad * .05, .94, .98, 1, al, 0); R.sp(bx, by, bz, rad * .05, .94, .98, 1, al, 0); }
-    for (const r of this.rings) { const col = r.mode === 1 ? [.34, .88, .84] : [1, .59, .71], n = this.big ? 40 : 20, rr = r.r * rad;
-      let x = rr, z = 0, px = cx + x * cry, py = cy + x * sry * sax * .8, pz = cz - x * sry * cax;
-      for (let s = 1; s <= n; s++) { const an = s / n * TAU; x = rr * cos(an); z = rr * sin(an);
-        const x1 = x * cry + z * sry, z1 = -x * sry + z * cry, nx = cx + x1, ny = cy - z1 * sax * .8, nz = cz + z1 * cax;
-        R.seg(px, py, pz, nx, ny, nz, rad * .008, col[0], col[1], col[2], r.a * gain * 1.6); px = nx; py = ny; pz = nz; } }
-  }
 }

@@ -7,11 +7,9 @@ import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {slop, viewer} from '../../fixtures/ikarus/viewer.mjs';
+import {publish as publishState, slop, viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
-import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
-import {parseProgress} from './progress.mjs';
-import {joinProgress} from './facts.mjs';
+import {SNAPSHOT_VERSION} from './snapshot.mjs';
 
 // Every check of the picture and the feed runs in Live mode: synthetic snapshots go through the real store, server and stream to the page.
 // Demo mode has one check: the button changes the mode, the page marks invented data, and no feed is read.
@@ -29,21 +27,18 @@ function snapshot(host, now) {
     events: KINDS.map(([kind, extra], n) => ({id: `${id}:e${n}`, sender: id, receiver: host, kind, status: 'completed', time: time(n), observedAt: time(n), ...extra})),
     host: {id: host, status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: host === 'spruce'}}};
   if (host === 'spruce') {
-    // A worker of a manager wave that repeated two rounds; its finish lies far ahead, so its bar stays near zero.
+    // A worker of a manager wave that repeated two rounds.
     const second = Math.round(now / 1000);
-    value.sessions.push({id: host + ':term-spine', host, name: 'spine-fixture', tool: 'Claude Code', status: 'connected', plot: 'fixture', projectId: host + ':project:fixture'},
+    value.sessions.push({id: host + ':term-spine', host, name: 'spine-fixture', tool: 'Claude Code', status: 'connected', plot: 'fixture', projectId: host + ':project:fixture',
+      stage: 'proof', startedAt: second - 600, stepStartedAt: second, rounds: 2, manager: 'spine-lead', managerHost: 'spruce'},
       {id: host + ':term-lead', host, name: 'spine-lead', tool: 'Claude Code', role: 'manager', status: 'connected', plot: 'fixture', projectId: host + ':project:fixture'},
       {id: host + ':term-long', host, name: LONG, tool: 'Codex', status: 'connected', plot: 'fixture', projectId: host + ':project:fixture'});
     value.contexts.push(...REPOS.map(name => ({id: host + ':project:' + name, kind: 'project', name, parent: host, agents: [host + ':term-long']})));
-    // A second project holds one session past the usual end of its step, one finished and one that works: its bar weighs each by its expected time.
+    // A second project holds one session at its answer, one finished and one that builds: its bar is their plain average.
     const progress = {host, tool: 'Claude Code', status: 'connected', plot: 'progress-check', projectId: host + ':project:progress'};
-    value.sessions.push({...progress, id: host + ':term-late', name: 'late-fixture', turn: 'asks'}, {...progress, id: host + ':term-done', name: 'done-fixture', turn: 'ended'},
-      {...progress, id: host + ':term-busy', name: 'busy-fixture', turn: 'open'});
+    value.sessions.push({...progress, id: host + ':term-answer', name: 'answer-fixture', turn: 'asks', stage: 'answer', startedAt: second - 14400, stepStartedAt: second - 13200}, {...progress, id: host + ':term-done', name: 'done-fixture', turn: 'ended', stage: 'accept', startedAt: second - 10800, stepStartedAt: second - 1800},
+      {...progress, id: host + ':term-busy', name: 'busy-fixture', state: 'working', stage: 'implement', startedAt: second - 600, stepStartedAt: second - 300});
     value.contexts.push({id: host + ':project:progress', kind: 'project', name: 'progress fixture', parent: host, agents: []});
-    const row = (name, stage, started, step, finish, extra) => JSON.stringify({name, tool: 'claude', state: 'known', stage, estimate_sessions: 4,
-      started_at: second - started, step_started_at: second - step, expected_finish_at: finish === null ? null : second - step + finish, ...extra});
-    joinProgress(value.sessions, parseProgress([row('spine-fixture', 'proof', 600, 0, 1e6, {extra_rounds: 2, estimate_sessions: 6, manager: 'spine-lead', manager_host: 'spruce'}),
-      row('late-fixture', 'answer', 14400, 13200, 10200), row('done-fixture', 'accept', 10800, 1800, null), row('busy-fixture', 'implement', 600, 300, 3300)].join('\n')));
     value.host.progress = {status: 'read', sessions: 4};
     value.host.finished = {status: 'unavailable', tasks: []};
   } else {
@@ -70,7 +65,7 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       const publish = async () => {
         for (const value of hosts) {
           value.host.sampledAt = new Date().toISOString();
-          await publishSnapshot(directory, value);
+          await publishState(directory, value);
           value.sequence++;
         }
       };
@@ -111,16 +106,14 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       const long = page.locator('#board-body button.row').filter({hasText: LONG}).locator('.m'), line = await long.boundingBox();
       assert.equal(await long.innerText(), [PROJECT, ...REPOS].join(', '));
       assert.ok(line.x >= 0 && line.x + line.width <= viewport.width, JSON.stringify(line));
-      // The late session holds at the usual end of its step, (20 + 170 / 9) of 190 minutes, and the finished one is full.
+      // Two of eleven steps are done at the answer, and the finished session is full.
       const bar = name => page.locator('#board-body button.row').filter({hasText: name}).locator('.pbar');
-      assert.equal(await bar('late-fixture').locator('i').evaluate(node => node.style.width), '20%');
+      assert.equal(await bar('answer-fixture').locator('i').evaluate(node => node.style.width), '18%');
       assert.equal(await bar('done-fixture').locator('i').evaluate(node => node.style.width), '100%');
-      const busy = () => page.evaluate(() => window.__ikarus.W.agents.find(a => a.name === 'busy-fixture').progress), before = await busy();
-      await page.waitForFunction(value => window.__ikarus.W.agents.find(a => a.name === 'busy-fixture').progress > value, before);
-      // Weighted by expected time, (2333 + 9000 + 600 to 771) of 24000 seconds. Untracked rows hide their bar and omit "unknown" suffixes.
+      // The plain average of 2, 4 and 11 of 11 steps. Untracked rows hide their bar.
       const head = page.locator('#board-body section').filter({hasText: 'progress-check'});
-      assert.equal(await head.locator(':scope > .pbar i').evaluate(node => node.style.width), '50%');
-      assert.match(await head.locator('.gm').innerText(), /^3 sessions, 1 late, 1 finished · 50 % · /);
+      assert.equal(await head.locator(':scope > .pbar i').evaluate(node => node.style.width), '52%');
+      assert.match(await head.locator('.gm').innerText(), /^3 sessions, 1 finished · 52 % · /);
       assert.equal(await page.locator('#board-body button.row').filter({hasText: 'Synthetic'}).locator('.bar').isHidden(), true);
       assert.equal(await page.locator('#board-body button.row').filter({hasText: 'Synthetic'}).locator('.m').innerText(), PROJECT);
       // The Mac has no timing reading. Its row hides its bar and leaves the word to the host line, beside spruce rows that keep their bars.
@@ -128,8 +121,8 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       const macRow = await page.locator('#board-body button.row').filter({hasText: 'Mac fixture'}).locator('.m').innerText();
       assert.ok(!macRow.includes('unknown'), macRow);
       assert.equal(await page.locator('#board-body > .hosts p').filter({hasText: 'progress unknown'}).count(), 1);
-      assert.match(await page.locator('#board-body section').filter({hasText: 'spine-lead'}).locator('.gm').innerText(), /^5 sessions, 1 manager, 3 unknown · 0 % · /);
-      assert.match(await page.locator('#g-done').getAttribute('title'), /^How far the open work is, 1 late, 1 finished, 1 manager, \d+ unknown, last finish about [^.]+ · at least \d+ earlier sessions\. /);
+      assert.match(await page.locator('#board-body section').filter({hasText: 'spine-lead'}).locator('.gm').innerText(), /^5 sessions, 1 manager, 3 unknown · 45 % · /);
+      assert.match(await page.locator('#g-done').getAttribute('title'), /^How far the open work is, 1 finished, 1 manager, \d+ unknown\. /);
       const prompt = page.locator('#board-body button.row').filter({hasText: 'prompt-fixture'});
       assert.equal(await prompt.getAttribute('data-state'), 'fail');
       assert.equal(await prompt.locator('.s').evaluate(node => getComputedStyle(node).color), 'rgb(255, 90, 90)');
@@ -148,9 +141,9 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       const spots = await page.evaluate(() => window.__ikarus.W.machines.map(m => [m.id, m.tx, m.tz].join(' ')));
       assert.deepEqual(spots.map(s => s.split(' ')[0]), ['mac', 'mac-studio', 'spruce']); assert.equal(new Set(spots.map(s => s.split(' ').slice(1).join(' '))).size, 3);
       const known = page.locator('#board-body button.row').filter({hasText: 'spine-fixture'});
-      assert.equal(await known.locator('.pbar i').evaluate(node => node.style.width), '0%');
+      assert.equal(await known.locator('.pbar i').evaluate(node => node.style.width), '45%');
       assert.equal(await known.locator('.ov i').count(), 2);
-      assert.match(await known.locator('.m').innerText(), /^proof · (under 1 min|\d+ min) in step · done about \d+ \w+ \d\d:\d\d · 6 earlier sessions · fixture <b>project<\/b>$/);
+      assert.match(await known.locator('.m').innerText(), /^proof · (under 1 min|\d+ min) in step · fixture <b>project<\/b>$/);
       assert.deepEqual(await page.locator('#board-body > .hosts p').allInnerTexts(), ['Mac · partial · progress unknown', 'Mac studio · host unknown', 'spruce · live · progress read']);
       // The tasks harvested today close the Agents panel apart from the running work. An unread history says so, and its sums read at least.
       const done = page.locator('#board-body section.done');
@@ -163,20 +156,19 @@ test('a live snapshot of both hosts becomes one flight per event, a board row an
       assert.deepEqual(await done.locator('.sum').allInnerTexts(), ['hollow-fixture · 1 task · at least 1 h 00 min', 'private project · 1 task · at least 5 min']);
       await setMode('Boss');
       const wave = page.locator('#board-body section').filter({hasText: 'spine-lead and team'});
-      assert.match(await wave.locator('.gf').innerText(), /^last finish about \d+ \w+ \d\d:\d\d · at least 6 earlier sessions$/);
       assert.equal(await wave.locator('button.row').count(), 2);
       await setMode('Machine');
       await known.click(); await page.locator('#card').waitFor();
       const spine = await page.locator('#card-body').innerText();
-      assert.match(spine, /Ticket progress\s+0 %/); assert.match(spine, /proof/);
-      assert.match(spine, /Time in step\s+(under 1 min|\d+ min)/); assert.match(spine, /Total time\s+1\d min/); assert.match(spine, /Expected finish\s+done about \d+ \w+ \d\d:\d\d · 6 earlier sessions/);
+      assert.match(spine, /Ticket progress\s+45 %/); assert.match(spine, /proof/);
+      assert.match(spine, /Time in step\s+(under 1 min|\d+ min)/); assert.match(spine, /Total time\s+1\d min/);
       await page.locator('#card-close').click();
       // on a phone the Agents panel comes back with the closed card, at the place it was
       await page.locator('#board-body button.row').filter({hasText: 'Synthetic'}).click();
       await page.locator('#card').waitFor();
       assert.equal(await page.locator('#card-title').innerText(), NAME);
       const card = await page.locator('#card-body').innerText();
-      assert.match(card, /No tracked ticket timing/);
+      assert.match(card, /No steps recorded/);
       assert.equal(await page.locator('#card-body .pbar').count(), 0);
       assert.ok(card.includes('Claude Code') && card.includes('plot fixture · repository ' + PROJECT) && card.includes('run · git') && card.includes('Claude · 1.2k tokens'), card);
       assert.equal(await page.locator('#card img, #card b, #board img, #board b').count(), 0);

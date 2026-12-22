@@ -3,9 +3,9 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {join, resolve, sep} from 'node:path';
 
-export const runtimeFiles = ['activity.mjs','app.mjs','board.mjs','card.mjs','child-procs.mjs','collect.mjs','decisions-api.mjs','decisions-form.mjs','decisions-keys.mjs','decisions-md.mjs','decisions-view.mjs','decisions.css','decisions.mjs','demo.mjs','draw.mjs','facts.mjs','frames.mjs','gl.mjs','icons.mjs','labels.mjs','pick.mjs',
+export const runtimeFiles = ['activity.mjs','app.mjs','board.mjs','camera.mjs','card.mjs','child-procs.mjs','cloud.mjs','collect.mjs','decisions-api.mjs','decisions-form.mjs','decisions-keys.mjs','decisions-md.mjs','decisions-view.mjs','decisions.css','decisions.mjs','demo.mjs','draw.mjs','facts.mjs','frames.mjs','gl.mjs','icons.mjs','labels.mjs','pick.mjs',
   'index.html','live-state.mjs','manage.mjs','metadata.mjs','native-children.mjs','native-reader.mjs','progress-cache.mjs','progress-history.mjs','progress-merge.mjs','progress.mjs',
-  'receive.mjs','release.mjs','send.mjs','server.mjs','sheets.mjs','sim.mjs','snapshot.mjs','source-bots.mjs','source.mjs','style.css','sender.sh','theme.mjs','token-discovery.mjs','token-reader.mjs','ui-state.mjs','ui.mjs','world-text.mjs','world.mjs'];
+  'receive.mjs','release.mjs','routes.mjs','send.mjs','server.mjs','sheets.mjs','sim.mjs','snapshot.mjs','source-bots.mjs','source.mjs','style.css','sender.sh','theme.mjs','token-discovery.mjs','token-reader.mjs','ui-state.mjs','ui.mjs','world-text.mjs','world.mjs'];
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 

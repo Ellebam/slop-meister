@@ -152,7 +152,6 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
     let notes = policy::summary(m.get_many::<String>("notes-root").into_iter().flatten())?;
     let interval = Interval { since, until };
     let mut messages = prompts::Messages::default();
-    let mut tasks = prompts::Tasks::default();
     let mut vault = vault::Vault::new(clients);
     let mut decisions = policy::Decisions::default();
     let mut groups = BTreeMap::new();
@@ -172,10 +171,6 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
             decisions.record(client, &d, since, until, &limits)
         }
         messages.add(&log.prompts, &d, &interval);
-        // Without agy's main sessions, an agy helper alone is no task.
-        if client != "agy" {
-            tasks.add((plot, role), &log.prompts, &d, &interval);
-        }
         vault.add((client, path), (plot, role), log.calls, &interval);
         for event in d.events {
             let time = time(&event);
@@ -212,7 +207,7 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
             }
         }
     };
-    let mut coverage = usage::scan(&home, true, each, visit);
+    let mut coverage = usage::scan(&home, Some(since), each, visit);
     coverage["undated_usage_records"] = undated.into();
     coverage["unknown_input_records"] = missing.into();
     coverage["unknown_output_records"] = missing_output.into();
@@ -235,6 +230,6 @@ fn count(m: &ArgMatches, clients: Option<BTreeSet<String>>) -> Result<Value, Str
     }
     Ok(
         json!({"schema":2,"host":host,"interval":[arg("since"),arg("until")],"cells":cells,"coverage":coverage,"files":files,"decisions":decisions.report(limits),"notes_bytes":notes,
-            "messages":messages.report(),"tasks":tasks.report(),"vault":vault.report()}),
+            "messages":messages.report(),"vault":vault.report()}),
     )
 }

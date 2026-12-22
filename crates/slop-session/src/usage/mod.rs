@@ -13,6 +13,7 @@ use slop_transcripts::{
 };
 use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn home(m: &ArgMatches) -> Result<PathBuf, String> {
@@ -25,7 +26,7 @@ pub(crate) fn home(m: &ArgMatches) -> Result<PathBuf, String> {
 
 pub(crate) fn startup(path: &str) -> Result<Value, String> {
     let (report, d) = reader::measure(Path::new(path)).map_err(|_| "unavailable transcript")?;
-    if report.batch.truncated {
+    if report.batch.truncated || d.attachments_cut {
         return Err("incomplete transcript".into());
     }
     let counts = d.startup.ok_or("first assistant turn has no usage")?;
@@ -62,7 +63,7 @@ pub(crate) fn startup(path: &str) -> Result<Value, String> {
     )
 }
 
-const MAX_FILES: usize = 5000;
+pub(crate) const MAX_FILES: usize = 5000;
 pub(crate) const ROOTS: [(&str, &str); 3] = [
     ("claude", ".claude/projects"),
     ("codex", ".codex/sessions"),
@@ -70,6 +71,39 @@ pub(crate) const ROOTS: [(&str, &str); 3] = [
 ];
 
 pub(crate) fn paths(
+    root: &Path,
+    client: &str,
+    include: impl Fn(&Path) -> bool,
+) -> Result<Vec<PathBuf>, String> {
+    let files = inventory(root, client, include)?;
+    if files.len() > MAX_FILES {
+        return Err("too many session files".into());
+    }
+    Ok(files)
+}
+
+/// The logs written since a time, and how many of them exceed the file limit.
+/// Those written first stay, because a later log can lie wholly after the asked interval.
+fn recent(root: &Path, client: &str, since: i128) -> Result<(Vec<PathBuf>, usize), String> {
+    let mut files: Vec<_> = inventory(root, client, |_| true)?
+        .into_iter()
+        .filter_map(|p| {
+            // A log without a readable time stays, so the reader reports it.
+            let time = p.metadata().map_or(since, |m| {
+                i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec())
+            });
+            (time >= since).then_some((time, p))
+        })
+        .collect();
+    files.sort();
+    let left_out = files.len().saturating_sub(MAX_FILES);
+    files.truncate(MAX_FILES);
+    let mut files: Vec<_> = files.into_iter().map(|(_, p)| p).collect();
+    files.sort();
+    Ok((files, left_out))
+}
+
+fn inventory(
     root: &Path,
     client: &str,
     include: impl Fn(&Path) -> bool,
@@ -103,9 +137,6 @@ pub(crate) fn paths(
                 }
                 && include(&p)
             {
-                if files.len() >= MAX_FILES {
-                    return Err("too many session files".into());
-                }
                 files.push(p)
             }
         }
@@ -114,10 +145,11 @@ pub(crate) fn paths(
     Ok(files)
 }
 
-/// Read each log once. `each` sees every row with the state of its log, `visit` the finished log.
+/// Read each log once, for a census only those written since its start.
+/// `each` sees every row with the state of its log, `visit` the finished log.
 pub(crate) fn scan<S: Default>(
     home: &Path,
-    census: bool,
+    census: Option<i128>,
     each: impl Fn(&mut S, &str, &Value, &Details),
     mut visit: impl FnMut(&str, &Path, Usage, Details, S),
 ) -> Value {
@@ -127,6 +159,7 @@ pub(crate) fn scan<S: Default>(
             .map(|(report, d)| (report, d, state))
     };
     let mut unreadable = 0;
+    let mut left_out = 0;
     let mut roots = json!({});
     for (client, folder) in ROOTS {
         let root = home.join(folder);
@@ -139,10 +172,15 @@ pub(crate) fn scan<S: Default>(
             roots[key] = "missing".into();
             continue;
         }
-        let Ok(logs) = paths(&root, client, |_| true) else {
+        let found = match census {
+            Some(since) => recent(&root, client, since),
+            None => paths(&root, client, |_| true).map(|logs| (logs, 0)),
+        };
+        let Ok((logs, over)) = found else {
             roots[key] = "unreadable".into();
             continue;
         };
+        left_out += over;
         roots[key] = "present".into();
         for path in logs {
             match measure(client, &path) {
@@ -158,10 +196,10 @@ pub(crate) fn scan<S: Default>(
     roots["agy"] = match reader::agy_bindings(&db) {
         Ok(bindings) => {
             for binding in bindings {
-                if census && !binding.child {
+                if census.is_some() && !binding.child {
                     continue;
                 }
-                let name = if census {
+                let name = if census.is_some() {
                     "transcript_full.jsonl"
                 } else {
                     "transcript.jsonl"
@@ -189,7 +227,11 @@ pub(crate) fn scan<S: Default>(
         _ => "unreadable",
     }
     .into();
-    json!({"source_roots":roots,"unreadable_files":unreadable})
+    let mut coverage = json!({"source_roots":roots,"unreadable_files":unreadable});
+    if census.is_some() {
+        coverage["left_out_files"] = left_out.into();
+    }
+    coverage
 }
 
 pub(crate) fn run(m: &ArgMatches) -> Result<Value, String> {
@@ -231,7 +273,7 @@ pub(crate) fn totals(
     };
     let coverage = scan(
         home,
-        false,
+        None,
         |(), _, _, _| (),
         |client, path, u, d, ()| {
             if filter.is_some_and(|f| f != client) {

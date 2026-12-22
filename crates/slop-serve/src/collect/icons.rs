@@ -6,12 +6,17 @@ use std::{
     path::Path,
 };
 
-pub(super) fn load(home: &Path, name: &str) -> Option<String> {
-    let file = home
-        .join(".orca/bots")
-        .join(name.to_ascii_lowercase())
-        .join("avatar.png");
-    let bytes = small(&file, 4 * 1024 * 1024, false).ok()?;
+/// Orca names the folder of a bot after the bot, or after the bot and its id.
+pub(super) fn load(home: &Path, name: &str, id: &str) -> Option<String> {
+    let name = name.to_ascii_lowercase();
+    let mut folders = vec![name.clone()];
+    if super::receive::handle(id) {
+        folders.push(format!("{name}-{id}"))
+    }
+    let bytes = folders.iter().find_map(|folder| {
+        let file = home.join(".orca/bots").join(folder).join("avatar.png");
+        small(&file, 4 * 1024 * 1024, false).ok()
+    })?;
     let image = resize(&bytes)?;
     (image.len() <= 32768).then(|| BASE64_STANDARD.encode(image))
 }

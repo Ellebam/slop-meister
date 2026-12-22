@@ -442,13 +442,16 @@ pub fn hook(s: &Session, kind: &str, hook: &Hook, depth: &str) -> Result<serde_j
     let file = format!("{kind}.json");
     s.save(&file, &record)?;
     let (phase, out) = if kind == "gate" {
-        gate_dir(s)
-            .and_then(|(dir, _lock)| {
-                let out = run_gate(s, &c, hook, dir.path());
-                discard(dir.path());
-                out
-            })
-            .map_err(|e| crate::gate::failure(s, &c, &e, None))
+        let start = Instant::now();
+        let ran = gate_dir(s).and_then(|(dir, _lock)| {
+            let out = run_gate(s, &c, hook, dir.path());
+            discard(dir.path());
+            out
+        });
+        let code = ran.as_ref().ok().map(|(_, out)| out.code);
+        let row = serde_json::json!({"kind": kind, "depth": depth, "exit_code": code});
+        crate::cost(s, start.elapsed(), row);
+        ran.map_err(|e| crate::gate::failure(s, &c, &e, None))
     } else {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         candidate::checkout(s, &c, dir.path())?;

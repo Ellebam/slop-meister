@@ -36,6 +36,7 @@ export function input(D) { const {S, $, dz, dq, scroll, grip, chip, card} = D, u
     const q = D.shown(); if (!q || S.sent[q.n] || q.closed) return; const d = D.draft(q), note = d.note.trim(), was = D.locked(q);
     const sends = 'cryptic' in ds || 'rec' in ds || 'approve' in ds || 'only' in ds || 'send' in ds || ds.remove === '2';
     if (!sends && t.closest('#dq')) D.unlock();
+    if ('raw' in ds) return D.keep(() => { S.raw = S.raw === q.n ? 0 : q.n; });
     // an option changes in its place, so its mark moves softly and the rest of the pane stays
     if ('rank' in ds) { const i = +ds.rank, r = d.rank.indexOf(i); r >= 0 ? d.rank.splice(r, 1) : d.rank.push(i);
       for (const b of scroll.querySelectorAll('.rk')) { const at = d.rank.indexOf(+b.dataset.rank); b.classList.toggle('on', at >= 0); b.setAttribute('aria-pressed', String(at >= 0)); b.firstElementChild.textContent = at >= 0 ? at + 1 : ''; }

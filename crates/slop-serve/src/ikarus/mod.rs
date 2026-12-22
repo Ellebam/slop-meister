@@ -3,7 +3,7 @@ mod live;
 mod web;
 use crate::{
     board::Result,
-    receive::{snapshot::text, target},
+    receive::{reason, snapshot::text, target},
 };
 use config::Config;
 use hyper::{body::Bytes, server::conn::http1, service::service_fn};
@@ -31,8 +31,11 @@ struct Viewer {
     live: Live,
     senders: HashMap<String, Channel>,
     pages: Vec<Channel>,
-    pending: HashMap<String, (String, oneshot::Sender<bool>)>,
+    pending: HashMap<String, (String, oneshot::Sender<&'static str>)>,
 }
+
+/// A press that waits for its answer, or the status and the reason of a refusal.
+type Press = std::result::Result<(String, oneshot::Receiver<&'static str>), (u16, &'static str)>;
 
 fn frame(event: &str, data: &Value) -> Bytes {
     format!("event: {event}\ndata: {data}\n\n").into()
@@ -62,27 +65,24 @@ impl Viewer {
         }
     }
 
-    fn show(
-        &mut self,
-        cfg: &Config,
-        id: &str,
-    ) -> std::result::Result<(String, oneshot::Receiver<bool>), u16> {
-        let (node, term) = id.split_once(':').ok_or(404u16)?;
-        if !cfg.nodes.iter().any(|n| n == node) || !target(&cfg.dir, node, term) {
-            return Err(404);
+    fn show(&mut self, cfg: &Config, id: &str) -> Press {
+        let (node, term) = id.split_once(':').unwrap_or_default();
+        if !cfg.nodes.iter().any(|n| n == node) {
+            return Err((404, "offline"));
         }
+        target(&cfg.dir, node, term).map_err(|reason| (404, reason))?;
         if self.pending.len() >= 8 {
-            return Err(503);
+            return Err((503, "busy"));
         }
         let (sender, channel) = self
             .senders
             .get_key_value(node)
             .or_else(|| self.senders.iter().next())
-            .ok_or(503u16)?;
+            .ok_or((503, "offline"))?;
         let mut bytes = [0u8; 16];
         std::fs::File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut bytes))
-            .map_err(|_| 503u16)?;
+            .map_err(|_| (503, "failed"))?;
         let request: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let (tx, rx) = oneshot::channel();
         channel
@@ -90,7 +90,7 @@ impl Viewer {
                 "show",
                 &json!({"reqId":request,"host":node,"handle":term}),
             ))
-            .map_err(|_| 503u16)?;
+            .map_err(|_| (503, "offline"))?;
         self.pending.insert(request.clone(), (sender.clone(), tx));
         Ok((request, rx))
     }
@@ -101,7 +101,11 @@ impl Viewer {
             && self.senders.contains_key(node)
             && let Some((_, tx)) = self.pending.remove(key)
         {
-            let _ = tx.send(body["ok"] == true);
+            let _ = tx.send(if body["ok"] == true {
+                ""
+            } else {
+                reason(text(&body["reason"]))
+            });
         }
     }
 }

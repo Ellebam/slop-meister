@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {md} from './decisions-md.mjs';
 import {standInBoard, startIkarus, launchBrowser, question} from './decisions-board.fixture.mjs';
+
+test('decisions-md keeps an escaped pipe in its table cell and a section word inside its link', () => {
+  const cells = src => [...md(src).matchAll(/<td>(.*?)<\/td>/g)].map(m => m[1]);
+  assert.deepEqual(cells('| Key | Value |\n| --- | --- |\n| a \\| b | c |'), ['a | b', 'c']);
+  const link = md('See [Read this. Command: run](https://example.test/run) first. Target: main');
+  assert.match(link, /<a href="https:\/\/example\.test\/run"[^>]*>Read this\. Command: run<\/a>/);
+  assert.match(link, /<h4>Target<\/h4><p>main<\/p>/); assert.equal(link.includes('<h4>Command</h4>'), false);
+});
 
 let browser;
 test.before(async () => { browser = await launchBrowser(); });
