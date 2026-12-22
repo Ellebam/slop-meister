@@ -12,7 +12,7 @@ Run `slop action asc-read` with exactly one form.
 | `--feedback` | TestFlight feedback with screenshots | `build` and `tester` |
 | `--releases` | App Store versions | `build` |
 
-The command prints a receipt with `result_file`, a private JSON file. Its `data` is Apple's document and its `has_more` says whether Apple has another page. Each item in `data.data` gets `related` with the attributes and ID of each resource that belongs to it. This replaces Apple's `included` list. A resource is `null` when Apple says there is none and `"unavailable"` when the answer does not carry it. `betaBuildLocalizations` is a list with up to 50 texts for each build. The build number is `related.build.version`.
+The command prints a receipt with `result_file`, a private JSON file. Its `data` is Apple's document and its `has_more` says whether Apple has another page. Each item in `data.data` gets `related` with the attributes and ID of each resource that belongs to it. This replaces Apple's `included` list. A resource is `null` when Apple says there is none and `"unavailable"` when the answer does not carry it. `betaBuildLocalizations` is a list with up to 50 texts for each build. The build number is `related.build.version` for feedback and releases, and `attributes.version` for builds.
 
 ## Key and item
 
