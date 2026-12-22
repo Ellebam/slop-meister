@@ -15,3 +15,6 @@ tempfile.workspace = true
 rustix.workspace = true
 regex.workspace = true
 time.workspace = true
+
+[dev-dependencies]
+slop-testkit = { path = "../slop-testkit" }

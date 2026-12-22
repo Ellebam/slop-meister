@@ -85,6 +85,20 @@ fn exceptions<'a>(
     })
 }
 
+/// The patterns that search an API command for words, which the agy guard replaces for a plain read.
+pub(crate) fn api_words(policy: &Policy) -> Vec<String> {
+    let field = |t: &&String| matches!(t.as_str(), "-F" | "-iF" | "--field");
+    policy
+        .entries()
+        .filter(|(p, _)| p.starts_with("gh api -") || p.starts_with("glab api"))
+        .flat_map(|(p, r)| {
+            let fields = [&r.ask_when, &r.refuse_without_review];
+            let fields = fields.into_iter().flatten().flatten().filter(field);
+            exceptions(p, fields.chain(r.deny_tokens.iter().flatten()))
+        })
+        .collect()
+}
+
 // OpenCode uses the last matching key. Replacing a value must not move its key.
 #[derive(Default)]
 struct Bash {

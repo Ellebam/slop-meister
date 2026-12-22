@@ -137,17 +137,17 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
     let follow = "remote.origin.followRemoteHEAD=never";
     let start = &["clone", "--quiet", mode, "--no-checkout", "--origin=local"];
     let end = &["-c", refs, "-c", url, "-c", follow, "--", absolute, dir];
-    let copy = |more: &[&str]| ship::plain_git(s.repo(), &[start, more, end].concat());
+    let copy = |more: &[&str]| ship::git(s.repo(), &[start, more, end].concat());
     // A partial clone can lack files of remote branches. Without those branches a check that needs
     // one stops, and every other check still runs.
     copy(&["-c", local]).or_else(|e| if incomplete { copy(&[]) } else { Err(e) })?;
-    ship::plain_git(dest, &["remote", "remove", "local"])?;
+    ship::git(dest, &["remote", "remove", "local"])?;
     // Checks find the default branch by this name. The clone brought only its commit.
     let head = "refs/remotes/origin/HEAD";
     if let Ok(name) = s.git(&["symbolic-ref", "--quiet", head])
         && name.starts_with("refs/remotes/origin/")
     {
-        ship::plain_git(dest, &["symbolic-ref", head, &name])?;
+        ship::git(dest, &["symbolic-ref", head, &name])?;
     }
     ship::git(dest, &["checkout", "--quiet", "--detach", &c.base])?;
     if s.git(&["rev-parse", "HEAD^{tree}"])? != c.tree {

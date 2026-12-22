@@ -1,11 +1,12 @@
 mod session_common;
 use session_common::*;
+use slop_testkit::api::{run_with_input, text_for};
 use std::{
     fs,
     io::Write,
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
 };
 
 #[test]
@@ -43,10 +44,10 @@ exec "$EXE" remote-stdio
         "[features]\nslots=true\n",
         0o600,
     );
-    let run = |sender: &Path, args: &[&str]| {
+    let command = |sender: &Path, args: &[&str]| {
         let exe = env!("CARGO_BIN_EXE_slop");
-        let mut child = Command::new(exe)
-            .env_clear()
+        let mut cmd = Command::new(exe);
+        cmd.env_clear()
             .current_dir(if args.contains(&"--managed-by") {
                 sender.join(".orca/bots/sample")
             } else {
@@ -60,18 +61,12 @@ exec "$EXE" remote-stdio
             .env("PLOT_SESSION_ORCA", home.join("orca"))
             .arg("--json")
             .args(args)
-            .args(["--host", "sample"])
-            .stdout(Stdio::piped())
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"Mode: freeform\n\nCheck it.\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
+            .args(["--host", "sample"]);
+        cmd
+    };
+    let run = |sender: &Path, args: &[&str]| {
+        let mut cmd = command(sender, args);
+        let out = run_with_input(&mut cmd, text_for(args, "Mode: freeform\n\nCheck it.\n"));
         let reply = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
         (out.status.code().unwrap(), reply)
     };
@@ -152,7 +147,8 @@ exec "$EXE" remote-stdio
     );
     let clients = home.join(".local/bin");
     let codex = clients.join("codex");
-    write_file(&codex, "#!/bin/sh\nexit 0\n", 0o600);
+    write_file(&codex, "#!/bin/sh\nexit 0\n", 0o700);
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o600)).unwrap();
     symlink("/usr/bin/true", clients.join("claude")).unwrap();
     assert_eq!(run(&sender, &args).1["ok"], false);
     fs::set_permissions(codex, fs::Permissions::from_mode(0o700)).unwrap();
@@ -193,6 +189,27 @@ exec "$EXE" remote-stdio
         "{refused}"
     );
     assert!(!home.join("absent-repository").exists());
+
+    // A refused request names its field.
+    let field = "slopmeister-field";
+    let (_, refused) = run(&sender, &["launch", "relative/repo", "slopmeister", field]);
+    let message = refused["error"].as_str().unwrap();
+    assert!(
+        message.starts_with("remote launch refused: invalid request: repository"),
+        "{refused}"
+    );
+
+    // Text on stdin would be lost with --issue, so the sender refuses it, also for a preflight.
+    let issue = ["launch", absent, "slopmeister", field, "--issue", "5"];
+    for extra in [&[][..], &["--preflight"]] {
+        let (stdin, mut text) = std::io::pipe().unwrap();
+        text.write_all(b"Orders that would be lost.\n").unwrap();
+        let mut cmd = command(&sender, &[&issue, extra].concat());
+        let out = cmd.stdin(stdin).output().unwrap();
+        let refused: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let message = refused["error"].as_str().unwrap();
+        assert!(message.contains("--issue-id 5"), "{refused}");
+    }
     assert!(!home.join(".slop/sessions/slopmeister-early").exists());
 
     write_file(
@@ -227,7 +244,22 @@ esac
             && message.contains("Repair"),
         "{reply}"
     );
-    assert!(home.join(".slop/sessions/slopmeister-missing").is_dir());
+    assert!(message.contains("; exists: workspace /"), "{reply}");
+    let sessions = home.join(".slop/sessions");
+    assert!(sessions.join("slopmeister-missing").is_dir());
+
+    // An unclassified failure keeps the reason a local caller reads and says that no workspace exists.
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o777)).unwrap();
+    missing[2] = "slopmeister-unsafe";
+    let (_, reply) = run(&sender, &missing);
+    let message = reply["error"].as_str().unwrap();
+    assert!(
+        message.starts_with("uncertain_mutation: unsafe")
+            && message.ends_with("; exists: no workspace"),
+        "{reply}"
+    );
+    assert!(!sessions.join(missing[2]).exists());
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
     write_file(&sender.join(".config/slop/host"), "control", 0o600);
     write_file(
         &sender.join(".orca/bots/sample/bot.json"),
@@ -397,7 +429,8 @@ exec "$EXE" remote-stdio
 
     let run = || {
         let exe = env!("CARGO_BIN_EXE_slop");
-        let mut child = Command::new(exe)
+        // This preflight reads no text.
+        let out = Command::new(exe)
             .env_clear()
             .current_dir(&sender)
             .env("HOME", &sender)
@@ -417,17 +450,8 @@ exec "$EXE" remote-stdio
                 "--host",
                 "sample",
             ])
-            .stdout(Stdio::piped())
-            .stdin(Stdio::piped())
-            .spawn()
+            .output()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"Mode: spine\n\nCheck remote cargo preflight.\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
         let reply = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
         (out.status.code().unwrap(), reply)
     };

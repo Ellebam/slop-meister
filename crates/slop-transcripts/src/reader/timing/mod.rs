@@ -1,6 +1,6 @@
 //! Only stage times and local identities leave the native log reader.
 mod events;
-use super::{PASS, regular};
+use super::{PASS, Unavailable, regular};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -138,42 +138,47 @@ impl Reader {
     }
 }
 
+/// Reads one session. `head` stops at the first user message, which tells a worker launch.
+/// A session that does not count is `None`. One that cannot be read to its end is an error.
 pub fn read(
     path: &Path,
     bound: Option<&Path>,
-    budget: &mut usize,
     deadline: Instant,
-) -> Option<Timing> {
-    let file = regular(path).ok()?;
-    let meta = file.metadata().ok()?;
-    let bytes = usize::try_from(meta.len()).ok()?;
-    if meta.nlink() != 1 || bytes > 8 * PASS || bytes > *budget {
-        return None;
+    head: bool,
+) -> Result<Option<Timing>, Unavailable> {
+    let file = regular(path).map_err(|_| Unavailable)?;
+    let meta = file.metadata().map_err(|_| Unavailable)?;
+    if meta.nlink() != 1 {
+        return Err(Unavailable);
     }
-    let mut input = BufReader::new(file.take(bytes as u64));
+    let mut input = BufReader::new(file.take(meta.len()));
     let mut reader = Reader::default();
     if let Some(workspace) = bound {
         reader.result.workspace = workspace.into();
     }
     let mut line = Vec::new();
-    loop {
+    while !(head && reader.kickoff) {
         if Instant::now() >= deadline {
-            return None;
+            return Err(Unavailable);
         }
         line.clear();
         let size = (&mut input)
             .take(PASS as u64 + 1)
             .read_until(b'\n', &mut line)
-            .ok()?;
-        *budget = budget.checked_sub(size)?;
+            .map_err(|_| Unavailable)?;
         if size > PASS {
-            return None;
+            return Err(Unavailable);
         }
         if size == 0 {
             break;
         }
-        let row: Value = serde_json::from_slice(&line).ok()?;
-        let kind = row["type"].as_str()?;
+        let row: Value = match serde_json::from_slice(&line) {
+            Ok(row) => row,
+            // A live session can be in the middle of its last line.
+            Err(_) if !line.ends_with(b"\n") => break,
+            Err(_) => return Err(Unavailable),
+        };
+        let kind = row["type"].as_str().ok_or(Unavailable)?;
         if kind == "session_meta" {
             let p = &row["payload"];
             if p["source"].get("subagent").is_some()
@@ -182,12 +187,12 @@ pub fn read(
                 || p["originator"] == "codex_exec"
                 || p["parent_thread_id"].is_string()
             {
-                return None;
+                return Ok(None);
             }
-            reader.result.workspace = p["cwd"].as_str()?.into();
+            reader.result.workspace = p["cwd"].as_str().ok_or(Unavailable)?.into();
         }
         if row["isSidechain"] == true || row["entrypoint"] == "sdk-cli" {
-            return None;
+            return Ok(None);
         }
         if reader.result.workspace.as_os_str().is_empty()
             && let Some(path) = row["cwd"].as_str()
@@ -202,15 +207,17 @@ pub fn read(
             continue;
         };
         let stamp = OffsetDateTime::parse(stamp, &Rfc3339)
-            .ok()?
+            .map_err(|_| Unavailable)?
             .unix_timestamp();
         if !(1..100_000_000_000).contains(&stamp) {
-            return None;
+            return Err(Unavailable);
         }
         reader.tick(stamp);
         reader.observe(kind, &row);
     }
     let result = reader.result;
-    (reader.kickoff && result.workspace.is_absolute() && result.workspace.as_os_str().len() <= 4096)
-        .then_some(result)
+    Ok((reader.kickoff
+        && result.workspace.is_absolute()
+        && result.workspace.as_os_str().len() <= 4096)
+        .then_some(result))
 }

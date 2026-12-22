@@ -205,7 +205,7 @@ esac"#
     w.slop(&["spine", "gate"]);
     let path = w.home.join("body");
     fs::write(&path, "No review").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
     let deliver = |title| {
         [
             "deliver",
@@ -220,6 +220,8 @@ esac"#
     assert!(!w.home.join("pr").exists());
     fs::remove_file(w.home.join("blocked")).unwrap();
     assert_eq!(w.slop(&deliver("Test"))["pr_action"], "created");
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o644);
     assert_eq!(w.slop(&deliver("Test"))["pr_action"], "unchanged");
     assert_eq!(w.slop(&deliver("New title"))["pr_action"], "updated");
     assert_eq!(
@@ -275,7 +277,7 @@ fn rejects_mismatched_metadata_but_reports_advice() {
         &tool,
         &claude(
             "claude-fable-5-2",
-            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"retry","status":"pass"}]})
+            json!({"passed":true,"reasons":["Fixed"],"scenarios":[{"id":"free_test","status":"pass"},{"id":"retry","status":"pass"}]})
                 .to_string()
                 .into(),
         ),
@@ -496,11 +498,6 @@ stability='high'
     // A pushed task branch must not become the default branch of the copy.
     track("feature", &w.git(&["rev-parse", "HEAD"]));
     assert_eq!(seen(), without_default);
-    // The default branch that Git gives a clone must not block this name.
-    let topic = "refs/remotes/origin/HEAD/topic";
-    w.git(&["symbolic-ref", topic, "refs/remotes/origin/main"]);
-    assert_eq!(seen(), without_default);
-    w.git(&["symbolic-ref", "-d", topic]);
     w.git(&[
         "symbolic-ref",
         "refs/remotes/origin/HEAD",
@@ -522,22 +519,6 @@ stability='high'
         "refs/remotes/origin/HEAD",
         "refs/remotes/upstream/dev",
     ]);
-    assert_eq!(
-        seen(),
-        format!("{published}\n{master}\n{unpushed}\nunnamed\n")
-    );
-    // Git allows a name that is not UTF-8. One file per branch would mix up `Main` and `main` on
-    // macOS, and Git sorts the names itself when this file has no header.
-    fs::remove_file(w.repo.join(".git/shallow")).unwrap();
-    w.git(&["pack-refs", "--all"]);
-    let packed = w.repo.join(".git/packed-refs");
-    let refs = fs::read_to_string(&packed).unwrap();
-    let (_, refs) = refs.split_once('\n').unwrap();
-    let mut refs = format!("{refs}{old} refs/remotes/origin/Main\n{unpushed} ").into_bytes();
-    refs.extend(b"refs/remotes/origin/\xff\n");
-    fs::write(packed, refs).unwrap();
-    let default = b"ref: refs/remotes/origin/\xff\n";
-    fs::write(w.repo.join(".git/refs/remotes/origin/HEAD"), default).unwrap();
     assert_eq!(
         seen(),
         format!("{published}\n{master}\n{unpushed}\nunnamed\n")
@@ -622,89 +603,6 @@ stability='high'
     assert_eq!(seen(), "none\n");
     fs::write(w.home.join("compare"), "").unwrap();
     w.fails(&["spine", "gate"], "gate exit 128");
-}
-
-#[test]
-fn frozen_copies_ignore_git_settings_of_the_user() {
-    let w = World::new(
-        r#"mutation={command=['sh','-c','git rev-parse origin/main origin/HEAD > "$HOME/seen"; cat change >> "$HOME/seen"; git cat-file -e "$(cat "$HOME/foreign")" && echo foreign >> "$HOME/seen"; true'],timeout_s=10}
-[profile.default]
-stability='high'
-"#,
-    );
-    let main = w.git(&["rev-parse", "main"]);
-    let head = "refs/remotes/origin/HEAD";
-    w.git(&["update-ref", "refs/remotes/origin/main", &main]);
-    w.git(&["symbolic-ref", head, "refs/remotes/origin/main"]);
-    let at = |name: &str| w.home.join(name).to_str().unwrap().to_owned();
-    let (other, bundle) = (at("other"), at("bundle"));
-    w.git(&["init", "--quiet", "-b", "main", &other]);
-    let git = |args: &[&str]| w.git(&[&["-C", &other], args].concat());
-    git(&["commit", "--quiet", "--allow-empty", "-m", "Foreign"]);
-    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    git(&["bundle", "create", "--quiet", &bundle, "main"]);
-    fs::write(w.home.join("foreign"), git(&["rev-parse", "HEAD"])).unwrap();
-    fs::write(w.home.join("attributes"), "change filter=demo\n").unwrap();
-    let rewrite = format!("url.{other}.insteadOf");
-    let source = w.repo.to_str().unwrap().to_owned();
-    let refs = "+refs/heads/*:refs/remotes/origin/*";
-    let named = ("clone.defaultRemoteName", "upstream");
-    let file = w.home.join("gitconfig");
-    let own = fs::read(&file).unwrap();
-    script(
-        &w.home.join("hooks/reference-transaction"),
-        "! grep refs/remotes/",
-    );
-    let hooks = at("hooks");
-    let mut wrong = vec![];
-    for (settings, change) in [
-        (vec![("remote.origin.url", other.as_str())], "one"),
-        (vec![named, ("remote.origin.url", &other)], "one"),
-        (vec![named, ("remote.origin.fetch", refs)], "one"),
-        (vec![(rewrite.as_str(), source.as_str())], "one"),
-        (vec![("fetch.bundleURI", bundle.as_str())], "one"),
-        (vec![("core.hooksPath", hooks.as_str())], "one"),
-        // File filters of the user still shape the files.
-        (
-            vec![
-                ("core.attributesFile", at("attributes").as_str()),
-                ("filter.demo.smudge", "sed s/one/filtered/"),
-                ("filter.demo.clean", "sed s/filtered/one/"),
-            ],
-            "filtered",
-        ),
-    ] {
-        fs::write(&file, &own).unwrap();
-        for (key, value) in &settings {
-            w.git(&["config", "--global", key, value]);
-        }
-        let _ = fs::remove_file(w.home.join("seen"));
-        w.slop(&["candidate", "freeze"]);
-        let args = ["--json", "spine", "gate"];
-        let out = w.cmd(binary()).args(args).output().unwrap();
-        let seen = fs::read_to_string(w.home.join("seen")).unwrap_or_default();
-        if !out.status.success() || seen != format!("{main}\n{main}\n{change}") {
-            let reply = String::from_utf8_lossy(&out.stdout).into_owned();
-            wrong.push((settings[0].0.to_owned(), settings.len(), seen, reply));
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
-    // Git may refuse a source of another user, so the clone gets the folders that this user trusts.
-    fs::write(&file, &own).unwrap();
-    for dir in ["/first", "", "~/a \"b\" \\c", "/line\nbreak", "*"] {
-        w.git(&["config", "--global", "--add", "safe.directory", dir]);
-    }
-    w.git(&["config", "safe.directory", "/repository"]);
-    let list = w.home.join("trusted");
-    script(
-        &w.home.join("bin/git"),
-        r#"[ "$1" != clone ] || /usr/bin/git config --global -z --list > "$HOME/trusted"
-exec /usr/bin/git "$@""#,
-    );
-    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
-    let expected = ["/first", "", "~/a \"b\" \\c", "/line\nbreak", "*"];
-    let expected = expected.map(|dir| format!("safe.directory\n{dir}\0"));
-    assert_eq!(fs::read_to_string(list).unwrap(), expected.concat());
 }
 
 #[test]

@@ -15,7 +15,12 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-use crate::{clients, launch::Options, plots, workspace::hash};
+use crate::{
+    clients,
+    launch::{Options, pin},
+    plots, repository,
+    workspace::{absent, hash},
+};
 use rustix::{
     fd::OwnedFd,
     io::{Errno, FdFlags, fcntl_setfd},
@@ -34,11 +39,14 @@ use std::{
 };
 use toml::Value;
 
+type Row = BTreeMap<String, String>;
 const FILE: &str = ".slot.env";
 const PREPARED: &str = "prepared.json";
 const COMPOSE_FIX: &str = "Inspect the slot with docker compose ps --all.";
 // Matches slop_spine::ship::output's 90-second command budget (no fixed 60 s wait cap).
 const COMPOSE_WAIT_TIMEOUT: Duration = Duration::from_secs(90);
+// Per output stream. Many leftover one-off containers make `ps` long.
+const COMPOSE_OUTPUT_LIMIT: usize = 1024 * 1024;
 const COMPOSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 fn max(t: &Value) -> i64 {
     t.get("max").and_then(Value::as_integer).unwrap_or(6)
@@ -52,7 +60,15 @@ fn ports(t: &Value, n: i64) -> BTreeMap<String, i64> {
         .collect()
 }
 
+fn number(text: &str) -> bool {
+    text.parse::<u8>()
+        .is_ok_and(|n| (1..=99).contains(&n) && text == n.to_string())
+}
+
 fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    if absent(path) {
+        return Err(format!("missing {FILE}"));
+    }
     if !path
         .symlink_metadata()
         .is_ok_and(|m| m.is_file() && m.len() <= 65536)
@@ -70,10 +86,7 @@ fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
     if !["SLOT_TARGET", "SLOT_NAME"]
         .iter()
         .all(|k| row.get(*k).is_some_and(|s| plots::name(s)))
-        || !row.get("SLOT").is_some_and(|s| {
-            s.parse::<u8>()
-                .is_ok_and(|n| (1..=99).contains(&n) && s == &n.to_string())
-        })
+        || !row.get("SLOT").is_some_and(|s| number(s))
     {
         return Err("invalid slot identity".into());
     }
@@ -111,18 +124,112 @@ fn live(repo: &Path) -> Result<Vec<BTreeMap<String, String>>, String> {
     Ok(rows)
 }
 
+fn label(row: &Row) -> String {
+    format!(
+        "{} slot {}: {}",
+        row["SLOT_TARGET"], row["SLOT"], row["SLOT_NAME"]
+    )
+}
+
+/// The command that releases a slot, also after a removal that stopped halfway.
+pub(crate) fn command(repo: &Path, plot: &str, name: &str, n: &str, force: bool) -> String {
+    let repo = clients::quote(&repository::sanitize(&repo.to_string_lossy()));
+    let force = if force { " --force" } else { "" };
+    format!("slop slot down {repo} {plot} {name} --slot {n}{force}")
+}
+
+/// Slots of this repository that only the state folder still holds, with their release command.
+/// The state folder serves every repository, so a slot counts only when its worktree path is in use
+/// here or a launch reference names it.
+pub(crate) fn leftovers(repo: &Path, held: &[Row]) -> Result<Vec<(Row, String)>, String> {
+    // Without an installed checkout or a first allocation there is no state folder to read.
+    let Some(entries) = data_root().ok().and_then(|dir| fs::read_dir(dir).ok()) else {
+        return Ok(vec![]);
+    };
+    let mut rows = Vec::new();
+    for entry in entries {
+        // Another repository can own an unreadable record. `slot up` names it when it blocks a number.
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let Ok(row) = read(&path.join(FILE)) else {
+            continue;
+        };
+        let (plot, n, name) = (&row["SLOT_TARGET"], &row["SLOT"], &row["SLOT_NAME"]);
+        let ws = repo.join(".worktrees").join(name);
+        if path.file_name().and_then(|v| v.to_str()) != Some(&format!("{plot}-slot{n}"))
+            || held
+                .iter()
+                .any(|r| r["SLOT_TARGET"] == *plot && r["SLOT"] == *n && r["SLOT_NAME"] == *name)
+            || absent(&ws) && pin::saved(&ws)?.is_none()
+            || down::foreign(&row, &ws)?
+        {
+            continue;
+        }
+        let line = format!(
+            "{} leftover, release with: {}",
+            label(&row),
+            // Never `--force` here. The refusal names it together with what can be lost.
+            command(repo, plot, name, n, false)
+        );
+        rows.push((row, line));
+    }
+    rows.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(rows)
+}
+
+/// Refuses while a slot of this workspace is left over. The launch reference is the last proof of its
+/// owner, so it stays until the slot is free.
+pub(crate) fn settled(repo: &Path, ws: &Path) -> Result<(), String> {
+    let name = ws.file_name().and_then(|v| v.to_str());
+    match leftovers(repo, &[])?
+        .into_iter()
+        .find(|(row, _)| Some(row["SLOT_NAME"].as_str()) == name)
+    {
+        Some((_, line)) => Err(line),
+        None => Ok(()),
+    }
+}
+
+/// Names each slot number that a new allocation cannot use.
+fn taken(
+    repo: &Path,
+    plot: &str,
+    wanted: Option<&str>,
+    max: i64,
+    dir: &Path,
+    held: &[Row],
+) -> Result<Vec<String>, String> {
+    let left = leftovers(repo, held)?;
+    let mut rows = Vec::new();
+    for n in (1..=max).map(|n| n.to_string()) {
+        if wanted.is_some_and(|w| w != n) {
+            continue;
+        }
+        let data = dir.join(format!("{plot}-slot{n}"));
+        let mine = |r: &Row| r["SLOT_TARGET"] == plot && r["SLOT"] == n;
+        if let Some(row) = held.iter().find(|r| mine(r)) {
+            rows.push(format!("{} live", label(row)));
+        } else if let Some((_, line)) = left.iter().find(|(r, _)| mine(r)) {
+            rows.push(line.clone());
+        } else if !absent(&data) {
+            rows.push(match read(&data.join(FILE)) {
+                Ok(row) => format!("{} has no launch record in this checkout", label(&row)),
+                Err(e) => format!("{plot} slot {n}: {e} in {}", data.display()),
+            });
+        }
+    }
+    Ok(rows)
+}
+
 pub(crate) fn status(args: &[&str], render: crate::api::Renderer) -> Result<String, String> {
     if let [repo] = args {
-        return Ok(live(Path::new(repo))?
-            .iter()
-            .map(|r| {
-                format!(
-                    "{} slot {}: {}",
-                    r["SLOT_TARGET"], r["SLOT"], r["SLOT_NAME"]
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n"));
+        // Launch references hold absolute paths.
+        let repo = &Path::new(repo)
+            .canonicalize()
+            .map_err(|_| "invalid slot checkout")?;
+        let held = live(repo)?;
+        let mut rows: Vec<_> = held.iter().map(label).collect();
+        rows.extend(leftovers(repo, &held)?.into_iter().map(|(_, line)| line));
+        return Ok(rows.join("\n"));
     }
     if !args.is_empty() {
         return Err("expected at most one repository".into());
@@ -252,8 +359,9 @@ pub fn reserve(
     let mut sockets = Vec::new();
     let n = 'candidate: loop {
         let Some(n) = candidates.next() else {
+            blocked.extend(taken(root, target, wanted, max(t), &dir, &held)?);
             return Err(if blocked.is_empty() {
-                "slot out of range, live or holds residue".into()
+                "slot out of range".into()
             } else {
                 blocked.join(", ")
             });
@@ -349,7 +457,7 @@ pub(crate) fn recover(
     pending: bool,
 ) -> Result<(), String> {
     let repo = repo.ok_or("missing slot checkout")?;
-    let slot = owned(repo, ws, &o.plot, o.get("slot"))?;
+    let slot = owned(repo, ws, &o.plot, o.get("slot"), false)?;
     let setup = slot.pending(repo, ws, o, plot)?;
     if setup.is_some() != pending {
         return Err("slot preparation changed during redispatch".into());
@@ -583,7 +691,6 @@ fn compose_run(
     tail: &[&str],
     deadline: Instant,
     call_cap: Duration,
-    max_bytes: usize,
 ) -> Result<String, String> {
     let docker =
         gate::program("docker").ok_or_else(|| "tool docker missing. Check PATH.".to_string())?;
@@ -601,7 +708,7 @@ fn compose_run(
         .arg(file)
         .args(["-p", project])
         .args(tail);
-    let out = process::run(&mut cmd, timeout, max_bytes)
+    let out = process::run(&mut cmd, timeout, COMPOSE_OUTPUT_LIMIT)
         .map_err(|_| format!("docker compose {} failed. {COMPOSE_FIX}", tail[0]))?;
     if out.code == 124 {
         return Err(timed_out());
@@ -675,7 +782,6 @@ impl Allocation {
                 &["up", "-d"],
                 deadline,
                 COMPOSE_WAIT_TIMEOUT,
-                1024 * 1024,
             )?;
             let services = parse_compose_services(&compose_run(
                 &env,
@@ -684,7 +790,6 @@ impl Allocation {
                 &["config", "--format", "json"],
                 deadline,
                 Duration::from_secs(5),
-                1024 * 1024,
             )?)?;
             wait_compose_with(&services, deadline, COMPOSE_POLL_INTERVAL, |limit| {
                 compose_run(
@@ -694,7 +799,6 @@ impl Allocation {
                     &["ps", "--all", "--format", "json"],
                     limit,
                     Duration::from_secs(5),
-                    65536,
                 )
             })?;
         }
@@ -1012,7 +1116,7 @@ fn compose_wait_accepts_one_shot_zero_and_rejects_failures() {
     );
 }
 mod down;
-pub(crate) use down::{execute, owned, run};
+pub(crate) use down::{execute, holds, owned, run};
 
 // Charge only verification time. Allocation, setup and opening the client have their own limits.
 #[derive(Default)]
@@ -1181,7 +1285,6 @@ pub(crate) fn outputs(
             &["config", "--format", "json"],
             deadline,
             Duration::from_secs(2),
-            1024 * 1024,
         )?)?;
         let rows = compose_run(
             &env,
@@ -1190,7 +1293,6 @@ pub(crate) fn outputs(
             &["ps", "--all", "--format", "json"],
             deadline,
             Duration::from_secs(2),
-            65536,
         )?;
         let states = parse_compose_ps(&rows)?;
         match classify_compose(&services, &states) {

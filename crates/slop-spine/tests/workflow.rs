@@ -38,8 +38,7 @@ fn binary() -> &'static Path {
 }
 fn script(p: &Path, text: &str) {
     fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(p, format!("#!/bin/sh\nset -eu\n{text}\n")).unwrap();
-    fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(p, format!("#!/bin/sh\nset -eu\n{text}\n"), 0o700);
 }
 const CODEX: &str = r#"printf 'OpenAI Codex v0.177.1\n--------\nworkdir: .\nmodel: gpt-6.2-sol\nreasoning effort: high\n--------\n' >&2"#;
 const AGY: &str = r#"echo '{"event":"init","init":{"model":"gemini-4-neon-high"}}'
@@ -281,7 +280,7 @@ fn rejects_stale_failed_and_foreign_records_before_every_write() {
     script(&w.pinned, "exit 0");
     w.fails(DELIVER, "digest mismatch");
     w.absent();
-    fs::write(&w.pinned, bytes).unwrap();
+    slop_testkit::api::write_program(&w.pinned, bytes, 0o700);
     let report = w.slop(DELIVER);
     assert_eq!(report["pushed"], true);
     assert_eq!(report["review"], "not recorded");

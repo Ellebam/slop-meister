@@ -334,8 +334,7 @@ fn notes_and_read_only_tools() {
     a.run(&["questions", "check", "--set", "fields/demo/check/set.md"]);
     a.expect(&["obsidian", "--", "delete"], 2);
     let fake = a.path().join("obsidian");
-    fs::write(&fake, "#!/bin/sh\necho \"$@\"\n").unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(&fake, "#!/bin/sh\necho \"$@\"\n", 0o700);
     assert!(
         checked(
             a.call(&["obsidian", "--", "search", "--json"], 0)
@@ -387,4 +386,32 @@ fn named_writes_reject_git_metadata_before_staging() {
     }
     assert_eq!(h.git(&["rev-parse", "HEAD"]), old);
     assert!(h.git(&["diff", "--cached", "--name-only"]).is_empty());
+}
+
+#[test]
+fn adopt_without_drive_names_the_setting_and_changes_nothing() {
+    for config in ["", "[cellar]\nsync='none'\n"] {
+        let h = Home::new();
+        h.config(config);
+        h.run(&["init"]);
+        h.commit("note.md", "first");
+        let head = h.git(&["rev-parse", "HEAD"]);
+        for (text, code) in [("first", 0), ("other session", 1)] {
+            h.note("note.md", text);
+            let status = h.git(&["status", "--porcelain"]);
+            let out = h.call(&["adopt", "--", "note.md"], code).output().unwrap();
+            let shown = if code == 0 { &out.stdout } else { &out.stderr };
+            let shown = String::from_utf8_lossy(shown).into_owned();
+            checked(out);
+            let line = shown
+                .lines()
+                .find(|l| l.contains("cellar.sync = \"drive\""))
+                .unwrap_or_else(|| panic!("setting not named: {shown}"));
+            assert!(line.contains("nothing to adopt"), "{line}");
+            assert_eq!(h.git(&["rev-parse", "HEAD"]), head);
+            assert_eq!(h.git(&["status", "--porcelain"]), status);
+        }
+        h.expect(&["adopt", "--", "../outside.md"], 2);
+        h.expect(&["adopt", "--"], 2);
+    }
 }

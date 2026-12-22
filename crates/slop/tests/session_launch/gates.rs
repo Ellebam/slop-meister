@@ -128,17 +128,14 @@ fn gate_prepares_slot_and_workspace_dependencies() {
     t.env.insert("TEST_TOOL", "codex".into());
     t.env
         .insert("SLOT_STATE_DIR", path(&t.home.join("slots")).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
+    let port = base + 1;
     let config = t.home.join(".config/slop");
     put(
         config.join("overlay/plots/slopmeister/plot.toml"),
         PLOT.replace(
             "none = true",
-            &format!("max = 1\n[slots.ports]\nSAMPLE_PORT = {}", port - 1),
+            &format!("max = 1\n[slots.ports]\nSAMPLE_PORT = {base}"),
         ),
     );
     let profile = config.join("spine.toml");
@@ -480,6 +477,17 @@ fn delivery(high: bool) {
     };
     let pickup = ["spine", "receipt", "tester", "--run", "run_proof"];
     let recheck = ["spine", "receipt", "recheck", "--run", "run_proof"];
+    // A launch whose registration failed saves no route. Only the bound terminal makes it good.
+    for (tree, key) in [
+        (&child, "proof_route"),
+        (ws, "proof_runs"),
+        (&companion, "proof_runs"),
+    ] {
+        let file = t.config(tree).join("state.json");
+        let mut state = read(&file);
+        assert!(state.as_object_mut().unwrap().remove(key).is_some());
+        fs::write(&file, state.to_string()).unwrap();
+    }
     t.env.insert("ORCA_TERMINAL_HANDLE", "term_fixture".into());
     receipt(&t, &first, "pass", "tester", "proof terminal");
     t.env.insert("ORCA_TERMINAL_HANDLE", "term_proof".into());
@@ -489,11 +497,28 @@ fn delivery(high: bool) {
     put(&file, "run_abcdef12");
     receipt(&t, &first, "pass", "tester", "unconfirmed-run");
     put(file, run);
+    assert_eq!(t.ok(ws, &["spine", "explain"])["proof_runs"], json!([]));
+    receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
     assert_eq!(
         t.ok(ws, &["spine", "explain"])["proof_runs"],
         json!(["run_proof"])
     );
-    receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
+    // A missing or changed program must not vouch for a proof.
+    let release = read(t.config(ws).join("state.json"))["release"].clone();
+    let folder = home.join(".local/share/slop/releases");
+    let program = folder.join(release.as_str().unwrap()).join("slop");
+    let saved = t.root.join("program");
+    fs::rename(&program, &saved).unwrap();
+    receipt(&t, &first, "pass", "tester", "binary digest mismatch");
+    executable(&program, "#!/bin/sh\n# changed\n");
+    receipt(&t, &first, "pass", "tester", "binary digest mismatch");
+    fs::rename(saved, program).unwrap();
+    // A session exists here, so its error gets no hint for the time before a launch.
+    let guard = t.config(ws).join("spine.guard");
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o644)).unwrap();
+    let broken = t.error(ws, &["spine", "explain"], "spine.guard");
+    assert!(!broken["error"].as_str().unwrap().contains("spine resolve"));
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o600)).unwrap();
     receipt(&t, &first, "pass", "gate", "tester or recheck");
     fs::set_permissions(&evidence, fs::Permissions::from_mode(0o644)).unwrap();
     receipt(&t, &first, "pass", "tester", "private evidence");
@@ -655,18 +680,12 @@ fn readiness_stops_before_worker_and_rechecks_owned_slot() {
     let ws = &t.ws;
     t.env
         .insert("SLOT_STATE_DIR", path(&home.join("slots")).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
+    let port = base + 1;
     let config = home.join(".config/slop/overlay/plots/slopmeister/plot.toml");
     let plot = PLOT.replace(
         "none = true",
-        &format!(
-            "max=1\nsetup=['prepare']\ncompose='db.yml'\n[slots.ports]\nDB_PORT={}",
-            port - 1
-        ),
+        &format!("max=1\nsetup=['prepare']\ncompose='db.yml'\n[slots.ports]\nDB_PORT={base}"),
     );
     let up = [
         "slot",
@@ -808,7 +827,7 @@ esac
     fail(&reuse, "db");
     health("healthy");
     fail(&reuse, "DB_PORT");
-    let _db = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let _db = std::net::TcpListener::bind(("127.0.0.1", port as u16)).unwrap();
     let ready = t.ok(&bot, &reuse);
     assert!(ready["readiness_ms"].is_number(), "{ready}");
     eprintln!(
@@ -863,7 +882,7 @@ fn proof_permission_modes() {
                 refused["error"]
                     .as_str()
                     .unwrap()
-                    .contains("proof requires")
+                    .contains("--proof-for excludes --tool agy")
             );
             println!("{} proof agy unsupported", std::env::consts::OS);
         }
@@ -1068,6 +1087,11 @@ fn large_repo_preflight_without_default_repo() {
     let err = nogate["error"].as_str().unwrap();
     assert!(
         err.contains("Missing standard gate") && err.contains("[plot.custom.gate]"),
+        "{err}"
+    );
+    // An existing workspace keeps its settings until these options refresh them.
+    assert!(
+        err.contains("--redispatch --repin") && err.contains("--upgrade"),
         "{err}"
     );
     assert_ne!(err, "cannot run command");

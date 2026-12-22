@@ -28,7 +28,7 @@ The worker checks GitHub main before building and again before asking for approv
 
 Each host keeps the immediately preceding binary. Check `readlink ~/.local/share/slop/current` against the reported digest on each host. If interrupted, inspect both links first. Run `slop update --rollback` once on each host that switched. A second rollback selects the other binary again. The two hosts switch separately.
 
-Update and rollback refresh the release digest and delivered skill links of existing installed bot folders whose roster matches their install records, running the newly selected binary to sync skills while leaving notes, memory, own skills and unreviewed roster edits untouched. If a bot's skills cannot be refreshed (for example when rolling back to a binary built before this change), the update still completes and names the affected bot folders with the `slop install -- <paths>` repair command. Bot commands through the installed links pick up the change on the next call. The roster and permissions stay unchanged. If a profile refresh fails, the new binary is already selected. Inspect `slop install --diff` and follow [home installation](home-install.md) before using the affected bots. A roster edit requires a separate profile refresh.
+Update and rollback refresh the release digest and delivered skill links of existing installed bot folders whose roster matches their install records, running the newly selected binary to sync skills while leaving notes, memory, own skills and unreviewed roster edits untouched. If a bot's skills cannot be refreshed (for example because its folder is unsafe), the update still completes and refreshes the other bots. It names each affected folder with the reason and prints a repair command that works from any folder. Bot commands through the installed links pick up the change on the next call. The roster and permissions stay unchanged. If a profile refresh fails, the new binary is already selected. Inspect `slop install --diff` and follow [home installation](home-install.md) before using the affected bots. A roster edit requires a separate profile refresh.
 
 New workers use the selected binary. Running workers keep their pins. After installation or rollback, run `slop worker status --json` on each host. For each worker that needs the change, save its next step in the workspace notes and [restart from those notes](launcher-recovery.md#switch-the-worker-build) with `--redispatch --upgrade`. Check that its `release` matches the selected digest before resuming work. Leave other workers running.
 
@@ -67,7 +67,7 @@ dir=$(mktemp -d) && cd "$dir" &&
     { echo 'A check failed. Stop here.'; file=; false; }
 ```
 
-**Update.** Use this if `~/.local/share/slop/current` exists. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
+**Update.** Use this if `~/.local/share/slop/current` and `~/.local/bin/slop` exist. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
 
 ```sh
 chmod 755 "$file" &&
@@ -75,14 +75,16 @@ chmod 755 "$file" &&
     slop --version
 ```
 
-**First install.** Continue in the same terminal. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
+**First install.** Continue in the same terminal. If it stops before the end, run the same commands again. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv -n ~/.local/bin/slop ~/.local/bin/slop.old`.
 
 ```sh
 digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
 (umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest") &&
     install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop &&
-    ln -s ../share/slop/current/slop ~/.local/bin/slop &&
-    ln -s "releases/$digest" ~/.local/share/slop/current &&
+    { [ "$(readlink ~/.local/share/slop/current)" = "releases/$digest" ] ||
+        ln -sn "releases/$digest" ~/.local/share/slop/current; } &&
+    { [ "$(readlink ~/.local/bin/slop)" = ../share/slop/current/slop ] ||
+        ln -s ../share/slop/current/slop ~/.local/bin/slop; } &&
     ~/.local/bin/slop --version
 ```
 

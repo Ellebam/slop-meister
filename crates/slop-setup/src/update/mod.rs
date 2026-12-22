@@ -346,7 +346,7 @@ fn approve_unsigned(checkout: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn shell_arg(path: &Path) -> String {
+pub(crate) fn shell_arg(path: &Path) -> String {
     let text = path.to_string_lossy();
     if text
         .bytes()
@@ -395,7 +395,7 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             "release selected but bot refresh failed: {e}. Review slop install --diff"
         ))
     })?;
-    let mut failed = vec![];
+    let mut failed = refresh.refused;
     if !refresh.sync.is_empty() {
         let active =
             release(root, "current")?.ok_or_else(|| io::Error::other("missing active release"))?;
@@ -435,7 +435,8 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             .collect::<Vec<_>>()
             .join(" ");
         notes.push(format!(
-            "bot skills not refreshed for {folders}; run: slop install -- {args}"
+            "bot skills not refreshed for {folders}; run: (cd {} && ./slop install -- {args})",
+            shell_arg(&root.join("current"))
         ));
     }
     if !refresh.stale_roster.is_empty() {
@@ -603,7 +604,7 @@ fn refuses_mismatched_digest_and_attestation() {
     let artifact = dir.join(&name);
     let gh = dir.join("verify");
     let write_gh = |expected_ref: &str| {
-        fs::write(
+        slop_testkit::api::write_program(
             &gh,
             format!(
                 r#"#!/bin/sh
@@ -614,9 +615,8 @@ shift 5
 [ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners" ]
 "#
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
     };
     fs::write(dir.join("bundle.json"), "{}").unwrap();
     let stage = |body: &str| {

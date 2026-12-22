@@ -19,11 +19,18 @@ mod evidence;
 pub(crate) mod members;
 pub(crate) mod models;
 pub(crate) mod runner;
-use crate::{Result, arg, candidate, digest, lock::Session, read};
+use crate::{Result, arg, candidate, digest, lock::Session, read_text};
 use members::Group;
+pub use runner::redact;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+
+const FREE_TEST: &str = "First do a free test. Until it is done, do not open the guide, the diff or the source. From the goal and the access below, use the running product as its user would and try to break it. Choose your own inputs and order of steps. Report everything that is wrong, confusing or annoying as a finding with the exact input and what you saw. Report the free test as scenario free_test, as could_not_run when you did not use the running product.";
+const GUIDE: &str = "support-guide.md";
+const EXEMPT: &str = "The plan says that this change has no observable behavior. If the diff does change something a user sees or an AI reply, report that as a finding.";
 
 fn directory_digest(root: &Path) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
@@ -90,15 +97,25 @@ fn plan_section(text: &str) -> Result<Option<String>> {
     Ok(Some(body.into()))
 }
 fn plan(s: &Session) -> Result<String> {
-    let text = read(&s.repo().join(format!("{}-NOTES.md", s.launch.task)), false)?;
+    let text = read_text(&s.repo().join(format!("{}-NOTES.md", s.launch.task)))?;
     plan_section(&text)?.ok_or_else(|| "missing plan".into())
+}
+// Only the last live check line counts. Every other text, and a missing plan, leaves the change
+// visible.
+fn observable(s: &Session) -> bool {
+    !plan(s).is_ok_and(|body| {
+        body.lines()
+            .map(str::trim)
+            .rfind(|l| l.starts_with("Live check:"))
+            == Some("Live check: none: no observable behavior")
+    })
 }
 fn directory_plan(s: &Session) -> Result<Option<String>> {
     let path = s.repo().join(format!("{}-NOTES.md", s.launch.task));
     match path.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         _ => {
-            let text = read(&path, false)?;
+            let text = read_text(&path)?;
             plan_section(&text)
         }
     }
@@ -231,7 +248,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
     }
     let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
     let base_prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
-        (Some(path), None) => read(Path::new(path), false)?,
+        (Some(path), None) => read_text(Path::new(path))?,
         (None, Some(text)) => text.to_string(),
         _ => return Err("supply one review prompt".into()),
     };
@@ -243,7 +260,10 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         return Err("candidate differs".into());
     }
     let mut prompt = base_prompt.clone();
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let scratch = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| e.to_string())?;
     let original = if s.launch.directory {
         None
     } else {
@@ -267,8 +287,14 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             .clone_from(original.as_ref().ok_or("missing Git HEAD")?);
         candidate::checkout(s, &c, scratch.path())?;
         if mode == "diff" {
+            let visible = observable(s);
+            if visible {
+                required.insert("free_test".into());
+            }
+            let intro = if visible { FREE_TEST } else { EXEMPT };
+            prompt = format!("{intro}\n{base_prompt}");
             if let Some(path) = arg(args, "guide") {
-                let guide = read(Path::new(path), false)?;
+                let guide = read_text(Path::new(path))?;
                 for line in guide.lines() {
                     if let Some(heading) = line.trim().strip_prefix("### Scenario ") {
                         let (id, _) = heading.split_once(':').ok_or("missing scenario title")?;
@@ -278,10 +304,22 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
                         }
                     }
                 }
-                if required.is_empty() && s.settings.profile.stability != "low" {
+                if required.len() == usize::from(visible) && s.settings.profile.stability != "low" {
                     return Err("diff guide needs at least one named scenario".into());
                 }
-                prompt.push_str(&format!("\nGuide:\n{guide}"));
+                // Inside the prompt the guide would show the worker's view before the free test.
+                // The checkout is private, readable in each reviewer sandbox and removed after the
+                // run, and Git status does not list its own folder.
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(scratch.path().join(".git").join(GUIDE))
+                    .and_then(|mut f| f.write_all(guide.as_bytes()))
+                    .map_err(|e| e.to_string())?;
+                prompt.push_str(&format!(
+                    "\nThen read the guide at .git/{GUIDE} and run its scenarios."
+                ));
             } else if s.settings.profile.stability != "low" {
                 return Err("diff requires guide".into());
             }

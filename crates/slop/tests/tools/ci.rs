@@ -4,6 +4,9 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 fn put(file: &Path, text: &str, mode: u32) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
+    if mode & 0o111 != 0 {
+        return slop_testkit::api::write_program(file, text, mode);
+    }
     fs::write(file, text).unwrap();
     fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
 }
@@ -111,6 +114,7 @@ printf '{"v":1,"ok":true,"exit_code":0,"result":{"worktree":"%s","verified":true
             ("dropped", false, true, 1),
             ("dropped-again", false, false, 0),
             ("stopped", false, false, 0),
+            ("unread", false, false, 1),
         ] {
             let recorded = case
                 .split('-')
@@ -124,7 +128,7 @@ printf '{"v":1,"ok":true,"exit_code":0,"result":{"worktree":"%s","verified":true
             } else {
                 1
             };
-            let data = json!({"recorded":recorded,"first":attempt,"sha":sha,"foreign":case=="foreign","uncertain":case=="uncertain","merged":case=="merged","attempt":attempt});
+            let data = json!({"recorded":recorded,"first":attempt,"sha":sha,"foreign":case=="foreign","uncertain":case=="uncertain","merged":case=="merged","unread":case=="unread","attempt":attempt});
             fs::write(repo.join("run.json"), data.to_string()).unwrap();
             fs::write(repo.join("writes"), "").unwrap();
             let out = invoke(if status { &["--status"] } else { &[] });
@@ -143,6 +147,29 @@ printf '{"v":1,"ok":true,"exit_code":0,"result":{"worktree":"%s","verified":true
                     .count(),
                 writes
             );
+            let blocked = stderr.contains("CI RERUN BLOCKED");
+            assert_eq!(blocked, !success && case != "unread", "{case}: {stderr}");
+            if case == "unread" {
+                assert_eq!(out.status.code(), Some(3));
+                let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+                assert_eq!(last["result"], "queued");
+                assert_eq!(last["next"], "do not start again, read the state");
+                assert!(last["status_command"].as_str().unwrap().contains('7'));
+                // The next call can read the second attempt and starts nothing.
+                let mut data = data;
+                data["unread"] = json!(false);
+                data["attempt"] = json!(2);
+                fs::write(repo.join("run.json"), data.to_string()).unwrap();
+                let again = invoke(&[]);
+                assert!(String::from_utf8_lossy(&again.stderr).contains("already retried"));
+                assert_eq!(
+                    fs::read_to_string(repo.join("writes"))
+                        .unwrap()
+                        .lines()
+                        .count(),
+                    1
+                );
+            }
             if success {
                 let rows: Vec<Value> = stdout
                     .lines()

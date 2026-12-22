@@ -41,6 +41,13 @@ const COMMAND: &str = "BROWSER_COMMAND_REFUSED";
 const PROFILE: &str = "BROWSER_PROFILE_REFUSED";
 const URL: &str = "BROWSER_URL_REFUSED";
 const PREFIX: &str = "slopmeister-browser-";
+const LOST: &str = "BROWSER_CONNECTION_LOST";
+
+// The caller sees the path and the failed check, never the content of the file.
+fn refuse(path: &Path, why: impl std::fmt::Display) -> &'static str {
+    eprintln!("Refused {path:?}: {why}");
+    STATE
+}
 
 fn home() -> Result<PathBuf> {
     env::var_os("HOME")
@@ -49,34 +56,41 @@ fn home() -> Result<PathBuf> {
         .ok_or(STATE)
 }
 fn workspace() -> Result<PathBuf> {
-    env::var_os("SLOPMEISTER_SESSION_WORKSPACE")
+    let path = env::var_os("SLOPMEISTER_SESSION_WORKSPACE")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| env::current_dir().ok())
-        .ok_or(STATE)?
-        .canonicalize()
-        .map_err(|_| STATE)
+        .ok_or(STATE)?;
+    path.canonicalize().map_err(|e| refuse(&path, e))
 }
 fn temp() -> Result<PathBuf> {
-    Path::new("/tmp").canonicalize().map_err(|_| STATE)
+    let path = Path::new("/tmp");
+    path.canonicalize().map_err(|e| refuse(path, e))
+}
+fn own(meta: &fs::Metadata) -> bool {
+    meta.uid() == rustix::process::getuid().as_raw()
 }
 fn check_dir(path: &Path) -> Result<()> {
-    let meta = path.symlink_metadata().map_err(|_| STATE)?;
-    if !meta.is_dir()
-        || meta.uid() != rustix::process::getuid().as_raw()
-        || meta.mode() & 0o077 != 0
-        || path.canonicalize().map_err(|_| STATE)? != path
-    {
-        return Err(STATE);
-    }
-    Ok(())
+    let meta = path.symlink_metadata().map_err(|e| refuse(path, e))?;
+    let why = if !meta.is_dir() {
+        "not a folder"
+    } else if !own(&meta) {
+        "another user owns it"
+    } else if meta.mode() & 0o077 != 0 {
+        "other users have access"
+    } else if path.canonicalize().map_err(|e| refuse(path, e))? != path {
+        "the path contains a link"
+    } else {
+        return Ok(());
+    };
+    Err(refuse(path, why))
 }
 fn private(path: &Path) -> Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(path)
-        .map_err(|_| STATE)?;
+        .map_err(|e| refuse(path, e))?;
     check_dir(path)
 }
 fn validate_profile(s: &str) -> Result<()> {
@@ -91,7 +105,8 @@ pub(super) struct Browser {
 }
 impl Browser {
     fn save(&self) -> Result<()> {
-        state::save(&self.root.join("owner.json"), &self.owner).map_err(|_| STATE)
+        let path = self.root.join("owner.json");
+        state::save(&path, &self.owner).map_err(|e| refuse(&path, e))
     }
     pub(super) fn open(path: &str) -> Result<Self> {
         let root = PathBuf::from(path);
@@ -99,23 +114,27 @@ impl Browser {
             || !root
                 .file_name()
                 .and_then(|s| s.to_str())
-                .is_some_and(|s| s.starts_with(PREFIX))
+                .and_then(|s| s.strip_prefix(PREFIX))
+                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         {
+            // The argument can be a sign-in address, so it is not repeated.
+            eprintln!("Refused: the argument is no browser state folder");
             return Err(STATE);
         }
         check_dir(&root)?;
-        let owner: Value = state::load(&root.join("owner.json")).map_err(|_| STATE)?;
-        if owner["worktree"] != json!(workspace()?)
-            || owner["filtered"] != true
-            || !owner["own"].is_string()
-        {
-            return Err(STATE);
+        let path = root.join("owner.json");
+        let owner: Value = state::load(&path).map_err(|e| refuse(&path, e))?;
+        if owner["worktree"] != json!(workspace()?) {
+            return Err(refuse(&path, "it belongs to another worktree"));
+        }
+        if owner["filtered"] != true || !owner["own"].is_string() {
+            return Err(refuse(&path, "its start did not finish"));
         }
         let profile = owner["profile"].as_str().ok_or(STATE)?;
         match owner["mode"].as_str() {
             Some("orca") => orca::profile_id(profile)?,
             Some("playwright") => validate_profile(profile)?,
-            _ => return Err(STATE),
+            _ => return Err(refuse(&path, "unknown browser mode")),
         }
         Ok(Self { root, owner })
     }
@@ -125,8 +144,8 @@ impl Browser {
     fn start(args: &clap::ArgMatches, url: &str) -> Result<Value> {
         let (origin, path) = input::address(url)?;
         let profile = args.get_one::<String>("profile").ok_or(PROFILE)?;
-        let config =
-            Config::load(&Paths::new(&home()?).map_err(|_| STATE)?, []).map_err(|_| STATE)?;
+        let paths = Paths::new(&home()?).map_err(|_| STATE)?;
+        let config = Config::load(&paths, []).map_err(|e| refuse(&paths.config(), e.kind()))?;
         let mode = args
             .get_one::<String>("mode")
             .map(String::as_str)
@@ -141,7 +160,7 @@ impl Browser {
             .prefix(PREFIX)
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir_in(temp()?)
-            .map_err(|_| STATE)?;
+            .map_err(|e| refuse(Path::new("/tmp"), e))?;
         let address = format!("{origin}{path}")
             .chars()
             .take(1024)
@@ -175,19 +194,39 @@ impl Browser {
         } else {
             self.detach()?
         }
-        for entry in fs::read_dir(&self.root).map_err(|_| STATE)? {
-            let file = entry.map_err(|_| STATE)?;
-            if !matches!(file.file_name().to_str(), Some("owner.json" | "playwright"))
-                || file.path().is_symlink()
-            {
-                return Err(STATE);
+        let root = &self.root;
+        let mut checked = vec![];
+        for entry in fs::read_dir(root).map_err(|e| refuse(root, e))? {
+            let entry = entry.map_err(|e| refuse(root, e))?;
+            let path = entry.path();
+            let meta = entry.metadata().map_err(|e| refuse(&path, e))?;
+            let name = entry.file_name();
+            // A killed command leaves its helper folder or file, as tempfile names it.
+            let known = name.to_str().is_some_and(|name| {
+                matches!(name, "owner.json" | "playwright")
+                    || name.strip_prefix(".tmp").is_some_and(|s| {
+                        s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+            });
+            if !known || !own(&meta) || !(meta.is_file() || meta.is_dir()) {
+                return Err(refuse(&path, "unknown entry"));
+            }
+            if name != "owner.json" {
+                checked.push((path, meta.is_dir()));
             }
         }
-        if self.root.join("playwright").exists() {
-            fs::remove_dir_all(self.root.join("playwright")).map_err(|_| STATE)?;
+        // Remove only what was checked, and owner.json last, so a failed close can run again.
+        for (path, folder) in checked {
+            let removed = if folder {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            removed.map_err(|e| refuse(&path, e))?;
         }
-        fs::remove_file(self.root.join("owner.json")).map_err(|_| STATE)?;
-        fs::remove_dir(&self.root).map_err(|_| STATE)
+        let owner = root.join("owner.json");
+        fs::remove_file(&owner).map_err(|e| refuse(&owner, e))?;
+        fs::remove_dir(root).map_err(|e| refuse(root, e))
     }
 }
 fn allowed(argv: &[&str]) -> Result<()> {

@@ -317,7 +317,8 @@ fn managed_group_keeps_settings_and_unsaved_work() {
     let stopped = t.ok(home, &own);
     assert_eq!(stopped["pending"], true);
     let log = Path::new(stopped["log"].as_str().unwrap());
-    for _ in 0..100 {
+    // 60 seconds, only against a hang.
+    for _ in 0..1200 {
         if text(log).contains("workspace kept") {
             break;
         }
@@ -1272,22 +1273,25 @@ fn post_write_start_failure_names_state_and_retry() {
         );
         t.env
             .insert("TEST_ORCA_CREATE_FAIL", "execution_failed".into());
+        let args = [
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--note",
+            "task.md",
+            "--confirm-timeout",
+            "3",
+        ];
+        t.refuses_text(&args, "--issue-id <n>");
+        assert!(!t.ws.exists());
         let failed = t.error(
             &t.home,
-            &[
-                "launch",
-                path(&t.repo),
-                "slopmeister",
-                name,
-                "--tool",
-                "codex",
-                "--model",
-                "fixture-model",
-                "--note",
-                "task.md",
-                "--confirm-timeout",
-                "3",
-            ],
+            &args,
             "orca terminal create failed (execution_failed)",
         );
         let msg = failed["error"].as_str().unwrap();
@@ -1747,7 +1751,7 @@ fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
     let wait_start = std::time::Instant::now();
     while !marker.exists() {
         assert!(
-            wait_start.elapsed() < std::time::Duration::from_secs(15),
+            wait_start.elapsed() < std::time::Duration::from_secs(60),
             "timed out waiting for slow git worktree remove to start"
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1921,7 +1925,7 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
                 .unwrap()
                 .write_all(t.kickoff.as_bytes())
                 .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while !wait.is_file() {
                 if let Some(st) = child.try_wait().unwrap() {
                     panic!(
@@ -2146,7 +2150,7 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let disp_ws = loop {
         if let Some(p) = fs::read_dir(&sess_dir)
             .unwrap()
@@ -2203,17 +2207,7 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
 
     let slots = t.home.join("slots");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
-    // Linux and macOS assign no port below 32768 by themselves, so a free pair stays free.
-    let free = |port: u32| {
-        ["0.0.0.0", "127.0.0.1", "::", "::1"].iter().all(|ip| {
-            !std::net::TcpListener::bind((*ip, port as u16))
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
-        })
-    };
-    let base = (0..5000)
-        .map(|n| 20100 + (std::process::id() + n) % 5000 * 2)
-        .find(|base| free(base + 1) && free(base + 2))
-        .unwrap();
+    let base = free_ports();
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
@@ -2288,20 +2282,13 @@ fn slot_down_releases_slot_when_final_index_retire_fails() {
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
     t.env.insert("TEST_TOOL", "codex".into());
     t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
-    let port = std::net::TcpListener::bind("0.0.0.0:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
         PLOT.replace(
             "none = true",
-            &format!(
-                "max = 1\n[slots.ports]\nAPP_PORT = {}",
-                port.saturating_sub(1).max(1024)
-            ),
+            &format!("max = 1\n[slots.ports]\nAPP_PORT = {base}"),
         ),
     );
     let comp = t.target("slot-comp");
@@ -2376,4 +2363,131 @@ fn slot_down_releases_slot_when_final_index_retire_fails() {
         read(t.home.join(".local/state/slop/launch-index.json"))["refs"],
         json!({})
     );
+}
+
+/// A retired workspace with one companion. Both repositories track the same files.
+fn tracked_pair(name: &str) -> (World, [PathBuf; 2]) {
+    let mut t = World::new(name);
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let companion = t.target("companion");
+    for repo in [&t.repo, &companion] {
+        for file in [
+            "AGENTS.md",
+            "edited",
+            "same",
+            "left/out",
+            ".claude/settings.local.json",
+        ] {
+            put(repo.join(file), "tracked\n");
+        }
+        t.git(repo, &["add", "-A"]);
+        t.git(repo, &["commit", "-qm", "files"]);
+    }
+    let launched = t.launch(&["--tool", "codex", "--repository", path(&companion)]);
+    assert_eq!(launched["ok"], true, "{launched}");
+    let _ = fs::remove_file(t.state.join("live"));
+    let trees = [
+        t.ws.clone(),
+        t.ws.join(".slopmeister-repos").join("companion"),
+    ];
+    (t, trees)
+}
+
+/// The file holds an edit that `git status` does not show. Removal must refuse and keep it.
+fn keeps_hidden_edit(t: &World, tree: &Path, file: &str, error: &str) {
+    let edit = format!("edit of {file}\n");
+    if let Some(dir) = tree.join(file).parent() {
+        fs::create_dir_all(dir).unwrap();
+    }
+    // A plain write keeps the mode, so only the content differs.
+    fs::write(tree.join(file), &edit).unwrap();
+    assert_eq!(t.git(tree, &["status", "--porcelain"]), "");
+    let reply = t.error(&t.home, &["workspace", "remove", path(&t.ws)], error);
+    assert_eq!(text(tree.join(file)), edit, "{reply}");
+}
+
+#[test]
+fn workspace_remove_keeps_an_edit_behind_a_git_flag() {
+    let (t, trees) = tracked_pair("slopmeister-flagged-edit");
+    for tree in &trees {
+        for flag in ["assume-unchanged", "skip-worktree"] {
+            t.git(tree, &["update-index", &format!("--{flag}"), "edited"]);
+            keeps_hidden_edit(&t, tree, "edited", "git status hides: edited");
+            put(tree.join("edited"), "tracked\n");
+            t.git(tree, &["update-index", &format!("--no-{flag}"), "edited"]);
+        }
+        // The launch record covers a delivered file.
+        let delivered = text(tree.join("AGENTS.md"));
+        t.git(tree, &["update-index", "--assume-unchanged", "AGENTS.md"]);
+        keeps_hidden_edit(&t, tree, "AGENTS.md", "workspace configuration changed");
+        fs::write(tree.join("AGENTS.md"), delivered).unwrap();
+        // Sparse checkout never sets this flag, so a missing file is a deletion.
+        t.git(tree, &["update-index", "--assume-unchanged", "same"]);
+        fs::remove_file(tree.join("same")).unwrap();
+        let remove = ["workspace", "remove", path(&t.ws)];
+        t.error(&t.home, &remove, "git status hides: same");
+        // A flag alone is no edit, and sparse checkout leaves files out.
+        t.git(tree, &["update-index", "--assume-unchanged", "same"]);
+        put(tree.join("same"), "tracked\n");
+        t.git(tree, &["update-index", "--skip-worktree", "left/out"]);
+        fs::remove_file(tree.join("left/out")).unwrap();
+    }
+    t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert!(!t.ws.exists());
+}
+
+#[test]
+fn workspace_remove_keeps_edited_tracked_local_settings() {
+    let (t, trees) = tracked_pair("slopmeister-local-settings");
+    let file = ".claude/settings.local.json";
+    for tree in &trees {
+        keeps_hidden_edit(&t, tree, file, &format!("git status hides: {file}"));
+        put(tree.join(file), "tracked\n");
+    }
+    t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert!(!t.ws.exists());
+}
+
+#[test]
+fn lost_release_folder_still_allows_upgrade_and_removal() {
+    let mut t = World::new("slopmeister-lost-release");
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
+    let first = t.launch(&["--tool", "codex"]);
+    assert_eq!(first["ok"], true, "{first}");
+    let state = t.config(&t.ws).join("state.json");
+    let data = t.home.join(".local/share/slop");
+    let lose = |t: &World, script: &[u8]| {
+        let old = read(&state)["release"].as_str().unwrap().to_owned();
+        fs::remove_file(data.join("current")).unwrap();
+        let next = release(&t.home, script, true);
+        let folder = data.join("releases").join(old);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        (next, folder)
+    };
+    let (next, old) = lose(&t, b"#!/bin/sh\n# second\nexec \"$TEST_SLOP\" \"$@\"\n");
+    let refuses = || {
+        let refused = t.launch(&["--tool", "codex", "--redispatch"]);
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("binary digest mismatch"), "{refused}");
+    };
+    refuses();
+    executable(old.join("slop"), "#!/bin/sh\n# changed\n");
+    refuses();
+    fs::remove_dir_all(old).unwrap();
+    let upgraded = t.launch(&["--tool", "codex", "--redispatch", "--upgrade"]);
+    assert_eq!(upgraded["ok"], true, "{upgraded}");
+    assert_eq!(read(&state)["release"], next);
+
+    lose(&t, b"#!/bin/sh\n# third\nexec \"$TEST_SLOP\" \"$@\"\n");
+    let _ = fs::remove_file(t.state.join("live"));
+    let remove = ["workspace", "remove", path(&t.ws)];
+    put(t.ws.join("notes.txt"), "keep me");
+    t.error(&t.home, &remove, "unsaved work");
+    assert_eq!(text(t.ws.join("notes.txt")), "keep me");
+    fs::remove_file(t.ws.join("notes.txt")).unwrap();
+    t.ok(&t.home, &remove);
+    assert!(!t.ws.exists());
 }

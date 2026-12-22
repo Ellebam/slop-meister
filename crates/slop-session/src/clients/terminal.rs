@@ -201,18 +201,6 @@ const MARK_REDISPATCH: &str = " [retry:redispatch]";
 const MARK_CONFIRM: &str = " [retry:confirm]";
 const MARK_INSPECT: &str = " [retry:inspect]";
 
-pub(crate) fn retry_phase_marker(text: &str) -> Option<RetryPhase> {
-    if text.ends_with(MARK_REDISPATCH) {
-        Some(RetryPhase::Redispatch)
-    } else if text.ends_with(MARK_CONFIRM) {
-        Some(RetryPhase::Confirm)
-    } else if text.ends_with(MARK_INSPECT) {
-        Some(RetryPhase::Inspect)
-    } else {
-        None
-    }
-}
-
 pub(crate) fn strip_retry_marker(text: &str) -> Option<(&str, RetryPhase)> {
     for (marker, phase) in [
         (MARK_REDISPATCH, RetryPhase::Redispatch),
@@ -236,7 +224,6 @@ pub(crate) fn retry_command(
     phase: RetryPhase,
     host: Option<&str>,
     remote_binary: Option<&str>,
-    issue_exists: bool,
 ) -> String {
     if o.has("proof-for") && phase != RetryPhase::Confirm {
         if let Some(ws) = ws {
@@ -267,8 +254,11 @@ pub(crate) fn retry_command(
         }
         RetryPhase::Redispatch => {
             parts.push("--redispatch".into());
-            parts.push("--tool".into());
-            parts.push(safe_arg(o.tool()));
+            // Without a tool the remote worker keeps its saved one, which this side does not know.
+            if host.is_none() || o.has("tool") {
+                parts.push("--tool".into());
+                parts.push(safe_arg(o.tool()));
+            }
         }
         RetryPhase::Inspect => unreachable!(),
     }
@@ -288,13 +278,17 @@ pub(crate) fn retry_command(
         if let Some(resume) = o.get("resume") {
             parts.push("--resume".into());
             parts.push(safe_arg(resume));
-        } else if let Some(issue) = o.get("issue").filter(|_| issue_exists) {
+        } else if let Some(issue) = o.get("issue") {
             parts.push("--issue".into());
             parts.push(safe_arg(issue));
         } else if let Some(note) = o.get("note") {
             parts.push("--note".into());
             parts.push(safe_arg(note));
         } else {
+            if let Some(issue) = o.get("issue-id") {
+                parts.push("--issue-id".into());
+                parts.push(safe_arg(issue));
+            }
             parts.push("<".into());
             parts.push("<kickoff-file>".into());
         }
@@ -302,14 +296,15 @@ pub(crate) fn retry_command(
     parts.join(" ")
 }
 
-fn describe_existing(ws: &Path, terminal_note: &str) -> (String, bool) {
+pub(crate) fn describe_existing(ws: &Path, terminal_note: &str) -> String {
     let mut items = Vec::new();
-    let mut issue_exists = false;
     if ws.exists() {
         items.push(format!(
             "workspace {}",
             super::sanitize_text(&ws.to_string_lossy(), 4096)
         ));
+    } else {
+        items.push("no workspace".into());
     }
     if let Ok(dir) = workspace::location(ws) {
         if dir.join("state.json").is_file() {
@@ -320,7 +315,6 @@ fn describe_existing(ws: &Path, terminal_note: &str) -> (String, bool) {
         }
         if dir.join("issue.json").is_file() {
             items.push("issue.json".into());
-            issue_exists = true;
         }
     }
     if ws.join(".slot.env").is_file() {
@@ -329,7 +323,7 @@ fn describe_existing(ws: &Path, terminal_note: &str) -> (String, bool) {
     if !terminal_note.is_empty() {
         items.push(terminal_note.to_owned());
     }
-    (items.join(", "), issue_exists)
+    items.join(", ")
 }
 
 pub(crate) fn format_post_write(
@@ -340,7 +334,7 @@ pub(crate) fn format_post_write(
     phase: RetryPhase,
     remote: bool,
 ) -> String {
-    let (exists, issue_exists) = describe_existing(ws, terminal_note);
+    let exists = describe_existing(ws, terminal_note);
     if remote {
         let marker = match phase {
             RetryPhase::Redispatch => MARK_REDISPATCH,
@@ -349,7 +343,7 @@ pub(crate) fn format_post_write(
         };
         return format!("{cause}; exists: {exists}{marker}");
     }
-    let retry = retry_command(o, Some(ws), phase, None, None, issue_exists);
+    let retry = retry_command(o, Some(ws), phase, None, None);
     format!("{cause}; exists: {exists}; retry: {retry}")
 }
 
@@ -498,13 +492,12 @@ where
     F: FnMut(&[&str], std::time::Duration) -> Result<Value, super::OrcaError>,
 {
     use std::time::{Duration, Instant};
+    // The window limits when a call may start. Each call keeps its full time.
     let deadline = Instant::now() + window;
     let selector = format!("path:{}", ws.display());
     let quoted = quote(&command.to_string_lossy());
     let mut retries = 0u32;
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let timeout = remaining.min(Duration::from_secs(30));
         match call(
             &[
                 "terminal",
@@ -516,7 +509,7 @@ where
                 "--command",
                 &quoted,
             ],
-            timeout,
+            Duration::from_secs(30),
         ) {
             Ok(created) => {
                 let handle = created["terminal"]["handle"]
@@ -526,10 +519,6 @@ where
                 return Ok((handle.to_owned(), retries));
             }
             Err(super::OrcaError::Failed { code }) if code == "selector_not_found" => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left <= sleep_step {
-                    return Err(super::OrcaError::Failed { code });
-                }
                 retries = retries.saturating_add(1);
                 if !directory && let Some(repo) = ws.parent().and_then(Path::parent) {
                     let _ = call(
@@ -539,14 +528,13 @@ where
                             "--repo",
                             &format!("path:{}", repo.display()),
                         ],
-                        left.min(Duration::from_secs(5)),
+                        Duration::from_secs(5),
                     );
                 }
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left <= sleep_step {
+                std::thread::sleep(sleep_step);
+                if Instant::now() >= deadline {
                     return Err(super::OrcaError::Failed { code });
                 }
-                std::thread::sleep(sleep_step);
             }
             Err(err) => return Err(err),
         }
@@ -846,8 +834,11 @@ mod tests {
             cmd,
             std::time::Duration::from_millis(60),
             std::time::Duration::from_millis(15),
-            |args, _| {
+            |args, timeout| {
                 seen.push(format!("{} {}", args[0], args[1]));
+                if args[0] == "terminal" {
+                    assert_eq!(timeout, std::time::Duration::from_secs(30));
+                }
                 if args[0] == "worktree" {
                     Ok(json!({"worktrees": []}))
                 } else {
@@ -913,11 +904,17 @@ mod tests {
             flags,
             native: vec![],
         };
-        let cmd = retry_command(&opts, None, RetryPhase::Redispatch, None, None, false);
+        let cmd = retry_command(&opts, None, RetryPhase::Redispatch, None, None);
         assert_eq!(
             cmd,
             "slop launch /tmp/repo slopmeister slopmeister-resume --redispatch --tool claude --resume 00000000-0000-4000-8000-000000000001"
         );
         assert!(!cmd.contains("<kickoff-file>"));
+
+        // The remote worker knows its saved tool, and a default from this side can be the wrong one.
+        let mut saved = opts;
+        saved.flags.remove("tool");
+        let cmd = retry_command(&saved, None, RetryPhase::Redispatch, Some("sample"), None);
+        assert!(!cmd.contains("--tool"), "{cmd}");
     }
 }

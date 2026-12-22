@@ -28,6 +28,16 @@ fn route(ws: &Path, child: &Value, terminal: &str) -> Result<(Value, Vec<PathBuf
     let tester = Identity::read(ws)?;
     let home = identity::home()?;
     let saved = workspace::verify(parent)?;
+    // `verify` leaves the program out. A missing or changed one must not vouch for a proof.
+    for state in [child, &saved] {
+        workspace::pinned(
+            &state["release"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned()
+                .try_into()?,
+        )?;
+    }
     if child["run"] != "proof"
         || child["shipping"] != "deny"
         || saved["run"] != "worker"
@@ -99,11 +109,17 @@ pub(crate) fn register(ws: &Path, result: &mut Value) -> Result<(), String> {
 
 pub fn submit(args: &clap::ArgMatches) -> Result<Value, String> {
     let ws = std::env::current_dir().map_err(|_| "missing proof workspace")?;
-    let child = workspace::verify(&ws)?;
+    let mut child = workspace::verify(&ws)?;
     let dir = workspace::location(&ws)?;
-    let _guard =
-        Lock::acquire(&dir.join("spine.guard")).map_err(|_| "proof session busy or unsafe")?;
+    let _guard = slop_spine::lock::guard(&dir.join("spine.guard"))?;
     let handle = std::env::var("ORCA_TERMINAL_HANDLE").map_err(|_| "use the proof terminal")?;
+    // The registration of the launch failed. A saved identity is a confirmed launch.
+    if child["proof_route"].is_null() {
+        let session = Identity::read(&ws)?.session_id;
+        let mut launch = json!({"confirmed":true,"session":session,"terminal":handle});
+        register(&ws, &mut launch)?;
+        child = workspace::verify(&ws)?;
+    }
     let (binding, paths) = route(&ws, &child, &handle)?;
     if child["proof_route"] != binding {
         return Err("proof route changed, check the confirmed launch and both Runs".into());
