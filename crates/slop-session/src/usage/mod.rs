@@ -26,7 +26,7 @@ pub(crate) fn home(m: &ArgMatches) -> Result<PathBuf, String> {
 
 pub(crate) fn startup(path: &str) -> Result<Value, String> {
     let (report, d) = reader::measure(Path::new(path)).map_err(|_| "unavailable transcript")?;
-    if report.batch.truncated {
+    if report.batch.truncated || d.attachments_cut {
         return Err("incomplete transcript".into());
     }
     let counts = d.startup.ok_or("first assistant turn has no usage")?;

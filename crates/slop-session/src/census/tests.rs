@@ -308,3 +308,27 @@ fn old_logs_do_not_use_up_the_file_limit_and_left_out_logs_are_counted() {
     assert_eq!(result["coverage"]["left_out_files"], 2);
     assert_eq!(result["files"], MAX_FILES);
 }
+
+#[test]
+fn a_chat_with_too_many_attachments_still_counts() {
+    let many = |names: usize, rows: usize| {
+        let names: Vec<_> = (0..names).map(|n| format!("mcp__demo__{n}")).collect();
+        let row = json!({"type":"attachment","attachment":{"type":"tools","names":names}});
+        vec![row; rows]
+    };
+    for attachments in [many(1, 4097), many(4097, 1)] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".claude/projects/demo/long.jsonl");
+        let mut rows = vec![user("Goal: private words")];
+        rows.extend(attachments);
+        rows.push(answer("a1", "/work/tools", json!([])));
+        write(&path, &rows);
+        let result = census(home.path());
+        assert_eq!(result["coverage"]["unreadable_files"], 0);
+        assert_eq!(result["cells"][0]["requests"], 1);
+        assert_eq!(result["messages"]["W1"]["messages"]["kickoff"], 1);
+        // The startup view lists attachments, so it never shows a cut list as the whole one.
+        let path = path.canonicalize().unwrap();
+        assert!(crate::usage::startup(path.to_str().unwrap()).is_err());
+    }
+}
