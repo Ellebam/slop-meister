@@ -155,7 +155,8 @@ fn interrupted_and_foreign_session_state_fails_closed() {
     w.fails(PLAN, "digest changed");
     fs::write(&lock, bytes).unwrap();
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
-    w.fails(PLAN, "unsafe file");
+    w.fails(PLAN, "unsafe file mode 0644, run chmod 0600");
+    w.fails(PLAN, "spine.lock.toml");
 }
 
 #[test]

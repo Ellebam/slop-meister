@@ -25,7 +25,7 @@ pub const COMMANDS: &[&[slop_core::Command]] = &[
     receipt::COMMANDS,
 ];
 
-use slop_core::api::{hex, paths::Paths, validate};
+use slop_core::api::{hex, paths, paths::Paths, validate};
 use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, String>;
 
@@ -39,40 +39,11 @@ fn digest(data: impl AsRef<[u8]>) -> String {
     hex::sha256(data)
 }
 fn read(path: &Path, private: bool) -> Result<String> {
-    use rustix::fs::OFlags;
-    use std::{
-        fs::OpenOptions,
-        io::Read,
-        os::unix::fs::{MetadataExt, OpenOptionsExt},
-    };
-    let flags = OFlags::NONBLOCK
-        | OFlags::NOCTTY
-        | if private {
-            OFlags::NOFOLLOW
-        } else {
-            OFlags::empty()
-        };
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(flags.bits() as i32)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    let meta = file.metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file()
-        || meta.uid() != rustix::process::getuid().as_raw()
-        || meta.mode() & if private { 0o077 } else { 0o022 } != 0
-    {
-        return Err("unsafe file owner, type or mode".into());
-    }
-    const LIMIT: u64 = 1024 * 1024;
-    let mut text = String::new();
-    file.take(LIMIT + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    if text.len() as u64 > LIMIT {
-        return Err("file too large".into());
-    }
-    Ok(text)
+    read_mode(path, if private { 0o077 } else { 0o022 })
+}
+fn read_mode(path: &Path, forbidden: u32) -> Result<String> {
+    let bytes = paths::read_mode(path, 1024 * 1024, forbidden).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|e| e.to_string())
 }
 fn optional(path: &Path) -> Result<Option<String>> {
     match path.symlink_metadata() {

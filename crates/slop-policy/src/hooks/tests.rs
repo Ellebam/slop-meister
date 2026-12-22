@@ -1,7 +1,7 @@
 use super::guard;
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
 
 #[test]
 fn patch_target_and_link_are_checked_before_writing() {
@@ -474,5 +474,23 @@ fn agy_guard_names_settings_it_cannot_use() {
             reason().ends_with("invalid deny rule #2, check its command syntax."),
             "{rule}"
         );
+    }
+    // Under umask 002 agy leaves mode 664. Only the login's own group may keep write.
+    let gid = fs::metadata(&file).unwrap().gid();
+    let other = rustix::process::getgroups().unwrap();
+    let other = other.iter().map(|g| g.as_raw()).find(|g| *g != gid);
+    let writable = "not valid agy settings or writable by others";
+    fs::write(&file, r#"{"permissions":{"deny":["command(echo ok)"]}}"#).unwrap();
+    for (mode, group) in [(0o664, Some(gid)), (0o666, Some(gid)), (0o664, other)] {
+        let Some(group) = group else { continue };
+        chown(&file, None, Some(group)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        let own = mode == 0o664 && slop_core::api::paths::private_group(group);
+        let expected = if own {
+            "refuses command(echo ok)"
+        } else {
+            writable
+        };
+        assert!(reason().contains(expected), "{mode:o} {group}");
     }
 }

@@ -4,7 +4,7 @@ use rustix::fs::OFlags;
 use serde::Deserialize;
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -17,19 +17,13 @@ struct Permissions {
     deny: Vec<String>,
 }
 
-pub(crate) fn settings(path: &Path) -> Option<Vec<String>> {
+pub(crate) fn settings(path: &Path, forbidden: u32) -> Option<Vec<String>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
         .open(path)
         .ok()?;
-    let info = file.metadata().ok()?;
-    if !info.is_file()
-        || info.uid() != rustix::process::getuid().as_raw()
-        || info.mode() & 0o022 != 0
-    {
-        return None;
-    }
+    slop_core::api::paths::check_file(&file, path, forbidden).ok()?;
     let limit = 1024 * 1024;
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes).ok()?;
@@ -97,7 +91,7 @@ pub(crate) fn wrapped(args: &[&str], workspace: Option<&Path>) -> Option<Decisio
         if !root.is_absolute() || root.join(".claude").symlink_metadata().ok()?.is_symlink() {
             return None;
         }
-        for rule in settings(&root.join(".claude/access-settings.json"))? {
+        for rule in settings(&root.join(".claude/access-settings.json"), 0o022)? {
             if let Some(body) = rule.strip_prefix("Bash(") {
                 let body = body.strip_suffix(')')?;
                 let prefix = body.strip_suffix(" *").unwrap_or(body);
