@@ -16,15 +16,15 @@
 
 Slopmeister is a free toolkit for people who let **Claude Code** and **Codex** write their code. You give a task to a bot in a chat. One agent plans and builds it, other agents test and review it, and you decide what gets merged.
 
-It is a program for your terminal, `slop`, with instructions that your agents read. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
+It is a terminal program, `slop`, with instructions for your agents. The chat and the agents run in [Orca](https://github.com/stablyai/orca), an app for your computer and phone.
 
 ## Why not just one agent?
 
-An agent on its own is the only one who checks its work. That is like asking the rabbit to count the carrots. Here four things are different.
+An agent on its own is the only one who checks its work. That is like asking the rabbit to count the carrots. Four things differ here.
 
 - **A plan first.** You see it and answer before anything is built.
-- **Room to grow.** Every task gets its own branch and its own copy of the project, so several can run side by side.
-- **A second look.** A fresh agent tests the result, then the other tool reviews it. When Claude builds, that is Codex. A failed test stops the pull request. A review is advice.
+- **Room to grow.** Every task gets its own branch and copy of the project, so several can run side by side.
+- **A second look.** A fresh agent tests the result, then the other tool reviews it. When Claude builds, that is Codex. With a failed test, the agent does not open the pull request. A review is advice.
 - **Your rules.** Every agent starts with the rules, permissions and test commands of your project.
 
 ## Read this first
@@ -47,11 +47,11 @@ slop render               # writes the instructions for your agents into dist/
 claude "onboard me"       # or: codex "onboard me"
 ```
 
-Claude first asks if you trust this folder. Choose yes, and it looks at your computer, tells you what is missing and asks before it installs anything.
+Claude first asks if you trust this folder. Choose yes, and it looks at your computer, tells you what is missing and asks before installing anything.
 
 No Rust? [Install the finished program](docs/releases.md#install-or-update-from-a-release) instead of running the `cargo` and `export` lines.
 
-For real work you need Claude Code, [Codex](https://developers.openai.com/codex/cli) and Orca. Then [add your own project](docs/context-layer.md#onboard-a-project), open your bot in Orca and give it an issue.
+For real work you need Claude Code, [Codex](https://developers.openai.com/codex/cli) and Orca. Then [add your own project](docs/context-layer.md#onboard-a-project), let your agent [create a bot](docs/orca.md#bots) for it in Orca and give the bot an issue.
 
 > Launch issue 12 with Claude.
 
