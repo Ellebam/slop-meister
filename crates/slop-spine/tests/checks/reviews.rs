@@ -107,6 +107,43 @@ fn diff_requires_named_scenarios() {
 }
 
 #[test]
+fn diff_compares_a_masked_scenario_id() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    // The first ID stays readable. The output hides the others, and both look the same there.
+    let [plain, first, second] = [
+        "coverageofcombinedrepositorygatepass",
+        "ghp_FAKEone",
+        "ghp_FAKEtwo",
+    ];
+    let guide = format!(
+        "### Scenario {plain}: One\n### Scenario {first}: Two\n### Scenario {second}: Three"
+    );
+    fs::write(w.repo.join("demo-NOTES.md"), guide).unwrap();
+    for (ids, tests) in [
+        (vec!["free_test", plain, first, second], "passed"),
+        (vec!["free_test", plain, first], "incomplete"),
+    ] {
+        let rows: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"id":id,"status":"pass"}))
+            .collect();
+        script(
+            &w.home.join("bin/codex"),
+            &format!(
+                "{CODEX}\necho '{}'",
+                json!({"passed":true,"scenarios":rows})
+            ),
+        );
+        let review = w.slop(DIFF);
+        assert_eq!(review["tests"], tests, "{review}");
+        assert_eq!(review["scenarios"][1]["id"], plain);
+        assert_eq!(review["scenarios"][2]["id"], "[REDACTED]");
+        assert!(!review.to_string().contains("FAKE"), "{review}");
+    }
+}
+
+#[test]
 fn failure_log_masks_a_key_over_several_plain_lines() {
     let w = World::new("[profile.default]\nsupport.tool='agy'");
     let key = |kind: &str| format!("-----{kind} PRIVATE KEY-----");
