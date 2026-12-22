@@ -68,6 +68,7 @@ pub(super) fn status(host: &str) -> Result<Value, String> {
             "response",
             "owner",
             "waiting",
+            "waitingOn",
             "ci",
             "task",
             "turnEnded",

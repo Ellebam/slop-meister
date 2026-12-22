@@ -266,9 +266,16 @@ fn member_row<'a>(w: &Member, rows: &'a [Value]) -> Option<&'a Value> {
         .filter(|r| r["workspace"] == w.workspace && (r["live"] == true || r["state"] == ORPHAN));
     candidates.next().filter(|r| {
         candidates.next().is_none()
-            && r["orcaSessionId"] == w.session
-            && (r["state"] == ORPHAN) == w.session.is_empty()
+            && (r["state"] == ORPHAN || !w.session.is_empty() && r["orcaSessionId"] == w.session)
     })
+}
+
+// Without its agent, a worker's shipping permission starts no CI write.
+pub(super) fn ci_target(w: &Member, row: &Value) -> Option<ci::Target> {
+    if row["state"] == ORPHAN && !w.session.is_empty() {
+        return None;
+    }
+    ci::Target::from_value(&row["ci"])
 }
 
 pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<bool, String> {
@@ -322,7 +329,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             .get(&w.host)
             .and_then(|rows| member_row(w, rows))
             .unwrap_or(&unknown);
-        let ci = ci::Target::from_value(&row["ci"])
+        let ci = ci_target(w, row)
             .filter(|_| row["activityRead"] == true)
             .and_then(|target| Some((ci::observe(&target, probe_deadline).ok()?, target)));
         samples.push((row, ci));
@@ -359,11 +366,19 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
             p = Progress::default();
             p.since = w.since
         }
+        // A wait belongs to the notes, so a new session or a new arming does not repeat its wake.
+        p.keep_wait(saved.iter().find(|r| w.same_place(r)));
+        if let Some(item) = p.wait(w, row, t) {
+            due.push((slot, item))
+        }
         if let Some(item) = p.review(w, row, t) {
             due.push((slot, item))
         }
         if let Some(action) = p.stall(w, row, t) {
             let mut item = w.item(action);
+            if row["state"] == ORPHAN {
+                item["state"] = ORPHAN.into();
+            }
             if let Some(mut cmd) = row["runningCommand"].as_object().cloned() {
                 cmd.remove("cpuPids");
                 item["runningCommand"] = Value::Object(cmd);
@@ -433,7 +448,7 @@ pub(super) fn sample(dir: &Path, config: &Value, items: &[Member]) -> Result<boo
         let Ok((fresh, _)) = observe(&w.host, Some(&selected)) else {
             continue;
         };
-        let current = member_row(w, &fresh).and_then(|r| ci::Target::from_value(&r["ci"]));
+        let current = member_row(w, &fresh).and_then(|r| ci_target(w, r));
         if current.as_ref() != Some(target) || Instant::now() >= deadline {
             continue;
         }

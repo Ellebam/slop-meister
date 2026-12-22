@@ -339,14 +339,21 @@ pub(super) fn read(ws: &Path, now: u64) -> io::Result<Value> {
     }
     let saved = session(ws).unwrap_or_default();
     let text = head(ws);
+    // The outer option is a failed read of the notes, the inner one a worker that waits for nothing.
     let waiting = text.as_deref().map(|h| {
         values(h, "Waiting on:")
-            .iter()
-            .any(|reason| !reason.eq_ignore_ascii_case("none"))
+            .into_iter()
+            .find(|reason| !reason.eq_ignore_ascii_case("none"))
+    });
+    let waiting_on = waiting.flatten().map(|line| {
+        line.chars()
+            .filter(|c| !c.is_control())
+            .take(1000)
+            .collect::<String>()
     });
     let task = saved["task"].as_str().filter(|s| crate::plots::name(s));
     Ok(
         json!({"notesAt":notes_at,"workAt":(a.work>0).then_some(a.work),"removed":hex::encode(&a.digest.finalize()),
-        "owner":text.as_deref().and_then(owner),"waiting":waiting,"ci":ci_target(ws, &saved),"release":saved["release"],"task":task}),
+        "owner":text.as_deref().and_then(owner),"waiting":waiting.map(|line| line.is_some()),"waitingOn":waiting_on,"ci":ci_target(ws, &saved),"release":saved["release"],"task":task}),
     )
 }

@@ -370,7 +370,7 @@ fn observe(host: &str, selected: Option<&BTreeSet<&str>>) -> Result<(Vec<Value>,
             for key in ["notesAt", "workAt"] {
                 r[key] = stamp(&data[key], t).into()
             }
-            for key in ["removed", "owner", "waiting", "ci"] {
+            for key in ["removed", "owner", "waiting", "waitingOn", "ci"] {
                 r[key] = data[key].clone()
             }
             r["task"] = data["task"]
