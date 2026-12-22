@@ -133,8 +133,7 @@ pub fn private_group(gid: u32) -> bool {
         }
         let group: Vec<_> = group.trim_end().split(':').collect();
         let own = |n: &str| n.is_empty() || Some(n) == owner;
-        let listed = group.len() == 4 && group[2] == gid;
-        Some(owner.is_some() && listed && group[3].split(',').all(own))
+        Some(owner.is_some() && group.len() == 4 && group[2] == gid && group[3].split(',').all(own))
     };
     alone() == Some(true)
 }
