@@ -1910,8 +1910,10 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
                 .into()
         };
     let break_lock = |lp: &Path| {
-        fs::remove_file(lp).unwrap();
-        std::os::unix::fs::symlink("/nonexistent-pin-target", lp).unwrap();
+        // slop waits for this lock and creates it again when it is missing, so replace it in one step.
+        let link = lp.with_extension("link");
+        std::os::unix::fs::symlink("/nonexistent-pin-target", &link).unwrap();
+        fs::rename(link, lp).unwrap();
     };
     let ok = |t: &World, args: &[&str]| {
         let mut a = args.to_vec();
