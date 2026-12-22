@@ -167,7 +167,7 @@ pub(super) fn ended(ws: &Path, tool: Option<&str>) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "the worker's turn has not ended ({turn}). Nothing was changed. Repeat the command when it has."
+        "the worker's turn has not ended or background work is open ({turn}). Nothing was changed. Repeat the command later."
     ))
 }
 
