@@ -15,11 +15,11 @@ Suppose a shop lists four products, and you want a search box that filters the l
 
 ## Start a task
 
-On a new macOS or Ubuntu machine, finish [Get started](../README.md#get-started) first so your workstation and [Orca bots](orca.md#bots) are ready.
+On a new macOS or Ubuntu machine, finish [the setup](README.md#set-up-my-computer) first so your workstation and [Orca bots](orca.md#bots) are ready.
 
 Open your project's manager bot in Orca (for example `bot:Lead`, adapted from [`assets/home/orca/bots/lead.md`](../assets/home/orca/bots/lead.md)) and ask what work is open. Then tell the bot which issue to start and which tool should build it:
 
-> "Launch the search-box issue with Claude." (Or pick Codex, or `agy` if the plot enables `target.unattended = true`.)
+> "Launch the search-box issue with Claude." (Or pick Codex, or `agy` if you did not set it to [ask first](permissions.md).)
 
 The bot reads the issue, writes a short **kickoff** brief with a checkable `Goal:` / `Done when:` block ([Task briefs](contracts.md)), checks it with `task kickoff:check`, and launches the worker through `task plot-session` with `--managed-by bot:<name>`.
 
@@ -41,9 +41,9 @@ Each task gets its own branch, its own Git worktree, and a fixed snapshot of its
 | Input | Claude Code | Codex | Antigravity (`agy`) |
 |---|---|---|---|
 | **Global rules** | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `~/.gemini/AGENTS.md` |
-| **Plot agreement** | Fixed `CLAUDE.md` copy | Fixed `AGENTS.md` copy | Fixed `AGENTS.md` copy (Codex rendering, up to 24 KB) |
+| **Plot agreement** | Fixed `CLAUDE.md` copy | Fixed `AGENTS.md` copy | Fixed `AGENTS.md` copy (Codex rendering, [up to 36,000 bytes](agy.md#launching-an-agy-worker)) |
 | **Skills** | Fixed `.claude/skills/` | Fixed `.agents/skills/` | Fixed `.agents/skills/` (Codex rendering) |
-| **Permissions & trust** | Protected `.claude/settings.json` + access rules | `.codex/config.toml` + `.codex/rules/` | Inline `--settings` + `slopmeister-guard` hook (`target.unattended = true` plots only) |
+| **Permissions & trust** | Protected `.claude/settings.json` + access rules | `.codex/config.toml` + `.codex/rules/` | Inline `--settings` + `slopmeister-guard` hook (full permission only) |
 | **Task** | Kickoff as the opening prompt | Kickoff as the opening prompt | Kickoff via `-i` as the opening prompt |
 
 When a vault is configured, the agreement sends the worker to `fields/<plot>/CONTEXT.md` first ([Context and ownership](context-layer.md)). Delivered instructions stay fixed for the session's life, even if Slopmeister changes on `main`, unless you explicitly order a [rule reload](launcher-recovery.md#reload-rules). [The launcher](launcher.md) covers file grants, Git permissions, and delivery hygiene.

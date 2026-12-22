@@ -1,10 +1,28 @@
 # Contributing
 
-Build the `slop` command from this workspace. See [architecture](docs/architecture.md) for the module boundaries and [testing](docs/testing.md) for the local gate.
+Good that you are here. A garden needs more than one pair of hands, and small changes are welcome.
+
+- **Found a bug?** [Open an issue](https://github.com/Ellebam/slop-meister/issues/new). Say what you did, what you expected and what you got. Leave out passwords, private names and private paths.
+- **Have an idea?** Open an issue too and tell us which problem it solves. Please do this before you write a lot of code.
+- **Want to fix a sentence?** Edit the file and open a pull request. For a text change you need no build.
+- **Want to change the program?** Follow the four steps below.
+
+1. Fork the repository, clone your fork and make a branch.
+2. Build and try it. This needs Git and Rust with a C compiler.
+
+   ```sh
+   cargo build --locked -p slop
+   target/debug/slop --version
+   ```
+
+3. Make one small change with a test that fails without it. Run the tests of the part you changed, for example `cargo test --locked -p slop-core`.
+4. Open a pull request. Say what is different for a user and how you tested it. The automatic checks run there.
+
+[Architecture](docs/architecture.md) shows which part does what, and [Testing](docs/testing.md) explains the checks. The rest of this page is for people who run every check or build releases.
 
 ## Set up
 
-Use rustup, Git, Task, ShellCheck and Node from [the host version file](host/.node-version). On Linux install bubblewrap for sandbox checks. Set up [private patterns](docs/context-layer.md#private-identifier-patterns) outside the checkout. Install the locked browser dependencies and Chromium before running the full checks.
+This is the full setup for all local checks. Use rustup, Git, Task, ShellCheck and Node from [the host version file](host/.node-version). On Linux install bubblewrap for sandbox checks. Set up [private patterns](docs/context-layer.md#private-identifier-patterns) outside the checkout. Install the locked browser dependencies and Chromium before running the full checks.
 
 ```sh
 npm --prefix host ci --ignore-scripts
