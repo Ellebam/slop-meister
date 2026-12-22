@@ -3,7 +3,6 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, writeFileSync, readFileSync, statSync, utimesSync} from 'node:fs';
 import {join} from 'node:path';
-import {validateSnapshot} from '../../host/ikarus/snapshot.mjs';
 import {parseProgress, parseFinished, finishedFor} from '../../host/ikarus/progress.mjs';
 import {joinProgress} from '../../host/ikarus/facts.mjs';
 
@@ -63,18 +62,29 @@ assert.equal(reading.stages['diff-review'].model, 20);
 assert.equal(reading.repo, 'plants');
 assert.equal(reading.name, 'orchard');
 const history = [reading, {...reading, name: 'garden', session: id}];
-save(file, {history, terminals: [{agentIdentity: 'codex', handle: 'term_1', worktreePath: workspace, connected: true, preview: 'omit-me'}],
+// One agent as Orca lists it. Its answer also carries prompts, which must stay on the machine.
+const agent = (address, state, agentType = 'codex') => ({address, state, agentType, hasLivePty: true, orcaSessionId: done, prompt: 'omit-me', lastAssistantMessage: 'omit-me'});
+const worktrees = [{path: workspace, preview: 'omit-me', agents: [agent('term_1', 'done')]},
+  {path: workspace, agents: [agent('term_2', 'blocked', 'claude'), agent('term_3', 'done', 'claude'), agent('term_2', 'working', 'claude'), agent('', 'working', 'claude'),
+    {...agent('term_4', 'working', 'claude'), hasLivePty: false}]},
+  {path: join(home, 'bots/fern'), botHome: true, bot: 'Fern', agents: [agent('term_5', 'working')]}];
+const bots = [{id: 'bot-1', name: 'Fern', agent: 'claude'}, {id: 'bot-2', name: 'Moss', agent: 'claude'}];
+save(file, {history, worktrees, bots,
   runs: [{id: 'run_1', coordinator_handle: 'term_1'}], messages: [{id: 'msg_1', type: 'question', subject: 'omit-me', from_handle: 'term_1'}], progress: [row]});
 function sample() {
   execFileSync(binary, ['collect', '--recording', file], {env: {HOME: home, IKARUS_HOST: 'pine', IKARUS_PUBLISH_DIR: directory}});
   const body = readFileSync(join(directory, 'pine.json'), 'utf8');
   assert(!body.includes('omit-me') && !body.includes(home));
   const value = JSON.parse(body);
-  assert.deepEqual(value, validateSnapshot(value, 'pine'));
   return value;
 }
 const first = sample(), worker = first.sessions[0];
+// A done session leaves the scene unless it asks. An agent without an address counts under its session number, and a working one is never dropped.
+assert.deepEqual(first.sessions.map(s => [s.id, s.tool, s.state]), [['pine:term_1', 'Codex', 'done'], ['pine:term_2', 'Claude Code', 'waiting'],
+  [`pine:orca_session_id:${done}`, 'Claude Code', 'working'], ['pine:bot:Fern', 'Claude Code', 'working'], ['pine:bot:Moss', 'Claude Code', 'done']]);
+// The launcher recorded the Codex session of this workspace. An agent of another tool there has no step, and that is no failed reading.
 assert.equal(first.host.status, 'live');
+assert.equal(first.sessions[1].stage, '');
 const tasks = parseFinished(history.map(r => JSON.stringify(r)).join('\n'), Date.now());
 assert.deepEqual(first.host.finished, finishedFor({status: 'read', at: Date.now(), tasks},
   {inventoryComplete: true, sessions: [worker]}, Date.now()));

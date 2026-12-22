@@ -33,6 +33,7 @@ fn publish_projected_snapshot() {
     assert_eq!(info.gid(), dir.metadata().unwrap().gid());
     let saved = fs::read_to_string(&file).unwrap();
     assert!(saved.contains("garden") && !saved.contains("omit-me"));
+    assert!(saved.contains(r#""state":"waiting""#));
     assert_eq!(receive("other").stderr, b"Snapshot refused\n");
     assert!(!dir.join("other.json").exists());
     assert_eq!(fs::read_to_string(file).unwrap(), saved);

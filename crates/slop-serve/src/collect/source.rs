@@ -7,6 +7,42 @@ use serde_json::{Value, json};
 use slop_core::api::process;
 use std::{env, process::Command, time::Duration};
 
+/// The agents Orca lists, each with the state Orca gives it, and the names of the working bots.
+/// The answer also carries prompts and replies, so only these fields leave it.
+pub(super) fn agents(trees: &[Value]) -> (Vec<Value>, Vec<&str>) {
+    let mut agents = Vec::<Value>::new();
+    let mut bots = Vec::new();
+    for tree in trees {
+        for agent in tree["agents"].as_array().into_iter().flatten() {
+            let state = match text(&agent["state"]) {
+                "working" => "working",
+                "blocked" | "waiting" => "waiting",
+                _ => "done",
+            };
+            if tree["botHome"] == true {
+                if state == "working" {
+                    bots.push(text(&tree["bot"]));
+                }
+                continue;
+            }
+            let live = agent["hasLivePty"] == true;
+            let session = format!("orca_session_id:{}", text(&agent["orcaSessionId"]));
+            // A live agent without an address yet counts under its session number.
+            let address = match text(&agent["address"]) {
+                "" if live => &session,
+                address => address,
+            };
+            let chat = address.strip_prefix("orca_session_id:").is_some_and(|id| {
+                id.len() == 36 && id.bytes().all(|b| b"0123456789abcdef-".contains(&b))
+            });
+            if (chat || live && handle(address)) && !agents.iter().any(|a| a["handle"] == address) {
+                agents.push(json!({"handle":address,"worktreePath":tree["path"],"agent":agent["agentType"],"state":state}));
+            }
+        }
+    }
+    (agents, bots)
+}
+
 pub(super) fn orca(args: &[&str]) -> Result<Value> {
     let program = if cfg!(target_os = "macos") {
         "/Applications/Orca.app/Contents/Resources/bin/orca"
@@ -19,8 +55,8 @@ pub(super) fn orca(args: &[&str]) -> Result<Value> {
             .arg("--json")
             .env_remove("ORCA_PAIRING_CODE")
             .env_remove("ORCA_ENVIRONMENT"),
-        Duration::from_secs(3),
-        4 * 1024 * 1024,
+        Duration::from_secs(10),
+        8 * 1024 * 1024,
     )?;
     if out.code != 0 {
         return Err("orca".into());
@@ -73,7 +109,7 @@ impl Inventory {
         std::thread::scope(|scope| {
             let mut jobs = Vec::new();
             for (field, args) in [
-                ("terminals", &["terminal", "list"][..]),
+                ("worktrees", &["worktree", "ps", "--limit", "10000"][..]),
                 (
                     "runs",
                     &["orchestration", "run-list", "--full", "--limit", "100"],
@@ -127,7 +163,7 @@ pub(super) fn finished(input: &Value, sessions: &[Value], native: &Value) -> Val
     let Some(rows) = input["history"].as_array() else {
         return unavailable;
     };
-    if rows.len() > 200 || !input["terminals"].is_array() || input["truncated"] == true {
+    if rows.len() > 200 || !input["worktrees"].is_array() || input["truncated"] == true {
         return unavailable;
     }
     let mut groups = std::collections::BTreeMap::new();

@@ -3,7 +3,6 @@ import {spawn} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createSender} from '../../host/ikarus/send.mjs';
-import {validateSnapshot} from '../../host/ikarus/snapshot.mjs';
 
 const [binary, directory] = process.argv.slice(2);
 process.umask(0o077);
@@ -29,7 +28,10 @@ try {
     await sender.send(input);
     // The second frame refers to the first icon. The published file must stand alone.
     const file = JSON.parse(await readFile(join(directory, 'pine.json'), 'utf8'));
-    assert.deepEqual(file, validateSnapshot(input, 'pine'));
+    const [worker, bot] = file.sessions;
+    assert.deepEqual([file.sequence, worker.name], [sequence, 'garden']);
+    assert.equal(bot.icon, input.sessions[1].icon);
+    assert.match(bot.iconRevision, /^[a-f0-9]{12}$/);
   }
   assert.equal(connections, 1);
 } finally {

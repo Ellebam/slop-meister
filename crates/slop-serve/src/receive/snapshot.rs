@@ -120,6 +120,7 @@ fn session(s: &Value, node: &str, previous: &Value) -> Result<Value> {
     let mh = text(&s["managerHost"]);
     let mut out = json!({"id":key,"host":node,"manager":if name(manager){manager}else{""},
         "managerHost":if host(mh){mh}else{""},"turn":word(&s["turn"],"open|quiet|ended|asks|approval"),
+        "state":word(&s["state"],"working|waiting|done"),
         "stage":STAGES.split_whitespace().find(|k|s["stage"]==*k).unwrap_or_default(),
         "rounds":whole(&s["rounds"],1000),"todoDone":null,"todoTotal":null});
     for k in [

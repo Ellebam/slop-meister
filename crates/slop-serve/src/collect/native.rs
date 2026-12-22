@@ -184,7 +184,11 @@ impl Pass {
         }
         let tool = text(&binding["tool"]);
         if super::tool(tool) != s["tool"] {
-            return Err("agent".into());
+            // The launcher recorded one session for this workspace. An agent of another tool has no record.
+            for key in ["stage", "stepStartedAt", "rounds"] {
+                s[key] = Value::Null
+            }
+            return Ok(());
         }
         let root = match tool {
             "codex" => ".codex/sessions",

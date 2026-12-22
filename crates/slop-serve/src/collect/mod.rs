@@ -95,43 +95,33 @@ fn sample(
     let mut aliases = json!({});
     let mut sources = json!({});
     for (field, key) in [
-        ("terminals", "terminals"),
+        ("terminals", "worktrees"),
         ("runs", "runs"),
         ("inbox", "messages"),
     ] {
         sources[field] = inventory[key].is_array().into()
     }
     let mut truncated = inventory["truncated"] == true;
-    for terminal in rows(&inventory["terminals"]) {
-        let handle = text(&terminal["handle"]);
-        let agent = text(&terminal["agentIdentity"]);
-        if agent.is_empty() || !receive::handle(handle) {
-            continue;
-        }
-        if sessions.len() == 200 {
-            truncated = true;
-            break;
-        }
-        let workspace = text(&terminal["worktreePath"]);
+    let (agents, working) = source::agents(rows(&inventory["worktrees"]));
+    truncated |= agents.len() > 200;
+    for agent in agents.iter().take(200) {
+        let handle = text(&agent["handle"]);
+        let workspace = text(&agent["worktreePath"]);
         let name = Path::new(workspace)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("unidentified terminal");
-        let status = if terminal["orphaned"] == true {
-            "orphaned"
-        } else if terminal["connected"] == true {
-            "connected"
-        } else {
-            "disconnected"
-        };
-        let mut session = json!({"id":format!("{node}:{handle}"),"host":node,"tool":tool(agent),"status":status,"name":name,"role":"worker","mode":"unknown","plot":"unknown"});
+        let mut session = json!({"id":format!("{node}:{handle}"),"host":node,"tool":tool(text(&agent["agent"])),"status":"connected","state":agent["state"],"name":name,"role":"worker","mode":"unknown","plot":"unknown"});
         if pass
             .native(home, workspace, &mut session, &previous["sessions"])
             .is_err()
         {
             pass.unavailable += 1
         }
-        sessions.push(session);
+        // A done session has left the scene, unless it waits for an answer. Its next turn brings it back.
+        if session["state"] != "done" || matches!(text(&session["turn"]), "asks" | "approval") {
+            sessions.push(session);
+        }
     }
     source::progress(&mut sessions, rows(&inventory["progress"]));
     let dispatcher = env::var("IKARUS_DISPATCHER").unwrap_or_default();
@@ -150,6 +140,14 @@ fn sample(
         }
         let mut s = json!({"id":format!("{node}:bot:{name}"),"host":node,"name":name,"botId":bot["id"],"tool":tool(text(&bot["agent"])),
             "role":if dispatcher==name{"dispatcher"}else{"bot"},"plot":"bots","status":if bot["paused"]==true{"disconnected"}else{"connected"}});
+        if inventory["worktrees"].is_array() {
+            s["state"] = if working.contains(&name) {
+                "working"
+            } else {
+                "done"
+            }
+            .into()
+        }
         if !dispatcher.is_empty() && name != dispatcher {
             s["manager"] = dispatcher.clone().into();
             s["managerHost"] = node.into()
@@ -215,7 +213,7 @@ fn sample(
             row.remove("iconRevision");
         }
     }
-    if !inventory["terminals"].is_array() {
+    if !inventory["worktrees"].is_array() {
         pass.cursors = previous["sessions"].clone();
     }
     Ok((
