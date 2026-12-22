@@ -68,6 +68,14 @@ case "$1 $2" in
             *" wrong-target "*) reply='{"message":{"id":"msg_demo","to":"bot:Other"}}' ;;
             *" odd-number "*) reply='{"messageId":"private text"}' ;;
             *" no-number "*) echo 0 >"$kept"; echo '{"ok":true,"result":{}}'; exit 0 ;;
+            *" replayed "*)
+                [ ! -e "$kept" ] || echo '{"ok":true,"result":{}}'
+                [ -e "$kept" ] || { echo 0 >"$kept"; exit 1; }
+                exit 0 ;;
+            *" taken-back "*)
+                [ -e "$kept.taken" ] || { touch "$kept.taken"; echo '{"ok":true,"result":{}}'; exit 0; }
+                echo '{"ok":false,"error":{"code":"run_not_found"}}'
+                exit 1 ;;
             *" other-mail "*)
                 [ ! -e "$kept" ] || echo '{"ok":false,"error":{"code":"request_mismatch"}}'
                 echo 0 >"$kept"

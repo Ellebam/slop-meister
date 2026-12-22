@@ -237,9 +237,16 @@ fn message_id(result: &Value, target: Option<&str>) -> Option<String> {
     bot_receipt.then(|| msg.to_owned())
 }
 
+pub(crate) const SETTLE: Duration = Duration::from_secs(40);
+
 /// Sends one mail and settles a lost reply. Every attempt carries the same request number,
 /// and Orca delivers a number once.
-pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Value {
+pub(crate) fn send_once(
+    args: &[&str],
+    retry: Option<&str>,
+    message: &str,
+    limit: Duration,
+) -> Value {
     let number = retry.map_or_else(crate::clients::uuid, str::to_owned);
     let mut args = args.to_vec();
     args.extend(["--retry-request", &number]);
@@ -254,8 +261,6 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
             crate::clients::quote(&binary().to_string_lossy()), show.join(" "))})
         }
     };
-    // The account stop hook ends after 60 seconds and must still stop its session.
-    let limit = Duration::from_secs(40);
     let pause = Duration::from_secs(2);
     let start = Instant::now();
     let call = |args: &[&str], input: &str| {
@@ -264,13 +269,17 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
     };
     let mut resend = true;
     let mut denied = false;
+    let mut accepted = false;
     // The caller's number belongs to an earlier send that may have arrived.
     let mut maybe_sent = retry.is_some();
     loop {
         if resend {
             let (code, reply) = call(&args, message);
-            if code == 0 && reply["ok"] == true && message_id(&reply["result"], target).is_some() {
-                return settled(&reply["result"]);
+            if code == 0 && reply["ok"] == true {
+                if message_id(&reply["result"], target).is_some() {
+                    return settled(&reply["result"]);
+                }
+                accepted = true;
             }
             let error = &reply["error"];
             let data = &error["data"];
@@ -290,12 +299,16 @@ pub(crate) fn send_once(args: &[&str], retry: Option<&str>, message: &str) -> Va
             &Value::Null
         };
         let completed = state["state"] == "completed";
-        if completed && retry.is_none() {
+        if completed && (accepted || retry.is_none()) {
             return settled(&state["receipt"]);
         }
         let absent = state["state"] == "absent";
         if absent && denied {
-            return refused();
+            return if accepted {
+                settled(&Value::Null)
+            } else {
+                refused()
+            };
         }
         // The caller's number may belong to another mail. Orca compares both on a repeat.
         resend = absent || completed;
@@ -362,7 +375,7 @@ fn send(m: &ArgMatches) -> Result<Value> {
     let run = (wait > 0)
         .then(|| inbox::current(&ws, &handle))
         .transpose()?;
-    let mut result = send_once(&args, arg(m, "retry-request"), &message);
+    let mut result = send_once(&args, arg(m, "retry-request"), &message, SETTLE);
     result["ok"] = json!(result["sent"] == true);
     result["check_request_id"] = Value::Null;
     result["received"] = json!([]);

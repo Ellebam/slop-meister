@@ -1,4 +1,4 @@
-use super::{Result, arg, body, id, orca, push, route, send_once};
+use super::{Result, SETTLE, arg, body, id, orca, push, route, send_once};
 use clap::ArgMatches;
 use serde_json::{Value, json};
 use slop_core::api::state;
@@ -206,7 +206,7 @@ pub(super) fn run(command: &str, m: &ArgMatches) -> Result<Value> {
         }
         receipt["checks"] = checks;
     }
-    let mut sent = send_once(&args, arg(m, "retry-request"), &message);
+    let mut sent = send_once(&args, arg(m, "retry-request"), &message, SETTLE);
     receipt["request_id"] = sent["send_request_id"].take();
     sent.as_object_mut().unwrap().remove("send_request_id");
     receipt
@@ -255,7 +255,7 @@ fn ask<'a>(m: &'a ArgMatches, mut args: Vec<&'a str>, note: Option<Note>) -> Res
     }
     let message = format!("Posted on decision board as #{n} ({board}): {url}");
     args.extend(["--subject", subject, "--body-file", "-", "--json", "--full"]);
-    let mut sent = send_once(&args, None, &message);
+    let mut sent = send_once(&args, None, &message, SETTLE);
     receipt
         .as_object_mut()
         .unwrap()

@@ -287,7 +287,14 @@ fn success_needs_a_message_number_of_this_mail() {
     assert_eq!(receipt["sent"], "unknown");
     assert!(!receipt.to_string().contains("private"), "{receipt}");
 
+    let (receipt, calls, _) = settle("taken-back", &to, 1);
+    assert_eq!(receipt["sent"], "unknown", "{receipt}");
+    assert_eq!(receipt["send_request_id"], number(&calls[0]));
+
     let retry = [&to[..], &["--retry-request", "req_first"]].concat();
+    let (receipt, calls, _) = settle("replayed", &retry, 0);
+    assert_eq!(receipt["message_id"], "msg_demo", "{receipt}");
+    assert_eq!(calls.len(), 4, "{calls:?}");
     let (receipt, calls, _) = settle("other-mail", &retry, 1);
     assert_eq!(receipt["sent"], false, "{receipt}");
     assert_eq!(calls.len(), 3, "{calls:?}");
