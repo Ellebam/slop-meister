@@ -128,17 +128,14 @@ fn gate_prepares_slot_and_workspace_dependencies() {
     t.env.insert("TEST_TOOL", "codex".into());
     t.env
         .insert("SLOT_STATE_DIR", path(&t.home.join("slots")).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
+    let port = base + 1;
     let config = t.home.join(".config/slop");
     put(
         config.join("overlay/plots/slopmeister/plot.toml"),
         PLOT.replace(
             "none = true",
-            &format!("max = 1\n[slots.ports]\nSAMPLE_PORT = {}", port - 1),
+            &format!("max = 1\n[slots.ports]\nSAMPLE_PORT = {base}"),
         ),
     );
     let profile = config.join("spine.toml");
@@ -581,16 +578,32 @@ echo '{"passed":true}'
     );
     t.error(ws, &push, "origin differs");
     t.git(&companion, &["remote", "set-url", "origin", &remote]);
-    for member in [ws, &companion] {
+    t.ok(
+        ws,
+        &[
+            "workspace",
+            "repository",
+            "add",
+            "--workspace",
+            path(ws),
+            "--repo",
+            path(&second),
+            "--push-branch",
+            "feature/x",
+        ],
+    );
+    for (member, branch) in [(ws, name), (&companion, "feature/x")] {
         assert_eq!(t.ok(member, &check)["ready"], true);
-        assert!(
-            t.git(
-                member,
-                &["ls-remote", "origin", &format!("refs/heads/{name}")]
-            )
-            .is_empty()
-        );
+        let heads = || t.git(member, &["ls-remote", "--heads", "origin"]);
+        let before = heads();
         assert_eq!(t.ok(member, &push)["pushed"], true);
+        let head = t.git(member, &["rev-parse", "HEAD"]);
+        let after = heads();
+        let new: Vec<_> = after
+            .lines()
+            .filter(|line| !before.lines().any(|old| old == *line))
+            .collect();
+        assert_eq!(new, [format!("{head}\trefs/heads/{branch}")]);
     }
     other = freeze(&t, &companion, "changed");
     assert_eq!(t.ok(ws, &review)["members"][1]["candidate"], other);
@@ -639,18 +652,12 @@ fn readiness_stops_before_worker_and_rechecks_owned_slot() {
     let ws = &t.ws;
     t.env
         .insert("SLOT_STATE_DIR", path(&home.join("slots")).into());
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
+    let port = base + 1;
     let config = home.join(".config/slop/overlay/plots/slopmeister/plot.toml");
     let plot = PLOT.replace(
         "none = true",
-        &format!(
-            "max=1\nsetup=['prepare']\ncompose='db.yml'\n[slots.ports]\nDB_PORT={}",
-            port - 1
-        ),
+        &format!("max=1\nsetup=['prepare']\ncompose='db.yml'\n[slots.ports]\nDB_PORT={base}"),
     );
     let up = [
         "slot",
@@ -792,7 +799,7 @@ esac
     fail(&reuse, "db");
     health("healthy");
     fail(&reuse, "DB_PORT");
-    let _db = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let _db = std::net::TcpListener::bind(("127.0.0.1", port as u16)).unwrap();
     let ready = t.ok(&bot, &reuse);
     assert!(ready["readiness_ms"].is_number(), "{ready}");
     eprintln!(

@@ -1,8 +1,13 @@
 use super::*;
 use serde_json::{Value, json};
+use slop_testkit::api::write_program;
 use std::process::Command;
 
 const BOT: &str = ".orca/bots/sample";
+
+fn program(home: &Path, name: &str, data: &[u8]) {
+    write_program(&home.join(name), data, 0o700);
+}
 
 fn setup(tool: &str) -> Sandbox {
     let s = Sandbox::new(Path::new("/usr/bin/false")).unwrap();
@@ -264,7 +269,7 @@ fn installed_lookups_on_each_tool() {
 fn lookup(s: &Sandbox) {
     // Use fixed production paths inside a network-free namespace.
     let h = s.home();
-    put(
+    program(
         h,
         "provider",
         br#"#!/bin/sh
@@ -279,7 +284,7 @@ run) shift 2; export JIRA_PAT=synthetic-pat; exec "$@";;
 esac
 "#,
     );
-    put(
+    program(
         h,
         "transport",
         br#"#!/bin/sh
@@ -299,9 +304,6 @@ https://demo.invalid/rest/api/content/123*) echo -n '{"id":"123","version":{"num
 esac
 "#,
     );
-    for file in ["provider", "transport"] {
-        fs::set_permissions(h.join(file), fs::Permissions::from_mode(0o700)).unwrap();
-    }
     let results = h.join("results");
     fs::create_dir(&results).unwrap();
     for (args, expected) in [
@@ -479,7 +481,7 @@ fn bot_read_failures_name_cause_class_without_leaking_stderr() {
     let s = setup("claude");
     let h = s.home();
     install(&s, &[]);
-    put(
+    program(
         h,
         "transport",
         br#"#!/bin/sh
@@ -488,7 +490,6 @@ if [ "$1" = --version ]; then echo 'curl OpenSSL/3 https'; exit 0; fi
 exit 8
 "#,
     );
-    fs::set_permissions(h.join("transport"), fs::Permissions::from_mode(0o700)).unwrap();
     let results = h.join("results");
     fs::create_dir(&results).unwrap();
 
@@ -507,7 +508,7 @@ exit 8
             "ACTION_FAILED: supervisor peer socket check failed: not a socket",
         ),
     ] {
-        put(
+        program(
             h,
             "provider",
             format!(
@@ -523,7 +524,6 @@ esac
             )
             .as_bytes(),
         );
-        fs::set_permissions(h.join("provider"), fs::Permissions::from_mode(0o700)).unwrap();
         let out = s
             .command("/usr/bin/bwrap")
             .env("ORCA_AGENT_SESSION_ID", "chat")
@@ -629,13 +629,12 @@ fn worker_reads_survive_release_switch() {
     }
     fs::set_permissions(&r1_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let r1_bin = r1_dir.join("slop");
-    fs::copy(&base, &r1_bin).unwrap();
-    fs::set_permissions(&r1_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&r1_bin, fs::read(&base).unwrap(), 0o755);
 
     let mut r2_bytes = fs::read(&base).unwrap();
     r2_bytes.extend_from_slice(b"\n#release-2-pad\n");
     let r2_tmp = h.join("r2.tmp");
-    fs::write(&r2_tmp, &r2_bytes).unwrap();
+    write_program(&r2_tmp, &r2_bytes, 0o755);
     let r2_digest = Digest::of(&r2_tmp).unwrap();
     assert_ne!(r1_digest, r2_digest);
     let r2_dir = h
@@ -645,7 +644,6 @@ fn worker_reads_survive_release_switch() {
     fs::set_permissions(&r2_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let r2_bin = r2_dir.join("slop");
     fs::rename(&r2_tmp, &r2_bin).unwrap();
-    fs::set_permissions(&r2_bin, fs::Permissions::from_mode(0o755)).unwrap();
 
     // Prepare a confirmed worker session pinned to R1.
     let ws = h.join("work/demo-worker");
@@ -700,7 +698,7 @@ fn worker_reads_survive_release_switch() {
     fs::write(&launch_file, serde_json::to_vec(&identity).unwrap()).unwrap();
     fs::set_permissions(&launch_file, fs::Permissions::from_mode(0o600)).unwrap();
 
-    put(
+    program(
         h,
         "provider",
         br#"#!/bin/sh
@@ -713,7 +711,7 @@ run) shift 2; export JIRA_PAT=synthetic-pat; exec "$@";;
 esac
 "#,
     );
-    put(
+    program(
         h,
         "transport",
         br#"#!/bin/sh
@@ -729,9 +727,6 @@ https://demo.invalid/rest/api/2/search*) echo -n '{"issues":[{"key":"DEMO-1","fi
 esac
 "#,
     );
-    for file in ["provider", "transport"] {
-        fs::set_permissions(h.join(file), fs::Permissions::from_mode(0o700)).unwrap();
-    }
     let results = h.join("results");
     fs::create_dir(&results).unwrap();
 
@@ -873,13 +868,12 @@ fn agy_worker_reads_verify_config_and_survive_release_switch() {
     }
     fs::set_permissions(&r1_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let r1_bin = r1_dir.join("slop");
-    fs::copy(&base, &r1_bin).unwrap();
-    fs::set_permissions(&r1_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&r1_bin, fs::read(&base).unwrap(), 0o755);
 
     let mut r2_bytes = fs::read(&base).unwrap();
     r2_bytes.extend_from_slice(b"\n#agy-release-2\n");
     let r2_tmp = h.join("r2.tmp");
-    fs::write(&r2_tmp, &r2_bytes).unwrap();
+    write_program(&r2_tmp, &r2_bytes, 0o755);
     let r2_digest = Digest::of(&r2_tmp).unwrap();
     let r2_dir = h
         .join(".local/share/slop/releases")
@@ -888,7 +882,6 @@ fn agy_worker_reads_verify_config_and_survive_release_switch() {
     fs::set_permissions(&r2_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let r2_bin = r2_dir.join("slop");
     fs::rename(&r2_tmp, &r2_bin).unwrap();
-    fs::set_permissions(&r2_bin, fs::Permissions::from_mode(0o755)).unwrap();
 
     let ws = h.join("work/demo-agy");
     let cfg_dir = ws.join(".slopmeister-config");
@@ -945,7 +938,7 @@ fn agy_worker_reads_verify_config_and_survive_release_switch() {
     };
     write_identity("agy");
 
-    put(
+    program(
         h,
         "provider",
         br#"#!/bin/sh
@@ -958,7 +951,7 @@ run) shift 2; export JIRA_PAT=synthetic-pat; exec "$@";;
 esac
 "#,
     );
-    put(
+    program(
         h,
         "transport",
         br#"#!/bin/sh
@@ -973,9 +966,6 @@ https://demo.invalid/rest/api/2/issue/DEMO-1*) echo -n '{"key":"DEMO-1","fields"
 esac
 "#,
     );
-    for file in ["provider", "transport"] {
-        fs::set_permissions(h.join(file), fs::Permissions::from_mode(0o700)).unwrap();
-    }
     let results = h.join("results");
     fs::create_dir(&results).unwrap();
 
@@ -1098,7 +1088,7 @@ fn asc_feedback_saves_screenshots() {
         .unwrap();
     assert!(key.status.success(), "{key:?}");
     put(h, "key.pem", &key.stdout);
-    put(
+    program(
         h,
         "provider",
         format!(
@@ -1118,7 +1108,7 @@ esac
         .as_bytes(),
     );
     // Limit 1 has one good image, limit 2 only a foreign one, limit 3 breaks after a good one.
-    put(
+    program(
         h,
         "transport",
         br#"#!/bin/sh
@@ -1145,9 +1135,6 @@ printf '\211PNG\r\n\032\npixels200';;
 esac
 "#,
     );
-    for file in ["provider", "transport"] {
-        fs::set_permissions(h.join(file), fs::Permissions::from_mode(0o700)).unwrap();
-    }
     let results = h.join("results");
     fs::create_dir(&results).unwrap();
     let read = |limit: &str| {

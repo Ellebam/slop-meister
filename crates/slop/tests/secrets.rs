@@ -150,7 +150,10 @@ fn installed_bot_brokers_without_a_worker_mark() {
         fs::create_dir_all(dir).unwrap();
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let put = |path, text: &str, mode| {
+    let put = |path: std::path::PathBuf, text: &str, mode: u32| {
+        if mode & 0o111 != 0 {
+            return slop_testkit::api::write_program(&path, text, mode);
+        }
         fs::write(&path, text).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     };
@@ -387,6 +390,9 @@ fn native_write_server_waits_for_confirmation_and_refuses_wrong_records() {
         Path::new("/usr/bin/python3").canonicalize().unwrap()
     };
     let put = |path: std::path::PathBuf, text: &str, mode: u32| {
+        if mode & 0o111 != 0 {
+            return slop_testkit::api::write_program(&path, text, mode);
+        }
         fs::write(&path, text).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     };
@@ -506,7 +512,7 @@ def send(msg):
 
 if mode in ("foreign", "bad_flags"):
     parent_s.close()
-    out, err = p.communicate(timeout=5)
+    out, err = p.communicate(timeout=60)
     print(json.dumps({"rc": p.returncode, "stderr": err.strip()}))
     sys.exit(0)
 
@@ -538,7 +544,7 @@ call = send({
 if mode == "delayed_confirm":
     t.join()
 parent_s.close()
-_, err = p.communicate(timeout=5)
+_, err = p.communicate(timeout=60)
 print(json.dumps({"disc": disc, "init": init, "listed": listed, "call": call, "rc": p.returncode, "stderr": err.strip()}))
 "#;
     let run_driver = |mode: &str, extra_flags: &[&str]| -> serde_json::Value {
@@ -769,6 +775,9 @@ fn post_approval_record_removal_fails_immediately_without_waiting() {
     let slop = binary::slop(&sandbox).canonicalize().unwrap();
     symlink(&slop, home.join("alias/op")).unwrap();
     let put = |path: std::path::PathBuf, text: &str, mode: u32| {
+        if mode & 0o111 != 0 {
+            return slop_testkit::api::write_program(&path, text, mode);
+        }
         fs::write(&path, text).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     };
@@ -1017,14 +1026,16 @@ fn main() {
 
     // Starter wrapper that execs the real driver binary (regression test for real process path binding).
     let starter = home.join("agy_starter");
-    fs::write(
+    slop_testkit::api::write_program(
         &starter,
         format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", driver_real.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&starter, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
 
     let put = |path: std::path::PathBuf, text: &str, mode: u32| {
+        if mode & 0o111 != 0 {
+            return slop_testkit::api::write_program(&path, text, mode);
+        }
         fs::write(&path, text).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     };

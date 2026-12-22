@@ -24,43 +24,16 @@ fn slot_release_checks_allocation_and_worker() {
     .concat();
     let data = slots.join("slopmeister-slot2");
     let overlay = home.join(".config/slop/overlay/plots/slopmeister/plot.toml");
-    // A released ephemeral port can be taken before `slot up` binds it; retry only on that race.
-    let mut last = Value::Null;
-    let mut port = None;
-    for _ in 0..16 {
-        let candidate = loop {
-            let p = std::net::TcpListener::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port();
-            if p >= 1026 {
-                break p;
-            }
-        };
-        put(
-            &overlay,
-            PLOT.replace(
-                "none = true",
-                &format!("max = 2\n[slots.ports]\nSAMPLE_PORT = {}", candidate - 2),
-            ),
-        );
-        let reply = t.reply(home, &up);
-        if reply["ok"] == true {
-            port = Some(candidate);
-            break;
-        }
-        let unavailable = format!("port {candidate} unavailable");
-        assert!(
-            reply["error"]
-                .as_str()
-                .is_some_and(|e| e.contains(&unavailable)),
-            "{up:?} {reply}"
-        );
-        assert!(!ws.exists() && !data.exists());
-        last = reply;
-    }
-    let port = port.unwrap_or_else(|| panic!("slot up failed after 16 port attempts: {last}"));
+    let base = free_ports();
+    let port = base + 2;
+    put(
+        &overlay,
+        PLOT.replace(
+            "none = true",
+            &format!("max = 2\n[slots.ports]\nSAMPLE_PORT = {base}"),
+        ),
+    );
+    t.ok(home, &up);
     let file = ws.join(".slot.env");
     let allocation = text(&file);
     assert_eq!(allocation, text(data.join(".slot.env")));
@@ -855,16 +828,15 @@ fn slot_setup_recovery() {
     let data = slots.join("slopmeister-slot1");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
     private_dir(&t.state);
-    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let base = free_ports();
+    let port = base + 1;
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
         PLOT.replace(
             "none = true",
             &format!(
-                "max = 1\nsetup = ['sh', 'prepare.sh']\n[slots.ports]\nAPP_PORT = {}\n[target.readiness]\nfiles = ['.env.local']",
-                port - 1
+                "max = 1\nsetup = ['sh', 'prepare.sh']\n[slots.ports]\nAPP_PORT = {base}\n[target.readiness]\nfiles = ['.env.local']"
             ),
         ),
     );
@@ -891,7 +863,6 @@ test -s .env.local || { echo 'seed failed: missing .env.local' >&2; exit 23; }
         "3",
     ];
     let up = [&["slot", "up"][..], &target].concat();
-    drop(listener);
     let failure = t.error(&t.home, &up, "slot setup exited 23");
     let retry = [&["launch"][..], &target, &["--redispatch"]].concat();
     let env = t.ws.join(".slot.env");
@@ -1452,6 +1423,20 @@ fn agy_keeps_plot_service_actions() {
     }
 }
 
+// agy starts another model without a word when the requested one is gone.
+#[test]
+fn agy_model_mismatch_names_both_models() {
+    let mut t = World::new("slopmeister-agy-model");
+    setup_service_action_plot(&t);
+    setup_agy_home(&mut t);
+    let reply = t.launch(&["--tool", "agy", "--model", "fixture/gone"]);
+    assert_eq!(reply["ok"], false, "{reply}");
+    let error = reply["error"].as_str().unwrap();
+    for part in ["requested \"fixture/gone\"", "runs \"fixture/model\""] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+}
+
 #[test]
 fn slot_up_skips_stray_worktree_file_and_waits_for_compose_services() {
     let run_case = |suffix: &str, mode: &str| {
@@ -1459,20 +1444,13 @@ fn slot_up_skips_stray_worktree_file_and_waits_for_compose_services() {
         let mut t = World::new(&name);
         let slots = t.home.join("slots");
         t.env.insert("SLOT_STATE_DIR", path(&slots).into());
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let base = free_ports();
         put(
             t.home
                 .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
             PLOT.replace(
                 "none = true",
-                &format!(
-                    "max = 2\ncompose = 'stack.yml'\n[slots.ports]\nDB_PORT = {}",
-                    port - 1
-                ),
+                &format!("max = 2\ncompose = 'stack.yml'\n[slots.ports]\nDB_PORT = {base}"),
             ),
         );
         put(
