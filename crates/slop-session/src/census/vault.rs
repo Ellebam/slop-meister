@@ -10,7 +10,6 @@ use slop_transcripts::reader::Details;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{fs, path::Path, sync::LazyLock};
 
-const MARKS: [&str; 2] = [".slopmeister/vault", "SLOPMEISTER_VAULT"];
 const SEARCH: [&str; 6] = ["rg", "grep", "find", "ls", "fd", "tree"];
 /// Commands that move the shell, label output or trim a listing, and never open a note.
 const NEUTRAL: [&str; 11] = [
@@ -21,6 +20,9 @@ const LARGE_READ: usize = 8000;
 fn pattern(text: &str) -> Regex {
     Regex::new(text).expect("static census pattern")
 }
+// Every tool input and vault result is searched for these. One pattern reads the text once.
+static MARKS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\.slopmeister/vault|SLOPMEISTER_VAULT"));
+static NAMES: LazyLock<Regex> = LazyLock::new(|| pattern("fields|_archived"));
 /// Shell words, quoted strings whole, so a `|` inside a quoted search pattern splits nothing.
 static TOKENS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r#"(?s)'[^']*'|"(?:[^"\\]|\\.)*"|&&|\|\|?|;|\n|[^'"&|;\n]+|."#));
@@ -33,7 +35,7 @@ static LISTED: LazyLock<Regex> =
 static LITERAL: LazyLock<Regex> = LazyLock::new(|| pattern(r#""((?:[^"\\]|\\.)*)""#));
 
 fn inside(text: &str) -> bool {
-    MARKS.iter().any(|mark| text.contains(mark))
+    MARKS.is_match(text)
 }
 
 fn mentions(input: &Value) -> bool {
@@ -89,8 +91,7 @@ fn decoded(literal: &str) -> String {
 fn listed(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     // Most results name no field. Look for the plain words before the costly patterns.
-    let names = |text: &str| text.contains("fields") || text.contains("_archived");
-    if !names(text) {
+    if !NAMES.is_match(text) {
         return found;
     }
     let mut add = |text: &str| {
@@ -100,7 +101,7 @@ fn listed(text: &str) -> BTreeSet<String> {
     add(text);
     // Codex packs command output into JSON with escaped line ends.
     for literal in LITERAL.find_iter(text).map(|m| m.as_str()) {
-        if literal.contains("\\n") && names(literal) {
+        if literal.contains("\\n") && NAMES.is_match(literal) {
             add(&decoded(&literal[1..literal.len() - 1]));
         }
     }
