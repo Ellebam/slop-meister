@@ -432,6 +432,254 @@ exec /usr/bin/git "$@""#,
 }
 
 #[test]
+fn frozen_copies_keep_remote_branches() {
+    // The second reading follows a fetch, which must change nothing. The old protocol shows Git the
+    // task branch of the source, which must not become the default branch.
+    let w = World::new(
+        r#"mutation={command=['sh','-c','show() { for r in main master HEAD; do git rev-parse -q --verify origin/$r || echo none; done; git symbolic-ref -q refs/remotes/origin/HEAD || echo unnamed; }; show > "$HOME/seen"; git remote >> "$HOME/seen"; git -c protocol.version=0 fetch -q origin || exit 1; show > "$HOME/again"; git remote >> "$HOME/again"'],timeout_s=10}
+[profile.default]
+stability='high'
+"#,
+    );
+    let seen = || {
+        w.slop(&["candidate", "freeze"]);
+        assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+        let read = |name| fs::read_to_string(w.home.join(name)).unwrap();
+        assert_eq!(read("seen"), read("again"));
+        read("seen").strip_suffix("origin\n").unwrap().to_owned()
+    };
+    // Without remote branches a comparison must stop, not use the local ones.
+    assert_eq!(seen(), "none\nnone\nnone\nunnamed\n");
+    w.git(&["remote", "remove", "origin"]);
+    assert_eq!(seen(), "none\nnone\nnone\nunnamed\n");
+    let old = w.git(&["rev-parse", "main"]);
+    let commit = |parent: &str| w.git(&["commit-tree", "-p", parent, "-m", "Next", "main^{tree}"]);
+    let published = commit(&old);
+    let unpushed = commit(&published);
+    let master = commit(&unpushed);
+    let track = |name: &str, id: &str| {
+        w.git(&["update-ref", &format!("refs/remotes/origin/{name}"), id]);
+    };
+    w.git(&["remote", "add", "origin", w.remote.to_str().unwrap()]);
+    track("main", &published);
+    track("master", &master);
+    let without_default = format!("{published}\n{master}\nnone\nunnamed\n");
+    assert_eq!(seen(), without_default);
+    // A pushed task branch must not become the default branch of the copy.
+    track("feature", &w.git(&["rev-parse", "HEAD"]));
+    assert_eq!(seen(), without_default);
+    // The default branch that Git gives a clone must not block this name.
+    let topic = "refs/remotes/origin/HEAD/topic";
+    w.git(&["symbolic-ref", topic, "refs/remotes/origin/main"]);
+    assert_eq!(seen(), without_default);
+    w.git(&["symbolic-ref", "-d", topic]);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    let expected = format!("{published}\n{master}\n{published}\nrefs/remotes/origin/main\n");
+    for local in [&old, &unpushed] {
+        w.git(&["branch", "-f", "main", local]);
+        assert_eq!(seen(), expected, "{local}");
+    }
+    // Here only the remote branch reaches this shallow boundary.
+    fs::write(w.repo.join(".git/shallow"), format!("{published}\n")).unwrap();
+    w.git(&["branch", "-f", "main", &old]);
+    assert_eq!(seen(), expected);
+    // The default branch can belong to another remote, and the copy has only `origin`.
+    w.git(&["update-ref", "refs/remotes/upstream/dev", &unpushed]);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/upstream/dev",
+    ]);
+    assert_eq!(
+        seen(),
+        format!("{published}\n{master}\n{unpushed}\nunnamed\n")
+    );
+    // Git allows a name that is not UTF-8. One file per branch would mix up `Main` and `main` on
+    // macOS, and Git sorts the names itself when this file has no header.
+    fs::remove_file(w.repo.join(".git/shallow")).unwrap();
+    w.git(&["pack-refs", "--all"]);
+    let packed = w.repo.join(".git/packed-refs");
+    let refs = fs::read_to_string(&packed).unwrap();
+    let (_, refs) = refs.split_once('\n').unwrap();
+    let mut refs = format!("{refs}{old} refs/remotes/origin/Main\n{unpushed} ").into_bytes();
+    refs.extend(b"refs/remotes/origin/\xff\n");
+    fs::write(packed, refs).unwrap();
+    let default = b"ref: refs/remotes/origin/\xff\n";
+    fs::write(w.repo.join(".git/refs/remotes/origin/HEAD"), default).unwrap();
+    assert_eq!(
+        seen(),
+        format!("{published}\n{master}\n{unpushed}\nunnamed\n")
+    );
+}
+
+#[test]
+fn quality_check_in_a_frozen_copy_reads_new_commits() {
+    let command = format!(
+        r#"mutation={{command=['sh','-c','"{}" quality --inventory > "$HOME/found" 2>&1'],timeout_s=60}}
+[profile.default]
+stability='high'
+"#,
+        binary().display()
+    );
+    let w = World::new(&command);
+    let patterns = w.home.join(".config/slopmeister/private-patterns");
+    fs::create_dir_all(patterns.parent().unwrap()).unwrap();
+    fs::write(&patterns, "SYNTHETIC_99\n").unwrap();
+    fs::set_permissions(patterns, fs::Permissions::from_mode(0o600)).unwrap();
+    w.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    // The task branch is on `origin` too. It must not hide its own commits from the check.
+    w.git(&["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+    // Only the history still has the planted text.
+    for text in ["SYNTHETIC_99", "one"] {
+        fs::write(w.repo.join("change"), text).unwrap();
+        w.git(&["commit", "-am", "Change text"]);
+    }
+    w.slop(&["candidate", "freeze"]);
+    w.fails(&["spine", "gate"], "gate exit 1");
+    let planted = w.git(&["rev-parse", "--short", "HEAD~1"]);
+    let found = fs::read_to_string(w.home.join("found")).unwrap();
+    assert!(
+        found.contains(&format!("commit:{planted}:1: private")),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_partial_source_needs_only_the_files_of_its_own_branches() {
+    let w = World::new(
+        r#"mutation={command=['sh','-c','cat change; git rev-parse -q --verify origin/main > "$HOME/seen" || echo none > "$HOME/seen"; test ! -e "$HOME/compare" || git diff --quiet origin/main'],timeout_s=10}
+[profile.default]
+stability='high'
+"#,
+    );
+    // Like after a fetch in a partial clone, a file of `origin/main` is not on the disk.
+    w.git(&["checkout", "-q", "main"]);
+    fs::write(w.repo.join("later"), "later").unwrap();
+    w.git(&["add", "later"]);
+    let tree = w.git(&["write-tree"]);
+    let later = w.git(&["commit-tree", "-p", "main", "-m", "Later", &tree]);
+    let blob = w.git(&["rev-parse", ":later"]);
+    w.git(&["rm", "-qf", "later"]);
+    w.git(&["checkout", "-q", "feature"]);
+    w.git(&["update-ref", "refs/remotes/origin/main", &later]);
+    w.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    let pack = w.repo.join(".git/objects/pack");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("pack-partial.promisor"), "").unwrap();
+    w.slop(&["candidate", "freeze"]);
+    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+    let seen = || fs::read_to_string(w.home.join("seen")).unwrap();
+    assert_eq!(seen(), format!("{later}\n"));
+    fs::remove_file(
+        w.repo
+            .join(format!(".git/objects/{}/{}", &blob[..2], &blob[2..])),
+    )
+    .unwrap();
+    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+    assert_eq!(seen(), "none\n");
+    fs::write(w.home.join("compare"), "").unwrap();
+    w.fails(&["spine", "gate"], "gate exit 128");
+}
+
+#[test]
+fn frozen_copies_ignore_git_settings_of_the_user() {
+    let w = World::new(
+        r#"mutation={command=['sh','-c','git rev-parse origin/main origin/HEAD > "$HOME/seen"; cat change >> "$HOME/seen"; git cat-file -e "$(cat "$HOME/foreign")" && echo foreign >> "$HOME/seen"; true'],timeout_s=10}
+[profile.default]
+stability='high'
+"#,
+    );
+    let main = w.git(&["rev-parse", "main"]);
+    let head = "refs/remotes/origin/HEAD";
+    w.git(&["update-ref", "refs/remotes/origin/main", &main]);
+    w.git(&["symbolic-ref", head, "refs/remotes/origin/main"]);
+    let at = |name: &str| w.home.join(name).to_str().unwrap().to_owned();
+    let (other, bundle) = (at("other"), at("bundle"));
+    w.git(&["init", "--quiet", "-b", "main", &other]);
+    let git = |args: &[&str]| w.git(&[&["-C", &other], args].concat());
+    git(&["commit", "--quiet", "--allow-empty", "-m", "Foreign"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["bundle", "create", "--quiet", &bundle, "main"]);
+    fs::write(w.home.join("foreign"), git(&["rev-parse", "HEAD"])).unwrap();
+    fs::write(w.home.join("attributes"), "change filter=demo\n").unwrap();
+    let rewrite = format!("url.{other}.insteadOf");
+    let source = w.repo.to_str().unwrap().to_owned();
+    let refs = "+refs/heads/*:refs/remotes/origin/*";
+    let named = ("clone.defaultRemoteName", "upstream");
+    let file = w.home.join("gitconfig");
+    let own = fs::read(&file).unwrap();
+    script(
+        &w.home.join("hooks/reference-transaction"),
+        "! grep refs/remotes/",
+    );
+    let hooks = at("hooks");
+    let mut wrong = vec![];
+    for (settings, change) in [
+        (vec![("remote.origin.url", other.as_str())], "one"),
+        (vec![named, ("remote.origin.url", &other)], "one"),
+        (vec![named, ("remote.origin.fetch", refs)], "one"),
+        (vec![(rewrite.as_str(), source.as_str())], "one"),
+        (vec![("fetch.bundleURI", bundle.as_str())], "one"),
+        (vec![("core.hooksPath", hooks.as_str())], "one"),
+        // File filters of the user still shape the files.
+        (
+            vec![
+                ("core.attributesFile", at("attributes").as_str()),
+                ("filter.demo.smudge", "sed s/one/filtered/"),
+                ("filter.demo.clean", "sed s/filtered/one/"),
+            ],
+            "filtered",
+        ),
+    ] {
+        fs::write(&file, &own).unwrap();
+        for (key, value) in &settings {
+            w.git(&["config", "--global", key, value]);
+        }
+        let _ = fs::remove_file(w.home.join("seen"));
+        w.slop(&["candidate", "freeze"]);
+        let args = ["--json", "spine", "gate"];
+        let out = w.cmd(binary()).args(args).output().unwrap();
+        let seen = fs::read_to_string(w.home.join("seen")).unwrap_or_default();
+        if !out.status.success() || seen != format!("{main}\n{main}\n{change}") {
+            let reply = String::from_utf8_lossy(&out.stdout).into_owned();
+            wrong.push((settings[0].0.to_owned(), settings.len(), seen, reply));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Git may refuse a source of another user, so the clone gets the folders that this user trusts.
+    fs::write(&file, &own).unwrap();
+    for dir in ["/first", "", "~/a \"b\" \\c", "/line\nbreak", "*"] {
+        w.git(&["config", "--global", "--add", "safe.directory", dir]);
+    }
+    w.git(&["config", "safe.directory", "/repository"]);
+    let list = w.home.join("trusted");
+    script(
+        &w.home.join("bin/git"),
+        r#"[ "$1" != clone ] || /usr/bin/git config --global -z --list > "$HOME/trusted"
+exec /usr/bin/git "$@""#,
+    );
+    assert_eq!(w.slop(&["spine", "gate"])["code"], 0);
+    let expected = ["/first", "", "~/a \"b\" \\c", "/line\nbreak", "*"];
+    let expected = expected.map(|dir| format!("safe.directory\n{dir}\0"));
+    assert_eq!(fs::read_to_string(list).unwrap(), expected.concat());
+}
+
+#[test]
 fn damage_in_a_frozen_copy_leaves_the_source_unchanged() {
     fn objects(dir: &Path, found: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -449,6 +697,7 @@ fn damage_in_a_frozen_copy_leaves_the_source_unchanged() {
 stability='high'
 "#,
     );
+    w.git(&["fetch", "origin"]);
     fs::write(w.repo.join("extra"), "new\n").unwrap();
     let shallow = w.repo.join(".git/shallow");
     for source in ["full", "shallow"] {

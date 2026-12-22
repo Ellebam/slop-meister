@@ -95,6 +95,39 @@ pub fn output(cmd: &mut Command) -> Result<String> {
 pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
     output_with_limit(child(repo, "git")?.args(args), GIT_OUTPUT_LIMIT)
 }
+/// Runs Git with only the user's trusted folders, because any other setting can redirect a clone.
+pub fn plain_git(repo: &Path, args: &[&str]) -> Result<String> {
+    use std::io::Write;
+    let mut ask = child(repo, "git")?;
+    ask.args("config -z --show-scope --get-all safe.directory".split(' '));
+    let found = slop_core::api::process::run(&mut ask, Duration::from_secs(90), OUTPUT_LIMIT)
+        .map_err(|e| crate::gate::sanitize(&e.to_string()))?;
+    // Git ends with 1 when there is no such entry.
+    if found.code > 1 {
+        return Err(format!("git failed ({}): {}", found.code, describe(&ask)));
+    }
+    let mut trusted = b"[safe]\n".to_vec();
+    let mut fields = found.stdout.split(|b| *b == 0);
+    while let (Some(scope), Some(dir)) = (fields.next(), fields.next()) {
+        // Git itself ignores such an entry in a repository. An empty one resets the list.
+        if matches!(scope, b"system" | b"global") {
+            trusted.extend(b"directory = \"");
+            trusted.extend(dir.iter().flat_map(|b| match b {
+                b'\n' => vec![b'\\', b'n'],
+                b'"' | b'\\' => vec![b'\\', *b],
+                _ => vec![*b],
+            }));
+            trusted.extend(b"\"\n");
+        }
+    }
+    let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    file.write_all(&trusted).map_err(|e| e.to_string())?;
+    let mut cmd = child(repo, "git")?;
+    cmd.args(args)
+        .env("GIT_CONFIG_GLOBAL", file.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    output(&mut cmd)
+}
 use crate::{candidate::oid, home, lock::Session};
 use serde_json::Value;
 use slop_core::api::release::Digest;

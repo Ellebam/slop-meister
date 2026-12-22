@@ -129,18 +129,26 @@ pub fn checkout(s: &Session, c: &Candidate, dest: &Path) -> Result<()> {
         });
     // Hard links would let a write in the copy damage the source, so borrow its objects instead.
     let mode = if incomplete { "--no-local" } else { "--shared" };
-    ship::git(
-        s.repo(),
-        &[
-            "clone",
-            "--quiet",
-            mode,
-            "--no-checkout",
-            "--",
-            absolute,
-            dir,
-        ],
-    )?;
+    // A clone offers the source's local branches, which can be old or unpublished, so they go to
+    // another remote and `origin` gets the remote branches. The settings cover a later fetch too.
+    let refs = "remote.origin.fetch=+refs/remotes/origin/*:refs/remotes/origin/*";
+    let local = &refs.replace("origin.", "local.");
+    let url = &format!("remote.origin.url={absolute}");
+    let follow = "remote.origin.followRemoteHEAD=never";
+    let start = &["clone", "--quiet", mode, "--no-checkout", "--origin=local"];
+    let end = &["-c", refs, "-c", url, "-c", follow, "--", absolute, dir];
+    let copy = |more: &[&str]| ship::plain_git(s.repo(), &[start, more, end].concat());
+    // A partial clone can lack files of remote branches. Without those branches a check that needs
+    // one stops, and every other check still runs.
+    copy(&["-c", local]).or_else(|e| if incomplete { copy(&[]) } else { Err(e) })?;
+    ship::plain_git(dest, &["remote", "remove", "local"])?;
+    // Checks find the default branch by this name. The clone brought only its commit.
+    let head = "refs/remotes/origin/HEAD";
+    if let Ok(name) = s.git(&["symbolic-ref", "--quiet", head])
+        && name.starts_with("refs/remotes/origin/")
+    {
+        ship::plain_git(dest, &["symbolic-ref", head, &name])?;
+    }
     ship::git(dest, &["checkout", "--quiet", "--detach", &c.base])?;
     if s.git(&["rev-parse", "HEAD^{tree}"])? != c.tree {
         // A copy of a shallow source does not borrow objects yet, and lacks uncommitted ones.
