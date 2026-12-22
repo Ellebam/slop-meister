@@ -8,6 +8,8 @@ Run `cargo test --locked -p slop --test adversarial --test session_launch`. [Ref
 
 Run `cargo test --locked -p slop --test session` to check kickoff input, rule diagnostics, plot permissions and slot assignments. Run `cargo run --locked -p xtask -- assets` to check the tracked asset inventory, file types, executable bits and commands in instructions.
 
+When a test writes a program and then starts it, write it with `slop_testkit::api::write_program`, or the start can fail with `Text file busy`.
+
 ## Prove a delivery
 
 Use `slop spine resolve --plot PLOT` before launch. The shipped coding plots provide standard gates. For a custom plot set `[plot.PLOT.gate]` in `~/.config/slop/spine.toml`. High stability requires `[plot.PLOT.mutation]` instead. Set `command` to the reviewed argument array and `timeout_s` to a positive integer. Retry the original launch with `--preflight`. Changes apply to new pins, or to an existing workspace on an operator-ordered `--redispatch --repin`. Inspect the active pin, re-pin history and registered Runs with `slop spine explain`.

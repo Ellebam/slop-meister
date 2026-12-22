@@ -252,7 +252,6 @@ impl Drop for Reap {
 
 #[test]
 fn disappearing_pid_is_skipped_without_failing_occupants() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     let temp = tempfile::tempdir().unwrap();
@@ -316,8 +315,7 @@ fn disappearing_pid_is_skipped_without_failing_occupants() {
     let bin = ws.join("fake-bin");
     fs::create_dir_all(&bin).unwrap();
     let fake_ps = bin.join("ps");
-    fs::write(&fake_ps, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&fake_ps, fs::Permissions::from_mode(0o755)).unwrap();
+    slop_testkit::api::write_program(&fake_ps, "#!/bin/sh\nexit 1\n", 0o755);
     let out = Command::new(std::env::current_exe().unwrap())
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("OCCUPANT_CASE", "failing_ps")

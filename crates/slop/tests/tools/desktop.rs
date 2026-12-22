@@ -6,7 +6,7 @@ fn desktop_requires_an_explicit_image_and_verified_control() {
     let sandbox = slop_testkit::api::Sandbox::new(Path::new(binary)).unwrap();
     let root = sandbox.home().canonicalize().unwrap();
     let docker = root.join("docker");
-    fs::write(
+    slop_testkit::api::write_program(
         &docker,
         r#"#!/bin/sh
 set -eu
@@ -40,9 +40,8 @@ exec)
 *) exit 16 ;;
 esac
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(docker, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let owner = super::confirmed(&root, "owner");
     let other = super::confirmed(&root, "other");
     let check = |ws: &Path, args: &[&str], reason: &str| {

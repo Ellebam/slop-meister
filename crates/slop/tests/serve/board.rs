@@ -28,7 +28,7 @@ impl Board<'_> {
             "run"
         };
         let mut sock = UnixStream::connect(self.home.join(dir).join("agent.sock")).unwrap();
-        sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        sock.set_read_timeout(Some(HANG)).unwrap();
         req["op"] = op.into();
         req["run"] = "run_abcdef".into();
         if self.port.is_none() && req.get("environment").is_none() {
@@ -64,9 +64,7 @@ impl Board<'_> {
         extra: &str,
     ) -> (u16, String) {
         let socket = UnixStream::connect(self.home.join("run/web.sock")).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
+        socket.set_read_timeout(Some(HANG)).unwrap();
         let mut headers = format!("Host: {host}\r\nOrigin: {origin}");
         if !extra.is_empty() {
             headers.push_str("\r\n");
@@ -254,7 +252,7 @@ fn notice(b: &Board) {
         1
     );
     let orca = root.join("bin/orca");
-    fs::write(
+    slop_testkit::api::write_program(
         &orca,
         r#"#!/bin/sh
 case "$2" in
@@ -266,9 +264,8 @@ send) echo "$@" > notice
 *) exit 1 ;;
 esac
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(orca, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     for accepted in [false, true] {
         if accepted {
             fs::write(root.join("allow"), "").unwrap();

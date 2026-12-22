@@ -15,3 +15,6 @@ regex.workspace = true
 rustix = { workspace = true, features = ["net"] }
 tempfile.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+slop-testkit = { path = "../slop-testkit" }

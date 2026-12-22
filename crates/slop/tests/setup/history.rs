@@ -147,24 +147,24 @@ fn doctor_checks_the_effective_git_identity_without_disclosing_it() {
 fn doctor_reports_unsigned_claude_config_and_waits_for_glab() {
     let t = minimal();
     let clients = t.root.join("clients");
-    fs::write(
-        clients.join("claude"),
+    slop_testkit::api::write_program(
+        &clients.join("claude"),
         "#!/bin/sh\necho '{\"loggedIn\":false}'\nexit 1\n",
-    )
-    .unwrap();
-    fs::write(
-        clients.join("glab"),
+        0o700,
+    );
+    slop_testkit::api::write_program(
+        &clients.join("glab"),
         "#!/bin/sh\nsleep 6\necho 'Logged in to example.test' >&2\n",
-    )
-    .unwrap();
+        0o700,
+    );
     let report = t.ok(&["doctor"]);
     assert!(report.contains("login:glab: ok"), "{report}");
     assert!(report.contains("login:claude: problem, check login (checked ~/.claude)"));
-    fs::write(
-        clients.join("glab"),
+    slop_testkit::api::write_program(
+        &clients.join("glab"),
         "#!/bin/sh\n(touch started; sleep 16; touch late) & wait\n",
-    )
-    .unwrap();
+        0o700,
+    );
     let mut command = t.cmd(&t.slop);
     command
         .arg("doctor")
@@ -189,8 +189,7 @@ fn doctor_names_missing_gate_tools_and_detects_bsd_tar() {
         t.run(cmd, "", "")
     };
     let tar = tools.join("tar");
-    put(&tar, "#!/bin/sh\necho bsdtar\n");
-    mode(&tar, 0o700);
+    slop_testkit::api::write_program(&tar, "#!/bin/sh\necho bsdtar\n", 0o700);
     let report = check();
     for tool in ["GNU tar", "flock", "cargo", "rustc", "npm", "node"] {
         assert!(
@@ -198,8 +197,7 @@ fn doctor_names_missing_gate_tools_and_detects_bsd_tar() {
             "{report}"
         );
     }
-    put(&tar, "#!/bin/sh\necho 'tar (GNU tar) 1.35'\n");
-    mode(&tar, 0o700);
+    slop_testkit::api::write_program(&tar, "#!/bin/sh\necho 'tar (GNU tar) 1.35'\n", 0o700);
     symlink("/usr/bin/true", tools.join("flock")).unwrap();
     let report = check();
     assert!(

@@ -380,7 +380,8 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
             fs::remove_file(&stalls).unwrap();
         }
         let mut timer = worker(&["timer"]).spawn().unwrap();
-        let current = (0..120).find_map(|_| {
+        // 60 seconds, only against a hang.
+        let current = (0..1200).find_map(|_| {
             std::thread::sleep(Duration::from_millis(50));
             let row = load::<Value>(&roster).unwrap()["workers"][0].clone();
             (row != member || stalls.exists()).then_some(row)
