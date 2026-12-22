@@ -19,7 +19,7 @@ use std::{path::Path, sync::LazyLock};
 static PRERELEASE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^v?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$").unwrap()
 });
-mod github;
+pub(crate) mod github;
 use review::members::Group;
 
 fn records(s: &Session, id: &str) -> Result<Value> {
