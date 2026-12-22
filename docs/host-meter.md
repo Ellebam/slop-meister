@@ -65,7 +65,7 @@ Check `slop node units --check` for the managed `slop-meter` job. On macOS, chec
 | `gate` | `slop spine gate`, also at its time limit (`exit_code` 124) | `task`, `repository`, `depth`, `start`, `end`, `exit_code` |
 | `limit` | `slop meter run`, one line for each limit and limit week | `tool`, `limit`, `plan`, `percent`, `reset`, `at` |
 
-`tokens` holds `input` (new input), `cache_write`, `cache_read`, `output` and `total`, each only as the tool names it. Codex names one total.
+`tokens` holds `input` (new input), `cache_write`, `cache_read`, `output` and `total`, each only as the tool names it. Codex names one total. The total of agy is `input` plus `output`, without `cache_read`.
 
 The meter reads `orca account list` after its other work and copies no account data. A newer reading replaces the line of the same limit week. Two reset times less than one hour apart are the same week. While the meter is off, the percent stays unknown.
 

@@ -12,7 +12,7 @@ fn the_meter_keeps_the_last_percent_of_each_limit_week() {
                 "session":limit("", 9, 300, Some(reset)),
                 "usageMetadata":{"readingAccount":{"accountId":"private-canary"}}},
             "codex":{"status":"unavailable","updatedAt":at,"error":"private-canary","weekly":week(0)},
-            "antigravity":{"status":"ok","updatedAt":at,"weekly":week(60),
+            "antigravity":{"status":"ok","planType":{"email":"private-canary"},"updatedAt":at,"weekly":week(60),
                 "buckets":[week(60), limit("Unused", 0, 10_080, None)],
                 "usageMetadata":{"account":{"email":"private-canary"}}}}});
         let answer = if at == 0 {

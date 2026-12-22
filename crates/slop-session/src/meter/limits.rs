@@ -42,7 +42,7 @@ pub(super) fn record(state: &Path) -> Result<(), String> {
                 && let Some(reset) = v["resetsAt"].as_i64()
             {
                 rows.push(
-                    json!({"kind":"limit","tool":tool,"limit":limit,"plan":source["planType"],
+                    json!({"kind":"limit","tool":tool,"limit":limit,"plan":source["planType"].as_str(),
                     "percent":v["usedPercent"],"reset":reset / 1000,"at":at / 1000}),
                 );
             }

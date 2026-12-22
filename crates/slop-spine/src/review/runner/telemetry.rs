@@ -754,3 +754,16 @@ fn verdict_extracts_single_json_and_classifies_refusals() {
         assert_eq!(err.cause, expected_cause, "{stdout}");
     }
 }
+
+#[test]
+fn agy_names_its_tokens_in_the_result() {
+    use std::io::Write;
+    let usage = json!({"input_tokens":168601,"output_tokens":53153,"thinking_tokens":29931,"cache_read_tokens":2873265,"total_tokens":221754});
+    let [mut stdout, mut stderr] = [(); 2].map(|()| tempfile::tempfile().unwrap());
+    let event = json!({"event":"result","result":{"status":"SUCCESS","usage":usage}});
+    writeln!(stdout, "{event}").unwrap();
+    assert_eq!(
+        tokens("agy", &mut stdout, &mut stderr),
+        json!({"input":168601,"cache_write":null,"cache_read":2873265,"output":53153,"total":221754})
+    );
+}
