@@ -46,14 +46,14 @@ In an isolated two-host drill with a disposable signing key, the Mac built in 25
 
 ## Install or update from a release
 
-Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. Download the file for your system and check its signature. The last command must print `Good "slop-release-` and more. Stop if it prints anything else.
+Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. Download the file for your system and check its signature. The last line must start with `Good "slop-release-`. If a check fails, the block deletes the file. Stop there.
 
 ```sh
 version=1.1.0
 case $(uname -sm) in
     'Darwin arm64') file=slop-aarch64-apple-darwin ;;
     'Linux x86_64') file=slop-x86_64-unknown-linux-musl ;;
-    *) echo 'There is no ready file for this system. Stop here.' ;;
+    *) file= && echo 'There is no ready file for this system. Stop here.' ;;
 esac
 repo=Ellebam/slop-meister
 cd "$(mktemp -d)"
@@ -62,31 +62,39 @@ for name in "$file" "$file.sig" checksums; do
 done
 curl -fLO "https://raw.githubusercontent.com/$repo/main/crates/slop-setup/src/update/release.pub"
 commit=$(git ls-remote "https://github.com/$repo.git" "refs/tags/v$version" "refs/tags/v$version^{}" | tail -1 | cut -f1)
-shasum -a 256 --ignore-missing -c checksums
 printf 'slop %s\n' "$(cat release.pub)" > signers
-ssh-keygen -Y verify -f signers -I slop -n "slop-release-${file#slop-}-$commit" -s "$file.sig" < "$file"
+shasum -a 256 --ignore-missing -c checksums &&
+    ssh-keygen -Y verify -f signers -I slop -n "slop-release-${file#slop-}-$commit" -s "$file.sig" < "$file" ||
+    { echo 'A check failed. Stop here.'; rm -f "$file"; false; }
 ```
 
-**Update.** Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
+**Update.** Use this if `~/.local/share/slop/current` exists. Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
 
 ```sh
-chmod 755 "$file"
-"./$file" update --signed "$file" --revision "$commit"
-slop --version
+chmod 755 "$file" &&
+    "./$file" update --signed "$file" --revision "$commit" &&
+    slop --version
 ```
 
-**First install.** Continue in the same terminal. If `~/.local/share/slop/current` or `~/.local/bin/slop` exists, use the update above.
+**First install.** Continue in the same terminal. If you copied an older `slop` to `~/.local/bin` yourself, first run `mv ~/.local/bin/slop ~/.local/bin/slop.old`. To go back from there, move it back.
 
 ```sh
 digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
-(umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest")
-install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop
-ln -s "releases/$digest" ~/.local/share/slop/current
-ln -s ../share/slop/current/slop ~/.local/bin/slop
-~/.local/bin/slop --version
+(umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest") &&
+    install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop &&
+    ln -s "releases/$digest" ~/.local/share/slop/current &&
+    ln -s ../share/slop/current/slop ~/.local/bin/slop &&
+    ~/.local/bin/slop --version
 ```
 
-Put `~/.local/bin` first on `PATH`, then follow [home install](home-install.md).
+Put `~/.local/bin` first on `PATH`.
+
+**Home files.** Do this after an update and after a first install. Start in the folder of the new version, because elsewhere the preview can miss files. The last command only shows the changes. Then run `./slop install` with the files you want. [Home install](home-install.md) explains the choices.
+
+```sh
+cd ~/.local/share/slop/current
+./slop install --diff
+```
 
 **Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one.
 
@@ -100,20 +108,22 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 - **Know your build.** `slop --version` also shows the commit it was built from.
 - **Change a worker's tool or model.** `slop launch --redispatch --repin` keeps its branch and notes.
 - **More for Antigravity.** `agy` workers can use the service actions of their plot.
+- **Newer Claude model.** Claude workers and reviews use Opus 5.6 by default. Sessions that already run keep their model.
 - **Freer bots.** A bot keeps its 1Password access when you change its tool or model in Orca.
 - **Reviews advise, tests decide.** Failed tests and open security problems stop a delivery. A review opinion does not.
 
 ### Fixed
 
-- The final test run and the review no longer time out in very large repositories.
+- The final test run and the review start quickly in very large repositories. Before, they could stop while copying the history.
 - A launch in a repository with very many files no longer stops with only `cannot run command`.
 - A launch that fails at its last step keeps your workspace and files.
 - A refused launch on another machine tells you the reason.
 - A stray file such as `.DS_Store` no longer blocks your slots, and a busy port no longer stops the search for a free slot.
-- A failed test run names the failed tasks and keeps their output.
+- A failed test run names the failed tasks and keeps up to 1 MiB of output.
 - Long sessions with very large entries can be restarted again.
-- A worker that waits for you is no longer reported as stuck.
-- Delivery works in a fork that fetches from one address and pushes to another.
+- A worker that waits for you is reported as stuck less often.
+- `slop deliver --push-only` works in a fork that fetches from one address and pushes to another.
+- An `agy` settings file that only your own group can write no longer stops `agy`. A refused file now names its path, its mode and the command that repairs it.
 - The agent browser starts on Linux machines without a screen.
 
 ### What you must do
@@ -121,12 +131,12 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 1. Coming from 1.0.0, run the new file once by hand. Its own `slop update` cannot read signed files. [Download and check the file](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/releases.md#install-or-update-from-a-release) first, then continue in the same terminal.
 
    ```sh
-   chmod 755 "$file"
-   "./$file" update --signed "$file" --revision "$commit"
+   chmod 755 "$file" &&
+       "./$file" update --signed "$file" --revision "$commit"
    ```
 
-   To go back to the version you had before, run `slop update --rollback`.
-2. Run `slop install --diff`, review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/home-install.md) the ones you want.
+   To go back to the version you had before, run `slop update --rollback`. If `~/.local/share/slop/current` does not exist on your machine, use the first install from the guide instead.
+2. Run `cd ~/.local/share/slop/current` and then `./slop install --diff`. Review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/home-install.md) the ones you want.
 3. Start fresh sessions. Running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/launcher-recovery.md#switch-the-worker-build).
 4. If you build from source, add `--allow-unsigned` to `slop update --local` and confirm the window that opens.
 
@@ -134,6 +144,7 @@ You can now install Slopmeister from ready, signed files on macOS and Linux, wit
 
 - Test builds and releases are signed with the same key. Slopmeister tells them apart only by a label in the signature. A separate key for test builds is planned ([#249](https://github.com/Ellebam/slop-meister/issues/249)).
 - Ikarus Live can be slow or freeze on a phone ([#251](https://github.com/Ellebam/slop-meister/issues/251)) and can show wrong agent counts ([#215](https://github.com/Ellebam/slop-meister/issues/215)).
+- A busy worker can still be reported as stuck, for example during a long test, a review or a wait for a build ([#324](https://github.com/Ellebam/slop-meister/issues/324)).
 - The final test run compares with your local `main`. Update that branch first, or the run can take far too long ([#351](https://github.com/Ellebam/slop-meister/issues/351)).
 - A review can hide a whole finding when part of it looks private ([#350](https://github.com/Ellebam/slop-meister/issues/350)).
 - In a repository with its own `AGENTS.md` or `CLAUDE.md`, a new workspace counts as changed, which can block an update from `main` ([#289](https://github.com/Ellebam/slop-meister/issues/289)).
