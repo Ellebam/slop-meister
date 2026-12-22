@@ -18,9 +18,9 @@ import '../dil/bloom.test.mjs';
 
 const source = dirname(fileURLToPath(import.meta.url)), RUN = 'run_0000000000f1';
 
-async function startBoard(t, withProxy = false) {
+async function startBoard(t, withProxy = false, page = {}) {
   const dir = await realpath(await mkdtemp('/tmp/board-'));
-  const ikarus = await startIkarus();
+  const ikarus = await startIkarus(page);
   const uid = String(process.getuid());
   const remote = withProxy ? {
     store:join(dir,'board.sqlite'), agent_socket:join(dir,'agent.sock'), web_socket:join(dir,'web.sock'),
@@ -51,23 +51,22 @@ async function startBoard(t, withProxy = false) {
   return {ikarus,call,remote,origin:'http://127.0.0.1:'+port};
 }
 
-test('answers, slider notes, Mac remove, phone source and non-operator refusals work against the real decision board', {timeout: 240000}, async t => {
-
-  const {ikarus,call,remote} = await startBoard(t,true);
-  let mode = 'mac';
+// Stands in for Tailscale Serve and its daemon. `peer.mode` says who calls.
+async function operatorProxy(t, remote) {
+  const peer = {mode: 'mac'};
   // Only the two synthetic peers may supply forwarded identity and device information.
   const whois = http.createServer((req,res) => {
     const addr = new URL(req.url,'http://localhost').searchParams.get('addr');
-    const StableID = mode === 'mac' ? 'mac-device' : mode === 'phone' ? 'phone-device' : 'other-device';
+    const StableID = peer.mode === 'mac' ? 'mac-device' : peer.mode === 'phone' ? 'phone-device' : 'other-device';
     res.end(JSON.stringify({Node:{StableID,Addresses:[addr+'/32']}}));
   }).listen(remote.tailscale_socket);
   await once(whois,'listening');
   const proxy = http.createServer((req,res) => {
-    const headers = {host:'localhost','x-forwarded-for':mode==='mac'?'100.64.0.1':'100.64.0.2'};
+    const headers = {host:'localhost','x-forwarded-for':peer.mode==='mac'?'100.64.0.1':'100.64.0.2'};
     for (const name of ['origin','content-type','content-length']) if (req.headers[name]) headers[name] = req.headers[name];
-    if (mode==='other-login') headers['tailscale-user-login']='other@example.test';
-    if (mode==='phone'||mode==='funnel') headers['tailscale-user-login']=remote.operator;
-    if (mode==='funnel') headers['tailscale-funnel-request']='?1';
+    if (peer.mode==='other-login') headers['tailscale-user-login']='other@example.test';
+    if (peer.mode==='phone'||peer.mode==='funnel') headers['tailscale-user-login']=remote.operator;
+    if (peer.mode==='funnel') headers['tailscale-funnel-request']='?1';
     const upstream = http.request({socketPath:remote.web_socket,method:req.method,path:req.url,headers}, response => {
       res.writeHead(response.statusCode,response.headers);
       response.pipe(res);
@@ -79,7 +78,13 @@ test('answers, slider notes, Mac remove, phone source and non-operator refusals 
   }).listen(0,'127.0.0.1');
   await once(proxy,'listening');
   t.after(()=>{proxy.close();whois.close();});
-  const origin='http://127.0.0.1:'+proxy.address().port;
+  return {origin: 'http://127.0.0.1:'+proxy.address().port, peer};
+}
+
+test('answers, slider notes, Mac remove, phone source and non-operator refusals work against the real decision board', {timeout: 240000}, async t => {
+
+  const {ikarus,call,remote} = await startBoard(t,true);
+  const {origin, peer} = await operatorProxy(t, remote);
   const numbers = [
     {"title": "Which day for the release?", "options": ["Tuesday", "Thursday"]},
     {"title": "Which hosts?", "options": ["north", "south", "west"], "input": {"type": "multiple"}},
@@ -115,7 +120,7 @@ test('answers, slider notes, Mac remove, phone source and non-operator refusals 
   const token = list.questions.find(q => q.number === numbers[9]).token;
   assert.ok(token);
   for (const badMode of ['other-login', 'funnel', 'unknown-peer']) {
-    mode = badMode;
+    peer.mode = badMode;
     const getR = await fetch(`${origin}/api/questions`, {headers: {Origin: ikarus.origin}});
     assert.equal(getR.status, 403); assert.equal(getR.headers.get('access-control-allow-origin'), null);
     for (const route of ['answer', 'remove']) {
@@ -125,11 +130,11 @@ test('answers, slider notes, Mac remove, phone source and non-operator refusals 
   }
   const qPhoneAfter = readBoard(numbers[9]);
   assert.deepEqual([qPhoneAfter.state, qPhoneAfter.answer], ['open', null]);
-  mode = 'other-login';
+  peer.mode = 'other-login';
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.locator('#dz-bar', {hasText: 'Decisions cannot reach the board'}).waitFor();
   assert.equal(await page.locator('#g-dz b').innerText(), '–');
-  mode = 'phone';
+  peer.mode = 'phone';
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '1');
   await open(numbers[9]); await page.locator('#dq-scroll .opt', {hasText: 'Beta'}).click(); await send(numbers[9], '[data-send]', 'sent');
@@ -326,5 +331,32 @@ test('Super cryptic sends a note alone to the local Rust board', {timeout: 90000
   const {answer} = call('take', {number});
   assert.deepEqual(answer, {choice: null, option: null, note: 'Super cryptic, did not understand anything.', source: 'local'});
   assert.equal(await page.locator('#g-dz b').innerText(), '0');
+  assert.deepEqual(ikarus.errors, []);
+});
+
+test('the card of an agent at its review limit has one button, and one press allows one more review', {timeout: 90000}, async t => {
+  const agent = 'mac:term-fixture', {ikarus, call, remote} = await startBoard(t, true, {aliases: {[`mac:run:${RUN}`]: agent}});
+  const {origin} = await operatorProxy(t, remote);
+  const action = {kind: 'review', target: {task: 'fixture', stage: 'end', used: 2}};
+  const ask = question => call('post', {environment: 'mac', question}).number;
+  const plain = ask({title: 'Which day?', options: ['Tuesday', 'Thursday']}), number = ask({title: 'One more end review for fixture?', actions: [action]});
+  assert.ok(number, 'the board takes the question');
+  ikarus.config.board = origin;
+  const page = await ikarus.open();
+  // It is no open decision, so the count and the list leave it out.
+  await page.waitForFunction(() => document.querySelector('#g-dz b').textContent === '1');
+  await page.evaluate(id => { const E = window.__ikarus; E.select(E.W.agents.find(a => a.id === id)); }, agent);
+  const button = page.locator('#card-review');
+  await button.waitFor();
+  assert.match(await page.locator('#card').innerText(), /review limit/i);
+  assert.equal(await button.count(), 1);
+  await button.click();
+  await button.waitFor({state: 'hidden'});
+  assert.equal(await page.locator('#g-dz b').innerText(), '1');
+  const take = expect => call('take', {environment: 'mac', number, expect});
+  const {answer} = take(action);
+  assert.deepEqual([answer.matched.kind, answer.matched.target, answer.source], ['review', action.target, 'mac']);
+  assert.match(take(action).error, /no question|refused/);
+  assert.equal(call('read', {environment: 'mac', number: plain}).state, 'open');
   assert.deepEqual(ikarus.errors, []);
 });

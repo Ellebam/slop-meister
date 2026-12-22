@@ -509,3 +509,46 @@ fn check_timer(w: &World, ws: &Path, state: &Path, mut status: Value) {
         }
     }
 }
+
+/// An answer on the board names the Run that asked. A restarted worker sits in a new terminal and must still get it.
+#[test]
+fn a_restarted_worker_keeps_its_run() {
+    let w = World::new();
+    let ws = w.home.join("demo");
+    private_dir(&ws);
+    prepare(&w, &ws, FAKE);
+    let orca = w.home.join("bin/restarted-orca");
+    write_file(
+        &orca,
+        r#"#!/bin/sh
+set -eu
+echo "$*" >> "$HOME/orca-calls"
+run() { printf '{"ok":true,"result":{"run":{"id":"%s","objective":"demo","coordinator_handle":"term_new","legacy":0}}}' "$1"; }
+case "$1 $2" in
+    "terminal list") printf '{"ok":true,"result":{"truncated":false,"terminals":[{"handle":"term_new","worktreePath":"%s/demo"}]}}' "$HOME" ;;
+    "orchestration run-current") echo '{"ok":true,"result":{"run":null}}' ;;
+    "orchestration run-use") run "$4" ;;
+    "orchestration run-create") run run_other ;;
+esac
+"#,
+        0o700,
+    );
+    // The launcher calls this start alone, so it takes no --json.
+    let out = Command::new(env!("CARGO_BIN_EXE_slop"))
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("PATH", "/usr/bin:/bin")
+        .arg("__inbox")
+        .current_dir(&ws)
+        .env("PLOT_SESSION_ORCA", &orca)
+        .env("ORCA_TERMINAL_HANDLE", "term_new")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let records = w.home.join("installed/tmp/plot-session");
+    let run = fs::read_to_string(records.join("demo.run")).unwrap();
+    assert_eq!(run.trim(), "run_abcdef");
+    let calls = fs::read_to_string(w.home.join("orca-calls")).unwrap();
+    assert!(calls.contains("run-use --id run_abcdef --from term_new"));
+    assert!(!calls.contains("run-create"), "{calls}");
+}

@@ -1380,3 +1380,171 @@ fn a_merged_pull_request_starts_a_new_count() {
     w.slop(END);
     assert!(!file.exists());
 }
+
+/// A real local board for the Run of this session.
+struct Board(std::process::Child, PathBuf);
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        self.0.wait().unwrap();
+    }
+}
+const RUN: &str = "run_abcdef";
+const PANE: &str = "term_demo";
+impl Board {
+    fn start(w: &World) -> Self {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let config = w.home.join(".config/slop/board.json");
+        fs::write(&config, json!({"actions":true,"port":port}).to_string()).unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(w.repo.join(".git/info/exclude"), ".slopmeister-tmp/\n").unwrap();
+        let tmp = w.repo.join(".slopmeister-tmp");
+        fs::create_dir(&tmp).unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700)).unwrap();
+        let route = json!({"handle":PANE,"run_id":RUN});
+        state::save(&tmp.join("comm-route.json"), &route).unwrap();
+        let mut server = w
+            .cmd(binary())
+            .args(["serve", "board", "--local"])
+            .spawn()
+            .unwrap();
+        let socket = w.home.join(".local/state/slopmeister/board/agent.sock");
+        let start = std::time::Instant::now();
+        while !socket.exists() {
+            assert!(start.elapsed().as_secs() < 60, "no agent socket");
+            assert!(server.try_wait().unwrap().is_none(), "board exited");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Self(server, socket)
+    }
+    fn actions(&self) -> Vec<Value> {
+        use std::io::{BufRead, Write};
+        let mut sock = std::os::unix::net::UnixStream::connect(&self.1).unwrap();
+        writeln!(sock, "{}", json!({"op":"list","run":RUN,"environment":""})).unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(sock).read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        let rows = reply["questions"].as_array().unwrap().iter();
+        rows.map(|q| q["actions"][0].clone()).collect()
+    }
+}
+/// A command in the terminal of the worker.
+fn in_pane(w: &World, args: &[&str]) -> Value {
+    let mut cmd = w.cmd(binary());
+    let out = cmd
+        .env("ORCA_TERMINAL_HANDLE", PANE)
+        .arg("--json")
+        .args(args);
+    serde_json::from_slice(&out.output().unwrap().stdout).unwrap()
+}
+fn end_verdict(w: &World, passed: bool) {
+    let reply = claude("claude-opus-5-6", json!({"passed":passed}));
+    let reply = format!("printf 'claude ' >> \"$HOME/calls\"\n{reply}");
+    script(
+        &w.home.join("bin/claude"),
+        &format!("cat >/dev/null\n{reply}"),
+    );
+}
+
+#[test]
+fn a_used_up_stage_that_did_not_pass_asks_once_until_delivery() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let board = Board::start(&w);
+    end_verdict(&w, false);
+    in_pane(&w, END);
+    assert_eq!(board.actions(), [Value::Null; 0], "one review is left");
+    in_pane(&w, END);
+    let asked = board.actions();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["kind"], "review");
+    assert_eq!(
+        asked[0]["target"],
+        json!({"task":"demo","stage":"end","used":2})
+    );
+    // The refused try asks nothing new.
+    assert_eq!(in_pane(&w, END)["result"]["started"], false);
+    assert_eq!(board.actions(), asked);
+    w.slop(&["spine", "gate"]);
+    assert_eq!(in_pane(&w, DELIVER)["ok"], true);
+    assert_eq!(board.actions(), [Value::Null; 0], "delivery takes it back");
+}
+
+#[test]
+fn a_used_up_stage_that_passed_asks_nothing() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let board = Board::start(&w);
+    end_verdict(&w, false);
+    in_pane(&w, END);
+    end_verdict(&w, true);
+    in_pane(&w, END);
+    assert_eq!(in_pane(&w, END)["result"]["started"], false);
+    assert_eq!(board.actions(), [Value::Null; 0]);
+}
+
+#[test]
+fn a_press_on_the_board_allows_one_review_only() {
+    let (w, calls) = counting();
+    let press = |n: u8| format!("Board question {n}, pressed on the mac");
+    w.slop(END);
+    w.slop(END);
+    w.slop(&[END, &["--allowed-by", &press(7)]].concat());
+    for repeated in [press(7), "board question 7, once more".into()] {
+        w.fails(
+            &[END, &["--allowed-by", &repeated]].concat(),
+            "already used",
+        );
+    }
+    // The number belongs to the task, so it opens no other stage.
+    w.fails(
+        &[DIFF, &["--allowed-by", &press(7)]].concat(),
+        "already used",
+    );
+    w.slop(&[END, &["--allowed-by", &press(77)]].concat());
+    assert_eq!(calls(), "claude ".repeat(4));
+}
+
+/// The board can be stopped or older than this question. The review stands and the worker sees one line.
+#[test]
+fn a_board_that_takes_no_question_leaves_the_review_and_the_delivery_alone() {
+    let (w, calls) = counting();
+    end_verdict(&w, false);
+    let board = Board::start(&w);
+    let socket = board.1.clone();
+    drop(board);
+    in_pane(&w, END);
+    let review = |why: &str| {
+        let reply = in_pane(&w, END);
+        assert_eq!(reply["result"]["reviewer_passed"], false, "{why}: {reply}");
+        let line = reply["result"]["one_more_review"].as_str();
+        let line = line.unwrap_or_else(|| panic!("{why}: {reply}"));
+        assert!(line.contains("board did not take") && !line.contains('\n'));
+    };
+    review("stopped");
+    w.forget();
+    in_pane(&w, END);
+    fs::remove_file(&socket).unwrap();
+    let old = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        for stream in old.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            let mut reader = std::io::BufReader::new(&stream);
+            reader.read_line(&mut line).unwrap();
+            let _ = writeln!(stream, r#"{{"error":"board refused the request"}}"#);
+        }
+    });
+    review("older");
+    // The same board refuses the withdrawal. The delivery goes on and starts no review.
+    w.slop(&["spine", "gate"]);
+    let before = calls();
+    let shipped = in_pane(&w, DELIVER);
+    assert_eq!(shipped["result"]["pushed"], true, "{shipped}");
+    assert_eq!(calls(), before);
+}

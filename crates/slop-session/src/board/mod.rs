@@ -301,3 +301,32 @@ fn remote_questions_must_be_checked_before_redispatch() {
         assert!(status.success());
     }
 }
+
+#[test]
+fn a_question_for_one_more_review_does_not_hold_a_redispatch() {
+    if std::env::var("BOARD_CLEAR_CHILD").is_ok() {
+        assert_eq!(clear("run_abcdef"), Ok(true));
+        assert_eq!(clear("run_abcdee"), Ok(false));
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let dir = root.join(".local/state/slopmeister/board");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("board.sqlite3")).unwrap();
+    db.execute_batch(
+        r#"CREATE TABLE question(run TEXT,environment TEXT,details TEXT);
+        INSERT INTO question VALUES('run_abcdef','','{"actions":[{"kind":"review"}]}');
+        INSERT INTO question VALUES('run_abcdee','','{"actions":[{"kind":"review"}]}');
+        INSERT INTO question VALUES('run_abcdee','','{}');"#,
+    )
+    .unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .env_clear()
+        .env("HOME", root)
+        .env("BOARD_CLEAR_CHILD", "review")
+        .arg("a_question_for_one_more_review_does_not_hold_a_redispatch")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
