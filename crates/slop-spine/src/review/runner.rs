@@ -85,8 +85,6 @@ static INSTALLED: LazyLock<[Regex; 8]> = LazyLock::new(|| {
 // original text, so no rule can hide a hit from another. Group 1 is the label that stays readable.
 // Mask before any cut, a partial credential is still private.
 pub(super) fn redact(text: &str) -> String {
-    static CONTROLS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]").unwrap());
     const LABEL: &str = r"(?:password|passwd|passphrase|secret|credentials?|api[\s_-]?key|(?:access|auth|signing|private|secret)[\s_-]*key|token)";
     const QUOTED: &str = r#"\\*(?:"{3}(?s:.*?)"{3}|(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*)[^\s,;)}\]]*)"#;
     // A value can hold further labels, as in credentials: {"password": "x"}.
@@ -107,7 +105,7 @@ pub(super) fn redact(text: &str) -> String {
             ),
             r#"(?i)([?&](?:[\w.-]*[_.-])?(?:sig|signature|code|auth|(?:api|access|auth|secret)?key)=)[^\s&"'<>]+"#,
             r"(?i)(\bbearer\s+)QUOTED",
-            r"(?i)((?:\bcookie|passphrase)\s*[:=]\s*)[^\n]*",
+            r"(?i)((?:\bcookie|passphrase|authorization)[`*]*\s*[:=][\s*]*)[^\n]*",
             // The login after curl -u, in JSON config files such as Docker's, of npm and of a session.
             r#"(?i)(\s-[a-z]*u\s+)(?:"[^\s":]*:(?:\\.|[^"\n])*"?|'[^\s':]*:[^'\n]*'?|[^\s:"']*:\S+)"#,
             r#"(?i)(\\*["'](?:auth|pass|pwd|pin)\\*["']\s*:\s*)QUOTED"#,
@@ -131,8 +129,27 @@ pub(super) fn redact(text: &str) -> String {
             Regex::new(&rule).unwrap()
         })
     });
-    static RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/=_-]{32,}").unwrap());
-    let text = CONTROLS.replace_all(text, "");
+    static WORDS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+        [
+            r"\x1b\[[0-?]*[ -/]*[@-~]|[\p{Cc}\p{Cf}&&[^\n\t]]",
+            // The value of any other name or option: one word that is not plain.
+            concat!(
+                r#"(?:[\w)\]-]\\*["'`*]*\s*(?:!?=+>?|:=?)[\s*]*|(?:^|[\s"'`(])--?[A-Za-z][\w.-]*[=\s]\s*)\\*"#,
+                r#"(?:"([^\s"]{6,})|'([^\s']{6,})|`([^\s`]{6,})|([^\s"'`,;&(){}<>\[\]\\]{6,}))"#
+            ),
+            // Plain: no digit or no letter, a hash, version, time, number, link, path or code.
+            concat!(
+                r"^(?:\D*|[^A-Za-z]*|(?:(?i:sha)-?\d{3}[:-]?)?[0-9a-f]*|",
+                r"v?[\dT:.,_+-]*(?:Z|[num]?s|[kKMG]i?B|[iuf]\d+|[iu]size|-[a-z]+[.\d]*)?|",
+                r"(?:[a-z+]+:)?//[\w-]+[.:][\w.:-]*(?:/.*)?|(?:\.\.?|~|/[a-z]{3,}|\d{3,5})/.*|",
+                r"[\w./~-]+\.(?:rs|md|toml|json|ya?ml|sh|py|js|ts|lock|log|txt)[:\d-]*|(?:\w+:)?:[\w:]+|[\w:.]+!?\(.*\))[.:\\]*$"
+            ),
+            r"[A-Za-z0-9+/=_-]{32,}",
+        ]
+        .map(|rule| Regex::new(rule).unwrap())
+    });
+    let [controls, named, plain, run] = &*WORDS;
+    let text = controls.replace_all(text, "");
     let mut private = vec![false; text.len()];
     for rule in INSTALLED.iter().chain(&*ADDED) {
         for hit in rule.captures_iter(&text) {
@@ -142,16 +159,20 @@ pub(super) fn redact(text: &str) -> String {
         }
     }
     // Commit hashes and long names use one letter case or no digit, so they stay.
-    let kinds = [
-        u8::is_ascii_digit,
-        u8::is_ascii_uppercase,
-        u8::is_ascii_lowercase,
-    ];
-    let mixed = |s: &str| s.len() >= 32 && kinds.iter().all(|k| s.as_bytes().iter().any(k));
-    for run in RUN.find_iter(&text) {
-        if run.as_str().split(['/', '_', '-']).any(mixed) {
-            private[run.range()].fill(true);
+    let kinds = ['0'..='9', 'A'..='Z', 'a'..='z'];
+    let mixed = |s: &str| s.len() >= 32 && kinds.iter().all(|k| s.contains(|c| k.contains(&c)));
+    for hit in run.find_iter(&text) {
+        if hit.as_str().split(['/', '_', '-']).any(mixed) {
+            private[hit.range()].fill(true);
         }
+    }
+    let mut from = 0;
+    while let Some(hit) = named.captures_at(&text, from) {
+        let word = hit.iter().skip(1).flatten().next().unwrap();
+        // A plain word can hold a further name. The length limit keeps the time linear.
+        let plain = word.len() < 200 && plain.is_match(word.as_str());
+        private[word.range()].iter_mut().for_each(|p| *p |= !plain);
+        from = if plain { word.start() } else { word.end() };
     }
     let mut clean = String::new();
     for (at, letter) in text.char_indices() {
@@ -734,6 +755,50 @@ const FAKE: &[&str] = &[
     "{\"pin\": \"QQ\"}",
     "JSESSIONID=QQ; Path=/",
 ];
+
+#[test]
+fn redact_masks_a_mixed_value_after_a_name_that_no_rule_knows() {
+    // Do not add these names to a rule. They show that the value alone is enough.
+    let names = "PHPSESSID SESSION_ID sessionId connect.sid db_pass smtp_pass basic_auth proxy_auth \
+        SSHPASS REDISCLI_AUTH passcode pincode otp totp_seed mfa_code license licence_nr csrf xsrf jwt \
+        creds pw pswd kennwort passwort salt hmac sas AccountKey SharedAccessKey refresh nonce \
+        webhook dsn login unlock cert_pw join invite recovery";
+    let forms = [
+        "N=V",
+        "N: V",
+        "{\"N\": \"V\"}",
+        "N = 'V'",
+        "cmd --N V x",
+        "{\\\"N\\\":\\\"V\\\"}",
+        "`N`: `V`",
+        "a=1; N=V; b=2",
+    ];
+    let mut leaks = Vec::new();
+    for name in names.split_whitespace() {
+        for form in forms {
+            for value in [
+                "Zx7Zbcd9Zm2Z",
+                "Zx7Z/ab9Zcd+Zw==",
+                "Zunter2",
+                "Zorse-Zattery-42",
+                "$Zx!7Z(b",
+            ] {
+                let text = form.replace('N', name).replace('V', value);
+                if redact(&text).contains('Z') {
+                    leaks.push(text);
+                }
+            }
+        }
+    }
+    assert_eq!((names.split_whitespace().count(), leaks), (40, vec![]));
+    let long = "Z".repeat(300);
+    assert!(!redact(&format!("password={long}")).contains('Z'));
+    // The search stays linear when a long text is one name after the other.
+    let start = Instant::now();
+    redact(&"a:".repeat(100_000));
+    redact(&"a://b.c/1:".repeat(20_000));
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
 
 #[test]
 fn redact_masks_every_fake_value_in_both_outputs_and_at_the_cut() {

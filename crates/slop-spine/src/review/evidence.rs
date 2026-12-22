@@ -177,6 +177,10 @@ fn keep_review_locations_and_comparisons() {
         "commit 0e7df8981234567890abcdef1234567890abcdef",
         "aVeryLongCamelCaseFunctionNameThatKeepsGoingOnAndOn",
         "The token budget, the secret rule and the password field stay",
+        // Normal words with digits after a name or an option.
+        "at: src/x1/runner2.rs:118, after: 1500ms, tag: v1.2.3-rc.1, --since 2026-12-22T00:46:45Z",
+        "let text = std::str::from_utf8(b); let n = 4096usize; digest: sha256:0e7df8981234",
+        "page: https://example.invalid/x1?page=2&per_page=100 and link=//cdn.example.invalid/v2/a",
     ] {
         assert_eq!(text(&Value::from(s)), Some(s.into()));
     }
