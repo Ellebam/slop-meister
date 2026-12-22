@@ -83,8 +83,4 @@ Follow [recovery.md](recovery.md) for saved-state checks, redispatch, rule reloa
 
 ## Worker context check
 
-Before each worker turn ends, follow [the context procedure](recovery.md#worker-context-check). Add the clear flags only after checking questions and windows. Run your fixed entry:
-
-```
-slop redispatch inspect --workspace "$PWD" --questions-clear --windows-clear
-```
+The client checks mail, notes and context when your turn ends and speaks only when you must act. Then follow [the context procedure](recovery.md#worker-context-check). OpenCode has no such hook, so run `slop hook turn-end` there before each turn ends.

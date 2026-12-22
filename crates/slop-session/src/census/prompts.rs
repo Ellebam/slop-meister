@@ -1,4 +1,4 @@
-//! Prompt kinds, the requests they trigger and task rows. Prompt text never leaves this module.
+//! Prompt kinds and the requests they trigger. Prompt text never leaves this module.
 
 use super::Interval;
 use regex::Regex;
@@ -7,9 +7,6 @@ use slop_transcripts::reader::{Details, Kind};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-/// Only this plot's workspace names leave the census. Another plot's name can be a field fact.
-const TASK_PLOT: &str = "slopmeister";
-const EDITS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const INJECTED: [&str; 6] = [
     "<bash-",
     "<local-command",
@@ -28,15 +25,6 @@ static REVIEW: LazyLock<Regex> =
 static NOTICE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^You have \d+ orchestration message"));
 static RELAY: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^(\[relay|Manager decision|Dispatcher relay|Operator order, rel)"));
-static LIGHT: LazyLock<Vec<String>> = LazyLock::new(|| {
-    let table: toml::Table =
-        toml::from_str(slop_spine::profile::BUILTIN).expect("built-in model table");
-    let tools = table["tier"]["light"].as_table().expect("light tier");
-    tools
-        .values()
-        .filter_map(|entry| Some(entry.get("model")?.as_str()?.to_owned()))
-        .collect()
-});
 
 fn joined(content: &Value, only_text: bool) -> String {
     let parts = content.as_array().into_iter().flatten();
@@ -54,8 +42,6 @@ pub(super) struct Prompts {
     /// The prompt kind before each entry of `Details::events`.
     triggers: Vec<Option<&'static str>>,
     trigger: Option<&'static str>,
-    goal: bool,
-    edited: bool,
 }
 
 impl Prompts {
@@ -86,14 +72,6 @@ impl Prompts {
         {
             // A prompt sent while a turn ran.
             self.claude_prompt(row, &queued["origin"], &queued["prompt"], d);
-        } else if row["type"] == "assistant"
-            && (d.role == Some("subagent") || row["isSidechain"] != true)
-        {
-            let mut parts = row["message"]["content"].as_array().into_iter().flatten();
-            self.edited |= parts.any(|part| {
-                part["type"] == "tool_use"
-                    && part["name"].as_str().is_some_and(|n| EDITS.contains(&n))
-            });
         }
     }
 
@@ -115,7 +93,6 @@ impl Prompts {
 
     fn codex(&mut self, row: &Value, d: &Details) {
         let payload = &row["payload"];
-        self.edited |= payload["name"] == "apply_patch";
         if payload["type"] != "message" || payload["role"] != "user" {
             return;
         }
@@ -138,7 +115,6 @@ impl Prompts {
         } else if self.kinds.iter().any(|(_, seen)| *seen != "autoreview") {
             "operator"
         } else {
-            self.goal |= crate::kickoff::has_goal(text);
             "kickoff"
         };
         let time = row["timestamp"]
@@ -180,76 +156,5 @@ impl Messages {
             })
             .collect::<serde_json::Map<_, _>>()
             .into()
-    }
-}
-
-struct Task {
-    start: Option<(i128, String)>,
-    active: bool,
-    known: bool,
-    input: Option<u64>,
-    output: Option<u64>,
-    goal: bool,
-    helpers: bool,
-}
-
-/// One row per task workspace. Start and tokens cover every request read.
-#[derive(Default)]
-pub(super) struct Tasks(BTreeMap<String, Task>);
-
-impl Tasks {
-    pub(super) fn add(
-        &mut self,
-        (plot, role): (&str, &str),
-        log: &Prompts,
-        d: &Details,
-        interval: &Interval,
-    ) {
-        let name = super::workspace(d);
-        if plot != TASK_PLOT || name == plot {
-            return;
-        }
-        let task = self.0.entry(name.to_owned()).or_insert(Task {
-            start: None,
-            active: false,
-            known: true,
-            input: Some(0),
-            output: Some(0),
-            goal: false,
-            helpers: false,
-        });
-        let add = |sum: Option<u64>, n: Option<u64>| sum?.checked_add(n?);
-        let mut light = false;
-        for event in d.events.iter().filter(|e| e.kind == Kind::Request) {
-            task.known &= event.known;
-            task.input = add(task.input, event.input);
-            task.output = add(task.output, event.output);
-            light |= event.model.as_ref().is_some_and(|m| LIGHT.contains(m));
-            if let Some((time, text)) = super::time(event).zip(event.timestamp.clone()) {
-                task.active |= interval.week(Some(time)).is_some();
-                if task.start.as_ref().is_none_or(|(first, _)| time < *first) {
-                    task.start = Some((time, text));
-                }
-            }
-        }
-        task.goal |= log.goal && super::MAIN.contains(&role);
-        task.helpers |= log.edited && role == "subagent" && light;
-    }
-
-    pub(super) fn report(self) -> Vec<Value> {
-        self.0
-            .into_iter()
-            .filter(|(_, task)| task.active)
-            .map(|(name, task)| {
-                let route = match (task.goal, task.helpers) {
-                    (true, true) => "goal+helpers",
-                    (true, false) => "goal",
-                    (false, true) => "helpers",
-                    (false, false) => "plain",
-                };
-                json!({"name":name,"start":task.start.map(|(_, text)| text),"route":route,
-                    "input":task.input.filter(|_| task.known),"output":task.output.filter(|_| task.known)})
-            })
-            .collect()
     }
 }

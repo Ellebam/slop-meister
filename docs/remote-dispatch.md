@@ -62,7 +62,7 @@ task slot:up -- '<remote-repository>' <plot> <name> \
   --host agent-host --managed-by bot:Lead --tool claude --issue-id <ticket> < kickoff.md
 ```
 
-Use `--tool claude`, `--tool codex`, or `--tool agy` (for plots with `target.unattended = true`). Pass `slot:up` only for plots declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
+Use `--tool claude`, `--tool codex`, or `--tool agy` (unless the remote host sets it to [ask first](permissions.md)). Pass `slot:up` only for plots declaring slot resources. File paths such as notes or handoffs refer to the remote host. Preflight checks SSH, the remote checkout, and the running remote Orca runtime before allocating anything (never auto-starting Orca).
 
 To test a trusted receiver without installing it, add `--remote-binary /absolute/path/to/slop` with `--host` on that launch. Both preflight and launch run that executable over the usual SSH route. Use an owned path with only letters, digits, dots, underscores, slashes and hyphens. The worker keeps its installed release pin. Omit the option for the installed receiver.
 

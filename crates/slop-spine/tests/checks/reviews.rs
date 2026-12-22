@@ -812,11 +812,20 @@ fn a_stopped_review_leaves_no_reviewer_and_no_copy() {
     assert!(running(group) && copy.exists());
     script(
         &w.home.join("bin/codex"),
-        &format!("cat >/dev/null\n{CODEX}\necho '{{\"passed\":true}}'"),
+        &format!(
+            "cat > \"$HOME/prompt\"\nmkdir -p \"$CARGO_TARGET_DIR/cache/in\" || exit 1\nchmod 500 \"$CARGO_TARGET_DIR/cache\"\necho \"$CARGO_TARGET_DIR\" > \"$HOME/built\"\n{CODEX}\necho '{{\"passed\":true}}'"
+        ),
     );
     w.slop(DIFF);
     until("old reviewer end", || !running(group));
     assert!(!copy.exists() && !record.exists());
+    // A build of the reviewer goes with its copy.
+    let built = fs::read_to_string(w.home.join("built")).unwrap();
+    let built = Path::new(built.trim());
+    assert!(!built.exists());
+    let place = format!("inside {}.", built.parent().unwrap().display());
+    let prompt = fs::read_to_string(w.home.join("prompt")).unwrap();
+    assert!(prompt.contains(&place), "{prompt}");
 
     // Only the recorded process and a real folder in the temporary folder may go.
     let keep = w.home.join("keep");

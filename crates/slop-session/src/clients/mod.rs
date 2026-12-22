@@ -174,15 +174,18 @@ impl OrcaError {
     }
 }
 
-pub(crate) fn orca_raw(args: &[&str], timeout: std::time::Duration) -> Result<Value, OrcaError> {
-    let program = std::env::var_os("PLOT_SESSION_ORCA").unwrap_or_else(|| {
+pub(crate) fn orca_program() -> std::ffi::OsString {
+    std::env::var_os("PLOT_SESSION_ORCA").unwrap_or_else(|| {
         if cfg!(target_os = "macos") {
             "/Applications/Orca.app/Contents/Resources/bin/orca".into()
         } else {
             "/usr/bin/orca-ide".into()
         }
-    });
-    let mut cmd = std::process::Command::new(program);
+    })
+}
+
+pub(crate) fn orca_raw(args: &[&str], timeout: std::time::Duration) -> Result<Value, OrcaError> {
+    let mut cmd = std::process::Command::new(orca_program());
     cmd.env_remove("ORCA_ENVIRONMENT")
         .env_remove("ORCA_PAIRING_CODE")
         .args(args)

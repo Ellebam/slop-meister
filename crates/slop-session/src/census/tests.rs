@@ -1,5 +1,10 @@
+use crate::usage::MAX_FILES;
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 
 const VAULT: &str = "/home/me/.slopmeister/vault";
 
@@ -63,7 +68,7 @@ fn response(payload: Value) -> Value {
 }
 
 #[test]
-fn prompts_and_task_cost_come_from_the_same_pass() {
+fn prompts_and_their_requests_carry_no_text() {
     let home = tempfile::tempdir().unwrap();
     let logs = home.path().join(".claude/projects/demo");
     let cwd = "/work/slopmeister-7-demo";
@@ -103,11 +108,6 @@ fn prompts_and_task_cost_come_from_the_same_pass() {
         result["messages"],
         json!({"W1":{"messages":{"kickoff":1,"notice":1,"operator":1,"relay":1},
             "requests":{"kickoff":1,"none":2,"notice":1,"operator":1,"relay":1}}})
-    );
-    assert_eq!(
-        result["tasks"],
-        json!([{"name":"slopmeister-7-demo","start":"2025-12-31T23:00:00Z",
-            "route":"goal+helpers","input":60,"output":12}])
     );
     let text = result.to_string();
     assert!(!text.contains("private words") && !text.contains("secret"));
@@ -277,4 +277,58 @@ fn reads_searches_and_bytes_cover_both_clients() {
         json!({"reads":0,"large":0,"share":null,"no_result":1})
     );
     assert_eq!(codex["exposure"]["plots"]["north"]["listed"]["pairs"], 1);
+}
+
+#[test]
+fn old_logs_do_not_use_up_the_file_limit_and_left_out_logs_are_counted() {
+    let home = tempfile::tempdir().unwrap();
+    let logs = home.path().join(".claude/projects/demo");
+    let row = [answer("a1", "/work/tools", json!([]))];
+    let log = |name: String, day: u64| {
+        let path = logs.join(name);
+        write(&path, &row);
+        // Days since 1970. The census covers day 20454 only.
+        let time = UNIX_EPOCH + Duration::from_secs(day * 86_400);
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    for n in 0..MAX_FILES + 1 {
+        log(format!("old-{n}.jsonl"), 20_453);
+    }
+    log("new.jsonl".into(), 20_455);
+    let result = census(home.path());
+    assert_eq!(result["coverage"]["source_roots"]["claude"], "present");
+    assert_eq!(result["coverage"]["left_out_files"], 0);
+    assert_eq!(result["cells"][0]["sessions"], 1);
+
+    for n in 0..MAX_FILES + 1 {
+        log(format!("old-{n}.jsonl"), 20_454);
+    }
+    let result = census(home.path());
+    assert_eq!(result["coverage"]["left_out_files"], 2);
+    assert_eq!(result["files"], MAX_FILES);
+}
+
+#[test]
+fn a_chat_with_too_many_attachments_still_counts() {
+    let many = |names: usize, rows: usize| {
+        let names: Vec<_> = (0..names).map(|n| format!("mcp__demo__{n}")).collect();
+        let row = json!({"type":"attachment","attachment":{"type":"tools","names":names}});
+        vec![row; rows]
+    };
+    for attachments in [many(1, 4097), many(4097, 1)] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".claude/projects/demo/long.jsonl");
+        let mut rows = vec![user("Goal: private words")];
+        rows.extend(attachments);
+        rows.push(answer("a1", "/work/tools", json!([])));
+        write(&path, &rows);
+        let result = census(home.path());
+        assert_eq!(result["coverage"]["unreadable_files"], 0);
+        assert_eq!(result["cells"][0]["requests"], 1);
+        assert_eq!(result["messages"]["W1"]["messages"]["kickoff"], 1);
+        // The startup view lists attachments, so it never shows a cut list as the whole one.
+        let path = path.canonicalize().unwrap();
+        assert!(crate::usage::startup(path.to_str().unwrap()).is_err());
+    }
 }

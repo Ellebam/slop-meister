@@ -6,39 +6,18 @@ Run the census once per host, from the Slopmeister checkout, with `--since` on t
 slop meter census --since <W1 start Sunday>T18:00:00Z --until <W2 end Sunday>T18:00:00Z --host <host label>
 ```
 
-Request the same command on the paired host by peer mail, as [Read both machines](../workstation/SKILL.md#read-both-machines) describes, and ask for the `messages`, `cells`, `tasks`, `vault` and `coverage` fields only, and for the lint line of [Vault](#vault). A missing or failed reply makes that host's figures `not read`.
+Request the same command on the paired host by peer mail, as [Read both machines](../workstation/SKILL.md#read-both-machines) describes, and ask for the `messages`, `cells`, `vault` and `coverage` fields only, and for the lint line of [Vault](#vault). A missing or failed reply makes that host's figures `not read`.
 
 From each output take:
 
 - `messages`, the prompts per kind and the requests each kind triggered. The kinds are `operator` (the operator's own messages), `relay` (a manager or dispatcher relay), `notice` (an inbox notice), `kickoff` (the first prompt of a session) and `autoreview` (automatic approval reviewer prompts). `none` counts requests before any prompt. Only `operator` is operator load.
-- `cells`, the requests, input and output tokens per plot, role and `tier`.
-- `coverage`. Name any unreadable files or roots.
+- `cells`, the requests, input and output tokens per plot, role and `model`. Sum the tokens per model and week over both hosts, and report each model's input share.
+- `coverage`. Name any unreadable files or roots, and the number of `left_out_files`. The census reads at most 5,000 logs per source that changed since `--since`.
 - `vault`, the four vault counts of [Vault](#vault).
 
 ## Session speed and cost
 
 For each week on paired hosts run `task measure -- START END PEER PLOT=OWNER/REPO` from the trusted Slopmeister checkout. Use those UTC bounds, the pinned alias and one argument per selected plot. Append `=OWNER/REPO` per additional GitHub repository. Omit repositories for other forges. Report counts and timings only, by host and combined. Mark null or unread sources as unknown. Compare with about 70 minutes to PR and over 10 merges per day.
-
-## Tiers
-
-Each cell names the `tier` of its model, `default`, `advanced`, `light`, `cheapest` or `other`, as [Swarm mode](../plot-session/swarm-mode.md) defines them. Sum input and output tokens per tier and week over both hosts, and report each tier's input share.
-
-A delivery is light when a launch record with the light tier names its head branch. Records written before the rename name that tier `cheap`. Run the first command from the Slopmeister checkout on this host. If the launcher used `PLOT_SESSION_STATE_DIR`, use that directory in place of `tmp/plot-session`. Request the second in the census peer mail to the paired host. The second prints only branches of the slopmeister plot whose names start with that plot, because a branch of another plot can be a field fact. The split of other plots' deliveries on the paired host is `not read`.
-
-```
-find tmp/plot-session -type f -name '*.tier' -exec jq -r '.tier as $tier | select(["default","light","cheap","advanced"] | index($tier)) | .branches[] | [., $tier] | @tsv' {} +
-find tmp/plot-session -type f -name 'slopmeister-*.tier' -exec jq -r '.tier as $tier | select(["default","light","cheap","advanced"] | index($tier)) | .branches[] | select(startswith("slopmeister-")) | [., $tier] | @tsv' {} +
-```
-
-Match each head branch to the reported tier. If a delivery lacks a matching tier or the records disagree, mark its tier `unknown` and stop the split for that cohort. Never count missing records as default. A host that did not answer makes the split `not read`.
-
-## Routes
-
-A route says how a delivery of the slopmeister plot was worked. The census `tasks` field has one row per task workspace of that plot only, with its `start`, its `input` and `output` tokens over every request read, and its `route`. `goal` means the kickoff carried a valid Goal block, as `docs/contracts.md` describes it. `helpers` means a subagent on the light model made an edit with its file edit tool, as [Swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session) defines it. `goal+helpers` means both and `plain` means neither. Code mode has no signal yet and is `not recorded`.
-
-The baseline is the fixed week from 2026-11-15T18:00:00Z to 2026-11-22T18:00:00Z, the last full week before the first route launch. Run the census a second time on each host with `--since 2026-11-15T18:00:00Z` and the same `--until`, and keep only `tasks`. Ask the paired host for that `tasks` field in the same census peer mail.
-
-Take the merged deliveries of the two plots from step 2 whose merge falls in W1 or W2. Read the merged deliveries of the baseline week the same way, with its start and end as the merge dates. Join each delivery to the row whose `name` is its head branch, or else to the row named after a `.tier` record in `tmp/plot-session` whose `branches` holds that head branch. List each delivery with its route, input plus output tokens, hours from `start` to merge, and whether a fix followed it under the [follow-up fix rule](SKILL.md#follow-up-fixes-the-main-figure). A delivery without a row has the route and figures `unknown`. Then give per route and week the deliveries, median tokens, median hours and fix rate, next to the baseline week.
 
 ## Acceptance wait
 

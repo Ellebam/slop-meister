@@ -51,11 +51,17 @@ fn result(cmd: &mut Command, code: i32) -> Value {
     v.get("result").cloned().unwrap_or(v)
 }
 
+#[path = "session_worker/limits.rs"]
+mod limits;
+
 #[path = "session_worker/mail.rs"]
 mod mail;
 
 #[path = "session_worker/board.rs"]
 mod board;
+
+#[path = "session_worker/turn_end.rs"]
+mod turn_end;
 
 #[test]
 fn meter_startup_usage_and_interval() {

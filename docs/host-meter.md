@@ -51,9 +51,25 @@ Check `slop node units --check` for the managed `slop-meter` job. On macOS, chec
 
 1. The job acquires an exclusive non-blocking lock at `~/.local/state/slop/host-meter.lock` (mode `0600`) so overlapping runs exit cleanly.
 2. It lists local Orca worktrees. For eligible requests it uses the same reader as `redispatch inspect`, `redispatch verify` and `worker status`. On the worker’s host, the reader selects the confirmed Claude or Codex session from local transcripts or checks the agy conversation in its local store. A session lookup checks up to 20,000 entries per Claude or Codex root and collects only matching files. The 5,000-file limit on a full usage scan still applies. An incomplete search, ambiguous match or unknown figures block recovery.
-3. For each local launcher-confirmed worker with no `proof_owner` whose owned non-symlink `<workspace folder>-NOTES.md` holds both `Context redispatch request: <session-id>` and `Context recovery owner: host:local` as whole lines in its first 1 MiB (a leading list marker is allowed), the job confirms no open decision-board question for that worker's Run (failing closed when a board is configured and the `.run` file is missing or unreadable) and runs `context_redispatch.verify` with `owner=host:local` and `receiver=host:local`. Handoff and lab or deploy window readiness rely on [recovery.md](../assets/skills/plot-session/recovery.md#worker-context-check), which requires the worker to verify both before writing its request marker. A request for the live session that fails a check of its notes, owner or saved state gives an action row `skipped` with its `reason`, such as `bad-owner-line`, on each run until it is corrected. A refusal by `verify`, such as `turn-not-ended`, is the `action` itself.
+3. For each local launcher-confirmed worker with no `proof_owner` whose owned non-symlink `<workspace folder>-NOTES.md` holds both `Context redispatch request: <session-id>` and `Context recovery owner: host:local` as whole lines in its first 1 MiB (a leading list marker is allowed), the job confirms no open decision-board question for that worker's Run (failing closed when a board is configured and the `.run` file is missing or unreadable) and runs `context_redispatch.verify` with `owner=host:local` and `receiver=host:local`. Handoff and lab or deploy window readiness rely on [recovery.md](../assets/skills/plot-session/recovery.md#worker-context-check), which requires the worker to verify both before writing its request marker. A `Restart blocked: <what>` line in the notes holds the restart back as `open-question-or-window`. A request for the live session that fails a check of its notes, owner or saved state gives an action row `skipped` with its `reason`, such as `bad-owner-line`, on each run until it is corrected. A refusal by `verify`, such as `turn-not-ended`, is the `action` itself.
 4. Immediately before launching, it reads the launch identity and the local Orca status again and rejects a stale or changed session. It records the session in `~/.local/state/slop/host-meter-handled.json` (mode `0600`) and calls the worker's pinned release with `launch ... --redispatch` on that host. A recorded session is not started again, except for the one more try below. A saved kickoff without a `Mode: spine` or `Mode: freeform` line in its first five lines gives `unknown-mode`. Restart that worker by hand with a kickoff that has the line.
 5. The host meter skips workers assigned to a bot or dispatcher. The manager’s stall watch reads each host’s own counts and only informs the manager of a worker that `host:local` owns.
+
+## Cost record
+
+`~/.local/state/slop/cost.jsonl` keeps what a task cost after its workspace is gone. Each host has its own file (mode `0600`) with one JSON object on each line. Times are Unix seconds. A field is `null` when its value is unknown, never `0`.
+
+| `kind` | Written by | Fields |
+|---|---|---|
+| `review` | `slop review run`, for each reviewer that started | `task`, `repository`, `mode`, `tool`, `model`, `start`, `end`, `verdict` or `failure`, `tokens` |
+| `gate` | `slop spine gate`, also at its time limit (`exit_code` 124) | `task`, `repository`, `depth`, `start`, `end`, `exit_code` |
+| `limit` | `slop meter run`, one line for each limit and limit week | `tool`, `limit`, `plan`, `percent`, `reset`, `at` |
+
+`tokens` holds `input` (new input), `cache_write`, `cache_read`, `output` and `total`, each only as the tool names it. Codex names one total. The total of agy is `input` plus `output`, without `cache_read`.
+
+The meter reads `orca account list` after its other work and copies no account data. A newer reading replaces the line of the same limit week. Two reset times less than one hour apart are the same week. While the meter is off, the percent stays unknown.
+
+If a line cannot be written, the command keeps its result and says so on standard error. A killed `slop` command, a council run and a limit without a reset time leave no line. Accounts of the same tool are told apart only by their reset time.
 
 ## Uninstall and rollback
 
