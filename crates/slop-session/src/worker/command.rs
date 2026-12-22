@@ -9,6 +9,9 @@ use std::{
 
 const STARTUP_GRACE_SECONDS: u64 = 10;
 const MAX_COMM_CHARS: usize = 40;
+pub(super) const REVIEW: &str = "slop review run";
+pub(super) const PR_CHECKS: &str = "gh pr checks --watch";
+pub(super) const RUN_WATCH: &str = "gh run watch";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Proc {
@@ -155,16 +158,50 @@ pub(super) fn parse_table(raw: &str) -> BTreeMap<u32, Proc> {
     out
 }
 
+// Arguments can hold private text, so only these fixed names leave this function.
+pub(super) fn known_wait(args: &str) -> Option<&'static str> {
+    let mut words = args.split_whitespace();
+    let program = words.next()?.rsplit('/').next()?;
+    match (program, words.next()?, words.next()?) {
+        ("slop" | "slopmeister", "review", "run") => Some(REVIEW),
+        ("gh", "pr", "checks") if words.any(|w| w == "--watch") => Some(PR_CHECKS),
+        ("gh", "run", "watch") => Some(RUN_WATCH),
+        _ => None,
+    }
+}
+
 pub(super) fn load_table() -> Result<BTreeMap<u32, Proc>, String> {
+    let mut table = parse_table(&ps(&["-axo", "pid=,ppid=,stat=,etime=,time=,comm="])?);
+    let pids: Vec<String> = table
+        .iter()
+        .filter(|(_, p)| matches!(p.name.as_str(), "slop" | "slopmeister" | "gh"))
+        .map(|(pid, _)| pid.to_string())
+        .collect();
+    // Without the arguments these commands keep the ordinary name and limit.
+    if !pids.is_empty()
+        && let Ok(text) = ps(&["-ww", "-o", "pid=,args=", "-p", &pids.join(",")])
+    {
+        for line in text.lines() {
+            if let Some((pid, args)) = next_token(line)
+                && let Some(name) = known_wait(args)
+                && let Some(proc) = pid.parse().ok().and_then(|pid: u32| table.get_mut(&pid))
+            {
+                proc.name = name.into()
+            }
+        }
+    }
+    Ok(table)
+}
+
+fn ps(args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("ps");
-    cmd.args(["-axo", "pid=,ppid=,stat=,etime=,time=,comm="]);
+    cmd.args(args);
     let out = process::run(&mut cmd, Duration::from_secs(8), 4 << 20)
         .map_err(|_| "process inventory unavailable".to_owned())?;
     if out.code != 0 {
         return Err(format!("ps failed ({})", out.code));
     }
-    let text = String::from_utf8(out.stdout).map_err(|_| "invalid process list".to_owned())?;
-    Ok(parse_table(&text))
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn is_shell(name: &str) -> bool {
@@ -196,6 +233,7 @@ fn has_ancestor_in(mut pid: u32, set: &BTreeSet<u32>, table: &BTreeMap<u32, Proc
     false
 }
 
+// `None` means the agent's processes are unknown, `Null` that no command runs.
 pub(super) fn running_in(
     ws: &Path,
     tool: Option<&str>,
@@ -306,15 +344,30 @@ pub(super) fn running_in(
         }
     }
 
-    let oldest = subtrees
+    let Some(oldest) = subtrees
         .iter()
-        .max_by_key(|s| (s.max_age, std::cmp::Reverse(s.root_pid)))?;
+        .max_by_key(|s| (s.max_age, std::cmp::Reverse(s.root_pid)))
+    else {
+        return Some(Value::Null);
+    };
     fn pick<'a>(list: &[(u32, &'a Proc)]) -> Option<&'a str> {
         list.iter()
             .max_by_key(|(pid, p)| (p.age_seconds, std::cmp::Reverse(*pid)))
             .map(|(_, p)| p.name.as_str())
     }
-    let name = pick(&oldest.commands).or_else(|| pick(&oldest.shells))?;
+    // The wait names the row in any subtree, because the turn can wait on it beside an old server.
+    let wait = subtrees
+        .iter()
+        .flat_map(|s| &s.commands)
+        .filter(|(_, p)| matches!(p.name.as_str(), REVIEW | PR_CHECKS | RUN_WATCH))
+        .min_by_key(|(pid, p)| (p.age_seconds, *pid));
+    let (name, age) = match wait {
+        Some((_, p)) => (p.name.as_str(), p.age_seconds),
+        None => (
+            pick(&oldest.commands).or_else(|| pick(&oldest.shells))?,
+            oldest.max_age,
+        ),
+    };
     cpu_entries.sort_by_key(|&(pid, cpu)| (std::cmp::Reverse(cpu), pid));
     cpu_entries.truncate(64);
     let mut cpu_pids = serde_json::Map::with_capacity(cpu_entries.len());
@@ -323,8 +376,8 @@ pub(super) fn running_in(
     }
     Some(json!({
         "name": name,
-        "ageMinutes": oldest.max_age / 60,
-        "ageSeconds": oldest.max_age,
+        "ageMinutes": age / 60,
+        "ageSeconds": age,
         "cpuMs": total_cpu_ms,
         "cpuPids": cpu_pids,
     }))

@@ -2,7 +2,37 @@ use super::watch::{load, save};
 use crate::clients::orca;
 use serde_json::{Value, json};
 use std::path::Path;
-const PROMPT: &str = "Check .slopmeister-tmp/worker-watch/due.json in your folder. Verify each worker under Manage sessions before you act. Follow Automatic context redispatch for redispatch, over-limit and count-unknown. Only the listed owner can restart a worker. host:local runs automatically. For ci-stalled, check the listed runs and reason; the watch will not restart them again.";
+const PROMPT: &str = "Check .slopmeister-tmp/worker-watch/due.json in your folder. Verify each worker under Manage sessions before you act. Follow Automatic context redispatch for redispatch, over-limit and count-unknown. Only the listed owner can restart a worker. host:local runs automatically. For ci-stalled, check the listed runs and reason; the watch will not restart them again. Check and unblock a stalled worker yourself. Ask the operator only for a real decision.";
+
+// The wake shows at once whether a stalled worker only waits, for example with `sleep`.
+fn stalled(due: &[Value]) -> String {
+    let plain = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || " ._-".contains(*c))
+            .take(80)
+            .collect::<String>()
+    };
+    let mut out = String::new();
+    for v in due.iter().filter(|v| class(v) == 0) {
+        let path = Path::new(v["workspace"].as_str().unwrap_or(""));
+        let worker = plain(path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+        let wake = if v["review"] == "nudge" {
+            "first"
+        } else {
+            "second and last"
+        };
+        let command = match v["runningCommand"]["name"].as_str() {
+            Some(name) => format!(
+                "runs {} for {} minutes",
+                plain(name),
+                v["runningCommand"]["ageMinutes"].as_u64().unwrap_or(0)
+            ),
+            None => "no running command seen".into(),
+        };
+        out.push_str(&format!(" {worker}: {wake} wake, {command}."));
+    }
+    out
+}
 
 fn valid(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -113,7 +143,8 @@ fn clear_class(dir: &Path, cleared: &[super::progress::Member], target: u8) -> R
 
 fn class(v: &Value) -> u8 {
     match v["review"].as_str() {
-        Some("nudge" | "escalate" | "daily") => 0,
+        // Older releases also saved `escalate` and `daily`.
+        Some("nudge" | "still-stalled" | "escalate" | "daily") => 0,
         Some("ci-stalled") => 2,
         _ => 1,
     }
@@ -163,7 +194,7 @@ pub(super) fn deliver(dir: &Path, run: &str, due: &[Value]) -> Result<(), String
         "--by",
         &at,
         "--prompt",
-        PROMPT,
+        &format!("{PROMPT}{}", stalled(due)),
     ])?;
     let id = reply["automation"]["id"]
         .as_str()
