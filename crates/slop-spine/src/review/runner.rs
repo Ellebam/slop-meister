@@ -152,7 +152,10 @@ pub(super) fn redact(text: &str) -> String {
         let blank = |hit: &regex::Captures| {
             let part = |n| hit.get(n).map_or("", |part| part.as_str());
             let hidden = hit.get_match().len() - part(1).len() - part(2).len();
-            part(1).replace('\n', " ") + &"\0".repeat(hidden) + part(2)
+            // The old log wrote one space after Bearer and kept the line breaks of other labels.
+            let bearer = !part(1).contains([':', '=']);
+            let space = if bearer { " " } else { "\n" };
+            part(1).replace('\n', space) + &"\0".repeat(hidden) + part(2)
         };
         clean = rule.replace_all(&clean, blank).into_owned();
     }
@@ -919,6 +922,7 @@ fn redact_hides_all_that_the_installed_log_hides() {
         format!("--user \"{key} QQ\""),
         "\"authorization\": \"\"password\": QQ".to_owned(),
         "password: \n--user\n''QQ".to_owned(),
+        "Cookie: \"authorization\":\n\"\"authorization\":\nQQ".to_owned(),
     ];
     for (n, first) in FAKE.iter().enumerate() {
         texts.push(first.to_string());
