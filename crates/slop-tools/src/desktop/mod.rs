@@ -69,6 +69,7 @@ mod keys;
 use clap::ArgMatches;
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state};
+use std::io::IsTerminal;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -85,6 +86,7 @@ const START: &str = "DESKTOP_NOT_STARTED";
 const SHOT: &str = "DESKTOP_LOOK_FIRST";
 const CONNECTION: &str = "DESKTOP_DISCONNECTED";
 const OPERATOR: &str = "operator";
+const STARTER: &str = "DESKTOP_STARTED_BY_ANOTHER: give it back with slop desktop handover";
 struct Desktop {
     root: PathBuf,
     data: Value,
@@ -145,20 +147,29 @@ impl Desktop {
                 if self.data["owner"] != OPERATOR {
                     self.owned(task)?
                 }
+                self.end_keeper()?;
                 self.data["owner"] = json!(task);
                 self.data["mode"] = json!("agent");
                 self.reset()?;
                 return Ok(json!({"result":"DESKTOP_AGENT_HAS_CONTROL"}));
             }
-            "stop" if self.data["owner"] == OPERATOR && self.data["started_by"] == task => {
+            "stop" => {
+                if self.data["started_by"] != task {
+                    self.owned(task)?;
+                    return Err(STARTER);
+                }
+                // The operator may end their own desktop while an agent has control.
+                if task != OPERATOR && self.data["owner"] != OPERATOR {
+                    self.owned(task)?;
+                }
                 return self.stop();
             }
             _ => self.owned(task)?,
         }
         match action {
-            "stop" => self.stop(),
             "handover" => {
                 self.release()?;
+                self.keep()?;
                 self.data["owner"] = json!(OPERATOR);
                 self.data["mode"] = json!(OPERATOR);
                 self.reset()?;
@@ -211,14 +222,23 @@ fn dispatch(action: &str, args: &ArgMatches) -> Result<Value> {
     let missing =
         matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound);
     if action == "status" && missing {
-        return Ok(json!({"result":"DESKTOP_GONE"}));
+        return Ok(json!({"result":"DESKTOP_GONE",
+            "next":"slop started no desktop. The operator starts one with slop desktop ready"}));
     }
     container::local()?;
-    let workspace = crate::ci::session::owner(&home).map_err(|_| "DESKTOP_NO_SESSION_IDENTITY")?;
+    // Without a session, a person at a terminal may only start and stop their own desktop.
+    let operator = matches!(action, "ready" | "stop")
+        && env::var_os("SLOPMEISTER_SESSION_WORKSPACE").is_none()
+        && std::io::stdin().is_terminal();
+    let workspace = if operator {
+        PathBuf::from(OPERATOR)
+    } else {
+        crate::ci::session::owner(&home).map_err(|_| "DESKTOP_NO_SESSION_IDENTITY")?
+    };
     let task = workspace
         .file_name()
         .and_then(|n| n.to_str())
-        .filter(|s| *s != OPERATOR)
+        .filter(|s| operator || *s != OPERATOR)
         .ok_or(STATE)?;
     if matches!(action, "start" | "ready") {
         if !missing {
@@ -231,6 +251,7 @@ fn dispatch(action: &str, args: &ArgMatches) -> Result<Value> {
         let result = desktop.start(task, args, action == "ready")?;
         if action == "ready" {
             desktop.launch(args)?;
+            desktop.keep()?;
             desktop.data["owner"] = json!(OPERATOR);
             desktop.data["mode"] = json!(OPERATOR);
             desktop.reset()?;

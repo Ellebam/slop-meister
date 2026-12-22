@@ -10,6 +10,14 @@ const NAME: &str = "slop-desktop";
 const FAILED: &str = "DESKTOP_DOCKER_FAILED";
 const FILE: &str = "DESKTOP_LAUNCH_FILE_REFUSED";
 const VIEW: &str = "DESKTOP_VIEW_CREDENTIAL_REQUIRED";
+// It may move only while the keeper file names its own process, and only under the lock. So
+// removing the file under the lock ends it, also a move under way, without signalling a process.
+const KEEPER: &str = r#"nohup bash -c 'exec 9>/dev/shm/keeper.lock
+while sleep 240 9>&-; flock 9; [ "$(cat /dev/shm/keeper)" = $$ ] && pgrep -x wfica; do
+    xdotool mousemove_relative -- 1 0 sleep 0.2 mousemove_relative -- -1 0
+    flock -u 9
+done' </dev/null >/dev/null 2>&1 &
+echo $! > /dev/shm/keeper"#;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 fn docker(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
@@ -114,9 +122,17 @@ impl Desktop {
             if self.id()? != current()? {
                 return Err(GONE);
             }
-            self.inside("for i in {1..20}; do xdotool getdisplaygeometry >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1",None)?;
-            if let Some(value) = password {
-                self.inside("vncpasswd -f > /dev/shm/live-view-password.new; mv /dev/shm/live-view-password.new /dev/shm/live-view-password; pgrep websockify >/dev/null",Some(value.as_bytes()))?;
+            // An image with a live view starts its screen only after the password is there.
+            if let Some(value) = &password {
+                self.inside("vncpasswd -f > /dev/shm/live-view-password.new; mv /dev/shm/live-view-password.new /dev/shm/live-view-password",Some(value.as_bytes()))?;
+            }
+            let view = if password.is_some() {
+                "&& pgrep websockify"
+            } else {
+                ""
+            };
+            self.inside(&format!("for i in {{1..20}}; do xdotool getdisplaygeometry >/dev/null 2>&1 {view} >/dev/null && exit 0; sleep 1; done; exit 1"),None)?;
+            if password.is_some() {
                 let mapping = line(&["port", &id, "6080/tcp"])?;
                 let port = mapping
                     .strip_prefix("127.0.0.1:")
@@ -134,6 +150,18 @@ impl Desktop {
             self.stop()?;
         }
         started
+    }
+
+    /// Keeps the remote session open while the operator controls a desktop they started.
+    pub(super) fn keep(&self) -> Result<()> {
+        if self.data["started_by"] == OPERATOR {
+            self.inside(KEEPER, None)?;
+        }
+        Ok(())
+    }
+    pub(super) fn end_keeper(&self) -> Result<()> {
+        self.inside("flock /dev/shm/keeper.lock rm -f /dev/shm/keeper", None)?;
+        Ok(())
     }
 
     pub(super) fn stop(&self) -> Result<Value> {
