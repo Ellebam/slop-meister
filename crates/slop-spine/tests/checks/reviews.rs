@@ -144,6 +144,7 @@ echo '{}'"#,
             format!("# Demo\n## Plan\nShip one change\n{line}\n### Scenario retry: Known limit\n"),
         )
         .unwrap();
+        w.forget();
         assert_eq!(w.slop(DIFF)["tests"], tests, "{line}");
         assert_eq!(home("input").contains("free_test"), tests != "passed");
     }
@@ -211,8 +212,10 @@ echo {tool} >> "$HOME/calls"
     assert_eq!(b["subject"], c["id"]);
     assert_eq!(a["subject"], b["subject"]);
     assert_eq!(b["head"], w.git(&["rev-parse", "HEAD"]));
+    w.forget();
     assert_eq!(w.slop(&support), a);
     assert_eq!(w.slop(&end), b);
+    w.forget();
     assert_eq!(
         fs::read_to_string(w.home.join("calls")).unwrap(),
         "claude\nagy\nclaude\nagy\n"
@@ -441,6 +444,7 @@ fn requested_neon_keeps_the_pinned_end_review() {
     }
     let pinned = w.slop(END);
     assert_eq!(pinned["tool"], "claude");
+    w.forget();
     let settings = w.home.join(".gemini/antigravity-cli/settings.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, r#"{"useG1Credits":true}"#).unwrap();
@@ -458,8 +462,10 @@ fn requested_neon_keeps_the_pinned_end_review() {
     }
     let neon = w.slop(&run);
     assert_eq!(neon["model"], "gemini-4-neon-high");
-    assert_eq!(w.slop(&run), neon);
-    assert_eq!(w.slop(END), pinned);
+    for (args, reply) in [(&run[..], neon), (END, pinned)] {
+        w.forget();
+        assert_eq!(w.slop(args), reply);
+    }
     assert!(!w.dir.join("reviews.json").exists());
 }
 
@@ -687,6 +693,8 @@ fn directory_session_runs_explain_plan_and_end_review() {
     assert_eq!(end["result"]["tool"], "agy");
     assert_eq!(end["result"]["reviewer_passed"], true);
     assert!(end["result"].get("head").is_none());
+    let count = cfg.join("stages.json");
+    fs::remove_file(&count).unwrap();
 
     let (code, end_claude) = run(&[
         "review",
@@ -701,6 +709,7 @@ fn directory_session_runs_explain_plan_and_end_review() {
     assert_eq!(end_claude["result"]["tool"], "claude");
     assert_eq!(end_claude["result"]["reviewer_passed"], true);
     assert!(end_claude["result"].get("head").is_none());
+    fs::remove_file(&count).unwrap();
 
     // A ## Plan section in directory notes is included as the plan subject, and notes that others can write are repaired.
     fs::write(&notes, "# Demo\n\n## Plan\nDirectory plan body.\n").unwrap();
@@ -968,4 +977,119 @@ fn directory_session_readonly_codex_skips_git_repo_check() {
             "{args}"
         );
     }
+}
+
+/// Both reviewers note each start and keep what they were given.
+fn counting() -> (World, impl Fn() -> String) {
+    let w = World::new("");
+    let free = json!({"passed":true,"scenarios":[{"id":"free_test","status":"STATUS"}]});
+    let codex = format!("{CODEX}\necho '{free}' | sed \"s/STATUS/$(cat \"$HOME/free\")/\"");
+    let claude = claude("claude-opus-5-6", json!({"passed":true}));
+    for (tool, reply) in [("codex", codex), ("claude", claude)] {
+        let note = r#"cat > "$HOME/input"
+cp .git/repair.diff "$HOME/repair" 2>/dev/null || :
+test ! -e "$HOME/stop" || exit 1"#;
+        let text = format!("printf '{tool} ' >> \"$HOME/calls\"\n{note}\n{reply}");
+        script(&w.home.join("bin").join(tool), &text);
+    }
+    fs::write(w.home.join("free"), "pass").unwrap();
+    w.slop(&["candidate", "freeze"]);
+    let calls = w.home.join("calls");
+    (w, move || fs::read_to_string(&calls).unwrap())
+}
+
+fn next(w: &World, args: &[&str]) -> String {
+    let reply = w.slop(args);
+    assert_eq!(reply["started"], false, "{reply}");
+    reply["next"].as_str().unwrap().into()
+}
+
+#[test]
+fn a_task_gets_one_support_and_one_end_review() {
+    let (w, calls) = counting();
+    // Neither a failed review nor one that could not run the product counts.
+    fs::write(w.home.join("stop"), "").unwrap();
+    w.fails(DIFF, "cause=command_failed");
+    w.fails(END, "cause=command_failed");
+    fs::remove_file(w.home.join("stop")).unwrap();
+    fs::write(w.home.join("free"), "could_not_run").unwrap();
+    assert_eq!(w.slop(DIFF)["tests"], "not run");
+    fs::write(w.home.join("free"), "pass").unwrap();
+    assert_eq!(w.slop(DIFF)["scenarios"][0]["status"], "pass");
+    assert_eq!(w.slop(END)["reviewer_passed"], true);
+    for args in [DIFF, END] {
+        let next = next(&w, args);
+        assert!(next.contains("run the affected tests, list what stays open as known limits"));
+        assert!(next.contains("do not ship, mail your manager"));
+        assert!(next.contains("needs its own workspace"), "{next}");
+    }
+    assert_eq!(calls(), "codex claude codex codex claude ");
+}
+
+fn stays_outside_the_count(check: &[&str]) {
+    let (w, calls) = counting();
+    for args in [check, check, DIFF, END, check] {
+        assert_eq!(w.slop(args)["reviewer_passed"], true);
+    }
+    assert_eq!(calls(), "codex codex codex claude codex ");
+}
+
+#[test]
+fn a_plan_check_stays_outside_the_count() {
+    stays_outside_the_count(PLAN);
+}
+
+#[test]
+fn a_security_check_of_one_finding_stays_outside_the_count() {
+    stays_outside_the_count(&["review", "run", "--mode", "security", "--prompt", "Check"]);
+}
+
+#[test]
+fn a_serious_task_gets_two_more_end_reviews_of_the_repair() {
+    let (w, calls) = counting();
+    let serious = [END, &["--serious", "secrets"]].concat();
+    w.fails(&[END, &["--serious", "urgent"]].concat(), "private-data");
+    w.fails(&[DIFF, &["--serious", "secrets"]].concat(), "--mode end");
+    w.slop(&serious);
+    assert!(!w.home.join("repair").exists());
+    for (old, new) in [("one", "two"), ("two", "three")] {
+        fs::write(w.repo.join("change"), new).unwrap();
+        w.git(&["commit", "-am", "Repair"]);
+        w.slop(&["candidate", "freeze"]);
+        assert!(next(&w, END).contains("--serious"));
+        w.slop(&serious);
+        let repair = fs::read_to_string(w.home.join("repair")).unwrap();
+        assert!(repair.contains(&format!("\n-{old}\n")), "{repair}");
+        assert!(repair.contains(&format!("\n+{new}\n")), "{repair}");
+        assert_eq!(repair.matches("diff --git").count(), 1, "{repair}");
+        let input = fs::read_to_string(w.home.join("input")).unwrap();
+        assert!(input.contains(".git/repair.diff") && input.contains("Final check"));
+    }
+    assert!(!next(&w, &serious).contains("--serious"));
+    assert_eq!(calls(), "claude claude claude ");
+    let stages: Vec<Value> = state::load(&w.dir.join("stages.json")).unwrap();
+    assert_eq!(stages.last().unwrap()["serious"], "secrets");
+}
+
+#[test]
+fn a_merged_pull_request_starts_a_new_count() {
+    let (w, calls) = counting();
+    let path = w.dir.join("state.json");
+    let mut launch: Value = state::load(&path).unwrap();
+    launch["ship_target"]["remote"] = json!("https://github.com/example/demo.git");
+    state::save(&path, &launch).unwrap();
+    // Only a review after the first one asks. Without an answer no reviewer starts.
+    w.slop(END);
+    assert!(next(&w, END).contains("GitHub could not be read"));
+    let gh = |years: &str| {
+        let rows = years.replace('Y', "-01-01T00:00:00Z");
+        script(&w.home.join("bin/gh"), &format!("echo '{rows}'"));
+    };
+    for rows in ["[]", r#"[{"mergedAt":"2001Y"}]"#] {
+        gh(rows);
+        next(&w, END);
+    }
+    gh(r#"[{"mergedAt":"2099Y"},{"mergedAt":"2001Y"}]"#);
+    assert_eq!(w.slop(END)["reviewer_passed"], true);
+    assert_eq!(calls(), "claude claude ");
 }

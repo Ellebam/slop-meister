@@ -40,6 +40,12 @@ impl<'de> Deserialize<'de> for Evidence {
 }
 
 impl Evidence {
+    pub(super) fn ran(&self, id: &str) -> bool {
+        let rows = self.0.get("scenarios").and_then(Value::as_array);
+        rows.into_iter()
+            .flatten()
+            .any(|r| r["id"] == id && r["status"] != "could_not_run")
+    }
     pub(super) fn tests(&self, mut required: std::collections::BTreeSet<String>) -> &'static str {
         let scenarios = self.0.get("scenarios").and_then(Value::as_array);
         let rows = scenarios.map(Vec::as_slice).unwrap_or_default();

@@ -13,13 +13,14 @@ pub const COMMANDS: &[Command] = &[Command {
         ("guide", 1),
         ("effort", 1),
         ("model", 1),
+        ("serious", 1),
     ],
 }];
 mod evidence;
 pub(crate) mod members;
 pub(crate) mod models;
 pub(crate) mod runner;
-use crate::{Result, arg, candidate, digest, lock::Session, read_text};
+use crate::{Result, arg, candidate, digest, lock::Session, read_text, stage::Stage};
 use members::Group;
 pub use runner::redact;
 use serde_json::json;
@@ -30,6 +31,9 @@ use std::path::Path;
 
 const FREE_TEST: &str = "First do a free test. Until it is done, do not open the guide, the diff or the source. From the goal and the access below, use the running product as its user would and try to break it. Choose your own inputs and order of steps. Report everything that is wrong, confusing or annoying as a finding with the exact input and what you saw. Report the free test as scenario free_test, as could_not_run when you did not use the running product.";
 const GUIDE: &str = "support-guide.md";
+const REPAIR: &str = "repair.diff";
+const SERIOUS: &str = "crisis, private-data, secrets, approvals, data-loss";
+const NEXT: &str = "This review is used up for the task. No reviewer started, and this is no approval. If a fault about help in a crisis, private data, secrets, approvals, or deleting or losing work is still open, do not ship, mail your manager. Otherwise repair once, run the affected tests, list what stays open as known limits and deliver.";
 const EXEMPT: &str = "The plan says that this change has no observable behavior. If the diff does change something a user sees or an AI reply, report that as a finding.";
 
 fn directory_digest(root: &Path) -> Result<String> {
@@ -156,6 +160,40 @@ fn stage_name(mode: &str, failed: bool) -> &'static str {
         (_, true) => "end_review_failed",
     }
 }
+/// The trees each counted review of this kind saw since the last merge, or the next step when
+/// `limit` is reached.
+fn earlier(s: &Session, mode: &str, limit: usize) -> Result<Result<Vec<Vec<String>>>> {
+    let mut rows = crate::stage::all(s)?;
+    rows.retain(|r| r.name == stage_name(mode, false) && !r.no_verdict);
+    let mut hint = String::new();
+    if !rows.is_empty() {
+        match crate::deliver::github::last_merge(s) {
+            Ok(merged) => rows.retain(|r| r.last_transition_at > merged),
+            Err(e) => hint = format!(" {e}"),
+        }
+    }
+    if rows.len() < limit {
+        return Ok(Ok(rows.into_iter().map(|r| r.trees).collect()));
+    }
+    let more = if mode == "end" && rows.len() < 3 {
+        format!(
+            " A repair of such a fault can get another end review with --serious and one of {SERIOUS}."
+        )
+    } else {
+        String::new()
+    };
+    Ok(Err(format!("{NEXT}{more}{hint}")))
+}
+// Never replaces a file that the clone brought.
+fn private_file(checkout: &Path, name: &str, text: &str) -> Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(checkout.join(".git").join(name))
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| e.to_string())
+}
 fn record_failure(
     s: &Session,
     mode: &str,
@@ -166,8 +204,13 @@ fn record_failure(
         return failure.message;
     }
     let duration_s = failure.duration.as_secs();
-    let stage_err =
-        crate::stage::mark_duration(s, stage_name(mode, true), 0, "worker", Some(duration_s)).err();
+    let stage = Stage {
+        name: stage_name(mode, true).into(),
+        waiting_on: "worker".into(),
+        duration_s: Some(duration_s),
+        ..Stage::default()
+    };
+    let stage_err = crate::stage::add(s, stage).err();
     let file = format!("review-failure-{mode}.json");
     let mut record = json!({
         "mode": mode,
@@ -246,6 +289,20 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             return Err("directory session has no Git candidate".into());
         }
     }
+    let serious = arg(args, "serious");
+    if serious.is_some_and(|kind| mode != "end" || !SERIOUS.split(", ").any(|k| k == kind)) {
+        return Err(format!(
+            "use --serious only with --mode end and one of {SERIOUS}"
+        ));
+    }
+    let limit = match mode {
+        "diff" | "end" => 1 + 2 * usize::from(serious.is_some()),
+        _ => usize::MAX,
+    };
+    let reviewed = match earlier(s, mode, limit)? {
+        Ok(reviewed) => reviewed,
+        Err(next) => return Ok(json!({"started": false, "next": next})),
+    };
     let selected = models::select(s, choice, arg(args, "model"), arg(args, "effort"))?;
     let base_prompt = match (arg(args, "prompt-file"), arg(args, "prompt")) {
         (Some(path), None) => read_text(Path::new(path))?,
@@ -270,6 +327,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         Some(s.git(&["rev-parse", "HEAD"])?)
     };
     let mut required = BTreeSet::new();
+    let mut trees = Vec::new();
     let cwd = if s.launch.directory {
         if mode == "plan"
             && let Some(body) = directory_plan(s)?
@@ -286,6 +344,22 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         c.base
             .clone_from(original.as_ref().ok_or("missing Git HEAD")?);
         candidate::checkout(s, &c, scratch.path())?;
+        for member in s.members() {
+            trees.push(snapshot(member, mode)?.tree);
+        }
+        if mode == "end"
+            && let Some(old) = reviewed.last().filter(|old| !old.is_empty())
+        {
+            let mut repair = String::new();
+            for ((member, old), new) in s.members().zip(old).zip(&trees) {
+                repair += &member.git(&["diff", "--no-ext-diff", old, new])?;
+                repair.push('\n');
+            }
+            private_file(scratch.path(), REPAIR, &repair)?;
+            prompt = format!(
+                "The change had its full review. Look only at its repair in .git/{REPAIR}, the difference since that review, and check it against the findings below. Report no findings about other code.\n{base_prompt}"
+            );
+        }
         if mode == "diff" {
             let visible = observable(s);
             if visible {
@@ -310,13 +384,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
                 // Inside the prompt the guide would show the worker's view before the free test.
                 // The checkout is private, readable in each reviewer sandbox and removed after the
                 // run, and Git status does not list its own folder.
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(scratch.path().join(".git").join(GUIDE))
-                    .and_then(|mut f| f.write_all(guide.as_bytes()))
-                    .map_err(|e| e.to_string())?;
+                private_file(scratch.path(), GUIDE, &guide)?;
                 prompt.push_str(&format!(
                     "\nThen read the guide at .git/{GUIDE} and run its scenarios."
                 ));
@@ -394,14 +462,16 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
         ));
     }
     let observed = outcome.observation;
-    crate::stage::mark_duration(
-        s,
-        stage_name(mode, false),
-        0,
-        "worker",
-        Some(outcome.duration.as_secs()),
-    )
-    .map_err(|e| post_failure("stage_record_error", e))?;
+    let stage = Stage {
+        name: stage_name(mode, false).into(),
+        waiting_on: "worker".into(),
+        duration_s: Some(outcome.duration.as_secs()),
+        serious: serious.map(Into::into),
+        trees,
+        no_verdict: required.contains("free_test") && !observed.evidence.ran("free_test"),
+        ..Stage::default()
+    };
+    crate::stage::add(s, stage).map_err(|e| post_failure("stage_record_error", e))?;
     let tests = observed.evidence.tests(required);
     let mut result = json!(observed);
     result["reviewer_passed"] = result["passed"].take();

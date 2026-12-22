@@ -1,6 +1,6 @@
 use crate::{Result, lock::Session};
 use serde::{Deserialize, Serialize};
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Stage {
     pub name: String,
     pub round: u32,
@@ -9,29 +9,38 @@ pub struct Stage {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_s: Option<u64>,
+    /// The named kind of a serious end review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serious: Option<String>,
+    /// The Git trees a review saw, primary workspace first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trees: Vec<String>,
+    /// A review that could not use the product does not count.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_verdict: bool,
 }
 pub fn mark(s: &Session, name: &str, round: u32, waiting: &str) -> Result<()> {
-    mark_duration(s, name, round, waiting, None)
-}
-pub fn mark_duration(
-    s: &Session,
-    name: &str,
-    round: u32,
-    waiting: &str,
-    duration_s: Option<u64>,
-) -> Result<()> {
-    let mut stages: Vec<Stage> = if s.dir.join("stages.json").exists() {
-        s.load("stages.json")?
-    } else {
-        vec![]
-    };
-    stages.push(Stage {
+    let stage = Stage {
         name: name.into(),
         round,
         waiting_on: waiting.into(),
+        ..Stage::default()
+    };
+    add(s, stage)
+}
+pub fn all(s: &Session) -> Result<Vec<Stage>> {
+    if s.dir.join("stages.json").exists() {
+        s.load("stages.json")
+    } else {
+        Ok(vec![])
+    }
+}
+pub fn add(s: &Session, stage: Stage) -> Result<()> {
+    let mut stages = all(s)?;
+    stages.push(Stage {
         last_transition_at: crate::now(),
         source: "command".into(),
-        duration_s,
+        ..stage
     });
     s.save("stages.json", &stages)
 }

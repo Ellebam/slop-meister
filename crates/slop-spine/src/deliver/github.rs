@@ -11,6 +11,32 @@ static GITHUB: LazyLock<Regex> = LazyLock::new(|| {
 });
 static FOLLOWS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Follows #[0-9]+$").unwrap());
 
+/// When the last pull request of this branch was merged, 0 without one. The error is the hint for
+/// the worker when that is unknown.
+pub(crate) fn last_merge(s: &Session) -> Result<i64> {
+    let Some(target) = &s.launch.ship_target else {
+        return Ok(0);
+    };
+    let Some(repo) = GITHUB.captures(&target.remote) else {
+        return Err("A new pull request on this forge needs its own workspace.".into());
+    };
+    let read = || -> Result<i64> {
+        let list = "pr list --state=merged --limit=100 --json=mergedAt --head";
+        let text = ship::output(
+            ship::child(s.repo(), "gh")?
+                .args(list.split(' '))
+                .arg(target.push.as_ref().unwrap_or(&target.branch))
+                .arg(format!("--repo=github.com/{}", &repo[1])),
+        )?;
+        let rows: Vec<Value> = serde_json::from_str(&text).map_err(|_| "invalid PR response")?;
+        rows.iter().try_fold(0, |last, row| {
+            let when = row["mergedAt"].as_str().and_then(|v| v.parse().ok());
+            Ok(last.max(crate::timestamp(when.ok_or("invalid merge time")?)?))
+        })
+    };
+    read().map_err(|e| format!("GitHub could not be read ({e}), so a merge after the last review is unknown. If there was one, repeat this command later."))
+}
+
 pub struct Request {
     repo: String,
     branch: String,

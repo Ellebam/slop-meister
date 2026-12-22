@@ -287,7 +287,9 @@ fn rejects_mismatched_metadata_but_reports_advice() {
     assert_eq!(result["tests"], "passed");
     assert_eq!(result["reasons"][0], "Fixed");
     assert_eq!(result["scenarios"][0]["status"], "pass");
+    w.forget();
     assert_eq!(w.slop(&args), result);
+    w.forget();
     script(
         &tool,
         &claude(
