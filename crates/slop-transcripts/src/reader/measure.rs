@@ -259,8 +259,15 @@ impl Details {
     }
 }
 
+pub(super) type Each<'a> = &'a mut dyn FnMut(&Value, &Details);
+
 /// Process a bounded number of passes on one open file, retaining no message bodies.
 pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
+    measure_rows(store, &mut |_, _| ())
+}
+
+/// `measure`, and hand each row to the caller once after `Details` has read it.
+pub fn measure_rows(store: &Path, each: Each) -> Result<(Report, Details), Unavailable> {
     let file = regular(store).map_err(|_| Unavailable)?;
     let subagent = store.parent().is_some_and(|p| p.ends_with("subagents"));
     let mut details = Details::default();
@@ -273,7 +280,7 @@ pub fn measure(store: &Path) -> Result<(Report, Details), Unavailable> {
             &cursor,
             &mut budget,
             None,
-            Some(&mut details),
+            Some((&mut details, &mut *each)),
         )?;
         let report = state.report(truncated || details.incomplete)?;
         if !truncated

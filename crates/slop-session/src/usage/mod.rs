@@ -114,11 +114,18 @@ pub(crate) fn paths(
     Ok(files)
 }
 
-pub(crate) fn scan(
+/// Read each log once. `each` sees every row with the state of its log, `visit` the finished log.
+pub(crate) fn scan<S: Default>(
     home: &Path,
     census: bool,
-    mut visit: impl FnMut(&str, &Path, Usage, Details),
+    each: impl Fn(&mut S, &str, &Value, &Details),
+    mut visit: impl FnMut(&str, &Path, Usage, Details, S),
 ) -> Value {
+    let measure = |client: &str, path: &Path| {
+        let mut state = S::default();
+        reader::measure_rows(path, &mut |row, d| each(&mut state, client, row, d))
+            .map(|(report, d)| (report, d, state))
+    };
     let mut unreadable = 0;
     let mut roots = json!({});
     for (client, folder) in ROOTS {
@@ -138,9 +145,9 @@ pub(crate) fn scan(
         };
         roots[key] = "present".into();
         for path in logs {
-            match reader::measure(&path) {
-                Ok((report, d)) if !report.batch.truncated => {
-                    visit(client, &path, report.batch.usage, d)
+            match measure(client, &path) {
+                Ok((report, d, state)) if !report.batch.truncated => {
+                    visit(client, &path, report.batch.usage, d, state)
                 }
                 _ => unreadable += 1,
             }
@@ -164,14 +171,14 @@ pub(crate) fn scan(
                     .join(&binding.id)
                     .join(".system_generated/logs")
                     .join(name);
-                match reader::measure(&path) {
-                    Ok((report, mut d)) if !report.batch.truncated => {
+                match measure("agy", &path) {
+                    Ok((report, mut d, state)) if !report.batch.truncated => {
                         d.session = Some(binding.id);
                         d.cwd = binding.workspaces.first().map(PathBuf::from);
                         if binding.child {
                             d.role = Some("subagent")
                         }
-                        visit("agy", &path, report.batch.usage, d)
+                        visit("agy", &path, report.batch.usage, d, state)
                     }
                     _ => unreadable += 1,
                 }
@@ -222,17 +229,22 @@ pub(crate) fn totals(
             }
         }
     };
-    let coverage = scan(home, false, |client, path, u, d| {
-        if filter.is_some_and(|f| f != client) {
-            return;
-        }
-        if session.is_some_and(|id| {
-            d.session.as_deref() != Some(id) && path.file_stem() != Some(id.as_ref())
-        }) {
-            return;
-        }
-        add(u)
-    });
+    let coverage = scan(
+        home,
+        false,
+        |(), _, _, _| (),
+        |client, path, u, d, ()| {
+            if filter.is_some_and(|f| f != client) {
+                return;
+            }
+            if session.is_some_and(|id| {
+                d.session.as_deref() != Some(id) && path.file_stem() != Some(id.as_ref())
+            }) {
+                return;
+            }
+            add(u)
+        },
+    );
     if filter.is_some_and(|s| s == "opencode") {
         let db = home.join(".local/share/opencode/opencode.db");
         let id = session.ok_or("OpenCode needs --session")?;
