@@ -83,7 +83,7 @@ static INSTALLED: LazyLock<[Regex; 8]> = LazyLock::new(|| {
 
 // The one masking rule for review output and the failure log. Group 1 is the label that stays
 // readable. Mask before any cut, a partial credential is still private.
-pub(super) fn redact(text: &str) -> String {
+pub fn redact(text: &str) -> String {
     const LABEL: &str = r"(?:password|passwd|passphrase|secret|credentials?|api[\s_-]?key|(?:access|auth|signing|private|secret)[\s_-]*key|token)";
     const QUOTED: &str = r#"\\*(?:"{3}(?s:.*?)"{3}|(?:"(?:\\.|[^"\n])*"?|'(?:\\.|[^'\n])*'?|`+[^`\n]*`*)[^\s,;)}\]]*)"#;
     // A value can hold further labels, as in credentials: {"password": "x"}.

@@ -359,6 +359,7 @@ pub(super) fn run(
             o.slot || !state["allocation"].is_null(),
             false,
         )?;
+    let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("preflight") {
         o.refuse_text(input)?;
         let mut reply = json!({
@@ -392,7 +393,6 @@ pub(super) fn run(
             o.plot, o.name
         ));
     }
-    let issue = super::recovery::issue(o, &ws, reuse)?;
     if o.has("abandon") {
         return super::recovery::abandon(o, &ws, &home, issue);
     }
