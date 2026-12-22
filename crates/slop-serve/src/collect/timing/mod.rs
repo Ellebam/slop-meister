@@ -48,6 +48,11 @@ fn name(path: &Path) -> &str {
 
 fn history(task: &Task, rules: Option<&Regex>, since: i64) -> Value {
     let t = &task.times;
+    let mut entered = t.entered.clone();
+    // Only the removal of the workspace by its worker proves a harvest. A merge or a stop does not.
+    if !task.removed {
+        entered.remove("finalize");
+    }
     let repo = t
         .workspace
         .parent()
@@ -61,7 +66,7 @@ fn history(task: &Task, rules: Option<&Regex>, since: i64) -> Value {
         .map(|(key, n)| (*key, json!({"model":n})))
         .collect::<BTreeMap<_, _>>();
     json!({"tool":task.tool,"session":task.session,"name":label(rules,name(&t.workspace)),
-        "repo":label(rules,repo),"start":t.start,"end":t.end,"entered":t.entered,"stages":stages,
+        "repo":label(rules,repo),"start":t.start,"end":t.end,"entered":entered,"stages":stages,
         "resumed":t.resumed || t.start<since})
 }
 
@@ -188,12 +193,17 @@ pub(crate) fn run(args: &clap::ArgMatches) -> Result<()> {
                 return Err("incomplete".into());
             }
             let terminals = inv["terminals"].as_array().ok_or("terminals")?;
-            let tasks = history::tasks(&home, now() / 1000 - 30 * 86400, deadline)?;
+            // A sample of the last month is enough for the estimates.
+            let since = now() / 1000 - 30 * 86400;
+            let (tasks, _) = history::tasks(&home, since, deadline, 128 * 1024 * 1024)?;
             (live(&home, terminals, &tasks, rules.as_ref())?, 256 * 1024)
         }
         (false, Some(s)) => {
             let since = millis(&json!(s)).ok_or("since")? / 1000;
-            let tasks = history::tasks(&home, since, deadline)?;
+            let Ok((tasks, true)) = history::tasks(&home, since, deadline, u64::MAX) else {
+                eprintln!("Session history incomplete. A file was not read in time or at all.");
+                return Err("incomplete".into());
+            };
             (
                 tasks
                     .iter()
