@@ -264,10 +264,11 @@ fn first_stop(s: &Session, mode: &str, id: &str) -> Option<serde_json::Value> {
     if last["subject"] != id {
         return None;
     }
-    if last["cause"] == runner::SAFETY_STOP {
-        return Some(json!({"cause": last["cause"], "model": last["model"], "at": last["at"]}));
+    if let Some(stop) = last.get_mut("first_stop") {
+        return Some(stop.take());
     }
-    last.get_mut("first_stop").map(serde_json::Value::take)
+    (last["cause"] == runner::SAFETY_STOP)
+        .then(|| json!({"cause": last["cause"], "model": last["model"], "at": last["at"]}))
 }
 fn record_failure(
     s: &Session,

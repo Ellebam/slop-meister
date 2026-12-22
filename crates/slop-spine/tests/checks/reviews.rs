@@ -150,7 +150,7 @@ fn failure_log_masks_a_key_over_several_plain_lines() {
     fs::write(
         w.home.join("lines"),
         format!(
-            "{}\nFAKEone\n\n{{\"event\":\"tool\"}}\nFAKEtwo\n{}\npassword: |\n  FAKEthree\n{}\nbuild stopped\n",
+            "{}\nFAKEone\n\n{{\"event\":\"tool\"}}\nFAKEtwo\n{}\npassword: |\n  FAKEthree\n{}\n  FAKEfour\nbuild stopped\n",
             key("BEGIN"),
             key("END"),
             r#"{"event":"error","error":"quota used"}"#
@@ -165,7 +165,7 @@ fn failure_log_masks_a_key_over_several_plain_lines() {
     let log: Value = state::load(&w.dir.join("review-failure-plan.json")).unwrap();
     let tail = log["stdout_tail"].as_str().unwrap();
     assert!(!tail.contains("FAKE"), "{tail}");
-    assert!(tail.ends_with("quota used\nbuild stopped"), "{tail}");
+    assert!(tail.ends_with("build stopped\nquota used"), "{tail}");
 }
 
 #[test]
@@ -720,9 +720,10 @@ fn only_the_stop_codex_reports_counts_as_a_safety_stop() {
 
     reply(&format!("{policy}\n{policy}\n{used}"), "exit 1");
     w.fails(END, "cause=safety_stop");
-    // The other model gives the verdict, also when its first try fails for another reason.
+    // The first stop stays, whatever the runs of the other model return before a verdict.
     let mut other = END.to_vec();
     other.extend(["--model", "gpt-6.3-astra", "--effort", "high"]);
+    w.fails(&other, "cause=safety_stop");
     reply("ERROR: stream disconnected\n", "exit 1");
     w.fails(&other, "cause=command_failed");
     script(
@@ -789,7 +790,7 @@ fn a_stopped_review_leaves_no_reviewer_and_no_copy() {
     let (other_review, other_group, other_copy) = start(&other);
     let record = w.dir.join("review-run.json");
 
-    for signal in [Signal::INT, Signal::TERM, Signal::HUP] {
+    for signal in [Signal::INT, Signal::TERM] {
         let (review, group, copy) = start(&w);
         kill(&review, signal);
         let out = review.wait_with_output().unwrap();

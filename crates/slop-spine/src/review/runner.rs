@@ -258,13 +258,8 @@ fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
     if jsonl {
         // Keep only non-tool diagnostic summaries from NDJSON streams, never raw tool output.
         let mut lines = Vec::new();
-        // Neighbouring plain lines can hold one private value, so mask them together.
+        // Plain lines can hold one private value, also around an event, so mask them together.
         let mut plain = String::new();
-        let mask = |plain: &mut String, lines: &mut Vec<String>| {
-            if !plain.is_empty() {
-                lines.push(redact_tail(std::mem::take(plain).trim_end()));
-            }
-        };
         for line in aligned.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -273,7 +268,6 @@ fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
                 let kind = val["type"].as_str().or_else(|| val["event"].as_str());
                 if matches!(kind, Some("result" | "error" | "init" | "system")) {
-                    mask(&mut plain, &mut lines);
                     if let Some(resp) = val["result"]["response"]
                         .as_str()
                         .or_else(|| val["result"]["error"].as_str())
@@ -290,7 +284,9 @@ fn read_tail(file: &mut File, jsonl: bool) -> Option<String> {
                 plain.push('\n');
             }
         }
-        mask(&mut plain, &mut lines);
+        if !plain.is_empty() {
+            lines.insert(0, redact_tail(plain.trim_end()));
+        }
         let joined = lines.join("\n");
         let redacted = redact_tail(&joined);
         return (!redacted.trim().is_empty()).then_some(redacted);
