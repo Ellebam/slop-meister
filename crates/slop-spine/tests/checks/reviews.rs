@@ -338,6 +338,8 @@ esac"#,
 
 #[test]
 fn requested_neon_keeps_the_pinned_end_review() {
+    use slop_core::api::paths::private_group;
+    use std::os::unix::fs::MetadataExt;
     let w = World::new("");
     let candidate = w.slop(&["candidate", "freeze"]);
     let mut run = END.to_vec();
@@ -360,7 +362,16 @@ fn requested_neon_keeps_the_pinned_end_review() {
     fs::write(&settings, r#"{"useG1Credits":true}"#).unwrap();
     fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
     w.fails(&run, "paid credits");
-    fs::remove_file(settings).unwrap();
+    // agy writes this file again under umask 002. Only the login's own group may keep write.
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o664)).unwrap();
+    let own = private_group(fs::metadata(&settings).unwrap().gid());
+    let refusal = "unsafe file mode 0664, run chmod 0644";
+    w.fails(&run, if own { "paid credits" } else { refusal });
+    fs::write(&settings, "{}").unwrap();
+    if !own {
+        w.fails(&run, refusal);
+        fs::set_permissions(&settings, fs::Permissions::from_mode(0o644)).unwrap();
+    }
     let neon = w.slop(&run);
     assert_eq!(neon["model"], "gemini-4-neon-high");
     assert_eq!(w.slop(&run), neon);
@@ -636,7 +647,7 @@ fn directory_session_runs_explain_plan_and_end_review() {
         unsafe_notes["error"]
             .as_str()
             .unwrap()
-            .contains("unsafe file"),
+            .contains("unsafe file mode 0664, run chmod 0644"),
         "{unsafe_notes}"
     );
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o600)).unwrap();

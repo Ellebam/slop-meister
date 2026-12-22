@@ -390,10 +390,11 @@ impl Allocation {
         }
         let marker = self.data.join(PREPARED);
         match state::load::<(bool, String)>(&marker) {
+            // Setup never repeats once complete, so its declaration no longer matters.
+            Ok((true, _)) => return Ok(None),
             Ok((_, setup)) if setup != setup_hash(t) => {
                 return Err("slot declaration changed, restore it before redispatch".into());
             }
-            Ok((true, _)) => return Ok(None),
             Ok((false, _)) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !marker.is_symlink() => {
                 // Older slots have no record. Never repeat a possibly destructive hook implicitly.

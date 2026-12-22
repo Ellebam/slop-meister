@@ -39,7 +39,7 @@ impl Lock {
             .read(true)
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
             .open(path)?;
-        check_file(&file, 0o077)?;
+        check_file(&file, path, 0o077)?;
         Self::verify_identity(&file, path)
     }
 
@@ -52,7 +52,7 @@ impl Lock {
             .mode(0o600)
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
             .open(path)?;
-        check_file(&file, 0o077)?;
+        check_file(&file, path, 0o077)?;
         Self::verify_identity(&file, path)?;
         if shared {
             file.try_lock_shared()?;

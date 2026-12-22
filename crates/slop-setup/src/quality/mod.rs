@@ -20,7 +20,7 @@ mod git;
 use std::{
     fs,
     io::{self, Read},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     thread,
 };
@@ -34,12 +34,7 @@ pub(crate) fn read(path: &Path, private: bool) -> io::Result<Vec<u8>> {
         .custom_flags(flags.bits() as i32)
         .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file()
-        || meta.uid() != rustix::process::getuid().as_raw()
-        || (private && meta.mode() & 0o477 != 0o400)
-    {
-        return Err(io::Error::other("unsafe file owner, type or mode"));
-    }
+    slop_core::api::paths::check_file(&file, path, if private { 0o077 } else { 0 })?;
     let cap = usize::try_from(meta.len()).unwrap_or(0).min(LIMIT);
     let mut bytes = Vec::with_capacity(cap);
     file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;

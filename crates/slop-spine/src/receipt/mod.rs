@@ -169,7 +169,20 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
         if crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)? {
             return Err("gate setup changed the slot allocation".into());
         }
-        git(&["add", "-A", "--", ".", ":(exclude,top,literal).slot.env"])?;
+        // Git refuses to exclude an ignored path, and add skips that path anyway.
+        let ignored = git(&[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--",
+            slot,
+        ])?;
+        if ignored.is_empty() {
+            git(&["add", "-A", "--", ".", ":(exclude,top,literal).slot.env"])?;
+        } else {
+            git(&["add", "-A", "--", "."])?;
+        }
     } else {
         git(&["add", "-A", "--", "."])?;
     }
