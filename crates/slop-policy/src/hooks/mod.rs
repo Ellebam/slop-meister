@@ -6,6 +6,41 @@ pub const CODEX_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook guard 2>/d
 pub const AGY_GUARD: &str = r#"reply=$("$HOME/.local/bin/slop" hook agy-guard 2>/dev/null) && [ -n "$reply" ] || reply='{"decision":"deny","reason":"The Slopmeister guard failed, the command is refused."}'
 printf '%s\n' "$reply""#;
 
+/// The line a client runs when a turn ends. When the program is missing or crashes, it gives a launched worker one text
+/// itself, but not at the second stop of a turn, or the worker would never stop.
+pub fn turn_end(program: &str, agy: bool) -> String {
+    let (second, decision, quiet) = if agy {
+        ("continuationActive", "continue", r#"{"decision":""}"#)
+    } else {
+        ("stop_hook_active", "block", "")
+    };
+    format!(
+        r#"event=$(cat)
+if ! reply=$(printf '%s' "$event" | {program} hook turn-end 2>/dev/null); then
+    reply='{quiet}'
+    [ -z "${{SLOPMEISTER_SESSION_WORKSPACE-}}" ] || case "$event" in
+        *'"{second}":true'* | *'"{second}": true'*) ;;
+        *) reply='{{"decision":"{decision}","reason":"The turn end check did not run, because the slop program is missing or failed. Check your mail, the size of your notes and your context by hand and report this once."}}' ;;
+    esac
+fi
+[ -z "$reply" ] || printf '%s\n' "$reply""#
+    )
+}
+
+/// What `slop install` writes for agy, and what a launch expects there.
+pub fn agy_home() -> [(&'static str, serde_json::Value); 2] {
+    [
+        (
+            "slopmeister-guard",
+            json!({"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":AGY_GUARD,"timeout":10}]}]}),
+        ),
+        (
+            "slopmeister-turn-end",
+            json!({"Stop":[{"type":"command","command":turn_end("\"$HOME/.local/bin/slop\"", true),"timeout":10}]}),
+        ),
+    ]
+}
+
 pub fn codex_hash(mut group: serde_json::Value, event: &str) -> String {
     group["event_name"] = json!(event);
     group["hooks"][0]["async"] = json!(false);

@@ -30,6 +30,13 @@ fn row(item: &Value, fields: &[&str]) -> Option<Value> {
     Some(clean.into())
 }
 
+fn unrun(row: &Value) -> bool {
+    matches!(
+        row["status"].as_str(),
+        Some("could_not_run" | "skipped" | "not_run")
+    )
+}
+
 // Never flatten arbitrary reviewer keys.
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct Evidence {
@@ -47,6 +54,12 @@ impl<'de> Deserialize<'de> for Evidence {
 }
 
 impl Evidence {
+    pub(super) fn ran(&self, id: &str) -> bool {
+        let rows = self.shown.get("scenarios").and_then(Value::as_array);
+        rows.into_iter()
+            .flatten()
+            .any(|r| r["id"] == id && !unrun(r) && r["status"] != "setup_failed")
+    }
     pub(super) fn tests(&self, required: &BTreeSet<String>) -> &'static str {
         let scenarios = self.shown.get("scenarios").and_then(Value::as_array);
         let rows = scenarios.map(Vec::as_slice).unwrap_or_default();
@@ -63,14 +76,7 @@ impl Evidence {
             .is_some_and(|o| o.get("scenarios").is_some())
         {
             "incomplete"
-        } else if rows.is_empty()
-            || rows.iter().all(|r| {
-                matches!(
-                    r["status"].as_str(),
-                    Some("could_not_run" | "skipped" | "not_run")
-                )
-            })
-        {
+        } else if rows.iter().all(unrun) {
             "not run"
         } else if rows
             .iter()

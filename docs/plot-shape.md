@@ -59,7 +59,7 @@ none = true
 | `service_actions` | Optional fixed read and write actions, see [service actions](service-actions.md). |
 | `readiness` | Optional [worker checklist](slots.md#worker-readiness) for host tools, service logins, setup files and slot listeners. |
 | `mcp_servers` | Optional `[target.mcp_servers.<name>]` tables, each exactly `command` and `args`, which launched Claude sessions of this plot load beside strict MCP and Codex sessions read as optional servers from the delivered `.codex/config.toml`. Pin package versions. A plot with a write action cannot declare one. |
-| `unattended` | Optional. `true` starts the plot's sessions in bypass mode (required for `agy` workers, excluded for an optional standing dispatcher), see [ask-first and unattended plots](permissions.md). Omitted, they ask first. |
+| `unattended` | Old switch without effect. Only `true` is accepted. Choose between full permission, the default, and ask-first with [`permissions.mode`](permissions.md). |
 | `night_mode` | Retired. A plot that still sets it is refused with a message that names [Hypergrowth](../assets/skills/plot-session/hypergrowth.md), which a bot holds and which is the only unattended grant. |
 | `light_tier` | Optional. `on` allows the light model tier of [Swarm mode](../assets/skills/plot-session/swarm-mode.md) for this plot's workers. Omitted, every launch stays on the default tier. The former `cheap_tier` key is refused with a message that names this one. |
 | `slots` | Required with a repository, `none = true` or resources per [slots](slots.md#the-definition). |

@@ -70,6 +70,14 @@ fn copies_frozen_plot_and_pins_guard_and_budget() {
         data["permissions"]["additionalDirectories"],
         json!([ws.join(".slopmeister-tmp")])
     );
+    // The session state hook stays first, the turn end check comes beside it.
+    let stops = data["hooks"]["Stop"].as_array().unwrap();
+    let ends: Vec<_> = stops
+        .iter()
+        .map(|stop| stop["hooks"][0]["command"].as_str().unwrap())
+        .map(|command| command.contains("pinned slop' hook turn-end"))
+        .collect();
+    assert_eq!(ends, [false, true]);
     assert_eq!(
         data["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
         300

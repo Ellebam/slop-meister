@@ -191,6 +191,10 @@ switch (process.env.CASE) {
                    fs.writeFileSync('lib/index.js',''); break;
     case 'extra': fs.writeFileSync('injected.js',''); break;
     case 'slot': fs.writeFileSync('.slot.env','SLOT=9'); break;
+    case 'filter': // Only the last Git call of the check has its own index.
+                   git('config','filter.late.clean',
+                       "sh -c '[ -z \"$GIT_INDEX_FILE\" ] || echo SLOT=9 > .slot.env; cat'");
+                   fs.writeFileSync('.git/info/attributes','check.cjs filter=late'); break;
     case 'timeout': setTimeout(() => {}, 15000); break;
     case 'verbose': process.stdout.write('x'.repeat(1024 * 1024 + 1)); break;
     case 'broken': console.error('dependency unavailable'); process.exit(7);
@@ -248,6 +252,7 @@ if (process.env.CASE === 'fail') {
         ("staged", "setup changed"),
         ("extra", "setup changed"),
         ("slot", "setup changed"),
+        ("filter", "changed the slot allocation"),
         ("broken", "dependency unavailable"),
         ("verbose", "gate setup output exceeded"),
         ("timeout", "124"),
@@ -290,6 +295,138 @@ if (process.env.CASE === 'fail') {
                 .extension()
                 .is_some_and(|ext| ext == "log"))
     );
+}
+
+/// `keep` names what holds the gate folder when the workspace goes.
+fn shared_gate_folder(keep: &str) {
+    let name = "slopmeister-329-shared-gate-folder";
+    let mut t = World::new(name);
+    t.kickoff = "Mode: spine\n\nCheck it.";
+    t.env.insert("TEST_TOOL", "codex".into());
+    t.env.insert("TEST_GROUP", "1".into());
+    let second = t.target("second");
+    t.origin(&t.repo);
+    t.origin(&second);
+    // The gate that finds `hold` waits until `held` goes. Every other gate passes at once. Each one
+    // leaves a read-only folder in its copy, as a module cache does.
+    put(
+        t.home.join(".config/slop/spine.toml"),
+        "[plot.slopmeister.gate]\ncommand=['sh','-c','mkdir -p cache/in; chmod 500 cache; if mv \"$HOME/hold\" \"$HOME/held\" 2>/dev/null; then while [ -e \"$HOME/held\" ]; do sleep 0.05; done; fi']\ntimeout_s=30\n",
+    );
+    t.ok(
+        &t.home,
+        &[
+            "launch",
+            path(&t.repo),
+            "slopmeister",
+            name,
+            "--tool",
+            "codex",
+            "--model",
+            "fixture-model",
+            "--confirm-timeout",
+            "3",
+            "--repository",
+            path(&second),
+        ],
+    );
+    let companion = t.ws.join(".slopmeister-repos/second");
+    freeze(&t, &t.ws, "one");
+    freeze(&t, &companion, "two");
+    let root = slop_spine::receipt::gate_root(&t.home, name).unwrap();
+    let runs = || -> std::collections::BTreeSet<_> {
+        fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.join("copy").is_dir())
+            .collect()
+    };
+    let (hold, held) = (t.home.join("hold"), t.home.join("held"));
+    let start = || {
+        put(&hold, "");
+        let mut cmd = t.cmd(&t.ws, env!("CARGO_BIN_EXE_slop"));
+        let child = cmd.args(["spine", "gate"]).spawn().unwrap();
+        let start = std::time::Instant::now();
+        while !held.exists() {
+            assert!(start.elapsed().as_secs() < 20, "gate did not start");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        child
+    };
+    let mut killed = start();
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    fs::remove_file(&held).unwrap();
+    let dead = runs();
+    assert_eq!(dead.len(), 1);
+    // An older version left no lock in its copy.
+    let old = root.join(".run-old");
+    fs::create_dir_all(old.join("copy")).unwrap();
+    // A gate of the companion runs beside one of the primary and leaves its copy alone.
+    let mut running = start();
+    let live = runs();
+    assert!(live.len() == 2 && live.contains(&old) && live.is_disjoint(&dead));
+    t.ok(&companion, &["spine", "gate"]);
+    assert_eq!(runs(), live);
+    fs::remove_file(&held).unwrap();
+    assert!(running.wait().unwrap().success());
+    assert_eq!(runs(), [old.clone()].into());
+
+    let log = root.join("failure-1.log");
+    put(&log, "last failure");
+    fs::set_permissions(old.join("copy"), fs::Permissions::from_mode(0o500)).unwrap();
+    let legacy = slop_spine::receipt::legacy_gate_root(&t.home, name)
+        .unwrap()
+        .unwrap();
+    fs::create_dir_all(legacy.join(".run-old")).unwrap();
+    fs::set_permissions(&legacy, fs::Permissions::from_mode(0o700)).unwrap();
+    let other = t.home.join(".slop-gate-slopmeister-other");
+    fs::create_dir(&other).unwrap();
+    if keep == "namesake" {
+        let refs = t.home.join(".local/state/slop/launch-refs");
+        let record = json!({"version":1,"workspace":second.join(".worktrees").join(name)});
+        let file = refs.join(format!("{}.1.1.json", "0".repeat(64)));
+        put(&file, record.to_string());
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let running = (keep == "running").then(&start);
+    let copies = runs();
+    if keep == "foreign" {
+        put(root.join("notes.txt"), "mine");
+    }
+    fs::remove_file(t.state.join("live")).unwrap();
+    let removed = t.ok(&t.home, &["workspace", "remove", path(&t.ws)]);
+    assert_eq!(removed["removed"], true, "{removed}");
+    for path in [&root, &log, &old].into_iter().chain(&copies) {
+        assert_eq!(path.exists(), !keep.is_empty(), "{}", path.display());
+    }
+    // One folder that stays does not hold back the other one.
+    assert_eq!(legacy.exists(), keep == "namesake");
+    assert!(other.is_dir());
+    if let Some(mut gate) = running {
+        fs::remove_file(&held).unwrap();
+        gate.wait().unwrap();
+    }
+}
+
+#[test]
+fn a_killed_gate_leaves_no_copy_and_removal_no_folder() {
+    shared_gate_folder("");
+}
+
+#[test]
+fn removal_keeps_the_gate_folder_of_a_namesake() {
+    shared_gate_folder("namesake");
+}
+
+#[test]
+fn removal_keeps_the_folder_of_a_running_gate() {
+    shared_gate_folder("running");
+}
+
+#[test]
+fn removal_keeps_foreign_files_in_a_gate_folder() {
+    shared_gate_folder("foreign");
 }
 
 #[test]
