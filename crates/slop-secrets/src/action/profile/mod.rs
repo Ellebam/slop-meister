@@ -294,25 +294,24 @@ pub(super) fn action_config_rel(tool: &str, action: &str) -> Result<String> {
 }
 
 pub(super) fn verified_file(ws: &Path, state: &Value, name: &str, mode: u32) -> Result<Vec<u8>> {
+    // One short text per failed command, so the leaked bytes stay few.
+    let bad = |why: &str| -> &'static str {
+        format!("CONFIG_INVALID: worker action file {name} {why}").leak()
+    };
     let path = ws.join(name);
-    let meta = path
-        .symlink_metadata()
-        .map_err(|_| "CONFIG_INVALID: worker action file is missing")?;
-    if path
-        .canonicalize()
-        .map_err(|_| "CONFIG_INVALID: worker action file is not canonical")?
-        != path
+    let meta = path.symlink_metadata().map_err(|_| bad("is missing"))?;
+    if path.canonicalize().map_err(|_| bad("is not canonical"))? != path
         || meta.nlink() != 1
         || meta.mode() & 0o7777 != mode
         || !meta.is_file()
         || meta.uid() != rustix::process::getuid().as_raw()
         || meta.len() > tier::LIMIT
     {
-        return Err("CONFIG_INVALID: worker action file has unsafe permissions or metadata");
+        return Err(bad("has unsafe permissions or metadata"));
     }
-    let bytes = fs::read(path).map_err(|_| "CONFIG_INVALID: worker action file is unreadable")?;
+    let bytes = fs::read(path).map_err(|_| bad("is unreadable"))?;
     if state["files"][name] != serde_json::json!([hash(&bytes), mode]) {
-        return Err("CONFIG_INVALID: worker action file digest mismatch");
+        return Err(bad("digest mismatch"));
     }
     Ok(bytes)
 }

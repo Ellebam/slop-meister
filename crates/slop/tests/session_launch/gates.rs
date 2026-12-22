@@ -490,6 +490,12 @@ fn delivery(high: bool) {
         t.ok(ws, &["spine", "explain"])["proof_runs"],
         json!(["run_proof"])
     );
+    // A session exists here, so its error gets no hint for the time before a launch.
+    let guard = t.config(ws).join("spine.guard");
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o644)).unwrap();
+    let broken = t.error(ws, &["spine", "explain"], "spine.guard");
+    assert!(!broken["error"].as_str().unwrap().contains("spine resolve"));
+    fs::set_permissions(&guard, fs::Permissions::from_mode(0o600)).unwrap();
     receipt(&t, &"0".repeat(64), "pass", "tester", "candidate");
     receipt(&t, &first, "pass", "gate", "tester or recheck");
     fs::set_permissions(&evidence, fs::Permissions::from_mode(0o644)).unwrap();
@@ -1043,6 +1049,11 @@ fn large_repo_preflight_without_default_repo() {
     let err = nogate["error"].as_str().unwrap();
     assert!(
         err.contains("Missing standard gate") && err.contains("[plot.custom.gate]"),
+        "{err}"
+    );
+    // An existing workspace keeps its settings until these options refresh them.
+    assert!(
+        err.contains("--redispatch --repin") && err.contains("--upgrade"),
         "{err}"
     );
     assert_ne!(err, "cannot run command");
