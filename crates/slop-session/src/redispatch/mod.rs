@@ -57,6 +57,22 @@ pub(crate) fn request<'a>(head: &'a str, session: &str) -> Option<(&'static str,
         None => Some(("bad-owner-line", "")),
     }
 }
+pub(crate) fn bad_line(reason: &str) -> &'static str {
+    if reason == "bad-request-line" {
+        "Context redispatch request:"
+    } else {
+        "Context recovery owner:"
+    }
+}
+/// Whether the notes name an open question or window that a restart must not cut off.
+pub(crate) fn blocked(head: &str) -> bool {
+    ["Board question open:", "Window open:"]
+        .iter()
+        .any(|key| head.contains(key))
+        || activity::values(head, "Restart blocked:")
+            .iter()
+            .any(|what| !what.is_empty() && !what.eq_ignore_ascii_case("none"))
+}
 pub(crate) fn worker_action(
     count: Option<u64>,
     sent: bool,
@@ -104,12 +120,7 @@ fn inspect(i: Identity, m: &ArgMatches) -> Result<Value, String> {
     {
         out["action"] = "fix-notes".into();
         out["reason"] = reason.into();
-        out["line"] = if reason == "bad-request-line" {
-            "Context redispatch request:"
-        } else {
-            "Context recovery owner:"
-        }
-        .into();
+        out["line"] = bad_line(reason).into();
     }
     Ok(out)
 }
@@ -272,8 +283,7 @@ fn decide(op: &str, m: &ArgMatches) -> Result<Value, String> {
 }
 mod bot;
 pub(crate) fn run(op: &str, m: &ArgMatches) -> crate::api::ResultData {
-    let result = decide(op, m)
-        .unwrap_or_else(|_| json!({"action":"unknown","reason":"context observation unavailable"}));
+    let result = decide(op, m).unwrap_or_else(|reason| json!({"action":"unknown","reason":reason}));
     let success = matches!(
         result["action"].as_str(),
         Some(

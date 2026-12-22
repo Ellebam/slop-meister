@@ -989,15 +989,16 @@ printf '%s\0' "$@" > "$PLOT_SESSION_STATE_DIR/args"
     };
     let flags = settings();
     let opts: Value = toml::from_str(&flags).unwrap();
-    assert_eq!(opts["hooks"].as_object().unwrap().len(), 3);
-    assert_eq!(opts["hooks"]["state"].as_object().unwrap().len(), 2);
+    assert_eq!(opts["hooks"].as_object().unwrap().len(), 4);
+    assert_eq!(opts["hooks"]["state"].as_object().unwrap().len(), 3);
     let file = t.ws.join(".codex/hooks.json");
     let hooks = read(&file);
     let store: toml::Table = toml::from_str(&text(t.root.join("codex/config.toml"))).unwrap();
-    assert_eq!(store["hooks"]["state"].as_table().unwrap().len(), 2);
+    assert_eq!(store["hooks"]["state"].as_table().unwrap().len(), 3);
     for (event, name) in [
         ("PreToolUse", "pre_tool_use"),
         ("PermissionRequest", "permission_request"),
+        ("Stop", "stop"),
     ] {
         assert_eq!(opts["hooks"][event], hooks["hooks"][event]);
         let key = format!("/<session-flags>/config.toml:{name}:0:0");
@@ -1091,7 +1092,7 @@ fn native_list(t: &World, opts: &Value) {
     let row = &result["result"]["data"][0];
     assert_eq!(row["cwd"], json!(t.ws));
     let hooks = row["hooks"].as_array().unwrap();
-    assert_eq!(hooks.len(), 2);
+    assert_eq!(hooks.len(), 3);
     for (key, state) in opts["hooks"]["state"].as_object().unwrap() {
         let hook = hooks
             .iter()

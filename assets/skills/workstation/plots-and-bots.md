@@ -31,17 +31,23 @@ Use `codex` instead of `claude` for a Codex dispatcher. From another terminal or
 
 ## Full permission
 
-Name the selected worker plots and show the current choice. This option starts off. Ask once:
+Launched sessions (workers, proof sessions, dispatchers and reviews) run commands without asking by default. Plain Claude chats and bots follow the user's own Claude settings. `agy` chats never ask. Show both current choices and ask once:
 
-> Give full permission to Claude bots and workers on these plots? **No** keeps your settings. **Yes** lets agents change files and run commands without asking, including after malicious input. Codex workers also lose their sandbox. This affects all plain Claude chats on this account. Claude loses its built-in soft refusals, even if you start it in auto mode outside our launcher. Our ask-first launches keep them. Denies, secret checks and service approvals still apply.
+> How may agents work? **Check first** lets an automatic reviewer judge risky commands of launched sessions. Some of them wait for you, not all. `agy` workers then do not start. **Launched only** keeps the default. Agents change files and run commands without asking, including after malicious input, and Codex has no sandbox. **Everywhere** gives this also to all plain Claude chats and bots on this account. Claude loses its built-in soft refusals there. Denies, secret checks and service approvals still apply.
 
-No or no answer means write nothing for this option. Never infer consent from existing settings. On an explicit yes:
+No answer means write nothing. Say what then stays set. Never infer consent from existing settings. An answer covers both files.
 
-1. Check the home install is current. Use only the user's own plots in this checkout. Reject links, unexpected file types or invalid input. Keep the checkout and backups private. Create an owner-only folder under `~/.slopmeister-backup/` for this choice. Save `~/.claude/settings.json` and each chosen `plots/<name>/plot.toml` there with their relative paths before editing. Record the checkout and changed keys. Reuse an active backup for the same checkout. Never replace an original on a repeated yes. If a backed-up value has since changed, stop and report it.
-2. In that home file set `permissions.defaultMode` to `"bypassPermissions"` and `skipDangerousModePermissionPrompt` to `true`. Remove only the `"$defaults"` entry from `autoMode.soft_deny`. In each selected plot set `unattended = true` under `[target]`. Preserve other entries and comments. Never edit a settings template. Stop on concurrent changes. On a partial write undo only your changes and report what remains.
-3. Render, check the selected plots and run the doctor. Reselect any linked account as in `docs/claude-accounts.md`. Start new chats and fresh workers. Check the mode in each, including an unselected ask-first plot. Report the backup location and any remaining prompts. Reinstall keeps this choice.
+| Answer | `~/.config/slop/config.toml` | `~/.claude/settings.json` |
+|---|---|---|
+| Check first | `mode = "ask-first"` under `[permissions]` | Reverse an earlier **Everywhere** |
+| Launched only | Remove that `mode` | Reverse an earlier **Everywhere** |
+| Everywhere | Remove that `mode` | Set `permissions.defaultMode` to `"bypassPermissions"` and `skipDangerousModePermissionPrompt` to `true`. Remove only the `"$defaults"` entry from `autoMode.soft_deny` |
 
-To reverse this choice, ask the workstation agent **Undo full permission**. Use only this checkout's active backup. For each changed scalar still equal to the value you set, restore its previous value or remove the key if previously absent. Leave later changes alone and name each skipped key. Restore a removed `"$defaults"` once in the current list, keeping all custom rules. Never restore whole files. Keep the backup, mark it complete after verification and repeat step 3. Report if any sessions still start in bypass mode.
+1. Check the home install is current. Reject links, unexpected file types or invalid input. Show every more exact `permissions.<tool>.mode` and `permissions.<tool>.<plot>.mode`, also in the overlay `config.toml`, because it wins over the general one. Ask before changing it.
+2. Create an owner-only folder under `~/.slopmeister-backup/` for this choice and save each file there before you change it. Note a file that did not exist, the checkout and the changed keys. Reuse an active backup and never replace an original. Preserve other entries and comments. Never edit a settings template. Stop on concurrent changes. Undo only your changes after a partial write and report the rest.
+3. Run the doctor. Reselect any linked account as in `docs/claude-accounts.md`. Start new chats and fresh workers, because running and redispatched ones keep their mode. Check the mode in each. Report the backup location and any remaining prompts. Reinstall keeps this choice.
+
+**Undo full permission** reverses **Everywhere**. Restore each changed value that is still the one you set, or remove the key if it was absent. Leave later changes alone and name each skipped key. Restore a removed `"$defaults"` once in the current list and keep all custom rules. Never restore whole files. Mark the backup complete after verification and repeat step 3. Say that launched sessions still run without asking unless **Check first** is chosen.
 
 ## Save a change in a bot
 

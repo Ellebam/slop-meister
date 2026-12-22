@@ -15,6 +15,7 @@ pub mod redispatch;
 pub mod remote;
 pub mod repository;
 pub mod slots;
+pub mod turn_end;
 pub mod usage;
 pub mod worker;
 pub mod workspace;
@@ -38,4 +39,5 @@ pub const COMMANDS: &[&[slop_core::Command]] = &[
     usage::COMMANDS,
     census::COMMANDS,
     node::COMMANDS,
+    turn_end::COMMANDS,
 ];

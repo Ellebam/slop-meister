@@ -33,10 +33,7 @@ fn reason(i: &Identity) -> Option<&'static str> {
         why
     } else if owner != "host:local" {
         "other-owner"
-    } else if ["Board question open:", "Window open:"]
-        .iter()
-        .any(|key| head.contains(key))
-    {
+    } else if redispatch::blocked(&head) {
         "open-question-or-window"
     } else {
         "ready"

@@ -181,9 +181,13 @@ pub(crate) fn rules(dist: &Path) -> Result<String, String> {
     String::from_utf8(super::read(&file)?).map_err(|_| "invalid workspace permissions".into())
 }
 
+fn turn_end(command: &str) -> Value {
+    json!({"hooks":[{"type":"command","command":slop_policy::hooks::turn_end(command, false),"timeout":10}]})
+}
+
 pub(crate) fn codex_hooks(command: &str) -> Value {
     let guard = slop_policy::hooks::CODEX_GUARD.replace("\"$HOME/.local/bin/slop\"", command);
-    json!({"hooks":{"PreToolUse":[{"matcher":"^(apply_patch|Bash)$","hooks":[{"type":"command","command":guard,"timeout":30}]}],"PermissionRequest":[{"hooks":[{"type":"command","command":format!("{command} hook notice"),"timeout":300}]}]}})
+    json!({"hooks":{"PreToolUse":[{"matcher":"^(apply_patch|Bash)$","hooks":[{"type":"command","command":guard,"timeout":30}]}],"PermissionRequest":[{"hooks":[{"type":"command","command":format!("{command} hook notice"),"timeout":300}]}],"Stop":[turn_end(command)]}})
 }
 
 pub fn build(
@@ -227,6 +231,10 @@ pub fn build(
             }
         }
     }
+    hooks["Stop"]
+        .as_array_mut()
+        .ok_or("missing Claude stop hooks")?
+        .push(turn_end(&command));
     let native = codex_hooks(&command);
     add(&mut files, ".codex/hooks.json", format!("{native}\n"));
     let mut perms = settings

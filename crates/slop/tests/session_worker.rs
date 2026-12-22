@@ -57,6 +57,9 @@ mod mail;
 #[path = "session_worker/board.rs"]
 mod board;
 
+#[path = "session_worker/turn_end.rs"]
+mod turn_end;
+
 #[test]
 fn meter_startup_usage_and_interval() {
     let world = World::new();
