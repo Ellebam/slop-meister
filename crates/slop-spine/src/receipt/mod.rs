@@ -169,17 +169,20 @@ fn verify_setup(s: &Session, tree: &str, copy: &Path, index: &Path) -> Result<()
         if crate::read(&copy.join(slot), true)? != crate::read(&s.repo().join(slot), true)? {
             return Err("gate setup changed the slot allocation".into());
         }
-        let mut check = ship::child(copy, "git")?;
-        check.env("GIT_INDEX_FILE", index);
-        check.args(["check-ignore", "-q", "--", slot]);
-        let out = process::run(&mut check, Duration::from_secs(90), 1024 * 1024)
-            .map_err(|e| format!("cannot run git check-ignore: {e}"))?;
         // Git refuses to exclude an ignored path, and add skips that path anyway.
-        match out.code {
-            0 => git(&["add", "-A", "--", "."])?,
-            1 => git(&["add", "-A", "--", ".", ":(exclude,top,literal).slot.env"])?,
-            code => return Err(format!("git check-ignore failed ({code})")),
-        };
+        let ignored = git(&[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--",
+            slot,
+        ])?;
+        if ignored.is_empty() {
+            git(&["add", "-A", "--", ".", ":(exclude,top,literal).slot.env"])?;
+        } else {
+            git(&["add", "-A", "--", "."])?;
+        }
     } else {
         git(&["add", "-A", "--", "."])?;
     }

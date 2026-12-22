@@ -374,7 +374,7 @@ grep -qx SLOT=2 .slot.env
 #[test]
 fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
     let w = World::new(
-        "mutation={setup=['sh','-c','. \"$HOME/setup\"'],command=['sh','-c','echo ran >> \"$HOME/ran\"'],timeout_s=10}\n[profile.default]\nstability='high'",
+        "mutation={setup=['sh','-c','. \"$HOME/setup\"'],command=['sh','-c','grep -qx SLOT=2 .slot.env && echo ran >> \"$HOME/ran\"'],timeout_s=10}\n[profile.default]\nstability='high'",
     );
     // The launcher hides the slot file in the workspace, but copies see only `.gitignore`.
     fs::write(w.repo.join(".git/info/exclude"), ".slot.env\n").unwrap();
@@ -387,6 +387,10 @@ fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
     state::save(&path, &launch).unwrap();
     let (setup, ran) = (w.home.join("setup"), w.home.join("ran"));
     let gate = ["spine", "gate"];
+    // The check sets its own index, so this monitor writes only while the check runs.
+    let monitor = r#"printf '#!/bin/sh\ntest -z "$GIT_INDEX_FILE" || echo SLOT=9 > .slot.env\nexit 1\n' > .git/monitor
+chmod +x .git/monitor
+git config core.fsmonitor "$PWD/.git/monitor""#;
     let encoding = "*.env working-tree-encoding=UTF-16\n";
     for (rules, attributes) in [
         ("*.log\n", ""),
@@ -398,9 +402,11 @@ fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
         w.git(&["add", ".gitignore", ".gitattributes"]);
         w.git(&["commit", "-m", "Set file rules"]);
         w.slop(&["candidate", "freeze"]);
-        fs::write(&setup, "echo built > setup.log").unwrap();
-        assert_eq!(w.slop(&gate)["code"], 0, "{rules}{attributes}");
-        fs::remove_file(&ran).unwrap();
+        for prepare in ["echo built > setup.log", monitor] {
+            fs::write(&setup, prepare).unwrap();
+            assert_eq!(w.slop(&gate)["code"], 0, "{rules}{attributes}{prepare}");
+            fs::remove_file(&ran).unwrap();
+        }
         for (change, why) in [
             ("echo SLOT=9 > .slot.env", "changed the slot allocation"),
             ("echo two > change", "changed the frozen tree"),
@@ -414,11 +420,11 @@ fn gate_setup_is_checked_when_the_slot_file_is_ignored() {
     }
     script(
         &w.home.join("bin/git"),
-        r#"case " $* " in *" check-ignore "*) exit 128 ;; esac
+        r#"case " $* " in *" ls-files --others "*) exit 128 ;; esac
 exec /usr/bin/git "$@""#,
     );
     fs::write(&setup, "").unwrap();
-    w.fails(&gate, "git check-ignore failed (128)");
+    w.fails(&gate, "git failed (128)");
     assert!(!ran.exists());
 }
 
