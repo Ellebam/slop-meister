@@ -427,3 +427,205 @@ fn hostile_jira_responses_and_unresolved_selectors_are_bounded() {
     .unwrap_err();
     assert_eq!(err, RESPONSE);
 }
+
+fn asc(mode: &str, page: Value) -> Result<Value> {
+    let data = json!({"action":"asc-read","app_id":"3"});
+    fetch(&data, &[mode.into()], |path| {
+        Ok(if path == "v1/apps/3" {
+            json!({"data":{"id":"3"}})
+        } else {
+            page.clone()
+        })
+    })
+}
+
+#[test]
+fn asc_items_carry_their_related_resources_or_say_so() {
+    let link = |kind: &str, id: &str| json!({"data":{"type":kind,"id":id}});
+    let reply = asc(
+        "--feedback",
+        json!({
+            "data": [
+                {"id":"f1","relationships":{"build":link("builds","b1"),"tester":link("betaTesters","t1")}},
+                {"id":"f2","relationships":{"build":link("builds","gone"),"tester":{"data":null}}},
+                {"id":"f3","relationships":null}
+            ],
+            "included": [
+                {"type":"builds","id":"b1","attributes":{"version":"42"}},
+                {"type":"betaTesters","id":"t1","attributes":{"firstName":"Test"}}
+            ],
+            "links": {"next":"https://example.invalid/next"}
+        }),
+    )
+    .unwrap();
+    assert_eq!(reply["has_more"], true);
+    let related = |n: usize| reply["data"]["data"][n]["related"].clone();
+    assert_eq!(
+        related(0),
+        json!({"build":{"id":"b1","version":"42"},"tester":{"id":"t1","firstName":"Test"}})
+    );
+    assert_eq!(related(1), json!({"build":"unavailable","tester":null}));
+    assert_eq!(
+        related(2),
+        json!({"build":"unavailable","tester":"unavailable"})
+    );
+
+    // A build has several "What to Test" texts.
+    let reply = asc(
+        "--builds",
+        json!({
+            "data": [{"id":"b1","relationships":{"betaBuildLocalizations":{"data":[{"type":"l","id":"1"},{"type":"l","id":"2"}]}}}],
+            "included": [{"type":"l","id":"1","attributes":{"whatsNew":"Try the list"}}]
+        }),
+    )
+    .unwrap();
+    assert_eq!(reply["has_more"], false);
+    assert_eq!(
+        reply["data"]["data"][0]["related"],
+        json!({
+            "preReleaseVersion":"unavailable",
+            "buildBetaDetail":"unavailable",
+            "betaBuildLocalizations":[{"id":"1","whatsNew":"Try the list"},"unavailable"]
+        })
+    );
+    for bad in [
+        json!({"data":[],"included":{}}),
+        json!({"data":[],"included":[{"id":"1"}]}),
+        json!({"data":["x"]}),
+    ] {
+        assert_eq!(asc("--releases", bad), Err(RESPONSE));
+    }
+}
+
+#[test]
+fn asc_limit_ends_at_fifty() {
+    let data = json!({"action":"asc-read","app_id":"3"});
+    for mode in ["--builds", "--feedback", "--releases"] {
+        let limit = |n: &str| path(&data, &[mode.into(), "--limit".into(), n.into()]);
+        assert_eq!(limit("50"), Ok(()));
+        assert_eq!(limit("51"), Err(INVALID));
+    }
+}
+
+#[test]
+fn asc_screenshots_are_saved_or_name_their_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    const HOST: &str = "https://tf-feedback.itunes.apple.com";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\npixels";
+    const JPEG: &[u8] = b"\xff\xd8\xffpixels";
+    let dir = tempfile::tempdir().unwrap();
+    let ok = |name: &str| format!("{HOST}/{name}?token=private");
+    let cases = [
+        (ok("late"), "NETWORK_OR_TLS_FAILED"),
+        (ok("one.png"), ""),
+        (ok("moved"), "HTTP_302"),
+        (ok("large"), "RESPONSE_TOO_LARGE"),
+        (ok("page.png"), "NOT_AN_IMAGE"),
+        (ok("two.png"), ""),
+        (
+            "https://elsewhere.example.invalid/a.png".into(),
+            "HOST_NOT_ALLOWED",
+        ),
+        (format!("{HOST}.example.invalid/a.png"), "HOST_NOT_ALLOWED"),
+        ("https://itunes.apple.com/a.png".into(), "HOST_NOT_ALLOWED"),
+        ("https://127.0.0.1/a.png".into(), "HOST_NOT_ALLOWED"),
+        (
+            "http://tf-feedback.itunes.apple.com/a.png".into(),
+            "URL_NOT_ALLOWED",
+        ),
+        (
+            "https://@tf-feedback.itunes.apple.com/a.png".into(),
+            "URL_NOT_ALLOWED",
+        ),
+        (
+            format!("{HOST}@elsewhere.example.invalid/a.png"),
+            "URL_NOT_ALLOWED",
+        ),
+        (format!("{HOST}:443/a.png"), "URL_NOT_ALLOWED"),
+        (format!("{HOST}?/a.png"), "URL_NOT_ALLOWED"),
+        (format!("{HOST}/a\"\nheader = \"x"), "URL_NOT_ALLOWED"),
+        (format!("{HOST}/a\\"), "URL_NOT_ALLOWED"),
+        (format!("{HOST}/{}", "a".repeat(4097)), "URL_NOT_ALLOWED"),
+        (String::new(), "URL_NOT_ALLOWED"),
+        (ok("one.png"), "OUTPUT_FILE_UNSAFE"),
+    ];
+    // The last image meets a file that is already there.
+    std::fs::write(dir.path().join("feedback-02-20.png"), "foreign").unwrap();
+    let shots = cases
+        .iter()
+        .map(|(url, _)| json!({"url":url,"width":1,"height":2}))
+        .collect::<Vec<_>>();
+    let mut doc =
+        json!({"data":[{"attributes":{"screenshots":null}},{"attributes":{"screenshots":shots}}]});
+    let mut asked = 0;
+    save_screenshots(&mut doc, dir.path(), |url, limit| {
+        asked += 1;
+        assert_eq!(limit, 8 * 1024 * 1024);
+        let name = url.strip_prefix(HOST).unwrap().split('?').next().unwrap();
+        match name {
+            "/one.png" => (PNG.into(), Ok(200)),
+            // The type comes from the content, not from the name.
+            "/two.png" => (JPEG.into(), Ok(200)),
+            "/page.png" => (b"<html>".into(), Ok(200)),
+            "/moved" => (vec![], Ok(302)),
+            "/large" => (vec![0; 10], Err("RESPONSE_TOO_LARGE")),
+            "/late" => (vec![], Err("NETWORK_OR_TLS_FAILED")),
+            _ => panic!("asked for {url}"),
+        }
+    })
+    .unwrap();
+    assert_eq!(asked, 7);
+    let shots = &doc["data"][1]["attributes"]["screenshots"];
+    for (i, (url, reason)) in cases.iter().enumerate() {
+        let shot = &shots[i];
+        assert_eq!(shot["saved"], reason.is_empty(), "{url}");
+        assert_eq!(
+            shot["reason"].as_str().unwrap_or_default(),
+            *reason,
+            "{url}"
+        );
+        assert!(shot.get("url").is_none() && shot["width"] == 1 && shot["height"] == 2);
+        assert_eq!(shot["host"].is_string(), *reason == "HOST_NOT_ALLOWED");
+    }
+    assert_eq!(shots[6]["host"], "elsewhere.example.invalid");
+    for (i, name, content) in [
+        (1, "feedback-02-2.png", PNG),
+        (5, "feedback-02-6.jpg", JPEG),
+    ] {
+        let path = dir.path().join(name);
+        assert_eq!(shots[i]["path"], path.to_str().unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), content);
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let foreign = std::fs::read(dir.path().join("feedback-02-20.png")).unwrap();
+    assert_eq!(foreign, b"foreign");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 3);
+}
+
+#[test]
+fn asc_read_limit_counts_refused_images() {
+    const MIB: usize = 1024 * 1024;
+    let shot = json!({"url":"https://tf-feedback.itunes.apple.com/a"});
+    let mut doc = json!({"data":[{"attributes":{"screenshots":vec![shot; 11]}}]});
+    let mut limits = vec![];
+    let dir = tempfile::tempdir().unwrap();
+    save_screenshots(&mut doc, dir.path(), |_, limit| {
+        limits.push(limit);
+        (
+            vec![0; limit.min(7 * MIB)],
+            Err(if limit == 8 * MIB {
+                "NETWORK_OR_TLS_FAILED"
+            } else {
+                "RESPONSE_TOO_LARGE"
+            }),
+        )
+    })
+    .unwrap();
+    assert_eq!(limits, [vec![8 * MIB; 9], vec![MIB]].concat());
+    let reason = |i: usize| doc["data"][0]["attributes"]["screenshots"][i]["reason"].clone();
+    assert_eq!(reason(8), "NETWORK_OR_TLS_FAILED");
+    assert_eq!(
+        (reason(9), reason(10)),
+        (json!("READ_LIMIT"), json!("READ_LIMIT"))
+    );
+}
