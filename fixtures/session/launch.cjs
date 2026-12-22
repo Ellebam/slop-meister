@@ -5,7 +5,7 @@ const {execFileSync} = require('node:child_process')
 const {TEST_WS:ws, TEST_OWNER:owner, PLOT_SESSION_STATE_DIR:base, CODEX_HOME:codex} = process.env
 const key = process.argv.slice(2,4).join(' ')
 const handle = owner ? 'term_proof' : 'term_fixture'
-const session = '00000000-0000-4000-8000-00000000000' + (owner ? 2 : 1)
+const session = '00000000-0000-4000-8000-00000000000' + (owner ? 2 : process.env.TEST_SESSION || 1)
 const live = base+'/live'
 const bot = process.env.TEST_BOT || 'sample'
 const name = path.basename(ws)
@@ -79,6 +79,8 @@ switch (key) {
       }
     }
     fs.writeFileSync(live,'')
+    // The client runs but leaves no transcript, so the start is never confirmed.
+    if (process.env.TEST_SILENT) break
     if (process.env.TEST_TOOL) execFileSync(base+'/'+name+'.command',[],{
       env:{...process.env,ORCA_TERMINAL_HANDLE:handle},timeout:15000})
     if (process.env.TEST_TOOL === 'claude') {
@@ -100,8 +102,13 @@ switch (key) {
     break
   }
   case 'worktree ps': {
+    // `a,b` answers `a` once and then `b`.
+    const turns = (process.env.TEST_TURN || 'done').split(',')
+    const asked = base+'/asked'
+    const turn = fs.existsSync(asked) ? turns.at(-1) : turns[0]
+    if (turns.length > 1) fs.writeFileSync(asked,'')
     const agents = fs.existsSync(live) ? [{orcaSessionId:session,hasLivePty:true,agentType:process.env.TEST_TOOL || 'codex',
-      state:process.env.TEST_TURN || 'done',agentWait:null,updatedAt:1}] : []
+      state:turn,agentWait:null,updatedAt:1}] : []
     result = {truncated:false,worktrees:[{path:ws,agents}]}
     break
   }

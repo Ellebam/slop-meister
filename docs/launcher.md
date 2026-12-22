@@ -50,9 +50,9 @@ slop launch <repo> <plot> <name> --redispatch --managed-by bot:<new> < kickoff.m
 slop launch <repo> <plot> <name> --confirm --managed-by bot:<new>
 ```
 
-The launcher writes nothing when another bot runs the first command, the new bot is not registered, its host is unknown to the worker's host, the turn still runs or the [owner roster](host-meter.md#transfer-plot-ownership) gives the plot a fixed manager. `--preflight` makes the same checks.
+The launcher writes nothing when another bot runs the first command, the new bot is not registered, its host is not in the `bots` group of the `hosts.json` on the worker's host, the turn still runs or the [owner roster](host-meter.md#transfer-plot-ownership) gives the plot a fixed manager. `--preflight` makes the same checks.
 
-When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. It names itself as in step 4, also when the error prints another retry command. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms.
+When a transfer stops halfway, the old manager runs the first command again. If it is refused because the new manager is already saved, the new manager runs it. It names itself as in step 4, also when the error prints another retry command. The new manager must do this itself, because the host timer does not see a worker after a failed start. The old one watches until the new one confirms, also when the new session runs but was not confirmed.
 
 A plain `--redispatch` never changes the manager and checks no caller, because the host timer uses it. The check of the calling bot trusts the chat ID in its environment.
 

@@ -226,6 +226,10 @@ pub(super) fn run(
     }
     // The saved manager hands its worker over by naming another bot in a redispatch.
     let transfer = saved_route.filter(|saved| *saved != manager && o.has("redispatch"));
+    let prior_tool = prior
+        .as_ref()
+        .and_then(|p| p["tool"].as_str())
+        .map(str::to_owned);
     let mut old_manager = None;
     if let Some(saved) = transfer {
         if remote_manager.is_none() {
@@ -235,7 +239,19 @@ pub(super) fn run(
             );
             watch::registered(manager)?;
         }
-        super::recovery::ended(&ws, prior.as_ref().and_then(|p| p["tool"].as_str()))?;
+        // This host accepts launches only from the hosts in that list.
+        if let Ok((Some(host), ..)) = crate::mail::route(manager)
+            && !slop_core::api::hosts::read(
+                &paths.config().join("hosts.json"),
+                slop_core::api::hosts::Part::Bots,
+            )
+            .is_ok_and(|known| known.iter().any(|h| h == host))
+        {
+            return Err(format!(
+                "{manager} cannot manage workers on this host. {host} is not in the bots group of its hosts.json. Nothing was changed."
+            ));
+        }
+        super::recovery::ended(&ws, prior_tool.as_deref())?;
     } else if saved_route.is_some_and(|prior| prior != manager)
         || (reuse && o.has("managed-by") && saved_route.is_none())
     {
@@ -443,6 +459,10 @@ pub(super) fn run(
         None
     };
     let remote_mode = input.is_some() && probe.is_none();
+    if transfer {
+        // Mail can start a new turn while the launcher reads the kickoff.
+        super::recovery::ended(&ws, prior_tool.as_deref())?;
+    }
     // Keep every remote-reachable task-state write below this line. A remote launch reports earlier failures as refusals.
     // Local --abandon writes above it, and the remote server refuses that flag before it calls prepare.
     *written = Some(ws.clone());
@@ -739,7 +759,12 @@ pub(super) fn run(
                 probe: probe.is_some(),
             },
         ),
-    )?;
+    )
+    .inspect_err(|_| {
+        if let Some(owner) = owner.as_ref().filter(|_| transfer) {
+            watch::keep(owner, "local", &o.name, o.tool());
+        }
+    })?;
     if probe.is_some() {
         clients::first_reply(&login, &evidence)?;
     }

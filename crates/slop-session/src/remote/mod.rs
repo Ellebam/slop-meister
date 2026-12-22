@@ -345,6 +345,7 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
     let mut manager = None;
     let mut owner = None;
     let mut named = None;
+    let mut transfer = false;
     if let Some(run) = options.get("managed-by") {
         let local = workspace::home().map_err(|e| (1, e))?.config();
         let own = hosts::own(&local.join("host")).map_err(|_| (1, "missing sender host".into()))?;
@@ -359,6 +360,7 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
         .map_err(|e| (1, e))?;
         let caller = found["run"].as_str().unwrap_or(run);
         manager = Some(format!("{own}:{caller}"));
+        transfer = caller != run;
         named = Some(if caller == run {
             run.to_owned()
         } else {
@@ -397,6 +399,12 @@ pub(crate) fn launch(mut options: crate::launch::Options) -> crate::api::ResultD
     }
     let frame = json!({"host":host,"options":sent,"input":input,"manager":manager});
     let result = exchange(&mut peer, op, frame, !options.has("preflight")).map_err(|e| {
+        if let Some(owner) = owner
+            .as_ref()
+            .filter(|_| transfer && e.starts_with(PARTIAL))
+        {
+            watch::keep(owner, &host, &options.name, options.tool());
+        }
         if e.starts_with(PARTIAL)
             && let Some((body, phase)) = crate::clients::strip_retry_marker(&e)
         {

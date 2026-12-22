@@ -246,3 +246,26 @@ pub fn enroll(owner: &Value, host: &str, workspace: &Path, session: &str) -> Res
     }
     Ok(())
 }
+
+/// A transfer that was not confirmed can leave a running worker that names its new manager.
+/// The old one watches that session until the new one confirms. Without a running agent the
+/// watch already reports the worker, so a failure here needs no second message.
+pub(crate) fn keep(owner: &Value, host: &str, name: &str, tool: &str) {
+    let _ = (|| -> Result<(), String> {
+        let root = Path::new(owner["workspace"].as_str().ok_or("missing manager path")?);
+        let roster: Value = state::load(&root.join(".slopmeister-tmp/worker-watch/roster.json"))
+            .map_err(|_| "unreadable watch roster")?;
+        let ws = roster["workers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| w["host"] == host)
+            .filter_map(|w| w["workspace"].as_str())
+            .find(|ws| Path::new(ws).file_name() == Some(name.as_ref()))
+            .ok_or("unknown worker")?;
+        let inventory = crate::worker::inventory(host)?;
+        let agent = crate::redispatch::live(&inventory, ws, tool, "", tool == "agy")?;
+        let session = agent["orcaSessionId"].as_str().ok_or("missing session")?;
+        enroll(owner, host, Path::new(ws), session)
+    })();
+}

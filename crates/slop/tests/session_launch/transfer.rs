@@ -61,6 +61,19 @@ fn watched(bot: &Path, ws: &Path) -> bool {
             .any(|w| w["workspace"] == json!(ws))
 }
 
+fn session(bot: &Path) -> Value {
+    read(bot.join(".slopmeister-tmp/worker-watch/roster.json"))["workers"][0]["session"].clone()
+}
+
+fn unconfirmed(t: &mut World, on: bool) {
+    for (name, value) in [("TEST_SESSION", "3"), ("TEST_SILENT", "1")] {
+        match on {
+            true => t.env.insert(name, value.into()),
+            false => t.env.remove(name),
+        };
+    }
+}
+
 fn refused(reply: &Value, reason: &str) {
     assert!(
         reply["ok"] == false && reply["error"].as_str().unwrap().contains(reason),
@@ -150,8 +163,27 @@ fn refused_transfer_writes_nothing() {
             &call(&t, &bots.old, "bot:other", extra),
             "turn has not ended",
         );
+        // The client can work from another folder, where the process scan does not see it.
+        t.env.insert("TEST_CWD_ELSEWHERE", "1".into());
+        refused(
+            &call(&t, &bots.old, "bot:other", extra),
+            "turn has not ended",
+        );
+        t.env.remove("TEST_CWD_ELSEWHERE");
+        // Orca lists this bot, but its host cannot send launches to this one.
+        refused(
+            &call(&t, &bots.old, "elsewhere:bot:lost", extra),
+            "cannot manage workers on this host",
+        );
         t.env.remove("TEST_TURN");
     }
+    // A mail can start a new turn while the launcher prepares the restart.
+    t.env.insert("TEST_TURN", "done,working".into());
+    refused(
+        &call(&t, &bots.old, "bot:other", &["--redispatch"]),
+        "turn has not ended",
+    );
+    t.env.remove("TEST_TURN");
     assert_eq!(files.each_ref().map(text), before);
     assert!(t.state.join("live").exists());
     let calls = text(t.state.join("calls"));
@@ -210,6 +242,22 @@ fn half_done_transfer_stays_watched_and_any_restart_keeps_the_new_manager() {
 }
 
 #[test]
+fn unconfirmed_transfer_keeps_the_running_worker_on_the_old_watch() {
+    let mut t = World::new("slopmeister-silent");
+    let bots = Bots::new(&mut t);
+    start(&t, &bots, &[]);
+    let first = session(&bots.old);
+    unconfirmed(&mut t, true);
+    let failed = call(&t, &bots.old, "bot:other", &["--redispatch"]);
+    assert_eq!(failed["ok"], false, "{failed}");
+    assert!(t.state.join("live").exists());
+    let state = t.config(&t.ws).join("state.json");
+    assert_eq!(read(state)["manager_run"], "bot:other");
+    assert_ne!(session(&bots.old), first);
+    assert_eq!(session(&bots.old), "00000000-0000-4000-8000-000000000003");
+}
+
+#[test]
 fn any_restart_after_a_half_saved_transfer_names_one_manager() {
     let mut t = World::new("slopmeister-split");
     let bots = Bots::new(&mut t);
@@ -241,6 +289,10 @@ fn any_restart_after_a_half_saved_transfer_names_one_manager() {
 fn stopped_worker_moves_to_a_bot_on_another_host() {
     let mut t = World::new("slopmeister-away");
     let bots = Bots::new(&mut t);
+    put(
+        t.home.join(".config/slop/hosts.json"),
+        r#"{"bots":{"hosts":{"control":{}}}}"#,
+    );
     start(&t, &bots, &[]);
     fs::remove_file(t.state.join("live")).unwrap();
     let moved = call(&t, &bots.old, "control:bot:away", &["--redispatch"]);
@@ -343,7 +395,7 @@ fn paired_host_transfer_is_checked_on_the_sender_and_saved_on_the_worker_host() 
         // The worker host could not send its mail to a host that it does not know.
         refused(
             &on(&t, "sample", "elsewhere:bot:lost", extra),
-            "does not match a known manager host",
+            "cannot manage workers on this host",
         );
         t.env.insert("TEST_TURN", "working".into());
         refused(&on(&t, "sample", "bot:other", extra), "turn has not ended");
@@ -351,6 +403,16 @@ fn paired_host_transfer_is_checked_on_the_sender_and_saved_on_the_worker_host() 
     }
     assert_eq!(text(&state), before);
 
+    unconfirmed(&mut t, true);
+    let moved = on(&t, "sample", "bot:other", &["--redispatch"]);
+    refused(&moved, "retry:");
+    assert_eq!(
+        session(&bot("sample")),
+        "00000000-0000-4000-8000-000000000003"
+    );
+    unconfirmed(&mut t, false);
+    // The rest starts from a worker that the old manager still has.
+    put(&state, &before);
     let moved = on(&t, "sample", "bot:other", &["--redispatch"]);
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(read(&state)["manager_run"], "control:bot:other");

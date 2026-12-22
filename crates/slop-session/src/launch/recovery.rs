@@ -155,14 +155,14 @@ fn install_agy_repin(
 
 /// A worker that already stopped can move too.
 pub(super) fn ended(ws: &Path, tool: Option<&str>) -> Result<(), String> {
-    if workspace::occupants(ws)?.is_empty() {
-        return Ok(());
-    }
     let tool = tool.ok_or("missing saved tool")?;
     let inventory = crate::worker::inventory("local")?;
     let path = ws.to_str().ok_or("invalid workspace")?;
-    let turn = crate::redispatch::live(&inventory, path, tool, "", tool == "agy")
-        .map_or_else(|e| e, |agent| crate::redispatch::wait(agent, tool));
+    let turn = match crate::redispatch::live(&inventory, path, tool, "", tool == "agy") {
+        Ok(agent) => crate::redispatch::wait(agent, tool),
+        Err(_) if workspace::occupants(ws)?.is_empty() => return Ok(()),
+        Err(e) => e,
+    };
     if turn == "redispatch" {
         return Ok(());
     }
