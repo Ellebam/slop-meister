@@ -5,7 +5,7 @@ description: "Launch, manage or recover a declared plot session with fixed confi
 
 # Plot Session
 
-`slop launch [<repo>] <plot> <name> [--directory] [--redispatch [--repin] | --reload] [--tool claude|codex|opencode|agy] [--model <model> | [--kind <kind>] [--tier default|light <reason>]] [--issue <n> | --issue-id <n> | --note <path>]` starts one declared session from the Slopmeister root. `plots/<plot>/plot.toml` (shipped default in `assets/plots/<plot>/plot.toml`) owns repository, checkout, task source and commit permission. `docs/launcher.md` owns delivery, startup, trust, Git and permissions. `docs/context-layer.md` owns onboarding. Peer information follows [communicate.md](communicate.md).
+`slop launch [<repo>] <plot> <name> [--directory] [--redispatch [--repin] [--allow-shipping] | --reload] [--tool claude|codex|opencode|agy] [--model <model> | [--kind <kind>] [--tier default|light <reason>]] [--issue <n> | --issue-id <n> | --note <path>]` starts one declared session from the Slopmeister root. `plots/<plot>/plot.toml` (shipped default in `assets/plots/<plot>/plot.toml`) owns repository, checkout, task source and commit permission. `docs/launcher.md` owns delivery, startup, trust, Git and permissions. `docs/context-layer.md` owns onboarding. Peer information follows [communicate.md](communicate.md).
 
 ## Dispatch only when told
 

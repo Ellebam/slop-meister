@@ -134,6 +134,8 @@ pub(super) const ORDERED_SHIPPING: &str = concat!(
 );
 pub(super) const DENY_SHIPPING: &str = concat!(
     "Agent shipping permission for this session is deny. There is no authority to push or ",
-    "create or update a PR through deliver, and a saved shipping denial blocks the deliver ",
-    "helper even on an operator order. Stop and hand off without pushing."
+    "create or update a PR through deliver. Stop and hand off without pushing. On the operator's ",
+    "order the manager or the operator, never this session, restarts it with ",
+    "slop launch <repo> <plot> <name> --redispatch --allow-shipping. That allows pushes in this ",
+    "session only."
 );

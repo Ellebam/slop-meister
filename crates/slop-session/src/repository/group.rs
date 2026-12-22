@@ -148,7 +148,7 @@ fn record(ws: &Path, s: &Value) -> Result<Value, String> {
 }
 
 pub(crate) fn members(ws: &Path, s: &Value) -> Result<Vec<Value>, String> {
-    verified_members(ws, s, &mut BTreeSet::new())
+    verified_members(ws, s, &mut BTreeSet::new(), false)
 }
 
 pub(crate) fn paths(ws: &Path, s: &Value) -> Result<Vec<PathBuf>, String> {
@@ -183,6 +183,7 @@ pub(crate) fn verified_members(
     ws: &Path,
     s: &Value,
     branches: &mut BTreeSet<String>,
+    ordering: bool,
 ) -> Result<Vec<Value>, String> {
     if s["directory"] == true || !s["session"].is_null() {
         return Err("expected primary worktree".into());
@@ -207,8 +208,13 @@ pub(crate) fn verified_members(
             return Err("duplicate or foreign repository".into());
         }
         let state = workspace::verify(path)?;
+        let mut found = record(path, &state)?;
+        if ordering {
+            // A stopped order can leave the old value in a companion. The repeat replaces it.
+            found["shipping"] = row["shipping"].clone();
+        }
         if state["session"] != json!(ws)
-            || record(path, &state)? != *row
+            || found != *row
             || ["plot", "commit", "shipping", "branch"]
                 .iter()
                 .any(|k| row[k] != first[k])
@@ -466,7 +472,7 @@ pub(crate) fn run(action: &str, m: &ArgMatches, render: Renderer) -> Result<Valu
                 .get("shipping")
                 .and_then(|v| v.as_str())
                 .unwrap_or("deny")
-                != s["shipping"])
+                != *workspace::plot_shipping(&s))
         || target
             .get("service_actions")
             .map(|v| json!(v))

@@ -275,6 +275,10 @@ pub(crate) fn retry_command(
         parts.push(safe_arg(binary));
     }
     if phase == RetryPhase::Redispatch {
+        // Without it the repeat of a stopped order would refuse a half-changed group.
+        if o.has("allow-shipping") {
+            parts.push("--allow-shipping".into());
+        }
         if let Some(resume) = o.get("resume") {
             parts.push("--resume".into());
             parts.push(safe_arg(resume));
@@ -923,5 +927,9 @@ mod tests {
         saved.flags.remove("tool");
         let cmd = retry_command(&saved, None, RetryPhase::Redispatch, Some("sample"), None);
         assert!(!cmd.contains("--tool"), "{cmd}");
+        assert!(!cmd.contains("--allow-shipping"), "{cmd}");
+        saved.flags.insert("allow-shipping".into(), vec![]);
+        let cmd = retry_command(&saved, None, RetryPhase::Redispatch, None, None);
+        assert!(cmd.contains(" --allow-shipping "), "{cmd}");
     }
 }

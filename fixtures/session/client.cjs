@@ -23,12 +23,14 @@ if (args[0] === 'session') {
     assert.ok(fs.readFileSync(skill+'SKILL.md','utf8').includes('slop ci rerun --run'))
     assert.ok(!fs.existsSync(skill+'scripts'))
   }
+  const ships = process.env.TEST_SHIPS === '1'
   const gates = ['git push *','slop deliver *','*/slop deliver *','slop --json deliver *','*/slop --json deliver *']
   if (TEST_TOOL === 'opencode') {
     assert.deepEqual(args.slice(0,-1),[ws,'-m','fixture/model','--prompt'])
     const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
-    for (const rule of [...gates,'fixture blocked *']) assert.equal(config.permission.bash[rule],'deny')
-    assert.equal(config.agent.build.permission.bash['?git? ?push? *'],'deny')
+    assert.equal(config.permission.bash['fixture blocked *'],'deny')
+    for (const rule of gates.slice(ships ? 1 : 0)) assert.equal(config.permission.bash[rule] === 'deny',!ships)
+    if (!ships) assert.equal(config.agent.build.permission.bash['?git? ?push? *'],'deny')
   } else {
     assert.equal(args[0],'--no-server')
     assert.equal(args[1],'--settings')
@@ -39,10 +41,13 @@ if (args[0] === 'session') {
     assert.equal(settings.toolPermission, "always-proceed")
     assert.deepEqual(settings.trustedWorkspaces,[ws])
     const denied = JSON.parse(process.env.SLOPMEISTER_AGY_DENY)
-    for (const gate of gates) assert.ok(denied.includes('command('+gate+')'))
+    for (const gate of gates) {
+      assert.equal(denied.includes('command('+gate+')'),!ships)
+      assert.equal(settings.permissions.deny.includes('command('+gate+')'),!ships)
+    }
     const store = HOME+'/.gemini/antigravity-cli'
     const db = new (require('node:sqlite').DatabaseSync)(store+'/conversation_summaries.db')
-    db.exec('create table conversation_summaries(conversation_id,workspace_uris,last_modified_time)')
+    db.exec('create table if not exists conversation_summaries(conversation_id,workspace_uris,last_modified_time)')
     db.prepare('insert into conversation_summaries values(?,?,CURRENT_TIMESTAMP)').run(id,JSON.stringify([pathToFileURL(ws).href]))
     db.close()
     const logs = store+'/brain/'+id+'/.system_generated/logs/'

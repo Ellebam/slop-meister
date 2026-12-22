@@ -59,8 +59,18 @@ fn ordered_shipping_covers_one_named_session() {
     assert_eq!(text(&state), before);
     assert!(t.state.join("live").exists());
 
-    let allowed = t.launch(&order);
+    // The session started with an older program, whose automatic restart would refuse the order.
+    fs::remove_file(t.home.join(".local/share/slop/current")).unwrap();
+    let next = release(
+        &t.home,
+        b"#!/bin/sh\n# next\nexec \"$TEST_SLOP\" \"$@\"\n",
+        true,
+    );
+    error(t.launch(&order), "--allow-shipping requires --upgrade");
+    assert_eq!(text(&state), before);
+    let allowed = t.launch(&[&order[..], &["--upgrade"]].concat());
     assert_eq!(allowed["ok"], true, "{allowed}");
+    assert_eq!(read(&state)["release"], next);
     // A plain restart keeps the permission of this session, and the option can be repeated.
     for restart in [&["--redispatch"][..], &order] {
         let again = t.launch(restart);

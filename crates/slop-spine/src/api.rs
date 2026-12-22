@@ -87,6 +87,8 @@ fn session_command(command: &[&str], args: &ArgMatches) -> crate::Result<Value> 
             let mut info = json!(s.settings);
             info["proof_runs"] = json!(s.launch.proof_runs);
             info["repins"] = json!(s.launch.repins);
+            info["shipping"] = json!(s.launch.shipping);
+            info["shipping_order"] = json!(s.launch.shipping_order);
             Ok(info)
         }
         ["spine", "timing"] => crate::timing::report(&s, args),

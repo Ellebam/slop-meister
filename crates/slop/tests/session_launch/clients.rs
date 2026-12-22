@@ -564,6 +564,16 @@ fn clients_require_the_rendered_guards() {
             0o600
         );
         t.ok(home, &["workspace", "check", "--verify-only", path(&t.ws)]);
+        // The client checks that an order for this session takes only the delivery denies away.
+        t.env.insert("TEST_SHIPS", "1".into());
+        for order in [&["--redispatch", "--allow-shipping"][..], &["--redispatch"]] {
+            let reply = t.launch(order);
+            assert_eq!(reply["ok"], true, "{tool}: {reply}");
+        }
+        t.ok(
+            &t.home,
+            &["workspace", "check", "--verify-only", path(&t.ws)],
+        );
     }
 }
 

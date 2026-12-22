@@ -27,6 +27,7 @@ pub const COMMANDS: &[Command] = &[Command {
         ("remote-binary", 1),
         ("redispatch", 0),
         ("repin", 0),
+        ("allow-shipping", 0),
         ("upgrade", 0),
         ("reload", 0),
         ("confirm", 0),
@@ -142,6 +143,9 @@ impl Options {
         }
         if self.has("repin") && !self.has("redispatch") {
             return Err("--repin requires --redispatch".into());
+        }
+        if self.has("allow-shipping") && !self.has("redispatch") {
+            return Err("--allow-shipping requires --redispatch".into());
         }
         if self.has("directory")
             && (self.repo.is_some()
@@ -336,6 +340,7 @@ pub(crate) mod input;
 pub(crate) mod live;
 mod models;
 mod recovery;
+pub(crate) use recovery::timestamp_utc;
 mod session;
 pub(crate) mod tier;
 pub(crate) use session::{execute, prepare};

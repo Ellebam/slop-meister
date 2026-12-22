@@ -24,6 +24,16 @@ slop launch <repo> <plot> <name> --redispatch --repin --tool <tool> [--model <mo
 
 Run `--preflight` first to inspect the old and new values before stopping the old worker. Invalid profiles, tools or gates refuse before anything changes. Re-pinning updates primary and companions together, appends the old and new values in saved `state.json` (shown by `slop spine explain`) and invalidates earlier receipts bound to the old digest. If the workspace pins an older release than current, add `--upgrade` with `--repin`.
 
+## Allow shipping in one session
+
+On the operator's order, the saved manager restarts one session of a plot with shipping `deny`:
+
+```
+slop launch <repo> <plot> <name> --redispatch --allow-shipping --managed-by <manager> < kickoff.md
+```
+
+It allows pushes in this session only. A session never does it for itself. See `docs/launcher-recovery.md`.
+
 ## Another branch checked out
 
 A worktree keeps its session branch checked out. A forge's required branch name goes through `--push-branch`, never through a switched worktree. `repository add`, redispatch and resume refuse a primary on another branch. Move it back with no agent running in the worktree, each command through native approval and only after the one before it succeeds:
