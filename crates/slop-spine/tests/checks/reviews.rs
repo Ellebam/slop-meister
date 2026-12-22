@@ -99,7 +99,7 @@ cat > "$HOME/input"
 path=$(sed -n 's/.* the guide at \([^ ]*\) .*/\1/p' "$HOME/input")
 cat "$path" > "$HOME/guide"
 echo "$PWD/$path" > "$HOME/path"
-ls -ld . | cut -c1-10 > "$HOME/mode"
+ls -ld . "$path" | cut -c1-10 > "$HOME/mode"
 test ! -e "$HOME/stop" || exit 1
 echo '{}'"#,
                 json!({"passed":true,"scenarios":scenarios})
@@ -118,7 +118,7 @@ echo '{}'"#,
     assert!(free < input.find("Check change").unwrap());
     assert!(!input.contains("Known limit"), "{input}");
     assert_eq!(home("guide"), guide);
-    assert_eq!(home("mode"), "drwx------\n");
+    assert_eq!(home("mode"), "drwx------\n-rw-------\n");
     assert!(!Path::new(home("path").trim()).exists());
     fs::write(w.home.join("stop"), "").unwrap();
     w.fails(DIFF, "cause=command_failed");
@@ -134,6 +134,10 @@ echo '{}'"#,
     for (line, tests) in [
         ("Live check: none: no device here", "incomplete"),
         ("Live check: none: no observable behavior", "passed"),
+        (
+            "Live check: none: no observable behavior\nLive check: run it",
+            "incomplete",
+        ),
     ] {
         fs::write(
             w.repo.join("demo-NOTES.md"),
@@ -144,6 +148,25 @@ echo '{}'"#,
         assert_eq!(home("input").contains("free_test"), tests != "passed");
     }
     assert_eq!(home("guide"), home("work/demo-NOTES.md"));
+}
+
+#[test]
+fn diff_never_writes_the_guide_through_a_link() {
+    let w = World::new("");
+    w.slop(&["candidate", "freeze"]);
+    let (other, template) = (w.home.join("other"), w.home.join("template"));
+    fs::write(&other, "keep").unwrap();
+    fs::create_dir(&template).unwrap();
+    std::os::unix::fs::symlink(&other, template.join("support-guide.md")).unwrap();
+    let config = w.home.join("gitconfig");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{text}\n[init]\ntemplateDir = {}\n", template.display()),
+    )
+    .unwrap();
+    w.fails(DIFF, "File exists");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "keep");
 }
 
 #[test]

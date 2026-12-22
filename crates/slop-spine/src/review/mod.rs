@@ -23,6 +23,8 @@ use crate::{Result, arg, candidate, digest, lock::Session, read};
 use members::Group;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const FREE_TEST: &str = "First do a free test. Until it is done, do not open the guide, the diff or the source. From the goal and the access below, use the running product as its user would and try to break it. Choose your own inputs and order of steps. Report everything that is wrong, confusing or annoying as a finding with the exact input and what you saw. Report the free test as scenario free_test, as could_not_run when you did not use the running product.";
@@ -97,11 +99,14 @@ fn plan(s: &Session) -> Result<String> {
     let text = read(&s.repo().join(format!("{}-NOTES.md", s.launch.task)), false)?;
     plan_section(&text)?.ok_or_else(|| "missing plan".into())
 }
-// Every other text, and a missing plan, leaves the change visible.
+// Only the last live check line counts. Every other text, and a missing plan, leaves the change
+// visible.
 fn observable(s: &Session) -> bool {
     !plan(s).is_ok_and(|body| {
         body.lines()
-            .any(|l| l.trim() == "Live check: none: no observable behavior")
+            .map(str::trim)
+            .rfind(|l| l.starts_with("Live check:"))
+            == Some("Live check: none: no observable behavior")
     })
 }
 fn directory_plan(s: &Session) -> Result<Option<String>> {
@@ -304,7 +309,12 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
                 // Inside the prompt the guide would show the worker's view before the free test.
                 // The checkout is private, readable in each reviewer sandbox and removed after the
                 // run, and Git status does not list its own folder.
-                std::fs::write(scratch.path().join(".git").join(GUIDE), guide)
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(scratch.path().join(".git").join(GUIDE))
+                    .and_then(|mut f| f.write_all(guide.as_bytes()))
                     .map_err(|e| e.to_string())?;
                 prompt.push_str(&format!(
                     "\nThen read the guide at .git/{GUIDE} and run its scenarios."

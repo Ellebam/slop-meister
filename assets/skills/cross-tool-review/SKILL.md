@@ -13,7 +13,7 @@ Every change needs independent testing by support. Use the pinned support role f
 
 The runner asks for a free test first in every diff check. Support uses the running product as its user would, chooses its own inputs and tries to break it before it opens the guide or the diff. It reports this as scenario `free_test`.
 
-A change that a user can see, or that changes an AI reply, waits until support has really used the running product. Do not call it ready or merge it while `free_test` is missing or `could_not_run`. Make the product reachable and run support again. When support still cannot reach it, start one proof session for the free test alone. If that fails too, mail your manager, or ask the operator when you have none, and wait. Documentation and other changes with no observable behavior never wait. Their plan says exactly `Live check: none: no observable behavior`. This is the one exception to advisory reviews. It never stops a push.
+A change that a user can see, or that changes an AI reply, waits until support has really used the running product. Do not call it ready or merge it while `free_test` is missing or `could_not_run`. Make the product reachable and run support again. When support still cannot reach it, start one proof session for the free test alone. Its result on the same candidate then counts as the free test, and you record it in your notes. If that fails too, mail your manager, or ask the operator when you have none, and wait. Documentation and other changes with no observable behavior never wait. Their plan says exactly `Live check: none: no observable behavior`. This is the one exception to advisory reviews. It never stops a push.
 
 ## Result boundary
 
