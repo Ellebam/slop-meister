@@ -1063,7 +1063,7 @@ esac
     let bad_mode = run_read(&r1_bin);
     assert!(!bad_mode.status.success());
     assert!(
-        String::from_utf8_lossy(&bad_mode.stderr).contains("unsafe permissions"),
+        String::from_utf8_lossy(&bad_mode.stderr).contains("config.json has unsafe permissions"),
         "{bad_mode:?}"
     );
 

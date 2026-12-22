@@ -115,11 +115,13 @@ fn reset_and_rollback_preserve_user_data() {
 fn unsafe_bot_parent_stops_before_writing() {
     let (_temp, home, dist) = workspace();
     symlink(&dist, home.join(".orca/bots/Dispatcher/skills")).unwrap();
+    let error = install(&home, &dist, false, None, None)
+        .unwrap_err()
+        .to_string();
     assert!(
-        install(&home, &dist, false, None, None)
-            .unwrap_err()
-            .to_string()
-            .contains("unsafe parent")
+        error.contains("unsafe parent directory")
+            && error.ends_with(".orca/bots/Dispatcher/skills"),
+        "{error}"
     );
     assert!(!home.join(".claude/CLAUDE.md").exists());
 }

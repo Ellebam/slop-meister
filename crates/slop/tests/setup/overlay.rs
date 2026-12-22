@@ -621,6 +621,40 @@ fn update_refreshes_manifestless_bot_skills_and_preserves_own_files() {
     assert_eq!(text(bot.join("NOTES.md")), "solo notes");
     assert_eq!(text(bot.join("skills/own/SKILL.md")), "solo own skill");
 
+    // One unsafe bot folder is named, the others are refreshed.
+    let bad = t.home.join(".orca/bots/Bad");
+    put(bad.join("bot.json"), "{}");
+    put(bad.join("skills/own/SKILL.md"), "bad own skill");
+    t.cwd = t.root.join("old-stage");
+    t.ok(&["install"]);
+    t.cwd = t.home.clone();
+    let (real, moved) = (bad.join("skills"), bad.join("moved"));
+    fs::rename(&real, &moved).unwrap();
+    symlink(&moved, &real).unwrap();
+    fs::remove_file(paths.data().join("current")).unwrap();
+    fs::remove_file(paths.data().join("previous")).unwrap();
+    symlink(&old_rel, paths.data().join("current")).unwrap();
+    symlink(&new_rel, paths.data().join("previous")).unwrap();
+    let partial = t.ok(&["update", "--rollback"]);
+    assert!(
+        partial.contains("restored previous release")
+            && partial.contains(".orca/bots/Bad (unsafe parent directory")
+            && !partial.contains(".orca/bots/Solo"),
+        "{partial}"
+    );
+    assert_eq!(text(bot.join("skills/board/SKILL.md")), expected);
+    assert_eq!(text(moved.join("board/SKILL.md")), "OLD MANIFESTLESS BOARD");
+
+    // After the repair, the printed command works from any folder.
+    fs::remove_file(&real).unwrap();
+    fs::rename(&moved, &real).unwrap();
+    let (_, repair) = partial.trim().split_once("run: ").unwrap();
+    let mut shell = t.cmd("/bin/sh");
+    shell.current_dir("/").args(["-c", repair]);
+    t.run(shell, "", "");
+    assert_eq!(text(real.join("board/SKILL.md")), expected);
+    assert_eq!(text(real.join("own/SKILL.md")), "bad own skill");
+
     // Outside a checkout and without bots.toml, plain install --diff still refuses.
     let empty = Setup::new();
     empty.check(&["install", "--diff"], "no matching rendered files");

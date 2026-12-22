@@ -346,7 +346,7 @@ fn approve_unsigned(checkout: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn shell_arg(path: &Path) -> String {
+pub(crate) fn shell_arg(path: &Path) -> String {
     let text = path.to_string_lossy();
     if text
         .bytes()
@@ -395,7 +395,7 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             "release selected but bot refresh failed: {e}. Review slop install --diff"
         ))
     })?;
-    let mut failed = vec![];
+    let mut failed = refresh.refused;
     if !refresh.sync.is_empty() {
         let active =
             release(root, "current")?.ok_or_else(|| io::Error::other("missing active release"))?;
@@ -435,7 +435,8 @@ fn finish_update(root: &Path, home: &Path, message: String) -> io::Result<String
             .collect::<Vec<_>>()
             .join(" ");
         notes.push(format!(
-            "bot skills not refreshed for {folders}; run: slop install -- {args}"
+            "bot skills not refreshed for {folders}; run: (cd {} && ./slop install -- {args})",
+            shell_arg(&root.join("current"))
         ));
     }
     if !refresh.stale_roster.is_empty() {

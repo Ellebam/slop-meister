@@ -96,6 +96,7 @@ fn status(
 pub(super) fn rows(home: &Path, source: &crate::install::Distribution) -> io::Result<Vec<String>> {
     let manifest = &source.manifest;
     let roster = crate::install::bots::Roster::new(home, manifest.as_ref(), true)?;
+    skills::complete(&roster.refused)?;
     if roster.homes.is_empty() && roster.pending.is_empty() {
         return Ok(vec!["bots: ok, no bots configured".into()]);
     }

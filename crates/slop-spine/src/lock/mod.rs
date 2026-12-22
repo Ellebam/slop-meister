@@ -72,6 +72,15 @@ pub fn replace(dir: &Path, settings: &Resolved) -> Result<String> {
     tmp.persist(&target).map_err(|e| e.to_string())?;
     Ok(digest(bytes))
 }
+fn guard(path: &Path) -> Result<Lock> {
+    Lock::acquire(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::WouldBlock => {
+            "a review, gate or delivery of this session is still running, repeat this command when it has ended".into()
+        }
+        _ => format!("cannot lock {}: {e}", path.display()),
+    })
+}
+
 impl Session {
     pub(crate) fn local(repo: &Path) -> Result<Self> {
         let repo = repo.canonicalize().map_err(|e| e.to_string())?;
@@ -104,7 +113,7 @@ impl Session {
         {
             return Err("unsafe session directory".into());
         }
-        let guard = Lock::acquire(&dir.join(guard_name)).map_err(|_| "session busy or unsafe")?;
+        let guard = guard(&dir.join(guard_name))?;
         let launch: Launch =
             state::load(&dir.join("state.json")).map_err(|_| "invalid session state")?;
         if !is_dir && (launch.ship_target.is_none() || launch.baseline.is_none()) {
@@ -161,4 +170,23 @@ impl Session {
             self.launch.spine_digest
         ))
     }
+}
+
+#[test]
+fn a_running_command_is_not_reported_as_a_file_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spine.guard");
+    let held = guard(&path).unwrap();
+    let busy = guard(&path).err().unwrap();
+    assert!(
+        busy.contains("review, gate or delivery") && busy.contains("still running"),
+        "{busy}"
+    );
+    drop(held);
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let unsafe_file = guard(&path).err().unwrap();
+    assert!(
+        unsafe_file.contains("spine.guard") && !unsafe_file.contains("running"),
+        "{unsafe_file}"
+    );
 }
