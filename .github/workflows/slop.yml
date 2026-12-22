@@ -259,7 +259,7 @@ jobs:
         run: *setup
 
   # Normal builds run the workspace suite on Linux and macOS. Hotfixes finish Linux in followup.
-  # When GitHub drops the mac job, the commit status mac-local of a local run replaces it, never for tags.
+  # When GitHub drops the mac job (cancelled or abandoned), the commit status mac-local of a local run replaces it, never for tags.
   tests:
     needs: [build, followup, mac]
     if: always()
@@ -283,7 +283,7 @@ jobs:
           else
             test "$HOTFIX" = skipped
           fi
-          if [[ "$MAC_REQUIRED" == true && "$MAC_LOCAL" == true && "$MAC" == cancelled ]]; then
+          if [[ "$MAC_REQUIRED" == true && "$MAC_LOCAL" == true && "$MAC" =~ ^(cancelled|abandoned)$ ]]; then
             state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \
               --jq '.statuses[] | select(.context == "mac-local") | .state')
             test "$state" = success
