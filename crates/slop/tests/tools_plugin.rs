@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 #[test]
@@ -21,7 +20,7 @@ enabled = false
 "#,
     )
     .unwrap();
-    fs::write(
+    slop_testkit::api::write_program(
         &bin,
         r#"#!/usr/bin/env node
 const lines = require('node:readline').createInterface({input: process.stdin})
@@ -45,9 +44,8 @@ lines.on('line', line => {
   console.log(JSON.stringify({id,result}))
 })
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let written = home.join("written");
     for action in ["check", "sync"] {
         let out = Command::new(env!("CARGO_BIN_EXE_slop"))

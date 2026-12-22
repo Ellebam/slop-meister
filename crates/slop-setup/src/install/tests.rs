@@ -312,19 +312,18 @@ fn empty_home_matches_shipped_jobs_and_settings() {
         assert_ne!(hook.metadata().unwrap().mode() & 0o100, 0);
     }
     let stub = home.join(".local/bin/slop");
-    atomic(
+    fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    slop_testkit::api::write_program(
         &stub,
-        br#"#!/bin/sh
+        r#"#!/bin/sh
 echo "$*" >>"$HOME/called"
 if [ "$1" = redispatch ]; then
   echo '{"action":"protected"}'
   exit 1
 fi
 "#,
-        None,
-    )
-    .unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let job = home.join(".orca/bots/lead");
     atomic(
         &job.join(".slopmeister-tmp/worker-watch/roster.json"),

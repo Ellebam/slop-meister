@@ -1,4 +1,6 @@
 use super::*;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
 #[test]
 fn adoption_only_writes_reviewed_config() {
     let t = Setup::new();
@@ -35,15 +37,10 @@ fn adoption_only_writes_reviewed_config() {
     fs::rename(old.join("missing"), &hosts).unwrap();
     let before = snapshot(home);
     let interactive = |answer: &str| {
-        let mac = cfg!(target_os = "macos");
-        let mut cmd = t.cmd(if mac { "/bin/sh" } else { "/usr/bin/script" });
-        if mac {
-            // BSD script drops queued input when its stdin closes and returns the child status.
-            // Hold stdin open and ignore the status, as util-linux script without -e does.
-            cmd.env("SLOP", &t.slop).args([
-                "-c",
-                r#"(cat; sleep 1) | script -q /dev/null "$SLOP" onboard --adopt-existing || :"#,
-            ]);
+        let mut cmd = t.cmd("script");
+        if cfg!(target_os = "macos") {
+            cmd.args(["-q", "/dev/null"]).arg(&t.slop);
+            cmd.args(["onboard", "--adopt-existing"]);
         } else {
             cmd.env("SLOP", &t.slop).args([
                 "-qc",
@@ -51,7 +48,46 @@ fn adoption_only_writes_reviewed_config() {
                 "/dev/null",
             ]);
         }
-        let output = t.run(cmd, answer, "");
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Answer the visible prompt. BSD script drops queued input when its stdin closes, so keep it open.
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (send, chunks) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut chunk = [0; 4096];
+            while let Ok(n @ 1..) = stdout.read(&mut chunk) {
+                send.send(chunk[..n].to_vec()).unwrap();
+            }
+        });
+        let (mut output, mut answered) = (vec![], false);
+        loop {
+            match chunks.recv_timeout(Duration::from_secs(60)) {
+                Ok(chunk) => output.extend(chunk),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!(
+                        "no known prompt and no end: {}",
+                        String::from_utf8_lossy(&output)
+                    );
+                }
+            }
+            if !answered && output.windows(5).any(|w| w == b"[y/N]") {
+                stdin.write_all(answer.as_bytes()).unwrap();
+                answered = true;
+            }
+        }
+        let output = String::from_utf8(output).unwrap();
+        let out = child.wait_with_output().unwrap();
+        // BSD script returns the status of the command, which declines here.
+        assert!(cfg!(target_os = "macos") || out.status.success(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("SYNTHETIC_99"));
         assert!(
             output.contains("sample") && output.contains(vault.to_str().unwrap()),
             "{output}"

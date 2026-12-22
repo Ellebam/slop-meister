@@ -3,8 +3,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 fn executable(file: &Path) {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, "#!/bin/sh\necho \"$1\"\n").unwrap();
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    slop_testkit::api::write_program(file, "#!/bin/sh\necho \"$1\"\n", 0o700);
 }
 
 #[test]

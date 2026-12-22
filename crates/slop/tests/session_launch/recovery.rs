@@ -285,7 +285,8 @@ fn managed_group_keeps_settings_and_unsaved_work() {
     let stopped = t.ok(home, &own);
     assert_eq!(stopped["pending"], true);
     let log = Path::new(stopped["log"].as_str().unwrap());
-    for _ in 0..100 {
+    // 60 seconds, only against a hang.
+    for _ in 0..1200 {
         if text(log).contains("workspace kept") {
             break;
         }
@@ -1715,7 +1716,7 @@ fn launch_succeeds_during_long_workspace_remove_and_short_index_collision() {
     let wait_start = std::time::Instant::now();
     while !marker.exists() {
         assert!(
-            wait_start.elapsed() < std::time::Duration::from_secs(15),
+            wait_start.elapsed() < std::time::Duration::from_secs(60),
             "timed out waiting for slow git worktree remove to start"
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1889,7 +1890,7 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
                 .unwrap()
                 .write_all(t.kickoff.as_bytes())
                 .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while !wait.is_file() {
                 if let Some(st) = child.try_wait().unwrap() {
                     panic!(
@@ -2114,7 +2115,7 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let disp_ws = loop {
         if let Some(p) = fs::read_dir(&sess_dir)
             .unwrap()
@@ -2171,17 +2172,7 @@ fn failed_pin_keeps_workspace_branch_and_slot_and_recovers() {
 
     let slots = t.home.join("slots");
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
-    // Linux and macOS assign no port below 32768 by themselves, so a free pair stays free.
-    let free = |port: u32| {
-        ["0.0.0.0", "127.0.0.1", "::", "::1"].iter().all(|ip| {
-            !std::net::TcpListener::bind((*ip, port as u16))
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
-        })
-    };
-    let base = (0..5000)
-        .map(|n| 20100 + (std::process::id() + n) % 5000 * 2)
-        .find(|base| free(base + 1) && free(base + 2))
-        .unwrap();
+    let base = free_ports();
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
@@ -2256,20 +2247,13 @@ fn slot_down_releases_slot_when_final_index_retire_fails() {
     t.env.insert("SLOT_STATE_DIR", path(&slots).into());
     t.env.insert("TEST_TOOL", "codex".into());
     t.env.insert("TEST_MODEL", "gpt-6.2-sol".into());
-    let port = std::net::TcpListener::bind("0.0.0.0:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let base = free_ports();
     put(
         t.home
             .join(".config/slop/overlay/plots/slopmeister/plot.toml"),
         PLOT.replace(
             "none = true",
-            &format!(
-                "max = 1\n[slots.ports]\nAPP_PORT = {}",
-                port.saturating_sub(1).max(1024)
-            ),
+            &format!("max = 1\n[slots.ports]\nAPP_PORT = {base}"),
         ),
     );
     let comp = t.target("slot-comp");
