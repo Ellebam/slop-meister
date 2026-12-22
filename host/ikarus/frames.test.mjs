@@ -5,9 +5,9 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {PALETTE, NAMED, makeHues, ringsOf, drawFrame} from './frames.mjs';
-import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
+import {SNAPSHOT_VERSION} from './snapshot.mjs';
 import {LiveState} from './live-state.mjs';
-import {viewer} from '../../fixtures/ikarus/viewer.mjs';
+import {publish, viewer} from '../../fixtures/ikarus/viewer.mjs';
 
 // Our settings give each of our bots its calendar colour, as the server passes them to the page.
 Object.assign(NAMED, {oak: 0, kelp: 1, birch: 2, hazel: 3, arlo: 4, bobbin: 5, emery: 6, beech: 7});
@@ -80,12 +80,12 @@ const record = (extra = {}) => { const out = {stops: [], arcs: [], calls: [], gr
 const parse = colour => { const [, h, s, l, a] = /^hsla\((\d+) (\d+)% (\d+)% \/ ([\d.e-]+)\)$/.exec(colour); return {hue: +h, saturation: +s, lightness: +l, alpha: +a}; };
 const strength = extra => parse(record(extra).stops[0][1]).alpha;
 
-test('a frame is light: a pale core in the colour of the bot that fades to nothing at three image radii, with no bolt and no outline', () => {
+test('a frame is light: a pale core in the colour of the bot that fades to nothing at 2.15 image radii, with no bolt and no outline', () => {
   const frame = record({colour: PALETTE[3]}), stops = frame.stops.map(([offset, colour]) => ({offset, ...parse(colour)}));
   assert.ok(stops.every(stop => stop.hue === 153), 'a stop leaves the colour of the bot');
   assert.ok(stops[0].lightness >= 80, 'the core is not pale');
   assert.ok(stops.every((stop, i) => !i || stop.alpha < stops[i - 1].alpha) && stops.at(-1).alpha === 0, `alphas ${stops.map(s => s.alpha)} do not fade to nothing`);
-  assert.deepEqual(frame.gradient.slice(0, 5), [100, 100, 20 * .4, 100, 100]); assert.equal(frame.gradient[5], 60);
+  assert.deepEqual(frame.gradient.slice(0, 5), [100, 100, 20 * .4, 100, 100]); assert.equal(frame.gradient[5], 43);
   assert.equal(frame.calls.filter(name => name === 'moveTo' || name === 'lineTo').length, 0);
   assert.equal(frame.calls.filter(name => name === 'fill').length, 1);
   assert.ok(frame.calls.length <= 14, `${frame.calls.length} calls`);
@@ -99,6 +99,7 @@ test('the glow breathes slowly with a phase of its own, and a bot at work glows 
   const idle = series({work: 0}), busy = series({work: 1}), mean = list => list.reduce((a, b) => a + b) / list.length;
   assert.ok(Math.max(...idle) / Math.min(...idle) >= 1.25, 'an idle glow does not breathe');
   assert.ok(Math.max(...idle) / Math.min(...idle) <= 2, 'an idle glow flashes');
+  assert.ok(Math.max(...busy) < .85, 'the working glow flares too brightly');
   assert.ok(mean(busy) > 1.5 * mean(idle), `work ${mean(busy)} against rest ${mean(idle)}`);
   for (const list of [idle, busy]) for (let i = 1; i < list.length; i++) assert.ok(Math.abs(list[i] - list[i - 1]) <= .02, `the glow jumps by ${Math.abs(list[i] - list[i - 1])} in 50 ms`);
   assert.ok(new Set(['Arlo', 'Bobbin', 'Emery', 'Beech', 'Plain', 'Odd', 'Extra'].map(name => strength({id: 'mac:bot:' + name, t: 0}).toFixed(3))).size >= 5, 'the bots breathe in step');
@@ -110,8 +111,8 @@ test('the glow breathes slowly with a phase of its own, and a bot at work glows 
 
 test('the rings are thin and pale and sit outside the image, one per role step', () => {
   for (const rings of [0, 1, 2]) { const frame = record({rings}), circles = frame.arcs.slice(1);
-    assert.equal(frame.arcs[0].radius, 60, 'the first circle is the glow'); assert.equal(circles.length, rings); assert.equal(frame.calls.filter(name => name === 'stroke').length, rings);
-    for (const ring of circles) { assert.ok(ring.full && ring.width <= 1 && ring.radius >= 20 * 1.2 && ring.radius < 60, `a ring of ${ring.radius} px, width ${ring.width}`); const colour = parse(frame.stroke); assert.ok(colour.lightness >= 85 && colour.alpha <= .25 && colour.saturation <= 40, `a ring colour of ${frame.stroke}`); }
+    assert.equal(frame.arcs[0].radius, frame.gradient[5], 'the first circle is the glow'); assert.equal(circles.length, rings); assert.equal(frame.calls.filter(name => name === 'stroke').length, rings);
+    for (const ring of circles) { assert.ok(ring.full && ring.width <= 1 && ring.radius >= 20 * 1.2 && ring.radius < frame.gradient[5], `a ring of ${ring.radius} px, width ${ring.width}`); const colour = parse(frame.stroke); assert.ok(colour.lightness >= 85 && colour.alpha <= .25 && colour.saturation <= 40, `a ring colour of ${frame.stroke}`); }
     if (rings === 2) assert.ok(circles[1].radius - circles[0].radius >= 20 * .15, 'two rings merge'); }
 });
 
@@ -132,8 +133,8 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
   const server = await viewer(directory, live, config);
   let browser;
   try {
-    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'frames', sequence: 0, aliases: {}, contexts: [], events: [],
-      sessions: [bot('Odd', {role: 'worker', icon: small}), bot('Bobbin', {icon: small}), bot('Emery', {icon: small, manager: 'Bobbin', managerHost: 'mac', activeAt: Math.floor(now / 1000)}), bot('Plain', {manager: 'Emery', managerHost: 'mac'}),
+    await publish(directory, {version: SNAPSHOT_VERSION, epoch: 'frames', sequence: 0, aliases: {}, contexts: [], events: [],
+      sessions: [bot('Odd', {role: 'worker', icon: small}), bot('Bobbin', {icon: small}), bot('Emery', {icon: small, manager: 'Bobbin', managerHost: 'mac', state: 'working'}), bot('Plain', {tool: 'unknown', manager: 'Emery', managerHost: 'mac'}),
         {id: 'mac:term-1', host: 'mac', name: 'Worker', tool: 'Claude Code', status: 'connected', plot: 'fixture'}],
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
     await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
@@ -148,7 +149,7 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       await page.addInitScript(() => { const proto = CanvasRenderingContext2D.prototype, fresh = () => ({glows: [], stray: 0, lines: 0, cleared: 0}), glowLayer = canvas => canvas.nextElementSibling?.id === 'ov'; window.__cur = fresh(); window.__last = null; window.__frameSeq = 0; window.__curNow = 0; window.__lastNow = 0;
         const wrap = (name, note) => { const original = proto[name]; proto[name] = function () { note.call(this, arguments); return original.apply(this, arguments); }; };
         wrap('clearRect', function () { if (this.canvas.id === 'ov') { window.__last = window.__cur; window.__lastNow = window.__curNow; window.__cur = fresh(); window.__curNow = window.__ikarus?.now ?? 0; window.__frameSeq++; } else window.__cur.cleared++; });
-        wrap('lineTo', () => { window.__cur.lines++; });
+        wrap('lineTo', function () { if (glowLayer(this.canvas)) window.__cur.lines++; });
         wrap('arc', function (a) { if (glowLayer(this.canvas) && a[4] - a[3] === 2 * Math.PI) window.__cur.glows.at(-1).circles.push({x: a[0], y: a[1], r: a[2]}); });
         const gradient = proto.createRadialGradient; proto.createRadialGradient = function () { const made = gradient.apply(this, arguments); if (!glowLayer(this.canvas)) { if (this.canvas.isConnected) window.__cur.stray++; return made; }
           const entry = {x: arguments[0], y: arguments[1], first: null, circles: []}, add = made.addColorStop.bind(made);
@@ -159,7 +160,11 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       await page.waitForFunction(() => window.__ikarus?.W.agents.filter(a => a.bot).length === 3 && window.__last?.glows.length === 3);
       // Software rendering is slow. Clear the 3D layer after boot; the glow and label layers keep drawing normally.
       await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
-      await page.waitForFunction(() => window.__ikarus.W.agents.find(a => a.name === 'Emery').cloud.w[2] > .95);
+      // Before the portraits load, every cloud still has its own projected radius.
+      await page.waitForFunction(() => {
+        const {agents} = window.__ikarus.W;
+        return agents.filter(a => a.bot && a.drawn).length === 2 && agents.find(a => a.name === 'Emery').cloud.w[2] > .95;
+      });
       const layer = await page.evaluate(() => { const fx = document.querySelector('#ov').previousElementSibling, ov = document.querySelector('#ov'); return {blend: getComputedStyle(fx).mixBlendMode, events: getComputedStyle(fx).pointerEvents, same: fx.width === ov.width && fx.height === ov.height, tag: fx.tagName}; });
       assert.deepEqual(layer, {blend: 'screen', events: 'none', same: true, tag: 'CANVAS'});
       const capture = async (minAdvance = 0) => {
@@ -168,13 +173,13 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
         return page.evaluate(() => ({...window.__last, shown: window.__ikarus.W.agents.filter(a => a.bot && a.vis > .5 && window.__ikarus.cam.project(a.x, a.y, a.z)).length}));
       };
       // Under reduced motion the clouds stop after frame 90, so a bot that starts or stops work later must still change its glow.
-      // Plain has no image, so icon fitting never moves its frame. The reduced run puts Plain on Bobbin's place for good, and checks that their glows meet.
+      // Plain has neither a portrait nor a known tool, so icon fitting never moves its frame. The reduced run puts Plain on Bobbin's place for good, and checks that their glows meet.
       let frozenCloud = null;
       if (reduced) {
         const beforeSwap = await page.evaluate(() => { window.__ikarus.frames = 90; return window.__frameSeq; });
         await page.waitForFunction(seq => window.__frameSeq > seq, beforeSwap);
         frozenCloud = await page.evaluate(() => { const A = window.__ikarus.W.agents, bobbin = A.find(a => a.name === 'Bobbin'), plain = A.find(a => a.name === 'Plain'), emery = A.find(a => a.name === 'Emery');
-          const snap = {emery: emery.cloud.w[2], plain: plain.cloud.w[2]}; emery.activeAt = 1; plain.activeAt = Date.now() / 1000 + 3600;
+          const snap = {emery: emery.cloud.w[2], plain: plain.cloud.w[2]}; emery.live = ''; plain.live = 'working';
           for (const axis of ['x', 'y', 'z']) Object.defineProperty(plain, axis, {get: () => bobbin[axis], set() {}, configurable: true});
           return snap; });
         await page.waitForFunction(() => { const A = window.__ikarus.W.agents; return A.find(a => a.name === 'Plain').state === 'work' && A.find(a => a.name === 'Emery').state === 'idle'; });
@@ -185,7 +190,7 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       // A glow belongs to the bot of its colour and lies at that bot's place, and so do its rings, so two bots on one place keep their own glows and rings.
       const places = await page.evaluate(hues => { window.__frozen = true; const E = window.__ikarus; return Object.fromEntries(E.W.agents.filter(a => a.bot).map(a => { const p = a.drawn || E.cam.project(a.x, a.y, a.z),
         glow = window.__cur.glows.find(g => g.first?.startsWith(`hsla(${hues[a.name]} `) && Math.hypot(g.x - p.x, g.y - p.y) < 4);
-        return [a.name, {first: glow?.first, x: glow?.x, y: glow?.y, rings: glow ? glow.circles.filter(c => Math.hypot(c.x - p.x, c.y - p.y) < 4).length - 1 : -1, size: glow?.circles[0].r / 3}]; })); }, hues);
+        return [a.name, {first: glow?.first, x: glow?.x, y: glow?.y, rings: glow ? glow.circles.filter(c => Math.hypot(c.x - p.x, c.y - p.y) < 4).length - 1 : -1, size: glow?.circles[0].r}]; })); }, hues);
       if (reduced) assert.ok(Math.hypot(places.Bobbin.x - places.Plain.x, places.Bobbin.y - places.Plain.y) < 4, `Plain is not drawn on Bobbin: ${JSON.stringify(places)}`);
       // each bot has a glow, also the one without an image, and the glows have one size; two rings for the dispatcher, one for Emery who leads a crew, none for a bot without a crew
       assert.deepEqual(Object.fromEntries(Object.entries(places).map(([name, p]) => [name, [Boolean(p.first), p.rings]])), {Bobbin: [true, 2], Emery: [true, 1], Plain: [true, 0]});
@@ -207,14 +212,16 @@ test('in Chromium every bot gets a glow on an additive layer under the labels, a
       else assert.ok(botNames.some(name => firstByBot[name].first !== secondByBot[name].first), 'the glows do not breathe');
       assert.deepEqual(errors, []); await page.close();
     }
-    // A glow reaches three image radii and ends at nothing, measured on a real canvas.
+    // A glow reaches 2.15 image radii and ends at nothing, measured on a real canvas.
     const probe = await browser.newPage(); await probe.goto(config.origin + '/');
-    const edge = await probe.evaluate(async () => { const {drawFrame} = await import('/frames.mjs'), scale = 8, r = 11, reach = 3 * r, c = reach + 3, size = 2 * c * scale, canvas = document.createElement('canvas'), g = canvas.getContext('2d', {willReadFrequently: true}); let beyond = 0, rim = 0;
+    const edge = await probe.evaluate(async () => { const {drawFrame} = await import('/frames.mjs'), scale = 8, r = 11, reach = 2.15 * r, c = Math.ceil(reach) + 3, size = 2 * c * scale, canvas = document.createElement('canvas'), g = canvas.getContext('2d', {willReadFrequently: true}); let beyond = 0, rim = 0, inside = 0;
       canvas.width = canvas.height = size;
       for (let i = 0; i < 24; i++) { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, size, size); g.setTransform(scale, 0, 0, scale, 0, 0); drawFrame(g, {x: c, y: c, r, id: 'probe' + i, colour: {hue: (i * 37) % 360, sat: i % 3 ? 1 : .18}, t: i / 3, work: i % 2, rings: 2, alpha: 1});
         const px = g.getImageData(0, 0, size, size).data; for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const d = Math.hypot((x + .5) / scale - c, (y + .5) / scale - c), alpha = px[(y * size + x) * 4 + 3];
+          if (d > 1.7 * r && d < 1.8 * r) inside = Math.max(inside, alpha);
           if (d > reach + .5 && alpha > 0) beyond = Math.max(beyond, d); if (d > reach - 1 && d <= reach + .5) rim = Math.max(rim, alpha); } }
-      return {beyond, rim}; });
+      return {beyond, rim, inside}; });
+    assert.ok(edge.inside > 0 && edge.inside < 32, `expected a soft glow outside the rings, got alpha ${edge.inside}`);
     assert.equal(edge.beyond, 0, `a glow reaches ${edge.beyond} px`); assert.ok(edge.rim <= 8, `the glow still has an alpha of ${edge.rim} at its edge`);
     // The rim of an image fades out. At the smallest image of 22 px across, the opaque part must stay as wide as the hard circle of 16 px that the fade replaced, and the rim must reach nothing.
     const soft = await probe.evaluate(async () => { const {feather} = await import('/icons.mjs'), solid = document.createElement('canvas'); solid.width = solid.height = 96; const s = solid.getContext('2d'); s.fillStyle = '#fff'; s.fillRect(0, 0, 96, 96);

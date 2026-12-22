@@ -10,6 +10,10 @@ const MAX: u64 = 9_007_199_254_740_991;
 const TIME: u64 = 100_000_000_000;
 pub(crate) const STAGES: &str = "resume frame answer plan-review implement proof test-guide tester ship diff-review fix-pass accept finalize";
 
+/// How far a stage is. No stage is less than any.
+pub(crate) fn rank(stage: &Value) -> Option<usize> {
+    STAGES.split_whitespace().position(|k| stage == k)
+}
 pub(crate) fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
@@ -120,7 +124,8 @@ fn session(s: &Value, node: &str, previous: &Value) -> Result<Value> {
     let mh = text(&s["managerHost"]);
     let mut out = json!({"id":key,"host":node,"manager":if name(manager){manager}else{""},
         "managerHost":if host(mh){mh}else{""},"turn":word(&s["turn"],"open|quiet|ended|asks|approval"),
-        "stage":STAGES.split_whitespace().find(|k|s["stage"]==*k).unwrap_or_default(),
+        "state":word(&s["state"],"working|waiting|done"),
+        "stage":rank(&s["stage"]).map(|_|text(&s["stage"])).unwrap_or_default(),
         "rounds":whole(&s["rounds"],1000),"todoDone":null,"todoTotal":null});
     for k in [
         "name", "tool", "role", "status", "plot", "mode", "model", "metadata",
@@ -130,16 +135,8 @@ fn session(s: &Value, node: &str, previous: &Value) -> Result<Value> {
     for k in ["workspaceId", "projectId", "plotId"] {
         out[k] = json!(id(text(&s[k])))
     }
-    for k in [
-        "stepStartedAt",
-        "expectedFinishAt",
-        "startedAt",
-        "stepUsualSeconds",
-    ] {
+    for k in ["stepStartedAt", "startedAt"] {
         out[k] = json!(whole(&s[k], TIME))
-    }
-    for k in ["estimateSessions", "stepUsualSessions"] {
-        out[k] = json!(whole(&s[k], 10000))
     }
     if let Some(total @ 1..) = whole(&s["todoTotal"], 200)
         && let Some(done) = whole(&s["todoDone"], total)
@@ -162,9 +159,6 @@ fn session(s: &Value, node: &str, previous: &Value) -> Result<Value> {
                 .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
         {
             out["botId"] = bot.into()
-        }
-        if let Some(n @ 1..) = whole(&s["activeAt"], TIME) {
-            out["activeAt"] = n.into()
         }
         if let Some(rev) = icon_revision(text(&s["icon"])) {
             out["iconRevision"] = rev.into();

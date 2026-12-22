@@ -1,5 +1,5 @@
 use super::{
-    LIMIT, publish,
+    LIMIT, publish, reason,
     snapshot::{project, text},
     target,
 };
@@ -31,9 +31,10 @@ fn connect(addr: SocketAddr) -> Result<TcpStream> {
     Ok(s)
 }
 
-fn report(addr: SocketAddr, name: &str, id: &str, ok: bool) -> Result<()> {
+/// `reason` is empty when the session opened.
+fn report(addr: SocketAddr, name: &str, id: &str, reason: &str) -> Result<()> {
     let mut s = connect(addr)?;
-    let body = json!({"reqId":id,"ok":ok}).to_string();
+    let body = json!({"reqId":id,"ok":reason.is_empty(),"reason":reason}).to_string();
     write!(
         s,
         "POST /api/sender-result HTTP/1.0\r\nHost: {addr}\r\nX-Ikarus-Sender: {name}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -150,8 +151,9 @@ pub(super) fn run(dir: &Path, name: &str, stream: bool) -> Result<()> {
                 if !request_id(id) || pending.contains_key(id) {
                     continue;
                 }
-                if pending.len() >= 8 || !target(dir, node, term) {
-                    let _ = report(addr, name, id, false);
+                let refused = target(dir, node, term).err();
+                if let Some(reason) = refused.or((pending.len() >= 8).then_some("busy")) {
+                    let _ = report(addr, name, id, reason);
                     continue;
                 }
                 pending.insert(id.to_owned(), Instant::now() + FRAME);
@@ -178,13 +180,20 @@ pub(super) fn run(dir: &Path, name: &str, stream: bool) -> Result<()> {
                         let (id, answer) = std::str::from_utf8(result)?
                             .split_once(' ')
                             .ok_or("result")?;
-                        if !request_id(id) || !matches!(answer, "ok" | "fail") {
+                        // An older sender gives no reason.
+                        let why = match answer.split_once(' ') {
+                            None if answer == "ok" => "",
+                            None if answer == "fail" => "failed",
+                            Some(("fail", why)) => reason(why),
+                            _ => return Err("result".into()),
+                        };
+                        if !request_id(id) {
                             return Err("result".into());
                         }
                         if pending.remove(id).is_some()
                             && let Some(addr) = addr
                         {
-                            let _ = report(addr, name, id, answer == "ok");
+                            let _ = report(addr, name, id, why);
                         }
                     } else {
                         let input: Value = serde_json::from_slice(&frame)?;

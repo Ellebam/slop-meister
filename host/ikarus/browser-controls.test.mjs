@@ -52,6 +52,7 @@ test('touch and mouse gestures drive the camera, scene click opens a card, and D
       assert.match(await page.locator('#card-body').innerText(), /Orca inbox\s+unavailable/);
       assert.match(await page.locator('#card-body').innerText(), /Orca terminals\s+available/);
       await page.locator('#card-close').click();
+      await page.waitForFunction(() => { const {cam, cs} = window.__ikarus; return Math.abs(cam.ox - (cs.m.l - cs.m.r) / cam.w) < 1e-3 && Math.abs(cam.oy - (cs.m.b - cs.m.t) / cam.h) < 1e-3; });
       const camera = () => page.evaluate(() => { const {cam, cs} = window.__ikarus; cs.auto = cs.home = false; cs.vy = cs.vp = 0;
         return {target: [cam.tx, cam.ty, cam.tz], dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch}; });
       const moved = (a, b) => Math.hypot(...a.target.map((v, i) => v - b.target[i])), near = (a, b, label) => assert.ok(Math.abs(a - b) < 1e-3, `${label} ${a} ${b}`);
