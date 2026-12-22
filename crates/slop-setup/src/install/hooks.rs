@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
-use slop_policy::hooks::{AGY_GUARD, CODEX_GUARD};
+use slop_policy::hooks::{CODEX_GUARD, agy_home};
 
 fn invalid() -> io::Error {
     io::Error::other("invalid home hook configuration, no changes")
@@ -199,7 +199,9 @@ pub(super) fn plan(home: &Path, source: &Path) -> io::Result<Vec<(PathBuf, Snaps
     if agy.as_object().unwrap().values().any(|v| !v.is_object()) {
         return Err(invalid());
     }
-    agy["slopmeister-guard"] = json!({"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":AGY_GUARD,"timeout":10}]}]});
+    for (name, hook) in agy_home() {
+        agy[name] = hook;
+    }
     let registration = codex(&mut codex_hooks, &codex_path)?;
     let bytes = settings(&config, source, registration)?;
     Ok(vec![

@@ -198,7 +198,7 @@ pub(super) fn opencode(source: &str, home: &Path, s: &Value) -> Result<String, S
 }
 
 pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
-    use slop_policy::hooks::{AGY_GUARD, AGY_SETTINGS, agy_home_denies};
+    use slop_policy::hooks::{AGY_GUARD, AGY_SETTINGS, agy_home, agy_home_denies};
     let expected = render(Client::Agy, source).map_err(|_| "invalid agy policy")?;
     let policy: Value = serde_json::from_slice(&expected).map_err(|_| "invalid agy policy")?;
     let denies = agy_home_denies(home)?;
@@ -227,18 +227,18 @@ pub(super) fn check_agy(source: &str, home: &Path) -> Result<(), String> {
             "~/{AGY_SETTINGS} missing required deny rules ({missing}), run slop install"
         ));
     }
-    let stale =
-        "~/.gemini/config/hooks.json lacks the current slopmeister-guard hook, run slop install";
     let hooks: Value = workspace::read(&home.join(".gemini/config/hooks.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or(stale)?;
-    let handler = AGY_GUARD;
-    if hooks["slopmeister-guard"]
-        != json!({"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":handler,"timeout":10}]}]})
-    {
-        return Err(stale.into());
+        .unwrap_or_default();
+    for (name, hook) in agy_home() {
+        if hooks[name] != hook {
+            return Err(format!(
+                "~/.gemini/config/hooks.json lacks the current {name} hook, run slop install"
+            ));
+        }
     }
+    let handler = AGY_GUARD;
     const PROBE: &str = "slopmeister-agy-guard-probe";
     const FAILED: &str = "~/.local/bin/slop hook agy-guard failed its probe, run slop install";
     for (rules, decision) in [

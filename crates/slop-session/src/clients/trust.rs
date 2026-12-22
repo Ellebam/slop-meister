@@ -48,10 +48,15 @@ fn codex(
                 .map(|s| workspace::payload::codex_hooks(&super::quote(s)))
                 .ok_or("invalid binary")
         };
-        let hooks = pinned(binary)?;
+        let mut hooks = pinned(binary)?;
         let prior = previous.map(pinned).transpose()?;
-        if workspace::read(&path)? != format!("{hooks}\n").as_bytes() {
-            return Err("unexpected Codex workspace hooks".into());
+        let saved = workspace::read(&path)?;
+        if saved != format!("{hooks}\n").as_bytes() {
+            // A workspace from before the turn end check keeps the file its release wrote.
+            hooks["hooks"].as_object_mut().unwrap().remove("Stop");
+            if !reuse || saved != format!("{hooks}\n").as_bytes() {
+                return Err("unexpected Codex workspace hooks".into());
+            }
         }
         let mut state = &mut expected;
         for table in ["hooks", "state"] {
@@ -64,7 +69,11 @@ fn codex(
         for (event, native) in [
             ("PreToolUse", "pre_tool_use"),
             ("PermissionRequest", "permission_request"),
+            ("Stop", "stop"),
         ] {
+            if hooks["hooks"][event].is_null() {
+                continue;
+            }
             let id = format!("{}:{native}:0:0", path.display());
             let hash = slop_policy::hooks::codex_hash(hooks["hooks"][event][0].clone(), native);
             let registration =
@@ -217,7 +226,7 @@ fn codex_trust_is_bound_to_both_pinned_hooks() {
     let next = apply(source).unwrap().0.unwrap();
     assert!(next.starts_with(source));
     assert!(apply(&next).unwrap().0.is_none());
-    for name in ["pre_tool_use", "permission_request"] {
+    for name in ["pre_tool_use", "permission_request", "stop"] {
         assert!(next.contains(&format!("{}:{name}:0:0", path.display())));
     }
     assert!(apply(&next.replace("sha256:", "wrong:")).is_err());
@@ -235,4 +244,39 @@ fn codex_trust_is_bound_to_both_pinned_hooks() {
     let refreshed = upgrade(&next).unwrap().0.unwrap();
     assert!(refreshed.starts_with(source));
     assert!(upgrade(&refreshed).unwrap().0.is_none());
+}
+
+#[test]
+fn only_the_exact_hook_file_of_the_older_release_restarts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().canonicalize().unwrap();
+    let path = ws.join(".codex/hooks.json");
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    // The bytes the release before the turn end check wrote for this program.
+    let old = r#"{"hooks":{"PermissionRequest":[{"hooks":[{"command":"/pinned/slop hook notice","timeout":300,"type":"command"}]}],"PreToolUse":[{"hooks":[{"command":"reply=$(/pinned/slop hook guard 2>/dev/null) || exit 2\n[ -z \"$reply\" ] || printf '%s\\n' \"$reply\"","timeout":30,"type":"command"}],"matcher":"^(apply_patch|Bash)$"}]}}
+"#;
+    let apply = |text: &str, reuse| {
+        fs::write(&path, text).unwrap();
+        let binary = Path::new("/pinned/slop");
+        codex("", "repo", &ws, binary, None, reuse).map(|(next, _)| next.unwrap())
+    };
+    let trust = apply(old, true).unwrap();
+    for name in ["pre_tool_use", "permission_request"] {
+        assert!(trust.contains(&format!("{}:{name}:0:0", path.display())));
+    }
+    assert!(!trust.contains(":stop:"));
+    // A new workspace never starts with it.
+    assert!(apply(old, false).is_err());
+    let mut lacks_request: serde_json::Value = serde_json::from_str(old).unwrap();
+    let events = lacks_request["hooks"].as_object_mut().unwrap();
+    events.remove("PermissionRequest").unwrap();
+    for other in [
+        old.replace("/pinned/slop", "/other/slop"),
+        old.replace("hook guard", "hook state"),
+        old.replace("\"timeout\":30,", "\"timeout\":31,"),
+        old.trim_end().to_owned(),
+        format!("{lacks_request}\n"),
+    ] {
+        assert!(apply(&other, true).is_err(), "{other}");
+    }
 }
