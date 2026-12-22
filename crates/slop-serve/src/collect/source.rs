@@ -5,7 +5,13 @@ use crate::receive::{
 };
 use serde_json::{Value, json};
 use slop_core::api::process;
-use std::{env, ffi::OsStr, process::Command, thread::JoinHandle, time::Duration};
+use std::{
+    env,
+    ffi::OsStr,
+    process::Command,
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
 
 /// The agents Orca lists, each with the state Orca gives it, and the names of the working bots.
 /// The answer also carries prompts and replies, so only these fields leave it.
@@ -69,9 +75,34 @@ pub(super) fn orca(args: &[&str], timeout: Duration) -> Result<Value> {
 /// How long a failed reading keeps the last good one.
 const KEEP: i64 = 300000;
 
+/// How long a pass waits for a reading that Orca answers slowly. A waiting prompt must not wait for it.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Each field of the inventory and the Orca command that gives it.
+const FIELDS: [(&str, &[&str]); 4] = [
+    ("worktrees", &["worktree", "ps", "--limit", "10000"]),
+    (
+        "runs",
+        &["orchestration", "run-list", "--full", "--limit", "100"],
+    ),
+    (
+        "messages",
+        &["orchestration", "inbox", "--full", "--limit", "100"],
+    ),
+    ("bots", &["bot", "list"]),
+];
+
+/// One Orca reading. A slow one goes on in the background, and the last answer counts until it ends.
+#[derive(Default)]
+struct Reading {
+    job: Option<JoinHandle<Option<Value>>>,
+    last: Option<(i64, Value)>,
+}
+
 #[derive(Default)]
 pub(super) struct Inventory {
-    bots: Option<(i64, Value)>,
+    readings: [Reading; FIELDS.len()],
+    started: bool,
     history: Option<(i64, Value)>,
     timing: Option<JoinHandle<Value>>,
     next: i64,
@@ -117,44 +148,44 @@ impl Inventory {
     }
 
     pub(super) fn read(&mut self, wait: bool) -> Value {
+        self.read_with(wait, |args| orca(args, Duration::from_secs(10)).ok())
+    }
+
+    fn read_with(&mut self, wait: bool, ask: fn(&[&str]) -> Option<Value>) -> Value {
         let at = now();
         let mut inventory = json!({});
-        std::thread::scope(|scope| {
-            let mut jobs = Vec::new();
-            for (field, args) in [
-                ("worktrees", &["worktree", "ps", "--limit", "10000"][..]),
-                (
-                    "runs",
-                    &["orchestration", "run-list", "--full", "--limit", "100"],
-                ),
-                (
-                    "messages",
-                    &["orchestration", "inbox", "--full", "--limit", "100"],
-                ),
-                ("bots", &["bot", "list"]),
-            ] {
-                jobs.push((
-                    field,
-                    scope.spawn(move || orca(args, Duration::from_secs(10))),
-                ));
+        // The first pass has no earlier answer to show.
+        let patient = wait || !std::mem::replace(&mut self.started, true);
+        let end = Instant::now() + PATIENCE;
+        for (reading, (_, args)) in self.readings.iter_mut().zip(FIELDS) {
+            reading
+                .job
+                .get_or_insert_with(|| std::thread::spawn(move || ask(args)));
+        }
+        for (reading, (field, _)) in self.readings.iter_mut().zip(FIELDS) {
+            while !patient
+                && Instant::now() < end
+                && reading.job.as_ref().is_some_and(|job| !job.is_finished())
+            {
+                std::thread::sleep(Duration::from_millis(10))
             }
-            for (field, job) in jobs {
-                if let Ok(Ok(mut result)) = job.join() {
-                    if result["truncated"] == true || !result["nextCursor"].is_null() {
-                        inventory["truncated"] = true.into();
-                        // Only a cut list of agents hides a session.
-                        if field == "worktrees" {
-                            inventory["partial"] = true.into()
-                        }
-                    }
-                    inventory[field] = result[field].take();
+            if let Some(job) = reading.job.take_if(|job| patient || job.is_finished()) {
+                match job.join().ok().flatten() {
+                    Some(result) => reading.last = Some((at, result)),
+                    // Only the bots stay after a failed reading.
+                    None if field != "bots" => reading.last = None,
+                    None => (),
                 }
             }
-        });
-        if inventory["bots"].is_array() {
-            self.bots = Some((at, inventory["bots"].clone()))
-        } else {
-            inventory["bots"] = kept(&self.bots, at)
+            let mut result = kept(&reading.last, at);
+            if result["truncated"] == true || !result["nextCursor"].is_null() {
+                inventory["truncated"] = true.into();
+                // Only a cut list of agents hides a session.
+                if field == "worktrees" {
+                    inventory["partial"] = true.into()
+                }
+            }
+            inventory[field] = result[field].take();
         }
         if let Some(rows) = self.history(at, wait) {
             inventory["history"] = rows
@@ -278,4 +309,31 @@ pub(super) fn messages(node: &str, rows: &[Value]) -> Vec<Value> {
         json!({"id":endpoint(&row["id"]),"kind":kind,"sender":endpoint(&row["from_handle"]),"receiver":endpoint(&row["to_handle"]),
             "rawType":row["type"],"time":row["created_at"],"observedAt":iso(now())})
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_slow_reading_does_not_hold_the_pass() {
+        static SLOW: AtomicBool = AtomicBool::new(false);
+        let ask = |args: &[&str]| {
+            let slow = SLOW.load(Ordering::SeqCst);
+            let field = FIELDS.iter().find(|(_, a)| *a == args)?.0;
+            if slow && field == "bots" {
+                std::thread::sleep(PATIENCE * 4)
+            }
+            Some(json!({field: [{"new": slow}]}))
+        };
+        let mut source = Inventory::default();
+        assert_eq!(source.read_with(false, ask)["bots"][0]["new"], false);
+        SLOW.store(true, Ordering::SeqCst);
+        let start = Instant::now();
+        let second = source.read_with(false, ask);
+        assert!(start.elapsed() < PATIENCE * 3, "{:?}", start.elapsed());
+        assert_eq!(second["worktrees"][0]["new"], true);
+        assert_eq!(second["bots"][0]["new"], false, "the last answer stays");
+    }
 }

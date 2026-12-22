@@ -23,6 +23,8 @@ pub(super) struct Sender {
     command: Command,
     child: Option<Child>,
     buffer: Vec<u8>,
+    /// The last look at the receiver. A press that is read now can be as old as that.
+    seen: Instant,
 }
 /// The reason behind an Orca error code.
 fn reason(code: &str) -> &'static str {
@@ -51,16 +53,18 @@ fn reason(code: &str) -> &'static str {
 }
 
 /// Opens a session in Orca, or says why it did not open.
-fn reveal(node: &str, term: &str) -> std::result::Result<(), &'static str> {
+fn reveal(node: &str, term: &str, deadline: Instant) -> std::result::Result<(), &'static str> {
     if !host(node) || !handle(term) {
         return Err("failed");
     }
     let local = env::var("IKARUS_HOST").is_ok_and(|s| s == node);
     let env = if local { "local" } else { node };
-    // The page waits eight seconds, so both commands share less.
-    let deadline = Instant::now() + Duration::from_secs(6);
     let ask = |args: &[&str]| {
         let left = deadline.saturating_duration_since(Instant::now());
+        // The page has given up by then, so nothing may open any more.
+        if left.is_zero() {
+            return Err("timeout");
+        }
         orca(&[args, &["--environment", env]].concat(), left).map_err(|e| {
             if Instant::now() + Duration::from_millis(100) >= deadline {
                 "timeout"
@@ -133,6 +137,7 @@ impl Sender {
             command,
             child: None,
             buffer: vec![],
+            seen: Instant::now(),
         }))
     }
 
@@ -153,6 +158,7 @@ impl Sender {
     fn exchange(&mut self, value: &Value) -> Result<()> {
         if self.child.is_none() {
             self.child = Some(self.command.spawn()?);
+            self.seen = Instant::now();
             let c = self.child.as_ref().ok_or("child")?;
             let stdin = c.stdin.as_ref().ok_or("stdin")?;
             let stdout = c.stdout.as_ref().ok_or("stdout")?;
@@ -195,10 +201,13 @@ impl Sender {
                                 || rev.len() == 40
                                     && rev.bytes().all(|b| b.is_ascii_hexdigit())) =>
                     {
+                        self.seen = Instant::now();
                         return Ok(());
                     }
                     ["Show", id, node, term] if request_id(id) => {
-                        let result = match reveal(node, term) {
+                        // The page waits eight seconds from the press.
+                        let deadline = self.seen + Duration::from_secs(7);
+                        let result = match reveal(node, term, deadline) {
                             Ok(()) => "ok".into(),
                             Err(reason) => format!("fail {reason}"),
                         };
