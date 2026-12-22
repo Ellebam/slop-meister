@@ -1,5 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 const BUDGET: usize = 32 * 1024;
 // Reserve keys, array delimiters and the five numeric omission counters.
@@ -38,7 +39,13 @@ fn unrun(row: &Value) -> bool {
 
 // Never flatten arbitrary reviewer keys.
 #[derive(Clone, Debug, Serialize)]
-pub(super) struct Evidence(Map<String, Value>);
+pub(super) struct Evidence {
+    #[serde(flatten)]
+    shown: Map<String, Value>,
+    // The IDs before masking, only to compare them with the guide.
+    #[serde(skip)]
+    ids: BTreeSet<String>,
+}
 
 impl<'de> Deserialize<'de> for Evidence {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -48,13 +55,13 @@ impl<'de> Deserialize<'de> for Evidence {
 
 impl Evidence {
     pub(super) fn ran(&self, id: &str) -> bool {
-        let rows = self.0.get("scenarios").and_then(Value::as_array);
+        let rows = self.shown.get("scenarios").and_then(Value::as_array);
         rows.into_iter()
             .flatten()
             .any(|r| r["id"] == id && !unrun(r) && r["status"] != "setup_failed")
     }
-    pub(super) fn tests(&self, mut required: std::collections::BTreeSet<String>) -> &'static str {
-        let scenarios = self.0.get("scenarios").and_then(Value::as_array);
+    pub(super) fn tests(&self, required: &BTreeSet<String>) -> &'static str {
+        let scenarios = self.shown.get("scenarios").and_then(Value::as_array);
         let rows = scenarios.map(Vec::as_slice).unwrap_or_default();
         if rows.iter().any(|r| {
             matches!(
@@ -64,20 +71,17 @@ impl Evidence {
         }) {
             "failed"
         } else if self
-            .0
+            .shown
             .get("omitted")
             .is_some_and(|o| o.get("scenarios").is_some())
         {
             "incomplete"
         } else if rows.iter().all(unrun) {
             "not run"
-        } else if rows.iter().all(|r| {
-            let Some(id) = r["id"].as_str() else {
-                return false;
-            };
-            required.remove(id);
-            matches!(r["status"].as_str(), Some("pass" | "passed"))
-        }) && required.is_empty()
+        } else if rows
+            .iter()
+            .all(|r| r["id"].is_string() && matches!(r["status"].as_str(), Some("pass" | "passed")))
+            && required.is_subset(&self.ids)
         {
             "passed"
         } else {
@@ -140,7 +144,13 @@ impl Evidence {
             clean.insert("incomplete_evidence".into(), true.into());
             clean.insert("omitted".into(), Value::Object(omitted));
         }
-        Self(clean)
+        let rows = input["scenarios"].as_array().into_iter().flatten();
+        let ids = rows.filter_map(|row| row["id"].as_str());
+        let ids = ids.map(|id| id.split_whitespace().collect::<Vec<_>>().join(" "));
+        Self {
+            shown: clean,
+            ids: ids.collect(),
+        }
     }
 }
 

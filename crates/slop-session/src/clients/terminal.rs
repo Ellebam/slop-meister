@@ -826,16 +826,22 @@ mod tests {
     fn selector_not_found_stops_at_deadline_and_never_retries_other_errors() {
         let ws = Path::new("/tmp/repo/.worktrees/slopmeister-test");
         let cmd = Path::new("/tmp/test.command");
+        // Only the second create call outlasts the window, so a slow host still gets two.
+        let window = std::time::Duration::from_secs(2);
         let mut seen = Vec::new();
         let err = create_terminal_with(
             ws,
             false,
             "slopmeister-test",
             cmd,
-            std::time::Duration::from_millis(60),
+            window,
             std::time::Duration::from_millis(15),
             |args, timeout| {
-                seen.push(format!("{} {}", args[0], args[1]));
+                let call = format!("{} {}", args[0], args[1]);
+                if args[0] == "terminal" && seen.contains(&call) {
+                    std::thread::sleep(window);
+                }
+                seen.push(call);
                 if args[0] == "terminal" {
                     assert_eq!(timeout, std::time::Duration::from_secs(30));
                 }
@@ -850,8 +856,9 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code(), "selector_not_found");
-        assert!(
-            seen.iter().filter(|s| *s == "terminal create").count() >= 2,
+        assert_eq!(
+            seen.iter().filter(|s| *s == "terminal create").count(),
+            2,
             "{seen:?}"
         );
         assert!(

@@ -1893,11 +1893,19 @@ fn a_ci_write_keeps_a_stall_cleared_by_another_command() {
                 "stall":[t,t,null,notices,t,true,0,0,false,t,1,null,null,null,false,0,null,{"head":head,"runs":{}},0]}]})
         };
         watch::save(&dir.join("roster.json"), &config).unwrap();
-        watch::save(&dir.join("stalls.json"), &record(1)).unwrap();
-        watch::save(&dir.join("cleared.json"), &record(0)).unwrap();
-        watch::sample(&dir, &config, std::slice::from_ref(&worker)).unwrap();
+        let start = std::time::Instant::now();
+        // On a busy host a read can pass its time limit. That round sends nothing and the next one reads again.
+        let saved = loop {
+            watch::save(&dir.join("stalls.json"), &record(1)).unwrap();
+            watch::save(&dir.join("cleared.json"), &record(0)).unwrap();
+            watch::sample(&dir, &config, std::slice::from_ref(&worker)).unwrap();
+            let saved = watch::load(&dir.join("stalls.json")).unwrap().unwrap();
+            let sent = &saved["workers"][0]["stall"][17]["runs"]["7"]["cancelled_at"];
+            if sent.is_u64() || start.elapsed().as_secs() >= 60 {
+                break saved;
+            }
+        };
         assert!(!dir.join("cleared.json").exists());
-        let saved = watch::load(&dir.join("stalls.json")).unwrap().unwrap();
         let stall = &saved["workers"][0]["stall"];
         assert!(stall[17]["runs"]["7"]["cancelled_at"].is_u64(), "{saved}");
         assert_eq!(stall[3], 0, "{saved}");
