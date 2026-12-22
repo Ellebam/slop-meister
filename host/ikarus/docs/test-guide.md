@@ -70,7 +70,7 @@ Expect every case to pass. Agents that need you get their names first, working a
 ### Decisions: you answer the board inside Ikarus
 
 ```sh
-node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs
+node --test host/ikarus/decisions-reload.test.mjs host/ikarus/decisions-release.test.mjs host/ikarus/decisions-page.test.mjs host/ikarus/decisions-answers.test.mjs host/ikarus/decisions-rules.test.mjs
 CI=true node --test host/ikarus/decisions-real-board.test.mjs
 ```
 
