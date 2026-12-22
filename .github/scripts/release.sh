@@ -92,6 +92,9 @@ else
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $2 =~ ^[1-9][0-9]*$ ]] || exit 1
     revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
     [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || exit 1
+    command -v cargo >/dev/null || { echo 'Expected cargo on PATH for the live check.' >&2; exit 1; }
+    awk -v head="## Upgrading to ${tag#v}" '/^## /{on=($0==head);next} on' docs/releases.md > "$scratch/notes.md"
+    grep -q '[^[:space:]]' "$scratch/notes.md" || { echo "docs/releases.md has no notes for $tag." >&2; exit 1; }
     check_tag() {
         [[ $(gh api "repos/$repo/commits/$tag" --jq .sha) == "$revision" ]] || exit 1
     }
@@ -121,6 +124,6 @@ if [[ -z $trial ]]; then
     SLOP_LINUX_HOST="$host" cargo run --locked -p xtask -- live-starts "$mac_sha" "$linux_sha"
     check_tag
     (cd "$scratch" && shasum -a 256 -c checksums)
-    gh release create "$tag" --verify-tag --repo "$repo" --generate-notes \
-        "$scratch/$mac" "$scratch/$mac.sig" "$scratch/$linux" "$scratch/$linux.sig"
+    gh release create "$tag" --verify-tag --repo "$repo" --notes-file "$scratch/notes.md" \
+        "$scratch/$mac" "$scratch/$mac.sig" "$scratch/$linux" "$scratch/$linux.sig" "$scratch/checksums"
 fi

@@ -44,6 +44,101 @@ On 20 December the [previous PR run](https://github.com/Ellebam/slop-meister/act
 
 In an isolated two-host drill with a disposable signing key, the Mac built in 25 seconds. Both binaries were on the Mac at 28 seconds, signed at 29, installed on Linux at 35 and on both at 39. Both rollbacks finished at 42 seconds. This excludes review, desktop approval and the later live starts. A second drill using the dedicated SSH route during the workspace tests took 76 seconds to install and another 4 to restore. The two comparisons with CI are about 14.6× and 7.5×. Neither measures an identical start and finish on the old and new paths. A 20× result would require 28.45 seconds. Clean builds and transfer alone took almost that long. The drill kept verification and avoided reusing build output across PRs. Time the attended command through both digest checks for a full result.
 
+## Install or update from a release
+
+Each release from 1.1.0 on has ready files for Apple silicon Macs and x86-64 Linux. Download the file for your system and check its signature. The last command must print `Good "slop-release-` and more. Stop if it prints anything else.
+
+```sh
+version=1.1.0
+case $(uname -sm) in
+    'Darwin arm64') file=slop-aarch64-apple-darwin ;;
+    'Linux x86_64') file=slop-x86_64-unknown-linux-musl ;;
+    *) echo 'There is no ready file for this system. Stop here.' ;;
+esac
+repo=Ellebam/slop-meister
+cd "$(mktemp -d)"
+for name in "$file" "$file.sig" checksums; do
+    curl -fLO "https://github.com/$repo/releases/download/v$version/$name"
+done
+curl -fLO "https://raw.githubusercontent.com/$repo/main/crates/slop-setup/src/update/release.pub"
+commit=$(git ls-remote "https://github.com/$repo.git" "refs/tags/v$version" "refs/tags/v$version^{}" | tail -1 | cut -f1)
+shasum -a 256 --ignore-missing -c checksums
+printf 'slop %s\n' "$(cat release.pub)" > signers
+ssh-keygen -Y verify -f signers -I slop -n "slop-release-${file#slop-}-$commit" -s "$file.sig" < "$file"
+```
+
+**Update.** Continue in the same terminal. The new file installs itself beside your current version and keeps that version for the way back. This also works from 1.0.0, whose own `slop update` cannot read signed files.
+
+```sh
+chmod 755 "$file"
+"./$file" update --signed "$file" --revision "$commit"
+slop --version
+```
+
+**First install.** Continue in the same terminal. If `~/.local/share/slop/current` or `~/.local/bin/slop` exists, use the update above.
+
+```sh
+digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
+(umask 077; mkdir -p ~/.local/bin ~/.local/share/slop/releases/"$digest")
+install -m 755 "$file" ~/.local/share/slop/releases/"$digest"/slop
+ln -s "releases/$digest" ~/.local/share/slop/current
+ln -s ../share/slop/current/slop ~/.local/bin/slop
+~/.local/bin/slop --version
+```
+
+Put `~/.local/bin` first on `PATH`, then follow [home install](home-install.md).
+
+**Go back.** Run `slop update --rollback`. It selects the version you had before. Running it again returns to the new one.
+
+## Upgrading to 1.1.0
+
+You can now install Slopmeister from ready, signed files on macOS and Linux, without building it first.
+
+### New for you
+
+- **Signed files.** `slop update --signed` checks who made a file before it switches to it.
+- **Know your build.** `slop --version` also shows the commit it was built from.
+- **Change a worker's tool or model.** `slop launch --redispatch --repin` keeps its branch and notes.
+- **More for Antigravity.** `agy` workers can use the service actions of their plot.
+- **Freer bots.** A bot keeps its 1Password access when you change its tool or model in Orca.
+- **Reviews advise, tests decide.** Failed tests and open security problems stop a delivery. A review opinion does not.
+
+### Fixed
+
+- The final test run and the review no longer time out in very large repositories.
+- A launch in a repository with very many files no longer stops with only `cannot run command`.
+- A launch that fails at its last step keeps your workspace and files.
+- A refused launch on another machine tells you the reason.
+- A stray file such as `.DS_Store` no longer blocks your slots, and a busy port no longer stops the search for a free slot.
+- A failed test run names the failed tasks and keeps their output.
+- Long sessions with very large entries can be restarted again.
+- A worker that waits for you is no longer reported as stuck.
+- Delivery works in a fork that fetches from one address and pushes to another.
+- The agent browser starts on Linux machines without a screen.
+
+### What you must do
+
+1. Coming from 1.0.0, run the new file once by hand. Its own `slop update` cannot read signed files. [Download and check the file](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/releases.md#install-or-update-from-a-release) first, then continue in the same terminal.
+
+   ```sh
+   chmod 755 "$file"
+   "./$file" update --signed "$file" --revision "$commit"
+   ```
+
+   To go back to the version you had before, run `slop update --rollback`.
+2. Run `slop install --diff`, review the changes and [install](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/home-install.md) the ones you want.
+3. Start fresh sessions. Running workers keep their old version until you [restart them](https://github.com/Ellebam/slop-meister/blob/v1.1.0/docs/launcher-recovery.md#switch-the-worker-build).
+4. If you build from source, add `--allow-unsigned` to `slop update --local` and confirm the window that opens.
+
+### Known problems
+
+- Test builds and releases are signed with the same key. Slopmeister tells them apart only by a label in the signature. A separate key for test builds is planned ([#249](https://github.com/Ellebam/slop-meister/issues/249)).
+- Ikarus Live can be slow or freeze on a phone ([#251](https://github.com/Ellebam/slop-meister/issues/251)) and can show wrong agent counts ([#215](https://github.com/Ellebam/slop-meister/issues/215)).
+- The final test run compares with your local `main`. Update that branch first, or the run can take far too long ([#351](https://github.com/Ellebam/slop-meister/issues/351)).
+- A review can hide a whole finding when part of it looks private ([#350](https://github.com/Ellebam/slop-meister/issues/350)).
+- In a repository with its own `AGENTS.md` or `CLAUDE.md`, a new workspace counts as changed, which can block an update from `main` ([#289](https://github.com/Ellebam/slop-meister/issues/289)).
+- Do not delete old versions by hand. A worker that still uses one can then be neither restarted nor removed ([#327](https://github.com/Ellebam/slop-meister/issues/327)).
+
 ## Upgrading to 1.0.0
 
 Slopmeister now runs as a single Rust binary, `slop`. This release retires the public Python toolchain, including `bin/slopmeister` and `task tools`. To build from the reviewed `v1.0.0` checkout, run `cargo build --locked --release -p slop`. Check that `target/release/slop --version` prints `slop 1.0.0`.
@@ -143,6 +238,14 @@ Find 0.11.0 and earlier in [the previous release notes](https://github.com/Elleb
 
 ## Publishing
 
+Write the notes of a version in this file under `## Upgrading to X.Y.Z`. The release command publishes that section and stops before any install if it is missing or empty. Use full links to the tag, because relative links do not work on the release page. Keep one short form in this order.
+
+1. The highlight in one sentence.
+2. **New for you.** What a user can do now, not how it is built.
+3. **Fixed.** Only what a user noticed, taken from the merged pull requests.
+4. **What you must do.** Numbered steps. Install commands stay [above](#install-or-update-from-a-release).
+5. **Known problems.** Open issues a user can meet, each with its link.
+
 The version comes from the workspace in [Cargo.toml](../Cargo.toml). Check the lockfile, release notes and the output of `cargo run --locked -p slop -- --version` together. The [candidate workflow](../.github/workflows/slop.yml) checks dependencies, builds the static Linux and macOS binaries, attests pushes to `main` and eligible pull requests, and verifies installation and digest, revision and ref refusals.
 
 Batch fixes that passed on both hosts. An authorized `vX.Y.Z` tag on main history builds and attests both assets. After owner approval the isolated `release-signing` job uses the environment’s 1Password token to sign the same binaries. It uploads `signed-binaries` for seven days. CI never starts clients or connects to the workstations.
@@ -153,6 +256,6 @@ With separate publication approval, use a clean checkout at the tag on the Mac. 
 bash .github/scripts/release.sh "$TAG" "$RUN_ID" "$HOST"
 ```
 
-The command checks the tag and run, installs the signed assets and requires a real first reply from Claude, Codex and agy on both installed digests. A missing check or failed reply stops publication. Inspect both links and roll back switched hosts if needed. After six replies it checks the tag and files again and publishes the binaries and signatures. Check GitHub before retrying an interrupted publication.
+The command checks the tag and run, installs the signed assets and requires a real first reply from Claude, Codex and agy on both installed digests. A missing check or failed reply stops publication. Inspect both links and roll back switched hosts if needed. After six replies it checks the tag and files again and publishes the binaries, signatures, checksums and the notes of this version. Check GitHub before retrying an interrupted publication.
 
 A merge does not create a tag or release. Follow the [candidate verification procedure](../CONTRIBUTING.md#rust-candidate) and obtain explicit release authorization before publishing. The upgrade instructions above describe their named versions only.
