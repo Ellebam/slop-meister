@@ -306,7 +306,7 @@ impl Pass {
             saved["todoTotal"] = total.into()
         }
         if saved["startedAt"].is_null() {
-            saved["startedAt"] = json!(millis(&f.started.into()).map(|n| n / 1000))
+            saved["startedAt"] = json!(millis(&f.started.into()).map(|n| (n + 500) / 1000))
         }
         if !f.last.is_empty() {
             saved["at"] = json!(millis(&f.last.into()))

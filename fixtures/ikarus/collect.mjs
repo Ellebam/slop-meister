@@ -14,7 +14,7 @@ const save = (path, data) => writeFileSync(path, JSON.stringify(data), {mode: 0o
 for (const path of [launch, sessions, config]) mkdirSync(path, {recursive: true});
 save(join(launch, key + '.json'), {workspace, session_id: id, tool: 'codex', state: 'confirmed'});
 save(join(config, 'state.json'), {worktree: workspace, directory: true, plot: 'garden', manager_run: 'bot:Fern'});
-const timestamp = new Date().toISOString();
+const timestamp = new Date(Math.floor(Date.now() / 1000) * 1000 - 400).toISOString();
 const records = [
   {type: 'response_item', payload: {type: 'message', role: 'user', content: [{type: 'input_text', text: '<environment_context>omit-me'}]}},
   {type: 'event_msg', payload: {type: 'user_message', message: 'Mode: spine\n\nomit-me'}},
@@ -68,11 +68,16 @@ const worktrees = [{path: workspace, preview: 'omit-me', agents: [agent('term_1'
   {path: workspace, agents: [agent('term_2', 'blocked', 'claude'), agent('term_3', 'done', 'claude'), agent('term_2', 'working', 'claude'), agent('', 'working', 'claude'),
     {...agent('term_4', 'working', 'claude'), hasLivePty: false}]},
   {path: join(home, 'bots/fern'), botHome: true, bot: 'Fern', agents: [agent('term_5', 'working')]}];
-const bots = [{id: 'bot-1', name: 'Fern', agent: 'claude'}, {id: 'bot-2', name: 'Moss', agent: 'claude'}];
+// Orca lists the bots of a paired machine too and names that machine. A bot folder can carry the number of the bot.
+const bots = [{id: 'bot-1', name: 'Fern', agent: 'claude'}, {id: 'bot-2', name: 'Moss', agent: 'claude'},
+  {id: 'bot-3', name: 'Heath', agent: 'claude', server: {name: 'oak', on: 'oak'}}];
+const moss = join(home, '.orca/bots/moss-bot-2'), avatar = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+mkdirSync(moss, {recursive: true});
+writeFileSync(join(moss, 'avatar.png'), Buffer.from(avatar, 'base64'));
 save(file, {history, worktrees, bots,
   runs: [{id: 'run_1', coordinator_handle: 'term_1'}], messages: [{id: 'msg_1', type: 'question', subject: 'omit-me', from_handle: 'term_1'}]});
 function sample() {
-  execFileSync(binary, ['collect', '--recording', file], {env: {HOME: home, IKARUS_HOST: 'pine', IKARUS_PUBLISH_DIR: directory}});
+  execFileSync(binary, ['collect', '--recording', file], {env: {HOME: home, IKARUS_HOST: 'pine', IKARUS_DISPATCHER: 'Heath', IKARUS_PUBLISH_DIR: directory}});
   const body = readFileSync(join(directory, 'pine.json'), 'utf8');
   assert(!body.includes('omit-me') && !body.includes(home));
   const value = JSON.parse(body);
@@ -82,6 +87,7 @@ const first = sample(), worker = first.sessions[0];
 // A done session leaves the scene unless it asks. An agent without an address counts under its session number, and a working one is never dropped.
 assert.deepEqual(first.sessions.map(s => [s.id, s.tool, s.state]), [['pine:term_1', 'Codex', 'done'], ['pine:term_2', 'Claude Code', 'waiting'],
   [`pine:orca_session_id:${done}`, 'Claude Code', 'working'], ['pine:bot:Fern', 'Claude Code', 'working'], ['pine:bot:Moss', 'Claude Code', 'done']]);
+assert.deepEqual(first.sessions.slice(3).map(s => [s.role, s.manager, s.managerHost, s.icon ?? '']), [['bot', 'Heath', 'oak', ''], ['bot', 'Heath', 'oak', avatar]]);
 // The launcher recorded the Codex session of this workspace. An agent of another tool there has no step, and that is no failed reading.
 assert.equal(first.host.status, 'live');
 assert.equal(first.sessions[1].stage, '');
@@ -115,6 +121,7 @@ save(join(config, 'stages.json'), [gate('plan_review_failed', 1700000001), gate(
 save(file, {worktrees});
 const gates = sample();
 assert.deepEqual([gates.sessions[0].stage, gates.host.progress.status, gates.host.finished.status], ['implement', 'off', 'off']);
+assert.equal(gates.sessions[0].startedAt, Math.round(Date.parse(timestamp) / 1000));
 // Claude waits for a permission. Orca calls the session done, and only the private file of the hook says that it needs a person.
 const shed = join(home, 'shed'), asking = 'a4d184fc-ef88-4ee9-9316-383efbf02a46', projects = join(home, '.claude/projects/shed');
 const signals = join(home, '.local/state/slopmeister/prompt-signals'), signal = join(signals, `claude-${asking}.json`);

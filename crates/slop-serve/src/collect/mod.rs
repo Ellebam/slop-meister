@@ -128,11 +128,19 @@ fn sample(
         sources["terminals"] == true && inventory["partial"] != true && agents.len() <= 200;
     let finished = source::finished(inventory, &sessions, complete);
     let dispatcher = env::var("IKARUS_DISPATCHER").unwrap_or_default();
-    for bot in rows(&inventory["bots"])
+    let bots = rows(&inventory["bots"]);
+    // Orca also lists the bots of a paired machine and names that machine. That machine shows them itself.
+    let paired = |bot: &Value| !matches!(bot["server"], Value::Null | Value::Bool(false));
+    let lead = bots
         .iter()
-        .filter(|b| b["server"] != true)
-        .take(50)
-    {
+        .find(|b| !dispatcher.is_empty() && b["name"] == dispatcher.as_str())
+        .map(|b| match text(&b["server"]["on"]) {
+            _ if !paired(b) => node,
+            "" => text(&b["server"]["name"]),
+            on => on,
+        })
+        .filter(|host| !host.is_empty());
+    for bot in bots.iter().filter(|b| !paired(b)).take(50) {
         let name = text(&bot["name"]);
         if !receive::handle(name) || name.len() > 64 {
             continue;
@@ -151,11 +159,11 @@ fn sample(
             }
             .into()
         }
-        if !dispatcher.is_empty() && name != dispatcher {
+        if let Some(host) = lead.filter(|_| name != dispatcher) {
             s["manager"] = dispatcher.clone().into();
-            s["managerHost"] = node.into()
+            s["managerHost"] = host.into()
         }
-        if let Some(icon) = icons::load(home, name) {
+        if let Some(icon) = icons::load(home, name, text(&bot["id"])) {
             s["icon"] = icon.into()
         }
         sessions.push(s)
