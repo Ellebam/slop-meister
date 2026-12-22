@@ -160,9 +160,20 @@ fn stage_name(mode: &str, failed: bool) -> &'static str {
         (_, true) => "end_review_failed",
     }
 }
-/// The trees each counted review of this kind saw since the last merge, or the next step when
-/// `limit` is reached.
-fn earlier(s: &Session, mode: &str, limit: usize) -> Result<Result<Vec<Vec<String>>>> {
+/// How many reviews of a kind a task gets, without a number for the uncounted ones.
+fn allowed(mode: &str, serious: bool) -> Option<usize> {
+    match (mode, serious) {
+        ("diff", _) | ("end", false) => Some(1),
+        ("end", true) => Some(3),
+        _ => None,
+    }
+}
+/// The trees each counted review of this kind saw since the last merge, or the next step when no
+/// more are allowed.
+fn earlier(s: &Session, mode: &str, serious: bool) -> Result<Result<Vec<Vec<String>>>> {
+    let Some(limit) = allowed(mode, serious) else {
+        return Ok(Ok(Vec::new()));
+    };
     let mut rows = crate::stage::all(s)?;
     rows.retain(|r| r.name == stage_name(mode, false) && !r.no_verdict);
     let mut hint = String::new();
@@ -175,13 +186,8 @@ fn earlier(s: &Session, mode: &str, limit: usize) -> Result<Result<Vec<Vec<Strin
     if rows.len() < limit {
         return Ok(Ok(rows.into_iter().map(|r| r.trees).collect()));
     }
-    let more = if mode == "end" && rows.len() < 3 {
-        format!(
-            " A repair of such a fault can get another end review with --serious and one of {SERIOUS}."
-        )
-    } else {
-        String::new()
-    };
+    let more = (Some(rows.len()) < allowed(mode, true)).then(|| format!(" A repair of such a fault can get another end review with --serious and one of {SERIOUS}."));
+    let more = more.unwrap_or_default();
     Ok(Err(format!("{NEXT}{more}{hint}")))
 }
 // Never replaces a file that the clone brought.
@@ -295,11 +301,7 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             "use --serious only with --mode end and one of {SERIOUS}"
         ));
     }
-    let limit = match mode {
-        "diff" | "end" => 1 + 2 * usize::from(serious.is_some()),
-        _ => usize::MAX,
-    };
-    let reviewed = match earlier(s, mode, limit)? {
+    let reviewed = match earlier(s, mode, serious.is_some())? {
         Ok(reviewed) => reviewed,
         Err(next) => return Ok(json!({"started": false, "next": next})),
     };
@@ -348,7 +350,9 @@ pub(crate) fn run(group: &Group, args: &clap::ArgMatches) -> Result<serde_json::
             trees.push(snapshot(member, mode)?.tree);
         }
         if mode == "end"
-            && let Some(old) = reviewed.last().filter(|old| !old.is_empty())
+            && let Some(old) = reviewed
+                .last()
+                .filter(|old| !old.is_empty() && old.iter().all(|t| candidate::oid(t)))
         {
             let mut repair = String::new();
             for ((member, old), new) in s.members().zip(old).zip(&trees) {

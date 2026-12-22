@@ -1012,10 +1012,10 @@ fn a_task_gets_one_support_and_one_end_review() {
     w.fails(DIFF, "cause=command_failed");
     w.fails(END, "cause=command_failed");
     fs::remove_file(w.home.join("stop")).unwrap();
-    fs::write(w.home.join("free"), "could_not_run").unwrap();
-    assert_eq!(w.slop(DIFF)["tests"], "not run");
-    fs::write(w.home.join("free"), "pass").unwrap();
-    assert_eq!(w.slop(DIFF)["scenarios"][0]["status"], "pass");
+    for status in ["could_not_run", "not_run", "pass"] {
+        fs::write(w.home.join("free"), status).unwrap();
+        assert_eq!(w.slop(DIFF)["scenarios"][0]["status"], status);
+    }
     assert_eq!(w.slop(END)["reviewer_passed"], true);
     for args in [DIFF, END] {
         let next = next(&w, args);
@@ -1023,7 +1023,7 @@ fn a_task_gets_one_support_and_one_end_review() {
         assert!(next.contains("do not ship, mail your manager"));
         assert!(next.contains("needs its own workspace"), "{next}");
     }
-    assert_eq!(calls(), "codex claude codex codex claude ");
+    assert_eq!(calls(), "codex claude codex codex codex claude ");
 }
 
 fn stays_outside_the_count(check: &[&str]) {
@@ -1092,4 +1092,14 @@ fn a_merged_pull_request_starts_a_new_count() {
     gh(r#"[{"mergedAt":"2099Y"},{"mergedAt":"2001Y"}]"#);
     assert_eq!(w.slop(END)["reviewer_passed"], true);
     assert_eq!(calls(), "claude claude ");
+    // A changed record never becomes an option of Git.
+    let path = w.dir.join("stages.json");
+    let mut stages: Vec<Value> = state::load(&path).unwrap();
+    let file = w.home.join("file");
+    let last = stages.last_mut().unwrap();
+    last["trees"] = json!([format!("--output={}", file.display())]);
+    last["last_transition_at"] = json!(4_102_444_800_i64);
+    state::save(&path, &stages).unwrap();
+    w.slop(&[END, &["--serious", "secrets"]].concat());
+    assert!(!file.exists());
 }

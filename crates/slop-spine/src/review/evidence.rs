@@ -29,6 +29,13 @@ fn row(item: &Value, fields: &[&str]) -> Option<Value> {
     Some(clean.into())
 }
 
+fn unrun(row: &Value) -> bool {
+    matches!(
+        row["status"].as_str(),
+        Some("could_not_run" | "skipped" | "not_run")
+    )
+}
+
 // Never flatten arbitrary reviewer keys.
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct Evidence(Map<String, Value>);
@@ -44,7 +51,7 @@ impl Evidence {
         let rows = self.0.get("scenarios").and_then(Value::as_array);
         rows.into_iter()
             .flatten()
-            .any(|r| r["id"] == id && r["status"] != "could_not_run")
+            .any(|r| r["id"] == id && !unrun(r))
     }
     pub(super) fn tests(&self, mut required: std::collections::BTreeSet<String>) -> &'static str {
         let scenarios = self.0.get("scenarios").and_then(Value::as_array);
@@ -62,14 +69,7 @@ impl Evidence {
             .is_some_and(|o| o.get("scenarios").is_some())
         {
             "incomplete"
-        } else if rows.is_empty()
-            || rows.iter().all(|r| {
-                matches!(
-                    r["status"].as_str(),
-                    Some("could_not_run" | "skipped" | "not_run")
-                )
-            })
-        {
+        } else if rows.iter().all(unrun) {
             "not run"
         } else if rows.iter().all(|r| {
             let Some(id) = r["id"].as_str() else {
