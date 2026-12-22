@@ -1,14 +1,16 @@
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
-#[test]
-fn desktop_requires_an_explicit_image_and_verified_control() {
-    let binary = env!("CARGO_BIN_EXE_slop");
-    let sandbox = slop_testkit::api::Sandbox::new(Path::new(binary)).unwrap();
-    let root = sandbox.home().canonicalize().unwrap();
-    let docker = root.join("docker");
-    slop_testkit::api::write_program(
-        &docker,
-        r#"#!/bin/sh
+const BINARY: &str = env!("CARGO_BIN_EXE_slop");
+const OTHER: &str = "DESKTOP_OTHER_SESSION";
+const CONTROL: &str = "DESKTOP_OPERATOR_HAS_CONTROL";
+// A file named view stands for a container with a live view and no client yet. The screen starts
+// only after the view password file is there.
+const DOCKER: &str = r#"#!/bin/sh
 set -eu
 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 state="$HOME/running"
@@ -18,49 +20,84 @@ context) test "$2" = inspect; echo unix:///fixture ;;
 ps) if test -f "$state"; then /bin/cat "$state"; fi ;;
 run)
     test "$last" = fixture:local
-    case " $* " in *" -p "*) exit 12;; esac
+    case " $* " in *" -p "*) test -f "$HOME/view";; esac
     case " $* " in *" --pull=never "*) ;; *) exit 13;; esac
     case " $* " in *" --cap-drop=ALL "*) ;; *) exit 14;; esac
+    /bin/rm -f "$HOME/screen"
     echo "$id" > "$state"
     echo "$id" ;;
 rm) test "$last" = "$id"; test "$(/bin/cat "$state")" = "$id"; /bin/rm "$state" ;;
+port) echo 127.0.0.1:6080 ;;
 exec)
     test "$(/bin/cat "$state")" = "$id"
     case " $* " in *" $id "*) ;; *) exit 15;; esac
+    # With a shm folder the keeper script itself runs, against the commands in fakes.
+    case "$last" in *keeper*) if test -d "$HOME/shm"; then
+        PATH="$HOME/fakes:/usr/bin:/bin"
+        exec /bin/bash -c "$(echo "$last" | sed "s,/dev/shm,$HOME/shm,g")"
+    fi ;; esac
     case "$last" in
+    *"> /dev/shm/live-view-password"*) echo on > "$HOME/screen" ;;
+    *"do xdotool getdisplaygeometry"*) test -f "$HOME/screen" ;;
+    *ICAClient/wfica*) /bin/cat > "$HOME/client" ;;
+    *mousemove_relative*) echo on > "$HOME/keeper" ;;
+    *"rm -f /dev/shm/keeper"*) /bin/rm -f "$HOME/keeper" ;;
     *getdisplaygeometry*png:-*) printf '1280 800\n\211PNG\r\n\032\nfixture' ;;
     *getdisplaygeometry*)
         changed=0
+        client=1
+        if test -f "$HOME/view" && ! test -f "$HOME/client"; then
+            client=0
+            (/bin/sleep 1; echo ticket > "$HOME/Downloads/a.ica") >/dev/null 2>&1 &
+        fi
         if test -f "$HOME/changed"; then changed=99999; fi
-        printf 'client=1\ngeometry=1280 800\nheld=0\ncaps=off\nchanged=%s\n' "$changed" ;;
+        printf 'client=%s\ngeometry=1280 800\nheld=0\ncaps=off\nchanged=%s\n' "$client" "$changed" ;;
     *mouseup*) echo 0 ;;
     *mousemove*|*xdotool*"key "*) echo "$last" > "$HOME/input" ;;
     *xclip*) test "$(/bin/cat)" = test ;;
     esac ;;
 *) exit 16 ;;
 esac
-"#,
-        0o700,
-    );
+"#;
+
+fn world() -> (slop_testkit::api::Sandbox, PathBuf) {
+    let sandbox = slop_testkit::api::Sandbox::new(Path::new(BINARY)).unwrap();
+    let root = sandbox.home().canonicalize().unwrap();
+    let docker = root.join("docker");
+    slop_testkit::api::write_program(&docker, DOCKER, 0o700);
+    (sandbox, root)
+}
+
+fn reply(mut command: Command, args: &[&str], reason: &str) -> serde_json::Value {
+    let out = command.output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    // A terminal can echo an end of input before the reply.
+    let json = text.find('{').map_or("", |start| text[start..].trim());
+    let reply: serde_json::Value = serde_json::from_str(json).expect(&text);
+    assert_eq!(out.status.success(), reason.is_empty(), "{args:?} {reply}");
+    if !reason.is_empty() {
+        assert_eq!(reply["reason"], reason, "{args:?}");
+    }
+    reply
+}
+
+fn worker(root: &Path, ws: &Path, args: &[&str], reason: &str) -> serde_json::Value {
+    let mut command = Command::new(BINARY);
+    command
+        .env("PATH", root)
+        .env("HOME", root)
+        .env("SLOPMEISTER_SESSION_WORKSPACE", ws)
+        .arg("desktop")
+        .args(args);
+    reply(command, args, reason)
+}
+
+#[test]
+fn desktop_requires_an_explicit_image_and_verified_control() {
+    let (_sandbox, root) = world();
     let owner = super::confirmed(&root, "owner");
     let other = super::confirmed(&root, "other");
-    let check = |ws: &Path, args: &[&str], reason: &str| {
-        let out = sandbox
-            .command(binary)
-            .env("PATH", &root)
-            .env("HOME", &root)
-            .env("SLOPMEISTER_SESSION_WORKSPACE", ws)
-            .arg("desktop")
-            .args(args)
-            .output()
-            .unwrap();
-        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(out.status.success(), reason.is_empty(), "{args:?} {reply}");
-        if !reason.is_empty() {
-            assert_eq!(reply["reason"], reason, "{args:?}");
-        }
-        reply
-    };
+    let check = |ws: &Path, args: &[&str], reason: &str| worker(&root, ws, args, reason);
     let run = |args: &[&str], reason: &str| check(&owner, args, reason);
     let running = root.join("running");
     let start = ["start", "--image", "fixture:local"];
@@ -68,7 +105,7 @@ esac
     assert!(!running.exists());
     run(&start, "");
     assert_eq!(run(&["status"], "")["owner"], "owner");
-    check(&other, &["shot"], "DESKTOP_OTHER_SESSION");
+    check(&other, &["shot"], OTHER);
     let click = ["click", "10", "20"];
     run(&click, "DESKTOP_LOOK_FIRST");
     let shot = run(&["shot"], "");
@@ -97,7 +134,7 @@ esac
     );
     run(&["clip", "test"], "");
     run(&["handover"], "");
-    run(&["shot"], "DESKTOP_OPERATOR_HAS_CONTROL");
+    run(&["shot"], CONTROL);
     run(&["takeover"], "");
     run(&click, "DESKTOP_LOOK_FIRST");
     fs::write(&running, "b".repeat(64)).unwrap();
@@ -109,4 +146,157 @@ esac
     assert_eq!(run(&["status"], "")["result"], "DESKTOP_GONE");
     run(&["stop", "--abandon"], "");
     assert!(!file.exists() && !running.exists());
+}
+
+/// Runs without a session, with or without a terminal on standard input.
+fn outside(root: &Path, terminal: bool, args: &[&str], reason: &str) -> serde_json::Value {
+    let mut command = if terminal {
+        let mut command = Command::new("/usr/bin/script");
+        if cfg!(target_os = "macos") {
+            command
+                .args(["-q", "/dev/null", BINARY, "desktop"])
+                .args(args);
+        } else {
+            let line = format!("'{BINARY}' desktop {}", args.join(" "));
+            command.args(["-qec", &line, "/dev/null"]);
+        }
+        command
+    } else {
+        let mut command = Command::new(BINARY);
+        command.stdin(Stdio::null()).arg("desktop").args(args);
+        command
+    };
+    command
+        .env("PATH", root)
+        .env("HOME", root)
+        .env("SHELL", "/bin/sh")
+        .env("DESKTOP_VIEW_PASSWORD", "abcdefg1")
+        .env_remove("SLOPMEISTER_SESSION_WORKSPACE");
+    reply(command, args, reason)
+}
+
+#[test]
+fn worker_uses_but_never_stops_the_desktop_that_the_operator_started() {
+    let (_sandbox, root) = world();
+    let owner = super::confirmed(&root, "owner");
+    let other = super::confirmed(&root, "other");
+    let run = |args: &[&str], reason: &str| worker(&root, &owner, args, reason);
+    let (running, keeper) = (root.join("running"), root.join("keeper"));
+    let input = root.join("input");
+    fs::write(root.join("view"), "").unwrap();
+    fs::create_dir(root.join("Downloads")).unwrap();
+    let gone = run(&["status"], "");
+    assert_eq!(gone["result"], "DESKTOP_GONE");
+    assert!(
+        gone["next"]
+            .as_str()
+            .unwrap()
+            .contains("slop desktop ready")
+    );
+
+    let ready = ["ready", "--image", "fixture:local", "--wait", "20"];
+    let nobody = "DESKTOP_NO_SESSION_IDENTITY";
+    outside(&root, false, &ready, nobody);
+    assert!(!running.exists());
+    outside(&root, true, &ready, "");
+    let desktop = fs::read(&running).unwrap();
+    assert!(keeper.exists());
+
+    run(&["shot"], CONTROL);
+    run(&["stop"], CONTROL);
+    run(&["takeover"], "");
+    assert!(!keeper.exists());
+    run(&["shot"], "");
+    for args in [
+        &["shot"][..],
+        &["takeover"],
+        &["click", "1", "2"],
+        &["stop"],
+    ] {
+        worker(&root, &other, args, OTHER);
+    }
+    for args in [&["shot"][..], &["takeover"], &["click", "1", "2"]] {
+        outside(&root, true, args, nobody);
+    }
+    outside(&root, false, &["stop"], nobody);
+    assert!(!input.exists());
+    run(&["click", "1", "2"], "");
+    assert!(input.exists());
+
+    run(
+        &["stop"],
+        "DESKTOP_STARTED_BY_ANOTHER: give it back with slop desktop handover",
+    );
+    run(&["handover"], "");
+    assert_eq!(fs::read(&running).unwrap(), desktop);
+    assert!(keeper.exists());
+    run(&["stop"], CONTROL);
+    run(&["takeover"], "");
+    outside(&root, true, &["stop"], "");
+    assert!(!running.exists());
+}
+
+/// The container is always Linux, and so is the flock command that the keeper needs.
+#[cfg(target_os = "linux")]
+#[test]
+fn keeper_moves_one_pixel_and_back_only_while_the_operator_has_control() {
+    use std::{thread::sleep, time::Duration};
+    let (_sandbox, root) = world();
+    let owner = super::confirmed(&root, "owner");
+    let run = |args: &[&str]| worker(&root, &owner, args, "");
+    for dir in ["shm", "fakes", "Downloads"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("view"), "").unwrap();
+    for (name, script) in [
+        ("sleep", "test \"$1\" = 240 && exec /bin/sleep 0.1"),
+        (
+            "pgrep",
+            "test \"$*\" = '-x wfica' && test -f \"$HOME/client\"",
+        ),
+        (
+            "xdotool",
+            "echo \"$*\" >> \"$HOME/moves\"; /bin/sleep 0.4; echo done >> \"$HOME/moves\"",
+        ),
+    ] {
+        let path = root.join("fakes").join(name);
+        slop_testkit::api::write_program(&path, format!("#!/bin/sh\n{script}\n"), 0o700);
+    }
+    let moves = || fs::read_to_string(root.join("moves")).unwrap_or_default();
+    let wait = |ready: &dyn Fn() -> bool| {
+        for _ in 0..200 {
+            if ready() {
+                return;
+            }
+            sleep(Duration::from_millis(25));
+        }
+        panic!("no change in the keeper: {}", moves());
+    };
+    let step = "mousemove_relative -- 1 0 sleep 0.2 mousemove_relative -- -1 0\n";
+    let under_way = || moves().ends_with(step);
+
+    outside(
+        &root,
+        true,
+        &["ready", "--image", "fixture:local", "--wait", "20"],
+        "",
+    );
+    wait(&under_way);
+    run(&["takeover"]);
+    let quiet = moves();
+    assert!(
+        quiet.ends_with("done\n"),
+        "takeover came before the end of a move"
+    );
+    sleep(Duration::from_secs(1));
+    assert_eq!(moves(), quiet);
+
+    run(&["handover"]);
+    wait(&|| moves().len() > quiet.len());
+    let pid = fs::read_to_string(root.join("shm/keeper")).unwrap();
+    let process = Path::new("/proc").join(pid.trim());
+    assert!(process.exists());
+    fs::remove_file(root.join("client")).unwrap();
+    wait(&|| !process.exists());
+    assert_eq!(moves().replace(&format!("{step}done\n"), ""), "");
 }
