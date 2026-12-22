@@ -246,6 +246,7 @@ fn begin(
 pub(crate) struct BotRefresh {
     pub sync: Vec<PathBuf>,
     pub stale_roster: Vec<PathBuf>,
+    pub refused: skills::Refused,
 }
 
 // An update can renew a receipt, but must never regenerate grants from a changed roster.
@@ -253,6 +254,7 @@ pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<BotRefresh> {
     let mut out = BotRefresh {
         sync: vec![],
         stale_roster: vec![],
+        refused: vec![],
     };
     let paths = Paths::new(home)?;
     if !paths.state().join("install.json").try_exists()? {
@@ -269,7 +271,13 @@ pub(crate) fn refresh_bot_releases(home: &Path) -> io::Result<BotRefresh> {
         None
     };
     let local_host = config::bots::local(home).ok();
-    for bot in skills::bots(home)? {
+    let (bots, refused) = skills::bots(home)?;
+    for (bot, why) in refused {
+        let skills = bot.join("skills");
+        let skills = skills.strip_prefix(home).map_err(io::Error::other)?;
+        out.refused.push((skills.into(), why));
+    }
+    for bot in bots {
         let skills_dir = bot.join("skills");
         let rel_skills = skills_dir
             .strip_prefix(home)
@@ -373,6 +381,9 @@ fn select(
                     .iter()
                     .any(|bot| home.join(name) == bot.join("skills"))
         });
+    if !skills_only {
+        skills::complete(&roster.refused)?;
+    }
     if skills_only && source.checkout.is_none() {
         for bot in &link_bots {
             let profile_path = bot.join(".slop/bot.json");

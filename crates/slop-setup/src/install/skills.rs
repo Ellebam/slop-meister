@@ -1,31 +1,56 @@
 use super::*;
 
-pub(crate) fn bots(home: &Path) -> io::Result<Vec<PathBuf>> {
+fn bot(item: &fs::DirEntry) -> io::Result<bool> {
+    let path = item.path();
+    if item.file_type()?.is_symlink() {
+        return Err(io::Error::other("unsafe bot home"));
+    }
+    if !item.file_type()?.is_dir() || !path.join("bot.json").try_exists()? {
+        return Ok(false);
+    }
+    let record: serde_json::Value = serde_json::from_slice(&read(&path.join("bot.json"), false)?)
+        .map_err(|_| io::Error::other("invalid bot.json"))?;
+    if !record.is_object() {
+        return Err(io::Error::other("invalid bot.json"));
+    }
+    parents(&path.join("skills"), false)?;
+    Ok(true)
+}
+
+/// Bot folders that no command may write to, with the reason.
+pub(crate) type Refused = Vec<(PathBuf, String)>;
+
+/// All bot homes and the refused folders.
+pub(crate) fn bots(home: &Path) -> io::Result<(Vec<PathBuf>, Refused)> {
     let base = home.join(".orca/bots");
     parents(&base, false)?;
+    let (mut bots, mut refused) = (vec![], vec![]);
     if !base.try_exists()? {
-        return Ok(vec![]);
+        return Ok((bots, refused));
     }
-    let mut bots = vec![];
     for item in fs::read_dir(base)? {
         let item = item?;
-        let path = item.path();
-        if item.file_type()?.is_symlink() {
-            return Err(io::Error::other("unsafe bot home"));
-        }
-        if item.file_type()?.is_dir() && path.join("bot.json").try_exists()? {
-            let record: serde_json::Value =
-                serde_json::from_slice(&read(&path.join("bot.json"), false)?)
-                    .map_err(|_| io::Error::other("invalid bot.json"))?;
-            if !record.is_object() {
-                return Err(io::Error::other("invalid bot.json"));
-            }
-            parents(&path.join("skills"), false)?;
-            bots.push(path);
+        match bot(&item) {
+            Ok(true) => bots.push(item.path()),
+            Ok(false) => (),
+            Err(e) => refused.push((item.path(), e.to_string())),
         }
     }
     bots.sort();
-    Ok(bots)
+    refused.sort();
+    Ok((bots, refused))
+}
+
+/// Refuse a run that needs every bot home.
+pub(crate) fn complete(refused: &[(PathBuf, String)]) -> io::Result<()> {
+    let Some((path, why)) = refused.first() else {
+        return Ok(());
+    };
+    let folder = path.to_string_lossy();
+    Err(io::Error::other(format!(
+        "bot folder {}: {why}",
+        folder.escape_default()
+    )))
 }
 
 pub(crate) fn inventory(home: &Path, dist: &Path) -> io::Result<BTreeMap<String, PathBuf>> {

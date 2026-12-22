@@ -454,7 +454,8 @@ fn linked_checkout_confirms_agy_launch() {
     let unverified = t.reply(&t.ws, &["claims", "close", "--workspace", s(&t.ws)]);
     assert_eq!(unverified["ok"], false, "{unverified}");
     assert_eq!(
-        unverified["error"], "unverified occupant: caller not bound",
+        unverified["error"],
+        "unverified occupant: no calling terminal, run this in the worker's own terminal",
         "{unverified}"
     );
 
