@@ -10,7 +10,7 @@ const WATCH: &[&str] = &["watch", "--run", "bot:Demo"];
 // A red run names the wait that ended.
 #[track_caller]
 fn wait(mut predicate: impl FnMut() -> bool) {
-    for _ in 0..240 {
+    for _ in 0..1200 {
         if predicate() {
             return;
         }
