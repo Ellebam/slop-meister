@@ -82,13 +82,6 @@ pub(crate) fn own_host() -> Option<String> {
 pub(crate) fn is_local_host(host: &str) -> bool {
     host == "local" || own_host().as_deref() == Some(host)
 }
-pub(crate) fn display_host(host: &str) -> String {
-    if host == "local" {
-        own_host().unwrap_or_else(|| "local".into())
-    } else {
-        host.to_owned()
-    }
-}
 
 pub(crate) fn inventory(host: &str) -> Result<Value, String> {
     if host.len() > 64 || !crate::plots::name(host) {
@@ -183,7 +176,7 @@ fn row(ws: &str, repo: &str, a: &Value, t: u64) -> Value {
         text(&a["agentType"])
     };
     json!({"workspace":ws,"repo":repo,"tool":tool,"orcaSessionId":text(&a["orcaSessionId"]),"live":a["hasLivePty"]==true,
-        "interrupted":a["interrupted"]!=false,"state":state,"stateMinutes":stamp(&a["updatedAt"],t).map(|s|(t-s)/MINUTE),"wait":wait,"waitAt":wait_at,
+        "interrupted":a["interrupted"]!=false,"state":state,"turnEnded":a["mainAgent"]["state"]=="done","stateMinutes":stamp(&a["updatedAt"],t).map(|s|(t-s)/MINUTE),"wait":wait,"waitAt":wait_at,
         "last":last,"responseAt":done,"response":(!last.is_empty()).then(||hex::sha256(last.as_bytes()))})
 }
 
@@ -289,7 +282,7 @@ fn local_with(
                         std::process::id(),
                     )
                 });
-            out[*ws]["runningCommand"] = running.unwrap_or(Value::Null);
+            out[*ws]["runningCommand"] = running.unwrap_or_else(|| "unknown".into());
         }
     }
     Ok(out)
@@ -435,6 +428,9 @@ fn complete(v: &Value) -> bool {
 }
 
 fn running_command(v: &Value) -> Value {
+    if v == "unknown" {
+        return v.clone();
+    }
     let Some(name) = v["name"].as_str() else {
         return Value::Null;
     };
