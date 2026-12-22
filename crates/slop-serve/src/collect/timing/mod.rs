@@ -188,7 +188,7 @@ pub(crate) fn run(args: &clap::ArgMatches) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(4);
     let (rows, limit) = match (args.get_flag("live"), args.get_one::<String>("since")) {
         (true, None) => {
-            let inv = source::orca(&["terminal", "list"])?;
+            let inv = source::orca(&["terminal", "list"], Duration::from_secs(10))?;
             if inv["truncated"] == true || !inv["nextCursor"].is_null() {
                 return Err("incomplete".into());
             }

@@ -1,4 +1,4 @@
-use super::{Result, source::orca, text};
+use super::{Result, source::orca};
 use crate::receive::{handle, host, stream::request_id};
 use regex::Regex;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -24,34 +24,63 @@ pub(super) struct Sender {
     child: Option<Child>,
     buffer: Vec<u8>,
 }
-fn reveal(node: &str, term: &str) -> bool {
+/// The reason behind an Orca error code.
+fn reason(code: &str) -> &'static str {
+    let has = |words: &[&str]| words.iter().any(|w| code.contains(w));
+    if matches!(
+        code,
+        "terminal_handle_stale" | "terminal_gone" | "terminal_not_found" | "terminal_exited"
+    ) {
+        "gone"
+    } else if has(&["timeout"]) {
+        "timeout"
+    } else if has(&["busy", "overloaded"]) {
+        "busy"
+    } else if has(&[
+        "unavailable",
+        "disconnected",
+        "asleep",
+        "waking",
+        "connection_failed",
+        "open_failed",
+    ]) {
+        "offline"
+    } else {
+        "failed"
+    }
+}
+
+/// Opens a session in Orca, or says why it did not open.
+fn reveal(node: &str, term: &str) -> std::result::Result<(), &'static str> {
     if !host(node) || !handle(term) {
-        return false;
+        return Err("failed");
     }
     let local = env::var("IKARUS_HOST").is_ok_and(|s| s == node);
     let env = if local { "local" } else { node };
-    let Ok(result) = orca(&["terminal", "list", "--environment", env]) else {
-        return false;
-    };
-    if !result["terminals"].as_array().is_some_and(|list| {
-        list.iter().any(|t| {
-            t["handle"] == term
-                && t["orphaned"] != true
-                && t["connected"] == true
-                && !text(&t["agentIdentity"]).is_empty()
+    // The page waits eight seconds, so both commands share less.
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let ask = |args: &[&str]| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        orca(&[args, &["--environment", env]].concat(), left).map_err(|e| {
+            if Instant::now() + Duration::from_millis(100) >= deadline {
+                "timeout"
+            } else {
+                reason(&e.to_string())
+            }
         })
+    };
+    let result = ask(&["terminal", "list"])?;
+    if !result["terminals"].as_array().is_some_and(|list| {
+        list.iter()
+            .any(|t| t["handle"] == term && t["orphaned"] != true && t["connected"] == true)
     }) {
-        return false;
+        return Err("gone");
     }
-    orca(&[
-        "terminal",
-        "switch",
-        "--terminal",
-        term,
-        "--environment",
-        env,
-    ])
-    .is_ok_and(|v| v["focus"]["navigated"] == true)
+    if ask(&["terminal", "switch", "--terminal", term])?["focus"]["navigated"] == true {
+        Ok(())
+    } else {
+        Err("failed")
+    }
 }
 
 impl Sender {
@@ -169,7 +198,10 @@ impl Sender {
                         return Ok(());
                     }
                     ["Show", id, node, term] if request_id(id) => {
-                        let result = if reveal(node, term) { "ok" } else { "fail" };
+                        let result = match reveal(node, term) {
+                            Ok(()) => "ok".into(),
+                            Err(reason) => format!("fail {reason}"),
+                        };
                         outbound = format!("ShowResult {id} {result}\n").into_bytes();
                         written = 0;
                     }

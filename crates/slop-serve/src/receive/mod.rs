@@ -125,18 +125,33 @@ pub(crate) fn handle(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
 }
 
-pub(crate) fn target(dir: &Path, node: &str, term: &str) -> bool {
-    handle(term)
-        && read(dir, node).is_ok_and(|s| {
-            let id = format!("{node}:{term}");
-            fresh(&s)
-                && s["host"]["sources"]["terminals"] == true
-                && s["sessions"].as_array().is_some_and(|rows| {
-                    let mut matches = rows.iter().filter(|r| r["id"] == id);
-                    matches.next().is_some_and(|r| {
-                        r["status"] == "connected"
-                            && !matches!(r["role"].as_str(), Some("bot" | "dispatcher"))
-                    }) && matches.next().is_none()
-                })
-        })
+/// Why a session did not open. The page has one sentence for each word.
+pub(crate) fn reason(word: &str) -> &'static str {
+    ["gone", "timeout", "offline", "busy"]
+        .into_iter()
+        .find(|r| *r == word)
+        .unwrap_or("failed")
+}
+
+/// Whether a session can open. A late host still names its sessions, and Orca itself knows whether they are there.
+pub(crate) fn target(dir: &Path, node: &str, term: &str) -> std::result::Result<(), &'static str> {
+    let s = read(dir, node).map_err(|_| "offline")?;
+    // Without the list of sessions a missing one is not known to be closed.
+    if s["host"]["sources"]["terminals"] != true {
+        return Err("offline");
+    }
+    let id = format!("{node}:{term}");
+    let mut matches = s["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["id"] == id);
+    let open = matches.next().is_some_and(|r| {
+        r["status"] == "connected" && !matches!(r["role"].as_str(), Some("bot" | "dispatcher"))
+    }) && matches.next().is_none();
+    if open && handle(term) {
+        Ok(())
+    } else {
+        Err("gone")
+    }
 }

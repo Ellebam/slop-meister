@@ -41,7 +41,10 @@ fn data(status: u16, value: &Value) -> Reply {
     reply(status, "application/json", value.to_string())
 }
 fn fail(status: u16) -> Reply {
-    data(status, &json!({"ok":false}))
+    refuse(status, "failed")
+}
+fn refuse(status: u16, reason: &str) -> Reply {
+    data(status, &json!({"ok":false,"reason":reason}))
 }
 fn immutable(res: &mut Reply) {
     res.headers_mut().insert(
@@ -120,11 +123,18 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
         }
         let (id, rx) = match viewer.borrow_mut().show(cfg, text(&value["id"])) {
             Ok(request) => request,
-            Err(code) => return fail(code),
+            Err((code, reason)) => return refuse(code, reason),
         };
-        let ok = matches!(timeout(Duration::from_secs(8), rx).await, Ok(Ok(true)));
+        // The stream of the sender can end before its answer.
+        let reason = match timeout(Duration::from_secs(8), rx).await {
+            Ok(answer) => answer.unwrap_or("offline"),
+            Err(_) => "timeout",
+        };
         viewer.borrow_mut().pending.remove(&id);
-        return data(200, &json!({"ok":ok}));
+        if reason.is_empty() {
+            return data(200, &json!({"ok":true}));
+        }
+        return refuse(200, reason);
     }
     if req.method() != "GET" {
         return fail(405);
@@ -165,8 +175,9 @@ async fn handle(req: Request<Incoming>, cfg: &Config, viewer: &RefCell<Viewer>) 
                 v.sync(cfg, false);
             } else {
                 v.pages.retain(|tx| !tx.is_closed());
+                // A new page always gets a stream. The oldest one closes, and its page waits for a tap.
                 if v.pages.len() >= 10 {
-                    return fail(503);
+                    let _ = v.pages.remove(0).try_send(frame("full", &json!({})));
                 }
                 let _ = tx.try_send(frame("state", &v.live.state));
                 v.pages.push(tx);

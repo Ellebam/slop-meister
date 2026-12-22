@@ -43,7 +43,8 @@ pub(super) fn agents(trees: &[Value]) -> (Vec<Value>, Vec<&str>) {
     (agents, bots)
 }
 
-pub(super) fn orca(args: &[&str]) -> Result<Value> {
+/// Runs one Orca command. Orca prints its answer also when it refuses, and the error is then its code.
+pub(super) fn orca(args: &[&str], timeout: Duration) -> Result<Value> {
     let program = if cfg!(target_os = "macos") {
         "/Applications/Orca.app/Contents/Resources/bin/orca"
     } else {
@@ -55,15 +56,12 @@ pub(super) fn orca(args: &[&str]) -> Result<Value> {
             .arg("--json")
             .env_remove("ORCA_PAIRING_CODE")
             .env_remove("ORCA_ENVIRONMENT"),
-        Duration::from_secs(10),
+        timeout,
         8 * 1024 * 1024,
     )?;
-    if out.code != 0 {
-        return Err("orca".into());
-    }
     let mut reply: Value = serde_json::from_slice(&out.stdout)?;
-    if reply["ok"] != true || !reply["result"].is_object() {
-        return Err("reply".into());
+    if out.code != 0 || reply["ok"] != true || !reply["result"].is_object() {
+        return Err(text(&reply["error"]["code"]).into());
     }
     Ok(reply["result"].take())
 }
@@ -135,7 +133,10 @@ impl Inventory {
                 ),
                 ("bots", &["bot", "list"]),
             ] {
-                jobs.push((field, scope.spawn(move || orca(args))));
+                jobs.push((
+                    field,
+                    scope.spawn(move || orca(args, Duration::from_secs(10))),
+                ));
             }
             for (field, job) in jobs {
                 if let Ok(Ok(mut result)) = job.join() {
