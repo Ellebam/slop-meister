@@ -334,7 +334,7 @@ pub(super) fn run(
         ready.check(|deadline| {
             let slot = if allocated {
                 let repo = repo.as_deref().ok_or("missing slot checkout")?;
-                let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"))
+                let slot = slots::owned(repo, &ws, &o.plot, o.get("slot"), false)
                     .map_err(|e| format!(".slot.env {e}. Inspect slot status before recovery."))?;
                 // Only interrupted setup can still produce missing outputs on redispatch.
                 if !prepared && redispatch_slot && slot.pending(repo, &ws, o, &plot)?.is_some() {

@@ -16,7 +16,7 @@ fn refuses_a_second_release_for_same_workspace_inode() {
     assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 1);
 }
 
-use crate::workspace::{hash, home, pinned, private};
+use crate::workspace::{absent, hash, home, pinned, private};
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, release::Digest, state};
 use std::{
@@ -331,26 +331,8 @@ fn retire_absent_in(root: &Path, ws: &Path) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    private(&dir)?;
-    let prefix = format!("{}.", hash(ws.as_os_str().as_encoded_bytes()));
-    let mut matched = None;
-    for entry in fs::read_dir(&dir).map_err(|_| "unreadable launch references")? {
-        let entry = entry.map_err(|_| "unreadable launch references")?;
-        let name = entry.file_name();
-        if !name.to_str().is_some_and(|n| n.starts_with(&prefix)) {
-            continue;
-        }
-        let record: Value =
-            state::load(&entry.path()).map_err(|_| "unreadable launch reference")?;
-        if record["version"] == 1
-            && record["workspace"] == json!(ws)
-            && let (Some(dev), Some(ino)) = (record["dev"].as_u64(), record["ino"].as_u64())
-            && matched.replace((dev, ino)).is_some()
-        {
-            return Err("ambiguous launch reference".into());
-        }
-    }
-    let Some((dev, ino)) = matched else {
+    let Some((dev, ino)) = saved_in(root, ws)? else {
+        let prefix = format!("{}.", hash(ws.as_os_str().as_encoded_bytes()));
         if lookup(root)?.is_some_and(|index| {
             index["refs"]
                 .as_object()
@@ -362,6 +344,90 @@ fn retire_absent_in(root: &Path, ws: &Path) -> Result<bool, String> {
     };
     release(root, ws, dev, ino)?;
     Ok(true)
+}
+
+/// The folder identity in the one launch reference of this workspace path.
+pub(crate) fn saved(ws: &Path) -> Result<Option<(u64, u64)>, String> {
+    saved_in(&home()?.state(), ws)
+}
+
+fn saved_in(root: &Path, ws: &Path) -> Result<Option<(u64, u64)>, String> {
+    let dir = root.join("launch-refs");
+    if absent(&dir) {
+        return Ok(None);
+    }
+    private(&dir)?;
+    let prefix = format!("{}.", hash(ws.as_os_str().as_encoded_bytes()));
+    let mut matched = None;
+    for entry in fs::read_dir(&dir).map_err(|_| "unreadable launch references")? {
+        let entry = entry.map_err(|_| "unreadable launch references")?;
+        let name = entry.file_name();
+        if !name
+            .to_str()
+            .is_some_and(|n| n.starts_with(&prefix) && referenced(n))
+        {
+            continue;
+        }
+        let Some(record) = load(&entry.path())? else {
+            continue;
+        };
+        if record["version"] == 1
+            && record["workspace"] == json!(ws)
+            && let (Some(dev), Some(ino)) = (record["dev"].as_u64(), record["ino"].as_u64())
+            && matched.replace((dev, ino)).is_some()
+        {
+            return Err("ambiguous launch reference".into());
+        }
+    }
+    Ok(matched)
+}
+
+/// Whether a file name has the form that `reference` gives. A stopped write leaves other names behind.
+fn referenced(name: &str) -> bool {
+    let parts: Vec<_> = name.split('.').collect();
+    let number = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+    matches!(parts[..], [key, dev, ino, "json"]
+        if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) && number(dev) && number(ino))
+}
+
+/// Reads one listed reference. Another session can retire it after the listing.
+fn load(path: &Path) -> Result<Option<Value>, String> {
+    match state::load::<Value>(path) {
+        Ok(record) if record["workspace"].is_string() => Ok(Some(record)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        _ => Err(format!(
+            "unreadable launch reference {}. Look at it, then move it away",
+            crate::repository::sanitize(&path.to_string_lossy())
+        )),
+    }
+}
+
+/// Launched workspaces with the same name in other repositories.
+pub(crate) fn namesakes(ws: &Path) -> Result<Vec<PathBuf>, String> {
+    let dir = home()?.state().join("launch-refs");
+    let mut found = Vec::new();
+    if absent(&dir) {
+        return Ok(found);
+    }
+    private(&dir)?;
+    for entry in fs::read_dir(&dir).map_err(|_| "unreadable launch references")? {
+        let entry = entry.map_err(|_| "unreadable launch references")?;
+        if !entry.file_name().to_str().is_some_and(referenced) {
+            continue;
+        }
+        let Some(record) = load(&entry.path())? else {
+            continue;
+        };
+        let other = Path::new(
+            record["workspace"]
+                .as_str()
+                .ok_or("invalid launch reference")?,
+        );
+        if other != ws && other.file_name() == ws.file_name() {
+            found.push(other.to_owned());
+        }
+    }
+    Ok(found)
 }
 
 // The caller holds `IndexLock`. Any interrupted update leaves GC unable to delete.
@@ -422,6 +488,18 @@ fn legacy_references_allow_launch_without_claiming_complete_inventory() {
     release(&root, &next, m.dev(), m.ino()).unwrap();
     assert!(!index.exists());
     assert_eq!(root.join("launch-refs").read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn only_a_retired_reference_counts_as_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("worker");
+    assert!(referenced(&reference(&ws, 66306, 1)));
+    assert!(!referenced(".tmpQ7x2Lk"));
+    let path = dir.path().join(reference(&ws, 66306, 1));
+    assert_eq!(load(&path), Ok(None));
+    fs::write(&path, "").unwrap();
+    assert!(load(&path).is_err());
 }
 
 #[test]

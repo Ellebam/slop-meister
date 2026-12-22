@@ -1,11 +1,14 @@
-use super::{home, location, occupants, verify};
+use super::{
+    absent, collect_occupants, home, inspect, location, occupants, occupants_rows, private, read,
+    unlinked,
+};
 use crate::{
     clients,
     launch::{input, pin},
     plots, repository, slots,
 };
 use serde_json::{Value, json};
-use slop_core::api::{lock::Lock, state};
+use slop_core::api::{lock::Lock, state, validate::is_git_sha};
 use slop_spine::ship::git;
 use std::{
     fs,
@@ -46,12 +49,20 @@ fn scope(ws: &Path) -> Result<Option<&Path>, String> {
     Ok(Some(repo))
 }
 
-fn checked(
-    ws: &Path,
-    force: bool,
-    git_tree: bool,
-    caller: Option<&Value>,
-) -> Result<(u64, u64), String> {
+fn claim(dir: &Path, ws: &Path) -> Result<(), String> {
+    match state::load::<Value>(&dir.join("issue.json")) {
+        Ok(row)
+            if row["workspace"] == json!(ws)
+                && matches!(row["phase"].as_str(), Some("closed" | "released")) =>
+        {
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err("active or uncertain issue claim".into()),
+    }
+}
+
+fn identity(ws: &Path) -> Result<(u64, u64), String> {
     let m = ws.symlink_metadata().map_err(|_| "missing workspace")?;
     if !m.is_dir()
         || m.uid() != rustix::process::getuid().as_raw()
@@ -62,14 +73,18 @@ fn checked(
     {
         return Err("foreign workspace or caller inside workspace".into());
     }
-    let path = location(ws)?.join("issue.json");
-    match state::load::<Value>(&path) {
-        Ok(row)
-            if row["workspace"] == json!(ws)
-                && matches!(row["phase"].as_str(), Some("closed" | "released")) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-        _ => return Err("active or uncertain issue claim".into()),
-    }
+    Ok((m.dev(), m.ino()))
+}
+
+fn checked(
+    ws: &Path,
+    force: bool,
+    finish: bool,
+    git_tree: bool,
+    caller: Option<&Value>,
+) -> Result<(u64, u64), String> {
+    let id = identity(ws)?;
+    claim(&location(ws)?, ws)?;
     if occupants(ws)? != caller.into_iter().cloned().collect::<Vec<_>>() {
         return Err("workspace occupied".into());
     }
@@ -79,11 +94,13 @@ fn checked(
             ws,
             &["status", "--porcelain", "-z", "--untracked-files=all"],
         )?
-        .is_empty()
+        .split_terminator('\0')
+        // The stopped removal deleted these files. Git still holds their content.
+        .all(|row| finish && row.starts_with(" D "))
     {
         return Err("workspace contains unsaved work".into());
     }
-    Ok((m.dev(), m.ino()))
+    Ok(id)
 }
 
 fn nested(ws: &Path, allowed: &[PathBuf]) -> Result<(), String> {
@@ -211,8 +228,7 @@ fn make_writable(root: &Path, expected_id: Option<(u64, u64)>) -> Result<(), Str
     make_writable_fd(&fd, root, uid, expected_id, 0)
 }
 
-fn worktree_locked(root: &Path, ws: &Path) -> Result<(), String> {
-    let git_dir = PathBuf::from(git(ws, &["rev-parse", "--absolute-git-dir"])?);
+fn worktree_locked(root: &Path, ws: &Path, git_dir: &Path) -> Result<(), String> {
     if git_dir.join("locked").symlink_metadata().is_ok() {
         let safe_root = clients::quote(&repository::sanitize(&root.to_string_lossy()));
         let safe_ws = clients::quote(&repository::sanitize(&ws.to_string_lossy()));
@@ -221,6 +237,169 @@ fn worktree_locked(root: &Path, ws: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn git_dir(ws: &Path) -> Result<PathBuf, String> {
+    git(ws, &["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
+}
+
+fn listed(repo: &Path, ws: &Path) -> Result<bool, String> {
+    let row = format!("worktree {}", ws.display());
+    Ok(git(repo, &["worktree", "list", "--porcelain", "-z"])?
+        .split('\0')
+        .any(|v| v == row))
+}
+
+/// Git's folder for a worktree that lost its own link to it.
+fn registration(repo: &Path, ws: &Path) -> Result<Option<PathBuf>, String> {
+    if !listed(repo, ws)? {
+        return Ok(None);
+    }
+    for entry in fs::read_dir(repo.join(".git/worktrees")).map_err(|_| "unreadable worktrees")? {
+        let dir = entry.map_err(|_| "unreadable worktrees")?.path();
+        let state = state::load::<Value>(&dir.join("slopmeister-config/state.json"));
+        if state.is_ok_and(|s| s["worktree"] == json!(ws)) {
+            private(&dir.join("slopmeister-config"))?;
+            return Ok(Some(dir));
+        }
+    }
+    Err("registered workspace has no session state".into())
+}
+
+/// Refuses when Git's record of a lost worktree is not on the expected branch. Deleting the record
+/// also deletes its HEAD, which can be the only name of a commit.
+fn on_branch(repo: &Path, ws: &Path, dir: &Path, name: &str) -> Result<(), String> {
+    let row = format!("worktree {}", ws.display());
+    let list = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
+    let entry = list
+        .split("\0\0")
+        .find(|entry| entry.split('\0').next() == Some(&row))
+        .ok_or("worktree record changed")?;
+    let field = |key: &str| entry.split('\0').find_map(|line| line.strip_prefix(key));
+    let branch = field("branch refs/heads/");
+    if branch == Some(name) {
+        return Ok(());
+    }
+    let head = field("HEAD ").ok_or("unreadable worktree HEAD")?;
+    let quote = |path: &Path| clients::quote(&repository::sanitize(&path.to_string_lossy()));
+    let mut found = match branch {
+        Some(branch) => format!("on branch {}", repository::sanitize(branch)),
+        None => "detached".into(),
+    };
+    found = format!("worktree HEAD is {found} at {head}, expected branch {name}");
+    if branch.is_none() {
+        let mut commits = vec![head.to_owned()];
+        // A paused rebase keeps the commit it started from only here.
+        for file in ["rebase-merge/orig-head", "rebase-apply/orig-head"] {
+            if !absent(&dir.join(file)) {
+                let text = String::from_utf8(read(&dir.join(file))?);
+                commits.push(text.map_err(|_| "unreadable rebase")?.trim().to_owned());
+            }
+        }
+        for (i, commit) in commits.iter().enumerate() {
+            if !is_git_sha(commit) || git(repo, &["cat-file", "-e", commit]).is_err() {
+                return Err(format!(
+                    "the worktree record is damaged and can hold commits that no branch has. Inspect HEAD and logs/HEAD in {}",
+                    quote(dir)
+                ));
+            }
+            found.push_str(&format!(
+                ". Save commits with: git -C {} branch {name}-saved-{} {commit}",
+                quote(repo),
+                i + 1
+            ));
+        }
+    }
+    Err(format!(
+        "{found}. Return to the branch with: git --git-dir {} symbolic-ref HEAD refs/heads/{name}",
+        quote(dir)
+    ))
+}
+
+fn vacant(ws: &Path) -> Result<(), String> {
+    if collect_occupants(ws, &occupants_rows()?)?.is_empty() {
+        Ok(())
+    } else {
+        Err("workspace occupied".into())
+    }
+}
+
+/// Completes a slot release that stopped after Git's link, Git's record or the worktree was gone.
+fn finish(repo: &Path, ws: &Path, plot: &str, n: &str, force: bool) -> Result<Value, String> {
+    let name = ws.file_name().unwrap().to_str().unwrap();
+    let id = if absent(ws) {
+        None
+    } else {
+        Some(identity(ws)?)
+    };
+    let record = registration(repo, ws)?;
+    vacant(ws)?;
+    if id.is_none() && record.is_none() && !slots::holds(plot, n)? {
+        slots::settled(repo, ws)?;
+        pin::retire_absent(ws)?;
+        return Ok(json!({"workspace":ws,"removed":false,"branches_kept":true}));
+    }
+    if let Some(dir) = &record {
+        let config = dir.join("slopmeister-config");
+        let s: Value = state::load(&config.join("state.json"))
+            .map_err(|_| "missing or invalid session state")?;
+        if s["version"] != 3
+            || s["plot"] != plot
+            || s["allocation"] != ".slot.env"
+            || !s["session"].is_null()
+            || s.get("task").is_some_and(|v| v != name)
+        {
+            return Err("foreign allocation".into());
+        }
+    }
+    let clear = || -> Result<(), String> {
+        if let Some(dir) = &record {
+            claim(&dir.join("slopmeister-config"), ws)?;
+            worktree_locked(repo, ws, dir)?;
+            on_branch(repo, ws, dir, name)?;
+        }
+        if id.is_some() {
+            nested(ws, &[ws.to_owned()])?;
+        }
+        Ok(())
+    };
+    clear()?;
+    // Without Git's record only the launch reference shows that this folder was a launched workspace.
+    match pin::saved(ws)? {
+        Some(saved) if id.is_none_or(|id| id == saved) => (),
+        None if record.is_some() => (),
+        _ => return Err("no launch record confirms this slot".into()),
+    }
+    let slot = slots::owned(repo, ws, plot, Some(n), true)?;
+    if id.is_some() && !force {
+        return Err(format!(
+            "Git's link to this worktree is gone, so nobody can tell whether unsaved work is lost. Inspect {} first. To delete it anyway run: {}",
+            clients::quote(&repository::sanitize(&ws.to_string_lossy())),
+            slots::command(repo, plot, name, n, true)
+        ));
+    }
+    slot.stop()?;
+    // Stopping a stack can take minutes, so the state can differ now.
+    vacant(ws)?;
+    clear()?;
+    slot.check()?;
+    if let Some(id) = id {
+        make_writable(ws, Some(id))?;
+        fs::remove_dir_all(ws).map_err(|e| {
+            format!(
+                "cannot delete {}: {}",
+                repository::sanitize(&ws.to_string_lossy()),
+                repository::sanitize(&e.to_string())
+            )
+        })?;
+    }
+    if record.is_some() {
+        let path = ws.to_str().ok_or("invalid path")?;
+        git(repo, &["worktree", "remove", "--force", path])?;
+    }
+    slot.release()?;
+    pin::retire_absent(ws)?;
+    Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
 }
 
 pub(crate) fn remove(
@@ -243,7 +422,30 @@ pub(super) fn execute(
     let locks = state_dir.join("launch-locks");
     pin::ensure(&locks)?;
     let _guard = Lock::acquire(&locks.join(name)).map_err(|_| "workspace busy")?;
-    let s = verify(ws)?;
+    // Only an explicit slot number completes a removal that stopped halfway.
+    let partial = slot.is_some_and(|(_, n)| n.is_some());
+    if let (Some(repo), Some((plot, n))) = (repo, slot) {
+        let lost = if absent(ws) {
+            Some("worktree")
+        } else if unlinked(ws) {
+            Some("Git link of the worktree")
+        } else {
+            None
+        };
+        match (lost, n) {
+            (Some(_), Some(n)) => return finish(repo, ws, plot, n, force),
+            (None, Some(_)) => (),
+            (lost, None) => {
+                let slot_file = absent(&ws.join(".slot.env")).then_some(".slot.env");
+                if let Some(lost) = lost.or(slot_file) {
+                    return Err(format!(
+                        "missing {lost}, add --slot <n>. slop slot status <repo> names the number."
+                    ));
+                }
+            }
+        }
+    }
+    let s = inspect(ws, partial)?;
     if s["directory"] != repo.is_none() || s.get("task").is_some_and(|v| v != name) {
         return Err("wrong session type or name".into());
     }
@@ -253,7 +455,7 @@ pub(super) fn execute(
         if stop {
             (repository::members(ws, &s)?, vec![])
         } else {
-            repository::removable_members(ws, &s)?
+            repository::removable_members(ws, &s, partial)?
         }
     } else {
         (vec![json!({"worktree":ws})], vec![])
@@ -270,11 +472,12 @@ pub(super) fn execute(
         let id = checked(
             path,
             force,
+            partial,
             repo.is_some(),
             retiring.filter(|_| path == ws).map(|r| r.0),
         )?;
         if let Some(root) = row["repository"].as_str() {
-            worktree_locked(Path::new(root), path)?;
+            worktree_locked(Path::new(root), path, &git_dir(path)?)?;
         }
         paths.push(path.to_owned());
         checked_rows.push((path, id, row["repository"].as_str()));
@@ -293,6 +496,7 @@ pub(super) fn execute(
             ws,
             plot,
             wanted,
+            partial,
         )?)
     } else {
         if !s["allocation"].is_null() || ws.join(".slot.env").symlink_metadata().is_ok() {
@@ -321,13 +525,13 @@ pub(super) fn execute(
         slot.stop()?;
     }
     for (path, (dev, ino), root) in checked_rows {
-        if checked(path, force, root.is_some(), None)? != (dev, ino) {
+        if checked(path, force, partial, root.is_some(), None)? != (dev, ino) {
             return Err("workspace replaced".into());
         }
         if let Some(root) = root {
             let root = Path::new(root);
             repository::registered(root, path, name)?;
-            worktree_locked(root, path)?;
+            worktree_locked(root, path, &git_dir(path)?)?;
             make_writable(path, Some((dev, ino)))?;
             if let Err(err) = git(
                 root,
@@ -338,13 +542,7 @@ pub(super) fn execute(
                     path.to_str().ok_or("invalid path")?,
                 ],
             ) {
-                let still_registered = git(root, &["worktree", "list", "--porcelain", "-z"])
-                    .map(|list| {
-                        list.split('\0')
-                            .any(|v| v == format!("worktree {}", path.display()))
-                    })
-                    .unwrap_or(true);
-                if still_registered {
+                if listed(root, path).unwrap_or(true) {
                     return Err(format!(
                         "cannot remove worktree {}: {err}. Inspect worktree locks or permissions and retry.",
                         repository::sanitize(&path.to_string_lossy())
@@ -382,6 +580,16 @@ pub(super) fn execute(
         {
             return Err("workspace removal unconfirmed".into());
         }
+        // The launch reference confirms the slot when a release stops here, so it goes last.
+        if path == ws
+            && let Some(slot) = &allocation
+        {
+            slot.release().map_err(|e| {
+                let (plot, n) = (&slot.env["SLOT_TARGET"], &slot.env["SLOT"]);
+                let command = slots::command(repo.unwrap(), plot, name, n, false);
+                format!("{e}, finish with: {command}")
+            })?;
+        }
         {
             let retire = || -> Result<(), String> {
                 let index = pin::lock_index(&state_dir)?;
@@ -401,21 +609,11 @@ pub(super) fn execute(
                 } else {
                     format!("slop workspace remove {q}")
                 };
-                let mut msg = format!(
+                return Err(format!(
                     "{e}; directory was removed, retire the remaining launch reference with: {hint}"
-                );
-                if path == ws
-                    && let Some(slot) = allocation
-                    && let Err(slot_err) = slot.release()
-                {
-                    msg.push_str(&format!("; slot release also failed: {slot_err}"));
-                }
-                return Err(msg);
+                ));
             }
         }
-    }
-    if let Some(slot) = allocation {
-        slot.release()?;
     }
     Ok(json!({"workspace":ws,"removed":true,"branches_kept":true}))
 }
@@ -430,12 +628,10 @@ pub(crate) fn forget(ws: &Path) -> Result<Value, String> {
         return Err("cannot forget live or registered workspace".into());
     }
     if let Some(repo) = repo {
-        if git(repo, &["worktree", "list", "--porcelain", "-z"])?
-            .split('\0')
-            .any(|v| v == format!("worktree {arg}"))
-        {
+        if listed(repo, ws)? {
             return Err("cannot forget live or registered workspace".into());
         }
+        slots::settled(repo, ws)?;
         let list = clients::orca(&["repo", "list"])?;
         let mut ids = list["repos"]
             .as_array()
