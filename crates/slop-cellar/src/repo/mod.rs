@@ -243,6 +243,7 @@ pub(crate) fn dispatch(cmd: &str, args: &[&str]) -> Result<String> {
     if dir.starts_with(&root) || root.starts_with(&dir) || r.dir.is_symlink() {
         return Err(fail("Git directory must be separate"));
     }
+    crate::lint::tell_copies(&r.root);
     match (cmd, args) {
         ("init", _) => {
             crate::lease::install()?;

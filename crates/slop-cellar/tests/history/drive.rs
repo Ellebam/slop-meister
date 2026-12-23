@@ -88,3 +88,48 @@ exit 7
         );
     }
 }
+
+#[test]
+fn every_command_tells_of_a_note_the_sync_put_aside() {
+    let h = Home::new();
+    h.run(&["init"]);
+    let stderr = |args: &[&str]| {
+        let out = h.call(args, 0).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        (checked(out), text)
+    };
+    let note = "it's $(touch ran).md";
+    let copy = "it's $(touch ran).sync-conflict-linux1.md";
+    h.commit(note, "# Rows\n\n- base\n- winner\n\n## End\n");
+    assert_eq!(stderr(&["status", "--porcelain"]).1, "");
+
+    h.note(copy, "# Rows\n\n- base\n- loser\n\n## End\n");
+    h.note("other.md", "text");
+    let status = ["status", "--porcelain", "--", note];
+    let (stdout, told) = stderr(&status);
+    assert!(!stdout.contains("conflict"), "{stdout}");
+    assert!(told.starts_with(note) && told.contains(copy), "{told}");
+    for args in [
+        &["commit", "Other", "--", "other.md"][..],
+        &["sweep"],
+        &["log"],
+    ] {
+        assert_eq!(stderr(args).1, told, "{args:?}");
+    }
+
+    let merge = &told[told.find("git merge-file").unwrap()..];
+    checked(
+        h.tool("sh")
+            .args(["-c", merge])
+            .current_dir(h.path())
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        fs::read_to_string(h.root().join(note)).unwrap(),
+        "# Rows\n\n- base\n- winner\n- loser\n\n## End\n"
+    );
+    assert!(h.root().join(copy).is_file() && !h.path().join("ran").exists());
+    fs::remove_file(h.root().join(copy)).unwrap();
+    assert_eq!(stderr(&status).1, "");
+}
