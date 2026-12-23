@@ -81,6 +81,11 @@ claude = "claude-haiku-5-5"
 codex = "gpt-6-luna"
 agy = "gemini-4-hydrogen-low"
 
+# The launcher puts this line into the kickoff of each worker on the named model.
+# An overlay or host spine.toml can change it, add a model or switch it off with "".
+[orders]
+claude-opus-5-6 = "Use ultracode. Swarm out: split the work, run as many subagents and workflows as help, on every step, from finding the cause to breaking your own result. No limit on number or effort. Helpers think, read, write and check in parallel. You own the result."
+
 [kinds]
 planning = "default"
 hard = "default"

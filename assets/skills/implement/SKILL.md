@@ -22,7 +22,7 @@ Protect required behavior and reachable harm missed by existing checks. Name inp
 
 Use compatible local style, project size limits, named constants, strict types and boundary-only validation. Comment only non-obvious reasons. Prove each distinct changed behavior and boundary per `local-qa`.
 
-- A read-only sweep's subagent call names the cheapest model by default ([swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session)).
+- Subagents follow [swarm mode](../plot-session/swarm-mode.md#subagents-inside-a-session).
 - The plan is the spec. If you disagree with it, raise it, do not silently diverge.
 - Read before you write. No exceptions.
 - If a required edit touches a file within 5 percent of its applicable cap or above it, split the file or ask the operator. Never compress or delete unrelated text to make room.
