@@ -1198,6 +1198,64 @@ fn running_local_command_filters_helpers_mcp_zombies_and_nested_agents() {
     }
 }
 
+// The process list of a finished Claude worker on the Mac, with the file watcher Claude keeps itself.
+const WATCHER_TABLE: &str = "\
+  800   1 Ss 01:23:40 00:02:00 claude
+  801 800 S  01:23:10 00:00:00 /bin/sh
+  802 801 S  01:23:10 0:00.90 /usr/bin/git
+  803 801 S  01:23:10 00:00:00 /bin/sh
+";
+const WATCHER_ARGS: &str = r#"  801 /bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh git status
+  803 /bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh git status
+"#;
+
+fn watched(extra: &str, args: &str) -> Option<Value> {
+    let mut table = command::parse_table(&format!("{WATCHER_TABLE}{extra}"));
+    command::read_args(&mut table, &format!("{WATCHER_ARGS}{args}"));
+    let occupants = [json!({"pid":800,"command":"claude","cwd":"/work/demo"})];
+    command::running_in(
+        Path::new("/work/demo"),
+        Some("claude"),
+        &occupants,
+        &table,
+        999,
+    )
+}
+
+#[test]
+fn file_watcher_of_the_agent_is_no_running_command() {
+    assert_eq!(watched("", ""), Some(Value::Null));
+}
+
+#[test]
+fn hanging_git_of_the_worker_is_reported_beside_the_file_watcher() {
+    let hung = json!({
+        "name": "git",
+        "ageMinutes": 25,
+        "ageSeconds": 1500,
+        "cpuMs": 50,
+        "cpuPids": {"810": 0, "811": 50}
+    });
+    let rows = "  810 800 S 25:00 00:00:00 /bin/zsh\n  811 810 S 25:00 0:00.05 git\n";
+    assert_eq!(
+        watched(rows, "  810 /bin/zsh -c git fetch\n"),
+        Some(hung.clone())
+    );
+    // The same wrapper below a shell of the worker is a command of the worker.
+    let rows = "  809 800 S 25:00 00:00:00 /bin/zsh\n  810 809 S 25:00 00:00:00 /bin/sh\n  811 810 S 25:00 0:00.05 git\n";
+    let row = watched(rows, &WATCHER_ARGS.replace("801", "810")).unwrap();
+    assert_eq!(
+        (&row["name"], &row["ageSeconds"]),
+        (&hung["name"], &hung["ageSeconds"])
+    );
+    // Git directly below the agent, without the wrapper, counts too.
+    let row = watched("  811 800 S 25:00 0:00.05 git\n", "").unwrap();
+    assert_eq!(
+        (&row["name"], &row["ageSeconds"]),
+        (&hung["name"], &hung["ageSeconds"])
+    );
+}
+
 #[test]
 fn running_local_command_pauses_up_to_limit_and_a_new_one_opens_a_window() {
     let w = member();
@@ -1871,6 +1929,47 @@ fn old_board_record_gets_a_second_wake_and_no_question() {
     );
 }
 
+/// An order for one session opens its delivery. The watcher follows the plot and writes nothing.
+#[test]
+fn an_order_for_one_session_restarts_no_ci() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&ws)
+            .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let remote = "git@github.com:example/demo.git";
+    git(&["init", "-q", "-b", "task-1"]);
+    git(&["remote", "add", "origin", remote]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    let config = ws.join(".git/slopmeister-config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let decide = |order: Value| {
+        let mut state = json!({"version":3,"worktree":ws,"directory":false,"proof_owner":null,
+            "shipping":"allow","ship_target":{"branch":"task-1","remote":remote}});
+        if order.is_object() {
+            state["shipping_order"] = order;
+        }
+        watch::save(&config.join("state.json"), &state).unwrap();
+        let row = activity::read(&ws, 200 * MINUTE).unwrap();
+        let target = CiTarget::from_value(&row["ci"]).unwrap();
+        let queued = ci_run(7, 1, RunState::QueuedUnstarted, 100 * MINUTE);
+        Progress::default().ci(&member(), &target, &[queued], 110 * MINUTE)
+    };
+    // The control is a session of a plot that allows shipping.
+    assert_eq!(decide(Value::Null).actions, [CiAction::Cancel(7)]);
+    let ordered = decide(json!({"at":"2026-01-01T00:00:00Z","old":"deny","new":"allow"}));
+    assert!(ordered.actions.is_empty(), "{:?}", ordered.actions);
+    assert!(ordered.alert.is_some());
+}
+
 #[test]
 fn a_ci_write_keeps_a_stall_cleared_by_another_command() {
     use std::os::unix::fs::PermissionsExt;
@@ -2166,6 +2265,11 @@ fn a_wait_gets_one_wake_after_its_time() {
             "mail, look again on the next notice, at the latest 02:50 UTC",
             HOUR,
             2 * HOUR + 50 * MINUTE,
+        ),
+        (
+            "23 Dec 08:00 UTC (09:00 Berlin), MQTT first. Look again 07:30 UTC.",
+            41 * MINUTE,
+            7 * HOUR + 30 * MINUTE,
         ),
         ("build, look again 25:00 UTC", 10 * HOUR, 12 * HOUR),
     ] {

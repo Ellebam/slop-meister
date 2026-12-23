@@ -12,6 +12,8 @@ const MAX_COMM_CHARS: usize = 40;
 pub(super) const REVIEW: &str = "slop review run";
 pub(super) const PR_CHECKS: &str = "gh pr checks --watch";
 pub(super) const RUN_WATCH: &str = "gh run watch";
+// Claude keeps this wrapper with a Git process below it from session start to end.
+const FILE_WATCHER: &str = r#"/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher;"#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Proc {
@@ -20,6 +22,7 @@ pub(super) struct Proc {
     pub age_seconds: u64,
     pub cpu_ms: u64,
     pub name: String,
+    pub file_watcher: bool,
 }
 
 fn digits(s: &str) -> Option<u64> {
@@ -152,6 +155,7 @@ pub(super) fn parse_table(raw: &str) -> BTreeMap<u32, Proc> {
                 age_seconds,
                 cpu_ms,
                 name,
+                file_watcher: false,
             },
         );
     }
@@ -178,23 +182,31 @@ pub(super) fn load_table() -> Result<BTreeMap<u32, Proc>, String> {
     let mut table = parse_table(&ps(&["-axo", "pid=,ppid=,stat=,etime=,time=,comm="])?);
     let pids: Vec<String> = table
         .iter()
-        .filter(|(_, p)| matches!(p.name.as_str(), "slop" | "slopmeister" | "gh"))
+        .filter(|(_, p)| {
+            matches!(p.name.as_str(), "slop" | "slopmeister" | "gh") || is_shell(&p.name)
+        })
         .map(|(pid, _)| pid.to_string())
         .collect();
     // Without the arguments these commands keep the ordinary name and limit.
     if !pids.is_empty()
         && let Ok(text) = ps(&["-ww", "-o", "pid=,args=", "-p", &pids.join(",")])
     {
-        for line in text.lines() {
-            if let Some((pid, args)) = next_token(line)
-                && let Some(name) = known_wait(args)
-                && let Some(proc) = pid.parse().ok().and_then(|pid: u32| table.get_mut(&pid))
-            {
+        read_args(&mut table, &text)
+    }
+    Ok(table)
+}
+
+pub(super) fn read_args(table: &mut BTreeMap<u32, Proc>, text: &str) {
+    for line in text.lines() {
+        if let Some((pid, args)) = next_token(line)
+            && let Some(proc) = pid.parse().ok().and_then(|pid: u32| table.get_mut(&pid))
+        {
+            proc.file_watcher = args.trim_start().starts_with(FILE_WATCHER);
+            if let Some(name) = known_wait(args) {
                 proc.name = name.into()
             }
         }
     }
-    Ok(table)
 }
 
 fn ps(args: &[&str]) -> Result<String, String> {
@@ -303,7 +315,7 @@ pub(super) fn running_in(
             let Some(proc) = table.get(&cid) else {
                 continue;
             };
-            if proc.zombie {
+            if proc.zombie || (parent == *root_pid && proc.file_watcher) {
                 continue;
             }
             if is_idle_helper(agent_tool, &proc.name) {

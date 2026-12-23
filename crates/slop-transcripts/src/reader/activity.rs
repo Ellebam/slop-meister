@@ -248,7 +248,9 @@ impl Facts {
                     }
                 }
             }
-            ("user", _) if row["isMeta"] != true => self.turn = "open",
+            ("user", _) if row["isMeta"] != true && row["isCompactSummary"] != true => {
+                self.turn = "open"
+            }
             ("PLANNER_RESPONSE", _) => {
                 self.turn = ended(text(&row["content"]));
                 self.emit(offset, "model call", "planner_response", "completed");
@@ -372,5 +374,37 @@ fn a_plan_can_be_json_text() {
     ] {
         facts.plan(&text.into());
         assert_eq!(facts.todo, Some((1, 2)));
+    }
+}
+
+#[test]
+fn a_context_summary_is_no_prompt() {
+    const AT: &str = "2026-01-01T10:00:00Z";
+    let answer = |stop: &str| serde_json::json!({"type":"assistant","timestamp":AT,"message":{"stop_reason":stop,"content":[{"type":"text","text":"Done."}]}});
+    let user = |text: &str| serde_json::json!({"type":"user","timestamp":AT,"message":{"role":"user","content":text}});
+    let mut summary = user("Summary of the work so far.");
+    summary["isCompactSummary"] = true.into();
+    summary["isVisibleInTranscriptOnly"] = true.into();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("activity.jsonl");
+    for (rows, turn) in [
+        (vec![answer("end_turn"), summary.clone()], "ended"),
+        (
+            vec![answer("end_turn"), summary.clone(), user("go on")],
+            "open",
+        ),
+        (
+            vec![user("go"), answer("tool_use"), summary.clone()],
+            "open",
+        ),
+        (vec![user("go"), summary], "open"),
+    ] {
+        let lines = rows
+            .iter()
+            .map(|row| format!("{row}\n"))
+            .collect::<String>();
+        std::fs::write(&path, lines).unwrap();
+        assert_eq!(activity(&path, &[], 8192, &root).unwrap().facts.turn, turn);
     }
 }

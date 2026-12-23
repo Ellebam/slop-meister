@@ -357,3 +357,29 @@ fn open_background_items_name_their_kind_until_they_end() {
     // A watch reports events without a status while it still runs.
     assert_eq!(kinds(&[&watch, &notice("w1", "")], 1), ["watch"]);
 }
+
+#[test]
+fn a_context_summary_starts_no_work_time() {
+    let user = |at: &str, text: &str| serde_json::json!({"type":"user","cwd":"/tmp/demo","timestamp":at,"message":{"content":text}});
+    let answer = |at: &str, stop: &str| serde_json::json!({"type":"assistant","timestamp":at,"message":{"stop_reason":stop,"content":[]}});
+    let mut idle = user("2026-01-01T10:00:20Z", "Summary of the work so far.");
+    idle["isCompactSummary"] = true.into();
+    let mut busy = idle.clone();
+    busy["timestamp"] = "2026-01-01T11:00:10Z".into();
+    let rows = [
+        user("2026-01-01T10:00:00Z", "Mode: spine"),
+        answer("2026-01-01T10:00:10Z", "end_turn"),
+        idle,
+        user("2026-01-01T11:00:00Z", "go on"),
+        answer("2026-01-01T11:00:05Z", "tool_use"),
+        busy,
+        answer("2026-01-01T11:00:30Z", "end_turn"),
+    ];
+    let (_dir, path) = file(rows.map(|row| format!("{row}\n")).concat());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let times = super::timing::read(&path, None, end, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(times.working["frame"], 10);
+    assert_eq!(times.working["answer"], 30);
+}

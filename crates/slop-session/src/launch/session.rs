@@ -155,6 +155,18 @@ pub(super) fn run(
             return Err("weekly roles require Claude".into());
         }
     }
+    if o.has("allow-shipping") {
+        if directory || prior.as_ref().is_none_or(|p| p["run"] != "worker") {
+            return Err("--allow-shipping needs a repository worker".into());
+        }
+        // The automatic restart runs the program of the workspace. An older one refuses the order.
+        if !o.has("upgrade") && pin.release != current_release {
+            return Err(
+                "--allow-shipping requires --upgrade when workspace release differs from current"
+                    .into(),
+            );
+        }
+    }
     if launching && o.has("redispatch") {
         overrides = Some(super::models::load(&home, restored.tool())?);
     }
@@ -176,7 +188,7 @@ pub(super) fn run(
     }
     let mut branches = plan.branches();
     if let Some(prior) = prior.as_ref().filter(|v| v["repositories"].is_array()) {
-        repository::verified_members(&ws, prior, &mut branches)?;
+        repository::verified_members(&ws, prior, &mut branches, o.has("allow-shipping"))?;
     }
     let mut grants = Vec::new();
     let vault = std::env::var_os("SLOPMEISTER_VAULT")
@@ -257,6 +269,13 @@ pub(super) fn run(
     {
         return Err("manager mismatch".into());
     }
+    if o.has("allow-shipping")
+        && saved_route.is_some()
+        && remote_manager.is_none()
+        && !o.has("managed-by")
+    {
+        return Err("--allow-shipping requires --managed-by with the saved manager".into());
+    }
     crate::node::check(&o.plot, Some(manager))?;
     let owner = if manager.is_empty()
         || remote_manager.is_some()
@@ -293,7 +312,11 @@ pub(super) fn run(
                 deadline,
             )?;
         }
-        if state["shipping"] == "allow"
+        let ships = o.has("allow-shipping")
+            || std::iter::once(&state)
+                .chain(&prior)
+                .any(|s| s["shipping"] == "allow");
+        if ships
             && dispatcher.is_none()
             && (launching || prior.as_ref().is_none_or(|p| p["spine_digest"].is_null()))
         {
@@ -323,7 +346,11 @@ pub(super) fn run(
             "service_actions",
             "proof_owner",
         ] {
-            if saved[field] != state[field] {
+            let found = match field {
+                "shipping" => workspace::plot_shipping(&saved),
+                _ => &saved[field],
+            };
+            if *found != state[field] {
                 return Err(format!("saved {field} disagrees with launch"));
             }
         }
@@ -359,7 +386,15 @@ pub(super) fn run(
     if let Some(session) = o.get("resume") {
         crate::account::check_resume(&ws, session)?;
     }
-    let policy = clients::validate(&dist, &home, &state, repo.as_deref(), &ws, o.has("repin"))?;
+    let next = o.has("allow-shipping").then(|| workspace::allowed(&state));
+    let policy = clients::validate(
+        &dist,
+        &home,
+        next.as_ref().unwrap_or(&state),
+        repo.as_deref(),
+        &ws,
+        o.has("repin"),
+    )?;
     let payload = if reuse {
         None
     } else {
@@ -489,6 +524,9 @@ pub(super) fn run(
             previous = Some(paths.release(&old));
         }
         super::recovery::stop(o, &ws, &home)?;
+        if next.is_some() {
+            workspace::allow_shipping(&ws, &mut state, &delivery)?;
+        }
         if redispatch_slot {
             slots::recover(repo.as_deref(), &ws, o, &plot, pending).map_err(|e| {
                 readiness.error(format!(

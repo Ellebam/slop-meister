@@ -438,7 +438,7 @@ fn gate_and_proof_delivery_with_optional_tester() {
     delivery(false);
 }
 
-fn freeze(t: &World, ws: &Path, value: &str) -> String {
+pub(super) fn freeze(t: &World, ws: &Path, value: &str) -> String {
     put(ws.join("change"), value);
     t.git(ws, &["add", "change"]);
     t.git(ws, &["commit", "-qm", "Apply change"]);

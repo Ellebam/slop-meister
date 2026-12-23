@@ -35,7 +35,7 @@ pub(super) fn snapshot(resolved: &Resolved, spine_digest: &str) -> Value {
     })
 }
 
-fn timestamp_utc() -> String {
+pub(crate) fn timestamp_utc() -> String {
     let now = time::OffsetDateTime::now_utc();
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",

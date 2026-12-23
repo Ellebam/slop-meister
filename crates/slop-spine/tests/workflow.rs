@@ -111,9 +111,10 @@ impl World {
         );
     }
     fn new(profile: &str) -> Self {
+        // The TMPDIR of a gate can exceed the Unix socket path limit.
         let tmp = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()
+            .tempdir_in("/tmp")
             .unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let repo = home.join("work");

@@ -1,5 +1,5 @@
 mod bot;
-mod inbox;
+pub(crate) mod inbox;
 mod manager;
 pub(crate) use manager::notify;
 pub(crate) mod push;

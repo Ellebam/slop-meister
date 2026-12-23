@@ -58,7 +58,7 @@ See [OpenDIL documents](board-data.md#opendil-documents) for images, other contr
 
 ## Action buttons
 
-[Board action buttons](board-actions.md) owns questions whose press approves one exact commit, push, merge, pull request update or pull request comment, or each shown action at once.
+[Board action buttons](board-actions.md) owns questions whose press approves one exact commit, push, merge, pull request update, pull request comment or one more review, or each shown action at once.
 
 ## What an answer means
 

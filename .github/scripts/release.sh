@@ -96,6 +96,8 @@ else
     command -v cargo >/dev/null || { echo 'Expected cargo on PATH for the live check.' >&2; exit 1; }
     awk -v head="## Upgrading to ${tag#v}" '/^## /{on=($0==head);next} on' docs/releases.md > "$scratch/notes.md"
     grep -q '[^[:space:]]' "$scratch/notes.md" || { echo "docs/releases.md has no notes for $tag." >&2; exit 1; }
+    # After a rename GitHub forwards reads from the old name. Create the release under the current one.
+    repo=$(gh api "repos/$repo" --jq .full_name)
     check_tag() {
         [[ $(gh api "repos/$repo/commits/$tag" --jq .sha) == "$revision" ]] || exit 1
     }

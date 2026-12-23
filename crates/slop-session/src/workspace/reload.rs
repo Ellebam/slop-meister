@@ -1,4 +1,4 @@
-use super::{files, location, payload, verify};
+use super::{files, location, payload, shipping, verify};
 use crate::{launch::pin, repository};
 use serde_json::{Value, json};
 use slop_core::api::state;
@@ -84,6 +84,72 @@ impl Change {
     }
 }
 
+fn stage(
+    path: &Path,
+    before: Value,
+    keys: Vec<&'static str>,
+    new: &payload::Files,
+) -> Result<Change, String> {
+    let stage = || tempfile::tempdir_in(path).map_err(|_| "cannot stage reload");
+    let next = stage()?;
+    payload::write(next.path(), new)?;
+    let backup = stage()?;
+    for key in &keys {
+        fs::create_dir_all(backup.path().join(key).parent().unwrap())
+            .map_err(|_| "cannot prepare reload backup")?;
+    }
+    Ok(Change {
+        ws: path.into(),
+        before,
+        next,
+        backup,
+        applied: vec![],
+        keys,
+        repinned: None,
+    })
+}
+
+fn publish(
+    mut changes: Vec<Change>,
+    release: &Value,
+    index: Option<&pin::IndexLock>,
+) -> Result<(), String> {
+    for i in 0..changes.len() {
+        if let Err(e) = changes[i].apply(release, index) {
+            let mut retained = Vec::new();
+            for mut change in changes.into_iter().take(i + 1).rev() {
+                if !change.applied.is_empty() && change.restore(index).is_err() {
+                    retained.push(change.backup.keep());
+                }
+            }
+            if !retained.is_empty() {
+                return Err(format!("reload failed, backups retained at {retained:?}"));
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Replace the files that name the shipping permission in every member.
+pub(super) fn swap(
+    members: Vec<(PathBuf, Value, payload::Files)>,
+    release: &Value,
+) -> Result<(), String> {
+    let changes = members
+        .into_iter()
+        .map(|(path, before, new)| {
+            // A shorter agreement needs no continuation, so that file may only go.
+            let keys = shipping::KEYS
+                .into_iter()
+                .filter(|k| new.contains_key(*k) || *k == shipping::CONTINUED)
+                .collect();
+            stage(&path, before, keys, &new)
+        })
+        .collect::<Result<_, _>>()?;
+    publish(changes, release, None)
+}
+
 pub(crate) fn reload(
     ws: &Path,
     s: &Value,
@@ -164,23 +230,7 @@ pub(crate) fn reload(
             }
             (keys, new)
         };
-        let stage = || tempfile::tempdir_in(path).map_err(|_| "cannot stage reload");
-        let next = stage()?;
-        payload::write(next.path(), &new)?;
-        let backup = stage()?;
-        for key in &keys {
-            fs::create_dir_all(backup.path().join(key).parent().unwrap())
-                .map_err(|_| "cannot prepare reload backup")?;
-        }
-        changes.push(Change {
-            ws: path.into(),
-            before,
-            next,
-            backup,
-            applied: vec![],
-            keys,
-            repinned: None,
-        });
+        changes.push(stage(path, before, keys, &new)?);
     }
     let index = if release != s["release"] {
         let guard = pin::lock_index(&super::home()?.state())?;
@@ -189,19 +239,7 @@ pub(crate) fn reload(
     } else {
         None
     };
-    for i in 0..changes.len() {
-        if let Err(e) = changes[i].apply(&release, index.as_ref()) {
-            let mut retained = Vec::new();
-            for mut change in changes.into_iter().take(i + 1).rev() {
-                if !change.applied.is_empty() && change.restore(index.as_ref()).is_err() {
-                    retained.push(change.backup.keep());
-                }
-            }
-            if !retained.is_empty() {
-                return Err(format!("reload failed, backups retained at {retained:?}"));
-            }
-            return Err(e);
-        }
-    }
-    Ok(json!({"workspace":ws,"verified":true,"reloaded":changes.len()}))
+    let count = changes.len();
+    publish(changes, &release, index.as_ref())?;
+    Ok(json!({"workspace":ws,"verified":true,"reloaded":count}))
 }

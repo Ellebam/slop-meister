@@ -24,7 +24,9 @@ use std::{
 };
 
 const REPO: &str = "Ellebam/slop-meister";
-const WORKFLOW: &str = "Ellebam/slop-meister/.github/workflows/slop.yml";
+// A certificate keeps the repository name of its signing time. Only the ID survives a rename.
+const SIGNERS: [&str; 2] = [REPO, "Ellebam/slopmeister"];
+const REPO_ID: &str = "1413165074";
 
 pub(crate) fn release(root: &Path, link: &str) -> io::Result<Option<PathBuf>> {
     let dest = match fs::read_link(root.join(link)) {
@@ -140,31 +142,37 @@ fn verify(
         return Err(io::Error::other("digest mismatch"));
     }
     let source_ref = source.git_ref();
-    let mut command = std::process::Command::new(gh);
-    command
-        .args(["attestation", "verify"])
-        .arg(&exe)
-        .arg("--bundle")
-        .arg(bundle)
-        .args([
-            "--repo",
-            REPO,
-            "--signer-workflow",
-            WORKFLOW,
-            "--cert-oidc-issuer",
-            "https://token.actions.githubusercontent.com",
-            "--source-digest",
-            revision,
-            "--source-ref",
-            &source_ref,
-            "--deny-self-hosted-runners",
-        ]);
-    if process::run(&mut command, Duration::from_secs(60), 1024 * 1024)?.code != 0
-        || Digest::of(&exe)? != *expected
-    {
-        return Err(io::Error::other("attestation refused"));
+    for repo in SIGNERS {
+        let mut command = std::process::Command::new(gh);
+        command
+            .args(["attestation", "verify"])
+            .arg(&exe)
+            .arg("--bundle")
+            .arg(&bundle)
+            .args(["--repo", repo, "--signer-workflow"])
+            .arg(format!("{repo}/.github/workflows/slop.yml"))
+            .args([
+                "--cert-oidc-issuer",
+                "https://token.actions.githubusercontent.com",
+                "--source-digest",
+                revision,
+                "--source-ref",
+                &source_ref,
+                "--deny-self-hosted-runners",
+                "--format",
+                "json",
+                "--jq",
+                ".[].verificationResult.signature.certificate.sourceRepositoryIdentifier",
+            ]);
+        let out = process::run(&mut command, Duration::from_secs(60), 1024 * 1024)?;
+        if out.code == 0
+            && out.stdout.trim_ascii() == REPO_ID.as_bytes()
+            && Digest::of(&exe)? == *expected
+        {
+            return activate(root, stage, expected);
+        }
     }
-    activate(root, stage, expected)
+    Err(io::Error::other("attestation refused"))
 }
 
 fn stage_binary(root: &Path, input: &Path) -> io::Result<tempfile::TempDir> {
@@ -603,7 +611,8 @@ fn refuses_mismatched_digest_and_attestation() {
     let name = format!("slop-{}", platform().unwrap());
     let artifact = dir.join(&name);
     let gh = dir.join("verify");
-    let write_gh = |expected_ref: &str| {
+    // Stands in for a certificate that names `signer` and carries the repository ID `id`.
+    let write_cert = |signer: &str, workflow: &str, id: &str, expected_ref: &str| {
         slop_testkit::api::write_program(
             &gh,
             format!(
@@ -612,10 +621,19 @@ set -eu
 [ "$1 $2" = "attestation verify" ]
 [ -s "$3" ] && [ "$4" = "--bundle" ] && [ -f "$5" ] || exit 1
 shift 5
-[ "$*" = "--repo Ellebam/slop-meister --signer-workflow Ellebam/slop-meister/.github/workflows/slop.yml --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners" ]
+[ "$*" = "--repo {signer} --signer-workflow {signer}/.github/workflows/{workflow} --cert-oidc-issuer https://token.actions.githubusercontent.com --source-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source-ref {expected_ref} --deny-self-hosted-runners --format json --jq .[].verificationResult.signature.certificate.sourceRepositoryIdentifier" ]
+echo {id}
 "#
             ),
             0o700,
+        );
+    };
+    let write_gh = |expected_ref: &str| {
+        write_cert(
+            "Ellebam/slop-meister",
+            "slop.yml",
+            "1413165074",
+            expected_ref,
         );
     };
     fs::write(dir.join("bundle.json"), "{}").unwrap();
@@ -669,6 +687,33 @@ shift 5
     verify(&dir, &dir, &second, &rev, SourceRef::Main, &gh).unwrap();
     assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"second");
     assert_eq!(fs::read(dir.join("previous/slop")).unwrap(), b"first");
+
+    // After the rename a certificate has the new name and the same repository ID.
+    let third = stage("third");
+    for (signer, workflow, id) in [
+        ("Ellebam/slopmeister", "slop.yml", "1"),
+        ("Ellebam/slop-meister", "slop.yml", "1"),
+        ("stranger/slopmeister", "slop.yml", "1413165074"),
+        ("Ellebam/slopmeister", "other.yml", "1413165074"),
+    ] {
+        write_cert(signer, workflow, id, "refs/heads/main");
+        assert_eq!(
+            verify(&dir, &dir, &third, &rev, SourceRef::Main, &gh)
+                .unwrap_err()
+                .to_string(),
+            "attestation refused",
+            "must refuse {signer} {workflow} {id}"
+        );
+        assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"second");
+    }
+    write_cert(
+        "Ellebam/slopmeister",
+        "slop.yml",
+        "1413165074",
+        "refs/heads/main",
+    );
+    verify(&dir, &dir, &third, &rev, SourceRef::Main, &gh).unwrap();
+    assert_eq!(fs::read(dir.join("current/slop")).unwrap(), b"third");
 }
 
 #[test]
