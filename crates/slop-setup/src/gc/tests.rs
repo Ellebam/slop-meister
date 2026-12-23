@@ -56,6 +56,9 @@ fn a_release_stays_while_anything_can_use_it() {
     )
     .unwrap();
     fs::set_permissions(&unit, fs::Permissions::from_mode(0o600)).unwrap();
+    // An early install wrote the program file for its owner only.
+    let early = root.join("releases").join(&unused).join("slop");
+    fs::set_permissions(early, fs::Permissions::from_mode(0o700)).unwrap();
     let kept = |id: &str| root.join("releases").join(id).join("slop").is_file();
 
     // The state is missing, then it belongs to another workspace, then a record is unreadable.

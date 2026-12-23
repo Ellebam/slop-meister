@@ -82,7 +82,7 @@ pub(crate) fn collect(home: &Path) -> io::Result<(usize, usize)> {
         if !exe.is_file()
             || exe.uid() != uid
             || exe.nlink() != 1
-            || exe.mode() & 0o777 != 0o755
+            || !matches!(exe.mode() & 0o777, 0o755 | 0o700)
             || count != 1
             || Digest::of(&binary)? != digest
         {
