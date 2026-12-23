@@ -108,6 +108,12 @@ After a Home Chat reset, the same bot can reclaim its stall watch during enrollm
 
 Manager bots track their workers with [dispatcher/bot status](../assets/skills/plot-session/dispatcher.md#dispatch-and-report) (showing minutes since progress) and the [stall watch](../assets/skills/plot-session/manage.md#observe-the-group). See [safe status reads](remote-dispatch.md#status-and-operator-input).
 
+### Watch a repository without the Orca app
+
+Orca wakes a bot on GitHub events only where its GitHub app is installed. For any other repository a bot creates one Orca automation that runs [`github-watch.sh`](../assets/skills/plot-session/github-watch.sh) every five minutes. No model runs until the check finds something new, and no service has to run beside Orca. The header of the script has the command and the limits. The check uses the `gh` login of the computer and only reads.
+
+The bot that wants the news sets the watch itself and ends it with `orca automations remove <id>`. `orca automations list` is the list of all watches on one computer. The watch rests while Orca is closed there and catches up at the next check. GitHub's notification list is not used, because it can be empty although there is news.
+
 ### The bare `orca` command
 
 On macOS, a broken or unreadable `/usr/local/bin/orca` symlink can shadow the app bundle on `PATH` while `orca:runtime` stays healthy (the launcher and doctor call `/Applications/Orca.app/Contents/Resources/bin/orca` directly). Inspect the registration and its resolved target before changing it, and never remove an unrelated executable of that name. Manage the link from Orca Settings -> CLI, registering `orca` only when you need it outside Orca terminals, then confirm it resolves and runs. On Linux, Slopmeister always calls `/usr/bin/orca-ide` because `/usr/bin/orca` is the GNOME screen reader.
