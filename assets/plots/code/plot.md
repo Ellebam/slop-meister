@@ -10,7 +10,7 @@ Read that context first, then search by project and topic.
 
 ## The spine
 
-One worker, session and branch per ticket. No orchestrator or spawned stages. Use `plot-session/swarm-mode.md` for helpers and models. Give each repo its own worktree, permissions, Git identity, remote and files in `## Scope`. Adding one requires the scope answer then `repository add`. Different plot or approval policy halts. Combine QA, freeze and delivery.
+One worker, session and branch per ticket. No orchestrator or unordered spawned stages. Use `plot-session/swarm-mode.md` for helpers and models. Give each repo its own worktree, permissions, Git identity, remote and files in `## Scope`. Adding one requires the scope answer then `repository add`. Different plot or approval policy halts. Combine QA, freeze and delivery.
 
 Use `sow` for consumers, forks, plan, acceptance commands and expected results. Before plan review or edits (even tests/readiness) require one plan answer, valid routine Hypergrowth answer or verified `execute-plan` reuse. Follow `execute-plan` through report. Run tracer acceptance before later edits. No grant waives a halt.
 

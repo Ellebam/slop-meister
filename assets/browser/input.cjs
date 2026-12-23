@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const net = require('node:net');
 const {observePosts, safeActionPath} = require('./posts.cjs');
 const LIMIT = 262144;
 const DEADLINE = 55000;
@@ -12,6 +13,8 @@ const CLOSE_WAIT = 5000;
 // How long a later step waits for its page after the previous step was submitted.
 const STEP_WAIT = 15000;
 const POLL = 250;
+// Longer input than a code is refused unread.
+const CODE_LIMIT = 64;
 // A page can enable its submit button from a timer after input, and Chrome delays timers to about
 // a second in a tab it does not draw.
 const SUBMIT_WAIT = 5000;
@@ -117,6 +120,36 @@ const onDestination = (page, step) => {
   } catch { return false; }
 };
 
+// A code that arrives by mail reaches the open fill here. The folder is owner-only, and its files stay
+// until the caller deletes it, because the caller refuses page commands while it exists.
+function mailed(page, step, {folder, wait, parent}, since) {
+  return new Promise(resolve => {
+    let open = true;
+    const finish = (reason, code) => { open = false; clearTimeout(limit); clearInterval(alive); resolve({reason, code}); };
+    const limit = setTimeout(finish, wait, 'BROWSER_CODE_TIMEOUT');
+    // A stopped caller must not leave a process behind that holds a password and takes a code.
+    const alive = setInterval(() => { if (process.ppid !== parent) finish('PAGE_OPERATION_FAILED'); }, 1000);
+    page.on('close', () => finish('PAGE_LOST'));
+    const server = net.createServer({allowHalfOpen: true}, socket => {
+      let text = '';
+      socket.on('error', () => {});
+      socket.on('data', chunk => { if (text.length <= CODE_LIMIT) text += chunk; });
+      socket.on('end', () => {
+        const code = text.length > CODE_LIMIT ? 'long' : text.trim();
+        const fits = /^(\d{6}|\d{8})$/.test(code) && code.length % step.fields.length === 0;
+        const blocked = reason => ({result: 'BROWSER_BLOCKED', reason});
+        socket.end(JSON.stringify(!open ? blocked('BROWSER_CODE_NOT_WAITING')
+          : fits ? {result: 'BROWSER_CODE_ACCEPTED'}
+            // Without an earlier step the code was requested before this fill, so only the caller knows when.
+            : code ? blocked('BROWSER_OTP_REFUSED') : {result: 'BROWSER_CODE_WAITING', since}));
+        if (open && fits) finish(undefined, code);
+      });
+    });
+    server.on('error', () => finish('PAGE_OPERATION_FAILED'));
+    server.listen(`${folder}/code.sock`);
+  });
+}
+
 // A named frame is the one direct child of the top page at exactly that origin and path.
 function target(page, step) {
   if (!step.frame) return page;
@@ -218,9 +251,19 @@ async function operate(pages, request) {
     return outcome === 'READY' ? {result: 'BROWSER_FILL_READY'} : refused(0, outcome);
   }
   const posts = observePosts(page);
+  const since = new Date().toISOString();
   try {
     for (const [index, step] of request.steps.entries()) {
-      const {outcome, document} = await ready(page, step, index ? STEP_WAIT : 0);
+      let {outcome, document} = await ready(page, step, index ? STEP_WAIT : 0);
+      if (outcome === 'READY' && step.mail) {
+        clearTimeout(timer);
+        const {reason, code} = await mailed(page, step, request.code, index ? since : undefined);
+        if (timer) startTimer();
+        if (reason) return await posts.report({...refused(index, reason), phase: 'code'});
+        const width = code.length / step.fields.length;
+        step.fields.forEach((field, i) => { field.value = code.slice(i * width, (i + 1) * width); });
+        ({outcome, document} = await ready(page, step, 0));
+      }
       if (outcome !== 'READY') {
         if (!CODES.includes(outcome)) throw new Error('PAGE_OPERATION_FAILED');
         return await posts.report(refused(index, outcome));
@@ -330,12 +373,17 @@ async function route(pages, request) {
   return operate([main, ...popups], request);
 }
 
-async function main() {
-  const timer = setTimeout(async () => {
+let timer;
+function startTimer() {
+  timer = setTimeout(async () => {
     console.log('{"result":"BROWSER_BLOCKED","reason":"BROWSER_TIMEOUT: do not retry submission"}');
     await Promise.race([Promise.all(retained.map(([document, step]) => clear(document, step))), sleep(CLEAR_WAIT)]);
     process.exit(1);
   }, DEADLINE);
+}
+
+async function main() {
+  startTimer();
   try {
     const raw = fs.readFileSync(0, 'utf8');
     if (raw.length > LIMIT) throw new Error('REQUEST_REFUSED');

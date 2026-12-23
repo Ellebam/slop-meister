@@ -18,6 +18,10 @@ pub const COMMANDS: &[Command] = &[
         flags: &[("step", 1)],
     },
     Command {
+        path: &["browser", "code"],
+        flags: &[],
+    },
+    Command {
         path: &["browser", "close"],
         flags: &[],
     },
@@ -189,10 +193,18 @@ impl Browser {
         )
     }
     fn close(&self) -> Result<()> {
+        let open = self.mailing()?;
         if self.orca() {
             self.orca_close()?
         } else {
             self.detach()?
+        }
+        // A fill that takes a mailed code ends with its tab and removes its own folder.
+        for _ in 0..30 {
+            if !open.iter().any(|p| p.exists()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
         let root = &self.root;
         let mut checked = vec![];
@@ -222,7 +234,11 @@ impl Browser {
             } else {
                 fs::remove_file(&path)
             };
-            removed.map_err(|e| refuse(&path, e))?;
+            if let Err(e) = removed
+                && path.exists()
+            {
+                return Err(refuse(&path, e));
+            }
         }
         let owner = root.join("owner.json");
         fs::remove_file(&owner).map_err(|e| refuse(&owner, e))?;
@@ -329,6 +345,7 @@ fn dispatch(action: &str, args: &clap::ArgMatches) -> Result<Value> {
                 .collect::<Vec<_>>();
             b.steps(&steps, action == "fill", None)
         }
+        "code" => b.code(),
         "close" => {
             b.close()?;
             Ok(json!({"result":"BROWSER_CLOSED"}))

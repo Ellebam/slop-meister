@@ -10,6 +10,7 @@ use crate::{
 use serde_json::{Value, json};
 use slop_core::api::{lock::Lock, state, validate::is_git_sha};
 use slop_spine::{
+    lock::digest_of,
     receipt::{self, make_writable},
     ship::{child, git},
 };
@@ -442,6 +443,27 @@ fn untouched(dir: &Path, reference: &str) -> Result<(), String> {
     ))
 }
 
+fn holds(ws: &Path, file: &str) -> String {
+    format!(
+        "workspace {} exists and holds work: {}",
+        repository::sanitize(&ws.to_string_lossy()),
+        repository::sanitize(file)
+    )
+}
+
+/// Refuses from the moment on in which a terminal can exist.
+fn unstarted(ws: &Path) -> Result<(), String> {
+    let dir = location(ws)?;
+    if ["pending.json", "issue.json"]
+        .iter()
+        .any(|file| !absent(&dir.join(file)))
+        || !pin::workers(ws)?.is_empty()
+    {
+        return Err(WORKSPACE_EXISTS.into());
+    }
+    identity(ws).map(drop)
+}
+
 /// Refuses when the folder or the branch of a new launch holds anything but the remains of a launch
 /// whose worker never started.
 pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
@@ -459,15 +481,7 @@ pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
             return Err(format!("task branch exists: {name}"));
         }
     } else {
-        let dir = location(ws)?;
-        if ["pending.json", "issue.json"]
-            .iter()
-            .any(|file| !absent(&dir.join(file)))
-            || !pin::workers(ws)?.is_empty()
-        {
-            return Err(WORKSPACE_EXISTS.into());
-        }
-        identity(ws)?;
+        unstarted(ws)?;
         repository::registered(repo, ws, name)?;
         worktree_locked(repo, ws, &git_dir(ws)?)?;
         slots::settled(repo, ws)?;
@@ -479,10 +493,7 @@ pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
         }
         nested(ws, &inside)?;
         if let Some(file) = work(ws)? {
-            return Err(format!(
-                "workspace {shown} exists and holds work: {}",
-                repository::sanitize(&file)
-            ));
+            return Err(holds(ws, &file));
         }
         untouched(ws, "HEAD")?;
     }
@@ -512,6 +523,90 @@ pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String
         git(repo, &["branch", "--quiet", "-d", name])?;
     }
     pin::retire(ws)
+}
+
+/// What a launch left in a folder session whose worker never started, each entry before its folder.
+/// The launcher's own folder goes last, because its state tells a repeat which files are not work.
+/// The empty notes file is not in the list. It shows that a launch made the folder, so both stay.
+pub(crate) fn remains(ws: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
+    if absent(ws) {
+        return Ok(vec![]);
+    }
+    unstarted(ws)?;
+    vacant(ws)?;
+    let notes = ws.join(format!("{name}-NOTES.md"));
+    if absent(&notes) {
+        return Err(WORKSPACE_EXISTS.into());
+    }
+    let state = saved(ws)?;
+    // The state of another workspace says nothing about the files here.
+    if !state.is_null() && state["worktree"].as_str().map(Path::new) != Some(ws) {
+        return Err(holds(ws, ".slopmeister-config/state.json"));
+    }
+    let mut found = vec![];
+    let mut stack = vec![ws.to_owned()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).map_err(|_| "cannot inspect workspace")? {
+            let entry = entry.map_err(|_| "cannot inspect workspace entry")?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|_| "unknown entry")?;
+            let shown = path.strip_prefix(ws).unwrap().to_string_lossy();
+            let row = state["files"].get(shown.as_ref());
+            let known = if kind.is_dir() {
+                matches!(&*shown, ".slopmeister-config" | ".slopmeister-tmp")
+                    || row.is_some_and(|row| row[0].is_null())
+            } else if !kind.is_file() {
+                false
+            } else if let Some(row) = row {
+                json!(super::hash(&read(&path)?)) == row[0]
+            } else if path == notes {
+                entry.metadata().is_ok_and(|m| m.len() == 0)
+            } else if shown == ".slopmeister-config/spine.lock.toml" {
+                let text = read(&path)?;
+                let digest = super::hash(&text);
+                match state["spine_digest"].as_str() {
+                    Some(saved) => digest == saved,
+                    // The launch stopped before the state. Its settings come out as they went in.
+                    None => toml::from_slice(&text)
+                        .is_ok_and(|settings| digest_of(&settings).is_ok_and(|d| d == digest)),
+                }
+            } else {
+                // A stopped write leaves a temporary file.
+                shown == ".slopmeister-config/state.json"
+                    || shown.starts_with(".slopmeister-config/.tmp")
+                    || shown.starts_with(".slopmeister-tmp/.tmp")
+            };
+            if !known {
+                return Err(holds(ws, &shown));
+            }
+            if kind.is_dir() {
+                stack.push(path.clone());
+            }
+            if path != notes {
+                found.push(path);
+            }
+        }
+    }
+    let own = ws.join(".slopmeister-config");
+    found.sort_by_key(|path| (path.starts_with(&own), std::cmp::Reverse(path.clone())));
+    Ok(found)
+}
+
+/// Removes the remains of a folder session one by one, so the launch can go on in the same folder.
+/// A folder inside goes only when it is empty, so a file that appears after the look stays.
+pub(crate) fn clear(ws: &Path, name: &str) -> Result<(), String> {
+    for path in remains(ws, name)? {
+        if path.is_dir() && !path.is_symlink() {
+            fs::remove_dir(&path)
+        } else {
+            fs::remove_file(&path)
+        }
+        .map_err(|e| {
+            let path = repository::sanitize(&path.to_string_lossy());
+            format!("cannot take back {path}: {e}. Look at it, then repeat the command")
+        })?;
+    }
+    Ok(())
 }
 
 /// Completes a removal that stopped after Git's link, Git's record or the worktree was gone.
