@@ -295,13 +295,14 @@ pub(crate) fn upgrade(
 
 #[test]
 fn a_backup_keeps_the_modes_of_the_folders() {
-    let ws = tempfile::tempdir().unwrap();
-    fs::create_dir_all(ws.path().join(".codex/rules")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    fs::create_dir_all(ws.join(".codex/rules")).unwrap();
     for (dir, mode) in [(".codex", 0o700), (".codex/rules", 0o711)] {
-        fs::set_permissions(ws.path().join(dir), fs::Permissions::from_mode(mode)).unwrap();
+        fs::set_permissions(ws.join(dir), fs::Permissions::from_mode(mode)).unwrap();
     }
     let key = ".codex/rules/git-permission.rules";
-    let change = stage(ws.path(), json!({}), vec![key], &payload::Files::new()).unwrap();
+    let change = stage(&ws, json!({}), vec![key], &payload::Files::new()).unwrap();
     for (dir, mode) in [(".codex", 0o700), (".codex/rules", 0o711)] {
         let meta = change.backup.path().join(dir).metadata().unwrap();
         assert_eq!(meta.mode() & 0o777, mode, "{dir}");
