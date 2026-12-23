@@ -325,13 +325,23 @@ fn vacant(ws: &Path) -> Result<(), String> {
     }
 }
 
-/// Removes a checked worktree. Its branch stays.
-fn delete(root: &Path, path: &Path, name: &str, (dev, ino): (u64, u64)) -> Result<(), String> {
+/// Removes a checked worktree. Its branch stays. Without `force` Git looks for work once more.
+fn delete(
+    root: &Path,
+    path: &Path,
+    name: &str,
+    (dev, ino): (u64, u64),
+    force: bool,
+) -> Result<(), String> {
     repository::registered(root, path, name)?;
     worktree_locked(root, path, &git_dir(path)?)?;
     make_writable(path, Some((dev, ino)))?;
     let arg = path.to_str().ok_or("invalid path")?;
-    let Err(err) = git(root, &["worktree", "remove", "--force", arg]) else {
+    let mut args = vec!["worktree", "remove", arg];
+    if force {
+        args.push("--force");
+    }
+    let Err(err) = git(root, &args) else {
         return Ok(());
     };
     if listed(root, path).unwrap_or(true) {
@@ -388,11 +398,12 @@ fn companions(ws: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
 /// The first file that the launch did not write as it is now.
 fn work(ws: &Path) -> Result<Option<String>, String> {
     let status = git(ws, &["status", "--porcelain", "-z", "--untracked-files=no"])?;
-    // Git still holds the content of a missing file.
-    let edited = status.split_terminator('\0').find(|row| {
-        let state = row.get(..2).unwrap_or_default();
-        !state.chars().all(|c| matches!(c, ' ' | 'D'))
-    });
+    // Git still holds the content of a missing file. A launch that stopped before the index exists
+    // shows every file as a staged deletion.
+    let empty = git(ws, &["ls-files"])?.is_empty();
+    let edited = status
+        .split_terminator('\0')
+        .find(|row| !(row.starts_with(" D ") || empty && row.starts_with("D  ")));
     if let Some(row) = edited {
         return Ok(Some(row.get(3..).unwrap_or(row).into()));
     }
@@ -414,6 +425,21 @@ fn work(ws: &Path) -> Result<Option<String>, String> {
         return Ok(Some(name.into()));
     }
     Ok(hidden(ws, true)?.into_iter().next())
+}
+
+/// A launch writes one entry into each reflog. More can name commits that nothing else names.
+fn untouched(dir: &Path, reference: &str) -> Result<(), String> {
+    if git(dir, &["reflog", "show", "--format=%H", reference])?
+        .lines()
+        .count()
+        <= 1
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "the task branch has a history of its own. Look at it with: git -C {} reflog show {reference}",
+        clients::quote(&repository::sanitize(&dir.to_string_lossy()))
+    ))
 }
 
 /// Refuses when the folder or the branch of a new launch holds anything but the remains of a launch
@@ -458,16 +484,21 @@ pub(crate) fn unused(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
                 repository::sanitize(&file)
             ));
         }
+        untouched(ws, "HEAD")?;
     }
     let head = format!("refs/heads/{name}");
     git(repo, &["merge-base", "--is-ancestor", &head, "HEAD"])
         .map(drop)
-        .map_err(|_| format!("branch {name} has commits that the checkout does not have"))
+        .map_err(|_| format!("branch {name} has commits that the checkout does not have"))?;
+    untouched(repo, &head)
 }
 
 /// Removes what a launch left whose worker never started. The reference goes last, because it shows
 /// a repeat that the branch belongs to the launch.
 pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String> {
+    // Git removes a worktree with missing files only by force. This look comes before the check, so
+    // a file that appears later is never forced away.
+    let missing = !absent(ws) && !git(ws, &["status", "--porcelain"])?.is_empty();
     unused(repo, ws, name)?;
     if !absent(ws) {
         for (root, path) in companions(ws)? {
@@ -475,7 +506,7 @@ pub(crate) fn take_back(repo: &Path, ws: &Path, name: &str) -> Result<(), String
             // That took a while, so somebody can have saved work here since the first look.
             unused(repo, ws, name)?;
         }
-        delete(repo, ws, name, identity(ws)?)?;
+        delete(repo, ws, name, identity(ws)?, missing)?;
     }
     if branch(repo, name)? {
         git(repo, &["branch", "--quiet", "-d", name])?;
@@ -708,7 +739,7 @@ pub(super) fn execute(
             return Err("workspace replaced".into());
         }
         if let Some(root) = root {
-            delete(Path::new(root), path, name, (dev, ino))?;
+            delete(Path::new(root), path, name, (dev, ino), true)?;
         } else {
             make_writable(path, Some((dev, ino)))?;
             fs::remove_dir_all(path).map_err(|_| "failed to remove directory session")?;

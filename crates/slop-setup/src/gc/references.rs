@@ -55,8 +55,9 @@ fn units(home: &Path, pins: &mut BTreeSet<String>) -> io::Result<()> {
     Ok(())
 }
 
-/// The release that the session state of a workspace names.
-fn release(ws: &Path) -> Option<Digest> {
+/// The release that the session state of a workspace names, and the one before it while a file that
+/// a stopped upgrade did not move still names that one.
+fn releases(ws: &Path) -> Option<Vec<String>> {
     let link = ws.join(".git").symlink_metadata();
     let dir = if link.is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
         ws.join(".slopmeister-config")
@@ -65,8 +66,21 @@ fn release(ws: &Path) -> Option<Digest> {
         Path::new(&dir).join("slopmeister-config")
     };
     let saved: serde_json::Value = state::load(&dir.join("state.json")).ok()?;
-    (saved["worktree"].as_str() == ws.to_str())
-        .then(|| Digest::try_from(saved["release"].as_str()?.to_owned()).ok())?
+    if saved["worktree"].as_str() != ws.to_str() {
+        return None;
+    }
+    let digest = |id: &serde_json::Value| Digest::try_from(id.as_str()?.to_owned()).ok();
+    let mut used = vec![digest(&saved["release"])?.as_str().to_owned()];
+    let previous = &saved["previous"];
+    for name in previous["files"].as_object().into_iter().flatten() {
+        let old = digest(&previous["release"])?.as_str().to_owned();
+        match fs::read_to_string(ws.join(name.0)) {
+            Ok(text) if text.contains(&old) => used.push(old),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return None,
+            _ => (),
+        }
+    }
+    Some(used)
 }
 
 pub(super) fn read(home: &Path, paths: &Paths) -> io::Result<BTreeSet<String>> {
@@ -88,13 +102,13 @@ pub(super) fn read(home: &Path, paths: &Paths) -> io::Result<BTreeSet<String>> {
         {
             continue;
         }
-        let release = release(&ws).ok_or_else(|| {
+        let used = releases(&ws).ok_or_else(|| {
             io::Error::other(format!(
                 "cannot read the release that {ws:?} uses. If this is not the launched folder any more, \
                  move it away, run slop workspace remove {ws:?} and move it back"
             ))
         })?;
-        pins.insert(release.as_str().into());
+        pins.extend(used);
     }
     units(home, &mut pins)?;
     Ok(pins)

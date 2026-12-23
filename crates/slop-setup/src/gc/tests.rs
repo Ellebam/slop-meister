@@ -26,16 +26,25 @@ fn a_release_stays_while_anything_can_use_it() {
     for path in [&root, &paths.state(), &refs] {
         install::parents(path, true).unwrap()
     }
-    let [current, previous, unused, paused, scheduled] =
-        ["current", "previous", "unused", "paused", "scheduled"]
-            .map(|name| release(&root, name.as_bytes()));
+    let [current, previous, unused, paused, scheduled, moving] = [
+        "current",
+        "previous",
+        "unused",
+        "paused",
+        "scheduled",
+        "moving",
+    ]
+    .map(|name| release(&root, name.as_bytes()));
     for (name, digest) in [("current", &current), ("previous", &previous)] {
         symlink(format!("releases/{digest}"), root.join(name)).unwrap()
     }
     let ws = home.join("worker");
     let file = ws.join(".slopmeister-config/state.json");
     install::parents(file.parent().unwrap(), true).unwrap();
-    let saved = serde_json::json!({"worktree":ws,"release":paused});
+    let hooks = ws.join(".codex/hooks.json");
+    install::parents(hooks.parent().unwrap(), true).unwrap();
+    let saved = serde_json::json!({"worktree":ws,"release":paused,
+        "previous":{"release":moving,"files":{".codex/hooks.json":["",0]}}});
     let record = refs.join("worker.json");
     state::save(&record, &serde_json::json!({"workspace":ws})).unwrap();
     let units = home.join(".config/systemd/user");
@@ -66,8 +75,13 @@ fn a_release_stays_while_anything_can_use_it() {
     fs::write(refs.join(".tmpQ7x2Lk"), "").unwrap();
     let empty = root.join("releases").join("a".repeat(64));
     install::parents(&empty, true).unwrap();
+    // An upgrade stopped before it moved the hook file, so the hook still runs the old release.
+    fs::write(&hooks, format!("releases/{moving}/slop hook guard")).unwrap();
+    assert_eq!(collect(&home).unwrap(), (5, 1));
+    assert!(!kept(&unused) && !empty.exists() && kept(&moving));
+    fs::write(&hooks, format!("releases/{paused}/slop hook guard")).unwrap();
     assert_eq!(collect(&home).unwrap(), (4, 1));
-    assert!(!kept(&unused) && !empty.exists());
+    assert!(!kept(&moving));
     for id in [current, previous, paused, scheduled] {
         assert!(kept(&id))
     }

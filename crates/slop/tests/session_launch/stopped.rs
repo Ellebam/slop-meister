@@ -351,6 +351,54 @@ fn a_stopped_launch_finishes_with_the_same_command() {
 }
 
 #[test]
+fn a_repeated_launch_keeps_work_that_status_does_not_show() {
+    let t = world("slopmeister-kept");
+    let name = t.ws.file_name().unwrap().to_str().unwrap();
+    put(t.repo.join("tracked.txt"), "content");
+    put(t.repo.join("other.txt"), "content");
+    t.git(&t.repo, &["add", "."]);
+    t.git(&t.repo, &["commit", "-m", "Add files"]);
+    let add = ["worktree", "add", "--no-checkout", "-b", name, path(&t.ws)];
+    t.git(&t.repo, &add);
+    t.git(&t.ws, &["read-tree", "HEAD"]);
+    t.git(&t.ws, &["checkout-index", "--all"]);
+    let keep = |word: &str| {
+        let kept = t.launch(&TOOL);
+        let error = kept["error"].as_str().unwrap_or_default();
+        assert!(error.contains(word), "{word} {kept}");
+        assert!(t.ws.is_dir());
+    };
+    t.git(&t.ws, &["rm", "-q", "tracked.txt"]);
+    keep("tracked.txt");
+    t.git(&t.ws, &["reset", "-q", "--hard"]);
+    // Only the history of the worktree names this commit.
+    t.git(&t.ws, &["commit", "-q", "--allow-empty", "-m", "Save work"]);
+    t.git(&t.ws, &["reset", "-q", "--hard", "HEAD~1"]);
+    keep("reflog");
+}
+
+/// Somebody saves a file after the last look, just before Git removes the worktree.
+#[test]
+fn a_file_that_appears_before_the_removal_stays() {
+    let t = world("slopmeister-moment");
+    let first = t.launch(&TOOL);
+    assert_eq!(first["ok"], true, "{first}");
+    unstart(&t);
+    let real = t.cmd(&t.home, "sh").args(["-c", "command -v git"]).output();
+    let real = String::from_utf8(real.unwrap().stdout).unwrap();
+    executable(
+        t.tools.join("git"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) echo work > \"$TEST_WS/late.txt\";; esac\nexec {} \"$@\"\n",
+            real.trim()
+        ),
+    );
+    let kept = t.launch(&TOOL);
+    assert_eq!(kept["ok"], false, "{kept}");
+    assert_eq!(text(t.ws.join("late.txt")), "work\n");
+}
+
+#[test]
 fn a_stopped_removal_finishes_with_the_same_command() {
     let t = world("slopmeister-removal");
     let first = t.launch(&TOOL);
