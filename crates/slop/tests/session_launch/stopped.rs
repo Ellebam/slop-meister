@@ -709,14 +709,28 @@ fn an_unowned_terminal_is_named_with_the_way_out() {
     let t = world("slopmeister-unowned");
     let first = t.launch(&TOOL);
     assert_eq!(first["ok"], true, "{first}");
+    let pending = t.config(&t.ws).join("pending.json");
+    let change = |key: &str, value: Value| {
+        let mut row = read(&pending);
+        row[key] = value;
+        put(&pending, row.to_string());
+    };
+    // A stopped change of the client left the record of the old one, or the launch stopped between
+    // the saved handle and this record. Only a restart goes on.
+    for (key, value) in [("tool", json!("claude")), ("terminal", Value::Null)] {
+        let saved = text(&pending);
+        change(key, value);
+        let refused = t.launch(&["--confirm"]);
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("pending launch mismatch"), "{error}");
+        assert!(error.contains("--redispatch"), "{error}");
+        put(&pending, saved);
+    }
     // The launch stopped between the new terminal and its saved handle.
     let record = t.state.join("slopmeister-unowned.orca");
     let handle = text(&record).trim().to_owned();
     fs::remove_file(record).unwrap();
-    let pending = t.config(&t.ws).join("pending.json");
-    let mut row = read(&pending);
-    row["terminal"] = Value::Null;
-    put(&pending, row.to_string());
+    change("terminal", Value::Null);
     let args = [&TOOL[..], &["--redispatch"]].concat();
     let failed = t.launch(&args);
     let named = format!(
@@ -734,6 +748,7 @@ fn an_unowned_terminal_is_named_with_the_way_out() {
     assert_eq!(again["ok"], true, "{again}");
     // A person closed the terminal that the launch waits for, so only a restart goes on.
     fs::remove_file(live).unwrap();
+    change("tool", json!("claude"));
     let confirm = t.launch(&["--confirm"]);
     let error = confirm["error"].as_str().unwrap();
     assert!(error.contains("has no open terminal"), "{error}");

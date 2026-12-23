@@ -702,20 +702,16 @@ pub(crate) fn start(
     let mut start: Value;
     let mut create_retries = 0u32;
     if o.has("confirm") {
-        start = state::load(&pending).map_err(|_| "no pending launch")?;
-        let open = known(ws, &home, &o.name)?;
+        let refuse = |cause: &str| wrap(cause.into(), "nothing to confirm", RetryPhase::Redispatch);
+        start = state::load(&pending).map_err(|_| refuse("no pending launch"))?;
+        let Some(open) = known(ws, &home, &o.name)? else {
+            return Err(refuse("the launch has no open terminal"));
+        };
         if start["workspace"] != json!(ws)
             || start["tool"] != o.tool()
-            || open.is_some() && start["terminal"] != json!(open)
+            || start["terminal"] != json!(open)
         {
-            return Err("pending launch mismatch".into());
-        }
-        if open.is_none() {
-            return Err(wrap(
-                "the launch has no open terminal".into(),
-                "nothing to confirm",
-                RetryPhase::Redispatch,
-            ));
+            return Err(refuse("pending launch mismatch"));
         }
     } else {
         register(ws, s["directory"] == true)
