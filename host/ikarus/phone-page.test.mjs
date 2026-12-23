@@ -26,8 +26,7 @@ test('the scene draws again after the browser took its graphics context, given b
     const before = await litShare(page); assert.ok(before > .005, String(before));
     for (const back of [true, false]) {
       const canvas = await page.evaluateHandle(() => document.getElementById('gl'));
-      await page.evaluate(giveBack => { const ext = window.__ikarus.R.gl.getExtension('WEBGL_lose_context'); ext.loseContext(); if (giveBack) setTimeout(() => ext.restoreContext(), 200); }, back);
-      await page.waitForFunction(() => window.__ikarus.R.gl.isContextLost());
+      assert.equal(await page.evaluate(giveBack => { const ext = window.__ikarus.R.gl.getExtension('WEBGL_lose_context'); ext.loseContext(); if (giveBack) setTimeout(() => ext.restoreContext(), 200); return window.__ikarus.R.gl.isContextLost(); }, back), true);
       await page.waitForFunction(() => !window.__ikarus.R.gl.isContextLost());
       const drawn = await page.evaluate(() => window.__ikarus.drawnFrames);
       await page.waitForFunction(n => window.__ikarus.drawnFrames > n + 5, drawn);
@@ -113,7 +112,7 @@ test('a page whose frames keep the browser busy leaves as much time free for tap
     }
     // The phone sleeps for five minutes between a frame and its timer. That is no frame time to rest for.
     const drawn = await page.evaluate(() => { window.sleep = true; return window.__ikarus.drawnFrames; });
-    await page.waitForFunction(n => window.__ikarus.drawnFrames > n + 5, drawn, {timeout: 10000});
+    await page.waitForFunction(n => window.__ikarus.drawnFrames > n + 5, drawn);
   } finally { await ctx.close(); await ikarus.stop(); }
 });
 

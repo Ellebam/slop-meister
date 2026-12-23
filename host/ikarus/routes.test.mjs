@@ -17,7 +17,7 @@ test('planRoutes builds straight clear paths, queues conflicts before minimal be
   const objs = [core, clear, jumper, bot, worker];
   for (const o of objs) { const p = before.get(o); o.x = p.x; o.y = p.y; o.z = p.z; o.route = routes.get(o) || null; }
   for (let step = 0; step < 160; step++) {
-    for (const o of objs) if (o.route) stepRoute(o, .02, core);
+    for (const o of objs) if (o.route) stepRoute(o, .02); // without the core, so that the planned path itself must lead around it
     for (const o of [jumper, bot, worker]) assert.ok(Math.hypot(o.x - core.x, o.y - core.y, o.z - core.z) >= o.r + core.r, `${o.id} crossed core`);
     assert.ok(Math.hypot(bot.x - worker.x, bot.y - worker.y, bot.z - worker.z) >= bot.r + worker.r, 'bot and worker stayed clear of each other');
   }

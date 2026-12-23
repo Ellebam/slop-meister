@@ -57,7 +57,7 @@ Expect every case to pass on desktop (1440 by 900 and 1280 by 800), phone (393 b
 node --test host/ikarus/orbit.test.mjs host/ikarus/orbit-bots.test.mjs host/ikarus/boss.test.mjs host/ikarus/orbit-page.test.mjs host/ikarus/routes.test.mjs
 ```
 
-Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, you stand over the dispatcher, the bots stand in one row sorted by name and each worker hangs in the column of its bot. A crew of nine wraps into two columns. A worker without a manager stands beside the dispatcher. A change of the view moves the agents in 0.7 to 1 second.
+Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, you stand over the dispatcher, the bots stand in one row sorted by name and each worker hangs in the column of its bot. A crew of nine wraps into two columns. A worker without a manager stands beside the dispatcher. When the view changes, each agent that glides takes 0.7 to 1 second, some after a short wait. Between Machine and Boss, distant agents fade in place.
 
 ### Labels and camera: names and state first, a calm camera
 

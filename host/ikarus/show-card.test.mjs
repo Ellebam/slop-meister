@@ -55,6 +55,8 @@ test('desktop shows session + bot buttons, hides session offline, preserves fail
     return mode;
   });
   const select = (page, name) => page.evaluate(n => window.__ikarus.select(window.__ikarus.W.agents.find(a => a.name === n)), name);
+  // sets the link on every look, because each message of the feed sets it to true again
+  const linked = (page, link) => page.waitForFunction(on => { window.__ikarus.W.link = on; return document.getElementById('card-orca-session').hidden !== on; }, link);
   const controls = page => page.evaluate(() => ({
     actions: !document.getElementById('card-actions').hidden,
     session: document.getElementById('card-orca-session').checkVisibility() ? document.getElementById('card-orca-session').textContent : null,
@@ -69,6 +71,10 @@ test('desktop shows session + bot buttons, hides session offline, preserves fail
     await select(desk, 'Arlo');
     assert.deepEqual(await controls(desk), {actions: true, session: null, bot: ['Open in Orca', 'orca://bot/' + ORCA_ID], err: null});
 
+    // first, because the sample of the feed is old after 25 s and an orphan then counts as stale
+    await select(desk, 'orph');
+    assert.deepEqual(await controls(desk), {actions: true, session: null, bot: ['Open Arlo in Orca', 'orca://bot/' + ORCA_ID], err: null});
+
     await select(desk, 'one-tool');
     assert.deepEqual(await controls(desk), {actions: true, session: 'Open in Orca', bot: ['Open Arlo in Orca', 'orca://bot/' + ORCA_ID], err: null});
     const twoBoxes = await desk.evaluate(() => {
@@ -78,10 +84,7 @@ test('desktop shows session + bot buttons, hides session offline, preserves fail
     assert.ok(twoBoxes.sH >= 44 && twoBoxes.bH >= 44 && twoBoxes.inside && !twoBoxes.overlap, JSON.stringify(twoBoxes));
 
     // Offline viewer connection (W.link === false) hides session button; reconnect restores it.
-    await desk.evaluate(() => { window.__ikarus.W.link = false; });
-    await desk.waitForFunction(() => document.getElementById('card-orca-session').hidden);
-    await desk.evaluate(() => { window.__ikarus.W.link = true; });
-    await desk.waitForFunction(() => !document.getElementById('card-orca-session').hidden);
+    for (const link of [false, true]) await linked(desk, link);
 
     await desk.locator('#card-orca-session').click();
     await desk.waitForFunction(() => !document.getElementById('card-orca-session').hasAttribute('aria-busy'));
@@ -94,14 +97,8 @@ test('desktop shows session + bot buttons, hides session offline, preserves fail
       await desk.locator('#card-orca-err', {hasText: words}).waitFor({state: 'visible'});
     }
     // The button follows the link only when the card fills itself again.
-    for (const link of [false, true]) {
-      await desk.evaluate(on => { window.__ikarus.W.link = on; }, link);
-      await desk.waitForFunction(on => document.getElementById('card-orca-session').hidden !== on, link);
-    }
+    for (const link of [false, true]) await linked(desk, link);
     assert.match((await controls(desk)).err, /could not open it/, 'the reason stays while the card refreshes');
-
-    await select(desk, 'orph');
-    assert.deepEqual(await controls(desk), {actions: true, session: null, bot: ['Open Arlo in Orca', 'orca://bot/' + ORCA_ID], err: null});
 
     // Mid-click Mac disconnect on a solo agent hides the session button but keeps the reason visible across refreshes.
     await select(desk, 'solo');

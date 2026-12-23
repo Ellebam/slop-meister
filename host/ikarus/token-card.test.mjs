@@ -176,10 +176,8 @@ async function verifyOrcaLink(ikarus, label, viewport) {
   assert.notEqual(pressed.ts, beforePress.ts, `${label} pressed text glow must brighten`);
   assert.equal(pressed.tr, 'none', `${label} reduced motion suppresses pressed scale`);
   // The card fills itself again while the button is down. The button follows the link only when that happens.
-  for (const link of [false, true]) {
-    await page.evaluate(on => { window.__ikarus.W.link = on; }, link);
-    await page.waitForFunction(on => document.body.dataset.link === (on ? 'live' : 'offline'), link);
-  }
+  // Each look sets the link, because each message of the feed sets it to true again.
+  for (const link of [false, true]) await page.waitForFunction(on => { window.__ikarus.W.link = on; return document.body.dataset.link === (on ? 'live' : 'offline'); }, link);
   await page.mouse.up();
   assert.deepEqual(await page.evaluate(() => window.orcaClicks), ['orca://bot/' + ORCA_ID], label);
 
