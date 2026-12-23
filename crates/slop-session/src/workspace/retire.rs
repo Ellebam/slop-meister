@@ -77,8 +77,11 @@ pub(crate) fn calling(ws: &Path, handle: &str) -> Result<Value, String> {
     Err("occupant is not the calling worker".into())
 }
 
-fn detach() -> Result<Value, String> {
+fn detach(ws: &Path, stop_only: bool) -> Result<Value, String> {
     let text = report()?;
+    if !stop_only {
+        super::notes::check(ws, &text)?;
+    }
     let dir = home()?.state().join("retirement");
     pin::ensure(&dir)?;
     let mut file = tempfile::Builder::new()
@@ -154,7 +157,7 @@ pub(crate) fn retire(ws: &Path, force: bool, stop_only: bool) -> Result<Value, S
             env::var("ORCA_TERMINAL_HANDLE").map_err(|_| "missing calling worker terminal")?;
         let caller = calling(ws, &handle)?;
         if !detached {
-            return detach();
+            return detach(ws, stop_only);
         }
         env::set_current_dir(ws.parent().ok_or("missing workspace parent")?)
             .map_err(|_| "cannot leave workspace")?;

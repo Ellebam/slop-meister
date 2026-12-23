@@ -122,7 +122,7 @@ fn checked(
 }
 
 /// The saved state, or null when a launch stopped before it.
-fn saved(ws: &Path) -> Result<Value, String> {
+pub(super) fn saved(ws: &Path) -> Result<Value, String> {
     match state::load(&location(ws)?.join("state.json")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
         found => found.map_err(|_| "unreadable session state".into()),
