@@ -5,11 +5,12 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
 import {viewer} from '../../fixtures/ikarus/viewer.mjs';
+import {tapped} from './decisions-board.fixture.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {makeMix} from './theme.mjs';
 
-test('Auto fits once and then rests while the agents circle, and zoom out stops at one and a half times the fit', {timeout: 240000}, async () => {
+test('Auto fits once and then rests while the agents circle, zoom out stops at one and a half times the fit, and Focus and Replay show a request and its reply', {timeout: 240000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-camera-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''}, now = Date.now();
   const names = Array.from({length: 12}, (_, i) => 'w' + String(i).padStart(2, '0'));
   const session = (name, i) => ({id: 'mac:term-' + name, host: 'mac', name, tool: 'Claude Code', status: 'connected', plot: i < 7 ? 'alpha' : 'beta', turn: 'open'});
@@ -34,6 +35,23 @@ test('Auto fits once and then rests while the agents circle, and zoom out stops 
     const after = await view();
     assert.deepEqual(after.map((v, i) => Math.abs(v - before[i]) < 1e-6), after.map(() => true), 'the view moved while Auto rested: ' + before + ' / ' + after);
     assert.notEqual(await page.evaluate(() => window.__ikarus.W.agents[0].x), start.x, 'the agents keep circling');
+    for (const mode of ['machine', 'project']) {
+      await page.evaluate(() => {
+        const {cam, W} = window.__ikarus, yaw = cam.yaw, plot = W.projects[0], machine = W.machines[0];
+        const tracks = [plot, machine].map(o => ({o, points: []}));
+        window.arc = 0;
+        window.__ikarus.onDraw = () => {
+          window.arc = Math.max(window.arc, Math.abs(cam.yaw - yaw));
+          for (const {o, points} of tracks) if (o.vis > .2 && o.vis < .95) points.push([o.x, o.y, o.z]);
+        };
+        window.motion = () => tracks.map(({points}) => points.some(p => Math.hypot(...p.map((v, i) => v - points[0][i])) > 1));
+      });
+      await page.locator('#controls [data-mode="' + mode + '"]').click();
+      await page.waitForFunction(() => window.__ikarus.cs.rest && window.__ikarus.W.objs.every(o => !o.route && !o.swap));
+      const motion = await page.evaluate(() => { window.__ikarus.onDraw = null; return [window.arc, ...window.motion()]; });
+      assert.ok(motion[0] > .08, 'the camera should arc between Plot and Machine');
+      assert.deepEqual(motion.slice(1), [true, true], 'both entering and departing landmarks must move while visible');
+    }
     // The wheel zooms out only to one and a half times the fit.
     await page.mouse.move(640, 400);
     for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 400);
@@ -41,6 +59,41 @@ test('Auto fits once and then rests while the agents circle, and zoom out stops 
     await page.waitForFunction(f => window.__ikarus.frames >= f + 2, wheelFrame);
     const {dist, fit} = await page.evaluate(() => ({dist: window.__ikarus.cam.dist, fit: window.__ikarus.cs.goal.dist}));
     assert.ok(dist <= fit * 1.5 + 1 && dist >= fit * 1.2, `zoom out stops at 1.5 x the fit: ${dist} against ${fit}`);
+    // A returning Auto starts slowly, accelerates and coasts into the exact fit.
+    const path = await page.evaluate(async () => {
+      const E = window.__ikarus, samples = [];
+      E.cs.userUntil = E.now;
+      do {
+        for (const from = E.frames; E.frames === from;) await new Promise(requestAnimationFrame); // the page rests after a slow frame
+        samples.push([E.cam.dist, E.now]);
+      } while ((E.cs.manual || !E.cs.rest) && samples.length < 200);
+      return samples;
+    });
+    const steps = path.slice(1).map(([v, t], i) => (path[i][0] - v) / (t - path[i][1])).filter(v => v > 0);
+    assert.ok(steps[0] < Math.max(...steps) / 2 && steps.at(-1) < Math.max(...steps) / 2, 'Auto must ease at both ends');
+    assert.ok(Math.abs(path.at(-1)[0] - fit) < .001, 'Auto must reach the exact fit');
+    // A live request and its real reply share a record. Viewing either must never launch a second action.
+    await page.evaluate(() => { const E = window.__ikarus; E.select(E.W.agents[0]); });
+    assert.ok(await page.locator('#b-focus').isVisible(), 'agent card offers Focus even without an Orca link');
+    await page.locator('#b-focus').click();
+    assert.ok(await page.locator('#card').isHidden());
+    await page.evaluate(() => {
+      const W = window.__ikarus.W;
+      const f = W.launch(W.sel, W.hubs.gpt, 'model', 'ask GPT', {noReturn:true});
+      f.onArrive = () => W.launchBack(f.to, f.from, f.kc, f.rec);
+    });
+    await page.waitForFunction(() => document.getElementById('b-follow').textContent.includes('Request'));
+    await page.waitForFunction(() => document.getElementById('b-follow').textContent.includes('Reply'));
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('#b-follow').isHidden());
+    await page.locator('#b-replay').click();
+    const scrub = page.locator('#scrub');
+    // Replay opens on the last action, which is the reply.
+    await page.waitForFunction(() => window.__ikarus.historyView?.flights.some(f => f.back));
+    await scrub.press('Home');
+    assert.equal(await page.evaluate(() => window.__ikarus.historyView.flights.length), 0);
+    await page.locator('#b-now').click();
+    assert.deepEqual(await page.evaluate(() => [!!window.__ikarus.historyView, window.__ikarus.W.agents[0].cnt.model]), [false, 1]);
     // A hidden tab loses no orbit time: the orbit clock keeps the wall clock, so the agents stand where a reload would put them.
     const clockState = () => page.evaluate(() => { const E = window.__ikarus; return {skew: E.W.epoch + E.W.t - E.now, now: E.now, frames: E.frames}; });
     const beforeHide = await clockState();
@@ -123,8 +176,10 @@ test('one bot with many sessions fits on a phone and on a desktop: Boss shows th
         assert.equal(await page.evaluate(() => window.__ikarus.cs.home), false, 'unchanged Boss snapshot must not retrigger cs.home');
         // A changed tree flies the camera to it again: a tenth session joins the bot.
         await page.evaluate(() => { window.__ikarus.cam.tx += 60; }); await publish(10); await tree(21, 'the changed tree');
-        // A turned phone lays the tree out anew, and the camera flies to it again; an unchanged tree snapshot after rotation does not refly.
+        // A turned phone lays the tree out anew, and the camera flies to it again (even after manual drag/zoom); an unchanged tree snapshot after rotation does not refly.
         if (phone) {
+          await page.mouse.move(195, 420); await page.mouse.down(); await page.mouse.move(265, 370, {steps: 5}); await page.mouse.up();
+          await page.mouse.wheel(0, -180);
           await page.setViewportSize({width: 844, height: 390}); await tree(21, 'a landscape phone');
           await publishStateAndWait(10, 'quiet');
           assert.equal(await page.evaluate(() => window.__ikarus.cs.home), false, 'unchanged snapshot after rotation must not retrigger cs.home');
@@ -140,6 +195,39 @@ test('one bot with many sessions fits on a phone and on a desktop: Boss shows th
             sum += at.map(a => Math.min(...at.filter(b => b !== a).map(b => Math.hypot(a.x - b.x, a.y - b.y))) / (2 * a.r)).reduce((s, v) => s + v, 0) / at.length; }
           W.t = t0; return sum / 120; }, makeMix().orbit);
         assert.ok(spread > 1.1, `the crew of nine bunches up in Plot ${where}: ${spread.toFixed(2)} disc widths apart`);
+        if (phone) {
+          // Use a fixed orbit time so the plot cannot hide the worker under the future Focus button.
+          const [x, y] = await page.evaluate(() => {
+            const {W, cam, cs, select} = window.__ikarus, a = W.agents.find(o => o.name === 'self-0');
+            W.epoch = 1.8e9 - W.t;
+            W.place(window.__ikarus.THEME.orbit, false);
+            for (const o of W.agents) { o.x = o.tx; o.y = o.ty; o.z = o.tz; }
+            select(a);
+            const box = document.getElementById('b-focus').getBoundingClientRect();
+            const x = box.x + box.width / 2, y = box.y + box.height / 2;
+            select(null, {fly: false}); cs.auto = false; cs.manual = true;
+            cam.dist = 24; cam.tx = a.x; cam.ty = a.y; cam.tz = a.z; cam.update(innerWidth, innerHeight);
+            const p = cam.project(a.x, a.y, a.z);
+            for (const [i, k] of ['tx', 'ty', 'tz'].entries()) cam[k] += ((p.x - x) * cam.right[i] + (y - p.y) * cam.up[i]) / p.s;
+            cam.update(innerWidth, innerHeight);
+            return [x, y];
+          });
+          await page.touchscreen.tap(x, y);
+          assert.ok(await page.locator('#card').isVisible(), 'one tap opens the card without activating Focus');
+          assert.equal(await page.evaluate(() => window.__ikarus.W.sel?.name), 'self-0');
+          await tapped(page, () => page.locator('#b-focus').tap());
+          assert.ok(await page.locator('#b-follow').isVisible(), 'a separate tap starts Focus');
+          await tapped(page, () => page.locator('#b-replay').tap());
+          const scrub = page.locator('#scrub'), track = await scrub.boundingBox();
+          for (const fraction of [.25, .75]) {
+            await page.touchscreen.tap(track.x + track.width * fraction, track.y + track.height / 2);
+            await page.waitForFunction(at => Math.abs((document.getElementById('scrub').valueAsNumber + 30) / 30 - at) < .1, fraction, {timeout: 20000}); // a tap on the track seeks
+            const seconds = Number(await scrub.inputValue());
+            const fill = await scrub.evaluate(el => Number.parseFloat(el.style.getPropertyValue('--p')));
+            assert.ok(Math.abs(fill - (seconds + 30) / 30 * 100) < .01, 'the fill must match the selected time');
+            assert.equal(await page.locator('#ago').textContent(), 'Replay  −' + (-seconds).toFixed(1) + 's');
+          }
+        }
         assert.deepEqual(errors, []); await page.close(); });
     }
   } finally { await browser?.close(); await server.stop(); await rm(directory, {recursive: true}); }

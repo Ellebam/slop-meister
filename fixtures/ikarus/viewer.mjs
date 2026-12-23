@@ -45,11 +45,11 @@ export async function viewer(directory, live, config, port = 0) {
   return {sync, stop};
 }
 
-// The Node writer drops the state of Orca, which the Rust collector sends. This puts it back for the page tests.
+// The Node writer drops the state of Orca and the bot id, which the Rust collector sends. This puts them back for the page tests.
 export async function publish(directory, snapshot) {
   await publishSnapshot(directory, snapshot);
   const file = join(directory, snapshot.host.id + '.json'), next = join(directory, '.state-' + snapshot.host.id);
-  const value = JSON.parse(await readFile(file, 'utf8')), states = new Map(snapshot.sessions.map(s => [s.id, s.state]));
-  for (const session of value.sessions) if (states.get(session.id)) session.state = states.get(session.id);
+  const value = JSON.parse(await readFile(file, 'utf8')), given = new Map(snapshot.sessions.map(s => [s.id, s]));
+  for (const session of value.sessions) for (const key of ['state', 'botId']) if (given.get(session.id)?.[key]) session[key] = given.get(session.id)[key];
   await writeFile(next, JSON.stringify(value), {mode: 0o640}); await rename(next, file);
 }

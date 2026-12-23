@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium} from '../node_modules/@playwright/test/index.mjs';
-import {viewer} from '../../fixtures/ikarus/viewer.mjs';
+import {publish as publishState, viewer} from '../../fixtures/ikarus/viewer.mjs';
 import {LiveState} from './live-state.mjs';
 import {publishSnapshot, SNAPSHOT_VERSION} from './snapshot.mjs';
 import {releaseManifest, runtimeFiles} from './release.mjs';
@@ -60,7 +60,7 @@ export async function installReleases(...revisions) {
 
 export const launchBrowser = () => chromium.launch({headless: true});
 
-// The real Ikarus server with one synthetic session on `host` (plus optional `sessions` and `extraHosts`), and the Run `aliases` of the feed. Set `config.board` before `open`. `asked` holds every request the page sent to the Ikarus address. `create` is the createServer of an installed release, and `swap` puts the server of another one on the same address.
+// The real Ikarus server with one synthetic session on `host` (plus optional `sessions` and `extraHosts`), and the Run `aliases` of the feed. Set `config.board` before `open`. `asked` holds every request the page sent to the Ikarus address. `create` is the createServer of an installed release, and `swap` puts the server of another one on the same address. `publish` replaces the sessions on `host`.
 export async function startIkarus({host = 'mac', aliases = {}, sessions = [], contexts = [], extraHosts = [], browser = null, create = null} = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-decisions-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: '', board: ''}, asked = [], errors = [];
   const make = from => from(() => live.value(), config, id => live.icon(id)); let server, board = '';
@@ -79,10 +79,10 @@ export async function startIkarus({host = 'mac', aliases = {}, sessions = [], co
     await publish();
     server = await viewer(directory, live, config, Number(new URL(config.origin).port));
   };
-  let sequence = 0;
+  let sequence = 0, fleet = [{id: host + ':term-fixture', host, name: 'fixture', tool: 'Claude Code', status: 'connected', plot: 'fixture', turn: 'asks'}, ...sessions];
   async function publish() {
-    await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions', sequence, aliases, contexts, events: [],
-      sessions: [{id: host + ':term-fixture', host, name: 'fixture', tool: 'Claude Code', status: 'connected', plot: 'fixture', turn: 'asks'}, ...sessions],
+    await publishState(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions', sequence, aliases, contexts, events: [],
+      sessions: fleet,
       host: {id: host, status: 'live', sampledAt: new Date().toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
     for (const extra of extraHosts) {
       await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'decisions-' + extra.host, sequence, aliases: extra.aliases ?? {}, contexts: [], events: [],
@@ -91,8 +91,9 @@ export async function startIkarus({host = 'mac', aliases = {}, sessions = [], co
     }
     sequence++;
   }
-  await publish();
-  await new Promise(resolve => setTimeout(resolve, 2)); if (create) { await live.read(directory); server.broadcast(); } else await server.sync();
+  const read = async () => { await new Promise(resolve => setTimeout(resolve, 2)); if (create) { await live.read(directory); server.broadcast(); } else await server.sync(); };
+  const change = async next => { fleet = next; await publish(); await read(); };
+  await change(fleet);
   const swap = async from => { server.closeStreams(); await shut(server); server = make(from); await listen(server, Number(new URL(config.origin).port)); };
   let owned; const browserContexts = [];
   async function open(viewport = {width: 1440, height: 900}) {
@@ -104,12 +105,56 @@ export async function startIkarus({host = 'mac', aliases = {}, sessions = [], co
     page.on('request', request => { if (request.url().startsWith(config.origin)) asked.push({method: request.method(), url: request.url(), body: request.postData() ?? ''}); });
     await page.goto(config.origin + '/');
     await page.waitForFunction(() => window.__ikarus?.frames > 10);
-    // Software rendering slows DOM checks on headless Linux. Clear the 3D layer once the page has drawn.
-    await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
+    await clearSoftware3d(page);
     return page;
   }
   const stop = async () => { for (const c of browserContexts) await c.close(); await owned?.close(); await close(); await rm(directory, {recursive: true}); };
-  return {origin: config.origin, config, asked, errors, open, stop, swap, restart, get server() { return server; }};
+  return {origin: config.origin, config, asked, errors, open, stop, swap, restart, publish: change, get server() { return server; }};
+}
+
+// A small fleet with four bots, and the waits for a page that draws it.
+const BOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const bot = (host, name, extra = {}) => ({id: `${host}:bot:${name}`, host, name, tool: 'Claude Code', role: 'bot', status: 'connected', plot: 'bots', turn: 'open', manager: 'Bobbin', managerHost: host, icon: BOT_PNG, ...extra});
+const worker = (host, name, plot, manager, extra = {}) => ({id: `${host}:term-${name}`, host, name, tool: 'Claude Code', status: 'connected', plot, turn: 'open', manager, managerHost: host, ...extra});
+
+export const FLEET = [
+  bot('mac', 'Bobbin', {role: 'dispatcher', manager: undefined, managerHost: undefined}),
+  bot('mac', 'Arlo'), bot('mac', 'Emery'), bot('mac', 'Kim'),
+  worker('mac', 'hs-0', 'hollow', 'Arlo'), worker('mac', 'sm-0', 'hazel', 'Arlo'),
+  worker('mac', 'em-0', 'self', 'Emery'), worker('mac', 'ask-0', 'kelp', undefined, {turn: 'approval'}),
+  worker('mac', 'ag-free', 'garden', undefined, {tool: 'Antigravity', projectId: 'mac:project:garden', turn: 'quiet'}),
+];
+export const CONTEXTS = [{id: 'mac:project:garden', kind: 'project', name: 'garden', parent: 'mac', agents: ['mac:term-ag-free']}];
+export const BOTS = ['Bobbin', 'Arlo', 'Emery', 'Kim'];
+
+export async function clearSoftware3d(page) {
+  await page.waitForFunction(() => window.__ikarus?.frames > 2, null, {timeout: 60000});
+  // Software WebGL at 3x DPR slows headless CI; clear 3D pass after proving WebGL boot while keeping 2D labels/icons/layout live.
+  await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
+}
+
+export async function waitSettled(page, minBots = BOTS.length) {
+  await page.waitForFunction(n => {
+    const E = window.__ikarus;
+    return E && E.frames > 5 && E.W.agents.filter(a => a.bot && a.vis > 0.5 && a.drawn).length >= n && !E.cs.home;
+  }, minBots, {timeout: 60000});
+}
+
+// A tap of the test browser returns before the page has handled the click that follows it. This waits for that click.
+export async function tapped(page, tap) {
+  await page.evaluate(() => { window.clicked = new Promise(done => addEventListener('click', () => setTimeout(done), {once: true, capture: true})); });
+  await tap(); await page.evaluate(() => window.clicked);
+}
+
+// The camera has taken the shift of the open panels and has drawn ten more frames without a move. It starts to count after the call, so an input just before it counts too.
+// With an agent in focus the camera goes along with its orbit, so there only the turn, the zoom and the shift stand still.
+export async function cameraStill(page) {
+  await page.evaluate(() => { window.still = null; });
+  await page.waitForFunction(() => {
+    const E = window.__ikarus, {cam, cs, W} = E, view = ['yaw', 'pitch', 'dist', 'ox', 'oy', ...(W.sel && !cs.free ? [] : ['tx', 'ty', 'tz'])].map(k => cam[k].toFixed(3)).join(' ');
+    if (window.still?.view !== view) window.still = {view, frame: E.frames};
+    return !cs.home && Math.abs(cam.ox - (cs.m.l - cs.m.r) / cam.w) < 1e-3 && Math.abs(cam.oy - (cs.m.b - cs.m.t) / cam.h) < 1e-3 && E.frames >= window.still.frame + 10;
+  });
 }
 
 // For decisions-reload.test.mjs and decisions-release.test.mjs, which are two files so that each stays far below the limit of the runner.
@@ -119,7 +164,8 @@ export const QUESTIONS = [question(7, {title: 'Which day for the release?', opti
 // 'once' lets one reply through and fails the next ones, 'gate' holds it until `release` is called, 'late' lets one reply come while the page is busy for 7 s, and '' lets it through.
 export const NEW = 'a'.repeat(40), NEXT = 'b'.repeat(40);
 // files that do not match the release, a release that is no text, and an error with a good body
-export const WRONG = [{json: {revision: NEXT, integrity: false}}, {json: {revision: [NEXT], integrity: true}}, {status: 503, json: {revision: NEXT, integrity: true}}];
+const content = 'b'.repeat(64);
+export const WRONG = [{json: {revision: NEXT, content, integrity: false}}, {json: {revision: [NEXT], content, integrity: true}}, {status: 503, json: {revision: NEXT, content, integrity: true}}];
 export async function releasePage(ikarus, page) {
   const V = {mode: '', failed: 0, read: 0, gated: 0, loads: 0, busy: null, release: () => {}};
   page.on('load', () => { V.loads += 1; });

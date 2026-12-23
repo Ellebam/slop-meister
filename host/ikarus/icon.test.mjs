@@ -1,4 +1,5 @@
 import {viewer} from '../../fixtures/ikarus/viewer.mjs';
+import {waitSettled} from './mobile-labels.fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -115,31 +116,76 @@ test('the viewer serves a bot icon at its own address, keeps the bytes out of th
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive: true}); }
 });
 
-test('the page draws a round icon for a bot with an image, keeps the cloud of a bot without one or with an image that fails, and loads each image once', {timeout: 240000}, async () => {
+test('the page draws a round icon for a bot with an image, keeps the cloud of a bot without one or with an image that fails, loads each image once, and draws white tool outlines only on workers', {timeout: 240000}, async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), '.ikarus-icons-page-'))), live = new LiveState({host: 'spruce', senders: ['mac'], labels: {mac: 'Mac'}}), config = {host: '', origin: ''}, now = Date.now();
   const bot = (name, extra) => ({id: 'mac:bot:' + name, host: 'mac', name, tool: 'Codex', role: 'bot', status: 'connected', plot: 'bots', ...extra});
+  const worker = (tool, i) => ({id: 'mac:term-' + i, host: 'mac', name: tool, tool, status: 'connected', plot: 'fixture'});
   const server = await viewer(directory, live, config);
   let browser;
   try {
     await publishSnapshot(directory, {version: SNAPSHOT_VERSION, epoch: 'icons', sequence: 0, aliases: {}, contexts: [], events: [],
-      sessions: [bot('Shown', {icon: small}), bot('Broken', {icon: other}), bot('Plain'), {id: 'mac:term-1', host: 'mac', name: 'Worker', tool: 'Claude Code', status: 'connected', plot: 'fixture'}],
+      sessions: [bot('Shown', {icon: small, tool: 'Claude Code'}), bot('Broken', {icon: other, tool: 'Antigravity'}), bot('Plain'), ...['Codex', 'Claude Code', 'Antigravity'].map(worker)],
       host: {id: 'mac', status: 'live', sampledAt: new Date(now).toISOString(), sources: {terminals: true, runs: true, inbox: true}}});
     await new Promise(resolve => setTimeout(resolve, 2)); await server.sync();
     browser = await chromium.launch({headless: true});
-    const page = await browser.newPage({viewport: {width: 1280, height: 800}}), errors = [], requests = [];
+    const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: 'reduce'}), errors = [], requests = [];
     // The image of Broken fails to load, as an image the viewer lost would.
     await page.route(url => url.pathname === '/api/icon' && url.searchParams.get('id') === 'mac:bot:Broken', route => route.abort());
-    await page.addInitScript(() => { const draw = CanvasRenderingContext2D.prototype.drawImage; window.__images = new Set();
-      CanvasRenderingContext2D.prototype.drawImage = function (image, ...rest) { if (image.src) window.__images.add(new URL(image.src).search); return draw.call(this, image, ...rest); }; });
+    await page.addInitScript(() => { const draw = CanvasRenderingContext2D.prototype.drawImage; window.__images = new Set(); window.__marks = [];
+      const clear = CanvasRenderingContext2D.prototype.clearRect;
+      CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+        if (this.canvas.id === 'ov') window.__marks.length = 0;
+        return clear.apply(this, args);
+      };
+      CanvasRenderingContext2D.prototype.drawImage = function (image, ...rest) {
+        if (image.src) window.__images.add(new URL(image.src).search);
+        if (this.canvas.id === 'ov') window.__marks.push([image, ...rest]);
+        return draw.call(this, image, ...rest);
+      }; });
     page.on('pageerror', error => errors.push(error.message)); page.on('request', request => requests.push(new URL(request.url()).pathname + new URL(request.url()).search));
     await page.goto(config.origin + '/');
     const shown = live.value().sessions.find(s => s.name === 'Shown').iconRevision;
     await page.waitForFunction(search => window.__images.has(search), `?id=mac%3Abot%3AShown&v=${shown}`);
     const icons = await page.evaluate(() => window.__ikarus.W.agents.map(a => [a.name, a.icon]));
-    assert.deepEqual(icons.map(([name, rev]) => [name, /^[a-f0-9]{12}$/.test(rev)]).sort(), [['Broken', true], ['Plain', false], ['Shown', true], ['Worker', false]]);
+    assert.deepEqual(icons.map(([name, rev]) => [name, /^[a-f0-9]{12}$/.test(rev)]).sort(), [['Antigravity', false], ['Broken', true], ['Claude Code', false], ['Codex', false], ['Plain', false], ['Shown', true]]);
+    await page.waitForFunction(() => window.__ikarus.cs.rest && window.__ikarus.W.agents.every(a => a.vis > .95 && (a.name !== 'Shown' || a.drawn)));
     // only a loaded image is drawn in place of the cloud
-    await page.waitForFunction(() => window.__ikarus.W.agents.some(a => a.drawn));
     assert.deepEqual(await page.evaluate(() => window.__ikarus.W.agents.filter(a => a.drawn).map(a => a.name)), ['Shown']);
+    // Count one frame, including any extra badge, and check the actual bitmaps before scaling.
+    const marks = await page.evaluate(() => {
+      const {W, cam} = window.__ikarus;
+      const portrait = W.agents.find(a => a.name === 'Shown').drawn;
+      return window.__marks.map(([mark, left, top, size]) => {
+        const agent = W.agents.find(a => {
+          const p = a.drawn || cam.project(a.x, a.y, a.z);
+          return Math.hypot(left + size / 2 - p.x, top + size / 2 - p.y) < .1;
+        });
+        if (agent?.bot) return agent.name;
+        const ratio = size / (2 * portrait.r);
+        const data = mark.getContext('2d').getImageData(0, 0, 96, 96).data;
+        const pixel = (x, y) => 4 * (96 * Math.floor(y) + Math.floor(x));
+        if (data[pixel(48, 48) + 3] > 40 || data[pixel(18, 18) + 3] > 40) return 'filled background';
+        let white = false;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          if (data[i + 3] < 200 || Math.max(r, g, b) < 180) continue;
+          if (Math.max(r, g, b) - Math.min(r, g, b) > 5) return agent?.name + ' coloured at ' + ratio;
+          if (Math.min(r, g, b) > 245) white = true;
+        }
+        if (!white) return 'missing white outline';
+        if (Math.abs(ratio - .78) > .001) return 'wrong worker size ' + ratio;
+        // Near the tips each ray of the star crosses once. Closer in, its two edges separate.
+        const ring = Array.from({length: 180}, (_, i) => {
+          const angle = i * Math.PI / 90;
+          const j = pixel(48 + 31 * Math.cos(angle), 48 + 31 * Math.sin(angle));
+          return data[j + 2] * data[j + 3] / 255 > 150;
+        });
+        const arms = ring.filter((lit, i) => lit && !ring.at(i - 1)).length;
+        const shape = arms === 4 ? 'Gemini' : arms >= 6 && arms <= 9 ? 'OpenAI' : arms > 15 ? 'Claude' : 'unknown';
+        return agent?.name + ' ' + shape;
+      }).sort();
+    });
+    assert.deepEqual(marks, ['Antigravity Gemini', 'Claude Code Claude', 'Codex OpenAI', 'Shown']);
     assert.deepEqual([...await page.evaluate(() => [...window.__images])], [`?id=mac%3Abot%3AShown&v=${shown}`]);
     // each image is asked for once, and only for a bot that has one
     assert.deepEqual(requests.filter(url => url.startsWith('/api/icon')).sort(), [`/api/icon?id=mac%3Abot%3ABroken&v=${live.value().sessions.find(s => s.name === 'Broken').iconRevision}`, `/api/icon?id=mac%3Abot%3AShown&v=${shown}`]);
@@ -177,7 +223,7 @@ test('the images of eight bots never cover each other and stay readable, on a ph
       await page.waitForFunction(() => window.__ikarus?.frames > 0 && window.__ikarus?.R?.gl);
       await page.evaluate(() => { const {R} = window.__ikarus, {gl} = R; R.end = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT); }; });
       let moved = 0, tagged = 0;
-      const check = async where => { let frames = 0;
+      const check = async where => { let frames = 0; await waitSettled(page, `${layout} ${where}`);
         // Every one of several frames must hold, so one good frame cannot hide a later collision.
         for (let tries = 0; frames < 4; tries++) { assert.ok(tries < 60, `${layout} ${where}: fewer than eight images drawn`);
           await page.evaluate(() => { window.__circles.clear(); window.__tags.clear(); }); await page.waitForTimeout(300);

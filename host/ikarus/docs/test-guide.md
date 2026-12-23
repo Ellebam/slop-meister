@@ -46,26 +46,26 @@ Expect every case to pass. A slow collection finishes before the receiver sees a
 ### Browser: a live snapshot becomes flights, an Agents row and a card
 
 ```sh
-node --test host/ikarus/token-card.test.mjs host/ikarus/browser.test.mjs host/ikarus/browser-controls.test.mjs host/ikarus/chrome-ui.test.mjs host/ikarus/ui-state-unit.test.mjs host/ikarus/ui-state.test.mjs host/ikarus/polish-ui.test.mjs host/ikarus/config-page.test.mjs host/ikarus/mobile-links.test.mjs host/ikarus/needs.test.mjs host/ikarus/settings.test.mjs host/ikarus/macs.test.mjs
+node --test host/ikarus/token-card.test.mjs host/ikarus/browser.test.mjs host/ikarus/browser-controls.test.mjs host/ikarus/chrome-ui.test.mjs host/ikarus/ui-state-unit.test.mjs host/ikarus/ui-state.test.mjs host/ikarus/polish-ui.test.mjs host/ikarus/config-page.test.mjs host/ikarus/mobile-links.test.mjs host/ikarus/needs.test.mjs host/ikarus/settings.test.mjs host/ikarus/macs.test.mjs host/ikarus/show-card.test.mjs host/ikarus/phone-page.test.mjs
 ```
 
-Expect every case to pass on desktop (1440 by 900 and 1280 by 800), phone (393 by 852 and 390 by 844), landscape phone and tall desktop viewports. The synthetic snapshots go through the real store, server and stream. The page reads `Live` with `2 of 3 hosts`, flies one light per event and opens the matching card from the Agents panel. On a worker card, the total matches the counts by tool. A card without counts omits the section. The page still starts when `/api/config` is slow.
+Expect every case to pass on desktop (1440 by 900 and 1280 by 800), phone (393 by 852 and 390 by 844), landscape phone and tall desktop viewports. The synthetic snapshots go through the real store, server and stream. The page reads `Live` with `2 of 3 hosts`, flies one light per event and opens the matching card from the Agents panel. On a worker card, the total matches the counts by tool. A card without counts omits the section. The page still starts when `/api/config` is slow. On a phone the scene draws again after the browser took its graphics context, and a page that was away refreshes by itself.
 
 ### Orbit and Boss: agents keep their places
 
 ```sh
-node --test host/ikarus/orbit.test.mjs host/ikarus/orbit-bots.test.mjs host/ikarus/boss.test.mjs host/ikarus/orbit-page.test.mjs
+node --test host/ikarus/orbit.test.mjs host/ikarus/orbit-bots.test.mjs host/ikarus/boss.test.mjs host/ikarus/orbit-page.test.mjs host/ikarus/routes.test.mjs
 ```
 
-Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, you stand over the dispatcher, the bots stand in one row sorted by name and each worker hangs in the column of its bot. A crew of nine wraps into two columns. A worker without a manager stands beside the dispatcher.
+Expect every case to pass. Each agent keeps its orbit after a reload. In Boss, you stand over the dispatcher, the bots stand in one row sorted by name and each worker hangs in the column of its bot. A crew of nine wraps into two columns. A worker without a manager stands beside the dispatcher. A change of the view moves the agents in 0.7 to 1 second.
 
 ### Labels and camera: names and state first, a calm camera
 
 ```sh
-node --test host/ikarus/labels.test.mjs host/ikarus/pick.test.mjs host/ikarus/board-page.test.mjs host/ikarus/camera-page.test.mjs
+node --test host/ikarus/labels.test.mjs host/ikarus/pick.test.mjs host/ikarus/board-page.test.mjs host/ikarus/camera-page.test.mjs host/ikarus/mobile-labels.test.mjs host/ikarus/panel-recenter.test.mjs host/ikarus/layout-panel.test.mjs
 ```
 
-Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or plots. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes.
+Expect every case to pass. Agents that need you get their names first, working agents next and idle agents last. Labels do not cover agents, hubs or plots. On a 390 by 844 phone viewport a 70-character name is cut and stays on screen, and the Agents panel keeps its scroll place after a card closes. A panel that opens or closes moves only the camera, and the view of a user stays until Auto takes it back.
 
 ### Decisions: you answer the board inside Ikarus
 
