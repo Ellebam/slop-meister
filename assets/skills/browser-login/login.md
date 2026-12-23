@@ -22,7 +22,7 @@ slop browser check <state> --step '<the first step>' --step '<the second step>' 
 
 `check` tests the session and the page in front of it. `BROWSER_FILL_READY` means `fill` can start. Any other result cost no approval, so resolve it and never request approval over it.
 
-Run the `fill` command when the task needs the login, as the global Secret requests rule says. For a tier-one item, drop the `op tier-two --reason "<one line>" --` prefix. Allow ten minutes for approval plus the browser operation. If needed, use native managed background execution and collect that same process. Never duplicate a pending request.
+Run the `fill` command when the task needs the login, as the global Secret requests rule says. For a tier-one item, drop the `op tier-two --reason "<one line>" --` prefix. Approval can take 30 minutes, so use native managed background execution. Do other work meanwhile and collect that same process. Never duplicate a pending request.
 
 Passkeys are not supported yet. Use the service's password and code when offered, otherwise report the login as operator only. Never create, register or remove a passkey.
 
